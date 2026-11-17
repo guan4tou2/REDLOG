@@ -1,0 +1,523 @@
+import type { ContentAnchor } from '../../core/content-contract'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
+import { flushSync } from 'react-dom'
+import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './components/Button'
+import { useNarrowViewport } from './hooks/useNarrowViewport'
+import { ControlBoundary } from './components/ControlBoundary'
+import Sidebar from './components/Sidebar'
+import { Wordmark } from './components/Wordmark'
+import StatusBar from './components/StatusBar'
+import { ReplayDrawer } from './components/ReplayDrawer'
+import TimelinePanel from './components/Timeline'
+import EventMarker from './components/EventMarker'
+import ProjectPicker from './components/ProjectPicker'
+import { TargetView } from './components/TargetView'
+import { ScopeStatus } from './components/ScopeStatus'
+import { LootPanel } from './components/LootPanel'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { BookmarksView } from './components/BookmarksView'
+import { ToastContainer } from './components/Toast'
+import { CommandPalette } from './components/CommandPalette'
+import RecordingWorkspace from './components/RecordingWorkspace'
+import { ExportMenu } from './components/ExportMenu'
+import { ConfirmDialogContainer } from './components/ConfirmDialog'
+import { toast } from './components/Toast'
+import { installRejectionToast } from './lib/unhandledRejection'
+
+// Heavy views loaded lazily — keeps the initial bundle small.
+// These are lazy so the first paint does not carry xterm and the settings
+// tree. The fallback used to be `null` on the premise that "Electron-local
+// loads are instant" — true of a packaged build reading a bundled chunk, and
+// false in dev, where Vite transforms each module on demand. `null` means the
+// pane renders nothing while it waits, which against a #121214 window is a
+// black screen with no explanation.
+const TerminalView = lazy(() => import('./components/TerminalView'))
+const Settings = lazy(() => import('./components/Settings'))
+const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then(m => ({ default: m.HttpHistoryPanel })))
+
+import { useI18n } from './i18n'
+import type { SidebarViewId } from './lib/sidebarOrder'
+import { parseTarget, settingsTarget } from './lib/navigation'
+import { TargetsScopeHeader } from './components/TargetsScopeHeader'
+import { EvidenceHeader } from './components/EvidenceHeader'
+import type { SettingsPage } from './components/Settings'
+import { isMac } from './lib/platform'
+import { FilterProvider } from './lib/FilterContext'
+import { onRunInTerminal } from './lib/terminalRunner'
+import { leaveProject } from './lib/pendingSaves'
+import { confirmLeaveProject } from './lib/leaveProject'
+import { addArtifactsWithFeedback, addDroppedWithFeedback } from './lib/addArtifacts'
+import { captureScreenshotWithFeedback } from './lib/captureScreenshot'
+import { QUICK_SHOT_ACCELERATOR, formatAccelerator } from './lib/shortcuts'
+import { Camera, FilePlus } from 'lucide-react'
+import { FilterBar } from './components/FilterBar'
+import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
+import { currentTrail, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
+import { ReturnTrail } from './components/ReturnTrail'
+
+// Extracted components
+import { DashboardView, LaunchBrowserButton } from './components/DashboardView'
+import { ScreenshotsView } from './components/ScreenshotsView'
+
+// Extracted hooks
+import { useVisibility } from './hooks/useVisibility'
+import { useAppShortcuts } from './hooks/useAppShortcuts'
+
+type View = SidebarViewId | 'settings'
+
+
+/** What a pane shows while its chunk arrives. Deliberately dim and still: it
+ *  is a few hundred milliseconds in a packaged build, and a spinner that
+ *  flashes is worse than a surface that is simply not filled in yet. */
+function PaneLoading(): JSX.Element {
+  return <div className="h-full w-full bg-redlog-surface/30 animate-pulse" aria-hidden />
+}
+
+export default function App(): JSX.Element {
+  const [project, setProject] = useState<{ id: string; name: string } | null>(null)
+  // `project.active()` is an IPC round trip. Until it answers, `project` is
+  // null, which used to render the picker and then replace it with the restored
+  // project — a flash of the project list on every launch for anyone who had
+  // one open. Hold the mark until the answer is in (#542 startup).
+  const [restoring, setRestoring] = useState(true)
+  const [view, setView] = useState<View>('dashboard')
+
+  // A setup command sent from Settings needs the terminal on screen to
+  // receive it. The command itself is held by lib/terminalRunner until the
+  // view mounts, so this only has to do the navigating.
+  useEffect(() => onRunInTerminal(() => setView('terminal')), [])
+  // Event to focus when the Timeline opens (set when jumping from Loot); cleared
+  // on plain sidebar navigation so a normal Timeline visit scrolls to "now".
+  const [focusEvent, setFocusEvent] = useState<{ id: string; ts: number } | null>(null)
+  // The steps a jump took — origin › Timeline › Activity at most — so the
+  // operator can go back to the target, finding or search they were reading
+  // (UI/UX audit F19, §7). Built only by the jumps below; see lib/returnTrail.ts.
+  const [trail, setTrail] = useState<Trail>([])
+  // The page the trail started from, kept mounted and hidden for as long as the
+  // trail lasts (#692; lib/keptOrigin.ts).
+  const [kept, setKept] = useState<KeptOrigin | null>(null)
+  const originRoots = useRef<Partial<Record<View, HTMLDivElement | null>>>({})
+  const returning = useRef<KeptOrigin | null>(null)
+  // A target picked on the Targets page is the shared filter's (spec 038),
+  // set there and shown as the FilterBar chip on every view that honours it.
+  const [showMarker, setShowMarker] = useState(false)
+  const [contentAnchor,setContentAnchor]=useState<ContentAnchor|undefined>()
+  const [workspaceProject,setWorkspaceProject]=useState<string|null>(null)
+  useEffect(()=>{
+    setWorkspaceProject(previous=>view==='search' ? project?.id??null : previous===project?.id ? previous : null)
+  },[view,project?.id])
+  useEffect(()=>{
+    const open=(event:Event):void=>{setContentAnchor((event as CustomEvent<ContentAnchor>).detail);setShowMarker(true)}
+    window.addEventListener('redlog:mark-content',open)
+    return ()=>window.removeEventListener('redlog:mark-content',open)
+  },[])
+  // Feeds the export menu's "N events · about X" line. Refreshed on view
+  // changes rather than per event — the preview exists to catch "I meant the
+  // slice, not all 28,000", and that answer does not move by one.
+  const [exportableCount, setExportableCount] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [recordingOn, setRecordingOn] = useState(true)
+  const [markerAtTs, setMarkerAtTs] = useState<number | undefined>(undefined)
+  const [markerHeldFrame, setMarkerHeldFrame] = useState<string | undefined>(undefined)
+  const [dropping, setDropping] = useState(false)
+  // The Settings page a link asked for; see lib/navigation.ts.
+  const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
+  const { t } = useI18n()
+  const narrow = useNarrowViewport()
+  // Installed here rather than in main.tsx: the toast needs `t` and this
+  // component's ToastContainer. The overlay has no toast surface, so there an
+  // unhandled rejection stays a devtools log.
+  useEffect(() => installRejectionToast(() => t('common.unexpectedError')), [t])
+
+  // What the first launch after an update found, said once. It is taken (and so
+  // cleared) in main; asked at mount for an outcome that was ready before this
+  // window was, and again when main says one just became ready.
+  useEffect(() => {
+    const say = (): void => {
+      void window.redlog.app.takeUpdateOutcome().then((outcome) => {
+        if (!outcome) return
+        if (outcome.kind === 'completed') toast(t('update.outcome.completed', { version: outcome.actualVersion }), 'success')
+        else toast(t('update.outcome.notApplied', { version: outcome.actualVersion }), { type: 'warning', why: t('update.outcome.notAppliedWhy', { expected: outcome.toVersion }) })
+      }).catch(() => {})
+    }
+    say()
+    return window.redlog.app.onUpdateOutcomeReady(say)
+  }, [])
+
+  // Every link, the palette, the sidebar and the status bar go through here,
+  // so a target that names a Settings page opens that page.
+  const [readingRequest, setReadingRequest] = useState<{ mode: 'io' | 'ai'; at: number } | null>(null)
+  const navigate = useCallback((target: string): void => {
+    const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
+    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
+    setTrail([])
+    setKept(null)
+    setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
+    setView((next === 'transcript' ? 'search' : next) as View)
+  }, [])
+
+  const projectId = project?.id
+  const openInTimeline = useCallback((id: string, ts: number): void => {
+    setTrail(trailToTimeline(view))
+    setKept(keepOnJump(view, projectId, originRoots.current[view]))
+    setFocusEvent({ id, ts })
+    setView('timeline')
+  }, [view, projectId])
+
+  // Stitch 05: from an event on the Timeline to the activity that holds it.
+  // The Activity workspace already answers `event:<id>` (the condition
+  // resolves against the stored id), so this is that query, typed for the
+  // operator; the Reader there is the one Reader (06).
+  const [activityQuery, setActivityQuery] = useState<{ text: string; at: number } | null>(null)
+  // Stitch 06: the way back is part of the route. The Timeline is not kept
+  // mounted, so "back" re-focuses the event the operator left from.
+  const [timelineReturn, setTimelineReturn] = useState<{ id: string; ts: number } | null>(null)
+  // The trail goes on to Activity, and the page it started from stays kept.
+  const stepToActivity = useCallback((): void => {
+    const next = trailToActivity(trail, view)
+    setTrail(next)
+    setKept((k) => (k && next[0] === k.view ? k : null))
+    setView('search')
+  }, [trail, view])
+  const openInActivity = useCallback((id: string, ts: number): void => {
+    setActivityQuery({ text: `event:${id}`, at: Date.now() })
+    setTimelineReturn({ id, ts })
+    stepToActivity()
+  }, [stepToActivity])
+
+  // The Activity workspace and the Timeline are two readings of the same
+  // material, but only the Timeline had no way in except the palette. This is
+  // the "open it" half of `openInTimeline`: no event to focus, back arrow on.
+  const openTimeline = useCallback((): void => {
+    setTrail(trailToTimeline(view))
+    setKept(keepOnJump(view, projectId, originRoots.current[view]))
+    setFocusEvent(null)
+    setView('timeline')
+  }, [view, projectId])
+
+  // Back to step `index` of the trail; the steps after it are dropped. Arriving
+  // at the origin ends the trail, and the kept page is shown again as it was.
+  const steps = currentTrail(trail, view)
+  const goTo = useCallback((index: number): void => {
+    const target = steps[index]
+    if (!target || index >= steps.length - 1) return
+    returning.current = kept?.view === target ? kept : null
+    if (index === 0) setKept(null)
+    setFocusEvent(target === 'timeline' ? timelineReturn : null)
+    if (target === 'timeline') setTimelineReturn(null)
+    setTrail(index > 0 ? steps.slice(0, index + 1) : [])
+    setView(target as View)
+  }, [steps, timelineReturn, kept])
+  const goBack = useCallback((): void => goTo(steps.length - 2), [goTo, steps.length])
+  const backFrom = steps.length > 1 ? steps[steps.length - 2] : null
+
+  // Back on the kept page: it is on screen again, so its scrollers have a box
+  // to take their offsets back into.
+  useLayoutEffect(() => {
+    const back = returning.current
+    if (!back || back.view !== view) return
+    returning.current = null
+    return restoreScroll(back.scroll)
+  }, [view])
+
+  // Cmd+[ / Alt+Left goes back, as in a browser: only while there is somewhere
+  // to go back to, and never while the operator is typing.
+  useEffect(() => {
+    // From the Timeline to its Activity and back is the one route that lands on
+    // the Activity page; every other back lands on the Timeline.
+    if (!backFrom || (view !== 'timeline' && !(view === 'search' && backFrom === 'timeline'))) return
+    const onKey = (e: KeyboardEvent): void => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
+      const back = isMac ? (e.metaKey && e.key === '[') : (e.altKey && e.key === 'ArrowLeft')
+      if (!back) return
+      e.preventDefault()
+      goBack()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [backFrom, view, goBack])
+
+  // Visibility / first-run state is fully managed by the extracted hook.
+  const { visibility, firstRunActive } = useVisibility(project, view)
+
+  useEffect(() => {
+    let alive = true
+    window.redlog.project.active()
+      .then((p) => { if (alive && p) setProject(p) })
+      .catch(() => { /* no restorable project: fall through to the picker */ })
+      .finally(() => { if (alive) setRestoring(false) })
+    return () => { alive = false }
+  }, [])
+
+  // Settings renames the project; the title bar reads this state.
+  useEffect(() => {
+    const onRenamed = (e: Event): void => {
+      const name = (e as CustomEvent<string>).detail
+      setProject((p) => (p ? { ...p, name } : p))
+    }
+    window.addEventListener('redlog:project-renamed', onRenamed)
+    return () => window.removeEventListener('redlog:project-renamed', onRenamed)
+  }, [])
+
+  useEffect(() => {
+    if (!project) return
+    window.redlog.events.getCount('all').then(setExportableCount).catch(() => {})
+  }, [project, view])
+
+  // Global marker shortcut (Cmd/Ctrl+Shift+M) is registered in the main process
+  // via Electron globalShortcut so it fires whether the window has focus or
+  // not. Do NOT also listen for it in the renderer — audit finding P0 #5
+  // pointed out the dialog would open twice when the RedLog window was in
+  // front (both handlers ran). Renderer only handles Cmd/ and Cmd+1..N which
+  // must be scoped to the app window.
+  useEffect(() => {
+    return window.redlog.marker.onShortcut((info) => { setMarkerHeldFrame(info?.heldFrame); setShowMarker(true) })
+  }, [])
+  // The global screenshot chord fires while RedLog is in the background; its
+  // result waits here as a toast for when the operator comes back.
+  useEffect(() => {
+    return window.redlog.screenshot.onShortcutResult?.((r) => r.ok
+      ? toast(t('palette.screenshotTaken'), 'success')
+      : toast(t('palette.screenshotNotSaved'), { type: 'warning', why: t('palette.screenshotNotSavedWhy') }))
+  },[t])
+
+  // The palette shows "pause" or "resume" depending on the current state, so
+  // it has to know it.
+  useEffect(() => {
+    window.redlog.recording.get().then(setRecordingOn).catch(() => {})
+    return window.redlog.recording.onChange(setRecordingOn)
+  }, [])
+
+  // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
+  // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
+  // HUD corner). Extracted to hooks/useAppShortcuts.ts.
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t)
+
+  if (restoring) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div role="status" aria-live="polite">
+          <Wordmark className="text-4xl" />
+          <span className="sr-only">{t('common.loading')}</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!project) {
+    return (
+      <>
+        <div className="h-full flex flex-col">
+          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker onProjectOpen={(p) => { setProject(p); setView('dashboard') }} /></div>
+          <PickerTerminals />
+        </div>
+        <ToastContainer />
+        <ConfirmDialogContainer />
+      </>
+    )
+  }
+
+  const showFilterBar = ['search', 'http_history', 'timeline', 'loot'].includes(view)
+  const keep = keptView({ view, trail: steps, projectId: project.id, kept })
+  // Each page that can be kept sits in the same place whether it is shown or
+  // hidden behind the trail, so the switch is not a remount. It has its own
+  // boundary: a throw while it is hidden must not take the page on screen with
+  // it. A hidden page still takes live batches — for one trail, that is the price.
+  const origin = (id: View, page: JSX.Element): JSX.Element | null => (view === id || keep === id)
+    ? <div key={project.id} ref={(el) => { originRoots.current[id] = el }} data-origin={id} hidden={view !== id} inert={view !== id} className="h-full min-h-0">
+        <ErrorBoundary label={id} projectName={project.name} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
+      </div>
+    : null
+
+  return (
+    <FilterProvider>
+    <div
+      className="h-full flex flex-col relative"
+      // Files dropped anywhere on the window are offered as evidence; the
+      // main process lists them and asks before anything is copied.
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        if (!dropping) setDropping(true)
+      }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDropping(false) }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return
+        e.preventDefault()
+        setDropping(false)
+        void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimeline)
+      }}
+    >
+      {dropping && (
+        <div data-testid="evidence-drop-overlay" className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-redlog-accent/60 bg-redlog-bg/80 text-sm text-redlog-text">
+          {t('artifacts.dropHere')}
+        </div>
+      )}
+      {/* Narrow windows keep project navigation and evidence actions on
+          separate rows. Leave overlays unclipped and OS caption controls free. */}
+      <div
+        className={`flex items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap ${narrow ? 'flex-wrap min-h-10 py-1' : 'h-10'}`}
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+      >
+        <div className={`flex items-center gap-2 shrink-0 ${isMac ? 'pl-16' : ''}`}>
+          {/* Title-bar size is small, so the ring collapses to a solid dot
+              (§4). Single wordmark — the old image + plain-text pair is gone. */}
+          <Wordmark className="text-xs" dotOnly />
+        </div>
+        {/* The one control on this strip that had no outline — it leaned on a
+            50% elevated tint, and `elevated` is 1.17:1 from `bg`, so there was
+            nothing there to see. §3.5: every control has a visible boundary,
+            and this one closes a project. */}
+        <ControlBoundary name={t('app.closeProject')}>
+          <button
+            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text focus-visible:ring-redlog-text-dim/40 ${narrow ? `flex-1 ${isMac ? '' : 'mr-36'}` : 'ml-2'}`}
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="titlebar-leave-project"
+            onClick={async () => {
+              // Asked before anything is written or stopped: the dialog has to
+              // be cancellable without having already flushed settings to a
+              // project the operator is staying in. See lib/leaveProject.ts
+              // for what closing actually costs.
+              if (!(await confirmLeaveProject(t, { projectName: project.name }))) return
+              // Pending settings go to THIS project before it closes (#223).
+              // Closing first let the flush arrive with no project open, where
+              // it was refused and nothing said so. A failed save keeps the
+              // project open, with the change still on screen to retry.
+              await leaveProject(t, () => flushSync(() => setProject(null)))
+            }}
+            title={t('app.closeProject')}
+          >
+            <span className="text-xs shrink-0">&#9664;</span>
+            {/* The button's own title names the action; the name needs its own
+                route to the full value once it can be cut short (§9). */}
+            <span className="truncate" title={project.name}>{project.name}</span>
+          </button>
+        </ControlBoundary>
+        {/* The outer net. Anything unforeseen in this strip costs the strip,
+            not the window: the title bar sits outside the view's ErrorBoundary
+            (below), so until now a throw here unmounted the app root and left
+            a black window -- with the shortcuts still working and nothing on
+            screen to say what had happened. */}
+        <div className={`flex gap-2 ${narrow ? 'w-full flex-wrap justify-end' : `ml-auto shrink-0 ${isMac ? '' : 'pr-36'}`}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+          <ControlBoundary name={t('control.titlebar')}>
+            {/* Each of the two stateful controls gets its own barrier, so one
+                failing leaves the other four working. These are the two that
+                hold hooks and talk to main, which is the class of failure that
+                reaches a boundary at all; the three below are inline markup. */}
+            {/* §10: one export control, in the shell rather than six places.
+                Its scope is an option, not a location. */}
+            <ControlBoundary name={t('export.title')}>
+              <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={() => navigate(settingsTarget('scope'))} />
+            </ControlBoundary>
+            <ControlBoundary name={t('browser.launch')}>
+              <LaunchBrowserButton onNavigate={navigate} />
+            </ControlBoundary>
+            {/* The evidence verbs sit together (UI/UX audit F8): screenshot and
+                add-file used to be reachable only from ⌘K. */}
+            <button
+              type="button"
+              data-testid="titlebar-screenshot"
+              onClick={() => { void captureScreenshotWithFeedback(t) }}
+              aria-label={t('app.evidenceShot')}
+              title={`${t('app.evidenceShot')} · ${formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)}`}
+              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border focus-visible:ring-redlog-text-dim/40`}
+            >
+              <Camera size={14} strokeWidth={1.75} aria-hidden />
+            </button>
+            <button
+              type="button"
+              data-testid="titlebar-add-file"
+              onClick={() => { void addArtifactsWithFeedback(t, openInTimeline) }}
+              aria-label={t('app.evidenceFile')}
+              title={t('app.evidenceFile')}
+              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border focus-visible:ring-redlog-text-dim/40`}
+            >
+              <FilePlus size={14} strokeWidth={1.75} aria-hidden />
+            </button>
+            <button
+              onClick={() => setShowMarker(true)}
+              /* A command button, so it carries the brand accent rather than a
+                 raw red the palette has no token for (§1: brand red fills a verb
+                 you can press; danger red reports a state). */
+              className={`${TITLEBAR_CONTROL} bg-redlog-accent/10 text-redlog-accent border-redlog-accent/25 hover:bg-redlog-accent/20 focus-visible:ring-redlog-accent/40`}
+              title={isMac ? '⌘⇧M' : 'Ctrl+Shift+M'}
+            >
+              {t('app.mark')}
+            </button>
+          </ControlBoundary>
+        </div>
+      </div>
+
+      {/* Spec 036: re-checked each time a project opens (key), since an
+          operator may have edited their profile while the picker was up. */}
+
+      {/* Body */}
+      <div className="flex flex-1 min-h-0">
+        <Sidebar
+          active={view}
+          projectId={project.id}
+          onNavigate={(v) => { setFocusEvent(null); navigate(v) }}
+        />
+
+        <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
+          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => navigate(settingsTarget('scope'))} />}
+          {(view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
+          {showFilterBar && <FilterBar />}
+          <div className="flex-1 min-h-0">
+          <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
+            {view === 'dashboard' && <DashboardView onNavigate={navigate} firstRun={firstRunActive} projectName={project.name} />}
+            {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
+            {/* key on project.id: a project switch (e.g. project:open) must
+                remount TimelinePanel — otherwise eventsMapRef keeps the prior
+                project's rows and the initial useEffect doesn't re-fire.
+                Latent today (no in-app switcher yet); guards the flow when one lands. */}
+            {view === 'search' && backFrom === 'timeline' && <ReturnTrail testId="activity-return" steps={steps} onGoTo={goTo} />}
+            {view === 'timeline' && backFrom && <ReturnTrail testId="timeline-return" steps={steps} onGoTo={goTo} />}
+            {view === 'timeline' && <TimelinePanel key={project?.id ?? 'no-project'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} />}
+            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} /></div>}
+            {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
+          </ErrorBoundary>
+          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
+          {origin('screenshots', <ScreenshotsView onNavigate={navigate} />)}
+          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} />)}
+          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => navigate(settingsTarget('scope', { candidate }))} />)}
+          {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
+          {origin('bookmarks', <BookmarksView onOpenInTimeline={(ts) => openInTimeline('', ts)} />)}
+          </div>
+        </div>
+      </div>
+
+      {/* Above the status bar and outside the view-root: a session replay keeps
+          playing here when the operator switches views (§14). */}
+      <ReplayDrawer />
+      <StatusBar />
+      {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} />}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={navigate}
+        onOpenEvent={openInTimeline}
+        recording={recordingOn}
+        onProjectClosed={() => setProject(null)}
+      />
+      <ToastContainer />
+      <ConfirmDialogContainer />
+    </div>
+    </FilterProvider>
+  )
+}
+
+// Surviving shells remain reachable while no project is open. This is a
+// persistent capture condition, not a notification that can disappear.
+function PickerTerminals(): JSX.Element | null {
+  const [hasPanes, setHasPanes] = useState(false)
+  const { t } = useI18n()
+  useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
+  if (!hasPanes) return null
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+    <p role="status" className="px-3 py-2 text-xs text-amber-300 bg-amber-500/10">{t('terminal.noProjectRecording')}</p>
+    <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
+  </section>
+}

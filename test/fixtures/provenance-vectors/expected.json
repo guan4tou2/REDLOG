@@ -1,0 +1,420 @@
+{
+  "generatedFrom": "test/fixtures/provenance-vectors-generate.ts (Spec 071 T031)",
+  "rows": {
+    "events": [
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "hash": "52e0702bbcfe320226397338f974ddbf4b26733fc15d90f32b0e96c09d8028ee",
+        "sha256": "519148353021b61d6083c04ae66a59c6f0b37482a4afa9fc6afba28530e3813c"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "hash": "97e20d3f60b7f879ef57b0bbc9f98cd2947a5da3d148de7fe0b85e2186030d6e",
+        "sha256": "1c91e658fc60de77ab639374d1d5be2b0deb6839dd46f198a18a35ac944c0aaf"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "hash": "cc11dbc34c4238f5af56c8c02fb1e24eaecff1e3881e50e495091b358f72b553",
+        "sha256": "a8073cbd7244a73caaaf1af092bfc959f671a01b963c05bc920076b33e01ea88"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "hash": "8bac4f5e0619febe91f94f4b2b9a3b3e6cf728de1865b668b907aad638984b64",
+        "sha256": "32dd5e190693149027dc019ee9f529914dec19dbb2caaa15955166b059ab5115"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000014",
+        "hash": "1e524100d0d02764899fae7f65fe3c42ebd268cc2bebea422b78655fc244457e",
+        "sha256": "16ad1c9e9e8deb7d147475bf8d57f90ffd2e840954d6f10b347168dbd3aeccbc"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000016",
+        "hash": "ab6b465545604863e7c44f82ba83137aace7df9fd1b30e41d0de719db110c5e4",
+        "sha256": "5b2b5e22b266479357e3286b02814bde05d46bd64c93c271a3e20a4a24cfb8c8"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000018",
+        "hash": "86c2c83a440c60208a65c22a8470b79d1210d5b30c045cd5858008d4201ab422",
+        "sha256": "e8329f0c3d105c0a81e3fd59ac3181547d8a224a4cac5a59b66f389e9795b8bd"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "hash": "b82738aad1575dc09b5c64b75954fac4b3e04046f3ba94a951f3420c71a8a582",
+        "sha256": "3c3ff7cdb26bdf81ee0145e921e0351d86d51fedc34dc0d032aa9dea8256d8ba"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000022",
+        "hash": "b3faa7145900d1d22c4bdd99ad4cf701d608bb40b08fda1f5ea641cd846d4886",
+        "sha256": "3abd0352601d63fd19b5ed9e636e06a3bc3cef0a5896b8826b99cc97a94b69c2"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "hash": "0514a5bfebd8f3b6f734c35a0207506b23e6e4fd318b82dd5cd510e975e57516",
+        "sha256": "71ef6aa1ff52265a06c297f9a298bafd765421b64b2114abfd6eecb3af366ee1"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000026",
+        "hash": "964ebada843e6c17004f37d586bc430929dd424bc2157e0cf54b2ca2d87d2430",
+        "sha256": "8d2ae6876e12fe4a996b103b8b68e2999d5b6de2be0176ec1c668fb354f343b1"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000028",
+        "hash": "c34a9cc7dadf8847a84f85cb815579863bb092e190e5568c853a34cc9e680372",
+        "sha256": "680615693aab78b9b129d7e4a30e3d1e15df20edf160e3717639a2897fa60ef4"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000030",
+        "hash": "781ab607ecd5b8ba84600d45b47d0f6b838f7d3f1becd81a2ed710b54f01cd6b",
+        "sha256": "9b61d8c215e006607355c103a76e610fca59f046a2fce6db6151df1cf2a98853"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000032",
+        "hash": "ced74355adee83c2370311cd67190401f9a4409ed8888be6d4784fd0a9d91265",
+        "sha256": "5979cdb058b2e201c0f9dbc9777430b4443bc0939ff9040169a098683e04c9f2"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000035",
+        "hash": "bffcb0367047d76b82d14b1d5bc36c57ec20bb084732da5660dff5470b5a5b5d",
+        "sha256": "f1f0952ae7a54a8c9defed38e2d325a12ff7ea9964153d27c72c061d15054b0c"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000037",
+        "hash": "1411e795603320488278a297cf6510d4c078f20ecd4961449b143f8c2f98b1f3",
+        "sha256": "683d96061c8a78e6a59d32077cb5a4c662a645b28546586e7f2fc6d470b96a80"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000040",
+        "hash": "4214f8f5982e31a9131fe211b56e3650a4846932277b00e69d3464908b59064a",
+        "sha256": "f522767344902f97c1de6e013f9cd49ceb340ea3571a7f1d0972bcb032be32da"
+      }
+    ],
+    "events_logged": [
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "hash": null,
+        "sha256": "b841b7490d048dc6043d8af69d08b0331b814cdc65d2179334a70526e4faf330"
+      }
+    ]
+  },
+  "rowsSha256": "620cc4fb6dd7c34cd3faea60c130ca978f3bd8a3bc9e6e1ba2c2f7c85b72ad0e",
+  "stamps": {
+    "events": [
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "subtype": "session_start",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-api",
+          "producer": "legacy",
+          "credential": null,
+          "auth": "bearer",
+          "terminal": "t-api",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000010",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-api",
+          "producer": "legacy",
+          "credential": null,
+          "auth": "bearer",
+          "terminal": "t-api",
+          "target_via": "none",
+          "stripped": [
+            "_ingest",
+            "_raw",
+            "_clock_anomaly",
+            "_source_time_rejected"
+          ]
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-api",
+          "producer": "legacy",
+          "credential": null,
+          "auth": "bearer",
+          "terminal": "t-api",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000014",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-api",
+          "producer": "legacy",
+          "credential": null,
+          "auth": "bearer",
+          "terminal": "t-api",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000016",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "terminal": "term-1",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000018",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "terminal": "term-1",
+          "target_via": "extracted"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "subtype": "scope_violation",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "derived",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "explicit"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000022",
+        "subtype": "command_end",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "terminal": "term-1",
+          "target_via": "extracted"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "subtype": "credential_detected",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "derived",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "extracted"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000026",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "terminal": "term-1",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000028",
+        "subtype": "route_add",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "derived",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "explicit"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000030",
+        "subtype": "command_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-handoff",
+          "producer": "legacy-handoff",
+          "credential": null,
+          "auth": "none",
+          "terminal": "t-spool",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000032",
+        "subtype": "logged_tier_digest",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000035",
+        "subtype": "export_sealed",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000037",
+        "subtype": "logged_tier_digest",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000040",
+        "subtype": "export_sealed",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      }
+    ],
+    "events_logged": [
+      {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "subtype": "http_request_start",
+        "stamp": {
+          "v": 1,
+          "door": "legacy-api",
+          "producer": "legacy",
+          "credential": null,
+          "auth": "bearer",
+          "target_via": "none"
+        }
+      }
+    ]
+  },
+  "appVerify": {
+    "ok": true,
+    "walked": 17,
+    "brokenAtEventId": null,
+    "brokenReason": null,
+    "currentHead": "750009ec078953636d1efda39cc4ef7f6872f8fce502b22bf4a28c7a43abf3df",
+    "anchorMatchesWalkedHead": false,
+    "clockAnomalies": [],
+    "signedCount": 17,
+    "unsignedCount": 0,
+    "noPubKeyCount": 0,
+    "authentication": "verified",
+    "authenticationReasons": [],
+    "firstUncheckedEventId": null,
+    "badSignatureAtEventId": null
+  },
+  "bundleVerify": {
+    "exitCode": 0,
+    "category": "verified",
+    "problems": [],
+    "seal": "sealed",
+    "attachments": {
+      "bound": [],
+      "boundUnverifiedRow": [],
+      "unbound": [],
+      "mismatched": [],
+      "omittedDeclared": [],
+      "missingUndeclared": [],
+      "unlisted": []
+    },
+    "provenance": {
+      "chained": {
+        "proven": 15,
+        "selfDescribed": 0,
+        "undetermined": 0
+      },
+      "logged": {
+        "selfDescribed": 1,
+        "stamped": 1,
+        "undetermined": 0
+      }
+    }
+  },
+  "pythonVerify": {
+    "status": 0,
+    "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 15\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000033; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 15 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 15 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
+    "stderr": ""
+  },
+  "clockAnomaly": {
+    "bundleVerify": {
+      "exitCode": 0,
+      "category": "verified",
+      "problems": [],
+      "seal": "sealed",
+      "attachments": {
+        "bound": [],
+        "boundUnverifiedRow": [],
+        "unbound": [],
+        "mismatched": [],
+        "omittedDeclared": [],
+        "missingUndeclared": [],
+        "unlisted": []
+      },
+      "provenance": {
+        "chained": {
+          "proven": 17,
+          "selfDescribed": 0,
+          "undetermined": 0
+        },
+        "logged": {
+          "selfDescribed": 1,
+          "stamped": 1,
+          "undetermined": 0
+        }
+      }
+    },
+    "pythonVerify": {
+      "status": 0,
+      "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 17\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000038; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 17 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 17 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
+      "stderr": ""
+    }
+  },
+  "verifierSha256": "39ff9d25b589879914bc6185ec2ada51c85055d61f474b3f61ff4b75879dacd4"
+}
