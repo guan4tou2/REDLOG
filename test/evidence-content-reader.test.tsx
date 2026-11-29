@@ -45,7 +45,7 @@ it('refreshes the query instead of retrying an invalidated pagination cursor for
   render(<ActivityResults request={{parsed:{text:'id',conditions:[],tokens:[]}} as any}/>)
   fireEvent.click(await screen.findByRole('button',{name:'search.loadMore'}))
   await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button',{name:'activity.refresh'}))
+  fireEvent.click(screen.getByRole('button',{name:'common.retry'}))
   await waitFor(()=>expect(activityPage).toHaveBeenCalledTimes(3))
   expect(activityPage.mock.calls[1][0]).toHaveProperty('cursor','old-cursor')
   expect(activityPage.mock.calls[2][0]).not.toHaveProperty('cursor')

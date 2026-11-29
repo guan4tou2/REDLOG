@@ -73,6 +73,8 @@ it.each(['project identity', 'first page', 'next page'])('shows a recoverable Ac
   if (stage === 'first page') expect(activityPage).toHaveBeenCalledTimes(2)
   if (stage === 'next page') {
     expect(activityPage).toHaveBeenCalledTimes(3)
-    expect(activityPage.mock.calls[2][0]).toEqual(activityPage.mock.calls[1][0])
+    // From the top, not the page that failed: its cursor may be why it failed.
+    expect(activityPage.mock.calls[1][0]).toHaveProperty('cursor', 'cursor')
+    expect(activityPage.mock.calls[2][0]).not.toHaveProperty('cursor')
   }
 })

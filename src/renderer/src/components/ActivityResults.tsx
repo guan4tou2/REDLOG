@@ -131,8 +131,10 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   }, [expanded]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-    {read.state.phase === 'failed' && <ActivityReadError error={read.state.error} retry={refresh} />}
-    {error !== null && read.state.phase !== 'failed' && <ActivityReadError error={error} retry={() => void more()} />}
+    {/* Retry reads the list again from the top, for a failed next page too: the
+        cursor it failed on may be the reason (the index moved under it), and
+        asking for that page again would fail the same way for ever. */}
+    {(read.state.phase === 'failed' || error !== null) && <ActivityReadError error={error ?? (read.state.phase === 'failed' ? read.state.error : '')} retry={refresh} />}
     {page && (() => {
       // Matched vs context is only a fact once a query splits a group's sources
       // into hits and everything else. With no query every group is 1 matched /
