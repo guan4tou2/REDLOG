@@ -44,7 +44,8 @@ async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, pla
 // `selectedEventIds` and the digests stay behind; the renderer confirms by
 // planId and never needs them.
 function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
-  'id' | 'fingerprint' | 'expiresAt' | 'request' | 'snapshot' | 'capabilities' | 'counts' | 'scopeSnapshot' | 'attachments'> {
+  'id' | 'fingerprint' | 'expiresAt' | 'request' | 'snapshot' | 'capabilities' | 'counts' | 'scopeSnapshot'
+  | 'scopeFile' | 'scopeFileState' | 'attachments'> {
   return {
     attachments: plan.attachments,
     id: plan.id,
@@ -54,7 +55,9 @@ function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
     snapshot: plan.snapshot,
     capabilities: plan.capabilities,
     counts: plan.counts,
-    scopeSnapshot: plan.scopeSnapshot
+    scopeSnapshot: plan.scopeSnapshot,
+    scopeFile: plan.scopeFile,
+    scopeFileState: plan.scopeFileState
   }
 }
 

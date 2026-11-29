@@ -31,6 +31,7 @@ function plan(request: ExportRequest): ResolvedExportPlan {
   return {
     id: 'p', fingerprint: 'p', expiresAt: Date.now() + 60_000,
     request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1 },
     counts: { examined: 1, included: 1, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }

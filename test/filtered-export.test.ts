@@ -408,3 +408,44 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
    .toEqual(['cmd-1', 'http-1', 'loot-1'])
  }
 })
+
+it.each(['unreadable', 'invalid'] as const)('keeps loopback visible and exportable when the scope file is %s', async state => {
+ const scopeFile = path.join(dir, 'scope.json')
+ fs.writeFileSync(scopeFile, '["127.0.0.1"]')
+ fs.writeFileSync(path.join(dir, 'config.yaml'), JSON.stringify({
+  scope: { scopeFile, personalDomains: ['127.0.0.0/8', 'personal.test'] }
+ }))
+ addExportEvent('events', 'loopback', 101, '127.0.0.1')
+ addExportEvent('events', 'private', 102, 'personal.test')
+ addExportEvent('events', 'withheld', 103, 'work.test')
+ registerEventsIpc({ handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } as never,
+  { getActiveProject: () => ({ id: 'eng-1', path: dir }) } as never)
+ const call = (channel: string, request: unknown) => handlers.get(channel)!({}, request)
+ call('events:toggleDoNotExport', 'withheld')
+
+ const request = { format: 'json', subset: { kind: 'all' } }
+ const readable = await resolve(request)
+ expect(readable).toMatchObject({
+  ok: true, plan: { scopeFile, scopeFileState: 'ok', counts: { included: 1, excludedPersonal: 1, excludedDoNotExport: 1 } }
+ })
+
+ if (state === 'unreadable') fs.unlinkSync(scopeFile)
+ else fs.writeFileSync(scopeFile, '{')
+ const filter = { hidePersonal: true }
+ expect(call('events:queryPage', filter).items.map((event: { id: string }) => event.id).sort()).toEqual(['loopback', 'withheld'])
+ expect(call('events:count', { filter })).toBe(2)
+
+ const failed = await resolve(request)
+ expect(failed).toMatchObject({
+  ok: true, plan: { scopeFile, scopeFileState: state, counts: { included: 1, excludedPersonal: 1, excludedDoNotExport: 1 } }
+ })
+ const selection = await resolve({ ...request, subset: { kind: 'selection', projection: 'events', filter } })
+ expect(selection).toMatchObject({
+  ok: true, plan: { scopeFileState: state, counts: { included: 1, excludedPersonal: 0, excludedDoNotExport: 1 } }
+ })
+ for (const result of [failed, selection]) {
+  const written = await execute(result.plan.id)
+  expect(written.ok).toBe(true)
+  expect(JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((event: { id: string }) => event.id)).toEqual(['loopback'])
+ }
+})

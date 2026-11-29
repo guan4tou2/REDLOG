@@ -61,6 +61,7 @@ describe('ExportPlan domain contract', () => {
       projectId: 'eng-1',
       request: normalizeExportRequest({ format: 'json', scrubPii: true }),
       snapshot,
+      scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: ['example.test'], excludeTargets: [], personalDomains: [] },
       counts,
       selectedEventIds: ['b', 'a']
@@ -82,6 +83,7 @@ describe('ExportPlan domain contract', () => {
       projectId: 'eng-1',
       request: normalizeExportRequest({ format: 'ndjson' }),
       snapshot,
+      scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
       counts,
       selectedEventIds: ['a']

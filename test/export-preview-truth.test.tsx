@@ -18,6 +18,8 @@ const plan = (over: Partial<ResolvedExportPlan> = {}): ResolvedExportPlan => ({
   fingerprint: '1234567890abcdef',
   expiresAt: Date.now() + 10_000,
   snapshot: { chainedMaxRowId: 9, loggedMaxRowId: 4, takenAt: 1_700_000_000_000 },
+  scopeFile: null,
+  scopeFileState: 'none',
   scopeSnapshot: SCOPE,
   capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
   request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false },
@@ -88,6 +90,21 @@ describe('the export preview shows only what the plan measured', () => {
   it('says scope is not set when it genuinely is not', async () => {
     await draw(plan({ scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
     expect(screen.getByTestId('export-preview-scope').textContent).toMatch(/not set/i)
+  })
+
+  it.each(['unreadable', 'invalid', 'none', 'ok'] as const)('reports the scope file failure only when its state is %s', async scopeFileState => {
+    const scopeFile = scopeFileState === 'none' ? null : '/project/scope.json'
+    await draw(plan({ scopeFile, scopeFileState, scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
+
+    const warning = screen.queryByTestId('export-scope-file-unknown')
+    if (scopeFileState === 'unreadable' || scopeFileState === 'invalid') {
+      expect(warning?.textContent).toBe('Could not read the scope file /project/scope.json. The full scope is unknown.')
+      expect(screen.queryByTestId('export-scope-unset')).toBeNull()
+      expect(screen.getByTestId('export-preview-scope').textContent).toBe('Scope unknown')
+      expect(screen.getByTestId('export-preview-policy').textContent).toBe('nothing masked by scope')
+    } else {
+      expect(warning).toBeNull()
+    }
   })
 
   it('warns that web traffic is unfiltered when no scope is set, and still lets the export go ahead', async () => {

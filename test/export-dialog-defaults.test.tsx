@@ -26,6 +26,7 @@ function plan(request: ExportRequest): ResolvedExportPlan {
   return {
     id: 'p', fingerprint: `fp-${request.subset?.kind ?? 'all'}`, expiresAt: Date.now() + 60_000,
     request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['corp.test'], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 5, loggedMaxRowId: 4, takenAt: 1000 },
     counts: { ...(request.format === 'har' ? { exchanges: 7 } : {}), examined: 9, included: 9, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }

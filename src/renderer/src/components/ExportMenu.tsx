@@ -39,15 +39,21 @@ function commandsNote(plan: Pick<ResolvedExportPlan, 'request' | 'scopeSnapshot'
  *  scope does to commands. HAR carries no commands, so it has no note about
  *  them. Module scope on purpose — declared inside ExportMenu it would remount
  *  on every render. */
-function ScopeNotes({ scopeSet, commandsNote, onSetScope, t }: {
+function ScopeNotes({ scopeSet, failedScopeFile, commandsNote, onSetScope, t }: {
   scopeSet: boolean
+  failedScopeFile: string | null
   commandsNote: string | null
   onSetScope?: () => void
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
   return (
     <div className="px-3 pt-2 space-y-1 text-xs">
-      {!scopeSet && (
+      {failedScopeFile && (
+        <p data-testid="export-scope-file-unknown" className="break-words text-redlog-warn">
+          {t('export.scopeFileUnknown', { path: failedScopeFile })}
+        </p>
+      )}
+      {!scopeSet && !failedScopeFile && (
         <div data-testid="export-scope-unset" className="text-amber-400 space-y-1">
           <p>{t('export.scopeUnset')}</p>
           {onSetScope && (
@@ -451,6 +457,9 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
   const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat !== 'har' && !operation ? ['har' as const] : []), ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
   const capability = capabilitiesFor(draft.format)
+  const failedScopeFile = resolvedPlan?.scopeFileState === 'unreadable' || resolvedPlan?.scopeFileState === 'invalid'
+    ? resolvedPlan.scopeFile
+    : null
 
   return (
     <div className="relative">
@@ -582,7 +591,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                             {[
                               !resolvedPlan.request.maskOutOfScope
                                 ? t('export.preview.policyNoMask')
-                                : planScopeSet(resolvedPlan) ? t('export.preview.policyMask') : t('export.preview.policyNoScope'),
+                                : planScopeSet(resolvedPlan) ? t('export.preview.policyMask')
+                                  : t(failedScopeFile ? 'export.preview.policyNothingMasked' : 'export.preview.policyNoScope'),
                               ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
                               ...(resolvedPlan.request.scrubPii ? [t('export.preview.policyScrubPii')] : [])
                             ].join(' · ')}
@@ -592,7 +602,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                           <span className="text-redlog-text-dim shrink-0">{t('export.preview.scope')}</span>
                           <span data-testid="export-preview-scope" className="text-right text-redlog-text">
                             {(resolvedPlan.scopeSnapshot?.targets ?? []).length === 0
-                              ? t('export.preview.scopeNone')
+                              ? t(failedScopeFile ? 'project.scope.unknown' : 'export.preview.scopeNone')
                               : resolvedPlan.scopeSnapshot.targets.join(', ')}
                           </span>
                         </div>
@@ -625,6 +635,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         was hardcoded 0 - both are gone rather than guessed. */}
                     <ScopeNotes
                       scopeSet={planScopeSet(resolvedPlan)}
+                      failedScopeFile={failedScopeFile}
                       commandsNote={resolvedPlan.request.format === 'har' ? null : commandsNote(resolvedPlan, t)}
                       onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
                       t={t}
