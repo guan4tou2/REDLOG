@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { I18nProvider, useI18n } from '../src/renderer/src/i18n'
 import BrowserPage from '../src/renderer/src/components/settings/BrowserPage'
 vi.mock('../src/renderer/src/components/settings/BrowserPanel', () => ({ default: () => <div>web-capture-settings</div> }))
 vi.mock('../src/renderer/src/components/HttpCaptureStep', () => ({ HttpCaptureStep: () => <div>https-verification-flow</div> }))
@@ -71,4 +72,19 @@ it('times out an unanswered check and ignores its late result after recovery', a
     await act(async()=>finish({connected:false}))
     expect(screen.getByText('settings.cdpConnected')).toBeTruthy()
   } finally { vi.useRealTimers() }
+})
+
+function BrowserWithLocale(): JSX.Element {
+  const { t } = useI18n()
+  return <BrowserPage config={{ browser: { cdpPort: 9229 } } as any} setConfig={vi.fn()} t={t} />
+}
+
+it.each([
+  ['win32', 'chrome.exe'],
+  ['darwin', 'open -a "Google Chrome" --args'],
+  ['linux', 'google-chrome']
+])('shows the Chrome command for %s', async (platform, command) => {
+  ;(window as any).redlog = { platform, hooks: { detect: async () => [] } }
+  await act(async () => { render(<I18nProvider><BrowserWithLocale /></I18nProvider>) })
+  expect(screen.getByText(`Launch Chrome: ${command} --remote-debugging-port=9229`)).toBeTruthy()
 })

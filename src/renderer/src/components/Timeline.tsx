@@ -2011,7 +2011,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       lanes={populatedLanes}
       followBadge={
         <FollowBadge
-          latestTs={events.length > 0 ? events[events.length - 1].timestamp : 0}
+          latestTs={events.at(-1)?.timestamp ?? null}
           isLive={atRightEdge && followMode}
           onPause={() => setFollowMode(false)}
           onResume={() => resumeFollow()}

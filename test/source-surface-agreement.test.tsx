@@ -232,7 +232,7 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
   it('2 status bar: dot partial, label still "Waiting for events…", tooltip names a failing source', async () => {
     await statusBar()
     expect(said['statusBar.dot']).toBe('partial')
-    expect(said['statusBar.label']).toBe('Waiting for events…0:00')
+    expect(said['statusBar.label']).toMatch(/^Waiting for events…1:\d\d$/)
     expect(said['statusBar.aria']).toBe('A capture source is failing — the dashboard says which\nNo events received yet')
   })
 

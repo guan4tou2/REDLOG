@@ -10,8 +10,9 @@ import { useTick } from '../lib/useTick'
 import { clientLabel } from '../../../core/http-verify'
 import { valueAtPath, type ConfigPatchOp } from '../../../core/config-patch'
 import { settingsTarget } from '../lib/navigation'
+import { captureSourceLabel } from '../lib/captureIssue'
 import { removeHookWithUndo } from '../lib/hookRemoval'
-import { formatTime, formatDateTime } from '../lib/time'
+import { formatTime, formatDateTime, formatFreshness } from '../lib/time'
 import { writeClipboard } from '../lib/clipboard'
 import { RecordTerminalFlow } from './RecordTerminalFlow'
 import { shellLabel, shellNameForHook } from '../lib/terminalActivation'
@@ -224,18 +225,6 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
     return () => { initialReadCurrent = false; unsubscribe() }
   }, [])
 
-  const SOURCE_LABEL: Record<string, string> = {
-    'terminal': t('capture.terminal'),     // RedLog's panes + the operator's own shell
-    'mitmproxy': t('capture.mitmproxy'),   // HTTP + DNS — one addon, one row
-    'agent-claude-code': t('capture.agentClaudeCode'),
-    'agent-codex': t('capture.agentCodex'),
-    'screenshot': t('capture.screenshot'),
-    // v0.6.92 W-project producers.
-    'browser-console': t('capture.browserConsole'),
-    'process-monitor': t('capture.processMonitor'),
-    'connection-monitor': t('capture.connectionMonitor'),
-    'file-watcher': t('capture.fileWatcher')
-  }
   // Green means it can record, red means it tried and failed, grey means it is
   // not set up or is switched off. No amber: amber used to mean "set up and
   // quiet", which is what a capture source looks like whenever its operator is
@@ -405,29 +394,8 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
   }
   const stateLabel = (s: string): string => t(`capture.state.${s}`)
 
-  // v0.6.98 C: freshness stripe. Pre-v0.6.98 the state chip said only
-  // "active / idle / absent" — an active source that hadn't fired in 45s
-  // looked identical to one that fired 200ms ago. Now every source shows
-  // "Ns ago" and the chip colour scales with age (green <60s, amber <5min,
-  // zinc otherwise). Absent sources still show "—" — no lastEventAt to
-  // format.
-  // v0.6.99 B: tick every 1s so the ages advance smoothly. Pre-v0.6.99
-  // the ages were computed against `capture.checkedAt` which only
-  // refreshes on the 5s health poll — visually the label sat at "5s ago"
-  // for 5 real seconds then jumped to "10s ago", which read as broken.
-  // Now we compute against Date.now() at render time and force a rerender
-  // once a second. Under-1-second precision doesn't matter for a
-  // capture-freshness readout so cadence stays cheap.
   const nowTick = useTick()
-  const fmtAge = (ts: number | null, now: number): string => {
-    if (!ts) return '—'
-    const sec = Math.max(0, Math.round((now - ts) / 1000))
-    if (sec < 60) return `${sec}s ${t('capture.ago')}`
-    const min = Math.round(sec / 60)
-    if (min < 60) return `${min}m ${t('capture.ago')}`
-    const hr = Math.round(min / 60)
-    return `${hr}h ${t('capture.ago')}`
-  }
+  const fmtAge = (ts: number | null): string => ts === null ? '—' : formatFreshness(ts, t, nowTick)
 
   // A rogue source cannot leave the headline saying 健康. The core verdict
   // grades whether capture is WORKING; this grades whether it is AUTHORISED,
@@ -510,6 +478,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
       {shown.map((s) => {
         // The core line already says this about mitmproxy; the inventory
         // row keeps its state word and controls, not a second copy.
+        const label = captureSourceLabel(s, t)
         const detail = s.id !== 'mitmproxy'
         const missing = missingPrerequisite(s)
         const note = !manage && isUnrecordedNote(s)
@@ -517,9 +486,9 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
         return (
         <div key={s.id} data-testid={`capture-row-${s.id}`} className={`flex items-center gap-2 text-xs ${note ? 'flex-wrap' : ''}`}>
           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sourcePaused ? dot('off') : s.id === 'mitmproxy' ? httpDot(http) : dot(s.state)}`} />
-          <span title={s.label ?? SOURCE_LABEL[s.id] ?? s.id} className={`flex-1 min-w-0 ${s.state === 'off' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>
-            <span className="block truncate" title={s.label ?? SOURCE_LABEL[s.id] ?? s.id}>
-              {s.label ?? SOURCE_LABEL[s.id] ?? s.id}
+          <span title={label} className={`flex-1 min-w-0 ${s.state === 'off' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>
+            <span className="block truncate" title={label}>
+              {label}
             </span>
             {/* The row says the capability; this says how far it reaches.
                 RedLog's panes always record, so the only open question on
@@ -567,7 +536,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
               coming back in through the stylesheet. */}
           {!manage && s.state !== 'unset' && s.state !== 'off' && (
             <span className="text-xs font-mono tabular-nums shrink-0 text-redlog-text-faint">
-              {fmtAge(s.lastEventAt, nowTick)}
+              {fmtAge(s.lastEventAt)}
             </span>
           )}
           {missing?.fix && (
@@ -675,7 +644,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
           sources={sources}
           proxyError={proxyErrorText(capture.managedHttpProxy, t)}
           unsavedGapEvents={capture.managedHttpProxy?.unsavedGapEvents}
-          age={(ts) => (ts === null ? '' : fmtAge(ts, nowTick))}
+          age={(ts) => (ts === null ? '' : fmtAge(ts))}
           t={t}
         />
         {cta && (

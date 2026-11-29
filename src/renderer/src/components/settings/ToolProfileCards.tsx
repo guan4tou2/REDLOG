@@ -147,8 +147,9 @@ function ToolCard({ profile, entries, problems, snapshot, loading, t }: {
 }): JSX.Element {
   const id = profile.id
   const name = text(profile.name) ?? id
-  const reason = text(profile.reason)
   const slash = id.indexOf('/')
+  const descriptionId = id === 'claude-code' || id === 'codex' ? 'aiConversation' : id
+  const reason = slash === -1 ? t(`toolCard.description.${descriptionId}`) : text(profile.reason)
   const own = entries.filter((e) => profile.executables.includes(e.command))
   const groups = groupEntries(own)
   const modes = MODES.filter((m) => own.some((e) => e.mode === m))
@@ -171,7 +172,7 @@ function ToolCard({ profile, entries, problems, snapshot, loading, t }: {
         </Row>
         <Row label={t('toolCard.capture')} testId={`tool-card-capture-${id}`}>
           {modes.map((m) => (
-            <p key={m}>{modes.length > 1 && `${t(`toolCard.mode.${m}`)}: `}{t(`toolCard.capture.${m}`)}</p>
+            <p key={m}>{modes.length > 1 && `${t(`toolCard.mode.${m}`)}: `}{m === 'pty' ? t('toolCard.capture.pty', { commandOnly: t('toolCard.capture.native') }) : t(`toolCard.capture.${m}`)}</p>
           ))}
         </Row>
         {modes.includes('pty') && (
@@ -192,8 +193,8 @@ function problemText(p: PolicyProblem, t: T): string | null {
     case 'invalid-profile': return t('toolCard.problem.invalidProfile', { profile: p.profile })
     case 'invalid-snapshot':
       return t(p.reason === 'unsupported-version' ? 'toolCard.problem.snapshotNewer' : 'toolCard.problem.snapshotUnreadable')
-    case 'invalid-overlay': return t('toolCard.problem.overlayField', { field: p.field })
-    case 'invalid-overlay-names': return t('toolCard.problem.overlayNames', { field: p.field })
+    case 'invalid-overlay': return t('toolCard.problem.overlayField', { mode: t(`toolCard.mode.${p.field}`) })
+    case 'invalid-overlay-names': return t('toolCard.problem.overlayNames', { mode: t(`toolCard.mode.${p.field}`) })
     default: return null // a conflict is on the cards it names
   }
 }

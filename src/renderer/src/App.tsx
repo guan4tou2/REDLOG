@@ -497,7 +497,7 @@ export default function App(): JSX.Element {
       {/* Above the status bar and outside the view-root: a session replay keeps
           playing here when the operator switches views (§14). */}
       <ReplayDrawer />
-      <StatusBar />
+      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
       {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} />}
       <CommandPalette
         open={paletteOpen}

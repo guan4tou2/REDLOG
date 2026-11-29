@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, cleanup, screen, within } from '@testing-library/react'
+import { act, render, cleanup, screen, within } from '@testing-library/react'
 import HooksPanel from '../src/renderer/src/components/settings/HooksPanel'
 import { isForeignShellHook } from '../src/renderer/src/lib/hookPlatform'
+import en from '../src/renderer/src/i18n/en.json'
 import type { HookInfo } from '../src/renderer/src/components/settings/SettingsShared'
 
 // Spec 060 FR-010 / US4.1: a Mac does not list PowerShell and the WSL bridge
@@ -67,4 +68,20 @@ describe('the hooks panel on macOS', () => {
     render(<HooksPanel hooks={[hook('shell-zsh')]} setHooks={() => {}} t={(k) => k} />)
     expect(screen.queryByTestId('hooks-other-platforms')).toBeNull()
   })
+})
+
+it('names the built-in Windows bash hook Git Bash and keeps the WSL hook distinct', async () => {
+  try {
+    const hooks = [hook('shell-bash', { name: 'Bash Shell' }), hook('shell-wsl', { name: 'WSL Bash' })]
+    ;(window as unknown as { redlog: unknown }).redlog = {
+      platform: 'win32',
+      hooks: { detect: async () => hooks, terminalPolicy: async () => null }
+    }
+    await act(async () => {
+      render(<HooksPanel hooks={hooks} setHooks={() => {}} t={(k) => (en as Record<string, string>)[k] ?? k} />)
+    })
+    expect(screen.getByText('Git Bash')).toBeTruthy()
+    expect(screen.getByText('WSL Bash')).toBeTruthy()
+    expect(screen.queryByText('Bash Shell')).toBeNull()
+  } finally { cleanup() }
 })

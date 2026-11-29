@@ -101,3 +101,18 @@ describe('HTTP History duration cell', () => {
     expect(durations()).toEqual(['900 ms', '5000 ms', '123456 ms'])
   })
 })
+
+it('shows time today, month and day for older requests, and the full timestamp in the title', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const now = new Date('2026-11-30T00:00:00')
+    vi.setSystemTime(now)
+    await draw([...flowRows('yesterday', now.getTime() - 1000, 10), ...flowRows('today', now.getTime(), 10)])
+    const today = screen.getByTitle('2026-11-30 00:00:00')
+    const yesterday = screen.getByTitle('2026-11-29 23:59:59')
+    expect(today.textContent).toBe('00:00:00')
+    expect(yesterday.textContent).toBe('11-29 23:59:59')
+    expect(yesterday.classList.contains('truncate')).toBe(false)
+    expect(yesterday.classList.contains('whitespace-nowrap')).toBe(true)
+  } finally { vi.useRealTimers() }
+})

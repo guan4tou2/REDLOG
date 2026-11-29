@@ -118,6 +118,7 @@ describeDB('capture-health', () => {
     // The one silence that still means something: this producer says it is
     // running, every 15 seconds, and is delivering nothing. That is a fault —
     // and it is the only clock left in the verdict.
+    expect(pcap?.stalled).toBe(true)
     expect(h.verdict).toBe('partial')
   })
 

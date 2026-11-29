@@ -6,6 +6,7 @@ import { compileClassPolicy, knownProfiles } from '../src/core/terminal-class'
 import type { ToolDetectionSnapshot, EnvironmentDetection, ProfileDetection } from '../src/core/tool-detection'
 import { formatDateTime } from '../src/renderer/src/lib/time'
 import en from '../src/renderer/src/i18n/en.json'
+import zh from '../src/renderer/src/i18n/zh-TW.json'
 
 // #499 PR C, slice 1: one card per tool profile, built from what the compiler
 // and the detector already say. Four things are kept apart on purpose: the
@@ -46,8 +47,9 @@ const snapshot = (...environments: EnvironmentDetection[]): ToolDetectionSnapsho
 interface Bridge {
   policy?: unknown
   snap?: ToolDetectionSnapshot
+  translate?: typeof t
 }
-function draw({ policy = policyFor(), snap = snapshot() }: Bridge = {}) {
+function draw({ policy = policyFor(), snap = snapshot(), translate = t }: Bridge = {}) {
   const rescan = vi.fn(async (_reason: string) => snap)
   const detect = vi.fn(async () => snap)
   ;(window as unknown as { redlog: unknown }).redlog = {
@@ -59,7 +61,7 @@ function draw({ policy = policyFor(), snap = snapshot() }: Bridge = {}) {
     },
     tools: { detection: detect, rescan }
   }
-  render(<HooksPanel hooks={[]} setHooks={() => {}} t={t} />)
+  render(<HooksPanel hooks={[]} setHooks={() => {}} t={translate} />)
   return { rescan, detect }
 }
 
@@ -95,7 +97,7 @@ describe('a tool profile card', () => {
     draw({ snap: snapshot(env({ id: 'app:linux', source: 'app', profiles: [none] })) })
     const c = within(await card('Vim'))
     expect(c.getByTestId('tool-card-detection-vim').textContent).toContain('Not found on PATH')
-    expect(c.getByTestId('tool-card-mode-vim').textContent).toContain('Native')
+    expect(c.getByTestId('tool-card-mode-vim').textContent).toContain('Command and exit code')
     expect(c.getByTestId('tool-card-mode-vim').textContent).toContain('vim')
     const whole = (await card('Vim')).textContent ?? ''
     expect(whole).not.toMatch(/\b(off|disabled|inactive|not enabled|unsupported)\b/i)
@@ -117,7 +119,7 @@ describe('a tool profile card', () => {
     draw({ policy: policyFor(plugin([acme()], { ssh: 'ssh' })) })
     const ssh = within(await card('SSH'))
     const conflict = ssh.getByTestId('tool-card-conflict-ssh-ssh').textContent ?? ''
-    expect(conflict).toContain('ssh is claimed by ssh (PTY), acme/ssh2 (Native)')
+    expect(conflict).toContain('ssh is claimed by ssh (PTY), acme/ssh2 (Command and exit code)')
     expect(conflict).toContain('ssh kept it')
     expect(ssh.getByTestId('tool-card-mode-ssh').textContent).toContain('PTY')
     const other = within(await card('Acme SSH'))
@@ -138,18 +140,16 @@ describe('a tool profile card', () => {
     expect(screen.getByTestId('tool-profile-problems').textContent).toContain('Profile acme/bad is not usable and was skipped.')
   })
 
-  it('tells a pty command in bash that it runs native, with the recorded reason, apart from the policy', async () => {
+  it('describes what zsh and bash capture for a PTY command', async () => {
     draw()
     const ssh = within(await card('SSH'))
     const policy = ssh.getByTestId('tool-card-mode-ssh').textContent ?? ''
     const captured = ssh.getByTestId('tool-card-capture-ssh').textContent ?? ''
     expect(policy).toContain('PTY')
     expect(captured).toContain('bash')
-    expect(captured).toContain('no PTY wrapper')
-    expect(captured).toContain('capture_reason no-pty-wrapper')
-    expect(captured).toContain('zsh')
-    // classification and capture are different statements, and neither is "supported"
-    expect(policy).not.toContain('no-pty-wrapper')
+    expect(captured).toContain('zsh records the terminal session')
+    expect(captured).toContain('Records the command and its exit code, not its output')
+    expect(captured).not.toMatch(/capture_mode|capture_reason|native|wrapper/i)
     expect((await card('SSH')).textContent).not.toMatch(/supported/i)
     expect(ssh.getByTestId('tool-card-limits-ssh').textContent).toContain('Ctrl-Z')
   })
@@ -165,9 +165,23 @@ describe('a tool profile card', () => {
     draw({ policy: policyFor(plugin([acme({ id: 'acme/other', executables: ['acmetool'], mode: 'pty' })]), { relayed: ['vim'] }) })
     const vim = within(await card('Vim'))
     expect(vim.getByTestId('tool-card-origin-vim').textContent).toBe('Shipped with RedLog')
-    expect(vim.getByTestId('tool-card-mode-vim').textContent).toMatch(/Relayed.*Your override/)
+    expect(vim.getByTestId('tool-card-mode-vim').textContent).toMatch(/With output.*Your override/)
     const p = within(await card('Acme SSH'))
     expect(p.getByTestId('tool-card-origin-acme/other').textContent).toBe('Plugin acme')
+  })
+
+  it('resolves every built-in profile description in both locale files', async () => {
+    const english = en as Record<string, string>
+    const chinese = zh as Record<string, string>
+    draw({ translate: (key, vars) => chinese[key] ?? t(key, vars) })
+    for (const profile of knownProfiles()) {
+      const keys = Object.keys(english).filter((key) =>
+        key.startsWith('toolCard.description.') && english[key] === profile.reason)
+      expect(keys, profile.id).toHaveLength(1)
+      const translation = chinese[keys[0]]
+      expect(translation, profile.id).toBeTruthy()
+      expect((await card(profile.name)).textContent).toContain(translation)
+    }
   })
 
   it('draws a plugin author’s text as text', async () => {
@@ -205,8 +219,8 @@ describe('a tool profile card', () => {
   it('keeps the commands that have no profile, which the old list showed', async () => {
     draw({ policy: policyFor(null, { native: ['mytool'] }) })
     const other = await screen.findByTestId('tool-profile-others')
-    expect(other.textContent).toMatch(/Native.*Shipped default.*nc/)
-    expect(other.textContent).toMatch(/Native.*Your override.*mytool/)
+    expect(other.textContent).toMatch(/Command and exit code.*Shipped default.*nc/)
+    expect(other.textContent).toMatch(/Command and exit code.*Your override.*mytool/)
     expect(other.textContent).not.toMatch(/\bvim\b/)
   })
 

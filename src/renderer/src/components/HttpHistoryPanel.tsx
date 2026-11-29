@@ -8,7 +8,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useI18n } from '../i18n'
-import { formatWhen, formatSize, formatElapsedMs } from '../lib/time'
+import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { usePanelHeight } from '../hooks/usePanelHeight'
 import { useKeepScroll } from '../lib/useKeepScroll'
@@ -525,7 +525,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
             {/* Opaque: at 95% the rows scrolled under it showed through the header. */}
             <thead className="sticky top-0 whitespace-nowrap bg-redlog-surface z-10">
               <tr className="text-redlog-text-dim uppercase tracking-wider text-left">
-                <th className="pl-pad pr-2 py-1.5 font-medium w-24" aria-sort={ariaSort('timestamp')}>
+                <th className="pl-pad pr-2 py-1.5 font-medium w-36" aria-sort={ariaSort('timestamp')}>
                   <Button level="quiet" size="compact" onClick={() => toggleSort('timestamp')}>{t('httpHistory.colWhen')}{sortArrow('timestamp')}</Button>
                 </th>
                 <th className="px-2 py-1.5 font-medium w-20">{t('httpHistory.colMethod')}</th>
@@ -584,7 +584,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     className="border-b border-redlog-border-subtle/30 hover:bg-redlog-elevated/30 cursor-pointer focus-visible:outline-none focus-visible:bg-redlog-elevated/50"
                     onClick={() => { rowProps.onClick(); openDetail(eventId) }}
                   >
-                    <td className="pl-pad pr-2 py-1 text-redlog-text-faint tabular-nums truncate" title={formatWhen(f.timestamp, { seconds: true })}>{formatWhen(f.timestamp, { seconds: true })}</td>
+                    <td className="pl-pad pr-2 py-1 text-redlog-text-faint tabular-nums whitespace-nowrap" title={formatDateTime(f.timestamp, { seconds: true })}>{formatWhen(f.timestamp, { seconds: true, year: false })}</td>
                     <td className={`px-2 py-1 font-semibold truncate ${methodClass}`} title={f.method}>{f.method}</td>
                     <td className={`px-2 py-1 truncate ${statusClass}`} title={String(f.status ?? '—')}>{f.status ?? '—'}</td>
                     <td className={`pl-2 ${columns.hostApart || columns.detail ? 'pr-2' : 'pr-pad'} py-1 text-redlog-text-dim`}>
