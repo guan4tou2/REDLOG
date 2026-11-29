@@ -95,7 +95,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   useEffect(() => window.redlog.events.onNewBatch(() => setNewEvents(true)), [])
   const refresh = (): void => { setNewEvents(false); setError(null); read.retry() }
   const page = read.state.value
-  // A hidden list does not poll; shown again, it reads the status at once.
+  // When shown again, the list resumes polling and reads status within a second.
   const behind = useBodyIndexCatchUp(active ? page?.bodyCoverage?.behind : undefined, refresh)
   const readerIndex = page && readerId !== null ? page.items.findIndex(item => item.id === readerId) : -1
   // Stepping past the last loaded operation loads the next page, then reads on.

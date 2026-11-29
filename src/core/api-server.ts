@@ -496,6 +496,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
           events: page.items.map(withoutRowId),
           hasMore: page.hasMore,
           nextCursor: page.nextCursor,
+          ...(page.bodyCoverage?.behind ? { behind: page.bodyCoverage.behind } : {}),
           ...(page.toolSession ? { toolSession: page.toolSession } : {})
         })
       } catch (e) {

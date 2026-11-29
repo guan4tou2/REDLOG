@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -55,6 +56,17 @@ function expectUnbudgetedState(): void {
   fs.rmSync(indexFile())
   terms('earlyword')
   expect(state()).toEqual(sliced)
+}
+
+function pruneFirst(): void {
+  fs.rmSync(path.join(dir, 'http-bodies', first.file))
+  idx.pruneHttpBodyIndex(first.sha256, dir)
+}
+
+function linkGhost(ref: typeof first): void {
+  idx.linkHttpBodyEvent({ id: 'ghost', engagementId: 'project', agentType: 'scanner', data: {
+    subtype: 'http_response', response_body_ref: ref
+  } }, dir)
 }
 
 function start({ inlineMs = 1, onError }: { inlineMs?: number; onError?: (error: unknown) => void } = {}) {
@@ -141,6 +153,55 @@ sqlite.describe('saved content index catch-up', () => {
     expectUnbudgetedState()
   })
 
+  it('loads slice rows by primary key from a batch of content-index rowids', () => {
+    const prepare = vi.spyOn(Database.prototype, 'prepare')
+    idx._syncSlice(dir, N)
+    const statements = prepare.mock.calls.map(([sql]) => sql).filter(sql => sql.startsWith('SELECT id,data,agent_type'))
+    prepare.mockRestore()
+
+    expect(statements).toHaveLength(2)
+    for (const [i, table] of ['events', 'events_logged'].entries()) {
+      const details = (db.getDB().prepare(`EXPLAIN QUERY PLAN ${statements[i]}`).all('[]', 0, Number.MAX_SAFE_INTEGER, 256) as { detail: string }[])
+        .map(({ detail }) => detail)
+      const primaryKey = `SEARCH ${table} USING INTEGER PRIMARY KEY (rowid=?)`
+      const reads = details.filter(detail => /^(SCAN|SEARCH) (events|events_logged)\b/.test(detail))
+      expect(reads).toContain(primaryKey)
+      expect(reads.some(detail => detail.includes(`USING INDEX idx_${table}_content_refs`))).toBe(true)
+      expect(reads.every(detail => detail === primaryKey || detail.includes(`USING INDEX idx_${table}_content_refs`))).toBe(true)
+    }
+  })
+
+  it('can stop on a superseded transcript row in the next batch and count it without linking it', () => {
+    const source = db.getDB(), file = 'agent-transcripts/chat.jsonl'
+    const filler = 256 - N / 2
+    const ref = savedBody(dir, 'fillerword')
+    source.transaction(() => {
+      for (let i = 0; i < filler; i++) savedResponse(`filler-${i}`, { response_body_ref: ref })
+    })()
+    fs.mkdirSync(path.join(dir, 'agent-transcripts'))
+    const insert = source.prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at)
+      VALUES (?,1,'project','capture','operator','agent','transcript_snapshot','host',?,?)`)
+    const prefix = '{"line":"prefixword"}\n'
+    const snapshot = (id: string, text: string, created: number): number => Number(insert.run(id, JSON.stringify({
+      subtype: 'transcript_snapshot', snapshot_path: file, cumulative_bytes: Buffer.byteLength(text),
+      cumulative_sha256: createHash('sha256').update(text).digest('hex')
+    }), created).lastInsertRowid)
+    const older = snapshot('older-prefix', prefix, 1)
+    const full = prefix + '{"line":"latestword"}\n'
+    snapshot('latest-prefix', full, 2)
+    fs.writeFileSync(path.join(dir, file), full)
+
+    expect(idx._syncSlice(dir, N + filler + 1)).toBe(false)
+    readIndex(index => {
+      const { value } = index.prepare("SELECT value FROM body_index_meta WHERE key='mark'").get() as { value: string }
+      expect(JSON.parse(value).tiers[1]).toEqual({ n: 257, max: older, idAtMax: 'older-prefix' })
+      expect(index.prepare("SELECT event_id FROM body_event_refs WHERE event_id IN ('older-prefix','latest-prefix')").all()).toEqual([])
+    })
+    drain(start())
+    expect(terms('prefixword')).toEqual(['latest-prefix'])
+    expectUnbudgetedState()
+  })
+
   it('searches the covered prefix within the inline budget and counts the tail', () => {
     const queue = start()
     step(queue)
@@ -212,10 +273,67 @@ sqlite.describe('saved content index catch-up', () => {
   it('catches up after prune forgets the watermark between slices', () => {
     const queue = start()
     step(queue)
-    fs.rmSync(path.join(dir, 'http-bodies', first.file))
-    idx.pruneHttpBodyIndex(first.sha256, dir)
+    pruneFirst()
     drain(queue)
     expect(state().find(ref => ref.event_id === eventId(0))?.status).toBe('missing')
+    expectUnbudgetedState()
+  })
+
+  it('sweeps unpositioned and out-of-range refs at the end of a walk after rowid reuse', () => {
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    linkGhost(savedBody(dir, 'ghostword'))
+    expect(state()).toContainEqual(expect.objectContaining({ event_id: 'ghost', tier: null, row: null, status: 'indexed' }))
+    const source = db.getDB()
+    const top = source.prepare('SELECT rowid FROM events_logged ORDER BY rowid DESC LIMIT 2').all() as [{ rowid: number }, { rowid: number }]
+    source.prepare('DELETE FROM events_logged WHERE rowid IN (?,?)').run(top[0].rowid, top[1].rowid)
+    savedResponse('replacement', { response_body_ref: savedBody(dir, 'replacementword') })
+    expect(source.prepare("SELECT rowid FROM events_logged WHERE id='replacement'").get()).toEqual(top[1])
+    pruneFirst()
+
+    drain(start())
+    expect(state().map(ref => ref.event_id)).not.toContain('ghost')
+    expect(terms('lateword')).toEqual([])
+    expect(terms('inlineword')).toEqual([])
+    expect(terms('replacementword')).toEqual(['replacement'])
+    expectUnbudgetedState()
+  })
+
+  it.each(['unbudgeted', 'with an inline budget'])('restarts a walk for a missing ghost ref (%s)', mode => {
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    const queue = mode === 'unbudgeted' ? null : start()
+    if (queue) drain(queue)
+    const missing = savedBody(dir, 'missingghostword')
+    fs.rmSync(path.join(dir, 'http-bodies', missing.file))
+    linkGhost(missing)
+    expect(state()).toContainEqual(expect.objectContaining({ event_id: 'ghost', status: 'missing' }))
+
+    const restarted = cost(() => terms('lateword'))
+    if (queue) {
+      expect(restarted.result).toEqual([])
+      expect(readIndex(markCount)).toBe(1)
+      expect(readIndex(walking)).toBe(true)
+      expect(idx.bodySearchCoverage().behind).toEqual({ rows: N - 1, total: N })
+      drain(queue)
+    } else {
+      expect(restarted.rows).toBe(N)
+      expect(restarted.result).toEqual([eventId(N - 1)])
+    }
+    expect(state().map(ref => ref.event_id)).not.toContain('ghost')
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    expect(idx.bodySearchCoverage().behind).toBeUndefined()
+  })
+
+  it('sweeps a deleted middle row in the slice that covers its position', () => {
+    const middle = eventId(N / 2 + 3)
+    expect(terms(`payload${N / 2 + 3}`)).toEqual([middle])
+    db.getDB().prepare('DELETE FROM events_logged WHERE id=?').run(middle)
+    pruneFirst()
+
+    const queue = start()
+    for (let i = 0; i <= N / 2 / SLICE; i++) step(queue)
+    expect(readIndex(walking)).toBe(true)
+    expect(state().map(ref => ref.event_id)).not.toContain(middle)
+    drain(queue)
     expectUnbudgetedState()
   })
 
@@ -254,17 +372,23 @@ sqlite.describe('saved content index catch-up', () => {
     expect(idx.bodySearchCoverage().behind).toBeUndefined()
   })
 
-  it('reports an unexpected slice error without throwing and restarts on search', () => {
+  it('clears behind on an unexpected slice error and restarts on search', () => {
     const onError = vi.fn(), queue = start({ onError })
+    expect(search('lateword').bodyCoverage?.behind).toEqual({ rows: N - 1, total: N })
     const failure = new Error('link failed unexpectedly')
     const prepare = Database.prototype.prepare
     const spy = vi.spyOn(Database.prototype, 'prepare').mockImplementation(function (this: Database.Database, sql: string) {
-      if (sql.startsWith('SELECT ref,raw_docs,decoded_docs,status,reason,tier,row,pos,')) throw failure
+      if (sql.startsWith('SELECT id,data,agent_type')) throw failure
       return prepare.call(this, sql)
     })
     try { expect(queue.shift()!).not.toThrow() } finally { spy.mockRestore() }
     expect(onError).toHaveBeenCalledExactlyOnceWith(failure)
     expect(queue).toHaveLength(0)
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
+    // Coverage uses the TEMP read plan again. The tail still has pending refs.
+    const coverage = idx.bodySearchCoverage()
+    expect(coverage.behind).toBeUndefined()
+    expect(coverage.pending).toBeGreaterThan(0)
     expect(terms('earlyword')).toEqual([eventId(0)])
     expect(queue).toHaveLength(1)
     drain(queue)

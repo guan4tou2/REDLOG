@@ -228,8 +228,8 @@ export function _extraLayout(projectDir = getProjectDir()): { refs: Array<RefDoc
 /** The shared index is written only through main's read-write source
  *  connection. On a read-only one (the export worker) its writers do nothing:
  *  none of them is reached there today, and a throw on a path an export can
- *  reach would fail the export. Nothing is lost: main's next sync re-checks
- *  every file and re-links what ingest would have. */
+ *  reach would fail the export. Main's search sync rechecks files and
+ *  re-links changed refs. Background slices skip that recheck. */
 function readOnlySource(): boolean {
   try { return getDB().readonly } catch { return false }
 }
@@ -585,10 +585,19 @@ function latestSnapshots(snapshot?: ExportSnapshot): Latest[] {
 /** A transcript snapshot row counts only when its id is in the bound JSON list of latest prefixes. */
 const ONLY_LATEST_PREFIX = "(agent_type<>'agent' OR coalesce(subtype,'')<>'transcript_snapshot' OR id IN (SELECT value FROM json_each(?)))"
 interface ContentRow { id: string; data: string; agent_type: string; r: number; engagement_id: string | null }
-/** The content-ref rows in one tier's range, using only the latest transcript prefixes. */
-function rows(table: Tier, after: number, upTo: number, latest: string): IterableIterator<ContentRow> {
-  return getDB().prepare(`SELECT id,data,agent_type,rowid AS r,engagement_id FROM ${table} INDEXED BY idx_${table}_content_refs WHERE rowid<=? AND rowid>? AND (${BODY_SOURCE_PREDICATE})
-    AND ${ONLY_LATEST_PREFIX} ORDER BY rowid`).iterate(upTo, after, latest) as IterableIterator<ContentRow>
+/** `linked`: 0 for a transcript prefix that is not the latest of its file.
+ *  It is a content-ref row and counts as one, but holds no ref. */
+type WalkRow = ContentRow & { linked: number }
+/** Select a batch of rowids from the content-ref index, then fetch source
+ *  rows lazily in rowid order. The sort holds rowids only. Every content-ref
+ *  row of the range comes back, so a caller can count them; the index does
+ *  not hold what ONLY_LATEST_PREFIX reads, so that rule is a column here and
+ *  not a filter. */
+function rows(table: Tier, after: number, upTo: number, limit: number, latest: string): IterableIterator<WalkRow> {
+  return getDB().prepare(`SELECT id,data,agent_type,rowid AS r,engagement_id,${ONLY_LATEST_PREFIX} AS linked FROM ${table}
+    WHERE rowid IN (SELECT rowid FROM ${table} INDEXED BY idx_${table}_content_refs
+      WHERE rowid>? AND rowid<=? AND (${BODY_SOURCE_PREDICATE}) ORDER BY rowid LIMIT ?)
+    ORDER BY rowid`).iterate(latest, after, upTo, limit) as IterableIterator<WalkRow>
 }
 function countRows(table: Tier, after: number, upTo: number): number {
   return (getDB().prepare(`SELECT count(*) AS n FROM ${table} INDEXED BY idx_${table}_content_refs WHERE rowid<=? AND rowid>? AND (${BODY_SOURCE_PREDICATE})`)
@@ -643,11 +652,15 @@ function sourceState(mark: Mark | null): TierState[] {
 }
 /** Advance the live watermark in one IMMEDIATE transaction. An intact prefix
  *  lets sync start at the mark; a missing or invalid prefix starts a walk at
- *  zero. Both paths link the same tail, stopping only after a whole source
- *  row. Each walk slice drops unseen refs in the ranges it covered, and the
+ *  zero. Both paths read the tail in rowid batches (one batch without a
+ *  budget) and consult the budget after each row, even a skipped prefix.
+ *  Each walk slice drops unseen refs in the ranges it covered, and the
  *  last drops refs with no source position or beyond the end. A search that
  *  finishes an incremental sync also rechecks files; an untraceable ref
- *  starts a walk in the same transaction.
+ *  starts a walk in the same transaction. A slice's fixed work is two
+ *  index-only passes proportional to the content-ref rows: sourceState and
+ *  the batch's rowid list (about 6 ms at 48,000 rows here). Restarting repeats
+ *  sourceState, and a slice that reaches another batch reads another list.
  */
 function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boolean } = {}): boolean {
   try {
@@ -676,7 +689,7 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
         restart = latest.some(l => !held.has(l.id) && l.r <= covered[TIERS.indexOf(l.tier)].max)
         if (!restart) for (const id of heldIds) if (!wanted.has(id)) dropRefs(db, 'event_id=?', id)
       }
-      const wanted = JSON.stringify(latestIds)
+      const wanted = JSON.stringify(latestIds), limit = options.stop ? 256 : -1
       for (;;) {
         if (restart || !mark) {
           mark = { latest: latestIds, tiers: TIERS.map(() => ({ n: 0, max: 0, idAtMax: null })) }
@@ -692,20 +705,28 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
         let stopped = false
         for (const [i, table] of TIERS.entries()) {
           const before = mark.tiers[i], { n, max, idAtMax } = tiers[i]
-          let last: ContentRow | undefined
-          for (const row of rows(table, before.max, max, wanted)) {
-            const refs = linkRow(row, projectDir, table)
-            if (seen) for (const ref of refs) seen.run(row.id, ref.slot)
-            if (options.stop?.()) { last = row; break }
-          }
-          // Breaking the loop also closes the source iterator, so the
-          // writable source connection can accept ingest before the next slice.
-          const covered = last ? { n: before.n + countRows(table, before.max, last.r), max: last.r, idAtMax: last.id } : { n, max, idAtMax }
+          let cursor = before.max, id = before.idAtMax, yielded = 0, batchRows: number
+          do {
+            batchRows = 0
+            for (const row of rows(table, cursor, max, limit, wanted)) {
+              cursor = row.r
+              id = row.id
+              batchRows++
+              if (row.linked) {
+                const refs = linkRow(row, projectDir, table)
+                if (seen) for (const ref of refs) seen.run(row.id, ref.slot)
+              }
+              // Breaking closes the source iterator before the next write.
+              if (options.stop?.()) { stopped = true; break }
+            }
+            yielded += batchRows
+          } while (!stopped && batchRows === limit)
+          const covered = stopped ? { n: before.n + yielded, max: cursor, idAtMax: id } : { n, max, idAtMax }
           next.tiers[i] = covered
           if (seen && covered.max > before.max) dropRefs(db, `tier=? AND row>? AND row<=? AND NOT EXISTS(SELECT 1 FROM body_seen s WHERE s.event_id=body_event_refs.event_id AND s.slot=body_event_refs.slot)`, table, before.max, covered.max)
           // Stopping on the last row can leave one empty turn to finish
           // the walk without spending more of this slice's budget.
-          if (last) { stopped = true; break }
+          if (stopped) break
         }
         if (!stopped) {
           if (walk) {
