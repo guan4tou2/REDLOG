@@ -6,6 +6,7 @@
 // coloured ticks beside them hidden from assistive tech (colour is never the
 // only carrier — UIUX-STANDARD §1, §8).
 
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
@@ -13,7 +14,7 @@ import OverlayApp from '../src/renderer/src/OverlayApp'
 
 const unsub = (): void => {}
 
-function install(o: { safety?: 'safe' | 'exposed' | 'unknown'; prefs?: Record<string, unknown> } = {}): void {
+function install(o: { safety?: 'safe' | 'exposed' | 'unknown'; recording?: boolean; prefs?: Record<string, unknown> } = {}): void {
   ;(window as unknown as { redlog: unknown }).redlog = {
     overlay: {
       autosize: vi.fn(), hide: vi.fn(), mouseEnter: vi.fn(), mouseLeave: vi.fn(), setPassThrough: vi.fn(),
@@ -21,7 +22,7 @@ function install(o: { safety?: 'safe' | 'exposed' | 'unknown'; prefs?: Record<st
     },
     config: { getPrefs: async () => ({ showMarkButton: true, ...o.prefs }) },
     ip: { getStatus: async () => ({ externalIP: '203.0.113.7', internalIP: '10.8.0.3', ipSafety: o.safety ?? 'safe', lastCheck: Date.now(), error: null }), onStatus: () => unsub },
-    recording: { get: async () => true, onChange: () => unsub },
+    recording: { get: async () => o.recording ?? true, onChange: () => unsub },
     pivots: { getActive: async () => [], onChange: () => unsub }
   }
 }
@@ -31,9 +32,25 @@ async function mount(): Promise<void> {
 }
 const frame = (): HTMLElement => screen.getByTestId('hud-frame')
 const corners = (): HTMLElement[] => screen.getAllByTestId('hud-corner')
+const tick = (id: string): HTMLElement => screen.getByTestId(id).previousElementSibling as HTMLElement
 
 beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en') })
-afterEach(() => { cleanup(); window.localStorage.clear() })
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  window.localStorage.clear()
+})
+
+function mockMotion(matches: boolean): (reduce: boolean) => void {
+  const query = Object.assign(new EventTarget(), { matches })
+  vi.stubGlobal('matchMedia', vi.fn(() => query))
+  return (reduce) => {
+    query.matches = reduce
+    query.dispatchEvent(new Event('change'))
+  }
+}
 
 it('makes expand, hide and every action a focusable button with a name', async () => {
   install(); await mount()
@@ -110,9 +127,102 @@ it('draws solid corners when click-through is off', async () => {
   for (const c of corners()) expect(c.style.borderStyle).toBe('solid')
 })
 
-// The overlay loads no app stylesheet, so the app-wide reduced-motion rule does
-// not reach it; its own style block has to carry one.
-it('stops its animations under prefers-reduced-motion', async () => {
+it('steps the recording and exposed ticks at their own cadence', async () => {
+  vi.useFakeTimers()
+  install({ safety: 'exposed' }); await mount()
+  const rec = tick('hud-rec')
+  const ip = tick('hud-ip-state')
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  vi.advanceTimersByTime(549)
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  vi.advanceTimersByTime(1)
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '1'])
+  vi.advanceTimersByTime(150)
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '0.35'])
+  act(() => vi.advanceTimersByTime(700))
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  for (const el of [rec, ip]) {
+    expect(el.style.animation).toBe('')
+    expect(el.style.transition).toBe('')
+  }
+})
+
+it('keeps ticks solid under reduced motion and follows preference changes', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  const clearInterval = vi.spyOn(window, 'clearInterval')
+  const setReducedMotion = mockMotion(true)
+  install({ safety: 'exposed' }); await mount()
+  expect(window.matchMedia).toHaveBeenCalledWith('(prefers-reduced-motion: reduce)')
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000]) // HUD freshness
+  const rec = tick('hud-rec')
+  const ip = tick('hud-ip-state')
+  vi.advanceTimersByTime(700)
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+
+  setReducedMotion(false)
+  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700])
+  act(() => vi.advanceTimersByTime(700))
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '0.35'])
+  setReducedMotion(true)
+  for (const { value } of setInterval.mock.results.slice(1)) {
+    expect(clearInterval).toHaveBeenCalledWith(value)
+  }
+  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+})
+
+it('does not schedule an interval for paused recording or a safe IP', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  install({ recording: false }); await mount()
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000])
+  expect([tick('hud-rec').style.opacity, tick('hud-ip-state').style.opacity]).toEqual(['1', '1'])
+})
+
+it('pauses the tick intervals while hidden, restarts them on show and clears them on unmount', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  const clearInterval = vi.spyOn(window, 'clearInterval')
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  install({ safety: 'exposed' }); await mount()
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000])
+
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700])
+  vi.advanceTimersByTime(700)
+  expect(tick('hud-rec').style.opacity).toBe('0.15')
+
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  for (const { value } of setInterval.mock.results.slice(1)) {
+    expect(clearInterval).toHaveBeenCalledWith(value)
+  }
+  expect(tick('hud-rec').style.opacity).toBe('1')
+
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(setInterval.mock.calls.slice(3).map(([, ms]) => ms)).toEqual([550, 700])
+  cleanup()
+  for (const { value } of setInterval.mock.results.slice(3)) {
+    expect(clearInterval).toHaveBeenCalledWith(value)
+  }
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(setInterval).toHaveBeenCalledTimes(5)
+})
+
+it('keeps infinite animations off the recording and exposed ticks in the source', () => {
+  const source = readFileSync('src/renderer/src/OverlayApp.tsx', 'utf8')
+  const ticks = source.match(/<[^\n]+(?=\n\s*<span data-testid="hud-(?:rec|ip-state)")/g) ?? []
+  expect(ticks).toHaveLength(2)
+  expect(source).not.toMatch(/@keyframes\s+(?:blinkRec|pulse)\b/)
+  const component = source.slice(source.indexOf('function HudTick('), source.indexOf('export default function OverlayApp('))
+  expect(component).toContain('return <span')
+  for (const code of [...ticks, component]) expect(code).not.toMatch(/animation:[^\n]*\binfinite\b/)
+})
+
+// The overlay loads no app stylesheet, so the alarm needs its own CSS rule.
+it('stops the alarm animations under prefers-reduced-motion', async () => {
   install({ safety: 'exposed' }); await mount()
   const css = Array.from(document.querySelectorAll('style')).map((st) => st.textContent).join('\n')
   const rule = /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.hudMotion\s*\{\s*animation:\s*none !important;/
