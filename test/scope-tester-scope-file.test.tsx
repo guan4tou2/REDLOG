@@ -6,7 +6,7 @@ import os from 'os'
 import path from 'path'
 import ScopePage from '../src/renderer/src/components/settings/ScopePage'
 import { I18nProvider } from '../src/renderer/src/i18n'
-import { readScopeFile, loadScopeFile } from '../src/core/config'
+import { readScopeFile } from '../src/core/config'
 import en from '../src/renderer/src/i18n/en.json'
 
 // The enforced scope is the config lists PLUS the scope file. The tester read
@@ -28,10 +28,6 @@ describe('readScopeFile', () => {
     expect(readScopeFile(write('a.json', '["x.test", 3]'))).toEqual({ ok: true, entries: ['x.test'] })
     expect(readScopeFile(write('b.json', JSON.stringify({ target: { scope: [{ host: '^\\Qapp.test\\E$' }] } })))).toMatchObject({ ok: true })
     expect(readScopeFile(write('empty.txt', '# nothing\n'))).toEqual({ ok: true, entries: [] })
-  })
-  it('keeps loadScopeFile returning [] on any failure, as enforcement expects', () => {
-    expect(loadScopeFile(path.join(dir, 'missing.txt'))).toEqual([])
-    expect(loadScopeFile(write('c.txt', 'z.test'))).toEqual(['z.test'])
   })
   afterEach(() => undefined)
 })

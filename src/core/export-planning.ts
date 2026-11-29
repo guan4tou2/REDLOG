@@ -1,6 +1,6 @@
 import { isPersonalDomain } from './scope-evaluator'
 import type { ProjectMeta } from './project-manager'
-import { loadConfig, snapshotScope } from './config'
+import { loadConfig, personalDomainsForScope, snapshotScope } from './config'
 import { getDoNotExportIds } from './db/do-not-export'
 import { isOutOfScope, isUnclassifiedScope } from './scope-sanitize'
 import { redactEventForExport, scopeMaskChanges, type RedactExportOpts } from './redact-export'
@@ -25,7 +25,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   const scope = {
     targets: scopeSnap.targets,
     excludeTargets: scopeSnap.excludeTargets,
-    personalDomains: scopeSnap.personalDomains
+    personalDomains: personalDomainsForScope(scopeSnap)
   }
   const doNotExportIds = getDoNotExportIds()
   const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
@@ -118,10 +118,10 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     projectId: project.id,
     request,
     snapshot,
+    scopeFile: scopeSnap.scopeFile,
+    scopeFileState: scopeSnap.scopeFileState,
     scopeSnapshot: {
-      targets: scopeSnap.targets,
-      excludeTargets: scopeSnap.excludeTargets,
-      personalDomains: scopeSnap.personalDomains,
+      ...scope,
       ...(scopeSnap.scopeFileSha256 ? { sourceHash: scopeSnap.scopeFileSha256 } : {})
     },
     counts: {

@@ -34,6 +34,49 @@ const SR_ONLY: React.CSSProperties = {
  *  these keys the same way (zh-TW strings already say "Esc"). */
 const KEYCAP = { enter: '⏎', esc: 'Esc' } as const
 
+function HudTick({ active, intervalMs, dimOpacity, style }: {
+  active: boolean
+  intervalMs: number
+  dimOpacity: number
+  style: React.CSSProperties
+}): JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    const tick = ref.current
+    if (!active || !tick) return
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    let interval: number | undefined
+
+    const stop = (): void => {
+      if (interval !== undefined) window.clearInterval(interval)
+      interval = undefined
+      tick.style.opacity = '1'
+    }
+    const sync = (): void => {
+      if (document.hidden || motion?.matches) {
+        stop()
+      } else if (interval === undefined) {
+        // A discrete DOM update avoids both a continuous animation and a React render.
+        interval = window.setInterval(() => {
+          tick.style.opacity = tick.style.opacity === '1' ? String(dimOpacity) : '1'
+        }, intervalMs)
+      }
+    }
+
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    motion?.addEventListener('change', sync)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      motion?.removeEventListener('change', sync)
+      stop()
+    }
+  }, [active, intervalMs, dimOpacity])
+
+  return <span ref={ref} aria-hidden="true" style={{ ...style, opacity: 1 }} />
+}
+
 export default function OverlayApp(): JSX.Element {
   // Another window: the display zone reaches it through `storage` (spec 038).
   useDisplayZone()
@@ -355,12 +398,12 @@ export default function OverlayApp(): JSX.Element {
               padding (see the cluster at the end of the panel). */}
           <div data-testid="hud-bar" style={{ display: 'flex', alignItems: 'center', gap: px(10), padding: `${px(8)}px ${px(58)}px ${px(8)}px ${px(12)}px`, minHeight: px(BAR_MIN_H), fontSize: fs(13), lineHeight: 1.2, overflow: 'hidden' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: px(6), flexShrink: 0, ...dimStyle }}>
-              <span aria-hidden="true" className={recording ? 'hudMotion' : undefined} style={{ ...tick(recording ? HUD.red : HUD.rule), animation: recording ? 'blinkRec 1.1s step-end infinite' : undefined }} />
+              <HudTick active={recording === true} intervalMs={550} dimOpacity={0.15} style={tick(recording ? HUD.red : HUD.rule)} />
               <span data-testid="hud-rec" style={{ fontWeight: 600, color: recording ? HUD.recText : HUD.muted }}>{recording === null ? t('overlay.recUnknown') : recording ? t('overlay.rec') : t('overlay.paused')}</span>
             </span>
             <span aria-hidden="true" style={{ width: 1, height: px(20), background: HUD.rule, flexShrink: 0, ...dimStyle }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: px(6), flexShrink: 0, ...dimStyle }}>
-              <span aria-hidden="true" className={exposed ? 'hudMotion' : undefined} style={{ ...tick(STATE), animation: exposed ? 'pulse 1.4s infinite' : undefined }} />
+              <HudTick active={exposed} intervalMs={700} dimOpacity={0.35} style={tick(STATE)} />
               <span data-testid="hud-ip-state" style={{ color: STATE, fontWeight: 600 }}>{status ? LABEL : '···'}</span>
             </span>
             {/* external IP + relay capsule (left column). The two columns split
@@ -641,8 +684,6 @@ export default function OverlayApp(): JSX.Element {
           .hudBtn:not([aria-disabled]):not(:disabled):hover { color: ${HUD.text} !important; }
           .hudForm:focus-within { border-color: ${hexA(HUD.cyan, 0.6)} !important; }
           .hudForm input::placeholder, .hudForm textarea::placeholder { color: ${HUD.muted}; }
-          @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-          @keyframes blinkRec { 0%,100% { opacity: 1; } 50% { opacity: 0.15; } }
           /* Exposed + "flash" pref: the panel itself pulses to a clear red tint,
              with the frame and corner marks — no glow, no blur. */
           @keyframes hudAlarm {
@@ -650,9 +691,8 @@ export default function OverlayApp(): JSX.Element {
             50% { background-color: ${HUD.alarm}; border-color: ${HUD.danger}; }
           }
           @keyframes hudAlarmMark { 0%,100% { border-color: ${HUD.borderExposed}; } 50% { border-color: ${HUD.danger}; } }
-          /* The overlay loads no app stylesheet, so the app-wide rule does not
-             reach it. The states stay readable without motion: tick colour and
-             word, and the exposed panel and frame colours. */
+          /* The overlay loads no app stylesheet. Keep the exposed panel and
+             frame colours visible when their alarm animation is disabled. */
           @media (prefers-reduced-motion: reduce) {
             .hudMotion { animation: none !important; }
           }

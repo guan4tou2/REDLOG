@@ -13,6 +13,7 @@ import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFo
 import { isAttachmentId, storedArtifactOf, type ExportAttachment } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
+import type { ScopeInForce } from './config'
 
 /**
  * A point-in-time snapshot of both DB tiers' max rowid.
@@ -383,7 +384,7 @@ export interface ExportScopeSnapshot {
   sourceHash?: string
 }
 
-export interface ExportPlan {
+export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileState'> {
   id: string
   projectId: string
   createdAt: number
@@ -462,7 +463,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   })
 }
 
-interface CreateExportPlanInput {
+interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileState'> {
   projectId: string
   request: NormalizedExportRequest
   snapshot: ExportSnapshot
@@ -491,6 +492,7 @@ export function createExportPlan(
     projectId: input.projectId,
     request: input.request,
     snapshot: input.snapshot,
+    scopeFileState: input.scopeFileState,
     scopeSnapshot,
     counts: input.counts,
     selectedEventIds,
@@ -505,6 +507,8 @@ export function createExportPlan(
     expiresAt: createdAt + (options.ttlMs ?? 15 * 60_000),
     request: input.request,
     snapshot: Object.freeze({ ...input.snapshot }),
+    scopeFile: input.scopeFile,
+    scopeFileState: input.scopeFileState,
     scopeSnapshot: Object.freeze({
       ...scopeSnapshot,
       targets: Object.freeze(scopeSnapshot.targets) as unknown as string[],

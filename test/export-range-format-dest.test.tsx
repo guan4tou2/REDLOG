@@ -17,6 +17,7 @@ function plan(): ResolvedExportPlan {
   return {
     id: 'plan-1', fingerprint: '1234567890abcdef', expiresAt: Date.now() + 1000,
     snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1_700_000_000_000 },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
     capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
     request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false },

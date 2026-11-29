@@ -1684,8 +1684,8 @@ app.whenReady().then(() => {
     const projectDir = openProjectDir()
     if (!projectDir) return null
     const config = loadConfig(projectDir)
-    if (config.scope.scopeFile && !readScopeFile(config.scope.scopeFile).ok) throw new Error('Scope file unavailable')
     const scope = snapshotScope(config)
+    if (scope.scopeFileState === 'unreadable' || scope.scopeFileState === 'invalid') throw new Error('Scope file unavailable')
     return { targets: scope.targets, excludeTargets: scope.excludeTargets }
   })
   ipcMain.handle('scope:fileInForce', () => {
