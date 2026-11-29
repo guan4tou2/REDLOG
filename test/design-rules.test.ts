@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { repoRelative } from './helpers/repo-path'
 
 // UIUX-STANDARD §21 source conventions. Numerical token contrast belongs in
 // design-tokens.test.ts; lane-colours.test.ts owns lane uniformity.
@@ -19,7 +20,9 @@ function rendererFiles(): string[] {
   walk(path.join(ROOT, 'src', 'renderer', 'src'))
   return out
 }
-const RENDERER = rendererFiles().map((f) => ({ f: path.relative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+// Forward slashes on every platform: the rules below find a file by the end of
+// its path, and `path.relative` writes `components\FilterBar.tsx` on Windows.
+const RENDERER = rendererFiles().map((f) => ({ f: repoRelative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
 
 describe('UIUX §21 · source rules', () => {
   it('no text-white anywhere in the renderer', () => {
