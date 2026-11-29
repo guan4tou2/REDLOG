@@ -88,6 +88,8 @@ export interface CaptureSource {
    *  producer posts no heartbeat, so it stays out of the verdict (the #48/#49
    *  guarantee). */
   running?: boolean
+  /** A running producer whose feed has stalled. */
+  stalled?: boolean
   /** Spec 052: the operator's own terminals that have enrolled, and how many
    *  of them are recording right now. Absent when none have — which is the
    *  state the `terminal` row has always silently been in, and the one the
@@ -800,7 +802,8 @@ function computeCaptureHealth(now: number): CaptureHealth {
       // never fed → off, which for a manual producer is not a fault: it is a
       // thing the operator starts when they want it.
       const state: SourceState = running || last !== null ? 'ready' : 'off'
-      return { id: h.id, label: h.name, installed: h.installed, lastEventAt: last, state, informational: true, running, disabled: h.disabled === true }
+      const stalled = running && (last === null || now - last > ACTIVE_WINDOW_MS)
+      return { id: h.id, label: h.name, installed: h.installed, lastEventAt: last, state, informational: true, running, ...(stalled ? { stalled } : {}), disabled: h.disabled === true }
     })
 
   // The verdict ASYMMETRY that keeps the trust signal honest: plugin producers
@@ -825,9 +828,7 @@ function computeCaptureHealth(now: number): CaptureHealth {
   // Producers with no heartbeat are untouched (the installed-but-not-run
   // guarantee holds), and no core source feeds this: none of them has a
   // liveness signal yet.
-  const producerStalled = pluginSources.some(
-    (s) => s.running === true && (s.lastEventAt === null || now - s.lastEventAt > ACTIVE_WINDOW_MS)
-  )
+  const producerStalled = pluginSources.some((s) => s.stalled)
 
   // A source whose own capture is failing tips the verdict amber. It must not
   // go dark: the other sources are recording, and `dark` means "you have no

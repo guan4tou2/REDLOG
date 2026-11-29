@@ -27,6 +27,10 @@ export default function BrowserPage({
   const [connection, setConnection] = useState<{ phase: 'idle' | 'loading' | 'success' | 'failed'; message?: string }>({ phase: 'idle' })
   const request = useRef(0)
   const port = config.browser?.cdpPort ?? DEFAULT_CDP_PORT
+  const platform = window.redlog.platform
+  const chromeCommand = platform === 'win32' ? 'chrome.exe'
+    : platform === 'darwin' ? 'open -a "Google Chrome" --args'
+      : 'google-chrome'
   useEffect(() => {
     setConnection({ phase: 'idle' })
     return () => { request.current++ }
@@ -65,7 +69,7 @@ export default function BrowserPage({
       </details>}
       <FieldGroup title={t('settings.cdp')}>
         <p className="text-xs text-redlog-text-faint mb-2">
-          {t('settings.cdpHint', { port: String(config.browser?.cdpPort ?? DEFAULT_CDP_PORT) })}
+          {t('settings.cdpHint', { command: chromeCommand, port })}
         </p>
         <Button level="secondary" disabled={connection.phase === 'loading'} onClick={() => void checkConnection()}>
           {connection.phase === 'loading' ? t('common.loading') : connection.phase === 'failed' ? t('settings.cdpRetry') : t('settings.testConnection')}

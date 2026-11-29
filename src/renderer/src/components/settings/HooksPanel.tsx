@@ -116,6 +116,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
   // A function that returns JSX, called below — not a component, so nothing
   // remounts. The same row serves the main list and the "other platforms" group.
   const renderRow = (hook: HookInfo): JSX.Element => {
+      const name = hook.id === 'shell-bash' && platform === 'win32' ? t('settings.hookName.gitBash') : hook.name
       const isManual = hook.installMethod === 'manual' && !hook.stepsAreOptional
       const hasSteps = !!hook.manualSteps?.length
       const isOpen = expanded === hook.id
@@ -131,7 +132,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
           <div className="flex flex-wrap items-center gap-gap p-3">
             <div className="min-w-0 flex-1 basis-48">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-redlog-text">{hook.name}</span>
+                <span className="text-sm font-medium text-redlog-text">{name}</span>
                 {hook.installed && (
                   <span className="text-xs bg-green-900/50 text-green-400 px-1.5 py-0.5 rounded">
                     {t('settings.shellInstalled')}
@@ -193,7 +194,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
           {connecting === hook.id && !preparing && (
             <div id={`hook-connection-${hook.id}`} className="min-w-0 px-3 pb-3">
               <RecordTerminalFlow key={connecting}
-                target={{ kind: 'host', hookId: connecting, label: hook.name }}
+                target={{ kind: 'host', hookId: connecting, label: name }}
                 onInstalled={read.retry} onPrepare={() => setPreparing('commands')} />
             </div>
           )}

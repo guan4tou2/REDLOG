@@ -4,11 +4,11 @@ import { toast } from './Toast'
 import { Button } from './Button'
 import { toggleRecordingWithFeedback, recordingChord } from '../lib/recordingToggle'
 import { useIssues, raiseIssue, clearIssue, snapshotIssues } from '../lib/issues'
-import { formatTime, formatDateTime, useDisplayZone, zoneLabel, zoneOffset } from '../lib/time'
+import { formatTime, formatDateTime, formatDuration, useDisplayZone, zoneLabel, zoneOffset } from '../lib/time'
 import { useAppCounts } from '../lib/useAppCounts'
 import { integrityFault } from '../lib/integrityPulse'
 import { scopeIssue } from '../lib/scopeIssue'
-import { captureIssueView } from '../lib/captureIssue'
+import { captureIssueView, dashboardCaptureFailure } from '../lib/captureIssue'
 import { settingsTarget } from '../lib/navigation'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
@@ -62,7 +62,12 @@ function Sep({ narrow }: { narrow: boolean }): JSX.Element | null {
   return narrow ? null : <span className="text-redlog-text-faint select-none">|</span>
 }
 
-export default function StatusBar(): JSX.Element {
+const SECONDS_PER_DAY = 24 * 60 * 60
+
+export default function StatusBar({ onDashboard = false, dashboardIssuesVisible = onDashboard }: {
+  onDashboard?: boolean
+  dashboardIssuesVisible?: boolean
+}): JSX.Element {
   // Narrow: one line, in this order of importance — the issue counters, whether
   // it is recording, whether the IP is safe, the scope. The event count, the IP
   // number and the overlay's label go first, and each stays reachable: the
@@ -90,9 +95,12 @@ export default function StatusBar(): JSX.Element {
   const captureUnknown = capture.status === 'unknown'
   // Only a verdict that is current. After a failed read the last one is history
   // (captureUnknownLine names it) and must not colour the dot.
-  const current = captureUnknown ? null : (capture.health as { verdict?: 'healthy' | 'partial' | 'dark'; lastEventAt?: number | null } | null)
+  const current = captureUnknown ? null : capture.health
   const captureVerdict = current?.verdict ?? null
   const lastEventAt = current?.lastEventAt ?? null
+  const partialTitle = onDashboard && current && captureVerdict === 'partial'
+    ? dashboardCaptureFailure(current, t)
+    : t('statusBar.capturePartial')
   const issues = useIssues()
   const offline = ipStatus?.offline === true
 
@@ -100,11 +108,8 @@ export default function StatusBar(): JSX.Element {
     // Uptime is engagement-scoped: how long since the project was created,
     // NOT how long since this window opened. Audit finding P1 #33 — closing
     // and reopening the app used to reset the counter mid-engagement.
-    // Falls back to now() if project.active() hasn't resolved yet; the very
-    // first render can be off by a second, subsequent poll ticks correct.
-    let start = Date.now()
     window.redlog.project.active().then((p) => {
-      if (p?.createdAt) { start = p.createdAt; setSince(p.createdAt) }
+      if (p?.createdAt) setSince(p.createdAt)
       if (p?.name) setProjectName(p.name)
     })
     window.redlog.ip.getStatus().then(setIpStatus)
@@ -121,10 +126,22 @@ export default function StatusBar(): JSX.Element {
     })
     window.redlog.overlay.isVisible().then(setOverlayVisible)
     const unsubOverlay = window.redlog.overlay.onVisibilityChanged(setOverlayVisible)
-    const timer = setInterval(() => setUptime(Math.floor((Date.now() - start) / 1000)), 1000)
-
-    return () => { unsubIp(); unsubRec(); unsubOverlay(); clearInterval(timer) }
+    return () => { unsubIp(); unsubRec(); unsubOverlay() }
   }, [])
+
+  useEffect(() => {
+    const start = since ?? Date.now()
+    let timer: ReturnType<typeof setTimeout>
+    const tick = (): void => {
+      const elapsed = Math.max(0, Date.now() - start)
+      const seconds = Math.floor(elapsed / 1000)
+      setUptime(seconds)
+      const step = seconds >= SECONDS_PER_DAY ? 60_000 : 1000
+      timer = setTimeout(tick, step - elapsed % step)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [since])
 
   // Capture health — surfaces the "recording indicator says ON but capture is
   // broken" case (P1b from the v0.6.85 audit). Dashboard has its own richer
@@ -200,14 +217,14 @@ export default function StatusBar(): JSX.Element {
       raiseIssue({
         id: 'capture',
         tier: 'attention',
-        title: verdict === 'dark' ? t('statusBar.captureDark') : t('statusBar.capturePartial'),
+        title: verdict === 'dark' ? t('statusBar.captureDark') : partialTitle,
         detail: dbErr ? `${dbErr.source}: ${dbErr.message.slice(0, 120)}` : t('issues.captureDetail'),
         view: captureIssueView(h as CaptureHealthInfo)
       })
     }
-    if (prevVerdict.current === 'healthy' && verdict !== 'healthy') {
+    if (prevVerdict.current === 'healthy' && verdict !== 'healthy' && !(verdict === 'partial' && dashboardIssuesVisible)) {
       toast(
-        verdict === 'dark' ? t('statusBar.captureDark') : t('statusBar.capturePartial'),
+        verdict === 'dark' ? t('statusBar.captureDark') : partialTitle,
         { type: 'warning', why: t('issues.captureDetail'), detail: dbErr ? `${dbErr.source}: ${dbErr.message}` : undefined }
       )
     }
@@ -216,7 +233,7 @@ export default function StatusBar(): JSX.Element {
     // fetched rather than costing a second round trip.
     loadIntegrity(!!(h as { lastSampleBroken?: unknown }).lastSampleBroken)
     return () => { live = false }
-  }, [capture, offline, t])
+  }, [capture, dashboardIssuesVisible, offline, partialTitle, t])
 
   // Scope as a condition, raised here because this is the component that is
   // always mounted — the dashboard's panel reads the store, it does not fill
@@ -278,7 +295,8 @@ export default function StatusBar(): JSX.Element {
   const hours = Math.floor(uptime / 3600)
   const mins = Math.floor((uptime % 3600) / 60)
   const secs = uptime % 60
-  const uptimeStr = hours > 0
+  const longRecording = uptime >= SECONDS_PER_DAY
+  const uptimeStr = longRecording ? formatDuration(uptime * 1000, t) : hours > 0
     ? `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
     : `${mins}:${String(secs).padStart(2, '0')}`
 
@@ -351,7 +369,7 @@ export default function StatusBar(): JSX.Element {
           : captureVerdict === 'dark'
             ? `${t('statusBar.captureDark')}\n${lastEventLine}`
             : captureVerdict === 'partial'
-              ? `${t('statusBar.capturePartial')}\n${lastEventLine}`
+              ? `${partialTitle}\n${lastEventLine}`
               : lastEventAt
                 ? `${t('statusBar.clickToPause')}\n${lastEventLine}`
                 : `${t('statusBar.captureWaiting')}\n${t('statusBar.lastEventNever')}`
@@ -383,7 +401,7 @@ export default function StatusBar(): JSX.Element {
               recording === null ? t('overlay.recUnknown') : !recording
                 ? pauseWarn ? `${t('statusBar.paused')} ${pauseMins}m` : t('statusBar.paused')
               : !captureUnknown && (captureVerdict === 'dark' || (recording && !lastEventAt)) ? t('statusBar.captureWaiting')
-              : t('statusBar.rec')
+              : t(longRecording && !narrow ? 'statusBar.recLong' : 'statusBar.rec')
             }</span>
             {!narrow && <span
               className="text-redlog-text-dim tabular-nums shrink-0"
