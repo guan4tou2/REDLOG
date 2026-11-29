@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { loadConfig, saveConfig, loadScopeFile, snapshotScope, type RedLogConfig } from '../src/core/config'
+import { loadConfig, saveConfig, readScopeFile, snapshotScope, type RedLogConfig } from '../src/core/config'
 
 let tmpDir: string
 
@@ -127,23 +127,17 @@ describe('agent capture project configuration', () => {
   })
 })
 
-describe('loadScopeFile', () => {
+describe('readScopeFile', () => {
   it('loads plain text file with one target per line', () => {
     const scopePath = path.join(tmpDir, 'scope.txt')
     fs.writeFileSync(scopePath, '# comment\n192.168.1.0/24\n*.example.com\n\n')
-    const targets = loadScopeFile(scopePath)
-    expect(targets).toEqual(['192.168.1.0/24', '*.example.com'])
+    expect(readScopeFile(scopePath)).toEqual({ ok: true, entries: ['192.168.1.0/24', '*.example.com'] })
   })
 
   it('loads JSON array', () => {
     const scopePath = path.join(tmpDir, 'scope.json')
     fs.writeFileSync(scopePath, JSON.stringify(['10.0.0.1', 'target.com']))
-    const targets = loadScopeFile(scopePath)
-    expect(targets).toEqual(['10.0.0.1', 'target.com'])
-  })
-
-  it('returns empty array for nonexistent file', () => {
-    expect(loadScopeFile('/nonexistent/scope.txt')).toEqual([])
+    expect(readScopeFile(scopePath)).toEqual({ ok: true, entries: ['10.0.0.1', 'target.com'] })
   })
 })
 
@@ -163,6 +157,7 @@ describe('snapshotScope — the scope actually in force', () => {
     const file = path.join(dir, 'scope.txt')
     fs.writeFileSync(file, 'b.example\n# a comment\na.example\nb.example\n')
     const s = snapshotScope(cfg({ targets: ['a.example'], excludeTargets: ['x.example'], scopeFile: file }))
+    expect(s.scopeFileState).toBe('ok')
     expect(s.targets).toEqual(['a.example', 'b.example'])
     expect(s.excludeTargets).toEqual(['x.example'])
     // The count is what the FILE listed, before deduping against the config
@@ -182,16 +177,24 @@ describe('snapshotScope — the scope actually in force', () => {
     expect(after).not.toBe(before)
   })
 
-  it('treats a missing or unreadable file as contributing nothing', () => {
+  it('reports a missing file as unreadable and keeps the config targets', () => {
     const s = snapshotScope(cfg({ targets: ['a.example'], scopeFile: path.join(dir, 'nope.txt') }))
-    expect(s.targets).toEqual(['a.example'])
-    expect(s.scopeFileSha256).toBeNull()
-    expect(s.scopeFileEntries).toBe(0)
+    expect(s).toMatchObject({
+      scopeFileState: 'unreadable', targets: ['a.example'], scopeFileSha256: null, scopeFileEntries: 0
+    })
+  })
+
+  it.each([['{bad JSON', 'invalid'], ['[]', 'ok']])('reports the state of a scope file containing %s', (body, state) => {
+    const file = path.join(dir, 'scope.json')
+    fs.writeFileSync(file, body)
+    expect(snapshotScope(cfg({ targets: ['a.example'], scopeFile: file }))).toMatchObject({
+      scopeFileState: state, targets: ['a.example'], scopeFileSha256: null, scopeFileEntries: 0
+    })
   })
 
   it('handles a project with no scope block at all', () => {
     expect(snapshotScope({} as RedLogConfig)).toMatchObject({
-      targets: [], excludeTargets: [], scopeFile: null, scopeFileSha256: null
+      targets: [], excludeTargets: [], scopeFile: null, scopeFileState: 'none', scopeFileSha256: null
     })
   })
 })

@@ -17,7 +17,7 @@ import {
   distinctHosts,
   type RedLogEvent, type EventTierFilter, type EventFilter, type EventQueryOptions
 } from '../../core/db/events'
-import { loadConfig, snapshotScope } from '../../core/config'
+import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { toggleDoNotExport, isDoNotExport } from '../../core/db/do-not-export'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
@@ -35,7 +35,7 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     return {
       ...opts,
       scope: { targets: scope.targets, excludeTargets: scope.excludeTargets },
-      ...(opts.hidePersonal ? { personalDomains: scope.personalDomains } : {})
+      ...(opts.hidePersonal ? { personalDomains: personalDomainsForScope(scope) } : {})
     }
   }
 

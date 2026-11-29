@@ -13,6 +13,7 @@ function plan(request: ExportRequest, id = 'latest'): ResolvedExportPlan {
   return {
     id, fingerprint: id, expiresAt: Date.now() + 60_000,
     request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['corp.test'], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 500, loggedMaxRowId: 400, takenAt: 1000 },
     counts: { examined: 600, included: 600, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }

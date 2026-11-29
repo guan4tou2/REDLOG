@@ -38,7 +38,8 @@ type ArtifactAddOutcome =
   | { ok: true; stored: string; sha256: string; bytes: number; originalPath: string; mtime: number; duplicate: boolean; eventId: string | null; relatedCommands: number }
   | { ok: false; error: 'not-a-file' | 'unreadable' | 'too-large' | 'no-space' | 'copy-failed'; originalPath: string; bytes?: number; detail?: string }
 interface ArtifactAddResponse { canceled: boolean; results: ArtifactAddOutcome[] }
-interface ResolvedExportPlan {
+type ExportPlanScopeFile = Pick<import('../../core/export-plan').ExportPlan, 'scopeFile' | 'scopeFileState'>
+interface ResolvedExportPlan extends ExportPlanScopeFile {
   id: string
   fingerprint: string
   expiresAt: number

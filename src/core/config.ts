@@ -229,6 +229,8 @@ export interface RedLogConfig {
   }
 }
 
+const LOCAL_TRAFFIC_RULES: readonly string[] = Object.freeze(['127.0.0.0/8', '::1', 'localhost'])
+
 export const DEFAULT_CONFIG: RedLogConfig = {
   engagement: {
     id: 'default',
@@ -253,7 +255,7 @@ export const DEFAULT_CONFIG: RedLogConfig = {
     warnOnViolation: true,
     targets: [],
     excludeTargets: [],
-    personalDomains: ['127.0.0.0/8', '::1', 'localhost'],
+    personalDomains: [...LOCAL_TRAFFIC_RULES],
     scopeFile: null
   },
   screenshot: {
@@ -491,6 +493,7 @@ export interface ScopeInForce {
   excludeTargets: string[]
   personalDomains: string[]
   scopeFile: string | null
+  scopeFileState: 'none' | 'ok' | 'unreadable' | 'invalid'
   scopeFileSha256: string | null
   scopeFileEntries: number
 }
@@ -508,15 +511,17 @@ export function snapshotScope(config: RedLogConfig): ScopeInForce {
   let scopeFileSha256: string | null = null
   let scopeFileEntries = 0
   const scopeFile = config.scope?.scopeFile || null
+  let scopeFileState: ScopeInForce['scopeFileState'] = 'none'
   if (scopeFile) {
-    const loaded = loadScopeFile(scopeFile)
-    scopeFileEntries = loaded.length
-    if (loaded.length > 0) {
+    const read = readScopeFile(scopeFile)
+    scopeFileState = read.ok ? 'ok' : read.reason
+    if (read.ok && read.entries.length > 0) {
       // Deduped, order preserved: an entry present in both the config list and
       // the file is one boundary, not two, and a stable order keeps the hash
       // stable across restarts.
-      appendUnique(targets, loaded)
-      scopeFileSha256 = crypto.createHash('sha256').update(loaded.join('\n')).digest('hex')
+      scopeFileEntries = read.entries.length
+      appendUnique(targets, read.entries)
+      scopeFileSha256 = crypto.createHash('sha256').update(read.entries.join('\n')).digest('hex')
     }
   }
   return {
@@ -524,9 +529,17 @@ export function snapshotScope(config: RedLogConfig): ScopeInForce {
     excludeTargets: [...(config.scope?.excludeTargets ?? [])],
     personalDomains: [...(config.scope?.personalDomains ?? [])],
     scopeFile,
+    scopeFileState,
     scopeFileSha256,
     scopeFileEntries
   }
+}
+
+/** A file we could not read may put local traffic in scope. Keep explicit
+ *  personal rules active and suspend the built-in local traffic rules. */
+export function personalDomainsForScope(scope: ScopeInForce): string[] {
+  if (scope.scopeFileState === 'none' || scope.scopeFileState === 'ok') return scope.personalDomains
+  return scope.personalDomains.filter(rule => !LOCAL_TRAFFIC_RULES.includes(rule))
 }
 
 export type ScopeFileRead =
@@ -534,9 +547,7 @@ export type ScopeFileRead =
   /** `unreadable`: missing or no permission. `invalid`: JSON that does not parse. */
   | { ok: false; reason: 'unreadable' | 'invalid' }
 
-/** Like `loadScopeFile`, but says WHY nothing came back. An unreadable scope
- *  file used to read as an empty one, so a scope that was silently not
- *  enforced looked the same as a scope file with no entries in it. */
+/** Reads the scope file and distinguishes a failed read from an empty file. */
 export function readScopeFile(scopeFilePath: string): ScopeFileRead {
   let raw: string
   try { raw = fs.readFileSync(scopeFilePath, 'utf-8') } catch { return { ok: false, reason: 'unreadable' } }
@@ -554,11 +565,6 @@ export function readScopeFile(scopeFilePath: string): ScopeFileRead {
   return { ok: true, entries: raw.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')) }
 }
 
-export function loadScopeFile(scopeFilePath: string): string[] {
-  const r = readScopeFile(scopeFilePath)
-  return r.ok ? r.entries : []
-}
-
 /** What the project picker may say about a project's scope without opening it.
  *  `unknown` is a first-class answer: it means the scope could not be read
  *  (corrupt config.yaml, unreadable or invalid scope file), which is NOT the
@@ -569,10 +575,8 @@ export type ProjectScopeSummary =
   | { state: 'unset' }
   | { state: 'unknown' }
 
-/** Read-only and deliberately not built on `loadConfig` (which throws, and
- *  this answers for every project in the picker) or `snapshotScope` (which
- *  turns an unreadable scope file into an empty one). Writes nothing, opens no
- *  database. */
+/** Read-only summary for the project picker. Reads only the scope fields and
+ *  handles malformed config without throwing. Writes nothing, opens no database. */
 export function readProjectScope(projectDir: string): ProjectScopeSummary {
   let raw: string
   try {
