@@ -41,3 +41,11 @@
 - T013 的切片操作用測試接縫 `_syncSlice(projectDir, rows)`。
 - `test/fixtures/stop-project-order.golden.json` 的開啟順序各多一行 `startHttpBodyIndexCatchUp`。
 - FR-020 的測試只釘住正常關閉（FIN）；reset 在 darwin 上同樣被寫入，但那是核心的行為，不斷言。
+
+## 審查後的修正（2026-11-30，PR #897 第二輪）
+
+- [x] T040 每片開頭不再排序整個尾端：取列改為「索引取一批 rowid，再依主鍵讀列」；中途停下時的 `n` 用本片取出的列數，不再另做一次索引計數。4.8 萬列內容列時第一列 157–182 ms → 3.8 ms。
+- [x] T041 `GET /api/events/search` 的回應在追趕期間帶 `behind`；`docs/api-reference.md` 同步。
+- [x] T042 四條拿掉後測試仍綠的路徑各補一個測試（走訪盡頭的清理、`recheck` 觸發的從頭走、同步丟錯時清除 `behind`、逐片的範圍清理），每個都以拿掉該行確認會紅。
+- [x] T043 `test/http-body-index-differential.test.ts`：隨機交錯的 ingest、transcript 快照、刪列（含 rowid 重用與中段）、prune、關閉重開、切片、搜尋與 frozen reader，每次同步後對照模型，最後對照全新不設預算的建置。
+- [x] T044 spec「已知限制」補上審查指出的三個設計後果。
