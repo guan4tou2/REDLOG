@@ -4,7 +4,7 @@
 // body, one with a saved escaped body (a saved and a decoded document, both of
 // which go when the file vanishes), one with an inline escaped body, one whose
 // request and response are the
-// same bytes; search under a fresh snapshot and under an older one; a live
+// same bytes; advance a bounded slice; search under a fresh snapshot and under an older one; a live
 // count and match; a search by a second module instance (its own index
 // connection) bounded by an older snapshot; a real worker opened read-only with
 // one read transaction, as the export worker is, whose view falls behind; a saved
@@ -247,6 +247,17 @@ sqlite.describe('body index lifecycle, seeded', () => {
         else if (r < 0.26) { op = 'same'; add.same() }
         else if (r < 0.28) { op = 'exchange'; add.exchange() }
         else if (r < 0.31) { op = 'older snapshot'; older = readActivitySnapshot(db.getReadonlyDB()) }
+        else if (r < 0.33) {
+          op = 'sync slice'
+          const budget = 1 + Math.floor(random() * 3)
+          const slice = cost(() => idx._syncSlice(dir, budget))
+          expect(slice.rows, `${where()}: source rows read by the slice`).toBeLessThanOrEqual(budget)
+          if (walkExpected && frozenRetained) { frozenUnvouched = true; frozenRetained = false }
+          // An unfinished retention walk can still owe rows behind the old
+          // watermark. An incremental slice only reduces the unread additions.
+          if (!walkExpected) addedSince = Math.max(0, addedSince - slice.rows)
+          if (slice.result) { walkExpected = false; addedSince = 0 }
+        }
         else if (r < 0.50) {
           op = 'search'; const text = query()
           const page = checked(() => queries.executeEventQuery({ parsed: parsed(text), filter: {}, limit: 500 }))

@@ -1,0 +1,246 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import Database from 'better-sqlite3'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { requires } from './helpers/requires'
+import { bodySource, cost, escapedResponse, escapeNonAscii, parsed, savedBody } from './helpers/body-index-work'
+import { layoutViolations } from './helpers/body-index-layout'
+import { openFrozenReader } from './helpers/frozen-export-reader'
+
+const sqlite = requires('better-sqlite3')
+let db: typeof import('../src/core/db')
+let idx: typeof import('../src/core/http-body-index')
+let executeEventQuery: typeof import('../src/core/db/event-queries').executeEventQuery
+let ingest: typeof import('../src/core/ingest').ingest
+if (sqlite.ok) {
+  db = await import('../src/core/db')
+  idx = await import('../src/core/http-body-index')
+  executeEventQuery = (await import('../src/core/db/event-queries')).executeEventQuery
+  ingest = (await import('../src/core/ingest')).ingest
+}
+
+const N = 40, SLICE = 5
+let dir = '', first: ReturnType<typeof savedBody>
+const indexFile = (): string => path.join(dir, 'http-body-index.db')
+const eventId = (i: number): string => `response-${i}`
+const search = (text: string) => executeEventQuery({ parsed: parsed(text), filter: {}, limit: 100 })
+const terms = (text: string) => idx.searchHttpBodyTermIds(text, dir).flatMap(group => group.eventIds)
+
+function readIndex<T>(run: (index: Database.Database) => T): T {
+  const index = new Database(indexFile(), { readonly: true })
+  try { return run(index) } finally { index.close() }
+}
+function markCount(index: Database.Database): number {
+  const mark = index.prepare("SELECT value FROM body_index_meta WHERE key='mark'").get() as { value: string }
+  const { tiers } = JSON.parse(mark.value) as { tiers: Array<{ n: number }> }
+  return tiers.reduce((sum, tier) => sum + tier.n, 0)
+}
+const walking = (index: Database.Database) => Boolean(index.prepare("SELECT 1 FROM body_index_meta WHERE key='walk'").get())
+
+function state() {
+  return readIndex(index => {
+    expect(layoutViolations(index)).toEqual({ stray: 0, missing: 0, textless: 0 })
+    const refs = index.prepare('SELECT * FROM body_event_refs ORDER BY event_id,slot').all() as Array<{
+      ref: number; event_id: string; status: string; verified_file: string | null; verified_sig: string | null
+    }>
+    return refs.map(({ ref, verified_file, verified_sig, ...row }) => ({
+      ...row, verified_file: verified_file === null ? null : true, verified_sig: verified_sig === null ? null : true
+    }))
+  })
+}
+function expectUnbudgetedState(): void {
+  const sliced = state()
+  idx.closeHttpBodyIndex()
+  fs.rmSync(indexFile())
+  terms('earlyword')
+  expect(state()).toEqual(sliced)
+}
+
+function start({ inlineMs = 1, onError }: { inlineMs?: number; onError?: (error: unknown) => void } = {}) {
+  const queue: Array<() => void> = []
+  let t = 0
+  idx.startHttpBodyIndexCatchUp(dir, {
+    isCurrent: () => true, schedule: run => { queue.push(run) }, now: () => t++, sliceMs: SLICE, inlineMs, onError
+  })
+  return queue
+}
+function step(queue: Array<() => void>): number {
+  expect(queue).toHaveLength(1)
+  const { rows } = cost(queue.shift()!)
+  expect(rows).toBeLessThanOrEqual(SLICE)
+  return rows
+}
+function drain(queue: Array<() => void>): number {
+  let rows = 0
+  for (let slices = 0; queue.length && slices <= Math.ceil(N / SLICE) + 1; slices++) rows += step(queue)
+  expect(queue).toHaveLength(0)
+  return rows
+}
+
+sqlite.describe('saved content index catch-up', () => {
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-body-catch-up-'))
+    db.initDB(dir)
+    const source = db.getDB()
+    source.transaction(() => {
+      for (let i = 0; i < N; i++) {
+        const id = eventId(i)
+        if (i === N - 2) { escapedResponse(id, 'inlineword'); continue }
+        const word = i === 0 ? 'earlyword' : i === N - 1 ? 'lateword' : `payload${i}`
+        const ref = savedBody(dir, i % 7 === 2 ? escapeNonAscii(`${word} 新詞`) : word)
+        if (i === 0) first = ref
+        const table = i < N / 2 ? 'events' : 'events_logged'
+        const data = { subtype: 'http_response', url: 'http://local.test/', response_body_ref: ref, ...(i === 3 ? { request_body_ref: ref } : {}) }
+        source.prepare(`INSERT INTO ${table} (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at${table === 'events' ? ',hash' : ''})
+          VALUES (?,9000000,'project','capture','operator','scanner','http_response','host',?,9000000${table === 'events' ? ",'hash'" : ''})`)
+          .run(id, JSON.stringify(data))
+      }
+    })()
+    const old = new Database(indexFile())
+    try {
+      old.exec(`CREATE VIRTUAL TABLE body_fts USING fts5(content);
+        CREATE TABLE body_event_refs(event_id TEXT);
+        INSERT INTO body_fts VALUES ('junkword');
+        INSERT INTO body_event_refs VALUES ('junk');
+        PRAGMA user_version=6;`)
+    } finally { old.close() }
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    idx.closeHttpBodyIndex()
+    db.closeDB()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('defers the upgrade and advances a durable watermark in bounded turns', () => {
+    const queue = start()
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: N, total: N })
+    readIndex(index => expect(index.pragma('user_version', { simple: true })).toBe(6))
+    let slices = 0, seen = 0
+    while (queue.length && slices <= Math.ceil(N / SLICE)) {
+      step(queue)
+      slices++
+      readIndex(index => {
+        const next = markCount(index)
+        expect(next).toBeGreaterThanOrEqual(seen)
+        seen = next
+        expect(walking(index)).toBe(queue.length === 1)
+        if (seen < N) expect(queue).toHaveLength(1)
+      })
+    }
+    expect(slices).toBeGreaterThanOrEqual(Math.ceil(N / SLICE))
+    expect(slices).toBeLessThanOrEqual(Math.ceil(N / SLICE) + 1)
+    expect(seen).toBe(N)
+    expect(queue).toHaveLength(0)
+  })
+
+  it('ends with the same refs and documents per ref as an unbudgeted build', () => {
+    drain(start())
+    expectUnbudgetedState()
+  })
+
+  it('searches the covered prefix within the inline budget and counts the tail', () => {
+    const queue = start()
+    step(queue)
+    step(queue)
+    const early = cost(() => search('earlyword'))
+    const late = cost(() => search('lateword'))
+    expect(early.result.items.map(e => e.id)).toEqual([eventId(0)])
+    expect(late.result.items).toEqual([])
+    // Two background slices cover 10 rows. Each search adds one row.
+    expect(early.result.bodyCoverage?.behind).toEqual({ rows: N - 11, total: N })
+    expect(late.result.bodyCoverage?.behind).toEqual({ rows: N - 12, total: N })
+    expect(bodySource(early.result)?.status).toBe('partial')
+    expect(idx._extraEvents(dir)).toBe(0)
+    expect(early.rows).toBeLessThanOrEqual(1)
+    expect(late.rows).toBeLessThanOrEqual(1)
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: N - 12, total: N })
+    readIndex(index => expect(markCount(index)).toBe(12))
+    drain(queue)
+    const complete = search('lateword')
+    expect(complete.items.map(e => e.id)).toEqual([eventId(N - 1)])
+    expect(complete.bodyCoverage?.behind).toBeUndefined()
+    expect(complete.bodyCoverage?.revision).not.toBe(late.result.bodyCoverage?.revision)
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
+  })
+
+  it('allows shell and scanner ingest between slices', () => {
+    const queue = start()
+    step(queue)
+    const shell = ingest({ agentType: 'shell', engagementId: 'project', operatorId: 'operator', data: { subtype: 'command_end', command: 'echo ready' } }).event!
+    const response = ingest({ agentType: 'scanner', engagementId: 'project', operatorId: 'operator', data: {
+      subtype: 'http_response', url: 'http://local.test/', response_body_ref: savedBody(dir, 'ingestedword')
+    } }).event!
+    drain(queue)
+    const source = new Database(path.join(dir, 'timeline.db'), { readonly: true })
+    try {
+      expect(source.prepare('SELECT id FROM events WHERE id=? UNION ALL SELECT id FROM events_logged WHERE id=?').all(shell.id, shell.id)).toEqual([{ id: shell.id }])
+      expect(source.prepare('SELECT id FROM events WHERE id=? UNION ALL SELECT id FROM events_logged WHERE id=?').all(response.id, response.id)).toEqual([{ id: response.id }])
+    } finally { source.close() }
+    expect(terms('ingestedword')).toEqual([response.id])
+    expectUnbudgetedState()
+  })
+
+  it('catches up after prune forgets the watermark between slices', () => {
+    const queue = start()
+    step(queue)
+    fs.rmSync(path.join(dir, 'http-bodies', first.file))
+    idx.pruneHttpBodyIndex(first.sha256, dir)
+    drain(queue)
+    expect(state().find(ref => ref.event_id === eventId(0))?.status).toBe('missing')
+    expectUnbudgetedState()
+  })
+
+  it('resumes on reopen without opening already verified bodies', () => {
+    const oldQueue = start()
+    step(oldQueue)
+    step(oldQueue)
+    idx.closeHttpBodyIndex()
+    const queue = start()
+    expect(cost(oldQueue.shift()!).rows).toBe(0)
+    expect(oldQueue).toHaveLength(0)
+    const open = vi.spyOn(fs, 'openSync')
+    try {
+      expect(drain(queue)).toBeLessThanOrEqual(N)
+      expect(open.mock.calls.filter(([file]) => typeof file === 'string' && file.endsWith('.body')).length).toBeLessThanOrEqual(N - 10)
+    } finally { open.mockRestore() }
+    expectUnbudgetedState()
+  })
+
+  it('lets a frozen reader search the tail without changing the shared index', async () => {
+    const queue = start()
+    for (let i = 0; i < N / SLICE / 2; i++) step(queue)
+    const before = state().length, reader = await openFrozenReader(dir, 'project')
+    try {
+      const found = await reader.search('lateword')
+      expect(found.ids).toEqual([eventId(N - 1)])
+      expect(found.rows).toBeGreaterThan(0)
+      expect(state()).toHaveLength(before)
+    } finally { await reader.close() }
+  })
+
+  it('finishes the upgrade in one search with no driver', () => {
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    expect(readIndex(markCount)).toBe(N)
+    expect(readIndex(walking)).toBe(false)
+    expect(idx.bodySearchCoverage().behind).toBeUndefined()
+  })
+
+  it('reports an unexpected slice error without throwing and restarts on search', () => {
+    const onError = vi.fn(), queue = start({ onError })
+    const failure = new Error('link failed unexpectedly')
+    const prepare = Database.prototype.prepare
+    const spy = vi.spyOn(Database.prototype, 'prepare').mockImplementation(function (this: Database.Database, sql: string) {
+      if (sql.startsWith('SELECT ref,raw_docs,decoded_docs,status,reason,tier,row,pos,')) throw failure
+      return prepare.call(this, sql)
+    })
+    try { expect(queue.shift()!).not.toThrow() } finally { spy.mockRestore() }
+    expect(onError).toHaveBeenCalledExactlyOnceWith(failure)
+    expect(queue).toHaveLength(0)
+    expect(terms('earlyword')).toEqual([eventId(0)])
+    expect(queue).toHaveLength(1)
+    drain(queue)
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+  })
+})
