@@ -1,0 +1,34 @@
+# Tasks: 保存內容索引以有界切片追趕
+
+**Input**：[spec.md](spec.md)、[plan.md](plan.md)
+
+**規則**
+
+- 行為任務先寫 RED，再實作；紅的原因記在 commit 訊息。
+- push 前依序跑：`npm run typecheck && npm run verify:specs && npm run verify:architecture && npm run verify:i18n`，再跑碰到的測試檔與掃描整棵樹的測試。一次一個 vitest、`--maxWorkers=2`。本機不跑 e2e、不啟動 app。
+- `INDEX_VERSION` 不動。
+
+## Phase 1 文件
+
+- [x] T001 `spec.md`、`plan.md`、`tasks.md`；`specs/README.md` 加一列；Spec 074 加指標。
+
+## Phase 2 索引（US1）
+
+- [ ] T010 RED：`test/http-body-index-catch-up.test.ts` 的切片、等價、中途 ingest、中途 prune、關閉重開、frozen reader 六組（plan「測試」）。
+- [ ] T011 `src/core/http-body-index.ts`：零水位與 `walk`；`sync(projectDir, stop?)` 依 plan「演算法」；逐片的範圍修剪與盡頭的孤兒修剪；移除 `walkAll`。
+- [ ] T012 `startHttpBodyIndexCatchUp`、`closeHttpBodyIndex` 卸下驅動；搜尋呼叫內的預算與喚醒。
+- [ ] T013 `test/http-body-index-lifecycle.test.ts` 加入「推進一片」的操作。
+
+## Phase 3 落後時的讀取與畫面（US2）
+
+- [ ] T020 RED：落後時的搜尋與 coverage（plan「測試」第二組）；`test/search-coverage-behind.test.tsx`。
+- [ ] T021 `readPlan` 的 `behind`、`BodySearchCoverage.behind`、`revision`、來源狀態；`httpBodyIndexProgress`。
+- [ ] T022 `events:bodyIndexStatus`、preload、`env.d.ts`；`useBodyIndexCatchUp`；`SearchCoverage`、`SearchPanel`、`ActivityList`；兩個語系的 `activity.coverage.behind`。
+- [ ] T023 `src/main/index.ts` 在開專案時啟動追趕；`test/query-import-boundary.test.ts` 的 `READ_SYMBOLS` 與 `BASELINE`。
+
+## Phase 4 查證與文件
+
+- [ ] T030 `test/api-stalled-loop-delivery.test.ts`（FR-020）；結果與 hook、addon 的程式碼出處寫入 `verification.md`。
+- [ ] T031 `PRINT_WORK=1` 重量 `test/query-work-counts.test.ts`，變動逐項說明。
+- [ ] T032 `docs/CURRENT-STATUS.md` 搜尋索引列（spec「改寫的既有敘述」）與重量的估計值；`http-body-index.ts` 的水位註解。
+- [ ] T033 `verification.md`：RED、GREEN、Gates；Windows 上的 35.7 秒重量記 NOT RUN 與原因。
