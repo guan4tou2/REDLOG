@@ -3,6 +3,8 @@
 // "chain in sync · <the number above> · ⚓ 22m · sampled 2m ago" — four facts,
 // none with anything to do, two of them ticking.
 
+import { formatFreshness } from './time'
+
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 export interface EventTileInput {
@@ -35,7 +37,7 @@ export function eventTileStatus(r: EventTileInput, t: Translate): {
       notes.push(t('dashboard.anchorFailed'))
       tone = 'red'
     } else if (ageHr >= 2) {
-      notes.push(t('dashboard.anchorStale', { age: ageHr < 24 ? `${ageHr}h` : `${Math.floor(ageHr / 24)}d` }))
+      notes.push(t('dashboard.anchorStale', { age: formatFreshness(r.lastAnchor.createdAt, t, r.now) }))
       tone = ageHr >= 24 || tone === 'red' ? 'red' : 'amber'
     }
   }
@@ -45,15 +47,9 @@ export function eventTileStatus(r: EventTileInput, t: Translate): {
   // age lets them tell a stale historical row from a fresh regression.
   if (r.sampleBroken) {
     const ets = r.sampleBroken.eventTimestamp
-    let age = ''
-    if (typeof ets === 'number' && ets > 0) {
-      const days = Math.floor((r.now - ets) / 86400000)
-      const hrs = Math.floor((r.now - ets) / 3600000)
-      age = days >= 1 ? ` ${t('dashboard.sampleAgeDays', { n: days })}`
-        : hrs > 0 ? ` ${t('dashboard.sampleAgeHours', { n: hrs })}`
-          : ` ${t('dashboard.sampleFresh')}`
-    }
-    notes.push(`${t('dashboard.sampleBroken')}${age}`)
+    notes.push(typeof ets === 'number' && Number.isFinite(ets) && ets > 0
+      ? t('dashboard.sampleBrokenAt', { age: formatFreshness(ets, t, r.now) })
+      : t('dashboard.sampleBroken'))
     tone = 'red'
   }
 

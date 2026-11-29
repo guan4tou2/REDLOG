@@ -199,17 +199,6 @@ export function axisLabel(ts: number, i: number, ticks: number[], span: number):
   return formatDateTime(ts, { year: false })
 }
 
-export function formatBehind(ms: number): string {
-  if (ms < 0) return '0s'
-  const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.round(m / 60)
-  if (h < 24) return `${h}h`
-  return `24h+`
-}
-
 export function ioMark(e: RedLogEvent): { io: IoMark; fail: boolean } {
   if (e.agentType !== 'shell' || e.data?.subtype !== 'command_end') return { io: null, fail: false }
   const fail = Number(e.data?.exit_code ?? 0) !== 0

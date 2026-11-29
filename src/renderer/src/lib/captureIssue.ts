@@ -1,5 +1,24 @@
 import { settingsTarget } from './navigation'
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+const SOURCE_LABEL_KEYS: Readonly<Record<string, string>> = {
+  terminal: 'capture.terminal',
+  mitmproxy: 'capture.mitmproxy',
+  'agent-claude-code': 'capture.agentClaudeCode',
+  'agent-codex': 'capture.agentCodex',
+  screenshot: 'capture.screenshot',
+  'browser-console': 'capture.browserConsole',
+  'process-monitor': 'capture.processMonitor',
+  'connection-monitor': 'capture.connectionMonitor',
+  'file-watcher': 'capture.fileWatcher'
+}
+
+export function captureSourceLabel(source: { id: string; label?: string }, t: Translate): string {
+  const key = SOURCE_LABEL_KEYS[source.id]
+  return source.label ?? (key ? t(key) : source.id)
+}
+
 // Where the capture issue's "go there" leads.
 //
 // It used to be the dashboard, always — which is where the issue list is
@@ -21,8 +40,22 @@ import { settingsTarget } from './navigation'
 
 interface CaptureReading {
   verdict: 'healthy' | 'partial' | 'dark'
-  sources: ReadonlyArray<{ id: string; state: string }>
+  sources: ReadonlyArray<{ id: string; state: string; label?: string; stalled?: boolean }>
   managedHttpProxy?: { state: string } | null
+}
+
+function failingSources(h: CaptureReading, includeStalled = false): Array<{ id: string; label?: string }> {
+  const failing: Array<{ id: string; label?: string }> = h.sources.filter((s) => s.state === 'error' || (includeStalled && s.stalled))
+  // A proxy that could not start is HTTP capture failing, whatever its row says.
+  if (h.managedHttpProxy?.state === 'failed' && !failing.some((s) => s.id === 'mitmproxy')) {
+    failing.push(h.sources.find((s) => s.id === 'mitmproxy') ?? { id: 'mitmproxy' })
+  }
+  return failing
+}
+
+export function dashboardCaptureFailure(h: CaptureReading, t: Translate): string {
+  const sources = failingSources(h, true).map((s) => captureSourceLabel(s, t)).join(t('statusBar.captureSourceSeparator'))
+  return sources ? t('statusBar.captureFailedSources', { sources }) : t('statusBar.captureFailed')
 }
 
 /** The two core sources are configured on their own Settings pages; every
@@ -37,10 +70,7 @@ function sourceTarget(id: string): string {
 
 export function captureIssueView(h: CaptureReading): string {
   if (h.verdict !== 'partial') return 'dashboard'
-  const failing = h.sources.filter((s) => s.state === 'error').map((s) => s.id)
-  // A proxy that could not start is HTTP capture failing, whatever the
-  // mitmproxy row's own state says.
-  if (h.managedHttpProxy?.state === 'failed' && !failing.includes('mitmproxy')) failing.push('mitmproxy')
+  const failing = failingSources(h).map((s) => s.id)
   if (failing.length === 0) return 'dashboard'
   return sourceTarget(failing.find((id) => !CORE_SOURCES.has(id)) ?? failing[0])
 }

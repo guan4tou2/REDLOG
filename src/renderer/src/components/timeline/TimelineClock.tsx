@@ -5,7 +5,7 @@
 // label and one line.
 
 import { useEffect, useState } from 'react'
-import { formatBehind } from '../../lib/timelineDomain'
+import { formatFreshness } from '../../lib/time'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -21,19 +21,19 @@ function useSecondClock(): number {
 /** LIVE while following at the right edge; otherwise how far behind the
  *  newest loaded row the operator is, and a click takes follow back. */
 export function FollowBadge({ latestTs, isLive, onPause, onResume, t }: {
-  latestTs: number
+  latestTs: number | null
   isLive: boolean
   onPause: () => void
   onResume: () => void
   t: Translate
 }): JSX.Element {
   const now = useSecondClock()
-  const behindMs = Math.max(0, now - latestTs)
+  const age = !isLive && latestTs !== null ? formatFreshness(latestTs, t, now) : ''
   return (
     <button
       data-testid="timeline-follow-badge"
       onClick={() => { if (isLive) onPause(); else onResume() }}
-      title={isLive ? t('timeline.follow.pauseHint') : t('timeline.follow.resumeHint', { time: formatBehind(behindMs) })}
+      title={isLive ? t('timeline.follow.pauseHint') : t('timeline.follow.resumeHint')}
       // Live and following is the normal state, so it is the quiet one: a dot
       // and a word. Falling behind keeps its warning tint.
       className={`whitespace-nowrap text-xs font-mono px-1.5 py-0.5 min-h-7 rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 ${
@@ -43,7 +43,7 @@ export function FollowBadge({ latestTs, isLive, onPause, onResume, t }: {
       }`}
     >
       {isLive && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
-      {isLive ? t('timeline.follow.live') : t('timeline.follow.behindFmt', { time: formatBehind(behindMs) })}
+      {isLive ? t('timeline.follow.live') : age ? t('timeline.follow.behindFmt', { time: age }) : t('timeline.follow.paused')}
     </button>
   )
 }

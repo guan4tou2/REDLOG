@@ -131,7 +131,7 @@ export function formatDateTime(ms: number, opts: { seconds?: boolean; year?: boo
 
 /** The time alone for today, the date as well for any other day (both in the
  *  display zone). A bare `14:12` on a row from last week reads as today. */
-export function formatWhen(ms: number, opts: { seconds?: boolean; now?: number } = {}): string {
+export function formatWhen(ms: number, opts: { seconds?: boolean; year?: boolean; now?: number } = {}): string {
   if (!Number.isFinite(ms)) return ''
   return formatDate(ms) === formatDate(opts.now ?? Date.now())
     ? formatTime(ms, opts)
@@ -149,7 +149,7 @@ export function formatFreshness(
   now: number = Date.now()
 ): string {
   if (!Number.isFinite(ms)) return ''
-  const secs = Math.max(0, Math.round((now - ms) / 1000))
+  const secs = Math.max(0, Math.floor((now - ms) / 1000))
   if (secs < 5) return t('time.justNow')
   if (secs < 60) return t('time.sAgo', { s: secs })
   const mins = Math.floor(secs / 60)

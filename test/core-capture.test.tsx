@@ -6,7 +6,7 @@
 // unset does not fold out of sight the moment a command starts recording.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, cleanup, fireEvent, within } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { CaptureHealthCard } from '../src/renderer/src/components/CaptureHealth'
 import { commandsVerification, coreCaptureReady } from '../src/renderer/src/lib/coreCapture'
@@ -145,6 +145,19 @@ describe('the Dashboard keeps both core captures in view', () => {
     // A quiet half-hour is reported as a date, not as a state: the operator
     // has not typed, which is not a fact about capture.
     expect(cmd?.querySelector('[data-testid="capture-core-commands-age"]')?.textContent).toMatch(/29m/)
+  })
+
+  it('changes a source age from hours to days after 24 hours', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = new Date('2026-11-30T12:00:00').getTime()
+      vi.setSystemTime(now)
+      const el = draw([{ ...terminal, lastEventAt: now - 86_399_000 }])
+      const age = within(el).getByTestId('capture-core-commands-age')
+      expect(age.textContent).toBe('23h ago')
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(age.textContent).toBe('1d ago')
+    } finally { vi.useRealTimers() }
   })
 
   it('speaks up only when a core capture cannot record', () => {

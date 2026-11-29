@@ -611,6 +611,7 @@ interface CaptureSourceInfo {
   unrecordedActivityAt?: number
   /** E3: this plugin producer is heartbeating — the operator has it running. */
   running?: boolean
+  stalled?: boolean
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../../core/capture-health').CapturePrerequisite>
 }
