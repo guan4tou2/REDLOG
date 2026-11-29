@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react'
 import { HEADER_GUTTER, PAGE_BODY } from '../lib/pageLayout'
 import { useEffect, useRef } from 'react'
 import { useI18n } from '../i18n'
@@ -112,7 +113,7 @@ export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
       </div>
       {failed && <Button size="compact" data-testid="scope-context-retry" onClick={retryRules}>{t('common.retry')}</Button>}
       {/* The page's one way to Settings, where the rules are edited. */}
-      <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} ↗</Button>
+      <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
     </section>
   </div>
     {/* The page below keeps a scrollbar gutter; this keeps the same one. */}

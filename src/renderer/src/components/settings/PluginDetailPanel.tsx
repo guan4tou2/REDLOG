@@ -130,7 +130,7 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2 pt-2 border-t border-redlog-border/60">
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-redlog-border-subtle">
           {onOpenCaptureSources && (
             <Button level="primary" type="button" data-testid={`plugin-open-capture-${p.id}`} onClick={onOpenCaptureSources}>{t('plugins.integration.openCaptureSources')}</Button>
           )}

@@ -18,7 +18,7 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft } from 'lucide-react'
+import { AlignLeft, ArrowUpRight } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { blockToMarkdown, blocksToMarkdown } from '../lib/transcriptSnippet'
@@ -804,7 +804,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border/60 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border-subtle shrink-0">
         {!reading && <h1 className="text-sm font-semibold text-redlog-text">{t('transcript.title')}</h1>}
         <span className="text-xs text-redlog-text-faint font-mono">{t('transcript.count', { n: shown.length })}</span>
         {!loading && (!loadError || events.length > 0) && (
@@ -1043,8 +1043,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     onClick={() => onOpenInTimeline(b.id, b.ts)}
                     className="text-xs text-redlog-text-faint hover:text-cyan-400 font-mono shrink-0"
                     title={t('transcript.openInTimeline')}
+                    aria-label={t('transcript.openInTimeline')}
                   >
-                    ↗
+                    <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden />
                   </button>
                 )}
               </div>

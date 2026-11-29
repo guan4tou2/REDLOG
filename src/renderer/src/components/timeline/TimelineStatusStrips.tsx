@@ -75,7 +75,7 @@ export function FocusChainBadge({ size, active, meta, onExit, t }: {
   return (
     <div
       data-testid="timeline-focus-badge"
-      className="absolute z-40 flex items-center gap-2 px-2 py-1 rounded-md border border-cyan-500/50 bg-redlog-bg/95 text-xs font-mono shadow-lg"
+      className="absolute z-40 flex items-center gap-2 px-2 py-1 rounded border border-cyan-500/50 bg-redlog-bg/95 text-xs font-mono shadow-lg"
       style={{ top: 6, right: 8 }}
     >
       <span className="text-cyan-300">

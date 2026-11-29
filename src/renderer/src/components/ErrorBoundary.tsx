@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { Component, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { buildDiagnostics, crashTitle, issueUrl } from '../lib/diagnostics'
@@ -88,7 +89,7 @@ function FatalScreen({ error, label, projectName, onRetry, onGoHome }: {
 
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 text-center gap-3 select-text">
-      <div className="text-redlog-danger text-xl" aria-hidden>⚠</div>
+      <div className="text-redlog-danger text-xl" aria-hidden><TriangleAlert size={20} strokeWidth={1.5} aria-hidden /></div>
       <p className="text-redlog-text text-sm font-medium">
         {t('fatal.title', { view: label ?? t('fatal.thisView') })}
       </p>
