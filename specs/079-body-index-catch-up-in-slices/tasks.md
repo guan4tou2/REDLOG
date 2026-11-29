@@ -14,21 +14,30 @@
 
 ## Phase 2 索引（US1）
 
-- [ ] T010 RED：`test/http-body-index-catch-up.test.ts` 的切片、等價、中途 ingest、中途 prune、關閉重開、frozen reader 六組（plan「測試」）。
-- [ ] T011 `src/core/http-body-index.ts`：零水位與 `walk`；`sync(projectDir, stop?)` 依 plan「演算法」；逐片的範圍修剪與盡頭的孤兒修剪；移除 `walkAll`。
-- [ ] T012 `startHttpBodyIndexCatchUp`、`closeHttpBodyIndex` 卸下驅動；搜尋呼叫內的預算與喚醒。
-- [ ] T013 `test/http-body-index-lifecycle.test.ts` 加入「推進一片」的操作。
+- [x] T010 RED：`test/http-body-index-catch-up.test.ts` 的切片、等價、中途 ingest、中途 prune、關閉重開、frozen reader 六組（plan「測試」）。
+- [x] T011 `src/core/http-body-index.ts`：零水位與 `walk`；`sync(projectDir, {stop, recheck})` 依 plan「演算法」；逐片的範圍修剪與盡頭的孤兒修剪；移除 `walkAll`。
+- [x] T012 `startHttpBodyIndexCatchUp`、`closeHttpBodyIndex` 卸下驅動；搜尋呼叫內的預算與喚醒。
+- [x] T013 `test/http-body-index-lifecycle.test.ts` 加入「推進一片」的操作。
 
 ## Phase 3 落後時的讀取與畫面（US2）
 
-- [ ] T020 RED：落後時的搜尋與 coverage（plan「測試」第二組）；`test/search-coverage-behind.test.tsx`。
-- [ ] T021 `readPlan` 的 `behind`、`BodySearchCoverage.behind`、`revision`、來源狀態；`httpBodyIndexProgress`。
-- [ ] T022 `events:bodyIndexStatus`、preload、`env.d.ts`；`useBodyIndexCatchUp`；`SearchCoverage`、`SearchPanel`、`ActivityList`；兩個語系的 `activity.coverage.behind`。
-- [ ] T023 `src/main/index.ts` 在開專案時啟動追趕；`test/query-import-boundary.test.ts` 的 `READ_SYMBOLS` 與 `BASELINE`。
+- [x] T020 RED：落後時的搜尋與 coverage（plan「測試」第二組）；`test/search-coverage-behind.test.tsx`。
+- [x] T021 `readPlan` 的 `behind`、`BodySearchCoverage.behind`、`revision`、來源狀態；`httpBodyIndexProgress`。
+- [x] T022 `events:bodyIndexStatus`、preload、`env.d.ts`；`useBodyIndexCatchUp`；`SearchCoverage`、`SearchPanel`、`ActivityList`；兩個語系的 `activity.coverage.behind`。
+- [x] T023 `src/main/index.ts` 在開專案時啟動追趕；`test/query-import-boundary.test.ts` 的 `READ_SYMBOLS` 與 `BASELINE`。
 
 ## Phase 4 查證與文件
 
-- [ ] T030 `test/api-stalled-loop-delivery.test.ts`（FR-020）；結果與 hook、addon 的程式碼出處寫入 `verification.md`。
-- [ ] T031 `PRINT_WORK=1` 重量 `test/query-work-counts.test.ts`，變動逐項說明。
-- [ ] T032 `docs/CURRENT-STATUS.md` 搜尋索引列（spec「改寫的既有敘述」）與重量的估計值；`http-body-index.ts` 的水位註解。
-- [ ] T033 `verification.md`：RED、GREEN、Gates；Windows 上的 35.7 秒重量記 NOT RUN 與原因。
+- [x] T030 `test/api-stalled-loop-delivery.test.ts`（FR-020）；結果與 hook、addon 的程式碼出處寫入 `verification.md`。
+- [x] T031 `PRINT_WORK=1` 重量 `test/query-work-counts.test.ts`，變動逐項說明。
+- [x] T032 `docs/CURRENT-STATUS.md` 搜尋索引列（spec「改寫的既有敘述」）與重量的估計值；`http-body-index.ts` 的水位註解。
+- [x] T033 `verification.md`：RED、GREEN、Gates；Windows 上的 35.7 秒重量記 NOT RUN 與原因。
+
+## 實作時與計畫不同之處
+
+- `httpBodyIndexProgress` 只在「同步因預算停下」期間回報落後的列數，其餘時候為 0（plan 原寫「讀水位加計數」）。原寫法在走訪結束後只要再進來一筆帶本體的事件就不為 0，輪詢的畫面永遠等不到追上；持續擷取時這是常態。
+- 每片開頭的 `latestSnapshots` 兩個分支都指定 `idx_<table>_agent_subtype_ts`。原本 chained 層走 `idx_events_type`，每片讀過該層每一筆 `agent` 列。
+- 模組層級的 `index`、`indexDir` 與新增的狀態併成一個 `indexState` 物件（`scripts/module-state-allowlist.json` 的 project-legacy 137 → 136）；這是少一個宣告，不是少了狀態。
+- T013 的切片操作用測試接縫 `_syncSlice(projectDir, rows)`。
+- `test/fixtures/stop-project-order.golden.json` 的開啟順序各多一行 `startHttpBodyIndexCatchUp`。
+- FR-020 的測試只釘住正常關閉（FIN）；reset 在 darwin 上同樣被寫入，但那是核心的行為，不斷言。

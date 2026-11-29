@@ -82,7 +82,7 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
 
 `bodySearchCoverage`：`plan.behind > 0` 時設 `coverage.behind = {rows, total}`，把它併入總 `revision` 的雜湊，並把狀態為 `covered` 的保存內容來源改為 `partial`（有已索引的）或 `pending`。
 
-`httpBodyIndexProgress(projectDir?) → {rows, total}`：讀水位，加每層一次內容列計數；不開交易以外的任何寫入、不呼叫 `sync`。
+`httpBodyIndexProgress(projectDir?) → {rows, total}`：`total` 是內容列總數；`rows` 只在 `behind` 為真時是水位之上的內容列數，其餘時候為 0（走訪結束後才進來的列不算，否則持續擷取時永遠不歸零）。每層一次索引計數；不寫入、不開啟索引、不呼叫 `sync`。
 
 ### 主行程與畫面
 

@@ -25,6 +25,14 @@ for full commit body + generated notes.
   on request; installing or removing the bash hook takes it out as well. Only
   a line under RedLog's own marker comment is touched, and the old file is not
   loaded or migrated (#879).
+- After an upgrade that changes the search index's format, the first search
+  no longer stops the app while every saved body is read again (35.7 s on a
+  3,183-body project). The index is rebuilt in the background from the moment
+  the project opens, in short slices; commands and traffic keep being
+  recorded, and a search made meanwhile answers from what is indexed so far
+  and says how many saved items are done. One saved body is still indexed in
+  one piece, so a single very large one can hold the app for as long as it
+  takes to read (#881).
 
 ## v0.19.0 — 2026-11-17
 
