@@ -39,6 +39,27 @@ describe('UIUX §21 · source rules', () => {
     expect(bad).toEqual([])
   })
 
+  it('uses the neutral selected chip style on the audited filters (§4)', () => {
+    const audited = [
+      ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
+      ['ScreenshotsView', /triggerFilter === chip\.id/],
+      ['LootPanel', /typeFilter === chip\.id/],
+      ['SearchPanel', /typeFilter === type/]
+    ] as const
+
+    for (const [component, condition] of audited) {
+      const { src } = RENDERER.find(({ f }) => f.endsWith(`/${component}.tsx`))!
+      const branches = [...src.matchAll(new RegExp(`\\$\\{\\s*(${condition.source})\\s*\\?\\s*([^\\n:]+?)\\s*:`, 'g'))]
+      expect(branches.map(([, , selected]) => selected.trim()), component)
+        .toEqual(Array<string>(component === 'FilterBar' ? 4 : 1).fill('SELECTED_CHIP'))
+    }
+
+    const { src } = RENDERER.find(({ f }) => f.endsWith('/Button.tsx'))!
+    const style = src.match(/SELECTED_CHIP = '([^']+)'/)?.[1] ?? ''
+    expect(style).not.toMatch(/red-|(?:bg|border|text)-redlog-(?:danger|accent)/)
+    expect(style.split(' ')).toEqual(expect.arrayContaining(['bg-redlog-elevated', 'border-redlog-border']))
+  })
+
   it('danger red never colours numeric text (§C numeric exception)', () => {
     // `text-redlog-danger…">3` — a digit right after a danger-red span open.
     const bad = RENDERER

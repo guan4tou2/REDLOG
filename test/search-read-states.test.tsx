@@ -149,7 +149,7 @@ describe('agent-type facets are an explicit state', () => {
     fireEvent.click(within(note).getByRole('button', { name: 'common.retry' }))
 
     await waitFor(() => expect(screen.queryByTestId('search-types-failed')).toBeNull())
-    expect(await screen.findByText('shell')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'timeline.shell' })).not.toBeNull()
   })
 
   it('"there are no types" is not a failure', async () => {

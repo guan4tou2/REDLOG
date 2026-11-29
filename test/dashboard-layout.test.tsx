@@ -99,7 +99,7 @@ describe('network card', () => {
     const card = await screen.findByTestId('ip-status-card')
     await waitFor(() => expect(card.textContent).toContain('203.0.113.18'))
     expect(card.textContent).toContain('Current outbound connection')
-    expect(card.textContent).toContain('IP status unconfirmed')
+    expect(card.textContent).toContain('Unknown IP')
     expect(card.textContent).toContain('10.0.2.15')
   })
 })

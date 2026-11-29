@@ -1,10 +1,11 @@
+import { lootTypeLabel, lootConfidenceLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useMemo, useCallback } from 'react'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useI18n } from '../i18n/I18nContext'
 import { LoadingSpinner } from './Feedback'
 import { Gem, ChevronDown, ChevronRight, Search } from 'lucide-react'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
 import { EmptyState } from './EmptyState'
 import { formatDateTime } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -34,22 +35,6 @@ interface LootEvent {
 }
 
 const PAGE_SIZE = 200
-
-type Translate = (key: string, vars?: Record<string, string | number>) => string
-
-/** A detected type by name; a type this build has no name for keeps its stored
- *  one rather than a made-up word. */
-function lootTypeLabel(type: string, t: Translate): string {
-  const key = `loot.type.${type}`
-  const named = t(key)
-  return named === key ? type.replace(/_/g, ' ') : named
-}
-
-function lootConfidenceLabel(confidence: string, t: Translate): string {
-  const key = `loot.confidence.${confidence}`
-  const named = t(key)
-  return named === key ? confidence : named
-}
 
 const lootKey = (event: LootEvent): string => event.id
 const isLootBatch = (events: RedLogEvent[]): boolean => events.some((evt) => evt.agentType === 'loot')
@@ -199,11 +184,11 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                   type="button"
                   aria-pressed={typeFilter === chip.id}
                   onClick={() => setTypeFilter(chip.id === null || typeFilter === chip.id ? null : chip.id)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 ${
-                    typeFilter === chip.id ? 'bg-red-500/20 text-red-300' : 'bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
+                  className={`px-2 py-0.5 text-xs font-mono rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 ${
+                    typeFilter === chip.id ? SELECTED_CHIP : 'focus-visible:ring-red-500/40 border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
                   }`}
                 >
-                  <span className={chip.id ? (typeColor[chip.id] || '') : ''}>{chip.label}</span> <span className="text-redlog-text-faint">·{chip.count}</span>
+                  <span className={chip.id && typeFilter !== chip.id ? typeColor[chip.id] : undefined}>{chip.label}</span> <span className="text-redlog-text-faint">·{chip.count}</span>
                 </button>
               ))}
             </div>

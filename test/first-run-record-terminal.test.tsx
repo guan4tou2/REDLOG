@@ -384,7 +384,7 @@ describe('first run: record my terminal', () => {
     expect(why.textContent).toContain('新的')
     expect(why.textContent).toContain('python3')
 
-    fireEvent.click(screen.getByText('再試一次'))
+    fireEvent.click(screen.getByRole('button', { name: '重試', exact: true }))
     // The retry re-runs preflight — which now blocks on python3.
     expect((await screen.findByTestId('record-terminal-missing')).textContent).toContain('python3')
     bridge.preflight.mockResolvedValue(preflight())

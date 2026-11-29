@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Search } from 'lucide-react'
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
@@ -8,6 +8,7 @@ import { confirmChainImpact } from './ConfirmDialog'
 import { toast } from './Toast'
 import { runMutation } from '../lib/mutation'
 import { Button } from './Button'
+import { IconButton } from './IconButton'
 import { useReadState } from '../lib/readState'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
@@ -246,9 +247,14 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
               {opening === p.id ? t('project.opening') : openedDay && openedDay !== formatDate(Date.now()) ? `${opened} · ${openedDay}` : opened}
             </span>
             <span className="w-16 shrink-0 text-right font-mono text-xs text-redlog-text-dim">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
-            <span className={`flex shrink-0 items-center ${isSel ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
-              <button disabled={!!opening} onClick={(e) => { e.stopPropagation(); setRenamingId(p.id); setRenameValue(p.name) }} aria-label={t('project.rename')} className="p-1.5 text-redlog-muted hover:text-redlog-text focus-visible:ring-2 focus-visible:ring-redlog-accent/40">✎</button>
-              <button disabled={!!opening} onClick={(e) => { e.stopPropagation(); void handleDelete(p.id) }} aria-label={t('project.delete')} className="p-1.5 text-redlog-muted hover:text-red-400 focus-visible:ring-2 focus-visible:ring-redlog-accent/40">✕</button>
+            <span className={`flex shrink-0 items-center gap-1 ${isSel ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
+              <IconButton label={t('project.rename')} disabled={!!opening} onClick={(e) => { e.stopPropagation(); setRenamingId(p.id); setRenameValue(p.name) }} className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40">
+                <Pencil size={16} strokeWidth={1.5} aria-hidden />
+              </IconButton>
+              <Button type="button" level="quiet" size="compact" disabled={!!opening} onClick={(e) => { e.stopPropagation(); void handleDelete(p.id) }} aria-label={t('project.delete')} title={t('project.delete')}>
+                <Trash2 size={16} strokeWidth={1.5} aria-hidden className="shrink-0 text-redlog-danger" />
+                {t('project.delete')}
+              </Button>
             </span>
           </div>
           })}

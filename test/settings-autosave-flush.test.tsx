@@ -198,7 +198,7 @@ describe('the settings autosave does not lose a change on the way out', () => {
     mount()
     expect(await screen.findByTestId('settings-load-failed')).not.toBeNull()
     fail = false
-    fireEvent.click(screen.getByRole('button', { name: /Check again|重新檢查/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^(Retry|重試)$/ }))
     await ready()
     expect(screen.queryByTestId('settings-load-failed')).toBeNull()
   })

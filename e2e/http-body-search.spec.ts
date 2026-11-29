@@ -38,7 +38,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.locator('#reading-tab-events').click()
     await page.getByTestId('search-input').fill(marker)
     await expect(page.getByRole('option').filter({hasText:'body-search.test'})).toBeVisible()
-    await expect(page.getByText(/scanner:/)).toBeVisible()
+    await expect(page.getByRole('option').getByText('Network', { exact: true })).toBeVisible()
     await expect(page.getByTestId('search-error')).toHaveCount(0)
     await page.getByRole('tab', { name: 'Operations', exact: true }).click()
     await expect(page.getByTestId('activity-row')).toHaveCount(1)

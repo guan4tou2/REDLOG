@@ -7,6 +7,7 @@
 // record into the renderer.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { I18nProvider } from '../src/renderer/src/i18n/I18nContext'
 
 const sharedFilter = { targetId: null, agentType: null, timeRange: null, inScopeOnly: false }
 
@@ -14,8 +15,10 @@ vi.mock('../src/renderer/src/lib/FilterContext', () => ({
   useSharedFilter: () => ({ filter: sharedFilter, scopeTargets: [], scopeExcludeTargets: [] }),
   toEventFilter: () => ({})
 }))
-vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('../src/renderer/src/i18n/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('../src/renderer/src/i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/i18n')>()
+  return { ...actual, useI18n: () => actual.useI18n() ?? { t: (key: string) => key } }
+})
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn(), toastDeferred: vi.fn() }))
 vi.mock('../src/renderer/src/lib/exportScope', () => ({ useContributeExport: () => {} }))
 
@@ -42,7 +45,7 @@ function installBridge(pages: Page[]): ReturnType<typeof vi.fn> {
   return queryHttpFlowPage
 }
 
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear() })
 
 describe('HTTP History auto-load', () => {
   it('links a genuinely empty record to capture settings', async () => {
@@ -122,11 +125,16 @@ describe('HTTP History auto-load', () => {
     // All three pages are fetched unattended, and the view settles on complete.
     await waitFor(() => expect(query).toHaveBeenCalledTimes(3))
     await waitFor(() => expect(screen.getByTestId('http-completeness').textContent).toBe('httpHistory.complete'))
+    expect(screen.getByText('httpHistory.counts')).not.toBeNull()
     // No manual continue was ever needed below the cap.
     expect(screen.queryByText('httpHistory.loadMore')).toBeNull()
   })
 
-  it('stops at the cap and rests in the subset state with a manual continue', async () => {
+  it.each([
+    { locale: 'en', heading: '5000 loaded', moreLabel: 'Load more flows' },
+    { locale: 'zh-TW', heading: '已載入 5000 筆', moreLabel: '載入更多請求' }
+  ])('shows the loaded count and resolves the cap message in $locale', async ({ locale, heading, moreLabel }) => {
+    localStorage.setItem('redlog-locale', locale)
     const { AUTO_LOAD_MAX_FLOWS } = await import('../src/renderer/src/components/HttpHistoryPanel')
     const PAGE = 500
     const pages: Page[] = []
@@ -137,12 +145,15 @@ describe('HTTP History auto-load', () => {
     const expectedCalls = Math.ceil(AUTO_LOAD_MAX_FLOWS / PAGE) // first load + auto-follows, until length >= cap
     const query = installBridge(pages)
     const { HttpHistoryPanel } = await import('../src/renderer/src/components/HttpHistoryPanel')
-    render(<HttpHistoryPanel />)
+    render(<I18nProvider><HttpHistoryPanel /></I18nProvider>)
 
     // It auto-loads up to the cap, then stops asking.
-    await waitFor(() => expect(screen.getByText('httpHistory.loadMore')).not.toBeNull())
+    await screen.findByRole('button', { name: moreLabel })
     expect(query).toHaveBeenCalledTimes(expectedCalls)
-    expect(screen.getByTestId('http-completeness').textContent).toBe('httpHistory.recentSubset')
+    const status = screen.getByTestId('http-completeness').textContent
+    expect(status).toContain(String(AUTO_LOAD_MAX_FLOWS))
+    expect(status).not.toMatch(/[{}]/)
+    expect(screen.getByText(heading, { exact: true })).not.toBeNull()
 
     // The chain does not resume on its own after it has rested.
     await new Promise((r) => setTimeout(r, 50))

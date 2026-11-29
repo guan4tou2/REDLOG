@@ -1,4 +1,4 @@
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
 import { useState, useRef, useEffect } from 'react'
 import { Filter, X, ChevronDown } from 'lucide-react'
 import { TimeRangeFields } from './TimeRangeFields'
@@ -62,7 +62,7 @@ export function FilterBar(): JSX.Element | null {
             aria-pressed={filter.inScopeOnly}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.inScopeOnly
-                ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
             }`}
             title={t('filter.inScopeHint')}
@@ -78,7 +78,7 @@ export function FilterBar(): JSX.Element | null {
           aria-pressed={filter.tier === 'chained'}
           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
             filter.tier === 'chained'
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+              ? SELECTED_CHIP
               : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
           }`}
           title={t('filter.chainedOnlyHint')}
@@ -91,7 +91,7 @@ export function FilterBar(): JSX.Element | null {
             aria-pressed={filter.hidePersonal}
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.hidePersonal
-                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text'
             }`}
             title={filter.hidePersonal ? t('filter.personalHiddenHint') : t('filter.personalShownHint')}
@@ -171,7 +171,7 @@ export function FilterBar(): JSX.Element | null {
                     onClick={() => setTimeRange({ since: Date.now() - preset.ms })}
                     className={`px-2 py-0.5 rounded text-xs border transition-colors ${
                       active
-                        ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                        ? SELECTED_CHIP
                         : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
                     }`}
                   >{preset.label}</button>

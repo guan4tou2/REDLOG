@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SearchPanel } from '../src/renderer/src/components/SearchPanel'
+import { I18nProvider } from '../src/renderer/src/i18n/I18nContext'
 
 vi.mock('../src/renderer/src/lib/FilterContext', () => ({
   useSharedFilter: () => ({
@@ -11,12 +12,16 @@ vi.mock('../src/renderer/src/lib/FilterContext', () => ({
   toEventFilter: () => ({})
 }))
 
-vi.mock('../src/renderer/src/i18n', () => ({
-  useI18n: () => ({
-    t: (key: string, vars?: Record<string, string | number>) =>
-      vars?.query ? `${key}:${vars.query}` : key
-  })
-}))
+vi.mock('../src/renderer/src/i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/i18n')>()
+  return {
+    ...actual,
+    useI18n: () => actual.useI18n() ?? {
+      t: (key: string, vars?: Record<string, string | number>) =>
+        vars?.query ? `${key}:${vars.query}` : key
+    }
+  }
+})
 
 const emptyPage = { items: [], hasMore: false, nextCursor: null }
 
@@ -40,7 +45,7 @@ async function searchFor(runQuery: ReturnType<typeof vi.fn>, value = 'needle'): 
 
 describe('Search result integrity', () => {
   beforeEach(() => vi.clearAllMocks())
-  afterEach(cleanup)
+  afterEach(() => { cleanup(); localStorage.clear() })
 
   it('does not mix unfilterable recordings into a session-qualified event query', async () => {
     const runQuery=vi.fn().mockResolvedValue(emptyPage), casts=vi.fn().mockResolvedValue([])
@@ -94,6 +99,29 @@ describe('Search result integrity', () => {
     await searchFor(searchPage)
     expect(await screen.findByText('$ needle')).toBeTruthy()
     expect(screen.getByText('$ needle → exit 7')).toBeTruthy()
+  })
+
+  it('shows translated raw event summaries and full source labels in zh-TW', async () => {
+    localStorage.setItem('redlog-locale', 'zh-TW')
+    const fixtures = [
+      { agentType: 'screenshot', data: { trigger: 'manual' }, label: '截圖', summary: '截圖（手動）' },
+      { agentType: 'loot', data: { matches: [{ type: 'password', confidence: 'high' }] }, label: '戰利品', summary: '戰利品：密碼（信心高）' },
+      { agentType: 'agent', data: { subtype: 'assistant_message', preview: '確認完成' }, label: 'AI', summary: '◂ 助理: 確認完成' },
+      { agentType: 'file_transfer', data: { direction: 'upload', filename: 'proof.txt' }, label: '檔案', summary: '上傳 proof.txt' }
+    ]
+    const runQuery = vi.fn().mockResolvedValue({
+      ...emptyPage,
+      items: fixtures.map(({ agentType, data }, i) => ({ id: String(i), timestamp: i + 1, agentType, data }))
+    })
+    installBridge(runQuery)
+    render(<I18nProvider><SearchPanel onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    await searchFor(runQuery)
+    for (const { label, summary } of fixtures) {
+      const cell = await screen.findByText(summary, { exact: true })
+      const source = cell.previousElementSibling
+      expect(source?.textContent).toBe(label)
+      expect(source?.getAttribute('title')).toBe(label)
+    }
   })
 
   it('retries the unchanged query after failure', async () => {

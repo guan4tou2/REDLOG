@@ -75,8 +75,8 @@ function BrokenControl({ name, error, onRetry }: {
       type="button"
       data-testid="control-broken"
       onClick={onRetry}
-      aria-label={`${label} — ${t('control.brokenRetry')}`}
-      title={`${label} — ${t('control.brokenRetry')}\n${error.message}`}
+      aria-label={`${label} — ${t('common.retry')}`}
+      title={`${label} — ${t('common.retry')}\n${error.message}`}
       className={`${TITLEBAR_ICON} bg-redlog-danger/10 text-redlog-danger border-redlog-danger/25 hover:bg-redlog-danger/20 focus-visible:ring-redlog-danger/40`}
     >
       <span aria-hidden>⚠</span>

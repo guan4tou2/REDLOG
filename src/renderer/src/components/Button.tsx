@@ -65,6 +65,8 @@ export const FIELD_FOCUS_RING =
 /** Same box, sized for a single icon. */
 export const TITLEBAR_ICON = TITLEBAR_CONTROL.replace('px-2.5', 'w-7 px-0')
 
+export const SELECTED_CHIP = 'bg-redlog-elevated border-redlog-border text-redlog-text focus-visible:ring-redlog-accent/40'
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   level?: ButtonLevel
   size?: 'normal' | 'compact'
