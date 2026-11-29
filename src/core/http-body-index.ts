@@ -574,9 +574,9 @@ interface Latest { id: string; tier: Tier; r: number; engagementId: string | nul
 function latestSnapshots(snapshot?: ExportSnapshot): Latest[] {
   const [chained, logged] = boundsOf(snapshot)
   return (getDB().prepare(`WITH versions AS (
-    SELECT id,engagement_id,created_at,rowid AS r,1 AS tier,json_extract(data,'$.snapshot_path') AS file FROM events
+    SELECT id,engagement_id,created_at,rowid AS r,1 AS tier,json_extract(data,'$.snapshot_path') AS file FROM events INDEXED BY idx_events_agent_subtype_ts
       WHERE rowid<=? AND agent_type='agent' AND subtype='transcript_snapshot'
-    UNION ALL SELECT id,engagement_id,created_at,rowid,0,json_extract(data,'$.snapshot_path') FROM events_logged
+    UNION ALL SELECT id,engagement_id,created_at,rowid,0,json_extract(data,'$.snapshot_path') FROM events_logged INDEXED BY idx_events_logged_agent_subtype_ts
       WHERE rowid<=? AND agent_type='agent' AND subtype='transcript_snapshot'
     ), ranked AS (SELECT id,engagement_id,r,tier,row_number() OVER(PARTITION BY engagement_id,file ORDER BY created_at DESC,r DESC,tier DESC,id) AS n FROM versions)
     SELECT id,engagement_id,r,tier FROM ranked WHERE n=1`).all(chained, logged) as Array<{ id: string; engagement_id: string | null; r: number; tier: number }>)
@@ -617,8 +617,7 @@ const linkRow = (row: ContentRow, projectDir: string, tier: Tier, t = SHARED): I
 interface TierMark { n: number; max: number; idAtMax: string | null }
 interface Mark { latest: string[]; tiers: TierMark[] }
 function readMark(db: Database.Database): Mark | null {
-  const sql = "SELECT value FROM body_index_meta WHERE key='mark'"
-  const row = (db === indexState.db ? stmt(db, sql) : db.prepare(sql)).get() as { value: string } | undefined
+  const row = stmt(db, "SELECT value FROM body_index_meta WHERE key='mark'").get() as { value: string } | undefined
   if (!row) return null
   const mark = JSON.parse(row.value) as Mark
   return Array.isArray(mark.latest) && Array.isArray(mark.tiers) && mark.tiers.length === TIERS.length ? mark : null
@@ -703,17 +702,14 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
           // writable source connection can accept ingest before the next slice.
           const covered = last ? { n: before.n + countRows(table, before.max, last.r), max: last.r, idAtMax: last.id } : { n, max, idAtMax }
           next.tiers[i] = covered
-          if (seen && covered.max > before.max) dropRefs(db, `NOT EXISTS(
-            SELECT 1 FROM body_seen s WHERE s.event_id=body_event_refs.event_id AND s.slot=body_event_refs.slot)
-            AND tier=? AND row>? AND row<=?`, table, before.max, covered.max)
+          if (seen && covered.max > before.max) dropRefs(db, `tier=? AND row>? AND row<=? AND NOT EXISTS(SELECT 1 FROM body_seen s WHERE s.event_id=body_event_refs.event_id AND s.slot=body_event_refs.slot)`, table, before.max, covered.max)
           // Stopping on the last row can leave one empty turn to finish
           // the walk without spending more of this slice's budget.
           if (last) { stopped = true; break }
         }
         if (!stopped) {
           if (walk) {
-            dropRefs(db, `NOT EXISTS(SELECT 1 WHERE tier IS NOT NULL AND row IS NOT NULL
-              AND row<=CASE tier WHEN 'events' THEN ? ELSE ? END)`, tiers[0].max, tiers[1].max)
+            dropRefs(db, "tier IS NULL OR row IS NULL OR row>CASE tier WHEN 'events' THEN ? ELSE ? END", tiers[0].max, tiers[1].max)
             stmt(db, "DELETE FROM body_index_meta WHERE key='walk'").run()
           } else if (options.recheck && !recheck(projectDir)) {
             restart = true
@@ -1192,22 +1188,19 @@ export function bodySearchCoverage(snapshot?: ExportSnapshot, projectId?: string
   coverage.revision=hash.digest('hex')
   return coverage
 }
-/** Live coverage of the persisted watermark, without opening a writer. */
+/** Total live content-ref rows, and rows above the watermark only while the
+ *  open index for this project is behind a budgeted sync. Rows that arrive
+ *  after a finished sync are ordinary work for the next sync. Counting them
+ *  would keep the progress line up indefinitely during capture. This read
+ *  never opens the index, syncs or writes. */
 export function httpBodyIndexProgress(projectDir = getProjectDir()): { rows: number; total: number } {
-  let mark: Mark | null = null
-  const file = path.join(projectDir, 'http-body-index.db')
-  if (indexState.db && indexState.dir === projectDir) mark = readMark(indexState.db)
-  else if (existsSync(file)) {
-    const db = new Database(file, { readonly: true })
-    try {
-      if (db.pragma('user_version', { simple: true }) === INDEX_VERSION) mark = readMark(db)
-    } finally { db.close() }
-  }
+  const db = indexState.dir === projectDir && indexState.behind ? indexState.db : null
+  const mark = db ? readMark(db) : null
   let rows = 0, total = 0
   for (const [i, table] of TIERS.entries()) {
     const count = getDB().prepare(`SELECT count(*) AS total,count(*) FILTER (WHERE rowid>?) AS rows
       FROM ${table} INDEXED BY idx_${table}_content_refs WHERE rowid<=? AND (${BODY_SOURCE_PREDICATE})`)
-      .get(mark?.tiers[i].max ?? 0, LIVE[i]) as { rows: number; total: number }
+      .get(db ? mark?.tiers[i].max ?? 0 : null, LIVE[i]) as { rows: number; total: number }
     rows += count.rows
     total += count.total
   }

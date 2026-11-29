@@ -104,7 +104,7 @@ import { contentSecurityPolicy } from '../core/csp'
 import { backfillCastIndex, closeCastIndex } from '../core/cast-index'
 import { ProjectRuntime, type ProjectContext } from '../core/project-runtime'
 import { applyOperatorChange } from './operator-change'
-import { closeHttpBodyIndex } from '../core/http-body-index'
+import { closeHttpBodyIndex, startHttpBodyIndexCatchUp } from '../core/http-body-index'
 import { startSpoolDrain } from '../core/spool-replay'
 import { drainSpoolOnce, SpoolDrainSession } from '../core/spool-drain'
 import { writeActiveIdentity } from '../core/active-identity'
@@ -1242,6 +1242,12 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // pending, which is the honest version of the same information.
   void backfillCastIndex(projectDir, undefined, opening.signal)
     .catch(() => { /* index is rebuildable; never block opening a project */ })
+  // Queue saved-content indexing on open so it can make progress before the
+  // first search. Each slice runs after project-open returns to the event loop.
+  startHttpBodyIndexCatchUp(projectDir, {
+    isCurrent: () => projectRuntime.isCurrent(opening),
+    onError: (error) => noteDbError('http-body-index', error)
+  })
 }
 
 function stopProject(): void {

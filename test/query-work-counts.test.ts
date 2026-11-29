@@ -170,7 +170,7 @@ const PINNED: Array<[name: string, small: Tuple, large: Tuple]> = [
   // scan-class statements, empty when the mark is current), and coverage
   // plans the same way in two statements fewer than it took before. The same
   // at 10k and at 100k rows.
-  ['events:runQuery text, cold', [1050, 482, 0, 231, 1003, 200, 22], [10050, 4411, 0, 2103, 10003, 2000, 22]],
+  ['events:runQuery text, cold', [1050, 482, 0, 231, 1003, 200, 20], [10050, 4411, 0, 2103, 10003, 2000, 20]],
   ['events:runQuery text, warm', [41, 482, 0, 32, 203, 0, 18], [41, 4411, 0, 104, 2003, 0, 18]],
   ['events:runQuery coverage only', [15, 210, 0, 1, 0, 0, 8], [15, 2010, 0, 1, 0, 0, 8]],
   ['events:runQuery conditions only', [9, 109, 0, 100, 0, 0, 4], [9, 109, 0, 100, 0, 0, 4]],

@@ -2015,6 +2015,7 @@
   "activity.tool.browse": "瀏覽操作",
   "activity.tool.custom": "自訂工具",
   "activity.tool.unknown": "未辨識工具",
+  "activity.coverage.behind": "保存內容索引建立中，已完成 {{done}}／{{total}} 筆。目前搜尋得到事件本身的文字與已完成的保存內容。",
   "activity.coverage.missing": "缺檔 {{count}}",
   "activity.coverage.limited": "超過全文索引上限 {{count}}",
   "activity.coverage.partial": "部分索引 {{count}}",

@@ -284,6 +284,7 @@ interface RedLogAPI {
       castRel: string; tMs: number; off: number; len: number; snippet: string; version?:string
     }>>
     castIndexStatus: () => Promise<import('../../core/cast-index').BackfillStatus>
+    bodyIndexStatus: () => Promise<{ rows: number; total: number }>
     readCastRange: (castRel: string, off: number, len: number, version?:string) => Promise<{
       text: string; bytes: number; truncated: boolean
     } | null>

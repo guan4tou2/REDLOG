@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
-import { bodySource, cost, escapedResponse, escapeNonAscii, parsed, savedBody } from './helpers/body-index-work'
+import { bodySource, cost, escapedResponse, escapeNonAscii, parsed, savedBody, savedResponse } from './helpers/body-index-work'
 import { layoutViolations } from './helpers/body-index-layout'
 import { openFrozenReader } from './helpers/frozen-export-reader'
 
@@ -115,7 +115,7 @@ sqlite.describe('saved content index catch-up', () => {
 
   it('defers the upgrade and advances a durable watermark in bounded turns', () => {
     const queue = start()
-    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: N, total: N })
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
     readIndex(index => expect(index.pragma('user_version', { simple: true })).toBe(6))
     let slices = 0, seen = 0
     while (queue.length && slices <= Math.ceil(N / SLICE)) {
@@ -133,6 +133,7 @@ sqlite.describe('saved content index catch-up', () => {
     expect(slices).toBeLessThanOrEqual(Math.ceil(N / SLICE) + 1)
     expect(seen).toBe(N)
     expect(queue).toHaveLength(0)
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
   })
 
   it('ends with the same refs and documents per ref as an unbudgeted build', () => {
@@ -158,11 +159,37 @@ sqlite.describe('saved content index catch-up', () => {
     expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: N - 12, total: N })
     readIndex(index => expect(markCount(index)).toBe(12))
     drain(queue)
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
     const complete = search('lateword')
     expect(complete.items.map(e => e.id)).toEqual([eventId(N - 1)])
     expect(complete.bodyCoverage?.behind).toBeUndefined()
     expect(complete.bodyCoverage?.revision).not.toBe(late.result.bodyCoverage?.revision)
-    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N })
+  })
+
+  it('does not report ordinary incremental work after catching up', () => {
+    drain(start({ inlineMs: 2 }))
+    savedResponse(eventId(N), { response_body_ref: savedBody(dir, 'newcaptureword') })
+
+    expect(idx.httpBodyIndexProgress(dir)).toEqual({ rows: 0, total: N + 1 })
+    const result = search('newcaptureword')
+    expect(result.items.map(e => e.id)).toEqual([eventId(N)])
+    expect(result.bodyCoverage?.behind).toBeUndefined()
+  })
+
+  it('looks up transcript snapshots by agent type and subtype in both tiers', () => {
+    const prepare = vi.spyOn(Database.prototype, 'prepare')
+    start().shift()!()
+    const snapshots = prepare.mock.calls.filter(([sql]) => sql.startsWith('WITH versions AS ('))
+    expect(snapshots).toHaveLength(1)
+    const [[sql]] = snapshots
+    prepare.mockRestore()
+
+    const plan = (db.getDB().prepare(`EXPLAIN QUERY PLAN ${sql}`).all(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER) as { detail: string }[])
+      .map(({ detail }) => detail)
+    for (const tier of ['events', 'events_logged']) {
+      expect(plan).toContainEqual(expect.stringContaining(`SEARCH ${tier} USING INDEX idx_${tier}_agent_subtype_ts (agent_type=? AND subtype=?`))
+    }
+    expect(plan.every(detail => !detail.includes('idx_events_type'))).toBe(true)
   })
 
   it('allows shell and scanner ingest between slices', () => {

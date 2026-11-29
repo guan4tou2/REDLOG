@@ -16,6 +16,7 @@ import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
 import { useReadState } from '../lib/readState'
+import { useBodyIndexCatchUp } from '../lib/bodyIndexCatchUp'
 import { indexStatusOf } from '../lib/castIndexStatus'
 import { narrowsEvents } from '../lib/filterNarrowing'
 
@@ -307,6 +308,8 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     }
   }, [buildSearchOpts, mode, browse])
 
+  const behind = useBodyIndexCatchUp(active && mode === 'events' ? bodyCoverage?.behind : undefined, () => doSearch(submitted))
+
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return
     setLoadingMore(true)
@@ -387,7 +390,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           const parsed = parseQuery(submitted)
           return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} onOpen={onOpenInTimeline} /></div> : null
         })()}
-        <SearchCoverage coverage={bodyCoverage} />
+        <SearchCoverage coverage={bodyCoverage} behind={behind} />
         {mode === 'events' && toolSession && (
           <div data-testid="search-tool-session" role="status" className="mb-3 rounded border border-redlog-cyan/40 bg-redlog-cyan/10 px-3 py-2 text-xs text-redlog-cyan">
             {t('search.queryToolSession', { tool: toolSession.toolUseId, session: toolSession.sessionId })}

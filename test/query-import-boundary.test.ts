@@ -45,18 +45,18 @@ const READ_SYMBOLS: readonly string[] = [
   'querySourceSessions', 'queryEventCausalChain', 'queryScreenshotPage', 'queryHttpFlowPage', 'queryEventsPage',
   'distinctAgentTypes', 'getLootCount', 'aggregateTargets', 'distinctHosts',
   // http-body-index writes
-  'linkHttpBodyEvent', 'pruneHttpBodyIndex', 'pruneSavedFileIndex', 'searchHttpBodyTermIds',
+  'linkHttpBodyEvent', 'pruneHttpBodyIndex', 'pruneSavedFileIndex', 'searchHttpBodyTermIds', 'startHttpBodyIndexCatchUp',
   // cast-index writes
   'indexCast', 'backfillCastIndex', 'pruneCast'
 ]
 const READ_MODULES: readonly string[] = ['src/core/db/activity-queries.ts', 'src/core/db/event-aggregates.ts']
 const DYNAMIC_READ_MODULE = /\b(?:await\s+|=\s*|\.then\(\s*\(\)\s*=>\s*)import\(\s*['"]\.[^'"]*(?:db\/(?:activity-queries|event-aggregates|event-queries|events|index)|http-body-index|cast-index|source-sessions)['"]/
 
-/** Counted 2026-11-13 on origin/main faf3d376: 23 entries in 8 files. */
+/** Counted 2026-11-30: 24 entries in 8 files. Main starts the index catch-up until Spec 074 T045 moves the writer. */
 const BASELINE: Record<string, readonly string[]> = {
   'src/core/api-server.ts': ['executeEventQuery', 'queryEvents'],
   'src/main/active-pivots.ts': ['queryEvents'],
-  'src/main/index.ts': ['backfillCastIndex', 'queryEvents'],
+  'src/main/index.ts': ['backfillCastIndex', 'queryEvents', 'startHttpBodyIndexCatchUp'],
   'src/main/ipc/artifacts.ts': ['queryEvents'],
   'src/main/ipc/data-export.ts': ['getReadonlyDB'],
   'src/main/ipc/events.ts': [
