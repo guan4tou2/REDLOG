@@ -86,6 +86,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   const preparationRequested = useRef(false)
   const activeDependencyInstalls = useRef(new Set<string>())
   const [showBuiltin, setShowBuiltin] = useState(false)
+  // The terminal opens under both steps. In a window where that is below the
+  // fold the click showed the operator nothing, and xterm draws no row while
+  // its screen is outside the viewport. Opening it is asking to see it.
+  const builtinPane = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (showBuiltin) builtinPane.current?.scrollIntoView?.({ block: 'nearest' }) }, [showBuiltin])
   const onHttpVerified = useCallback((verified: boolean) => setHttpVerified(verified), [])
 
   // "The check failed" is not "everything is fine". Swallowing the rejection
@@ -394,7 +399,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
         </div>
         <div className="w-full space-y-2">
           {showBuiltin && (
-            <div className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
+            <div ref={builtinPane} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
               <Suspense fallback={<div className="h-full bg-redlog-surface animate-pulse" />}><TerminalView /></Suspense>
             </div>
           )}
