@@ -20,7 +20,7 @@
 
 | 內建 extractor | 需要的邏輯 |
 |---|---|
-| `nmap` / `masscan` / `hydra` | `lastIpOrDomain(args)`——掃過所有 token 取最後一個 IP/domain,跳過旗標 |
+| `nmap` / `masscan` / `hydra` | `lastIpOrDomain(args)`——優先取最後一個位置引數中的 IP 或網域，再考慮旗標後的值。略過旗標後的檔名 |
 | `curl` / `wget` | `extractUrlHost(args)`——先找 URL、退而找 IP、再退而找 domain |
 | `sqlmap` / `ffuf` / `nuclei` | 從 `-u` 旗標取值 → `hostFromUrl()` 解析 host |
 | `ssh` / `impacket` | `@host`,退而 `lastIpOrDomain` |
@@ -60,6 +60,18 @@ target 抽取會回 null——`target-extractor.test.ts` 直接測內建、pipel
 而不是被困在單一 regex。這正是 plugin-kernel 的精神——core 提供機制,宣告式資料提供知識。
 
 ---
+
+**2026-11-30 更新（#858）。** 使用者規則的 `cmd` 先比對整行。若整行未擷取到有效目標，
+就依序比對各個簡單命令，先試使用者規則，再試內建規則。比對簡單命令前會移除 shell
+前綴、環境變數指派與重新導向。內建規則在該命令由第一條符合 `cmd` 的規則決定結果，
+無符合的內建規則時才找 URL。第一個有效目標即為整行的目標。擷取結果若含 shell 展開字元、
+萬用字元、引號或空白，就會捨棄。瀏覽器提供的單獨 URL 會完整保留到主機擷取階段。
+
+同一次修改裡，通用的掃描（URL、IP、網域）另有四條規則，都是「不是目標的東西不當成目標」：
+代理選項的值不是目標（`-x`、名稱含 `proxy` 的選項，以及 `http_proxy=…` 這類指派；
+`curl -x http://127.0.0.1:8080 https://target/` 的目標是 `target`，不是操作者自己的 Burp）；
+URL 裡 `user:password@` 之後的才是主機；方括號的 IPv6 位址不擷取（不回傳半個位址）；
+here-document 只讀它前面的命令，不讀它的內容。無法判斷時不猜，回報沒有目標。
 
 ## 3. 兩個實作選項(安全 vs 純粹)
 
