@@ -12,6 +12,7 @@ import { formatDate, formatTime } from '../lib/time'
 import { Button } from './Button'
 import { activityResultLabel } from '../lib/commandStatus'
 import { ActivityReader, sourceName } from './ActivityReader'
+import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
 
@@ -199,6 +200,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             })()}
           </button>
           {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
+            <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Button level="primary" size="compact" data-testid="activity-read" onClick={() => setReaderId(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>

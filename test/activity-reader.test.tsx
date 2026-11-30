@@ -43,14 +43,15 @@ const open = async (n = 0): Promise<void> => {
 beforeEach(() => { localStorage.clear(); onOpen.mockReset(); Object.values(api).forEach((f) => f.mockReset()) })
 afterEach(() => cleanup())
 
-it('expands to a summary with the two actions, and reads nothing until asked', async () => {
+it('expands to a summary with the two actions without opening the Reader', async () => {
   mount([summary('a')])
   fireEvent.click((await rows())[0])
   expect(await screen.findByTestId('activity-summary')).toBeTruthy()
   expect(screen.getByTestId('activity-read')).toBeTruthy()
   expect(screen.getByTestId('activity-locate')).toBeTruthy()
   expect(screen.queryByTestId('activity-reader')).toBeNull()
-  expect(api.activityMembers).not.toHaveBeenCalled()
+  expect(api.activityMembers).toHaveBeenCalledTimes(1)
+  expect(api.activityMembers).toHaveBeenCalledWith(expect.objectContaining({ limit: 2, matchesFirst: true }))
 })
 
 it('names the operation and its place among those loaded, and steps between them', async () => {
