@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { BookmarksView } from '../src/renderer/src/components/BookmarksView'
+import { listRow } from '../src/renderer/src/lib/listRow'
 import { formatDateTime } from '../src/renderer/src/lib/time'
 
 // The bookmark detail pane against a stubbed bridge. A bookmark made while the
@@ -122,6 +123,8 @@ it('is one column at any width: search is there from the first bookmark, the lis
   expect(screen.getByText('first line')).toBeTruthy()
   expect(screen.queryByText('second line')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Back to bookmarks' })).toBeNull()
+  const row = screen.getByRole('option', { name: /Current mark/ })
+  expect(Array.from(row.classList)).toEqual(expect.arrayContaining(`${listRow.rule} ${listRow.hover}`.split(' ')))
   fireEvent.click(screen.getByText('Current mark'))
   expect(screen.getByRole('button', { name: 'Back to bookmarks' })).toBeTruthy()
   expect(screen.getByRole('listbox', { hidden: true }).closest('[hidden]')).toBeTruthy()

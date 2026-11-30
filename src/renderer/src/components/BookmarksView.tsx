@@ -1,6 +1,7 @@
 import { escapeBelongsAbove } from '../lib/escapeLayer'
 import { isComposing } from '../lib/ime'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
+import { listRow } from '../lib/listRow'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from 'react'
 import { useI18n } from '../i18n'
 import { confirm } from './ConfirmDialog'
@@ -33,6 +34,9 @@ async function openExternalChecked(url: string, failed: string): Promise<void> {
 // available when something is out of scope (§1).
 
 const PINNED_KEY = 'redlog-bookmarks-pinned'
+
+// Keep the focus outline inside the full-bleed row so the scroller cannot clip it.
+const BOOKMARK_ROW_FOCUS = 'focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-red-400'
 
 function readPinned(): string[] {
   try {
@@ -232,13 +236,13 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
                   if (m.id === selected?.id) selectedRow.current = el
                 }}
                 onClick={() => { rowProps.onClick(); setSelected(m); setCreating(false); setDetailOpen(true) }}
-                className={`w-full text-left px-pad py-2.5 border-b border-redlog-border hover:bg-redlog-elevated/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-redlog-accent/50 ${
+                className={`min-h-9 w-full text-left px-pad py-2 ${listRow.rule} ${listRow.hover} ${BOOKMARK_ROW_FOCUS} ${
                   selected?.id === m.id ? 'bg-redlog-elevated' : ''
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full shrink-0 bg-redlog-lane" />
-                  <span title={m.title} className="text-xs text-redlog-text truncate flex-1">{m.title}</span>
+                  <span title={m.title} className="text-sm text-redlog-text truncate flex-1">{m.title}</span>
                   {/* Pinned marks get a small star indicator; pin/unpin action
                       lives in the detail panel (low-frequency action, keep
                       the list clean). */}

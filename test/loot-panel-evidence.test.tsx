@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { LootPanel } from '../src/renderer/src/components/LootPanel'
+import { listRow } from '../src/renderer/src/lib/listRow'
 
 const loot = (id: string, type: string, preview: string, ts: number) => ({
   id, timestamp: ts, agentType: 'loot', targetId: '10.0.0.5',
@@ -30,7 +31,20 @@ it('says a hit is a pattern match, not proof the credential works', async () => 
 
 it('opens a row in place instead of leaving for the Timeline, and locates from inside it', async () => {
   mount()
-  fireEvent.click(await screen.findByText('eyJ-first-token'))
+  const preview = await screen.findByText('eyJ-first-token')
+  const row = screen.getByRole('option', { name: /eyJ-first-token/ })
+  expect([
+    row.parentElement?.parentElement?.classList,
+    row.parentElement?.classList,
+    row.classList,
+    preview.classList
+  ].map((classes) => Array.from(classes ?? []))).toEqual([
+    expect.arrayContaining(`${listRow.background} ${listRow.hover}`.split(' ')),
+    expect.arrayContaining(listRow.rule.split(' ')),
+    expect.arrayContaining(listRow.focus.split(' ')),
+    expect.arrayContaining(listRow.primary.split(' '))
+  ])
+  fireEvent.click(preview)
   expect(onOpen).not.toHaveBeenCalled()
   const detail = screen.getByTestId('loot-detail')
   expect(detail.textContent).toContain('not proof')

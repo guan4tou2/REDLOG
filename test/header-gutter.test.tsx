@@ -65,7 +65,7 @@ describe('a fixed header keeps the scrolling body\'s right edge', () => {
     ['TargetView.tsx', 'p-pad h-full overflow-auto ${SCROLL_GUTTER}'],
     ['ScopeStatus.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['ScreenshotsView.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
-    ['LootPanel.tsx', 'p-pad space-y-4 overflow-auto h-full ${SCROLL_GUTTER}'],
+    ['LootPanel.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['BookmarksView.tsx', 'flex-1 min-h-0 overflow-auto ${SCROLL_GUTTER}'],
     ['SearchPanel.tsx', 'flex-1 overflow-auto min-h-0 px-pad ${SCROLL_GUTTER}'],
     ['RecordingWorkspace.tsx', 'data-scroll-gutter className={HEADER_GUTTER}']
