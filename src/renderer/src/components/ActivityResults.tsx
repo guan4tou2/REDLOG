@@ -51,6 +51,15 @@ interface ActivityListHooks {
   onClearConditions?: () => void
 }
 
+function ActivityReadError({ error, retry }: { error: string; retry: () => void }): JSX.Element {
+  const { t } = useI18n()
+  return <div role="alert" title={error} className="mb-3 rounded border border-redlog-border px-3 py-2 text-sm">
+    <p className="font-medium text-redlog-text">{t('search.failedTitle')}</p>
+    <p className="mt-1 text-redlog-text-dim">{t('search.failedBody')}</p>
+    <Button type="button" level="quiet" size="compact" className="mt-2" onClick={retry}>{t('common.retry')}</Button>
+  </div>
+}
+
 export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const project = useReadState(async () => {
@@ -59,7 +68,7 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
     if (typeof engagement?.id !== 'string' || !engagement.id) throw new Error(t('content.status.denied'))
     return engagement.id
   })
-  if (project.state.phase === 'failed') return <div role="alert">{project.state.error} <Button onClick={project.retry}>{t('common.retry')}</Button></div>
+  if (project.state.phase === 'failed') return <ActivityReadError error={project.state.error} retry={project.retry} />
   if (!project.state.value) return <span role="status">{t('search.loading')}</span>
   return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
 }
@@ -122,7 +131,10 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   }, [expanded]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-    {(read.state.phase === 'failed' || error) && <div role="alert" className="text-sm text-amber-300 break-words">{error ?? (read.state.phase === 'failed' ? read.state.error : '')} <Button onClick={refresh}>{t('activity.refresh')}</Button></div>}
+    {/* Retry reads the list again from the top, for a failed next page too: the
+        cursor it failed on may be the reason (the index moved under it), and
+        asking for that page again would fail the same way for ever. */}
+    {(read.state.phase === 'failed' || error !== null) && <ActivityReadError error={error ?? (read.state.phase === 'failed' ? read.state.error : '')} retry={refresh} />}
     {page && (() => {
       // Matched vs context is only a fact once a query splits a group's sources
       // into hits and everything else. With no query every group is 1 matched /
@@ -231,7 +243,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       {/* A paged list must not look complete: say how much of it is here. */}
       {page.hasMore && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
         <span data-testid="activity-loaded" className="font-mono">{t('activity.loaded', { shown: page.items.length, total: page.totalGroups })}</span>
-        <Button size="compact" disabled={busy} onClick={() => void more()}>{t('search.loadMore')}</Button>
+        {error === null && <Button size="compact" disabled={busy} onClick={() => void more()}>{t('search.loadMore')}</Button>}
       </div>}
       {readerIndex >= 0 && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
         hasMore={page.hasMore} loading={busy}

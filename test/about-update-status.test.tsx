@@ -53,7 +53,7 @@ describe('About: update status', () => {
   it('says a failed check failed, and offers a retry and the download page', async () => {
     draw({ stage: 'failed', result: 'failed' })
     expect(await state()).toBe('update.state.failed')
-    expect(screen.getByTestId('update-check').textContent).toBe('update.retry')
+    expect(screen.getByTestId('update-check').textContent).toBe('common.retry')
     fireEvent.click(screen.getByTestId('update-open-page'))
     expect(window.redlog.app.openExternal).toHaveBeenCalledWith('https://example.test/releases')
   })

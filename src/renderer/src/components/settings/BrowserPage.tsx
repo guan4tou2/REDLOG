@@ -72,7 +72,7 @@ export default function BrowserPage({
           {t('settings.cdpHint', { command: chromeCommand, port })}
         </p>
         <Button level="secondary" disabled={connection.phase === 'loading'} onClick={() => void checkConnection()}>
-          {connection.phase === 'loading' ? t('common.loading') : connection.phase === 'failed' ? t('settings.cdpRetry') : t('settings.testConnection')}
+          {connection.phase === 'loading' ? t('common.loading') : connection.phase === 'failed' ? t('common.retry') : t('settings.testConnection')}
         </Button>
         {connection.message && <p data-testid="cdp-connection-result" role={connection.phase === 'failed' ? 'alert' : 'status'} className={`mt-2 text-xs ${connection.phase === 'failed' ? 'text-redlog-danger' : 'text-redlog-text'}`}>{connection.message}</p>}
       </FieldGroup>

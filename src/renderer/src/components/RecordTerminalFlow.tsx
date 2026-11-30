@@ -291,7 +291,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
         <div data-testid="record-terminal-install-failed" className="space-y-2">
           <p className="text-redlog-text">{t('firstRun.record.installFailed', { shell: activeLabel })}</p>
           {installError && <p className="font-mono text-redlog-text-faint break-all">{installError}</p>}
-          <Button level="secondary" onClick={() => void run()}>{t('firstRun.record.retry')}</Button>
+          <Button level="secondary" onClick={() => void run()}>{t('common.retry')}</Button>
         </div>
       ) : phase === 'verified' ? (
         <VerifiedScope shell={expectedShell ?? 'bash'} label={activeLabel} />
@@ -323,7 +323,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
                   <li>{t('firstRun.record.reasonMissing', { names: missing.map((c) => c.id).join(', ') })}<Button level="secondary" onClick={onPrepare}>{t('captureSetup.openPreparation')}</Button></li>
                 )}
               </ul>
-              <Button level="secondary" onClick={() => void run()}>{t('firstRun.record.retry')}</Button>
+              <Button level="secondary" onClick={() => void run()}>{t('common.retry')}</Button>
             </div>
           )}
         </div>

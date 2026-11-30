@@ -301,7 +301,7 @@ export default function OverlayApp(): JSX.Element {
     : link?.type === 'wired' ? t('overlay.wired') : ''
   const STATE = { safe: HUD.green, exposed: HUD.danger, unknown: HUD.amber }[safety]
   const LABEL = { safe: t('overlay.safeIp'), exposed: t('overlay.exposedIp'), unknown: t('overlay.ipUnknown') }[safety]
-  const STATUS_TXT = { safe: t('overlay.safeIpStatus'), exposed: t('overlay.exposedIpStatus'), unknown: t('overlay.unknownIp') }[safety]
+  const STATUS_TXT = { safe: t('ip.safeIp'), exposed: t('ip.exposedIp'), unknown: t('ip.unknownIp') }[safety]
   const exposed = safety === 'exposed'
   // The state colour of the corner marks and the relay accents.
   const FRAME = exposed ? HUD.danger : HUD.cyan

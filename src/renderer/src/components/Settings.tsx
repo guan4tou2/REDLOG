@@ -374,7 +374,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
         <p className="text-redlog-text-dim">{t('settings.loadFailedWhy')}</p>
         <Button size="compact" level="quiet"
           onClick={loadConfig}
-        >{t('firstRun.recheck')}</Button>
+        >{t('common.retry')}</Button>
       </div>
     ) : <div className="p-4 text-redlog-text-dim">{t('settings.loading')}</div>
   }

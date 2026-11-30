@@ -250,7 +250,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // the cap is reached. `loadError` stops the chain so a failed page surfaces
   // its retry (§US3) instead of being re-requested in a tight loop; the live
   // guards on `loading`/`loadingMore` keep only one page in flight.
-  const autoFollowPending = hasMore && flows.length < AUTO_LOAD_MAX_FLOWS && !loadError
+  const capped = hasMore && flows.length >= AUTO_LOAD_MAX_FLOWS
+  const autoFollowPending = hasMore && !capped && !loadError
   // One page in flight, or the gap between pages before the next dispatch. The
   // completeness strip reads this as "loading", so the resting subset marker
   // and Load More button only appear once the cap is actually reached.
@@ -412,7 +413,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-2 px-pad py-2 border-b border-redlog-border-subtle/60 bg-redlog-bg/50">
         <span className="text-sm font-semibold text-redlog-text">{t('httpHistory.title')}</span>
         <span className="text-xs text-redlog-text-dim font-mono tabular-nums">
-          {t('httpHistory.counts', { flows: filtered.length })}
+          {t(capped ? 'httpHistory.loadedCount' : 'httpHistory.counts', { flows: filtered.length })}
         </span>
         {/* The prototype keeps the way to the capture settings in the header.
             An empty history already offers it as the one button of its empty

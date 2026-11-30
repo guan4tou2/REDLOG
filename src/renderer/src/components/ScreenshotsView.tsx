@@ -1,3 +1,4 @@
+import { screenshotTriggerLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useEffect, useCallback, useMemo, useRef, type HTMLAttributes } from 'react'
 import { flushSync } from 'react-dom'
@@ -11,7 +12,7 @@ import { formatWhen, useDisplayZone } from '../lib/time'
 import { useI18n } from '../i18n'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { Modal } from './Modal'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
 
@@ -159,13 +160,7 @@ export function ScreenshotsView(): JSX.Element {
   const triggerFilterRef = useRef(triggerFilter)
   triggerFilterRef.current = triggerFilter
   const { t } = useI18n()
-  // Trigger ids (manual, periodic…) are stored as-is; they are shown in words.
-  const triggerLabel = (trigger: string): string => {
-    const key = `screenshots.trigger.${trigger}`
-    const label = t(key)
-    return label === key ? trigger : label
-  }
-
+  const triggerLabel = (trigger: string): string => screenshotTriggerLabel(trigger, t)
   const countTriggers = (items: RedLogEvent[]): Array<[string, number]> => {
     const counts = new Map<string, number>()
     for (const s of items) counts.set(String(s.data.trigger ?? ''), (counts.get(String(s.data.trigger ?? '')) ?? 0) + 1)
@@ -314,8 +309,8 @@ export function ScreenshotsView(): JSX.Element {
                 type="button"
                 aria-pressed={triggerFilter === chip.id}
                 onClick={() => setTriggerFilter(chip.id === null || triggerFilter === chip.id ? null : chip.id)}
-                className={`px-2 py-0.5 text-xs font-mono rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 ${
-                  triggerFilter === chip.id ? 'bg-red-500/20 text-red-300' : 'bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
+                className={`px-2 py-0.5 text-xs font-mono rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 ${
+                  triggerFilter === chip.id ? SELECTED_CHIP : 'focus-visible:ring-red-500/40 border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
                 }`}
               >{chip.label}{chip.count !== null && <> <span className="text-redlog-text-faint">&middot;{chip.count}</span></>}</button>
             ))}

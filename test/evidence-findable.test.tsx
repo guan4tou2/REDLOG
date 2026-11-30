@@ -37,8 +37,8 @@ describe('a file the operator added reads as evidence they can find', () => {
     expect(eventTitle(event({ ...ARTIFACT, duplicate: true }))).toContain('already stored')
   })
 
-  it('leaves a transfer RedLog detected itself titled as before', () => {
-    expect(eventTitle(event({ direction: 'upload', path: '/tmp/x.bin', size: 10 }))).toBe('upload: /tmp/x.bin (10B)')
+  it('titles a transfer RedLog detected itself as a transfer, not as an added file', () => {
+    expect(eventTitle(event({ direction: 'upload', path: '/tmp/x.bin', size: 10 }))).toBe('Upload /tmp/x.bin (10B)')
   })
 })
 

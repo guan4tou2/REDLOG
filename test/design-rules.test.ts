@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { repoRelative } from './helpers/repo-path'
 
 // UIUX-STANDARD §21 source conventions. Numerical token contrast belongs in
 // design-tokens.test.ts; lane-colours.test.ts owns lane uniformity.
@@ -19,7 +20,9 @@ function rendererFiles(): string[] {
   walk(path.join(ROOT, 'src', 'renderer', 'src'))
   return out
 }
-const RENDERER = rendererFiles().map((f) => ({ f: path.relative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+// Forward slashes on every platform: the rules below find a file by the end of
+// its path, and `path.relative` writes `components\FilterBar.tsx` on Windows.
+const RENDERER = rendererFiles().map((f) => ({ f: repoRelative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
 
 describe('UIUX §21 · source rules', () => {
   it('no text-white anywhere in the renderer', () => {
@@ -37,6 +40,27 @@ describe('UIUX §21 · source rules', () => {
       .filter(({ src }) => /text-\[([1-9]|1[0-2])px\]/.test(src))
       .map((x) => x.f)
     expect(bad).toEqual([])
+  })
+
+  it('uses the neutral selected chip style on the audited filters (§4)', () => {
+    const audited = [
+      ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
+      ['ScreenshotsView', /triggerFilter === chip\.id/],
+      ['LootPanel', /typeFilter === chip\.id/],
+      ['SearchPanel', /typeFilter === type/]
+    ] as const
+
+    for (const [component, condition] of audited) {
+      const { src } = RENDERER.find(({ f }) => f.endsWith(`/${component}.tsx`))!
+      const branches = [...src.matchAll(new RegExp(`\\$\\{\\s*(${condition.source})\\s*\\?\\s*([^\\n:]+?)\\s*:`, 'g'))]
+      expect(branches.map(([, , selected]) => selected.trim()), component)
+        .toEqual(Array<string>(component === 'FilterBar' ? 4 : 1).fill('SELECTED_CHIP'))
+    }
+
+    const { src } = RENDERER.find(({ f }) => f.endsWith('/Button.tsx'))!
+    const style = src.match(/SELECTED_CHIP = '([^']+)'/)?.[1] ?? ''
+    expect(style).not.toMatch(/red-|(?:bg|border|text)-redlog-(?:danger|accent)/)
+    expect(style.split(' ')).toEqual(expect.arrayContaining(['bg-redlog-elevated', 'border-redlog-border']))
   })
 
   it('danger red never colours numeric text (§C numeric exception)', () => {

@@ -74,7 +74,7 @@ test('an IP read can recover with the Pivot list still visible, and a CDP retry 
       ipcMain.removeHandler('cdp:getTab')
       ipcMain.handle('cdp:getTab', () => ({ connected: true, title: 'Recovered tab', url: 'about:blank' }))
     })
-    await page.getByRole('button', { name: 'Retry browser connection', exact: true }).click()
+    await result.locator('..').getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(result).toContainText('Recovered tab')
   } finally { await app.close() }
 })

@@ -228,7 +228,7 @@ describe('record my terminal: adapter selection', () => {
     draw()
     const failed = await screen.findByTestId('record-terminal-install-failed')
     expect(failed.textContent).toContain('copy failed')
-    fireEvent.click(screen.getByText('再試一次'))
+    fireEvent.click(screen.getByRole('button', { name: '重試', exact: true }))
     await waitFor(() => expect(bridge.install).toHaveBeenCalledTimes(2))
     expect(await commandText()).toMatch(/^echo redlog-ok-[a-z0-9]{4,}$/)
   })
