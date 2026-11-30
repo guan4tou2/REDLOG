@@ -52,7 +52,7 @@
     }
   },
   "win32": {
-    "skippedCases": 789,
+    "skippedCases": 794,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -131,7 +131,7 @@
       "test/zsh-divert-missing-pts.test.ts": 1,
       "test/zsh-engagement-100.pty.test.ts": 6,
       "test/zsh-hook-unresponsive-redlog.test.ts": 1,
-      "test/zsh-large-body.pty.test.ts": 6,
+      "test/zsh-large-body.pty.test.ts": 11,
       "test/zsh-latency.pty.test.ts": 3,
       "test/zsh-nc-upgrade.pty.test.ts": 6,
       "test/zsh-pty-harness.test.ts": 5,
