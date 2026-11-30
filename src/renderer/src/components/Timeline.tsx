@@ -2208,7 +2208,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         {hasMore && (
           <span
             data-testid="minimap-unloaded"
-            className="h-8 shrink-0 flex items-center px-1.5 rounded-sm border border-dashed border-redlog-warn/60 text-xs text-redlog-warn whitespace-nowrap"
+            className="h-8 shrink-0 flex items-center px-1.5 rounded border border-dashed border-redlog-warn/60 text-xs text-redlog-warn whitespace-nowrap"
           >{t('timeline.minimap.unloaded')}</span>
         )}
         <div
@@ -2258,7 +2258,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           {/* 重點視窗 — the viewport. Body pans, grips resize (onWindowDown). */}
           <div
             data-testid="minimap-window"
-            className="absolute inset-y-0 flex items-center justify-between rounded-sm border border-redlog-cyan/60 bg-redlog-elevated/50 cursor-move"
+            className="absolute inset-y-0 flex items-center justify-between rounded border border-redlog-cyan/60 bg-redlog-elevated/50 cursor-move"
             style={{ left: `${view.left}%`, width: `${Math.max(1, view.width)}%` }}
             onMouseDown={(e) => onWindowDown('move', e)}
             role="group"
@@ -2916,7 +2916,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           const popupMaxHeight = bottomDetailOpen ? Math.min(POPUP_MAX_H, Math.max(0, colH - top)) : undefined
           return (
                   <div className="absolute z-30" data-timeline-popup style={{ left, top, width: POPUP_W }}>
-                    <div className="rounded-md border border-redlog-border bg-redlog-surface/95 shadow-xl max-h-[210px] overflow-y-auto" style={{ maxHeight: popupMaxHeight }}>
+                    <div className="rounded border border-redlog-border bg-redlog-surface/95 shadow-xl max-h-[210px] overflow-y-auto" style={{ maxHeight: popupMaxHeight }}>
                       <div className="flex items-center justify-between px-2 py-1 border-b border-redlog-border sticky top-0 bg-redlog-surface/95">
                         <span className="text-xs text-redlog-text-dim font-mono">{cluster.events.length} {t('timeline.title')}</span>
                         <button type="button" aria-label={t('common.close')} className="min-w-7 min-h-7 -my-1 -mr-1 flex items-center justify-center text-redlog-text-dim hover:text-redlog-text text-xs leading-none" onClick={() => setCluster(null)}>×</button>

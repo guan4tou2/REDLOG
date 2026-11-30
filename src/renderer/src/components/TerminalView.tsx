@@ -1,3 +1,4 @@
+import { RotateCw, TriangleAlert, X } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -349,7 +350,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             // repeated on a second row.
             title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))}
             onClick={() => setActiveTab(tab.id)}
-            className={`group flex shrink-0 items-center gap-1.5 px-3 h-7 rounded-md text-xs cursor-pointer transition-colors ${
+            className={`group flex shrink-0 items-center gap-1.5 px-3 h-7 rounded text-xs cursor-pointer transition-colors ${
               activeTab === tab.id
                 ? 'bg-redlog-elevated text-redlog-text'
                 : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'
@@ -361,7 +362,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               <span
                 className="text-xs font-mono text-red-400 bg-red-500/10 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >✕{tab.lastExit}</span>
+              ><X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
@@ -385,7 +386,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40"
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
-              >↻</button>
+              ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
             )}
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
@@ -403,10 +404,10 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             one click, as ⌘T does; ▾ beside it picks the shell, drawn only when
             this machine offers more than one. */}
         {allowNew && (
-          <div className="relative shrink-0 flex items-center rounded-md">
+          <div className="relative shrink-0 flex items-center rounded">
             <button
               onClick={() => addTab()}
-              className="h-7 px-2 rounded-md flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+              className="h-7 px-2 rounded flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
               title={`${t('terminal.newTab')} (${isMac ? '⌘T' : 'Ctrl+T'})`}
               aria-label={t('terminal.newTab')}
             >
@@ -417,7 +418,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 onClick={() => setShellMenuOpen((v) => !v)}
                 aria-haspopup="menu"
                 aria-expanded={shellMenuOpen}
-                className="h-7 w-5 -ml-1 rounded-md flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                className="h-7 w-5 -ml-1 rounded flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
                 title={t('terminal.pickShell')}
                 aria-label={t('terminal.pickShell')}
               >
@@ -430,7 +431,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 <div
                   role="menu"
                   aria-label={t('terminal.pickShell')}
-                  className="absolute right-0 top-8 z-50 min-w-[210px] rounded-md border border-redlog-border bg-redlog-elevated py-1 shadow-lg"
+                  className="absolute right-0 top-8 z-50 min-w-[210px] rounded border border-redlog-border bg-redlog-elevated py-1 shadow-lg"
                 >
                   {shells.map((sh) => (
                     <button
@@ -898,7 +899,7 @@ function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, 
           data-testid="terminal-no-hook"
           className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-amber-500/12 text-xs text-redlog-text-dim"
         >
-          <span className="text-amber-400 shrink-0" aria-hidden="true">⚠</span>
+          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-amber-400 shrink-0" />
           <span>{t('terminal.noHook', { shell: unhookedShell.split(/[\\/]/).pop() ?? unhookedShell })}</span>
         </div>
       )}

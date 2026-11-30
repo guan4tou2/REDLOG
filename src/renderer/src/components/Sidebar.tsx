@@ -129,7 +129,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
               title={`${item.label}${chordLabel}`}
               aria-label={`${item.label}${chordLabel.replace(' · ', ' — ')}`}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 px-2 ${
+              className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 px-2 ${
                 isActive
                   ? 'text-redlog-accent'
                   : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'
@@ -182,7 +182,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
             title={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-label={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-expanded={!collapsed}
-            className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
+            className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
           >
             <PanelLeft size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden className="shrink-0" />
             {!collapsed && <span className="text-xs leading-none truncate font-medium">{t('sidebar.collapse')}</span>}
@@ -194,7 +194,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
           title={`${t('sidebar.config')} · ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-label={`${t('sidebar.config')} — ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-current={active === 'settings' ? 'page' : undefined}
-          className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left relative px-2 ${
+          className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative px-2 ${
             active === 'settings'
               ? 'text-redlog-accent'
               : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'

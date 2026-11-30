@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react'
 // The Timeline's bottom bar (Stitch 05): one compact summary of the selected
 // event, always shown while something is selected. It carries the event's
 // identity, the facts it really has, and the ways on from it. The Inspector
@@ -111,7 +112,7 @@ export function TimelineDetailBar({
         {onOpenInActivity && (
           <Button size="compact" level="secondary" type="button" data-testid="detail-open-activity" aria-keyshortcuts="a"
             onClick={() => onOpenInActivity(event.id, event.timestamp)}
-          >{t('timeline.openInActivity')} ↗</Button>
+          >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
         )}
         <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body" aria-expanded={bodyOpen}
           onClick={hasContentReader(event) ? onOpenReader : onToggleBody}

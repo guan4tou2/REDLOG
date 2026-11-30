@@ -6,7 +6,7 @@ import { LoadingSpinner } from './Feedback'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight } from 'lucide-react'
+import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -429,7 +429,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
           value={filterText}
           onChange={e => setFilterText(e.target.value)}
           placeholder={t('httpHistory.filterPlaceholder')}
-          className={`text-xs font-mono bg-redlog-surface border border-redlog-border/60 rounded px-2 py-1 text-redlog-text placeholder-redlog-text-faint w-64 min-w-0 max-w-full focus:border-redlog-accent/50 ${FIELD_FOCUS_RING}`}
+          className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-2 py-1 text-redlog-text placeholder-redlog-text-faint w-64 min-w-0 max-w-full focus:border-redlog-accent/50 ${FIELD_FOCUS_RING}`}
         />
       </div>
 
@@ -460,7 +460,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
             <select
               value={hostFilter ?? ''}
               onChange={e => setHostFilter(e.target.value || null)}
-              className={`text-xs font-mono bg-redlog-surface border border-redlog-border/60 rounded px-1.5 py-0.5 text-redlog-text-dim focus:border-redlog-accent/50 max-w-[200px] ${FIELD_FOCUS_RING}`}
+              className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-1.5 py-0.5 text-redlog-text-dim focus:border-redlog-accent/50 max-w-[200px] ${FIELD_FOCUS_RING}`}
             >
               <option value="">{t('httpHistory.allHosts')}</option>
               {hostOptions.map(h => (
@@ -689,8 +689,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                   <button
                     onClick={() => { const d = detailEvent.data; onOpenInTimeline(detailEvent.id, typeof d.timestamp === 'number' ? d.timestamp : Date.now()) }}
                     title={t('common.openAtMoment')}
-                    className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border/60 hover:bg-redlog-elevated/40"
-                  >↗ {t('httpHistory.openInTimeline')}</button>
+                    className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border-subtle hover:bg-redlog-elevated/40"
+                  ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
                 )}
                 <div className="flex-1" />
 

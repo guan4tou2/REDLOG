@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
 import { useSharedFilter } from '../lib/FilterContext'
-import { Search } from 'lucide-react'
+import { Search, ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 
@@ -151,7 +151,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         {onOpenTimeline && (
           <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
             className="px-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
-          >{t('workspace.openTimeline')} ↗</button>
+          >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
         )}
       </div>
       {(reading==='io'||reading==='ai') && <div className="flex flex-wrap gap-2 pb-2">

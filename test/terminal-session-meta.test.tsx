@@ -96,7 +96,9 @@ it('keeps the full directory and the PID on the tab, and a failed exit code on i
   // The full path the shell reported — not its last segment dressed up as ~/.
   expect(tab.getAttribute('title')).toContain('/home/op/acme')
   expect(document.body.textContent).not.toContain('acme')
-  expect(screen.getAllByText('✕2')).toHaveLength(1)
+  const exitCodes = screen.getAllByTitle('Last command exited with code 2')
+  expect(exitCodes).toHaveLength(1)
+  expect(exitCodes[0].textContent).toBe('2')
 })
 
 it('says "not recording" as a word on the tab, no fainter than "recording" was, and one line in the pane', async () => {

@@ -11,7 +11,7 @@ import { ListFooter } from './ListFooter'
 import { formatDateTime } from '../lib/time'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
-import { Flag, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Flag, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { runMutation } from '../lib/mutation'
 import { BOOKMARKS_CHANGED } from './EvidenceHeader'
@@ -453,7 +453,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
               className="text-xs text-redlog-cyan font-mono mt-1 break-all text-left hover:text-redlog-text hover:underline transition-colors cursor-pointer"
               title={t('bookmarks.openUrl')}
             >
-              {mark.url} ↗
+              {mark.url} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />
             </button>
           )}
           <div className="text-xs text-redlog-text-dim mt-1">
@@ -500,7 +500,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                   className="text-redlog-cyan font-mono break-all hover:text-redlog-text hover:underline transition-colors cursor-pointer"
                   title={t('bookmarks.openUrl')}
                 >
-                  {mark.context.browserUrl} ↗
+                  {mark.context.browserUrl} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />
                 </button>
               </div>
             )}

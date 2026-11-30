@@ -52,7 +52,7 @@ const LEVEL: Record<ButtonLevel, string> = {
  *  in it was written where it was used: a 24px export trigger beside a 26px
  *  browser toggle beside two icon buttons of a third height. */
 export const TITLEBAR_CONTROL =
-  'inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-md border text-xs font-medium ' +
+  'inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded border text-xs font-medium ' +
   'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ' +
   'focus-visible:ring-offset-redlog-bg disabled:opacity-50'
 

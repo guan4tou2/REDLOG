@@ -100,7 +100,7 @@ export function CollapsibleStream({
         )}
       </button>
       {open && content.length > 0 && (
-        <pre className="mx-2 mb-2 p-2 bg-redlog-bg rounded border border-redlog-border/60 text-xs text-redlog-text font-mono max-h-80 overflow-y-auto whitespace-pre-wrap break-all">
+        <pre className="mx-2 mb-2 p-2 bg-redlog-bg rounded border border-redlog-border-subtle text-xs text-redlog-text font-mono max-h-80 overflow-y-auto whitespace-pre-wrap break-all">
           {preview}
           {isLarge && (
             <span className="block mt-2 text-xs text-redlog-text-dim">

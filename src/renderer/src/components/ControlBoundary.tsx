@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { Component, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { TITLEBAR_ICON } from './Button'
@@ -79,7 +80,7 @@ function BrokenControl({ name, error, onRetry }: {
       title={`${label} — ${t('common.retry')}\n${error.message}`}
       className={`${TITLEBAR_ICON} bg-redlog-danger/10 text-redlog-danger border-redlog-danger/25 hover:bg-redlog-danger/20 focus-visible:ring-redlog-danger/40`}
     >
-      <span aria-hidden>⚠</span>
+      <TriangleAlert size={16} strokeWidth={1.5} aria-hidden />
     </button>
   )
 }
