@@ -1,4 +1,5 @@
 import { PAGE_BODY, SCROLL_GUTTER } from '../lib/pageLayout'
+import { listRow } from '../lib/listRow'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useI18n } from '../i18n'
@@ -38,8 +39,7 @@ const EVIDENCE_PAGE_SIZE = 200
 /** relation | address | first–last seen | events, one 36px line over a 1px
  *  rule, as the Activity list's rows are. Narrow, the times go first; they are
  *  still in the row's title. */
-const ROW_GRID = 'grid grid-cols-[112px_minmax(0,1fr)_56px] @min-[640px]:grid-cols-[112px_minmax(0,1fr)_184px_56px] gap-x-3 items-center'
-const ROW_BOX = 'min-h-9 py-1 px-4'
+const ROW_GRID = 'grid-cols-[112px_minmax(0,1fr)_56px] @min-[640px]:grid-cols-[112px_minmax(0,1fr)_184px_56px]'
 
 /** The rule that decided a target's relation, when one did: an allowed rule
  *  it matched, or an exclusion. Nothing while no readable rule set exists, and
@@ -313,8 +313,8 @@ export function TargetView({ onOpenInTimeline }: TargetViewProps = {}): JSX.Elem
 
   return (
     <div className={`p-pad h-full overflow-auto ${SCROLL_GUTTER}`}><div className={`${PAGE_BODY} space-y-4`}>
-      <div className="bg-redlog-surface border border-redlog-border rounded-lg overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-redlog-border">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 py-3 border-b border-redlog-border">
           <input type="search" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder={t('targets.searchPlaceholder')} aria-label={t('targets.searchLabel')}
             className={`min-w-[12rem] flex-1 max-w-md rounded border border-redlog-border bg-redlog-bg px-3 py-1.5 text-sm text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
@@ -346,13 +346,13 @@ export function TargetView({ onOpenInTimeline }: TargetViewProps = {}): JSX.Elem
         </div>
 
       {scopeFailed && (
-        <div data-testid="targets-scope-failed" role="status" className="mx-4 my-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <div data-testid="targets-scope-failed" role="status" className="my-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           {t('targets.scopeFailed')}{' '}
           <button type="button" onClick={loadScope} className="underline hover:text-amber-100">{t('common.retry')}</button>
         </div>
       )}
       {loadError && (
-        <div data-testid="targets-load-error" role="alert" className="mx-4 my-2 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+        <div data-testid="targets-load-error" role="alert" className="my-2 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
           <div>{t('targets.loadFailed')}</div>
           <div className="mt-1 truncate font-mono text-redlog-text-faint" title={loadError}>{loadError}</div>
           <button type="button" onClick={() => { setLoading(true); targetsReadRef.current?.now() }} className="mt-2 text-red-300 underline hover:text-red-200">
@@ -373,37 +373,41 @@ export function TargetView({ onOpenInTimeline }: TargetViewProps = {}): JSX.Elem
           />
         )
       ) : (
-        <div className="@container divide-y divide-redlog-border-subtle" {...listNav.containerProps} aria-label={t('targets.listLabel', { count: filtered.length })}>
+        <div className="@container" {...listNav.containerProps} aria-label={t('targets.listLabel', { count: filtered.length })}>
           {filtered.map((tgt, i) => {
             const rowProps = listNav.itemProps(i)
             const open = selected === tgt.target
             return (
             <div key={tgt.target}>
-              <div
-                {...rowProps}
-                ref={(el) => rowProps.ref(el)}
-                onClick={() => { rowProps.onClick(); loadEvidence(tgt.target) }}
-                aria-expanded={open}
-                className={`${ROW_GRID} ${ROW_BOX} cursor-pointer transition-colors ${open ? 'bg-redlog-elevated' : 'hover:bg-redlog-elevated'}`}
-              >
-                <Relation inScope={tgt.inScope} scopeFailed={scopeFailed} />
-                <span className="flex min-w-0 items-center gap-2">
-                  <span title={tgt.target} className="min-w-0 truncate font-mono text-sm text-redlog-text">{tgt.target}</span>
-                  {activeTarget === tgt.target && <span className="shrink-0 whitespace-nowrap text-xs text-redlog-accent">{t('activeTarget.current')}</span>}
-                </span>
-                {(() => {
-                  // The words once, for a pointer and a screen reader; the row shows the times alone.
-                  const full = `${t('targets.first', { time: formatDateTime(tgt.firstSeen, { seconds: true }) })} · ${t('targets.last', { time: formatDateTime(tgt.lastSeen, { seconds: true }) })}`
-                  return <span data-testid="target-seen" title={full} className="hidden @min-[640px]:block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs text-redlog-text-dim">
-                    <span aria-hidden="true">{formatSeenRange(tgt.firstSeen, tgt.lastSeen)}</span><span className="sr-only">{full}</span>
-                  </span>
-                })()}
-                <span data-testid="target-count" title={t('targets.events', { count: tgt.eventCount })} className="whitespace-nowrap text-right font-mono text-xs tabular-nums text-redlog-text-dim">
-                  <span aria-hidden="true">{tgt.eventCount}</span><span className="sr-only">{t('targets.events', { count: tgt.eventCount })}</span>
-                </span>
+              <div className={`${listRow.background} ${open || rowProps['aria-selected'] ? 'bg-redlog-elevated' : listRow.hover}`}>
+                <div className={listRow.rule}>
+                  <div
+                    {...rowProps}
+                    ref={(el) => rowProps.ref(el)}
+                    onClick={() => { rowProps.onClick(); loadEvidence(tgt.target) }}
+                    aria-expanded={open}
+                    className={`${ROW_GRID} ${listRow.box} ${listRow.focus} cursor-pointer`}
+                  >
+                    <Relation inScope={tgt.inScope} scopeFailed={scopeFailed} />
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span title={tgt.target} className={listRow.primary}>{tgt.target}</span>
+                      {activeTarget === tgt.target && <span className="shrink-0 whitespace-nowrap text-xs text-redlog-accent">{t('activeTarget.current')}</span>}
+                    </span>
+                    {(() => {
+                      // The words once, for a pointer and a screen reader; the row shows the times alone.
+                      const full = `${t('targets.first', { time: formatDateTime(tgt.firstSeen, { seconds: true }) })} · ${t('targets.last', { time: formatDateTime(tgt.lastSeen, { seconds: true }) })}`
+                      return <span data-testid="target-seen" title={full} className="hidden @min-[640px]:block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs text-redlog-text-dim">
+                        <span aria-hidden="true">{formatSeenRange(tgt.firstSeen, tgt.lastSeen)}</span><span className="sr-only">{full}</span>
+                      </span>
+                    })()}
+                    <span data-testid="target-count" title={t('targets.events', { count: tgt.eventCount })} className="whitespace-nowrap text-right font-mono text-xs tabular-nums text-redlog-text-dim">
+                      <span aria-hidden="true">{tgt.eventCount}</span><span className="sr-only">{t('targets.events', { count: tgt.eventCount })}</span>
+                    </span>
+                  </div>
+                </div>
               </div>
               {open && (
-                <div className="mx-4 mb-3 border-l-2 border-redlog-border pl-3 space-y-1 py-1">
+                <div className="mb-3 border-l-2 border-redlog-border pl-3 space-y-1 py-1">
                   <div data-testid="target-actions" className="flex flex-wrap items-center gap-2 pb-2">
                     {/* One primary: the target's activity, read through the
                         shared target the Activity page already filters by. */}
