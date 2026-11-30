@@ -166,7 +166,12 @@ it('F4: a span keeps its failed end clickable before a later count', () => {
   expect(span.hitLeft + span.hitWidth, 'F4: span hit covers its whole line and end pad').toBeGreaterThanOrEqual(303.5)
   expect(count.hitLeft, 'F4: count owns only its local box').toBe(286.5)
 })
-it('F4: seeded reviewer fuzz preserves line coverage, partition and track bounds', () => {
+// Its own budget. 30,000 layouts and the assertions on each take about 2.5s
+// on a laptop and more than the suite's 15s on the Windows runner when it is
+// busy: it timed out there three times on 2026-11-30 (#896, main at 1d8e3cce,
+// #899), on branches that touch nothing it reads. The seed is fixed, so a
+// longer wait checks exactly the same thing.
+it('F4: seeded reviewer fuzz preserves line coverage, partition and track bounds', { timeout: 90_000 }, () => {
   let seed = 987
   const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
   for (let trial = 0; trial < 30000; trial++) {
