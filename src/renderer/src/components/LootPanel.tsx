@@ -1,10 +1,11 @@
+import { lootTypeLabel, lootConfidenceLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useMemo, useCallback } from 'react'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useI18n } from '../i18n/I18nContext'
 import { LoadingSpinner } from './Feedback'
 import { Gem, ChevronDown, ChevronRight, Search } from 'lucide-react'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
 import { EmptyState } from './EmptyState'
 import { formatDateTime } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -13,6 +14,7 @@ import { ListFooter } from './ListFooter'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { EmptyByConstructionNotice } from './FilterNotice'
 import { EventContentReader } from './EventContentReader'
+import { listRow } from '../lib/listRow'
 
 interface LootEvent {
   id: string
@@ -34,22 +36,6 @@ interface LootEvent {
 }
 
 const PAGE_SIZE = 200
-
-type Translate = (key: string, vars?: Record<string, string | number>) => string
-
-/** A detected type by name; a type this build has no name for keeps its stored
- *  one rather than a made-up word. */
-function lootTypeLabel(type: string, t: Translate): string {
-  const key = `loot.type.${type}`
-  const named = t(key)
-  return named === key ? type.replace(/_/g, ' ') : named
-}
-
-function lootConfidenceLabel(confidence: string, t: Translate): string {
-  const key = `loot.confidence.${confidence}`
-  const named = t(key)
-  return named === key ? confidence : named
-}
 
 const lootKey = (event: LootEvent): string => event.id
 const isLootBatch = (events: RedLogEvent[]): boolean => events.some((evt) => evt.agentType === 'loot')
@@ -167,10 +153,10 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
   }
 
   return (
-    <div className={`p-pad space-y-4 overflow-auto h-full ${SCROLL_GUTTER}`}>
+    <div className={`p-pad overflow-auto h-full ${SCROLL_GUTTER}`}>
       {/* Stitch 03: a section heading with the page's count (the Evidence tabs
           carry none for loot), and what a hit is and is not, beneath it. */}
-      <section data-testid="loot-disclaimer" className="text-xs">
+      <section data-testid="loot-disclaimer" className="mb-4 text-xs">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-redlog-text">
             {t('loot.sectionTitle')}
@@ -190,7 +176,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
         const types = [...typeCounts.entries()].sort((x, y) => y[1] - x[1])
         const total = types.reduce((n, [, c]) => n + c, 0)
         return (
-          <div data-testid="loot-toolbar" className="flex flex-wrap items-center justify-between gap-3 rounded border border-redlog-border bg-redlog-surface p-2">
+          <div data-testid="loot-toolbar" className={`flex flex-wrap items-center justify-between gap-3 py-2 ${listRow.rule}`}>
             <div className="flex flex-wrap items-center gap-1">
               <span className="mr-1 text-xs text-redlog-text-faint">{t('loot.typeFilter')}</span>
               {[{ id: null as string | null, label: t('loot.allTypes'), count: total }, ...types.map(([id, count]) => ({ id: id as string | null, label: lootTypeLabel(id, t), count }))].map((chip) => (
@@ -199,11 +185,11 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                   type="button"
                   aria-pressed={typeFilter === chip.id}
                   onClick={() => setTypeFilter(chip.id === null || typeFilter === chip.id ? null : chip.id)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 ${
-                    typeFilter === chip.id ? 'bg-red-500/20 text-red-300' : 'bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
+                  className={`px-2 py-0.5 text-xs font-mono rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 ${
+                    typeFilter === chip.id ? SELECTED_CHIP : 'focus-visible:ring-red-500/40 border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
                   }`}
                 >
-                  <span className={chip.id ? (typeColor[chip.id] || '') : ''}>{chip.label}</span> <span className="text-redlog-text-faint">·{chip.count}</span>
+                  <span className={chip.id && typeFilter !== chip.id ? typeColor[chip.id] : undefined}>{chip.label}</span> <span className="text-redlog-text-faint">·{chip.count}</span>
                 </button>
               ))}
             </div>
@@ -221,7 +207,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
           </div>
         )
       })()}
-      {needle && hasMore && <p data-testid="loot-search-scope" className="text-xs text-redlog-text-faint">{t('loot.searchLoadedOnly')}</p>}
+      {needle && hasMore && <p data-testid="loot-search-scope" className="my-4 text-xs text-redlog-text-faint">{t('loot.searchLoadedOnly')}</p>}
 
       {loadError === 'initial' && lootEvents.length === 0 ? (
         <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
@@ -246,8 +232,8 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
         // v0.7.1 P1: rendering uses the same `visibleList` that feeds the
         // header count, so what you see and what the header says can never
         // disagree. Each source event keeps its own grouping so the "click
-        // card → jump to timeline" flow still lands on a real event id.
-        <div className="space-y-2 min-w-0" {...listNav.containerProps} aria-label={t('loot.title', { count: paged.total })}
+        // row → jump to timeline" flow still lands on a real event id.
+        <div className="min-w-0" {...listNav.containerProps} aria-label={t('loot.title', { count: paged.total })}
           onKeyDown={(e) => { if (!(e.target as HTMLElement).closest?.('[data-loot-detail]')) listNav.containerProps.onKeyDown(e) }}>
           {visibleList.length === 0 && (
             // Same three-part shape as the no-loot state (§5-4): what would be
@@ -263,72 +249,77 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
           {visibleList.map((le, i) => {
             const rowProps = listNav.itemProps(i)
             return (
-            <div
-              key={le.id || i}
-              {...rowProps}
-              ref={(el) => rowProps.ref(el)}
-              onClick={() => { rowProps.onClick(); toggleOpen(le.id) }}
-              aria-expanded={open.has(le.id)}
-              className={`bg-redlog-surface border border-redlog-border rounded-lg p-3 cursor-pointer hover:bg-redlog-elevated/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 transition-colors ${rowProps['aria-selected'] ? 'border-redlog-accent/50' : ''}`}
-            >
-              <div className="flex items-start justify-between gap-2 mb-2">
-                <div className="text-redlog-text-dim text-xs">
-                  <span className="text-redlog-text-dim tabular-nums">{formatDateTime(le.timestamp, { seconds: true })}</span>
-                  {le.source && (
-                    <span> · {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
-                  )}
-                  {le.targetId && (
-                    <span> · {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
-                  )}
-                  <span data-testid="loot-items"> · {le.found !== null
-                    ? t('loot.itemsOfTotal', { count: le.stored, total: le.found })
-                    : t('loot.items', { count: le.matches.length })}</span>
-                </div>
-                <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
-              </div>
-              {le.matches.map((m, j) => (
-                <div key={j} className="border-t border-redlog-border pt-1 mt-1 first:border-0 first:pt-0 first:mt-0">
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs font-mono ${typeColor[m.type] || 'text-redlog-text-dim'}`}>
-                      {lootTypeLabel(m.type, t)}
-                    </span>
-                    <span className={`text-xs px-1 rounded ${
-                      m.confidence === 'high' ? 'bg-red-400/10 text-red-400' : 'bg-yellow-400/10 text-yellow-400'
-                    }`}>
-                      {lootConfidenceLabel(m.confidence, t)}
-                    </span>
-                  </div>
-                  <div title={open.has(le.id) ? undefined : m.preview} className={`text-redlog-text-dim text-xs font-mono mt-0.5 ${open.has(le.id) ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate'}`}>{m.preview}</div>
-                </div>
-              ))}
-              {open.has(le.id) && (
-                <div
-                  data-testid="loot-detail"
-                  data-loot-detail
-                  className="mt-3 min-w-0 cursor-auto space-y-2 border-t border-redlog-border pt-2"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => {
-                    // One layer per Escape: an expanded reader closes itself
-                    // first; next the row closes, and focus goes back to it.
-                    if (e.key !== 'Escape' || e.defaultPrevented) return
-                    e.preventDefault()
-                    const row = (e.currentTarget.closest('[role="option"]') as HTMLElement | null)
-                    toggleOpen(le.id)
-                    row?.focus({ preventScroll: true })
-                  }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs italic text-redlog-text-faint">{t('loot.hitNotProof')}</span>
-                    {onOpenInTimeline && (
-                      <Button size="compact" data-testid="loot-locate" onClick={() => onOpenInTimeline(le.id, le.timestamp)}>{t('loot.openInTimeline')} →</Button>
+              <div key={le.id || i} className={`${listRow.background} ${listRow.hover} ${open.has(le.id) || rowProps['aria-selected'] ? 'bg-redlog-elevated' : ''}`}>
+                <div className={listRow.rule}>
+                  <div
+                    {...rowProps}
+                    ref={(el) => rowProps.ref(el)}
+                    onClick={() => { rowProps.onClick(); toggleOpen(le.id) }}
+                    aria-expanded={open.has(le.id)}
+                    className={`min-h-9 cursor-pointer py-2 ${listRow.focus}`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="text-redlog-text-dim text-xs">
+                        <span className="text-redlog-text-dim tabular-nums">{formatDateTime(le.timestamp, { seconds: true })}</span>
+                        {le.source && (
+                          <span> · {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
+                        )}
+                        {le.targetId && (
+                          <span> · {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
+                        )}
+                        <span data-testid="loot-items"> · {le.found !== null
+                          ? t('loot.itemsOfTotal', { count: le.stored, total: le.found })
+                          : t('loot.items', { count: le.matches.length })}</span>
+                      </div>
+                      <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+                    </div>
+                    <div>{le.matches.map((m, j) => (
+                      <div key={j} className="border-t border-redlog-border-subtle pt-1 mt-1 first:border-0 first:pt-0 first:mt-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-xs font-mono ${typeColor[m.type] || 'text-redlog-text-dim'}`}>
+                            {lootTypeLabel(m.type, t)}
+                          </span>
+                          <span className={`text-xs px-1 rounded ${
+                            m.confidence === 'high' ? 'bg-red-400/10 text-red-400' : 'bg-yellow-400/10 text-yellow-400'
+                          }`}>
+                            {lootConfidenceLabel(m.confidence, t)}
+                          </span>
+                        </div>
+                        <div title={open.has(le.id) ? undefined : m.preview} className={open.has(le.id)
+                          ? 'mt-0.5 min-w-0 whitespace-pre-wrap font-mono text-sm text-redlog-text [overflow-wrap:anywhere]'
+                          : `mt-0.5 ${listRow.primary}`}>{m.preview}</div>
+                      </div>
+                    ))}</div>
+                    {open.has(le.id) && (
+                      <div
+                        data-testid="loot-detail"
+                        data-loot-detail
+                        className="mt-3 min-w-0 cursor-auto space-y-2 border-t border-redlog-border pt-2"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                          // One layer per Escape: an expanded reader closes itself
+                          // first; next the row closes, and focus goes back to it.
+                          if (e.key !== 'Escape' || e.defaultPrevented) return
+                          e.preventDefault()
+                          const row = (e.currentTarget.closest('[role="option"]') as HTMLElement | null)
+                          toggleOpen(le.id)
+                          row?.focus({ preventScroll: true })
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs italic text-redlog-text-faint">{t('loot.hitNotProof')}</span>
+                          {onOpenInTimeline && (
+                            <Button size="compact" data-testid="loot-locate" onClick={() => onOpenInTimeline(le.id, le.timestamp)}>{t('loot.openInTimeline')}</Button>
+                          )}
+                        </div>
+                        {projectId && (le.sourceEventId
+                          ? <EventContentReader projectId={projectId} eventId={le.sourceEventId} active={active} find={le.hit || undefined} />
+                          : <p data-testid="loot-no-source" role="status" className="text-xs text-redlog-text-dim">{t('content.status.not-captured')}</p>)}
+                      </div>
                     )}
                   </div>
-                  {projectId && (le.sourceEventId
-                    ? <EventContentReader projectId={projectId} eventId={le.sourceEventId} active={active} find={le.hit || undefined} />
-                    : <p data-testid="loot-no-source" role="status" className="text-xs text-redlog-text-dim">{t('content.status.not-captured')}</p>)}
                 </div>
-              )}
-            </div>
+              </div>
             )
           })}
           <ListFooter shown={paged.shown} total={paged.total} sentinelRef={paged.sentinelRef} />

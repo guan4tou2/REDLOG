@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import type { ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
+import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
@@ -27,7 +27,7 @@ export function sourceName(item: ActivitySummary, t: T): string {
 /** The label a source-event tab carries: what the event is, and when. A
  *  scope verdict is a source of the command or request it judged (decision
  *  2026-11-15 §2); its title says the verdict and the target. */
-function sourceLabel(event: RedLogEvent, t: T): string {
+export function sourceLabel(event: RedLogEvent, t: T): string {
   const subtype = String(event.data.subtype ?? event.agentType)
   const what = subtype === 'command_start' ? t('content.field.command')
     : subtype === 'command_end' ? t('activity.commandResult')
@@ -35,6 +35,10 @@ function sourceLabel(event: RedLogEvent, t: T): string {
         : subtype === 'tool_result' ? t('content.field.output')
           : subtype === SCOPE_VIOLATION_SUBTYPE ? eventTitle(event, t) : subtype
   return `${what} · ${formatWhen(event.timestamp, { seconds: true })}`
+}
+
+export function readActivitySources(request: ActivityRequest, ref: ActivitySummary, snapshot: ActivityPage['snapshot'], limit: number, cursor?: string): Promise<ActivityMembersPage> {
+  return window.redlog.events.activityMembers({ ...request, ref, snapshot, limit, matchesFirst: true, ...(cursor ? { cursor } : {}) })
 }
 
 function Tile({ label, value, mono = false, testid }: { label: string; value: string; mono?: boolean; testid?: string }): JSX.Element {
@@ -100,7 +104,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
   onChoose: (event: RedLogEvent) => void
 }): JSX.Element {
   const { t } = useI18n()
-  const read = useReadState(() => window.redlog.events.activityMembers({ ...request, ref: item, snapshot, limit: 50, matchesFirst: true }), true, [snapshot])
+  const read = useReadState(() => readActivitySources(request, item, snapshot, 50), true, [snapshot])
   const [selected, setSelected] = useState<string | null>(null)
   const [visited, setVisited] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -112,7 +116,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
     if (!current?.nextCursor || busy) return
     setBusy(true); setError(null)
     try {
-      const next = await window.redlog.events.activityMembers({ ...request, ref: item, snapshot, limit: 50, matchesFirst: true, cursor: current.nextCursor })
+      const next = await readActivitySources(request, item, snapshot, 50, current.nextCursor)
       if (live.current) read.update(() => ({ ...next, items: [...current.items, ...next.items] }))
     } catch (e) { if (live.current) setError(String(e)) }
     finally { if (live.current) setBusy(false) }

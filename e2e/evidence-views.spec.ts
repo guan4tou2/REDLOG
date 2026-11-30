@@ -115,14 +115,19 @@ test.describe.serial('personal-traffic-visibility: personal traffic visibility',
 
   test('hides personal targets by default and reveals them with one filter control', async () => {
     await page.getByTestId('search-input').fill('traffic-canary')
-    await expect(page.getByText('→ 10.10.10.5')).toBeVisible()
-    await expect(page.getByText('→ 127.0.0.1')).toHaveCount(0)
+    // The raw-event row's target column, by its whole text: each marker's
+    // title holds the address too ("traffic-canary 10.10.10.5"), which is not
+    // the column. Within the rows (role option): the other reading stays
+    // mounted behind this one and has a target column of its own.
+    const target = (address: string) => page.getByRole('option').getByText(address, { exact: true })
+    await expect(target('10.10.10.5')).toBeVisible()
+    await expect(target('127.0.0.1')).toHaveCount(0)
 
     const visibility = page.getByRole('button', { name: 'Non-work hidden' })
     await expect(visibility).toBeVisible()
     await visibility.click()
 
-    await expect(page.getByText('→ 127.0.0.1')).toBeVisible()
+    await expect(target('127.0.0.1')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Non-work visible' })).toBeVisible()
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+k`)
     await page.getByRole('dialog').getByRole('combobox').fill('Loot')

@@ -1,7 +1,7 @@
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
-import { Button, FIELD_FOCUS_RING } from './Button'
-import { eventTitle } from '../lib/eventTitle'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { eventTitle, type Translate } from '../lib/eventTitle'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { useKeepScroll } from '../lib/useKeepScroll'
@@ -9,7 +9,7 @@ import { useI18n } from '../i18n'
 import { formatWhen } from '../lib/time'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { CastResults, type CastHit } from './CastResults'
-import { isMarkerAmendment, foldAllMarkers, amendedFields, type MarkerFold } from '../lib/markerFold'
+import { isMarkerAmendment, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
 import { isCommandStreamChunk } from '../lib/lateOutput'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
@@ -19,6 +19,8 @@ import { useReadState } from '../lib/readState'
 import { useBodyIndexCatchUp } from '../lib/bodyIndexCatchUp'
 import { indexStatusOf } from '../lib/castIndexStatus'
 import { narrowsEvents } from '../lib/filterNarrowing'
+import { agentTypeLabel } from '../lib/timelineDomain'
+import { listRow } from '../lib/listRow'
 
 // §1 collapsed the timeline's eighteen lane hues into one grey, because a
 // colour per category means colour says nothing when something is actually
@@ -26,36 +28,15 @@ import { narrowsEvents } from '../lib/filterNarrowing'
 // The type is already written next to the icon; the colour was decoration
 // competing with out-of-scope and error for the operator's eye.
 
-function eventSummary(e: RedLogEvent, fold?: MarkerFold): string {
-  const d = e.data
-  if (e.agentType === 'shell' && ['session_output', 'command_start', 'command_end'].includes(String(d.subtype))) return eventTitle(e)
-  if (e.agentType === 'shell') return `$ ${(d.command as string)?.slice(0, 120) || ''}`
-  if (e.agentType === 'screenshot') return `Screenshot (${d.trigger})`
-  if (e.agentType === 'marker') {
-    if (isMarkerAmendment(e)) return `↻ ${amendedFields(e).join(' · ')}`
-    const eff = fold?.effective
-    return `[${eff?.severity ?? d.severity}] ${eff?.title ?? d.title}`
-  }
-  if (e.agentType === 'file_transfer' && d.subtype === 'artifact_added') return eventTitle(e)
-  if (e.agentType === 'file_transfer') return `${d.direction}: ${d.filename || d.localPath || d.remotePath}`
-  if (e.agentType === 'loot') return `Loot: ${d.type} (${d.confidence})`
-  if (e.agentType === 'agent') {
-    const body = d.full ?? d.preview ?? d.output ?? d.text
-    return body ? `Agent: ${String(body).slice(0, 120)}` : `Agent: ${d.subtype || 'event'}`
-  }
-  return `${e.agentType}: ${d.subtype || JSON.stringify(d).slice(0, 60)}`
+function eventSummary(e: RedLogEvent, t: Translate, fold?: MarkerFold): string {
+  return eventTitle(fold ? { ...e, data: { ...e.data, ...fold.effective } } : e, t)
 }
 
 /** Compose rather than replace: the hover has to reveal the full DISPLAYED
  *  value (§9), and for a corrected marker it also carries the title the search
  *  actually matched on — otherwise a hit on the old wording looks like a
  *  mismatch. */
-function hoverTitle(
-  e: RedLogEvent,
-  fold: MarkerFold | undefined,
-  t: (k: string, v?: Record<string, string | number>) => string
-): string {
-  const shown = eventSummary(e, fold)
+function hoverTitle(e: RedLogEvent, shown: string, fold: MarkerFold | undefined, t: Translate): string {
   if (!fold) return shown
   return `${shown}\n${t('search.amendedOriginalTitle', { title: String(e.data.title ?? '') })}`
 }
@@ -119,6 +100,8 @@ async function resolveAndFold(
 }
 
 const PAGE_SIZE = 100
+// Date, time with seconds and the UTC suffix can occupy 20 mono characters.
+const EVENT_ROW_GRID = 'grid-cols-[160px_112px_minmax(0,1fr)] @min-[720px]:grid-cols-[160px_112px_minmax(0,1fr)_132px]'
 
 function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): ReturnType<typeof window.redlog.events.runQuery> {
   if(!parsed.text.trim() && !parsed.conditions.length) return window.redlog.events.queryPage({...filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(page=>({...page,bodyCoverage:undefined,toolSession:undefined}))
@@ -477,12 +460,12 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                 <button
                   key={type}
                   onClick={() => setTypeFilter(typeFilter === type ? null : type)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 ${
-                    typeFilter === type ? 'bg-red-500/20 text-red-300' : 'bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
+                  className={`px-2 py-0.5 ${listRow.meta} rounded border transition-colors ${listRow.focus} ${
+                    typeFilter === type ? SELECTED_CHIP : 'border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
                   }`}
                 >
-                  <span className="text-redlog-text-dim">{type}</span>
-                  {count > 0 && <span className="text-redlog-text-faint"> ·{count}</span>}
+                  <span className={typeFilter === type ? undefined : 'text-redlog-text-dim'}>{agentTypeLabel(type, t)}</span>
+                  {count > 0 && <span className="font-mono tabular-nums text-redlog-text-faint"> ·{count}</span>}
                 </button>
               )
             })}
@@ -494,44 +477,43 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             <div className="text-redlog-text-dim text-xs mb-2">
               {t('search.loaded', { count: filtered.length })}
             </div>
-            <div className="space-y-1" {...listNav.containerProps} aria-label={t('search.resultsLabel', { count: filtered.length })}>
+            <div className="@container flex flex-col" {...listNav.containerProps} aria-label={t('search.resultsLabel', { count: filtered.length })}>
               {filtered.map((e, i) => {
                 const rowProps = listNav.itemProps(i)
+                const source = agentTypeLabel(e.agentType, t)
+                const fold = folds.get(e.id)
+                const summary = eventSummary(e, t, fold)
                 return (
-                <button
-                  key={e.id}
-                  {...rowProps}
-                  ref={(el) => rowProps.ref(el)}
-                  onClick={() => { rowProps.onClick(); onOpenInTimeline?.(e.id, e.timestamp) }}
-                  disabled={!onOpenInTimeline}
-                  className="w-full text-left flex items-start gap-2 px-3 py-2 rounded hover:bg-redlog-elevated/50 text-xs disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40"
-                  title={onOpenInTimeline ? t('search.openInTimeline') : undefined}
-                >
-                  <span className="font-mono font-bold w-12 shrink-0 text-redlog-text-dim">
-                    {e.agentType.slice(0, 6)}
-                  </span>
-                  <span
-                    title={hoverTitle(e, folds.get(e.id), t)}
-                    className="text-redlog-text font-mono flex-1 min-w-0 truncate"
-                  >
-                    {eventSummary(e, folds.get(e.id))}
-                  </span>
-                  {folds.get(e.id) && (
-                    <span
-                      data-testid="marker-amend-count"
-                      className="text-redlog-text-dim font-mono tabular-nums shrink-0 ml-1"
-                      title={t('marker.amendedTimesHint')}
-                    >
-                      {t('marker.amendedTimes', { count: folds.get(e.id)!.amendCount })}
-                    </span>
-                  )}
-                  <span className="text-redlog-text-faint shrink-0 ml-2">
-                    {formatWhen(e.timestamp, { seconds: true })}
-                  </span>
-                  {e.targetId && (
-                    <span className="text-redlog-text-dim shrink-0 ml-1">→ {e.targetId}</span>
-                  )}
-                </button>
+                  <div key={e.id} className={`${listRow.background} ${onOpenInTimeline ? listRow.hover : ''}`}>
+                    <div className={listRow.rule}>
+                      <button
+                        {...rowProps}
+                        ref={(el) => rowProps.ref(el)}
+                        onClick={() => { rowProps.onClick(); onOpenInTimeline?.(e.id, e.timestamp) }}
+                        disabled={!onOpenInTimeline}
+                        className={`${EVENT_ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus} disabled:cursor-default`}
+                        title={onOpenInTimeline ? t('search.openInTimeline') : undefined}
+                      >
+                        <time className="font-mono tabular-nums whitespace-nowrap text-redlog-text-faint">
+                          {formatWhen(e.timestamp, { seconds: true })}
+                        </time>
+                        <span title={source} className="truncate text-redlog-text-dim">{source}</span>
+                        <span className={listRow.content}>
+                          <span title={hoverTitle(e, summary, fold, t)} className={listRow.primary}>{summary}</span>
+                          {fold && (
+                            <span
+                              data-testid="marker-amend-count"
+                              className="text-redlog-text-dim font-mono tabular-nums shrink-0"
+                              title={t('marker.amendedTimesHint')}
+                            >
+                              {t('marker.amendedTimes', { count: fold.amendCount })}
+                            </span>
+                          )}
+                        </span>
+                        <span className={`${listRow.target} text-right`}>{e.targetId ?? ''}</span>
+                      </button>
+                    </div>
+                  </div>
                 )
               })}
             </div>
@@ -542,13 +524,11 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                     {t('search.loadMoreFailed')}
                   </div>
                 )}
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="mt-2 w-full text-xs text-redlog-cyan hover:text-redlog-text disabled:text-redlog-text-faint py-2"
-                >
-                  {loadingMore ? t('search.loading') : t('search.loadMore')}
-                </button>
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
+                  <Button size="compact" onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? t('search.loading') : t('search.loadMore')}
+                  </Button>
+                </div>
               </>
             )}
           </>

@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { usePivotRead, type ActivePivot } from '../lib/usePivots'
@@ -151,7 +152,7 @@ export default function IPStatusCard(): JSX.Element {
 
       {!offline && safety === 'exposed' && !lookupFailed && (
         <p className="text-xs text-red-400/90 flex items-start gap-1.5">
-          <span className="shrink-0">⚠</span>
+          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
           <span>{t('ip.exposedHint')}</span>
         </p>
       )}

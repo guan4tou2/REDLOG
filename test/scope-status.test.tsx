@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ScopeStatus } from '../src/renderer/src/components/ScopeStatus'
+import { listRow } from '../src/renderer/src/lib/listRow'
 
 // The Scope & Evidence page against a stubbed bridge. Its rows are a window,
 // the newest records the read model returns (queryScopeObservationRows), while
@@ -50,6 +51,19 @@ beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en') })
 afterEach(() => cleanup())
 
 describe('Scope & Evidence page', () => {
+  it('renders an observation on the shared list row', async () => {
+    installBridge({ rows: [row('v1')], truncated: false }, 1)
+    await open()
+    const item = screen.getByTestId('scope-judged-live')
+    const rule = item.parentElement!
+    const background = rule.parentElement!
+    expect([item, rule, background].map(el => [...el.classList])).toEqual([
+      expect.arrayContaining(listRow.focus.split(' ')),
+      expect.arrayContaining(listRow.rule.split(' ')),
+      expect.arrayContaining(`${listRow.background} ${listRow.hover}`.split(' '))
+    ])
+  })
+
   it('expands the recorded basis and full source command without silently changing scope', async () => {
     installBridge({ rows: [row('v1')], truncated: false }, 1)
     const full = 'curl https://v1.example/' + 'argument'.repeat(100)

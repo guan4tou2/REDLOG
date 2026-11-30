@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
@@ -6,24 +7,22 @@ import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { useBodyIndexCatchUp, type IndexBehind } from '../lib/bodyIndexCatchUp'
 import { eventTitle } from '../lib/eventTitle'
+import { listRow } from '../lib/listRow'
 import { foldSystemRuns } from '../lib/activityFolds'
 import { formatDate, formatTime } from '../lib/time'
 import { Button } from './Button'
 import { activityResultLabel } from '../lib/commandStatus'
 import { ActivityReader, sourceName } from './ActivityReader'
+import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
 
 /** time | kind | content | target | result | source (01-activity prototype).
  *  The list is the container; narrow, the target column goes first. */
-const ROW_GRID = 'grid grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_72px] gap-x-3 items-center'
+const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_72px]'
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
  *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
 const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
-/** A list row is 36px over a 1px rule, a 37px pitch (01-activity prototype),
- *  a minimum rather than a fixed height so nothing it shows is cut. The
- *  global `--row-h` is other lists'. */
-const ROW_BOX = 'min-h-9 py-1 px-3'
 
 export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCoverage; behind?: IndexBehind }): JSX.Element | null {
   const { t } = useI18n()
@@ -54,6 +53,15 @@ interface ActivityListHooks {
   onClearConditions?: () => void
 }
 
+function ActivityReadError({ error, retry }: { error: string; retry: () => void }): JSX.Element {
+  const { t } = useI18n()
+  return <div role="alert" title={error} className="mb-3 rounded border border-redlog-border px-3 py-2 text-sm">
+    <p className="font-medium text-redlog-text">{t('search.failedTitle')}</p>
+    <p className="mt-1 text-redlog-text-dim">{t('search.failedBody')}</p>
+    <Button type="button" level="quiet" size="compact" className="mt-2" onClick={retry}>{t('common.retry')}</Button>
+  </div>
+}
+
 export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const project = useReadState(async () => {
@@ -62,7 +70,7 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
     if (typeof engagement?.id !== 'string' || !engagement.id) throw new Error(t('content.status.denied'))
     return engagement.id
   })
-  if (project.state.phase === 'failed') return <div role="alert">{project.state.error} <Button onClick={project.retry}>{t('common.retry')}</Button></div>
+  if (project.state.phase === 'failed') return <ActivityReadError error={project.state.error} retry={project.retry} />
   if (!project.state.value) return <span role="status">{t('search.loading')}</span>
   return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
 }
@@ -127,7 +135,10 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   }, [expanded]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-    {(read.state.phase === 'failed' || error) && <div role="alert" className="text-sm text-amber-300 break-words">{error ?? (read.state.phase === 'failed' ? read.state.error : '')} <Button onClick={refresh}>{t('activity.refresh')}</Button></div>}
+    {/* Retry reads the list again from the top, for a failed next page too: the
+        cursor it failed on may be the reason (the index moved under it), and
+        asking for that page again would fail the same way for ever. */}
+    {(read.state.phase === 'failed' || error !== null) && <ActivityReadError error={error ?? (read.state.phase === 'failed' ? read.state.error : '')} retry={refresh} />}
     {page && (() => {
       // Matched vs context is only a fact once a query splits a group's sources
       // into hits and everything else. With no query every group is 1 matched /
@@ -161,41 +172,43 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       <div data-testid="activity-list" className="@container flex flex-col">
         {(() => {
           const day = (at: number): JSX.Element | null => (at === 0 || formatDate(page.items[at - 1].firstAt) !== formatDate(page.items[at].firstAt))
-            ? <div data-testid="activity-day" role="separator" className="mt-2 flex h-7 items-center gap-3 px-3 font-mono text-xs text-redlog-text-dim select-none">
-              <span className="h-px w-4 bg-redlog-border-subtle" /><span>{formatDate(page.items[at].firstAt) === formatDate(Date.now()) && `${t('activity.today')} `}{formatDate(page.items[at].firstAt)}</span><span className="h-px flex-1 bg-redlog-border-subtle" />
+            ? <div data-testid="activity-day" role="separator" className="mt-2 flex h-7 items-center gap-3 text-xs text-redlog-text-dim select-none">
+              <span className="h-px w-4 bg-redlog-border-subtle" /><span>{formatDate(page.items[at].firstAt) === formatDate(Date.now()) && `${t('activity.today')} `}<span className="font-mono tabular-nums">{formatDate(page.items[at].firstAt)}</span></span><span className="h-px flex-1 bg-redlog-border-subtle" />
             </div>
             : null
           const row = (item: ActivitySummary, at: number, withDay: boolean): JSX.Element => <div key={item.id} className="min-w-0">
           {withDay && day(at)}
-          <div className={`border-b border-redlog-border-subtle transition-colors ${expanded === item.id ? 'bg-redlog-elevated' : 'hover:bg-redlog-elevated'}`}>
-          <button type="button" data-testid="activity-row" aria-expanded={expanded === item.id} className={`${ROW_GRID} ${ROW_BOX} w-full text-left focus-visible:outline focus-visible:outline-red-400`}
+          <div className={`${listRow.background} ${expanded === item.id ? 'bg-redlog-elevated' : listRow.hover}`}>
+          <div className={listRow.rule}>
+          <button type="button" data-testid="activity-row" aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
             onClick={() => setExpanded(expanded === item.id ? null : item.id)}>
-            <time className="font-mono text-xs text-redlog-text-dim">{formatTime(item.firstAt, { seconds: true })}</time>
+            <time className="font-mono tabular-nums text-redlog-text-dim">{formatTime(item.firstAt, { seconds: true })}</time>
             {(() => {
               const r = activityResultLabel(item, t)
               const source = sourceName(item, t)
               const kind = `${source} · ${t(item.kind === 'tool' ? `activity.tool.${item.toolAction}` : `activity.kind.${item.kind}`)}`
               const target = item.anchor.targetId
               return <>
-                <span data-testid="activity-kind" role="img" aria-label={kind} title={kind} className="text-center font-mono text-xs text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
-                <span data-testid="activity-content" className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 truncate font-mono text-sm text-redlog-text" title={eventTitle(item.anchor, t)}>{eventTitle(item.anchor, t)}</span>
-                  {filtering && <span className="shrink-0 text-xs text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
+                <span data-testid="activity-kind" role="img" aria-label={kind} title={kind} className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
+                <span data-testid="activity-content" className={listRow.content}>
+                  <span className={listRow.primary} title={eventTitle(item.anchor, t)}>{eventTitle(item.anchor, t)}</span>
+                  {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
                 </span>
-                <span data-testid="activity-target" title={target ?? undefined} className="hidden @min-[720px]:block min-w-0 truncate font-mono text-xs text-redlog-text-dim">{target ?? ''}</span>
+                <span data-testid="activity-target" title={target ?? undefined} className={listRow.target}>{target ?? ''}</span>
                 {/* A failure carries a word as well as its colour; success is the
                     code alone; a state not known shows nothing (lib/commandStatus). */}
-                <span data-testid="activity-result" title={r?.title} className={`overflow-hidden text-ellipsis whitespace-nowrap text-right font-mono text-xs ${r?.tone === 'fail' ? 'font-medium text-red-300' : r?.tone === 'neutral' ? 'text-amber-300' : 'text-redlog-text-dim'}`}>
+                <span data-testid="activity-result" title={r?.title} className={`overflow-hidden text-ellipsis whitespace-nowrap text-right font-mono tabular-nums ${r?.tone === 'fail' ? 'font-medium text-red-300' : r?.tone === 'neutral' ? 'text-amber-300' : 'text-redlog-text-dim'}`}>
                   {r && r.title && r.title !== r.text ? <><span aria-hidden="true">{r.text}</span><span className="sr-only">{r.title}</span></> : r?.text ?? ''}
                 </span>
-                <span data-testid="activity-row-source" title={source} className="min-w-0 truncate text-right text-xs text-redlog-text-faint">{source}</span>
+                <span data-testid="activity-row-source" title={source} className="min-w-0 truncate text-right text-redlog-text-faint">{source}</span>
               </>
             })()}
           </button>
-          {expanded === item.id && <div data-testid="activity-summary" className="px-2 pb-3 space-y-2">
+          {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
+            <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => setReaderId(item.id)}>{t('activity.reader.open')} ↗</Button>
+                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => setReaderId(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
                 {onOpen && <Button size="compact" data-testid="activity-locate" onClick={() => onOpen(item.anchor.id, item.anchor.timestamp)}>{t('activity.reader.locate')}</Button>}
               </div>
               {/* Hit counts are on the row while a query is active, and the
@@ -205,6 +218,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             </div>
             <ActivityAround item={item} projectId={request.projectId} scope={{ inScopeOnly: request.filter?.inScopeOnly, hidePersonal: request.filter?.hidePersonal }} />
           </div>}
+          </div>
           </div>
         </div>
           // A query asked for these rows; of what it matched only clean scope
@@ -220,12 +234,16 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             })
             return <div key={`fold:${seg.key}`} className="min-w-0">
               {day(seg.at)}
-              <button type="button" data-testid="activity-system-fold" aria-expanded={open} onClick={toggle}
-                className={`${ROW_GRID} ${ROW_BOX} w-full text-left border-b border-redlog-border-subtle hover:bg-redlog-elevated focus-visible:outline focus-visible:outline-red-400`}>
-                <time className="font-mono text-xs text-redlog-text-faint">{formatTime(seg.items[0].firstAt, { seconds: true })}</time>
-                <span aria-hidden="true" className="text-center font-mono text-xs text-redlog-text-faint">{KIND_GLYPH.event}</span>
-                <span className="col-[3/-1] min-w-0 text-sm text-redlog-text-dim">{t('activity.systemFold', { count: seg.items.length })} <span aria-hidden="true" className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`}>›</span></span>
-              </button>
+              <div className={`${listRow.background} ${listRow.hover}`}>
+                <div className={listRow.rule}>
+                  <button type="button" data-testid="activity-system-fold" aria-expanded={open} onClick={toggle}
+                    className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}>
+                    <time className="font-mono tabular-nums text-redlog-text-faint">{formatTime(seg.items[0].firstAt, { seconds: true })}</time>
+                    <span aria-hidden="true" className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH.event}</span>
+                    <span className="col-[3/-1] min-w-0 text-redlog-text-dim">{t('activity.systemFold', { count: seg.items.length })} <span aria-hidden="true" className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`}>›</span></span>
+                  </button>
+                </div>
+              </div>
               {open && <div className="flex flex-col pl-3 border-l border-redlog-border-subtle">
                 {seg.items.map((it, k) => row(it, seg.at + k, false))}
               </div>}
@@ -235,8 +253,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       </div>
       {/* A paged list must not look complete: say how much of it is here. */}
       {page.hasMore && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
-        <span data-testid="activity-loaded" className="font-mono">{t('activity.loaded', { shown: page.items.length, total: page.totalGroups })}</span>
-        <Button size="compact" disabled={busy} onClick={() => void more()}>{t('search.loadMore')}</Button>
+        <span data-testid="activity-loaded" className="font-mono tabular-nums">{t('activity.loaded', { shown: page.items.length, total: page.totalGroups })}</span>
+        {error === null && <Button size="compact" disabled={busy} onClick={() => void more()}>{t('search.loadMore')}</Button>}
       </div>}
       {readerIndex >= 0 && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
         hasMore={page.hasMore} loading={busy}

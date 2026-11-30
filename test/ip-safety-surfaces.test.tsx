@@ -7,8 +7,11 @@
 // `publicIP`), which the bar rendered as SAFE beside an External IP of "—".
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import en from '../src/renderer/src/i18n/en.json'
+import zh from '../src/renderer/src/i18n/zh-TW.json'
+
 import StatusBar from '../src/renderer/src/components/StatusBar'
 import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 import OverlayApp from '../src/renderer/src/OverlayApp'
@@ -59,6 +62,24 @@ const hudText = async (): Promise<string> => {
   return document.body.textContent ?? ''
 }
 
+describe.each([['en', en], ['zh-TW', zh]] as const)('long IP messages in %s', (lang, locale) => {
+  it.each([
+    ['safe', 'ip.safeIp'], ['exposed', 'ip.exposedIp'], ['unknown', 'ip.unknownIp']
+  ] as const)('shares the %s status between the dashboard and HUD', async (safety, key) => {
+    localStorage.setItem('redlog-locale', lang)
+    current = { ipSafety: safety, externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: null }
+    const dashboard = await cardTag()
+    await hudText()
+    if (safety !== 'exposed') fireEvent.click(screen.getByTestId('hud-expand'))
+    expect(dashboard).toBe(locale[key])
+    expect(screen.getByTestId('hud-kv').children[1].textContent).toBe(dashboard)
+  })
+
+  it('keeps the exposed sentence within the safe sentence length', () => {
+    expect(locale['ip.exposedIp'].length).toBeLessThanOrEqual(locale['ip.safeIp'].length)
+  })
+})
+
 const cases: Array<[string, unknown]> = [
   ['no address field at all (the stub shape)', { ipSafety: 'safe', publicIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0 }],
   ['a null address', { ipSafety: 'safe', externalIP: null, internalIP: '10.0.0.2', lastCheck: Date.now(), error: null }],
@@ -68,7 +89,7 @@ const cases: Array<[string, unknown]> = [
 describe.each(cases)('safe with %s is shown as unknown', (_name, status) => {
   beforeEach(() => { current = status })
   it('in the status bar', async () => { expect(await statusBarWord()).toBe('IP?') })
-  it('on the dashboard card', async () => { expect(await cardTag()).toBe('IP status unconfirmed') })
+  it('on the dashboard card', async () => { expect(await cardTag()).toBe('Unknown IP') })
   it('on the HUD', async () => {
     const text = await hudText()
     expect(text).toContain('IP?')
@@ -81,7 +102,7 @@ describe.each(cases)('safe with %s is shown as unknown', (_name, status) => {
 describe('an address that matched no safe list is shown as unknown', () => {
   beforeEach(() => { current = { ipSafety: 'unknown', externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: null } })
   it('in the status bar', async () => { expect(await statusBarWord()).toBe('IP?') })
-  it('on the dashboard card', async () => { expect(await cardTag()).toBe('IP status unconfirmed') })
+  it('on the dashboard card', async () => { expect(await cardTag()).toBe('Unknown IP') })
   it('on the HUD', async () => {
     const text = await hudText()
     expect(text).toContain('IP?')
@@ -101,7 +122,7 @@ describe('safe with a failed read is not shown as safe', () => {
 describe('safe with a read address stays safe', () => {
   beforeEach(() => { current = { ipSafety: 'safe', externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: null } })
   it('in the status bar', async () => { expect(await statusBarWord()).toBe('SAFE') })
-  it('on the dashboard card', async () => { expect(await cardTag()).toBe('On the safe IP list') })
+  it('on the dashboard card', async () => { expect(await cardTag()).toBe('Matches your safe-IP list') })
   it('on the HUD', async () => { expect(await hudText()).toContain('SAFE') })
 })
 

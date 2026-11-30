@@ -280,7 +280,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-read-failed" role="status" className="space-y-2">
                     <p className="font-semibold text-redlog-text">{t('firstRun.readFailedTitle')}</p>
                     <p className="text-redlog-text-dim">{t('firstRun.readFailedWhy')}</p>
-                    <Button level="secondary" onClick={loadRows}>{t('firstRun.recheck')}</Button>
+                    <Button level="secondary" onClick={loadRows}>{t('common.retry')}</Button>
                   </div>
                 ) : commands !== 'none' ? (
                   <div data-testid="first-run-commands-verified" className="space-y-1">
@@ -307,7 +307,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-preflight-failed" role="status" className="space-y-2">
                     <p className="font-semibold text-redlog-text">{t('firstRun.preflightFailedTitle')}</p>
                     <p className="text-redlog-text-dim">{t('firstRun.preflightFailedWhy')}</p>
-                    <Button level="secondary" onClick={checkRuntime}>{t('firstRun.recheck')}</Button>
+                    <Button level="secondary" onClick={checkRuntime}>{t('common.retry')}</Button>
                   </div>
                 ) : blockers.length > 0 ? (
                   <div data-testid="first-run-blocked" className="space-y-2">

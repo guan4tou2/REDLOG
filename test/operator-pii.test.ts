@@ -156,16 +156,24 @@ describe('operator PII: linear time, and nothing scrubbed that is not the operat
   `
 
   for (const [label, ids] of HOMES) {
-    it(`${label}: 20 MB of backslashes, of \\", and of both alternating, each scanned in well under a second (in a child, killed at ${CHILD_TIMEOUT_MS / 1000} s)`, () => {
+    it(`${label}: 20 MB of backslashes, of \\", and of both alternating, each scanned in linear time (in a child, killed at ${CHILD_TIMEOUT_MS / 1000} s)`, () => {
       const patterns = operatorPiiReplacements(ids).map(([re]) => [re.source, re.flags])
       const run = spawnSync(process.execPath, ['-e', CHILD], { input: JSON.stringify({ patterns }), timeout: CHILD_TIMEOUT_MS, encoding: 'utf8', maxBuffer: 1 << 20 })
       expect(run.signal, `${label}: the scan did not finish in ${CHILD_TIMEOUT_MS / 1000} s — a pattern is not linear`).toBeNull()
       expect(run.status, run.stderr).toBe(0)
       for (const r of JSON.parse(run.stdout) as Array<{ name: string; ms: number; same: boolean }>) {
         expect(r.same, `${label} / ${r.name}`).toBe(true)
-        // Measured at ~10–100 ms each (2026-11-14); a quadratic pattern takes
-        // minutes on a run this long.
-        expect(r.ms, `${label} / ${r.name}: ${Math.round(r.ms)} ms`).toBeLessThan(2_000)
+        // What this holds is linearity, not a speed. Doubling the text
+        // doubles the time (measured 2026-11-30 at 10, 20 and 40 MB: 118, 234
+        // and 454 ms for the slowest identifiers, the ones starting with a
+        // newline, on a laptop; a few ms for a POSIX home). A pattern that is
+        // not linear takes minutes on 20 MB and is killed above before it
+        // gets here. The ceiling was 2 s, which a loaded Windows runner
+        // crossed twice that day on unrelated branches (2,285 and 2,593 ms,
+        // the same case both times). Half the child's timeout leaves a slow
+        // machine room and still fails anything that grows faster than the
+        // text.
+        expect(r.ms, `${label} / ${r.name}: ${Math.round(r.ms)} ms`).toBeLessThan(CHILD_TIMEOUT_MS / 2)
       }
     })
   }

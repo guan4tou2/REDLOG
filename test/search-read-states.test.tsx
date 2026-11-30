@@ -51,6 +51,41 @@ async function searchForNothing(runQuery: Fn): Promise<void> {
   await screen.findByText('search.noResults:needle')
 }
 
+it('draws activities and events with the same row, rule, and text styles', async () => {
+  const event = { id: 'command', agentType: 'shell', timestamp: 1000, targetId: '10.10.10.5',
+    data: { subtype: 'command_end', command: 'echo ready', exit_code: 0 } }
+  const item = { id: event.id, anchor: event, kind: 'command', firstAt: event.timestamp, result: { exitCode: 0 } }
+  installBridge({ castIndexStatus: vi.fn().mockResolvedValue({ total: 0, indexed: 0, pending: 0 }) })
+  Object.assign(window.redlog, {
+    config: { get: async () => ({ engagement: { id: 'p' } }) }
+  })
+  Object.assign(window.redlog.events, {
+    activityPage: async () => ({ ...emptyPage, items: [item], totalGroups: 1 }),
+    queryPage: async () => ({ ...emptyPage, items: [event] }),
+    onNewBatch: () => () => {}
+  })
+
+  const onOpenInTimeline = vi.fn()
+  const view = (viewMode: 'activities' | 'events') =>
+    <SearchPanel browse controlledQuery="" viewMode={viewMode} onOpenInTimeline={onOpenInTimeline} />
+  const { rerender, unmount } = render(view('activities'))
+  try {
+    const activity = await screen.findByTestId('activity-row')
+    rerender(view('events'))
+    const raw = await screen.findByRole('option')
+    const commonBox = (row: HTMLElement): string[] =>
+      row.className.split(' ').filter((token) => !token.includes('grid-cols-') && !token.startsWith('disabled:'))
+
+    expect(commonBox(raw)).toEqual(commonBox(activity))
+    expect(raw.parentElement?.className).toBe(activity.parentElement?.className)
+    expect(raw.parentElement?.parentElement?.className).toBe(activity.parentElement?.parentElement?.className)
+    expect(raw.querySelector('[title*="echo ready"]')?.className)
+      .toBe(within(activity).getByText(/echo ready/).className)
+  } finally {
+    unmount()
+  }
+})
+
 describe('cast index status is an explicit state', () => {
   beforeEach(() => vi.clearAllMocks())
   afterEach(cleanup)
@@ -149,7 +184,7 @@ describe('agent-type facets are an explicit state', () => {
     fireEvent.click(within(note).getByRole('button', { name: 'common.retry' }))
 
     await waitFor(() => expect(screen.queryByTestId('search-types-failed')).toBeNull())
-    expect(await screen.findByText('shell')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'timeline.shell' })).not.toBeNull()
   })
 
   it('"there are no types" is not a failure', async () => {

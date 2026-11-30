@@ -73,8 +73,9 @@ const ROOT = path.join(__dirname, '..', '..')
 //   main/index.ts: agent -1, subtype -1.
 // 2026-11-19: stream search and screenshot deletion add indexed SQL kind
 // predicates. The stream search branch runs only for queries that can return shell rows.
-const AGENT_BASELINE = 284
-const SUBTYPE_BASELINE = 311
+// Raw Activity results now use the shared eventTitle.
+const AGENT_BASELINE = 276
+const SUBTYPE_BASELINE = 310
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

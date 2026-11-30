@@ -78,7 +78,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element | null {
       )}
       <div className="flex flex-wrap gap-2">
         <Button level="secondary" disabled={offline || busy} onClick={() => void window.redlog.app.checkForUpdates()} data-testid="update-check">
-          {!offline && status.stage === 'checking' ? t('update.checking') : !offline && status.stage === 'failed' ? t('update.retry') : t('settings.checkUpdate')}
+          {!offline && status.stage === 'checking' ? t('update.checking') : !offline && status.stage === 'failed' ? t('common.retry') : t('settings.checkUpdate')}
         </Button>
         {status.stage === 'downloading' && (
           <Button level="secondary" onClick={() => void window.redlog.app.cancelUpdate()} data-testid="update-cancel">

@@ -38,18 +38,19 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.locator('#reading-tab-events').click()
     await page.getByTestId('search-input').fill(marker)
     await expect(page.getByRole('option').filter({hasText:'body-search.test'})).toBeVisible()
-    await expect(page.getByText(/scanner:/)).toBeVisible()
+    await expect(page.getByRole('option').getByText('Network', { exact: true })).toBeVisible()
     await expect(page.getByTestId('search-error')).toHaveCount(0)
     await page.getByRole('tab', { name: 'Operations', exact: true }).click()
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
+    const reader = page.getByTestId('activity-reader')
     await expect(page.getByRole('tablist',{name:'Source event'})).toBeVisible()
     await expect(page.getByRole('searchbox', { name: 'Find in content' })).toBeVisible()
-    await expect(page.getByText('Saved source content does not apply web scope or sensitive-data redaction.', { exact: true })).toBeVisible()
+    await expect(reader.getByText('Saved source content does not apply web scope or sensitive-data redaction.', { exact: true })).toBeVisible()
     await page.getByRole('button',{name:'Copy saved content',exact:true}).click()
-    await expect(page.getByRole('alert')).toContainText('Saved content exceeds 1 MiB')
+    await expect(reader.getByRole('alert')).toContainText('Saved content exceeds 1 MiB')
     // Only the native destination picker is stubbed; the UI, content IPC,
     // version checks and byte-for-byte file delivery are real.
     const savedBody=join(tmpHome,'saved-body.txt')
@@ -59,18 +60,18 @@ test('Search opens indexed Activity output and returns from original evidence wi
     expect(readFileSync(savedBody,'utf8')).toBe(`${'x'.repeat(17*1024*1024)} ${marker}`)
     await page.getByRole('searchbox', { name: 'Find in content' }).fill(marker)
     await page.getByRole('button', { name: 'Find in content', exact: true }).click()
-    await expect(page.locator('pre:visible')).toContainText(marker)
+    await expect(reader.locator('pre:visible')).toContainText(marker)
     await expect(page.getByRole('button', { name: 'Previous window' })).toBeEnabled()
     await page.getByRole('button', { name: 'Previous window' }).click()
-    await expect(page.locator('pre:visible')).not.toContainText(marker)
+    await expect(reader.locator('pre:visible')).not.toContainText(marker)
     await page.getByRole('button', { name: 'Next window' }).click()
-    await expect(page.locator('pre:visible mark')).toHaveText(marker)
+    await expect(reader.locator('pre:visible mark')).toHaveText(marker)
     await page.screenshot({path:testInfo.outputPath('activity-desktop.png')})
     await page.getByTestId('reader-locate').click()
     await expect(page.getByTestId('search-input')).toBeHidden()
     await page.getByRole('button', { name: /Back to Activity/ }).click()
     await expect(page.getByTestId('search-input')).toHaveValue(marker)
-    await expect(page.locator('pre:visible')).toContainText(marker)
+    await expect(reader.locator('pre:visible')).toContainText(marker)
     // Resize the native window, not Chromium's emulated viewport. Emulation
     // leaves the renderer occupying only part of a larger Electron surface.
     for(const [name,width,height] of [['narrow',800,700],['wide',1600,1000]] as const) {
@@ -106,8 +107,8 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
-    await expect(page.locator('[data-testid="reader-source-tab"][aria-selected="true"]')).toContainText('Tool result')
-    await expect(page.locator('pre:visible')).toContainText(aiMarker)
+    await expect(reader.locator('[data-testid="reader-source-tab"][aria-selected="true"]')).toContainText('Tool result')
+    await expect(reader.locator('pre:visible')).toContainText(aiMarker)
     const shellMarker = 'SHELL-SAVED-RESULT-611'
     for (const data of [
       {subtype:'command_start',shell:'bash',terminalId:'shell-e2e',command_id:'command-e2e',command:'printf shell-e2e-input'},
@@ -130,17 +131,17 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
-    await expect(page.locator('pre:visible')).toContainText(shellMarker)
+    await expect(reader.locator('pre:visible')).toContainText(shellMarker)
     await page.getByLabel('Content field').selectOption('stderr')
-    await expect(page.locator('pre:visible')).toHaveText('synthetic stderr')
+    await expect(reader.locator('pre:visible')).toHaveText('synthetic stderr')
     await page.keyboard.press('Escape')
     await page.getByTestId('search-input').fill('shell-e2e-input')
     await expect(page.getByTestId('activity-row')).toContainText('2 matching · 0 context')
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
-    await expect(page.locator('[data-testid="reader-source-tab"][aria-selected="true"]')).toContainText('Command result')
-    await expect(page.locator('pre:visible')).toHaveText(shellMarker)
+    await expect(reader.locator('[data-testid="reader-source-tab"][aria-selected="true"]')).toContainText('Command result')
+    await expect(reader.locator('pre:visible')).toHaveText(shellMarker)
     await page.keyboard.press('Escape')
     // Choose the current view (the expanded row no longer
     // offers an activity or session scope). The query matches both the
@@ -282,7 +283,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
-    await expect(page.locator('pre:visible')).toHaveText(attachmentText)
+    await expect(reader.locator('pre:visible')).toHaveText(attachmentText)
     await page.getByTestId('reader-close').click()
     const projectDir=join(tmpHome,'.redlog','projects',project.id)
     const rawDir=join(projectDir,'agent-transcripts');mkdirSync(rawDir,{recursive:true})
@@ -301,7 +302,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
-    await expect(page.locator('pre:visible')).toHaveText(rawText)
+    await expect(reader.locator('pre:visible')).toHaveText(rawText)
     await page.keyboard.press('Escape')
     await expect(page.getByText(/Saved AI source.*Pending source indexes/)).toBeVisible()
     await page.screenshot({path:testInfo.outputPath('search-saved-raw-coverage.png')})

@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { useEffect } from 'react'
 import { useReplaySession, replayStore } from '../lib/replayStore'
 import { SessionReplayPlayer } from './SessionReplayPlayer'
@@ -31,8 +32,9 @@ export function ReplayDrawer(): JSX.Element | null {
         <button
           onClick={() => replayStore.close()}
           aria-label={t('replay.close')}
+          title={t('replay.close')}
           className="text-redlog-text-dim hover:text-redlog-text text-lg leading-none rounded px-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
-        >✕</button>
+        ><X size={20} strokeWidth={1.5} aria-hidden /></button>
       </div>
       <div className="px-3 pb-2">
         {/* Key on the open id: a new replay is a fresh terminal, not the last

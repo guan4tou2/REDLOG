@@ -120,19 +120,19 @@ test('layout leftovers: activity rows at 800x500, ruler end labels, targets head
     const edges = await page.evaluate(() => {
       const header = document.querySelector('[data-testid="targets-scope-header"] > div') as HTMLElement
       const tabs = document.querySelector('[data-testid="targets-scope-header"] [role="tablist"]') as HTMLElement
-      const card = (document.querySelector('[data-testid="targets-search"]') as HTMLElement).closest('.rounded-lg') as HTMLElement
-      let scroller: HTMLElement | null = card.parentElement
+      const toolbar = document.querySelector('[data-testid="targets-search"]')!.parentElement!
+      let scroller: HTMLElement | null = toolbar.parentElement
       while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
       return {
         header: header.getBoundingClientRect().right,
         tabs: tabs.getBoundingClientRect().right,
-        card: card.getBoundingClientRect().right,
+        toolbar: toolbar.getBoundingClientRect().right,
         overflows: !!scroller && scroller.scrollHeight > scroller.clientHeight
       }
     })
     expect(edges.overflows, 'the targets body must overflow for this check to mean anything').toBe(true)
-    expect(Math.abs(edges.header - edges.card), `header right ${edges.header} vs cards right ${edges.card}`).toBeLessThanOrEqual(1)
-    expect(Math.abs(edges.tabs - edges.card), `tab underline right ${edges.tabs} vs cards right ${edges.card}`).toBeLessThanOrEqual(1)
+    expect(Math.abs(edges.header - edges.toolbar), `header right ${edges.header} vs toolbar right ${edges.toolbar}`).toBeLessThanOrEqual(1)
+    expect(Math.abs(edges.tabs - edges.toolbar), `tab underline right ${edges.tabs} vs toolbar right ${edges.toolbar}`).toBeLessThanOrEqual(1)
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
@@ -192,7 +192,10 @@ test('layout leftovers: HTTP rows never show above or through the sticky header'
     // is where the strip was seen; the check does not depend on which side.
     // Whole-row and part-row offsets: a gap under a sticky header shows only
     // when a row edge is not on a pixel boundary.
-    for (const top of [42 * 3, 42 * 5 + 17, 42 * 9 + 29.5]) {
+    // scrollTop uses CSS pixels (37 per row). At 0.9 zoom that pitch is
+    // 33.3 device pixels; the band geometry below compares device pixels only.
+    const rowHeight = 37
+    for (const top of [rowHeight * 3, rowHeight * 5 + 17, rowHeight * 9 + 29.5]) {
       await page.getByTestId('http-table-scroll').evaluate((el, y) => { el.scrollTop = y }, top)
       await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
       const band = await stickyHeaderBand(page)

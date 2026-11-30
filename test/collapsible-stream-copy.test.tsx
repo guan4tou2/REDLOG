@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CollapsibleStream } from '../src/renderer/src/components/HttpDetail'
+import { CollapsibleStream, HttpDetail } from '../src/renderer/src/components/HttpDetail'
 import { ToastContainer } from '../src/renderer/src/components/Toast'
 import { I18nProvider } from '../src/renderer/src/i18n'
 
@@ -37,5 +37,32 @@ describe('copying a stream', () => {
     fireEvent.click(copy())
     expect(await screen.findByText('Could not copy to clipboard')).toBeTruthy()
     expect(screen.queryByText('Copied to clipboard')).toBeNull()
+  })
+})
+
+describe('copying an HTTP start line and headers', () => {
+  it.each([
+    ['300 total, showing 250', '250 of 300 headers recorded'],
+    ['unparseable', 'Not all headers were recorded']
+  ])('shows the warning for %s and omits it and the marker from the copy', async (marker, warning) => {
+    const writeText = vi.fn(async () => true)
+    ;(window as unknown as { redlog: unknown }).redlog = { clipboard: { writeText } }
+    const data = {
+      subtype: 'http_response', status: 201, http_version: 'HTTP/1.1',
+      response_headers: [
+        ['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2'],
+        ['X-Multiline', 'first\nsecond'], ['x-ReDlOg-TrUnCaTeD', marker]
+      ]
+    }
+    const { container } = render(<I18nProvider><HttpDetail data={data} eventId="e" projectId="p" /></I18nProvider>)
+    expect(screen.getByText(warning)).toBeTruthy()
+    expect(container.textContent).not.toMatch(/x-redlog-truncated/i)
+    const value = screen.getByText('first second')
+    expect(value.textContent).toBe('first\nsecond')
+    expect(value.parentElement?.classList.contains('whitespace-pre-wrap')).toBe(true)
+    fireEvent.click(screen.getByTitle('Copy start line and headers'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'HTTP/1.1 201\nSet-Cookie: a=1\nSet-Cookie: b=2\nX-Multiline: first\nsecond'
+    ))
   })
 })

@@ -102,7 +102,7 @@ export function TimelineEventInspector({
           per line, 匯出時排除 one character per line, and the bar grew taller
           than the title it sits above. The identity chips keep their line and
           the two actions drop to their own when there is no room for both. */}
-      <div ref={headerRef} data-testid="timeline-detail-header" className="sticky top-0 z-10 -mx-4 px-4 pt-3 pb-2 mb-1 bg-redlog-surface border-b border-redlog-border/50 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <div ref={headerRef} data-testid="timeline-detail-header" className="sticky top-0 z-10 -mx-4 px-4 pt-3 pb-2 mb-1 bg-redlog-surface border-b border-redlog-border-subtle flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: LANE_COLORS[lane] }} />
           {/* The kind by the name the detail bar and the legend use, not the

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
 import { EventContentReader } from '../src/renderer/src/components/EventContentReader'
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
@@ -45,7 +45,7 @@ it('refreshes the query instead of retrying an invalidated pagination cursor for
   render(<ActivityResults request={{parsed:{text:'id',conditions:[],tokens:[]}} as any}/>)
   fireEvent.click(await screen.findByRole('button',{name:'search.loadMore'}))
   await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button',{name:'activity.refresh'}))
+  fireEvent.click(screen.getByRole('button',{name:'common.retry'}))
   await waitFor(()=>expect(activityPage).toHaveBeenCalledTimes(3))
   expect(activityPage.mock.calls[1][0]).toHaveProperty('cursor','old-cursor')
   expect(activityPage.mock.calls[2][0]).not.toHaveProperty('cursor')
@@ -56,7 +56,9 @@ it('keeps the open source and its reading position when another source page arri
   const end={...start,id:'end',timestamp:2,data:{command:'id',subtype:'command_end',exit_code:0}}
   const item={id:'activity',kind:'command',toolAction:'unknown',provider:null,firstAt:1,anchor:start,matchedCount:2,contextCount:0}
   const first={items:[{event:start,matched:true}],hasMore:true,nextCursor:'source-next',sourceCount:2,matchedCount:2,snapshot:{}}
-  const activityMembers=vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({...first,items:[{event:end,matched:true}],hasMore:false,nextCursor:null})
+  const activityMembers=vi.fn().mockImplementation(async ({ cursor }: { cursor?: string }) => cursor
+    ? {...first,items:[{event:end,matched:true}],hasMore:false,nextCursor:null}
+    : first)
   ;(window as any).redlog={
     config:{get:vi.fn().mockResolvedValue({engagement:{id:'p'}})},
     events:{onNewBatch:()=>()=>{},activityPage:vi.fn().mockResolvedValue({items:[item],hasMore:false,totalGroups:1,totalMatches:2,snapshot:{}}),activityMembers},
@@ -68,11 +70,12 @@ it('keeps the open source and its reading position when another source page arri
   render(<ActivityResults request={{parsed:{text:'id',conditions:[],tokens:[]}} as any}/>)
   fireEvent.click(await screen.findByTestId('activity-row'))
   fireEvent.click(await screen.findByTestId('activity-read'))
-  await screen.findByText('input',{selector:'pre'})
+  const reader = within(screen.getByTestId('activity-reader'))
+  await reader.findByText('input',{selector:'pre'})
   fireEvent.click(screen.getByRole('button',{name:'activity.moreSources'}))
   await waitFor(()=>expect(screen.getAllByTestId('reader-source-tab')).toHaveLength(2))
   expect(screen.getAllByTestId('reader-source-tab').find(tab=>tab.getAttribute('aria-selected')==='true')?.getAttribute('data-event-id')).toBe('start')
-  expect(screen.getByText('input',{selector:'pre'})).toBeTruthy()
+  expect(reader.getByText('input',{selector:'pre'})).toBeTruthy()
 })
 
 it('restores each content field window and Find input after switching stdout and stderr', async () => {

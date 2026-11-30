@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { SectionLabel } from './SectionLabel'
-import { Terminal, ChevronRight, ChevronDown } from 'lucide-react'
+import { Terminal, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { formatWhen } from '../lib/time'
 import { useInfiniteScroll } from '../lib/useInfiniteScroll'
@@ -70,7 +70,7 @@ function CastRow({ hit, onOpenAt }: { hit: CastHit; onOpenAt?: (tMs: number) => 
             title={t('common.openAtMoment')}
             aria-label={t('common.openAtMoment')}
             className="shrink-0 text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 rounded px-1"
-          >↗</button>
+          ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></button>
         )}
       </div>
       {open && (

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { repoRelative } from './helpers/repo-path'
 
 // UIUX-STANDARD §21 source conventions. Numerical token contrast belongs in
 // design-tokens.test.ts; lane-colours.test.ts owns lane uniformity.
@@ -19,9 +20,47 @@ function rendererFiles(): string[] {
   walk(path.join(ROOT, 'src', 'renderer', 'src'))
   return out
 }
-const RENDERER = rendererFiles().map((f) => ({ f: path.relative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+// Forward slashes on every platform: the rules below find a file by the end of
+// its path, and `path.relative` writes `components\FilterBar.tsx` on Windows.
+const RENDERER = rendererFiles().map((f) => ({ f: repoRelative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+const RENDERER_TSX = RENDERER.filter(({ f }) => f.endsWith('.tsx'))
+
+// Existing borders on translucent/nonstandard surfaces and opacity levels
+// outside the /50 and /60 migration. Each file may only use the recorded tokens.
+const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
+  'BookmarksView.tsx': [60, 60],
+  'DashboardView.tsx': [50, 50],
+  'HttpDetail.tsx': [60, 60],
+  'ReturnTrail.tsx': [60],
+  'Sidebar.tsx': [40],
+  'StatusBar.tsx': [50],
+  'Timeline.tsx': [25, 30, 30, 30, 50, 50, 50, 60, 60, 60, 80, 80],
+  'TimelineEventDetails.tsx': [60],
+  'TranscriptView.tsx': [50, 60, 70],
+  'timeline/CausalGraph.tsx': [60, 60],
+  'timeline/TimelineDetailBar.tsx': [50],
+  'timeline/TimelineEventInspector.tsx': [60, 60],
+  'timeline/TimelineEventLog.tsx': [40, 60, 60],
+  'timeline/TimelineLanesHeader.tsx': [60, 60],
+  'timeline/TimelineToolbar.tsx': [50, 50, 50, 80]
+}
 
 describe('UIUX §21 · source rules', () => {
+  it('uses only the standard radius levels', () => {
+    const bad = RENDERER_TSX
+      .filter(({ src }) => /\brounded-(?:[a-z]{1,2}-)?(?:sm\b|md\b|2xl\b|3xl\b|\[)/.test(src))
+      .map(({ f }) => f)
+    expect(bad).toEqual([])
+  })
+
+  it('does not add opacity variants of the base border colour', () => {
+    const actual = Object.fromEntries(RENDERER_TSX.flatMap(({ f, src }) => {
+      const opacities = Array.from(src.matchAll(/\bborder-redlog-border\/(\d+)/g), ([, opacity]) => Number(opacity))
+      return opacities.length ? [[f.replace(/^src\/renderer\/src\/components\//, ''), opacities.sort((a, b) => a - b)]] : []
+    }))
+    expect(actual).toEqual(BORDER_OPACITY_BASELINE)
+  })
+
   it('no text-white anywhere in the renderer', () => {
     const bad = RENDERER.filter(({ src }) => /\btext-white\b/.test(src)).map((x) => x.f)
     expect(bad).toEqual([])
@@ -37,6 +76,27 @@ describe('UIUX §21 · source rules', () => {
       .filter(({ src }) => /text-\[([1-9]|1[0-2])px\]/.test(src))
       .map((x) => x.f)
     expect(bad).toEqual([])
+  })
+
+  it('uses the neutral selected chip style on the audited filters (§4)', () => {
+    const audited = [
+      ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
+      ['ScreenshotsView', /triggerFilter === chip\.id/],
+      ['LootPanel', /typeFilter === chip\.id/],
+      ['SearchPanel', /typeFilter === type/]
+    ] as const
+
+    for (const [component, condition] of audited) {
+      const { src } = RENDERER.find(({ f }) => f.endsWith(`/${component}.tsx`))!
+      const branches = [...src.matchAll(new RegExp(`\\$\\{\\s*(${condition.source})\\s*\\?\\s*([^\\n:]+?)\\s*:`, 'g'))]
+      expect(branches.map(([, , selected]) => selected.trim()), component)
+        .toEqual(Array<string>(component === 'FilterBar' ? 4 : 1).fill('SELECTED_CHIP'))
+    }
+
+    const { src } = RENDERER.find(({ f }) => f.endsWith('/Button.tsx'))!
+    const style = src.match(/SELECTED_CHIP = '([^']+)'/)?.[1] ?? ''
+    expect(style).not.toMatch(/red-|(?:bg|border|text)-redlog-(?:danger|accent)/)
+    expect(style.split(' ')).toEqual(expect.arrayContaining(['bg-redlog-elevated', 'border-redlog-border']))
   })
 
   it('danger red never colours numeric text (§C numeric exception)', () => {

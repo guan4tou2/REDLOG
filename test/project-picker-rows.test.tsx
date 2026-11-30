@@ -57,9 +57,14 @@ describe('project list', () => {
 
   it('rename and delete on a row do not open it', async () => {
     const { open } = mount({ projects: [project('p1', 'Proj')] })
-    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    const rename = await screen.findByRole('button', { name: 'Rename' })
+    const remove = screen.getByRole('button', { name: 'Delete project' })
+    expect(rename.getAttribute('title')).toBe('Rename')
+    expect(remove.getAttribute('title')).toBe('Delete project')
+    expect(remove.textContent).toBe('Delete project')
+    fireEvent.click(rename)
     fireEvent.click(screen.getByDisplayValue('Proj'))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete project' }))
+    fireEvent.click(remove)
     await Promise.resolve()
     expect(open).not.toHaveBeenCalled()
   })
