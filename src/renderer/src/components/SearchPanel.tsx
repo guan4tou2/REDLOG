@@ -275,23 +275,74 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     setCastHits([])
     if (mode === 'activities') { setSearching(false); setSearched(true) }
     if (!castsUnfilterable && castText) {
-      const castSeq = seq
+      // A saved-content re-read advances the event sequence within this same search.
       window.redlog.events.searchCasts(outcome.parsed.text, 50)
         .then((r) => {
-          if (castSeq !== searchSeqRef.current) return
+          if (ac.signal.aborted) return
           setCastHits(r ?? [])
           setCastError(null)
           if(castStatusPhase.current==='loaded')castStatus.retry()
         })
         .catch((error: unknown) => {
-          if (castSeq !== searchSeqRef.current) return
+          if (ac.signal.aborted) return
           setCastHits([])
           setCastError(errorText(error))
         })
     }
   }, [buildSearchOpts, mode, browse])
 
-  const behind = useBodyIndexCatchUp(active && mode === 'events' ? bodyCoverage?.behind : undefined, () => doSearch(submitted))
+  const rereadEvents = async (): Promise<void> => {
+    if (queryRef.current !== submitted || searching) return
+    const outcome = parseQuery(submitted)
+    if (!outcome.ok) return
+    const seq = ++searchSeqRef.current
+    const opts = buildSearchOpts()
+    const depth = results.length
+    setLoadingMore(true)
+    setLoadMoreError(null)
+    try {
+      const first = await readProjectPage(outcome.parsed, opts)
+      if (seq !== searchSeqRef.current) return
+      const { rows: firstRows, newFolds } = await resolveAndFold(first.items)
+      const rows = [...firstRows]
+      let page = first
+      while (seq === searchSeqRef.current && rows.length < depth && page.hasMore && page.nextCursor) {
+        try {
+          const next = await readProjectPage(outcome.parsed, opts, page.nextCursor)
+          if (seq !== searchSeqRef.current) return
+          const folded = await resolveAndFold(next.items)
+          rows.push(...folded.rows)
+          for (const [id, fold] of folded.newFolds) newFolds.set(id, fold)
+          page = next
+        } catch (error: unknown) {
+          // Pages that folded away to nothing are not a result to show as
+          // "no results": with no row to keep, this is a failed read.
+          if (rows.length === 0) throw error
+          break
+        }
+      }
+      if (seq !== searchSeqRef.current) return
+      setResults(rows)
+      setFolds(newFolds)
+      setBodyCoverage(page.bodyCoverage)
+      setHasMore(page.hasMore)
+      setNextCursor(page.nextCursor)
+      setToolSession(first.toolSession ?? null)
+      setSearchError(null)
+    } catch (error: unknown) {
+      if (seq !== searchSeqRef.current) return
+      setResults([])
+      setFolds(new Map())
+      setBodyCoverage(undefined)
+      setHasMore(false)
+      setNextCursor(null)
+      setToolSession(null)
+      setSearchError(errorText(error))
+    } finally {
+      if (seq === searchSeqRef.current) setLoadingMore(false)
+    }
+  }
+  const behind = useBodyIndexCatchUp(active && mode === 'events' ? bodyCoverage?.behind : undefined, () => void rereadEvents())
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return

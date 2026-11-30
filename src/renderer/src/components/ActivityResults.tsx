@@ -23,6 +23,7 @@ const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:gr
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
  *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
 const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
+const PAGE_SIZE = 50
 
 export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCoverage; behind?: IndexBehind }): JSX.Element | null {
   const { t } = useI18n()
@@ -76,7 +77,31 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
 }
 function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
-  const read = useReadState(() => window.redlog.events.activityPage({ ...request, limit: 50 }))
+  const readPage = (cursor?: string): Promise<ActivityPage> =>
+    window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE })
+  // A catch-up read replaces the cursor chain and invalidates any pending load-more.
+  const pageRead = useRef<{ restore: number | null }>({ restore: null })
+  const alive = useRef(true)
+  const read = useReadState(async () => {
+    const reading = pageRead.current
+    const depth = reading.restore
+    try {
+      let page = await readPage()
+      if (depth === null) return page
+      const items = [...page.items]
+      while (items.length < depth && page.hasMore && page.nextCursor && alive.current && pageRead.current === reading) {
+        try {
+          page = await readPage(page.nextCursor)
+        } catch {
+          break
+        }
+        items.push(...page.items)
+      }
+      return { ...page, items }
+    } finally {
+      reading.restore = null
+    }
+  })
   const [expanded, setExpanded] = useState<string | null>(null)
   // System-event folds the operator opened, by the first row's id.
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => new Set())
@@ -86,25 +111,36 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   const [error, setError] = useState<string | null>(null)
   // Raw arrivals may not match this query; only promise a fresh read.
   const [newEvents, setNewEvents] = useState(false)
-  const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   /** Loads the next page; answers the operations it added, for a caller that reads on into them. */
   const more = async (): Promise<ActivitySummary[]> => {
     const current = read.state.value
-    if (!current?.nextCursor || busy) return []
+    if (!current?.nextCursor || busy || pageRead.current.restore !== null) return []
+    const reading = pageRead.current
     setBusy(true); setError(null)
     try {
-      const next = await window.redlog.events.activityPage({ ...request, cursor: current.nextCursor, limit: 50 })
-      if (alive.current) read.update(() => ({ ...next, items: [...current.items, ...next.items] }))
+      const next = await readPage(current.nextCursor)
+      if (!alive.current || pageRead.current !== reading) return []
+      read.update(() => ({ ...next, items: [...current.items, ...next.items] }))
       return next.items
-    } catch (e) { if (alive.current) setError(String(e)); return [] }
-    finally { if (alive.current) setBusy(false) }
+    } catch (e) { if (alive.current && pageRead.current === reading) setError(String(e)); return [] }
+    finally { if (alive.current && pageRead.current === reading) setBusy(false) }
   }
   useEffect(() => window.redlog.events.onNewBatch(() => setNewEvents(true)), [])
-  const refresh = (): void => { setNewEvents(false); setError(null); read.retry() }
+  const retry = (): void => { setNewEvents(false); setError(null); read.retry() }
+  const refresh = (): void => {
+    if (pageRead.current.restore !== null) pageRead.current = { restore: null }
+    retry()
+  }
   const page = read.state.value
   // When shown again, the list resumes polling and reads status within a second.
-  const behind = useBodyIndexCatchUp(active ? page?.bodyCoverage?.behind : undefined, refresh)
+  const behind = useBodyIndexCatchUp(active ? page?.bodyCoverage?.behind : undefined, () => {
+    if (!page || read.state.phase === 'loading') return
+    pageRead.current = { restore: page.items.length }
+    setBusy(false)
+    retry()
+  })
+  const restoring = pageRead.current.restore !== null
   const readerIndex = page && readerId !== null ? page.items.findIndex(item => item.id === readerId) : -1
   // Stepping past the last loaded operation loads the next page, then reads on.
   const step = (direction: -1 | 1): void => {
@@ -134,7 +170,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     if (located.current && expanded === null) { located.current = null; onLocateEnd?.() }
   }, [expanded]) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
-    {read.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
+    {read.state.phase === 'loading' && !restoring && <span role="status">{t('search.loading')}</span>}
     {/* Retry reads the list again from the top, for a failed next page too: the
         cursor it failed on may be the reason (the index moved under it), and
         asking for that page again would fail the same way for ever. */}
@@ -254,10 +290,10 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       {/* A paged list must not look complete: say how much of it is here. */}
       {page.hasMore && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
         <span data-testid="activity-loaded" className="font-mono tabular-nums">{t('activity.loaded', { shown: page.items.length, total: page.totalGroups })}</span>
-        {error === null && <Button size="compact" disabled={busy} onClick={() => void more()}>{t('search.loadMore')}</Button>}
+        {error === null && <Button size="compact" disabled={busy || restoring} onClick={() => void more()}>{t('search.loadMore')}</Button>}
       </div>}
       {readerIndex >= 0 && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
-        hasMore={page.hasMore} loading={busy}
+        hasMore={page.hasMore} loading={busy || restoring}
         onStep={step} onClose={() => setReaderId(null)}
         // The Reader stays open under the Timeline, so coming back lands where the reading was (#589).
         onLocate={onOpen ? (event) => onOpen(event.id, event.timestamp) : undefined} />}
