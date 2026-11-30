@@ -65,7 +65,7 @@ const STATUS_COLORS: Record<string, string> = {
   '2': 'text-redlog-text-dim',
   '3': 'text-redlog-text-dim',
   '4': 'text-redlog-warn',
-  '5': 'text-redlog-danger'
+  '5': 'text-redlog-warn'
 }
 
 function hostOf(url: string): string {
@@ -420,6 +420,75 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
         <span className="text-xs text-redlog-text-dim font-mono tabular-nums">
           {t(capped ? 'httpHistory.loadedCount' : 'httpHistory.counts', { flows: filtered.length })}
         </span>
+        {busy ? (
+          // Auto-following to completion: either a page is in flight, or the
+          // last one settled and the next is about to be dispatched. Held as
+          // one "loading" state (§FR-004) so the Load More button does not
+          // flicker into the gap between pages.
+          <span data-testid="http-completeness" className="flex items-center gap-1.5 text-xs text-redlog-text-dim">
+            <span aria-hidden className="animate-spin w-3 h-3 border-2 border-redlog-border border-t-transparent rounded-full" />
+            {t('httpHistory.loadingMore')}
+          </span>
+        ) : !loadError ? (
+          // At rest: complete, or — only past AUTO_LOAD_MAX_FLOWS — the capped
+          // subset with a manual continue.
+          <span data-testid="http-completeness" className={hasMore ? 'text-xs text-amber-400' : 'text-xs text-emerald-500'}>
+            {t(hasMore ? 'httpHistory.recentSubset' : 'httpHistory.complete', { max: AUTO_LOAD_MAX_FLOWS })}
+          </span>
+        ) : null}
+        {hasMore && !busy && (
+          <Button type="button" size="compact" onClick={loadMore}>
+            {t('httpHistory.loadMore')}
+          </Button>
+        )}
+        {loadError && (
+          <span data-testid="http-load-error" role="alert" className="min-w-0 break-words text-xs text-red-300">
+            {t('httpHistory.loadFailed')}{' '}
+            <button type="button" onClick={flowRead.retry} className="underline">{t('common.retry')}</button>
+          </span>
+        )}
+        <div className="flex flex-wrap min-w-0 items-center gap-1.5">
+          <button
+            onClick={() => { setMethodFilter(null); setStatusFilter(null); setHostFilter(null) }}
+            aria-pressed={!methodFilter && !statusFilter && !hostFilter}
+            className={`text-xs font-mono px-1.5 py-0.5 rounded ${!methodFilter && !statusFilter && !hostFilter ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+          >{t('httpHistory.filterAll')}</button>
+          {methods.map(m => (
+            <button
+              key={m}
+              onClick={() => setMethodFilter(methodFilter === m ? null : m)}
+              className={`text-xs font-mono px-1.5 py-0.5 rounded ${methodFilter === m ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            >{m}</button>
+          ))}
+          <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
+          {['2', '3', '4', '5'].map(s => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(statusFilter === s ? null : s)}
+              className={`text-xs font-mono px-1.5 py-0.5 rounded ${statusFilter === s ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            >{s}xx</button>
+          ))}
+          {(hosts.length > 1 || hostFilter) && (
+            <>
+              <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
+              <select
+                value={hostFilter ?? ''}
+                onChange={e => setHostFilter(e.target.value || null)}
+                className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-1.5 py-0.5 text-redlog-text-dim focus:border-redlog-accent/50 max-w-[200px] ${FIELD_FOCUS_RING}`}
+              >
+                <option value="">{t('httpHistory.allHosts')}</option>
+                {hostOptions.map(h => (
+                  <option key={h} value={h}>{h}</option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+        {/* One group, pushed to the right edge: when the pane is too narrow for
+            the whole row it wraps as a unit and stays at the right, where it
+            sits on a single line, instead of the field landing alone at the
+            left of a second line. */}
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         {/* The prototype keeps the way to the capture settings in the header.
             An empty history already offers it as the one button of its empty
             state, so it is not drawn twice. */}
@@ -428,7 +497,6 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
             className="min-h-8 text-xs text-redlog-text-dim underline hover:text-redlog-text">{t('httpHistory.captureSettings')}</button>
         )}
 
-        <div className="flex-1" />
         <input
           type="text"
           value={filterText}
@@ -436,44 +504,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
           placeholder={t('httpHistory.filterPlaceholder')}
           className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-2 py-1 text-redlog-text placeholder-redlog-text-faint w-64 min-w-0 max-w-full focus:border-redlog-accent/50 ${FIELD_FOCUS_RING}`}
         />
-      </div>
-
-      <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-1.5 px-pad py-1 border-b border-redlog-border-subtle/40 bg-redlog-bg/30">
-        <button
-          onClick={() => { setMethodFilter(null); setStatusFilter(null); setHostFilter(null) }}
-          aria-pressed={!methodFilter && !statusFilter && !hostFilter}
-          className={`text-xs font-mono px-1.5 py-0.5 rounded ${!methodFilter && !statusFilter && !hostFilter ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-        >{t('httpHistory.filterAll')}</button>
-        {methods.map(m => (
-          <button
-            key={m}
-            onClick={() => setMethodFilter(methodFilter === m ? null : m)}
-            className={`text-xs font-mono px-1.5 py-0.5 rounded ${methodFilter === m ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-          >{m}</button>
-        ))}
-        <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
-        {['2', '3', '4', '5'].map(s => (
-          <button
-            key={s}
-            onClick={() => setStatusFilter(statusFilter === s ? null : s)}
-            className={`text-xs font-mono px-1.5 py-0.5 rounded ${statusFilter === s ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-          >{s}xx</button>
-        ))}
-        {(hosts.length > 1 || hostFilter) && (
-          <>
-            <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
-            <select
-              value={hostFilter ?? ''}
-              onChange={e => setHostFilter(e.target.value || null)}
-              className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-1.5 py-0.5 text-redlog-text-dim focus:border-redlog-accent/50 max-w-[200px] ${FIELD_FOCUS_RING}`}
-            >
-              <option value="">{t('httpHistory.allHosts')}</option>
-              {hostOptions.map(h => (
-                <option key={h} value={h}>{h}</option>
-              ))}
-            </select>
-          </>
-        )}
+        </div>
       </div>
 
       {sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE && (
@@ -485,36 +516,6 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       {sharedFilter.tier === 'chained' && (
         <EmptyByConstructionNotice text={t('filter.chainedOnlyHttp')} />
       )}
-
-      <div className="shrink-0 flex flex-wrap items-center gap-2 px-pad py-1 border-b border-redlog-border-subtle/40 text-xs">
-        {busy ? (
-          // Auto-following to completion: either a page is in flight, or the
-          // last one settled and the next is about to be dispatched. Held as
-          // one "loading" state (§FR-004) so the Load More button does not
-          // flicker into the gap between pages.
-          <span data-testid="http-completeness" className="flex items-center gap-1.5 text-redlog-text-dim">
-            <span aria-hidden className="animate-spin w-3 h-3 border-2 border-redlog-border border-t-transparent rounded-full" />
-            {t('httpHistory.loadingMore')}
-          </span>
-        ) : !loadError ? (
-          // At rest: complete, or — only past AUTO_LOAD_MAX_FLOWS — the capped
-          // subset with a manual continue.
-          <span data-testid="http-completeness" className={hasMore ? 'text-amber-400' : 'text-emerald-500'}>
-            {t(hasMore ? 'httpHistory.recentSubset' : 'httpHistory.complete', { max: AUTO_LOAD_MAX_FLOWS })}
-          </span>
-        ) : null}
-        {hasMore && !busy && (
-          <button type="button" onClick={loadMore} className="text-redlog-cyan underline">
-            {t('httpHistory.loadMore')}
-          </button>
-        )}
-        {loadError && (
-          <span data-testid="http-load-error" role="alert" className="min-w-0 break-words text-red-300">
-            {t('httpHistory.loadFailed')}{' '}
-            <button type="button" onClick={flowRead.retry} className="underline">{t('common.retry')}</button>
-          </span>
-        )}
-      </div>
 
       <div data-testid="http-workspace-split" data-layout={layout} className={`flex-1 min-h-48 flex ${layout === 'right' ? 'flex-row' : 'flex-col'}`}>
         <div
