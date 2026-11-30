@@ -309,7 +309,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs italic text-redlog-text-faint">{t('loot.hitNotProof')}</span>
                           {onOpenInTimeline && (
-                            <Button size="compact" data-testid="loot-locate" onClick={() => onOpenInTimeline(le.id, le.timestamp)}>{t('loot.openInTimeline')} →</Button>
+                            <Button size="compact" data-testid="loot-locate" onClick={() => onOpenInTimeline(le.id, le.timestamp)}>{t('loot.openInTimeline')}</Button>
                           )}
                         </div>
                         {projectId && (le.sourceEventId

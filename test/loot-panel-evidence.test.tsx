@@ -48,7 +48,10 @@ it('opens a row in place instead of leaving for the Timeline, and locates from i
   expect(onOpen).not.toHaveBeenCalled()
   const detail = screen.getByTestId('loot-detail')
   expect(detail.textContent).toContain('not proof')
-  fireEvent.click(screen.getByTestId('loot-locate'))
+  const locate = screen.getByTestId('loot-locate')
+  // The label carries its own ↗; the JSX used to add a second arrow after it.
+  expect(locate.textContent?.match(/[→↗]/g)).toEqual(['↗'])
+  fireEvent.click(locate)
   expect(onOpen).toHaveBeenCalledWith('l1', 3)
   fireEvent.click(screen.getByText('eyJ-first-token'))
   expect(screen.queryByTestId('loot-detail')).toBeNull()
