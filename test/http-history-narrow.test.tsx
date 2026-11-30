@@ -18,12 +18,15 @@ vi.mock('../src/renderer/src/i18n/I18nContext', () => ({ useI18n: () => ({ t }) 
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn(), toastDeferred: vi.fn() }))
 vi.mock('../src/renderer/src/lib/exportScope', () => ({ useContributeExport: () => {} }))
 vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: (o: { count: number }) => ({
-    getVirtualItems: () => Array.from({ length: o.count }, (_, index) => ({ index, start: index * 42, end: (index + 1) * 42, size: 42, key: index })),
-    getTotalSize: () => o.count * 42,
-    scrollToIndex: () => {},
-    measureElement: () => {}
-  })
+  useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: () => number }) => {
+    const size = estimateSize()
+    return {
+      getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, start: index * size, end: (index + 1) * size, size, key: index })),
+      getTotalSize: () => count * size,
+      scrollToIndex: () => {},
+      measureElement: () => {}
+    }
+  }
 }))
 
 // jsdom has no layout: every element reports the width under test.
@@ -79,5 +82,9 @@ describe.each([
     const path = screen.getByTitle(LONG_URL)
     expect(path.className).toContain('truncate')
     expect(path.textContent).toContain('/api/v2/accounts')
+    if (w < 640) {
+      expect(path.parentElement).toBe(host.parentElement)
+      expect(path.classList.contains('flex-1')).toBe(true)
+    }
   })
 })
