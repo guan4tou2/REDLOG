@@ -15,6 +15,7 @@ import StatusBar from '../src/renderer/src/components/StatusBar'
 import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
 import { _resetIssues } from '../src/renderer/src/lib/issues'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
+import { listRow } from '../src/renderer/src/lib/listRow'
 import { installTimelineBridge } from './helpers/timeline-bridge'
 
 type Redlog = Record<string, Record<string, unknown>>
@@ -53,11 +54,10 @@ describe('G1: no explanation layers above the list', () => {
     mountTargets()
     const list = await screen.findByRole('listbox')
     expect(screen.queryAllByRole('heading')).toHaveLength(0)
-    const card = list.parentElement as HTMLElement
-    const outside = Array.from(card.children).filter((c) => c !== list).map((c) => c.textContent).join('|')
+    const section = list.parentElement as HTMLElement
+    const outside = Array.from(section.children).filter((c) => c !== list).map((c) => c.textContent).join('|')
     expect(outside).toBe('All 1In Scope —Out of Scope —Listed is not authorised')
-    // Nothing after the card, either.
-    expect(card.nextElementSibling).toBeNull()
+    expect(section.nextElementSibling).toBeNull()
     expect(screen.getByTestId('targets-not-authorised').textContent).toBe('Listed is not authorised')
   })
 
@@ -89,6 +89,21 @@ describe('G2: a target is one line', () => {
 
   const rowOf = (name: string): HTMLElement => screen.getByText(name).closest('[role="option"]') as HTMLElement
   const visible = (el: Element | null): string => (el?.querySelector('[aria-hidden="true"]')?.textContent ?? '')
+
+  it('renders the target on the shared list row', async () => {
+    installTargets([{ target: '10.0.0.1', eventCount: 2, firstSeen: 1, lastSeen: 2 }])
+    mountTargets()
+    const address = await screen.findByText('10.0.0.1')
+    const row = rowOf('10.0.0.1')
+    const rule = row.parentElement!
+    const background = rule.parentElement!
+    expect([address, row, rule, background].map(el => [...el.classList])).toEqual([
+      expect.arrayContaining(listRow.primary.split(' ')),
+      expect.arrayContaining(`${listRow.box} ${listRow.focus}`.split(' ')),
+      expect.arrayContaining(listRow.rule.split(' ')),
+      expect.arrayContaining(`${listRow.background} ${listRow.hover}`.split(' '))
+    ])
+  })
 
   it('each of the four relations has its own shape and its own word', async () => {
     installTargets([
