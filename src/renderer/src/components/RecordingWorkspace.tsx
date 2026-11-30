@@ -118,7 +118,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       {/* Title and the controls that act on the whole page share one row,
           and wrap when the pane is narrow. */}
       <div data-testid="activity-title-row" className="flex flex-wrap items-center gap-2">
-        <h1 data-testid="activity-title" className="text-base font-medium text-redlog-text">{t('activity.pageTitle')}</h1>
+        <h1 data-testid="activity-title" className="text-base font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
         <div className="relative min-w-0 flex-1 basis-60">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={field} type="search" data-testid="search-input" aria-label={t('search.placeholder')}
@@ -132,7 +132,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
       <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
-        <div role="tablist" aria-label={t('activity.view')} className="flex flex-wrap gap-1">
+        <div role="tablist" aria-label={t('activity.view')} className="flex flex-wrap gap-x-6 gap-y-1">
           {READINGS.map((mode, index) => <button key={mode} type="button" role="tab"
             id={`reading-tab-${mode}`} aria-controls={mode === 'activities' || mode === 'events' ? 'reading-panel-search' : `reading-panel-${mode}`} aria-selected={reading === mode}
             tabIndex={reading === mode ? 0 : -1} onClick={() => choose(mode)}
@@ -142,7 +142,10 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
                   : e.key === 'Home' ? READINGS[0] : e.key === 'End' ? READINGS.at(-1) : undefined
               if (next) { e.preventDefault(); choose(next); document.getElementById(`reading-tab-${next}`)?.focus() }
             }}
-            className={`px-3 py-2 text-xs border-b-2 ${reading === mode ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            // No horizontal padding: the first label starts at the title's x and the
+            // line sits under the label alone. The ::after gives back the click
+            // area the padding was, 12px each side, which meets the next tab's.
+            className={`relative after:absolute after:inset-y-0 after:-inset-x-3 py-2 text-xs border-b-2 ${reading === mode ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
           >{t(`workspace.reading.${mode}`)}</button>)}
         </div>
         {/* The activity count lands here (ActivityResults portals it in),
@@ -150,7 +153,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ml-auto self-center flex items-center" />
         {onOpenTimeline && (
           <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
-            className="px-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
+            className="pl-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
           >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
         )}
       </div>
