@@ -30,7 +30,7 @@ const RENDERER_TSX = RENDERER.filter(({ f }) => f.endsWith('.tsx'))
 const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
   'BookmarksView.tsx': [60, 60],
   'DashboardView.tsx': [50, 50],
-  'HttpDetail.tsx': [60, 60, 60, 60],
+  'HttpDetail.tsx': [60, 60],
   'ReturnTrail.tsx': [60],
   'Sidebar.tsx': [40],
   'StatusBar.tsx': [50],

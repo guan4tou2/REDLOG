@@ -32,7 +32,7 @@ function mount(kind: 'shell' | 'http' | 'ai' | 'ai-timeline', descriptor: Conten
   // A confirmed empty run: zero saved bytes alone no longer reads as "nothing
   // produced" for a command (report 10, A.4 #1).
   if (kind === 'shell') render(<CommandEndDetail projectId="p" eventId="e" data={{ subtype: 'command_end', stdout: '', completeness: 'complete', output_disposition: 'captured' }} reader={reader} />)
-  else if (kind === 'http') render(<HttpDetail projectId="p" eventId="e" data={{ subtype: 'http_response' }} reader={reader} />)
+  else if (kind === 'http') render(<HttpDetail projectId="p" eventId="e" data={{ subtype: 'http_response', status: 206 }} reader={reader} />)
   else if (kind === 'ai-timeline') render(<AgentTurnDetail projectId="p" eventId="e" data={{ subtype: 'assistant_message' }} reader={reader} />)
   else render(<ActivityReader items={[{ id: 'e', kind: 'message', provider: 'test-provider', firstAt: 1, anchor: event,
     matchedCount: 1, sourceCount: 1, contextCount: 0 } as any]} index={0} request={{ projectId: 'p' } as any}
@@ -49,6 +49,7 @@ describe('one saved-content contract across Shell, HTTP and AI Readers (#591)', 
       await waitFor(() => expect(document.querySelector(`[data-content-state="${state}"]`)).toBeTruthy())
       if (message) expect(await screen.findByText(message)).toBeTruthy()
       if (state === 'available') expect(await screen.findByText('saved', { selector: 'pre' })).toBeTruthy()
+      if (kind === 'http') expect(screen.getByText('206')).toBeTruthy()
       cleanup()
     }
   })
