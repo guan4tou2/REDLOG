@@ -147,12 +147,19 @@ Letting a value through is the operator's setting.
 ]
 ```
 
-For a command matching `cmd`, capture group 1 of `extract` (or the whole match)
-becomes the target. **Plugin extractors take precedence** over the built-ins, so
-you can teach RedLog about tools it doesn't ship knowledge of.
+A matching regex row supplies its target from capture group 1 of `extract`
+(or the whole match). RedLog discards a result containing shell expansion or
+glob characters, quotes, or whitespace.
 
-`cmd` and `extract` run on every shell command, and on every page address the
-browser connector sees, which the site chooses. They run in a worker thread
+User rules match the whole shell line first. If no user rule supplies a valid
+target, RedLog checks each simple command in order after removing shell prefixes,
+assignments, and redirections. User rules have priority within each simple
+command, and the first matching bundled row takes precedence over the URL
+fallback for that command. The first simple command that supplies a valid
+target wins.
+
+User `cmd` and `extract` patterns also receive page addresses from the browser
+connector. They run in a worker thread
 with the same time bound as loot patterns: all of a plugin set's rules together
 get 250 ms per text. A rule still running when time is up is **stopped** and no
 longer runs; the others carry on, and reloading the plugin gives it a fresh
