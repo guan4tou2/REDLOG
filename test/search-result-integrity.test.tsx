@@ -118,7 +118,7 @@ describe('Search result integrity', () => {
     await searchFor(runQuery)
     for (const { label, summary } of fixtures) {
       const cell = await screen.findByText(summary, { exact: true })
-      const source = cell.previousElementSibling
+      const source = cell.parentElement?.previousElementSibling
       expect(source?.textContent).toBe(label)
       expect(source?.getAttribute('title')).toBe(label)
     }
