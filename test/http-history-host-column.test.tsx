@@ -96,3 +96,21 @@ describe('HTTP History host column', () => {
     })
   })
 })
+
+it('uses the same amber text for 404 and 500 statuses', async () => {
+  const items = [404, 500].map((status) => ({
+    id: `r-${status}`, timestamp: status, agentType: 'scanner', engagementId: 'p',
+    data: { subtype: 'http_response', flow_id: `f-${status}`, url: `https://api.target.test/${status}`, status }
+  }))
+  mount(items, null)
+  const { HttpHistoryPanel } = await import('../src/renderer/src/components/HttpHistoryPanel')
+  render(<HttpHistoryPanel />)
+
+  const clientError = await screen.findByTitle('404')
+  const serverError = screen.getByTitle('500')
+  expect(serverError.className).toBe(clientError.className)
+  for (const cell of [clientError, serverError]) {
+    expect(cell.classList.contains('text-redlog-warn')).toBe(true)
+    expect(cell.classList.contains('text-redlog-danger')).toBe(false)
+  }
+})
