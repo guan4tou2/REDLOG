@@ -565,3 +565,23 @@ Correction validation: all five ordered local gates and production build PASS;
 3,613 tests PASS / 24 explicit SKIP. All five native PTY boundary cases pass,
 including the forced stale-empty-poll window; the 100-command, degradation and
 terminal transparency checks remain intact and pass.
+
+### 2026-12-01 · #856 沒有專案身分時不啟動 relay
+
+`REDLOG_PERF=1 npx vitest run --maxWorkers=2 test/zsh-latency.pty.test.ts`，macOS（Darwin 27.2）、zsh 5.9、
+hook 就地讀取，在沙箱外執行（需要 PTY 與 loopback listener）。load average 約 2.0–2.7。
+「變更前」用同一個測試檔搭配 `REDLOG_TEST_HOOK_DIR` 指向 `origin/main`（`737da739`）的 hook 副本。
+數字是無輸出指令（`true`）相對裸 zsh 的穩態中位數增加量，每個狀態 60 個指令（2 輪 × 30）。
+
+| 狀態 | 變更前 | 變更後 |
+|---|---:|---:|
+| RedLog 未執行，留有 port／token，無專案身分 | 175 ms | 40 ms |
+| RedLog 已執行，無專案身分（POST 回 503） | 175 ms | 43 ms |
+| RedLog 已開啟專案（正常錄製） | 177 ms | 175 ms |
+
+- 前兩列少掉的是 relay 的兩個 python3 與 relay 目錄；剩下的約 40 ms 是仍然會嘗試的兩次 POST（`command_start`、`command_end` 各一個 `curl`）。投遞、丟棄、暫存與提示的規則沒有改。
+- 正常錄製的成本沒有變：這次不處理（需要讓 relay 跨指令常駐）。
+- bash 沒有對應的 PTY 延遲測試，未量毫秒數。`test/shell-hook-overhead.test.ts` 以 PATH 上的替身計數：沒有身分時，一個原本會轉送的指令在 zsh 與 bash 都從啟動 1 個 `python3 … pty`、建立 1 個 relay 目錄，變成 0 個。
+- 未量：issue #856 的 Windows／WSL 機器；「RedLog 不在、但身分檔還在」的狀態（事件連同輸出進暫存，行為未改）。
+
+同一輪發現、未在此修正：開著專案且 RedLog 有回應時，超過 16 KiB 的輸出改以 `command_output` 送出，輸出很快時 relay 的佇列會丟位元組並在最後一筆計數（本機 `seq 1 40000` 的 228,894 bytes 送出 172,840、回報丟失 56,054）。先前相關測試在沒有身分檔的狀態下執行，沒有走到這條路徑；`test/zsh-large-body.pty.test.ts` 現在兩種狀態都測，並只主張「每個位元組都有交代」。

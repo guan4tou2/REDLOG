@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
+import { findShellTarget, runZsh, startCollector, hookPath, closedPort, spooledEnds, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
 
 // Spec 052 T018, FR-001. The whole feature in one assertion: an operator opens
 // a terminal, types a command, and the command, its output, its exit status
@@ -241,7 +241,7 @@ describeShell(`auto capture in an enrolled zsh (${target?.label ?? 'no zsh reach
       const result = await runZsh(target!, {
         rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
         commands: ['ssh -V'],
-        redlog: { port: collector.port, token },
+        redlog: { port: collector.port, token, identity: null },
         timeoutSeconds: 60
       })
       expect(result.ok, result.error).toBe(true)
@@ -551,15 +551,24 @@ ${source()}`,
   //
   // Driven by `REDLOG_MAX_BYTES` so the bound can be hit without producing
   // eight megabytes through a pty.
+  //
+  // The bound is the inline record's. With a project open and RedLog
+  // answering, a body past it is sent on as `command_output` records and
+  // `command_end` is `partial` instead (redlog-relay.py, `maybe_start`). So
+  // the bound is reached where that cannot happen: the project's identity is
+  // there and RedLog is not, and the capped record waits in the spool. Before
+  // #856 this ran against a live collector with no identity file, a state in
+  // which the adapters no longer relay at all.
   describe('the bound, when it fires', () => {
     let run: Awaited<ReturnType<typeof runZsh>>
 
     beforeAll(async () => {
       run = await runZsh(target!, {
-        rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
-        commands: [`printf 'x%.0s' $(seq 1 200)`],
-        redlog: { port: collector.port, token },
-        env: { REDLOG_MAX_BYTES: '64' },
+        rc: `${SPOOLED_ENDS_RC}source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [`printf 'x%.0s' $(seq 1 200)`, SPOOLED_ENDS_COMMAND],
+        redlog: { port: await closedPort(), token: 'nobody-home' },
+        // The native spool, in this HOME (#326).
+        env: { REDLOG_MAX_BYTES: '64', WSL_DISTRO_NAME: '' },
         timeoutSeconds: 60
       })
     }, 300_000)
@@ -567,15 +576,15 @@ ${source()}`,
     it('cuts the record, names the bound, and does not cut the terminal', () => {
       expect(run.ok, run.error).toBe(true)
 
-      const end = shellEvents(collector.events, 'command_end', 'seq 1 200')[0]
-      expect(end, 'no command_end for the capped command').toBeTruthy()
+      const end = spooledEnds(run.steps[1].output).find((e) => e.command.includes('seq 1 200'))
+      expect(end, `no spooled command_end for the capped command: ${run.steps[1].output.slice(0, 400)}`).toBeTruthy()
 
-      expect(String(end.data.stdout)).toHaveLength(64)
+      expect(end!.stdout_chars).toBe(64)
       // Counted in full. An operator reading `stdout_bytes: 64` of a 200-byte
       // scan would believe the record is complete; the whole point of the
       // field is to say it is not.
-      expect(end.data.stdout_bytes).toBe(200)
-      expect(end.data).toMatchObject({
+      expect(end!.stdout_bytes).toBe(200)
+      expect(end).toMatchObject({
         stdout_truncated: true,
         completeness: 'truncated',
         limit_hit: 'stdout:64'

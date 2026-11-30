@@ -293,7 +293,7 @@ _redlog_identity_file() {
 # The same path in `_redlog_path`, for a caller on the per-command path, where
 # `$(_redlog_identity_file)` would be a fork for a string.
 _redlog_identity_path() {
-  _redlog_path="${_REDLOG_DIR:-$HOME/.redlog}/active-identity.json"
+  _redlog_path="${_REDLOG_DIR:-${HOME:-}/.redlog}/active-identity.json"
 }
 
 _redlog_is_running() {
@@ -311,6 +311,13 @@ _redlog_read_text() {
   [[ -r "$1" ]] || return 1
   while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
   return 0
+}
+
+# The same identity check gates live relay and spooling.
+_redlog_has_project() {
+  local _redlog_path _redlog_text
+  _redlog_identity_path
+  _redlog_read_text "$_redlog_path" && [[ "$_redlog_text" == *'"engagementId"'* ]]
 }
 
 # Whether a terminal state file says this terminal records: what
@@ -866,8 +873,7 @@ sys.stdout.write(json.dumps(d))
     # makes "no identity" the same thing as "no project to record into".
     # The test is grep's, `grep -qs '"engagementId"'`, made by `read` rather
     # than a process.
-    if ! { _redlog_read_text "${_REDLOG_DIR:-${HOME:-}/.redlog}/active-identity.json" \
-           && [[ "$_redlog_text" == *'"engagementId"'* ]]; }; then
+    if ! _redlog_has_project; then
       # Dropped, and the operator has not been told. The next prompt says so
       # (`_redlog_warn_unsaved`), from this outcome: no extra request per
       # prompt. `curl -f` exits 22 for an HTTP error, so RedLog answered; with

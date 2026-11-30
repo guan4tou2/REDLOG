@@ -107,12 +107,14 @@ class Session:
                 fh.write(str(redlog["port"]))
             with open(os.path.join(d, "api-token"), "w") as fh:
                 fh.write(str(redlog["token"]))
-            # `hooks/redlog-session.py` reads this at session start and
-            # refuses without it — identity is pinned when the PTY recorder
-            # opens, not when an event is sent (spec 022). Only written when
-            # the job asks, so the jobs that do not exercise the recorder see
-            # the same payloads they always did.
-            identity = redlog.get("identity")
+            # A project is open unless the job says it is not. RedLog writes
+            # this file when a project opens and removes it when it closes, so
+            # "RedLog is there, with no identity" is the state with no project
+            # to record into — and in that state the adapters do not relay a
+            # command's output (#856). A job that wants that state passes
+            # `identity: null`. `hooks/redlog-session.py` also reads the file
+            # at session start and refuses without it (spec 022).
+            identity = redlog.get("identity", {"engagementId": "pty-harness", "operatorId": "pty-operator"})
             if identity:
                 with open(os.path.join(d, "active-identity.json"), "w") as fh:
                     json.dump(identity, fh)
