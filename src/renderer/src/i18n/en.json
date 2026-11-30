@@ -2041,6 +2041,7 @@
   "activity.coverage.binary": "Unindexed binary sources: {{count}}",
   "activity.coverage.failed": "Changed or unreadable sources: {{count}}",
   "activity.commandResult": "Command result",
+  "activity.preview.more": "The rest is in the reader",
   "activity.result.failed": "failed {{code}}",
   "activity.result.ended": "ended · no exit code recorded",
   "activity.result.unfinished": "not ended",
