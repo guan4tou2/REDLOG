@@ -99,7 +99,7 @@ let indexState: {
   db: Database.Database | null
   dir: string | null
   behind: boolean
-  catchUp: { projectDir: string; inlineStop: () => () => boolean; wake: () => void } | null
+  catchUp: { projectDir: string; inlineBudget: () => () => boolean; wake: () => void } | null
 } = { db: null, dir: null, behind: false, catchUp: null }
 function getIndex(projectDir = getProjectDir()): Database.Database {
   if (indexState.db && indexState.dir === projectDir)
@@ -653,16 +653,17 @@ function sourceState(mark: Mark | null): TierState[] {
 /** Advance the live watermark in one IMMEDIATE transaction. An intact prefix
  *  lets sync start at the mark; a missing or invalid prefix starts a walk at
  *  zero. Both paths read the tail in rowid batches (one batch without a
- *  budget) and consult the budget after each row, even a skipped prefix.
+ *  budget). Create the budget once when the first row is in hand, then
+ *  consult it after each row, even a skipped prefix.
  *  Each walk slice drops unseen refs in the ranges it covered, and the
  *  last drops refs with no source position or beyond the end. A search that
  *  finishes an incremental sync also rechecks files; an untraceable ref
- *  starts a walk in the same transaction. A slice's fixed work is two
- *  index-only passes proportional to the content-ref rows: sourceState and
- *  the batch's rowid list (about 6 ms at 48,000 rows here). Restarting repeats
- *  sourceState, and a slice that reaches another batch reads another list.
+ *  starts a walk in the same transaction. Work before the first row includes
+ *  ranking transcript snapshots and scanning the content-ref indexes for
+ *  sourceState and the first rowid list. Restarting repeats sourceState, and
+ *  a slice that reaches another batch reads another list.
  */
-function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boolean } = {}): boolean {
+function sync(projectDir: string, options: { budget?: () => () => boolean; recheck?: boolean } = {}): boolean {
   try {
     const db = getIndex(projectDir)
     // Persisted with the verifications it vouches for, so a directory
@@ -689,7 +690,8 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
         restart = latest.some(l => !held.has(l.id) && l.r <= covered[TIERS.indexOf(l.tier)].max)
         if (!restart) for (const id of heldIds) if (!wanted.has(id)) dropRefs(db, 'event_id=?', id)
       }
-      const wanted = JSON.stringify(latestIds), limit = options.stop ? 256 : -1
+      const wanted = JSON.stringify(latestIds), limit = options.budget ? 4096 : -1
+      let stop: (() => boolean) | undefined
       for (;;) {
         if (restart || !mark) {
           mark = { latest: latestIds, tiers: TIERS.map(() => ({ n: 0, max: 0, idAtMax: null })) }
@@ -709,6 +711,7 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
           do {
             batchRows = 0
             for (const row of rows(table, cursor, max, limit, wanted)) {
+              stop ??= options.budget?.()
               cursor = row.r
               id = row.id
               batchRows++
@@ -717,7 +720,7 @@ function sync(projectDir: string, options: { stop?: () => boolean; recheck?: boo
                 if (seen) for (const ref of refs) seen.run(row.id, ref.slot)
               }
               // Breaking closes the source iterator before the next write.
-              if (options.stop?.()) { stopped = true; break }
+              if (stop?.()) { stopped = true; break }
             }
             yielded += batchRows
           } while (!stopped && batchRows === limit)
@@ -752,7 +755,7 @@ function dropRefs(db: Database.Database, where: string, ...args: Array<string | 
 }
 /** Run one slice with a row budget in lifecycle tests. */
 export function _syncSlice(projectDir: string, rows: number): boolean {
-  return sync(projectDir, { stop: () => --rows <= 0, recheck: false })
+  return sync(projectDir, { budget: () => () => --rows <= 0, recheck: false })
 }
 /** Without a walk: re-link the events whose saved file no longer has the
  *  signature it was verified with, and every ref still missing or failed.
@@ -789,7 +792,7 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
   if (indexState.catchUp?.projectDir === projectDir) { indexState.catchUp.wake(); return }
   const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 50, inlineMs = 100, onError } = options
   let running = false
-  const driver = indexState.catchUp = { projectDir, inlineStop: () => deadline(inlineMs), wake }
+  const driver = indexState.catchUp = { projectDir, inlineBudget: () => deadline(inlineMs), wake }
   function deadline(ms: number): () => boolean {
     const end = now() + ms
     return () => now() >= end
@@ -807,7 +810,7 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
     try {
       if (indexState.catchUp === driver && isCurrent() && (indexState.dir === null || indexState.dir === projectDir) &&
         getProjectDir() === projectDir && !getDB().readonly &&
-        !sync(projectDir, { stop: deadline(sliceMs), recheck: false })) enqueue()
+        !sync(projectDir, { budget: () => deadline(sliceMs), recheck: false })) enqueue()
       else running = false
     } catch (error) { failed(error) }
   }
@@ -1041,7 +1044,7 @@ export function searchHttpBodyTermIds(query: string, projectDir = getProjectDir(
   if (!getDB().readonly) {
     const driver = indexState.catchUp?.projectDir === projectDir ? indexState.catchUp : null
     try {
-      if (!sync(projectDir, { stop: driver?.inlineStop(), recheck: true })) driver?.wake()
+      if (!sync(projectDir, { budget: driver?.inlineBudget, recheck: true })) driver?.wake()
     } catch (error) { indexState.behind = false; if (!indexUnavailable(error)) throw error }
   }
   const db = getIndex(projectDir), plan = readPlan(projectDir, snapshot, true)

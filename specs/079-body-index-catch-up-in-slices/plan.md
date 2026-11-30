@@ -4,7 +4,7 @@
 
 ## Summary
 
-`sync` 今天在一個交易內走完它要走的全部列。改為：`sync(projectDir, stop?)` 仍是一個交易，但處理完一列後詢問 `stop()`，停下時把走到的位置寫成水位。完整走訪不再是另一條路徑，而是「水位歸零後的增量推進」。主行程在開專案後以 `setImmediate` 連續呼叫它直到追上；搜尋在呼叫內只推進一個預算，其餘以 `behind` 報告。
+`sync` 今天在一個交易內走完它要走的全部列。改為一個切片一個交易。`sync(projectDir, { budget })` 取得首列時才呼叫 `budget()` 建立停止函式，處理完一列後檢查是否停止，停下時把走到的位置寫成水位。完整走訪不再是另一條路徑，而是「水位歸零後的增量推進」。主行程在開專案後以 `setImmediate` 連續呼叫它直到追上；搜尋在呼叫內只推進一個預算，其餘以 `behind` 報告。
 
 ## 兩個方案
 
@@ -38,17 +38,17 @@
 
 讀取端不需要改就能處理低於來源的水位：`vouchedFor` 在視圖不落後時回傳水位的 `max`，共用索引的查詢本來就以 `r.row<=upTo` 過濾，ingest 連結的列（`row` 為 NULL）不會被比對。
 
-### `sync(projectDir, stop?) → boolean`（true：已追上）
+### `sync(projectDir, options?) → boolean`（true：已追上）
 
 一個 `IMMEDIATE` 交易內：
 
 1. 目錄簽章改變 → 清除所有驗證，水位視為沒有（今天的行為）。
 2. 讀水位與 `walk`，算 `sourceState`。
 3. 需要從頭走（FR-001 的條件）→ 水位歸零、寫入 `walk`、重算 `sourceState`。否則照今天：丟掉被取代的 transcript 前綴。
-4. 清空 `body_seen`。依層的順序，對每一層連結 `(水位.max, 來源.max]` 的列；每連結一列，若 `walk` 存在就記下它的 `(event, slot)`；處理完一列後 `stop?.()` 為真就離開（至少處理一列）。離開迭代器時一定要結束它（`for…of` 的 `break`）：來源連線是可寫連線，活著的迭代器會擋住寫入。
+4. 清空 `body_seen`。依層的順序，對每一層連結 `(水位.max, 來源.max]` 的列；每連結一列，若 `walk` 存在就記下它的 `(event, slot)`；取得首列時才呼叫 `options.budget?.()` 建立停止函式，整個呼叫共用；沒有取到列時不建立。每處理完一列就檢查，停止函式回傳真時離開。離開迭代器時一定要結束它（`for…of` 的 `break`）：來源連線是可寫連線，活著的迭代器會擋住寫入。
 5. 每一層走到的位置成為新水位：走完該層 → `sourceState` 的 `{n, max, idAtMax}`；中途停下 → `max` 是最後取出的內容列、`idAtMax` 是它的 id、`n` 是舊 `n` 加上本片取出的內容列數。之後的層保留原值。
 
-   取列的方式（審查後改寫）：先從內容列部分索引取一批 rowid（有預算時 256 個，沒有時全部），再依主鍵逐列讀取。該索引以 `id` 為鍵，直接要求它依 rowid 回傳整列，會讓 SQLite 在第一列之前把水位之上每一列連同 `data` 排序一次；每片一次就是平方成本。「不是最新的 transcript 前綴不連結」這條規則因此不能當篩選條件（每一列內容列都要回來才能計數），改為同一句 SQL 的一個欄位。
+   取列的方式（審查後改寫）：先從內容列部分索引取一批 rowid（有預算時 4,096 個，沒有時全部），再依主鍵逐列讀取。該索引以 `id` 為鍵，直接要求它依 rowid 回傳整列，會讓 SQLite 在第一列之前把水位之上每一列連同 `data` 排序一次；每片一次就是平方成本。「不是最新的 transcript 前綴不連結」這條規則因此不能當篩選條件（每一列內容列都要回來才能計數），改為同一句 SQL 的一個欄位。
 6. `walk` 存在時，對本片走過的每一層範圍刪除 `tier=層 AND row 在範圍內` 且不在 `body_seen` 的參照（先依 rowid 刪文件）。
 7. 兩層都到盡頭：
    - `walk` 存在 → 刪除 `tier IS NULL OR row IS NULL OR row > 該層 max` 的參照與文件，移除 `walk`。不做 `recheck`（每一列剛連結過）。
@@ -75,7 +75,7 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
 
 - 掛上後在 `schedule` 的下一輪執行第一片；一片沒追上就再排一片；追上、`isCurrent()` 為假、索引換了目錄或被關閉就停。同一時間至多一條鏈在跑（`drainInSlices` 的 `running` 旗標）。
 - 片內丟出的錯：`indexUnavailable` 的靜默停下（下一次搜尋會再啟動），其餘交給 `onError` 後停下。背景片不得讓主行程當掉。
-- `searchHttpBodyTermIds` 在有驅動時以 `inlineMs` 為預算呼叫 `sync`（要求 `recheck`）；沒追上就喚醒驅動。沒有驅動時 `stop` 為 undefined。
+- `searchHttpBodyTermIds` 在有驅動時以 `inlineMs` 為預算呼叫 `sync`（要求 `recheck`）；沒追上就喚醒驅動。沒有驅動時 `budget` 為 undefined。
 - `closeHttpBodyIndex` 卸下驅動。
 
 ### 落後時的讀取

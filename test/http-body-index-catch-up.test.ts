@@ -21,7 +21,7 @@ if (sqlite.ok) {
   ingest = (await import('../src/core/ingest')).ingest
 }
 
-const N = 40, SLICE = 5
+const N = 40, SLICE = 5, ROWID_BATCH = 4096
 let dir = '', first: ReturnType<typeof savedBody>
 const indexFile = (): string => path.join(dir, 'http-body-index.db')
 const eventId = (i: number): string => `response-${i}`
@@ -69,11 +69,11 @@ function linkGhost(ref: typeof first): void {
   } }, dir)
 }
 
-function start({ inlineMs = 1, onError }: { inlineMs?: number; onError?: (error: unknown) => void } = {}) {
+function start({ inlineMs = 1, onError, now }: { inlineMs?: number; onError?: (error: unknown) => void; now?: () => number } = {}) {
   const queue: Array<() => void> = []
   let t = 0
   idx.startHttpBodyIndexCatchUp(dir, {
-    isCurrent: () => true, schedule: run => { queue.push(run) }, now: () => t++, sliceMs: SLICE, inlineMs, onError
+    isCurrent: () => true, schedule: run => { queue.push(run) }, now: now ?? (() => t++), sliceMs: SLICE, inlineMs, onError
   })
   return queue
 }
@@ -153,6 +153,29 @@ sqlite.describe('saved content index catch-up', () => {
     expectUnbudgetedState()
   })
 
+  it('does not spend the slice budget before receiving the first source row', () => {
+    let t = 0
+    const artifactDirectory = path.join(dir, 'artifacts')
+    const lstat = fs.lstatSync
+    vi.spyOn(fs, 'lstatSync').mockImplementation((...args) => {
+      if (args[0] === artifactDirectory) t += 10 * SLICE
+      return lstat(...args)
+    })
+
+    expect(step(start({ now: () => t++ }))).toBe(SLICE)
+    expect(readIndex(markCount)).toBe(SLICE)
+  })
+
+  it('does not start the budget clock when there are no source rows left', () => {
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    const now = vi.fn(() => 0)
+    const queue = start({ now })
+
+    expect(step(queue)).toBe(0)
+    expect(queue).toHaveLength(0)
+    expect(now).not.toHaveBeenCalled()
+  })
+
   it('loads slice rows by primary key from a batch of content-index rowids', () => {
     const prepare = vi.spyOn(Database.prototype, 'prepare')
     idx._syncSlice(dir, N)
@@ -161,7 +184,7 @@ sqlite.describe('saved content index catch-up', () => {
 
     expect(statements).toHaveLength(2)
     for (const [i, table] of ['events', 'events_logged'].entries()) {
-      const details = (db.getDB().prepare(`EXPLAIN QUERY PLAN ${statements[i]}`).all('[]', 0, Number.MAX_SAFE_INTEGER, 256) as { detail: string }[])
+      const details = (db.getDB().prepare(`EXPLAIN QUERY PLAN ${statements[i]}`).all('[]', 0, Number.MAX_SAFE_INTEGER, ROWID_BATCH) as { detail: string }[])
         .map(({ detail }) => detail)
       const primaryKey = `SEARCH ${table} USING INTEGER PRIMARY KEY (rowid=?)`
       const reads = details.filter(detail => /^(SCAN|SEARCH) (events|events_logged)\b/.test(detail))
@@ -173,7 +196,7 @@ sqlite.describe('saved content index catch-up', () => {
 
   it('can stop on a superseded transcript row in the next batch and count it without linking it', () => {
     const source = db.getDB(), file = 'agent-transcripts/chat.jsonl'
-    const filler = 256 - N / 2
+    const filler = ROWID_BATCH - N / 2
     const ref = savedBody(dir, 'fillerword')
     source.transaction(() => {
       for (let i = 0; i < filler; i++) savedResponse(`filler-${i}`, { response_body_ref: ref })
@@ -194,7 +217,7 @@ sqlite.describe('saved content index catch-up', () => {
     expect(idx._syncSlice(dir, N + filler + 1)).toBe(false)
     readIndex(index => {
       const { value } = index.prepare("SELECT value FROM body_index_meta WHERE key='mark'").get() as { value: string }
-      expect(JSON.parse(value).tiers[1]).toEqual({ n: 257, max: older, idAtMax: 'older-prefix' })
+      expect(JSON.parse(value).tiers[1]).toEqual({ n: ROWID_BATCH + 1, max: older, idAtMax: 'older-prefix' })
       expect(index.prepare("SELECT event_id FROM body_event_refs WHERE event_id IN ('older-prefix','latest-prefix')").all()).toEqual([])
     })
     drain(start())
