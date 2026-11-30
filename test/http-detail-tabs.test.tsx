@@ -7,9 +7,10 @@
 // headers and body, so the comparison was a scroll rather than a glance.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { HttpDetail } from '../src/renderer/src/components/HttpDetail'
+import { ToastContainer } from '../src/renderer/src/components/Toast'
 
 const REQUEST = {
   subtype: 'http_request_start',
@@ -25,10 +26,13 @@ const RESPONSE = {
   response_preview: 'RESPONSE-BODY-MARKER'
 }
 
-function bridge(partner: Record<string, unknown> | null): void {
+function bridge(partner: Record<string, unknown> | null, platform: NodeJS.Platform = 'darwin'): void {
   ;(window as unknown as { redlog: unknown }).redlog = {
+    platform,
+    clipboard: { writeText: vi.fn(async () => true) },
     events: {
-      queryByFlowId: vi.fn(async () => partner ? [{ id: 'other', data: partner }] : [])
+      queryByFlowId: vi.fn(async () => partner ? [{ id: 'other', data: partner }] : []),
+      streamCompletion: vi.fn(async () => null)
     },
     httpBody: { read: vi.fn(async () => null) },
     content: {
@@ -39,11 +43,133 @@ function bridge(partner: Record<string, unknown> | null): void {
 }
 
 const draw = (data: Record<string, unknown>): void => {
-  render(<I18nProvider><HttpDetail projectId="project" data={data} eventId="self" /></I18nProvider>)
+  render(<I18nProvider><HttpDetail projectId="project" data={data} eventId="self" /><ToastContainer /></I18nProvider>)
 }
 
 beforeEach(() => localStorage.setItem('redlog-locale', 'zh-TW'))
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
+
+describe('copy as curl', () => {
+  const label = '複製為 curl'
+  const request = {
+    ...REQUEST,
+    request_headers: [['Content-Type', 'application/json']],
+    request_body: { data: '{"user":"test"}', encoding: 'text', size: 15 }
+  }
+  const sidecar = { sha256: 'f'.repeat(64), file: 'request.body', size: 0, encoding: 'text' }
+  const bodyless = { ...REQUEST, flow_id: undefined, method: 'GET', request_body_preview: undefined }
+
+  it.each(['request', 'response'])('copies the request when the paired %s is selected', async selected => {
+    bridge(selected === 'request' ? RESPONSE : request)
+    draw(selected === 'request' ? request : RESPONSE)
+    const requestSection = await screen.findByTestId('http-section-request')
+    const button = within(requestSection).getByRole('button', { name: label })
+    expect(within(screen.getByTestId('http-section-response')).queryByRole('button', { name: label })).toBeNull()
+    expect(button.getAttribute('title')).toBeNull()
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: '✓ 已複製' })
+    expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith([
+      "curl 'https://10.10.4.12/api/v1/login'",
+      "  -H 'Content-Type: application/json'",
+      "  -H 'User-Agent:'",
+      "  -H 'Accept:'",
+      "  --data-raw '{\"user\":\"test\"}'"
+    ].join(' \\\n'))
+    expect(window.redlog.content.list).not.toHaveBeenCalled()
+  })
+
+  it('copies a single bodyless request and gives Windows shell guidance', async () => {
+    bridge(null, 'win32')
+    draw(bodyless)
+    const button = screen.getByRole('button', { name: label })
+    expect(button.getAttribute('title')).toBe('請在 Git Bash 或 WSL 執行這行指令。')
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: '✓ 已複製' })
+    expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("curl 'https://10.10.4.12/api/v1/login' \\\n  -H 'User-Agent:' \\\n  -H 'Accept:'")
+  })
+
+  it.each(['http_response', 'ws_message', 'tcp_message'])('offers no command for a single %s', subtype => {
+    bridge(null)
+    draw({ subtype })
+    expect(screen.queryByRole('button', { name: label })).toBeNull()
+  })
+
+  it('reads both UTF-8 windows from the paired request before copying', async () => {
+    const first = '第一行\n'
+    const last = 'last line\n'
+    const split = 10
+    const total = split + last.length
+    const ref = { projectId: 'project', eventId: 'other', field: 'request_body', version: 'saved' } as const
+    const cursor = { version: ref.version, offset: split }
+    bridge({ ...REQUEST, request_body_ref: { ...sidecar, size: total } })
+    vi.mocked(window.redlog.content.list).mockResolvedValueOnce({
+      ok: true, value: [{ field: 'request_body', status: 'available', ref, bytes: total, format: 'utf8', capture: 'unknown' }]
+    })
+    vi.mocked(window.redlog.content.read)
+      .mockResolvedValueOnce({
+        ok: true, value: { offset: 0, end: split, total, text: first, format: 'utf8', hasMore: true, nextCursor: cursor }
+      })
+      .mockImplementationOnce(async () => {
+        expect(window.redlog.clipboard.writeText).not.toHaveBeenCalled()
+        return { ok: true, value: { offset: split, end: total, total, text: last, format: 'utf8', hasMore: false, nextCursor: null } }
+      })
+    draw(RESPONSE)
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    await screen.findByRole('button', { name: '✓ 已複製' })
+    expect(window.redlog.content.list).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', eventId: 'other' })
+    expect(vi.mocked(window.redlog.content.read).mock.calls).toEqual([[{ ref, offset: 0 }], [{ ref, cursor }]])
+    expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("curl 'https://10.10.4.12/api/v1/login' \\\n  -H 'User-Agent:' \\\n  -H 'Accept:' \\\n  -H 'Content-Type:' \\\n  --data-raw '" + first + last + "'")
+  })
+
+  it.each([
+    { data: { request_body: { data: 'AAEC', encoding: 'base64', size: 3 } }, why: '請求主體含有二進位資料。' },
+    { data: { request_body: { data: 'a\0b', encoding: 'text', size: 3 } }, why: '請求主體含有二進位資料。' },
+    { data: { request_body: { data: 'partial', encoding: 'text', size: 7, truncated: true } }, why: '請求主體在擷取時遭截斷。' },
+    { data: { request_body_preview: 'preview only' }, why: '已無法取得完整的請求主體。' },
+    { data: { request_headers: [['Content-Length', '9']] }, why: '已無法取得完整的請求主體。' },
+    { data: { request_body_ref: { ...sidecar, size: 1024 * 1024 + 1 } }, why: '請求主體超過 1 MiB。' },
+    { data: { request_headers: { 'x-ReDlOg-TrUnCaTeD': '300 total, showing 250' } }, why: '請求標頭在擷取時遭截斷。' }
+  ])('keeps the clipboard when $why', async ({ data, why }) => {
+    bridge(null)
+    draw({ ...bodyless, ...data })
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect(screen.getByText('無法複製為 curl')).toBeTruthy()
+    expect(window.redlog.clipboard.writeText).not.toHaveBeenCalled()
+    expect(window.redlog.content.list).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { status: 'missing', why: '已無法取得完整的請求主體。' },
+    { status: 'failed', why: '無法讀取完整的請求資料。' }
+  ] as const)('keeps the clipboard when a sidecar read returns $status', async ({ status, why }) => {
+    const ref = { projectId: 'project', eventId: 'self', field: 'request_body', version: 'saved' } as const
+    const cursor = { version: ref.version, offset: 5 }
+    bridge(null)
+    vi.mocked(window.redlog.content.list).mockResolvedValueOnce({
+      ok: true, value: [{ field: 'request_body', status: 'available', ref, bytes: 10, format: 'utf8', capture: 'unknown' }]
+    })
+    vi.mocked(window.redlog.content.read)
+      .mockResolvedValueOnce({
+        ok: true, value: { offset: 0, end: 5, total: 10, text: 'start', format: 'utf8', hasMore: true, nextCursor: cursor }
+      })
+      .mockResolvedValueOnce({ ok: false, status, message: 'could not access request body' })
+    draw({ ...bodyless, request_body_ref: { ...sidecar, size: 10 } })
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect(window.redlog.clipboard.writeText).not.toHaveBeenCalled()
+  })
+
+  it('uses the existing clipboard failure toast', async () => {
+    bridge(null)
+    vi.mocked(window.redlog.clipboard.writeText).mockRejectedValueOnce(new Error('clipboard rejected'))
+    draw(bodyless)
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(await screen.findByText('剪貼簿拒絕寫入，可能被其他應用程式占用。')).toBeTruthy()
+    expect(screen.getByText('無法複製到剪貼簿')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '✓ 已複製' })).toBeNull()
+  })
+})
 
 describe('an HTTP flow with both halves', () => {
   it('stacks the request above the response, whichever half was selected', async () => {
