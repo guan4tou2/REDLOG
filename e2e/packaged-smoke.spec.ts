@@ -123,8 +123,8 @@ test.describe('packaged app', () => {
         }, isolatedProxyPort)
       })
 
-      // BEFORE the terminal step on purpose: that step has an intermittent
-      // failure of its own (docs/records/2026-11-15/CLOSEOUT.md), and this
+      // BEFORE the terminal step on purpose: that step failed three times on a
+      // terminal that was outside the viewport (see the step itself), and this
       // result must not depend on it. The OS draws its window buttons over the
       // top-right of the page on Windows, where the overlay is certain, so
       // there a missing overlay is a failure, not a skip.
@@ -152,8 +152,18 @@ test.describe('packaged app', () => {
         const toggle = page.getByTestId('first-run-builtin-toggle')
         await expect(toggle.or(page.locator('.xterm').first())).toBeVisible({ timeout: 30_000 })
         if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
-        await expect(page.locator('.xterm').first()).toContainText(/PS .*>|[$#%]\s+$/, { timeout: 30_000 })
-        await page.locator('.xterm').first().click()
+        // xterm draws no row while its screen is outside the viewport, so a
+        // terminal below the fold reads as blank whatever its shell has
+        // printed (test/terminal-offscreen-blank.test.tsx). The Windows
+        // runner's window is 1024x720: the first-run terminal sits at the
+        // fold, and the HTTP card above it grows when the proxy's status
+        // arrives. So it is brought into view on every look, not once.
+        const terminal = page.locator('.xterm').first()
+        await expect(async () => {
+          await terminal.scrollIntoViewIfNeeded({ timeout: 5_000 })
+          await expect(terminal).toContainText(/PS .*>|[$#%]\s+$/, { timeout: 2_000 })
+        }).toPass({ timeout: 30_000 })
+        await terminal.click()
         await page.keyboard.type('echo redlog-ok-builtin')
         await page.keyboard.press('Enter')
         await expect.poll(async () => shellEnd(await events(page), 'echo redlog-ok-builtin'), { timeout: 30_000 }).toBeTruthy()
@@ -414,6 +424,18 @@ test.describe('packaged app', () => {
         home,
         panes: await page.evaluate(() => window.redlog.terminal.list()).catch(() => []),
         screen: await page.locator('.xterm').first().innerText().catch(() => ''),
+        // Where the terminal sits against the page it scrolls in. All in the
+        // window's pixels (getBoundingClientRect and innerHeight).
+        view: await page.evaluate(() => {
+          const edges = (selector: string): { top: number; bottom: number } | null => {
+            const r = document.querySelector(selector)?.getBoundingClientRect()
+            return r ? { top: Math.round(r.top), bottom: Math.round(r.bottom) } : null
+          }
+          return {
+            innerHeight, visibility: document.visibilityState,
+            page: edges('[data-testid="view-root"]'), terminal: edges('.xterm-screen'), http: edges('[data-testid="first-run-http"]')
+          }
+        }).catch(() => null),
         commands: (await events(page).catch(() => [])).filter(e => e.agentType === 'shell')
       })
       await page.screenshot({ path: test.info().outputPath('packaged-failure.png') }).catch(() => {})
