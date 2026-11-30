@@ -9,6 +9,7 @@ import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
 import { recordedRequestCurl } from '../lib/recordedRequestCurl'
+import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
 // ---------------------------------------------------------------------------
 // Shared constants & helpers
@@ -23,7 +24,7 @@ export const STREAM_ACCENTS: Record<'emerald' | 'amber' | 'zinc', { label: strin
 
 const INLINE_PREVIEW_BYTES = 4096
 
-import { formatSize } from '../lib/time'
+import { formatElapsedMs, formatSize } from '../lib/time'
 const formatBytes = formatSize
 export { formatBytes }
 
@@ -211,56 +212,95 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
     return () => { cancelled = true }
   }, [flowId, eventId, isRequest, isResponse, attempt])
 
-  // Request above, response below (Spec 069 FR-005): the two halves are read
-  // together, so neither hides behind a tab. Both use the same body reader.
+  // Request comes first in DOM order (Spec 069 FR-005), with room for both
+  // halves side by side in a wide pane. Both use the same body reader.
   const pairedData = partner?.eventId === eventId ? partner.data : null
   const requestData = isRequest ? data : pairedData
   const responseData = isResponse ? data : pairedData
+  const duration = typeof responseData?.duration_ms === 'number' ? formatElapsedMs(responseData.duration_ms) : ''
   const requestId = isRequest ? eventId : partner?.partnerId ?? eventId
   const responseId = isResponse ? eventId : partner?.partnerId ?? eventId
   // The lifted Reader belongs to the half that IS the selected event; the
   // other half of a pair keeps its own, so one click never opens two.
   const stream = streamStatus(t, completion?.flowId === flowId ? completion.value : null, responseData ?? data)
   return (
-    <div className="mt-2 space-y-1.5">
-      {stream && <p role="status" data-testid="http-stream-status" className={`text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{stream.text}</p>}
-      {pairedData && requestData && responseData ? (
-        <>
-          <section data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-redlog-border/60 pb-1">
-              <h4 id={`http-request-${eventId}`} className="text-xs font-semibold text-redlog-text-dim">{t('timeline.detail.tabRequest')}</h4>
-              <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
-            </div>
-            <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
-          </section>
-          <section data-testid="http-section-response" aria-labelledby={`http-response-${eventId}`}>
-            <h4 id={`http-response-${eventId}`} className="text-xs font-semibold text-redlog-text-dim border-b border-redlog-border/60 pb-1">{t('timeline.detail.tabResponse')}</h4>
-            <HttpHalf key={`${eventId}:response`} data={responseData} projectId={projectId} eventId={responseId} reader={responseId === eventId ? reader : undefined} />
-          </section>
-        </>
-      ) : (
-        <>
-          {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
-          <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} />
-        </>
-      )}
-      {pairedLoading && <p role="status" className="text-xs text-redlog-text-dim">{t('http.loadingPaired')}</p>}
-      {pairedError && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-amber-400">
-        <span>{t('http.pairedFailed')}</span>
-        <button type="button" className="min-h-8 underline" onClick={() => setAttempt(value => value + 1)}>{t('common.retry')}</button>
-      </div>}
+    <div className="@container mt-2">
+      <div className={pairedData ? 'grid grid-cols-1 @min-[880px]:grid-cols-2 gap-x-4 gap-y-1.5' : 'space-y-1.5'}>
+        {stream && <p role="status" data-testid="http-stream-status" className={`col-span-full text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{stream.text}</p>}
+        {pairedData && requestData && responseData ? (
+          <>
+            <section className="min-w-0" data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
+              <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-redlog-border-subtle pb-1">
+                <h4 id={`http-request-${eventId}`} className="text-xs font-semibold text-redlog-text-dim">{t('timeline.detail.tabRequest')}</h4>
+                <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+              </div>
+              <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
+            </section>
+            <section className="min-w-0" data-testid="http-section-response" aria-labelledby={`http-response-${eventId}`}>
+              <div className="flex min-h-9 items-center justify-between gap-2 border-b border-redlog-border-subtle pb-1">
+                <h4 id={`http-response-${eventId}`} className="text-xs font-semibold text-redlog-text-dim">{t('timeline.detail.tabResponse')}</h4>
+                {duration && <span className="text-xs font-mono text-redlog-text-dim">{duration}</span>}
+              </div>
+              <HttpHalf key={`${eventId}:response`} data={responseData} projectId={projectId} eventId={responseId} reader={responseId === eventId ? reader : undefined} />
+            </section>
+          </>
+        ) : (
+          <>
+            {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+            <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} duration={duration} />
+          </>
+        )}
+        {pairedLoading && <p role="status" className="col-span-full text-xs text-redlog-text-dim">{t('http.loadingPaired')}</p>}
+        {pairedError && <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-xs text-amber-400">
+          <span>{t('http.pairedFailed')}</span>
+          <button type="button" className="min-h-8 underline" onClick={() => setAttempt(value => value + 1)}>{t('common.retry')}</button>
+        </div>}
+      </div>
     </div>
   )
 }
 
-function HttpHalf({ data, projectId, eventId, reader }: {
+function HttpMessageHead({ startLine, headers }: { startLine: string; headers: unknown }): JSX.Element {
+  const { t } = useI18n()
+  const pairs: Array<[string, unknown]> = Array.isArray(headers) ? headers : Object.entries(headers ?? {}).flatMap(([name, value]) =>
+    (Array.isArray(value) ? value : [value]).map(item => [name, item]))
+  const isMarker = ([name]: [string, unknown]): boolean => name.toLowerCase() === TRUNCATION_HEADER
+  const marker = pairs.find(isMarker)
+  const recorded = pairs.filter(pair => !isMarker(pair))
+  const counts = marker && /^(\d+) total, showing (\d+)$/.exec(String(marker[1]))
+  const text = [startLine, ...recorded.map(([name, value]) => `${name}: ${value}`)].filter(Boolean).join('\n')
+  // Nothing recorded to put in it: no empty box.
+  if (!text && !marker) return <></>
+
+  return (
+    <div className="rounded border border-redlog-border-subtle bg-redlog-bg p-2 text-xs font-mono">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 whitespace-pre-wrap break-all text-redlog-text">{startLine}</div>
+        {text && <CopyButton text={text} title={t('timeline.detail.copyHttpHead')} size="compact" className="shrink-0" />}
+      </div>
+      {recorded.map(([name, value], index) => (
+        <div key={index} className="whitespace-pre-wrap break-all">
+          <span className="text-redlog-text-dim">{name}: </span>
+          <span className="text-redlog-text">{String(value)}</span>
+        </div>
+      ))}
+      {marker && <p className="text-amber-400">
+        {counts ? t('timeline.detail.httpHeadersSavedOf', { total: counts[1], shown: counts[2] }) : t('timeline.detail.httpHeadersTruncated')}
+      </p>}
+    </div>
+  )
+}
+
+function HttpHalf({ data, projectId, eventId, reader, duration }: {
   data: Record<string, unknown>; projectId: string; eventId: string
   reader?: ReaderControl
+  duration?: string
 }): JSX.Element {
   const { t } = useI18n()
   const subtype = String(data.subtype ?? '')
   const isResponse = subtype === 'http_response'
   const isRequest = subtype === 'http_request_start'
+  const isHttp = isRequest || isResponse
   const isWs = subtype === 'ws_message'
   const isTcp = subtype === 'tcp_message'
   const tlsInfo = data.tls as Record<string, unknown> | undefined
@@ -313,26 +353,20 @@ function HttpHalf({ data, projectId, eventId, reader }: {
 
   const headers = data.request_headers ?? data.response_headers
   const headersText = (() => {
-    if (!headers) return ''
+    if (isHttp || !headers) return ''
     if (Array.isArray(headers)) {
       return (headers as string[][]).map(([n, v]) => `${n}: ${v}`).join('\n')
     }
     return safePretty(headers)
   })()
+  const startLine = (isRequest ? [data.method, data.url, data.http_version] : [data.http_version, data.status])
+    .filter(value => (typeof value === 'string' && value !== '') || typeof value === 'number').join(' ')
 
   const bodyless = isResponse && !preview && !hasFullRespBody && contentLength !== null && contentLength > 0
   const binaryish = bodyless && !!contentType && !/json|html|text|xml|javascript/i.test(contentType)
 
   const ownBlock = (
     <>
-      {isRequest && params && Object.keys(params).length > 0 && (
-        <CollapsibleStream
-          label={t('timeline.detail.httpRequestParams')}
-          content={safePretty(params)}
-          accent="zinc"
-          startOpen
-        />
-      )}
       {isRequest && reqPreview.length > 0 && !loadedReqBody && (
         <CollapsibleStream
           label={t('timeline.detail.httpRequestBody')}
@@ -407,7 +441,7 @@ function HttpHalf({ data, projectId, eventId, reader }: {
           accent="zinc"
         />
       )}
-      <MetadataGrid
+      {!isHttp && <MetadataGrid
         entries={[
           ...(isWs ? [
             ['direction', data.direction],
@@ -433,7 +467,15 @@ function HttpHalf({ data, projectId, eventId, reader }: {
           ['host', data.host],
           ['flow_id', data.flow_id]
         ]}
-      />
+      />}
+      {isRequest && params && Object.keys(params).length > 0 && (
+        <CollapsibleStream
+          label={t('timeline.detail.httpRequestParams')}
+          content={safePretty(params)}
+          accent="zinc"
+          startOpen
+        />
+      )}
       {tlsInfo && (
         <CollapsibleStream
           label={t('timeline.detail.tlsInfo')}
@@ -473,8 +515,17 @@ function HttpHalf({ data, projectId, eventId, reader }: {
     </>
   )
 
+  const readerButton = (hasContentReader({ agentType: 'scanner', data }) || readerOpen) &&
+    <Button size="compact" level="quiet" aria-expanded={readerOpen} onClick={() => setReaderOpen(!readerOpen)}>{t('content.savedContent')}</Button>
+
   return <div className="space-y-1.5">
-    {(hasContentReader({ agentType: 'scanner', data }) || readerOpen) && <Button size="compact" level="quiet" aria-expanded={readerOpen} onClick={() => setReaderOpen(!readerOpen)}>{t('content.savedContent')}</Button>}
+    {duration ? (
+      <div className="flex items-center gap-2">
+        {readerButton}
+        <span className="ml-auto text-xs font-mono text-redlog-text-dim">{duration}</span>
+      </div>
+    ) : readerButton}
+    {isHttp && <HttpMessageHead startLine={startLine} headers={isRequest ? data.request_headers : data.response_headers} />}
     {readerOpen ? <EventContentReader projectId={projectId} eventId={eventId} {...(reader ? { expanded: reader.mode === 'expanded', onExpandedChange: (x: boolean) => reader.setMode(x ? 'expanded' : 'inline') } : {})} /> : ownBlock}
   </div>
 }

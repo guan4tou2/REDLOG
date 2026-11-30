@@ -172,21 +172,54 @@ describe('copy as curl', () => {
 })
 
 describe('an HTTP flow with both halves', () => {
-  it('stacks the request above the response, whichever half was selected', async () => {
-    bridge(REQUEST)
-    const { container } = render(<I18nProvider><HttpDetail projectId="project" data={RESPONSE} eventId="self" /></I18nProvider>)
+  it('keeps request first in DOM order and reads each half in wire order without clicks', async () => {
+    bridge({
+      ...REQUEST, http_version: 'HTTP/2', stream_id: 'request-stream', host: '10.10.4.12',
+      request_headers: [['Host', '10.10.4.12'], ['X-Repeat', 'first'], ['X-Repeat', 'second']],
+      params: { query: { page: 1 } }
+    })
+    const response = {
+      ...RESPONSE, http_version: 'HTTP/2', duration_ms: 1250, content_length: 42,
+      response_headers: { 'Content-Type': 'text/plain', 'Content-Length': '42' }
+    }
+    const { container } = render(<I18nProvider><HttpDetail projectId="project" data={response} eventId="self" /></I18nProvider>)
     const req = await screen.findByTestId('http-section-request')
     const res = screen.getByTestId('http-section-response')
     expect(req.compareDocumentPosition(res) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(container.querySelector('[role="tablist"]')).toBeNull()
-    expect(screen.getByText(/REQUEST-BODY-MARKER/)).toBeTruthy()
-    expect(screen.getByText(/RESPONSE-BODY-MARKER/)).toBeTruthy()
+    expect(container.firstElementChild?.classList.contains('@container')).toBe(true)
+    expect([...req.parentElement!.classList]).toEqual(expect.arrayContaining(['grid-cols-1', '@min-[880px]:grid-cols-2', 'gap-x-4']))
+
+    for (const [half, line, headers, body] of [
+      [req, `POST ${REQUEST.url} HTTP/2`, ['Host: 10.10.4.12', 'X-Repeat: first', 'X-Repeat: second'], 'REQUEST-BODY-MARKER'],
+      [res, 'HTTP/2 200', ['Content-Type: text/plain', 'Content-Length: 42'], 'RESPONSE-BODY-MARKER']
+    ] as const) {
+      expect(half.classList.contains('min-w-0')).toBe(true)
+      const view = within(half)
+      let previous = view.getByText(line)
+      for (const header of headers) {
+        const row = view.getByText((_, node) => node?.tagName === 'DIV' && node.textContent === header)
+        expect(previous.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        previous = row
+      }
+      expect(previous.compareDocumentPosition(view.getByText(body)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      for (const field of ['method', 'url', 'status', 'content_type', 'content_length', 'duration_ms', 'http_version', 'stream_id', 'host', 'flow_id']) {
+        expect(view.queryByText(field)).toBeNull()
+      }
+    }
+    const duration = within(res).getByText('1.3s')
+    expect(duration.parentElement).toBe(within(res).getByRole('heading').parentElement)
+    expect(screen.getAllByText('1.3s')).toHaveLength(1)
+    expect(within(req).getByText('REQUEST-BODY-MARKER').compareDocumentPosition(
+      within(req).getByText(/"page": 1/)
+    ) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('shows both halves at once when opened from the request', async () => {
     bridge(RESPONSE)
     draw(REQUEST)
     await screen.findByTestId('http-section-response')
+    expect(screen.getByText(`POST ${REQUEST.url}`)).toBeTruthy()
     expect(screen.getByText(/REQUEST-BODY-MARKER/)).toBeTruthy()
     expect(screen.getByText(/RESPONSE-BODY-MARKER/)).toBeTruthy()
   })
@@ -231,6 +264,15 @@ describe('an HTTP flow with both halves', () => {
 })
 
 describe('a flow with only one half', () => {
+  it('shows the response status alone when no version or headers were recorded, and keeps its duration on the top line', () => {
+    bridge(null)
+    draw({ ...RESPONSE, flow_id: undefined, duration_ms: 0 })
+    const status = screen.getByText('200')
+    const duration = screen.getByText('0 ms')
+    expect(duration.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByText('status')).toBeNull()
+  })
+
   it('shows the complete inline text body without a second load action', () => {
     bridge(null)
     draw({ ...RESPONSE, content_length: 30, response_preview: 'short preview', response_body: { data: 'complete response including END', encoding: 'text', size: 30 } })
@@ -264,10 +306,13 @@ describe('a flow with only one half', () => {
     expect(screen.queryByTestId('http-section-response')).toBeNull()
   })
 
-  it('draws none for a websocket frame either', async () => {
+  it('keeps a websocket frame’s field grid without HTTP headings', async () => {
     bridge(null)
-    draw({ subtype: 'ws_message', ws_preview: 'WS-MARKER', direction: 'client' })
+    draw({ subtype: 'ws_message', ws_preview: 'WS-MARKER', direction: 'client', flow_id: 'socket-1' })
     await waitFor(() => expect(screen.getByText(/WS-MARKER/)).toBeTruthy())
+    expect(screen.getByText('direction')).toBeTruthy()
+    expect(screen.getByText('flow_id')).toBeTruthy()
+    expect(screen.getByText('socket-1')).toBeTruthy()
     expect(screen.queryByTestId('http-section-request')).toBeNull()
   })
 })
