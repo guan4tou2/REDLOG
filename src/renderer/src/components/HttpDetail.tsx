@@ -1,12 +1,14 @@
 import { bodyTruncation, capturedContentIsPartial } from '../../../core/content-contract'
 import type { StreamCompletion } from '../../../core/stream-completion'
 import { Button } from './Button'
+import { CopyButton } from './CopyButton'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
 import { hasContentReader } from '../lib/timelineEvents'
 import { useState, useEffect } from 'react'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
+import { recordedRequestCurl } from '../lib/recordedRequestCurl'
 
 // ---------------------------------------------------------------------------
 // Shared constants & helpers
@@ -152,6 +154,20 @@ function streamStatus(t: (key: string, vars?: Record<string, string | number>) =
   return { text: t(completion.closed ? 'http.streamCaptureUnknown' : 'http.streamNoEnd'), settled: false }
 }
 
+function CopyRequestCurl({ data, projectId, eventId }: {
+  data: Record<string, unknown>; projectId: string; eventId: string
+}): JSX.Element {
+  const { t } = useI18n()
+  const command = async (): Promise<string | null> => {
+    const result = await recordedRequestCurl(data, projectId, eventId)
+    if ('command' in result) return result.command
+    toast(t('http.copyCurl.failed'), { type: 'error', why: t(`http.copyCurl.${result.error}`) })
+    return null
+  }
+  return <CopyButton text={command} label={t('http.copyCurl.label')} size="compact" level="quiet"
+    title={window.redlog.platform === 'win32' ? t('http.copyCurl.windows') : undefined} />
+}
+
 export function HttpDetail({ data, eventId, projectId, reader }: {
   data: Record<string, unknown>; eventId: string; projectId: string
   /** Held by the Timeline so its bar can open the same Reader. */
@@ -211,7 +227,10 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
       {pairedData && requestData && responseData ? (
         <>
           <section data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
-            <h4 id={`http-request-${eventId}`} className="text-xs font-semibold text-redlog-text-dim border-b border-redlog-border/60 pb-1">{t('timeline.detail.tabRequest')}</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-redlog-border/60 pb-1">
+              <h4 id={`http-request-${eventId}`} className="text-xs font-semibold text-redlog-text-dim">{t('timeline.detail.tabRequest')}</h4>
+              <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+            </div>
             <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
           </section>
           <section data-testid="http-section-response" aria-labelledby={`http-response-${eventId}`}>
@@ -220,7 +239,10 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
           </section>
         </>
       ) : (
-        <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} />
+        <>
+          {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+          <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} />
+        </>
       )}
       {pairedLoading && <p role="status" className="text-xs text-redlog-text-dim">{t('http.loadingPaired')}</p>}
       {pairedError && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-amber-400">
