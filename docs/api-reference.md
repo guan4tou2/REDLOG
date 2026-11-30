@@ -89,9 +89,15 @@ A `system` producer heartbeat is a narrow exception: `data` must contain only `s
 [SPEC-search-query-semantics.md](domain/SPEC-search-query-semantics.md)),
 `limit` (default 100, max 1000), `cursor` (the `nextCursor` of the previous page)
 
-**Response:** `{ count: number, events: Event[], hasMore: boolean, nextCursor: string | null, toolSession? }`
+**Response:** `{ count: number, events: Event[], hasMore: boolean, nextCursor: string | null, toolSession?, behind?: { rows: number, total: number } }`
 
-`hasMore: false` means the answer is complete. Follow `nextCursor` until it is.
+`behind` is present while the saved-content index catches up after a format
+upgrade or a prune. Saved-body text in `rows` of `total` content rows is still
+outside the search. Event text remains searchable. With `behind`, the answer
+is incomplete regardless of `hasMore`. Ask again until `behind` is absent, then
+follow `nextCursor` until `hasMore: false`. A cursor issued with `behind` is
+refused once coverage changes (`500`, "coverage changed; refresh the query").
+
 `400` for an unparsable query (`reason`, `token`; a `q` over 1000 characters is
 `reason: "too-long"`) or a cursor the store cannot
 read; `500` when the search itself fails — never an empty `events` list.

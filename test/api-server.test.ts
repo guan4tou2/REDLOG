@@ -364,4 +364,36 @@ describeDB('api-server', () => {
     const body = await r.json() as { error: string; reason?: string }
     expect(body.reason).toBe('empty-condition-value')
   })
+
+  it('reports saved-body search catch-up until results are complete', async () => {
+    const { closeHttpBodyIndex, startHttpBodyIndexCatchUp } = await import('../src/core/http-body-index')
+    const { savedBody } = await import('./helpers/body-index-work')
+    const { insertEvent } = await import('../src/core/db/event-write')
+    closeHttpBodyIndex()
+    fs.rmSync(path.join(tmpDir, 'http-body-index.db'), { force: true })
+    const inserted = ['firstbodyword', 'secondbodyword', 'latebodyword'].map(word =>
+      insertEvent('scanner', {
+        subtype: 'http_response', url: 'http://local.test/', response_body_ref: savedBody(tmpDir, word)
+      }, { engagementId: 'eng-1', operatorId: 'op-primary' })!)
+
+    const queue: Array<() => void> = []
+    let now = 0
+    startHttpBodyIndexCatchUp(tmpDir, {
+      isCurrent: () => true, schedule: run => { queue.push(run) }, now: () => now++, inlineMs: 1
+    })
+    try {
+      const url = `${base}/api/events/search?q=latebodyword`
+      const partial = await fetch(url, { headers: authHeaders })
+      expect(partial.status).toBe(200)
+      expect(await partial.json()).toMatchObject({ count: 0, events: [], hasMore: false, behind: { rows: 2, total: 3 } })
+
+      for (let i = 0; queue.length && i <= inserted.length; i++) queue.shift()!()
+      expect(queue).toHaveLength(0)
+      const complete = await fetch(url, { headers: authHeaders })
+      expect(complete.status).toBe(200)
+      const body = await complete.json()
+      expect(body).toMatchObject({ count: 1, events: [{ id: inserted.at(-1)!.id }], hasMore: false })
+      expect(body).not.toHaveProperty('behind')
+    } finally { closeHttpBodyIndex() }
+  })
 })

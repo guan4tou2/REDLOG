@@ -159,6 +159,7 @@ const api: RedLogAPI = {
     // and this product cannot let that read as "nothing there".
     searchCasts: (query: string, limit?: number) => ipcRenderer.invoke('casts:search', query, limit),
     castIndexStatus: () => ipcRenderer.invoke('casts:status'),
+    bodyIndexStatus: () => ipcRenderer.invoke('events:bodyIndexStatus'),
     readCastRange: (castRel: string, off: number, len: number, version?:string) =>
       ipcRenderer.invoke('casts:readRange', castRel, off, len, version),
     queryByFlowId: (flowId: string) => ipcRenderer.invoke('events:queryByFlowId', flowId) as Promise<RedLogEvent[]>,

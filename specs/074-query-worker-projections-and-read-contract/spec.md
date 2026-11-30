@@ -34,6 +34,8 @@
 6. 讀取服務停擺時，主行程**絕不**改為自己執行查詢（plan D8）。
 7. 計數只有三種：`exact`、`atLeast`（顯示為「N+」）、`unknown`；清單的完整度另成一欄。全部畫面經同一個格式化函式（plan D11）。
 
+> **指標（2026-11-30，[Spec 079](../079-body-index-catch-up-in-slices/spec.md)，issue #881）**：FR-035 的「有界切片、推進與游標同一個交易」與 FR-036 的「以已物化的部分回答並報告落後」先在 `http-body-index.db` 上落地，執行者仍是主行程（每片 50 ms，`setImmediate` 讓出），不是 `heavy`。FR-040（衍生檔由 `heavy` 寫）、FR-046（coverage 差量與背景 `recheck`）與 FR-092 不變、仍未實作；T045 搬移寫入者時，079 的 `sync(projectDir, stop)` 整段搬到 `heavy`，主行程的驅動（`startHttpBodyIndexCatchUp`）與 `test/query-import-boundary.test.ts` 為它加的基準項一併移除。
+
 > **指標（2026-11-13）**：[Spec 077](../077-personal-content-and-delivery/spec.md) 在 `derived.db` 新增投影 `delivery_state`、在讀取契約加共用參數 `delivery`（`operator`／`deliver`）與查詢鍵 `delivery:`，並刪除 FR-032 所列的 `sanitized_events`、`do_not_export` 兩表；FR-065 的「不匯出標記」topic 改為 `delivery`。
 
 > **指標（2026-11-13 深夜，[Spec 077](../077-personal-content-and-delivery/spec.md) 修訂 S2、S4、S5）**：`delivery:` 的值 `personal` 改為 `operator-excluded`；`operator` 讀取不隱藏任何列（077 原 FR-007 取消：被排除的列照常出現在搜尋與清單）；查詢語言另加鍵 `scope-then:`（`yes`／`no`／`unknown`，077 FR-117）。

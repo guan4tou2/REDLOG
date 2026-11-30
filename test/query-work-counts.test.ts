@@ -170,8 +170,8 @@ const PINNED: Array<[name: string, small: Tuple, large: Tuple]> = [
   // scan-class statements, empty when the mark is current), and coverage
   // plans the same way in two statements fewer than it took before. The same
   // at 10k and at 100k rows.
-  ['events:runQuery text, cold', [1042, 479, 0, 231, 1003, 200, 18], [10042, 4408, 0, 2103, 10003, 2000, 18]],
-  ['events:runQuery text, warm', [41, 482, 0, 32, 203, 0, 18], [41, 4411, 0, 104, 2003, 0, 18]],
+  ['events:runQuery text, cold', [1050, 482, 0, 231, 1003, 200, 18], [10050, 4411, 0, 2103, 10003, 2000, 18]],
+  ['events:runQuery text, warm', [41, 482, 0, 32, 203, 0, 16], [41, 4411, 0, 104, 2003, 0, 16]],
   ['events:runQuery coverage only', [15, 210, 0, 1, 0, 0, 8], [15, 2010, 0, 1, 0, 0, 8]],
   ['events:runQuery conditions only', [9, 109, 0, 100, 0, 0, 4], [9, 109, 0, 100, 0, 0, 4]],
   // Two terms joined across an exchange (decision 2026-11-15 §1 item 5). The
@@ -181,8 +181,8 @@ const PINNED: Array<[name: string, small: Tuple, large: Tuple]> = [
   // extra rows and JSON.parse calls are the matches it now finds, 3 before
   // and a full page now. The exchanges are found from the rows that hold a
   // term, by rowid and id, never by reading the tier.
-  ['events:runQuery two terms across an exchange', [42, 511, 0, 61, 203, 0, 18], [42, 4411, 0, 104, 2003, 0, 18]],
-  ['events:count two terms across an exchange', [23, 240, 0, 2, 203, 0, 9], [23, 2297, 0, 2, 2003, 0, 9]],
+  ['events:runQuery two terms across an exchange', [42, 511, 0, 61, 203, 0, 16], [42, 4411, 0, 104, 2003, 0, 16]],
+  ['events:count two terms across an exchange', [23, 240, 0, 2, 203, 0, 7], [23, 2297, 0, 2, 2003, 0, 7]],
   // The first page projects every row, then joins clean scope verdicts to the
   // Activity they judged in one more statement (attachVerdicts: a primary-key
   // range and an id lookup, plain SQL, so no UDF call and no scan). The next

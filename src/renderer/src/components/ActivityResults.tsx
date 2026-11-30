@@ -5,6 +5,7 @@ import type { ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } fro
 import type { BodySearchCoverage } from '../../../core/http-body-index'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
+import { useBodyIndexCatchUp, type IndexBehind } from '../lib/bodyIndexCatchUp'
 import { eventTitle } from '../lib/eventTitle'
 import { listRow } from '../lib/listRow'
 import { foldSystemRuns } from '../lib/activityFolds'
@@ -23,19 +24,21 @@ const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:gr
  *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
 const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
 
-export function SearchCoverage({ coverage }: { coverage?: BodySearchCoverage }): JSX.Element | null {
+export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCoverage; behind?: IndexBehind }): JSX.Element | null {
   const { t } = useI18n()
-  if (!coverage) return null
   const describe=(counts:Partial<BodySearchCoverage>):string[] => (['missing','limited','partial','pending','binary','failed','unsupported'] as const)
     .filter(status=>(counts[status]??0)>0).map(status=>t(`activity.coverage.${status}`,{count:counts[status]??0}))
-  const issues=coverage.sources?.flatMap(source=>{
+  const issues=coverage?.sources?.flatMap(source=>{
     const states=describe(source)
     if(!states.length)return []
     const label=source.kind==='ai-raw'?t('content.field.ai_raw'):source.kind==='artifact'?t('content.field.artifact'):t('activity.coverage.body')
     return [`${label}: ${states.join(' · ')}`]
-  })??describe(coverage)
-  if (!issues.length) return null
-  return <p role="status" className="mb-2 text-xs text-amber-300">{issues.join(' · ')}</p>
+  })??(coverage ? describe(coverage) : [])
+  if (!behind && !issues.length) return null
+  return <>
+    {behind && <p role="status" className="mb-2 text-xs text-amber-300">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
+    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-amber-300">{issues.join(' · ')}</p>}
+  </>
 }
 
 /** Same parsed query and EventFilter as raw Search; grouping happens in SQL. */
@@ -100,6 +103,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   useEffect(() => window.redlog.events.onNewBatch(() => setNewEvents(true)), [])
   const refresh = (): void => { setNewEvents(false); setError(null); read.retry() }
   const page = read.state.value
+  // When shown again, the list resumes polling and reads status within a second.
+  const behind = useBodyIndexCatchUp(active ? page?.bodyCoverage?.behind : undefined, refresh)
   const readerIndex = page && readerId !== null ? page.items.findIndex(item => item.id === readerId) : -1
   // Stepping past the last loaded operation loads the next page, then reads on.
   const step = (direction: -1 | 1): void => {
@@ -141,7 +146,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       // list and say nothing.
       const filtering = request.parsed.text.trim().length > 0 || request.parsed.conditions.length > 0
       return <>
-      <SearchCoverage coverage={page.bodyCoverage} />
+      <SearchCoverage coverage={page.bodyCoverage} behind={behind} />
       {(() => {
         // The count and what acts on it. With a host row to sit in (the
         // workspace's tab row) it goes there instead of taking a row of its

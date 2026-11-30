@@ -151,6 +151,7 @@
    "loginPathReady.then().catch(ƒ)",
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
+   "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ],
@@ -242,6 +243,7 @@
    "loginPathReady.then().catch(ƒ)",
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
+   "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ]
@@ -357,6 +359,7 @@
   "loginPathReady.then().catch(ƒ)",
   "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
   "backfillCastIndex().catch(ƒ)",
+  "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
   "writeSpoolIdentity(<projectRuntime.begin()>)",
   "projectRuntime.activate(<projectRuntime.begin()>)"
  ]

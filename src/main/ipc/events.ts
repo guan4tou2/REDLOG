@@ -23,6 +23,7 @@ import { toggleDoNotExport, isDoNotExport } from '../../core/db/do-not-export'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
+import { httpBodyIndexProgress } from '../../core/http-body-index'
 
 export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:commandEvidence', () =>
@@ -72,6 +73,8 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     if(result.bodyCoverage)result.bodyCoverage.projectId=ctx.getCurrentEngagementId()
     return result
   })
+  ipcMain.handle('events:bodyIndexStatus', () =>
+    ctx.getActiveProject() ? httpBodyIndexProgress() : { rows: 0, total: 0 })
 
   // A delayed renderer request must not run against a newly opened database.
   const activityRequest = <T extends ActivityRequest>(req: T): T => {

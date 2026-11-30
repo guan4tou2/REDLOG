@@ -2034,6 +2034,7 @@
   "activity.tool.browse": "Browser action",
   "activity.tool.custom": "Custom tool",
   "activity.tool.unknown": "Unrecognized tool",
+  "activity.coverage.behind": "Indexing saved content: {{done}} of {{total}} done. Search covers event text and the saved content indexed so far.",
   "activity.coverage.missing": "Missing saved sources: {{count}}",
   "activity.coverage.limited": "Above full-text index limit: {{count}}",
   "activity.coverage.partial": "Partly indexed sources: {{count}}",
