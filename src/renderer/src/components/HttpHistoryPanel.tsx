@@ -10,6 +10,7 @@ import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight, ArrowUpRight } f
 import { useI18n } from '../i18n'
 import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
+import { listRow } from '../lib/listRow'
 import { usePanelHeight } from '../hooks/usePanelHeight'
 import { useKeepScroll } from '../lib/useKeepScroll'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
@@ -21,6 +22,10 @@ import { Button, FIELD_FOCUS_RING } from './Button'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
 const HTTP_FLOW_AGENT_TYPE = 'scanner'
+
+const HTTP_ROW_HEIGHT = 37
+// Keep the focus outline inside the full-bleed row so the scroller cannot clip it.
+const HTTP_ROW_FOCUS = 'focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-red-400'
 
 // §US2 revisited (spec 010): the recent-subset state is a backstop, not the
 // resting state. HTTP History auto-follows the cursor to completion, so a
@@ -307,7 +312,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 42,
+    estimateSize: () => HTTP_ROW_HEIGHT,
     overscan: 12
   })
 
@@ -411,7 +416,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   return (
     <div ref={containerRef} data-testid="http-workspace" className="flex flex-col h-full min-w-0 overflow-auto">
       <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-2 px-pad py-2 border-b border-redlog-border-subtle/60 bg-redlog-bg/50">
-        <span className="text-sm font-semibold text-redlog-text">{t('httpHistory.title')}</span>
+        <span className="text-base font-semibold text-redlog-text">{t('httpHistory.title')}</span>
         <span className="text-xs text-redlog-text-dim font-mono tabular-nums">
           {t(capped ? 'httpHistory.loadedCount' : 'httpHistory.counts', { flows: filtered.length })}
         </span>
@@ -581,26 +586,23 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     key={f.flowId}
                     {...rowProps}
                     ref={(el) => rowProps.ref(el as unknown as HTMLElement | null)}
-                    style={{ height: 42 }}
-                    className="border-b border-redlog-border-subtle/30 hover:bg-redlog-elevated/30 cursor-pointer focus-visible:outline-none focus-visible:bg-redlog-elevated/50"
+                    style={{ height: HTTP_ROW_HEIGHT }}
+                    className={`${listRow.rule} ${listRow.hover} cursor-pointer ${HTTP_ROW_FOCUS}`}
                     onClick={() => { rowProps.onClick(); openDetail(eventId) }}
                   >
                     <td className="pl-pad pr-2 py-1 text-redlog-text-faint tabular-nums whitespace-nowrap" title={formatDateTime(f.timestamp, { seconds: true })}>{formatWhen(f.timestamp, { seconds: true, year: false })}</td>
                     <td className={`px-2 py-1 font-semibold truncate ${methodClass}`} title={f.method}>{f.method}</td>
                     <td className={`px-2 py-1 truncate ${statusClass}`} title={String(f.status ?? '—')}>{f.status ?? '—'}</td>
                     <td className={`pl-2 ${columns.hostApart || columns.detail ? 'pr-2' : 'pr-pad'} py-1 text-redlog-text-dim`}>
-                      {/* Host apart: host over its scope word. Host and path in
-                          one cell: host and scope word share the first line,
-                          so the row keeps its fixed 42px for the virtualizer. */}
-                      <span className={columns.hostApart ? 'block' : 'flex min-w-0 items-baseline gap-2'}>
-                        <span className="block min-w-0 truncate" title={f.host}>{f.host}</span>
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className={`block min-w-0 truncate${columns.hostApart ? '' : ' basis-1/2'}`} title={f.host}>{f.host}</span>
                         {/* No scope at all is a fact about the project, not the row: the
                             status bar's scope chip says it on every page. */}
                         {scopeState !== 'in-scope' && scopeState !== 'no-scope' && <span data-testid="http-scope-state" data-scope={scopeState} className={`block shrink-0 text-xs ${scopeState === 'out-of-scope' ? 'text-amber-400' : 'text-redlog-text-faint'}`}>{t(`httpScope.${scopeState}`)}</span>}
+                        {!columns.hostApart && <span className={`flex-1 ${listRow.primary}`} title={f.url}>{urlPath}</span>}
                       </span>
-                      {!columns.hostApart && <span className="block truncate text-redlog-text" title={f.url}>{urlPath}</span>}
                     </td>
-                    {columns.hostApart && <td className={`pl-2 ${columns.detail ? 'pr-2' : 'pr-pad'} py-1 text-redlog-text truncate`} title={f.url}>{urlPath}</td>}
+                    {columns.hostApart && <td className={`pl-2 ${columns.detail ? 'pr-2' : 'pr-pad'} py-1 ${listRow.primary}`} title={f.url}>{urlPath}</td>}
                     {columns.detail && <>
                       <td className="px-2 py-1 text-redlog-text-dim truncate" title={f.contentType}>
                         {f.contentType.replace(/^application\//, '').replace(/;.*/, '')}

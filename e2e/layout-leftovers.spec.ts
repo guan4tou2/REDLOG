@@ -192,7 +192,10 @@ test('layout leftovers: HTTP rows never show above or through the sticky header'
     // is where the strip was seen; the check does not depend on which side.
     // Whole-row and part-row offsets: a gap under a sticky header shows only
     // when a row edge is not on a pixel boundary.
-    for (const top of [42 * 3, 42 * 5 + 17, 42 * 9 + 29.5]) {
+    // scrollTop uses CSS pixels (37 per row). At 0.9 zoom that pitch is
+    // 33.3 device pixels; the band geometry below compares device pixels only.
+    const rowHeight = 37
+    for (const top of [rowHeight * 3, rowHeight * 5 + 17, rowHeight * 9 + 29.5]) {
       await page.getByTestId('http-table-scroll').evaluate((el, y) => { el.scrollTop = y }, top)
       await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
       const band = await stickyHeaderBand(page)
