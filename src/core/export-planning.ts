@@ -1,6 +1,7 @@
 import { isPersonalDomain } from './scope-evaluator'
 import type { ProjectMeta } from './project-manager'
-import { loadConfig, personalDomainsForScope, snapshotScope } from './config'
+import { loadConfig, snapshotScope } from './config'
+import { exportScopePolicy } from './export-config'
 import { getDoNotExportIds } from './db/do-not-export'
 import { isOutOfScope, isUnclassifiedScope } from './scope-sanitize'
 import { redactEventForExport, scopeMaskChanges, type RedactExportOpts } from './redact-export'
@@ -22,11 +23,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   }
   const cfg = loadConfig(project.path)
   const scopeSnap = snapshotScope(cfg)
-  const scope = {
-    targets: scopeSnap.targets,
-    excludeTargets: scopeSnap.excludeTargets,
-    personalDomains: personalDomainsForScope(scopeSnap)
-  }
+  const scope = exportScopePolicy(scopeSnap)
   const doNotExportIds = getDoNotExportIds()
   const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
   const bounded = operation !== null

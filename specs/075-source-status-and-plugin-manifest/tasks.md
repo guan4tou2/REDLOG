@@ -47,8 +47,8 @@
 - [ ] T030 [US2] RED → GREEN：`captureIssueView` 與 `sourceTarget`（`captureIssue.ts:15-37`）刪除；每個 attention 來源一則 issue（`source:<id>`），目的地讀 `owner`。同 PR 改 `test/capture-issue-route.test.tsx`。G2 −1。
 - [ ] T031 [US1] StatusBar：dot、label、tooltip 讀 `overall`；issue 依 T030；toast 只在來源進入 attention 且過寬限期時；issue 狀態以專案為範圍（依 073 的 `ProjectSession`，未落地前以 project id 為鍵重置）。同 PR 改 `statusbar-narrow.test.tsx`、`capture-health-unknown.test.tsx`。G2 −1。`[真機]`：從有事件的專案切到新專案，無 toast（04-U1）。
 - [ ] T032 [P] RecordingWorkspace 的來源警示讀 `statuses.filter(attention)`；同 PR 改 `recording-workspace.test.tsx`。G2 −1。
-- [ ] T033 [P] [US2] CLI 印英文狀態字與整體字；T012 翻正。`shell/redlog-agent.sh` 與 agent skill 的讀法同步。G2 −1。
-- [ ] T034 `/api/status`、`/api/capture`：新欄位 `capture.v/overall/statuses`；舊欄位依 plan「舊欄位對映」，標 deprecated 一個 minor 版本；更新 `docs/codex-tools.json`、`docs/api-reference.md`。
+- [ ] T033 [P] [US2] CLI 印英文狀態字與整體字；T012 翻正。同步 agent skill 的讀法。G2 −1。
+- [ ] T034 `/api/status`、`/api/capture`：新欄位 `capture.v/overall/statuses`；舊欄位依 plan「舊欄位對映」，標 deprecated 一個 minor 版本；更新 `docs/api-reference.md`。
 - [ ] T035 [US1] 完整性移出整體：chain 抽樣與 DB 寫入改走 StatusBar 既有的完整性 issue；T010 翻正；同 PR 改 `test/capture-health.test.ts:65` 等釘住舊契約的案例、`capture-readiness.test.ts`、`capture-onboarding-render.test.tsx`。
 - [ ] T036 修訂 `README.md:247`；`docs/UIUX-STANDARD.md:342` 與 FR-016 的差異是 spec 的開放問題 Q1（AGENTS.md：不自行判定），擁有者答覆後依答覆修訂標準或本規格，記入 verification。
 - **Gate**：五道 gate；e2e（ubuntu）中斷言舊整體字的 spec 同 PR 修改（以 `verify:i18n` 與 grep `data-capture` 的結果為準，候選見 Phase 6 T061）。`[真機]` 狀態列在新專案、缺 python3、proxy 埠被占用三種情況的截圖與 payload 對照。

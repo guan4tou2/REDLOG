@@ -121,6 +121,6 @@ describe('module state of today\'s src/core and src/main', () => {
     const counts: Record<string, number> = {}
     for (const e of Object.values(allow.entries) as Array<{ class: string }>) counts[e.class] = (counts[e.class] ?? 0) + 1
     expect(counts['project-legacy']).toBe(allow.projectLegacyBaseline)
-    expect(allow.projectLegacyBaseline).toBe(136)
+    expect(allow.projectLegacyBaseline).toBe(134)
   })
 })

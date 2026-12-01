@@ -21,7 +21,11 @@ The token is resolved to an `Operator` via `resolveOperatorByToken()`. The forme
 - **Host allowlist** — only `localhost`, `127.0.0.1`, `[::1]`, `::1`, or empty Host header accepted; everything else gets `400 bad host` (DNS rebinding protection).
 - **CORS** — reflects `Origin` only when it matches `^(app|file|http):\/\/(localhost|127\.0\.0\.1|\[::1\])`. No `*`.
 - **Sidecar self-heal** — rewrites `~/.redlog/api-token` and `api-port` on every request if either file is missing.
-- **Request bodies** — every route that reads a body takes a JSON object. Anything else (`null`, an array, a string, a number, invalid JSON) or a body nested more than 64 levels deep is `400` with a fixed message, and nothing is written.
+- **Request bodies** — routes that read JSON take an object. Unknown top-level
+  fields return `400` and the error names them, with a suggested spelling where
+  applicable. Source-specific event `data` remains free-form. Invalid JSON,
+  non-object values and excessive nesting are rejected. Event ingestion uses a
+  separate nesting limit.
 - **Errors** — a `500` body is `{ "error": "internal error" }`; the detail goes to the app's log, not to the caller.
 - **`limit`** — a positive integer; a larger value is clamped to the route's maximum (below). `0`, negative or non-integer values are `400`. `since` / `before` are non-negative integers (ms) or `400`.
 
@@ -61,7 +65,10 @@ writing evidence. The event route also rejects a project change while reading
 the request body. The external session recorder pins its header and credentials
 at launch and never retries omitted output into a new project.
 
-Primary event ingestion. The server strips any `operator_id` from the body (attribution comes from the Bearer token only).
+Primary event ingestion. The server strips `operator_id` and `operatorId` from
+the envelope and `data`. Attribution comes from the Bearer token only.
+Existing producers may use `agentType` and `targetId` and send an `_identity`
+stamp to pin the engagement.
 
 **Body:**
 
@@ -73,7 +80,7 @@ Primary event ingestion. The server strips any `operator_id` from the body (attr
 
 **Auto-processing for `shell` events:** target extraction, scope violation checks, pivot detection (ssh -D/-L/-R, chisel, ligolo, proxychains, socat), cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction.
 
-**Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Refused event types currently mark capture health `dark` for 60 seconds.
+**Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
 
 A `system` producer heartbeat is a narrow exception: `data` must contain only `subtype: "producer_heartbeat"` and a valid `producer` ID; it is not a general external event type.
 
@@ -100,7 +107,13 @@ refused once coverage changes (`500`, "coverage changed; refresh the query").
 
 `400` for an unparsable query (`reason`, `token`; a `q` over 1000 characters is
 `reason: "too-long"`) or a cursor the store cannot
-read; `500` when the search itself fails — never an empty `events` list.
+read. An unquoted `status:<value>` term is `400` with
+`reason: "unsupported-field"` and the offending `token`: this search has no
+HTTP status condition. The conditions are `event`, `session`, `transcript`,
+`tool`, `operator`, `source` and `provider`; any other `word:value` is
+searched for as text, and so is a quoted `"status:500"`. Use HTTP history or
+HAR export for HTTP status codes such as `status:500`. A search failure
+returns `500`.
 
 #### `GET /api/events/count`
 
@@ -160,9 +173,7 @@ whether or not the reading was current.
 
 **Body:** `{ title, url?, note? }`
 
-`context` is ignored. The app fills it from its own browser connector and the
-detail pane labels it as auto-captured, so accepting a caller-supplied one would
-let any token holder put chosen provenance on screen.
+Caller-supplied `context` returns `400`. API-created bookmarks have no auto-captured context.
 
 **Response:** `201` with the created bookmark.
 
@@ -303,7 +314,12 @@ Download `.ots` proof file.
 
 #### `POST /api/export/bundle`
 
-Produce a signed bundle of the whole project in `<projectDir>/exports/`. Request-body filters are not applied.
+Produce a signed project bundle in `<projectDir>/exports/`. Send no body or
+an empty JSON object. Body fields and query parameters return `400`, with the
+unsupported names in the error. This route has no time or target filters.
+
+The project’s personal and local traffic export policy drops matching records
+unless their targets are in scope.
 
 Appends a chained `system.logged_tier_digest` event (when the logged tier has
 rows and a primary operator exists) and bundles both tiers as they stood at
@@ -318,7 +334,9 @@ Requests are handled one at a time; a second waits for the first.
 
 **Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000).
 
-Returns a HAR attachment subject to the configured scope and delivery redaction.
+Returns a HAR attachment subject to scope, delivery redaction and the same
+personal and local traffic export policy as the bundle. Unknown query
+parameters return `400` and the error names them.
 
 #### `GET /api/http-body/<sha>`
 
@@ -352,23 +370,11 @@ Writes masked bytes to `sanitized_events` table + appends chained `system.saniti
 
 #### `POST /api/http-verify`
 
+**Body:** `{ scheme, nonce?, user_agent?, rejected? }`
+
 Capture-adapter verification reports are validated by `parseVerifyReport` in
 `src/core/http-verify.ts`. Returns `200 { ok: true }`, or `400` for a malformed
 report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
-
-### Session registration
-
-#### `POST /api/session/register`
-
-**Body:** `{ session_id, cwd? }`
-
-Registers the ID for already enabled transcript capture. Once any ID is registered,
-only registered IDs pass this additional filter. `cwd` is echoed, not added to
-working-directory permissions. Returns `{ registered: true, session_id, cwd }`.
-
-#### `GET /api/session/registered`
-
-Returns `{ sessions }`, the registered IDs.
 
 ## Endpoint Summary
 
@@ -406,5 +412,3 @@ Returns `{ sessions }`, the registered IDs.
 | GET | `/api/export/har` | yes | Export |
 | GET | `/api/http-body/<sha>` | yes | Events |
 | POST | `/api/http-verify` | yes | Capture |
-| POST | `/api/session/register` | yes | Sessions |
-| GET | `/api/session/registered` | yes | Sessions |

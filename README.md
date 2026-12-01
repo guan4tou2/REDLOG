@@ -273,47 +273,7 @@ header = "Authorization: Bearer $(cat ~/.redlog/api-token)"
 EOF
 ```
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/health` | Health check (no auth) |
-| GET | `/api/status` | System status |
-| GET | `/api/config` | Project configuration |
-| GET | `/api/scope` | Scope targets + violations |
-| GET | `/api/recording` | Recording state |
-| POST | `/api/recording` | Control recording (`pause`/`resume`/`toggle`) |
-| POST | `/api/events` | Insert event |
-| GET | `/api/events` | Query events (filter by `agent_type`, `target_id`, `limit`, `since`) |
-| GET | `/api/events/search` | Full-text search (`?q=...&limit=N&cursor=...`, pages with `hasMore` / `nextCursor`) |
-| GET | `/api/events/count` | Event count |
-| POST | `/api/marker` | Create a marker event |
-| GET | `/api/bookmarks` | List bookmarks |
-| POST | `/api/bookmarks` | Create bookmark |
-| POST | `/api/loot/scan` | Scan text for secrets |
-| POST | `/api/screenshot` | Trigger manual capture |
-| GET | `/api/whoami` | Operator identity for this token |
-| GET | `/api/operators` | List operators (attribution) |
-| GET | `/api/chain` | Chain length + last anchor |
-| GET/POST | `/api/anchors` | List / trigger OpenTimestamps anchoring |
-| GET | `/api/anchors/verify` | Fast integrity check |
-
-### Layer 3: Shell Functions
-
-```bash
-source /path/to/redlog/shell/redlog-agent.sh
-
-redlog_status                           # check connection
-redlog_mark "Found SQLi" "Blind" "important" # create marker
-redlog_event "agent" '{"subtype":"scan_complete"}'
-redlog_search "password"                # search events
-redlog_scope                            # check scope
-redlog_loot "root:x:0:0:..."           # scan for creds
-redlog_bookmark "Interesting endpoint" "https://..."
-redlog_screenshot                       # manual capture
-```
-
-### Codex / OpenAI Function Calling
-
-See [`docs/codex-tools.json`](docs/codex-tools.json) for function-call schema examples. They require an HTTP adapter supplied by the calling framework using `x-redlog-requests`; no MCP server or executable tool dispatcher is included.
+See the [REST API reference](docs/api-reference.md) for request fields and responses.
 
 ### More reading
 
