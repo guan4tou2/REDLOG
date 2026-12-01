@@ -231,6 +231,12 @@ it('keeps both Activity pages and the open row and Reader until the replacement 
   expect(activities()[70].getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByTestId('activity-reader')).toBe(reader)
   expect(screen.getByTestId('reader-headline').textContent).toContain('fresh-70')
+  // The list is hidden while it is read, not unmounted: the rows above are the same elements.
+  expect(activities()[70].closest('[hidden]')).not.toBeNull()
+  // Load more belongs to the list, which the Reader replaces: back to it first.
+  await act(async () => { fireEvent.keyDown(reader, { key: 'Escape' }) })
+  expect(screen.queryByTestId('activity-reader')).toBeNull()
+  expect(activities()[70].closest('[hidden]')).toBeNull()
   await click(loadMore())
   expect(readPage).toHaveBeenNthCalledWith(5, expect.objectContaining({ limit: 50, cursor: 'fresh-3' }))
   expect(activities()).toHaveLength(150)

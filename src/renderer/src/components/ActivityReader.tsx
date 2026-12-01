@@ -1,28 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronUp } from 'lucide-react'
 import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { readSelectedEventId, writeSelectedEventId } from '../lib/selectedEvent'
-import { useFocusTrap } from '../lib/useFocusTrap'
 import { eventTitle } from '../lib/eventTitle'
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import { agentTypeLabel } from '../lib/timelineDomain'
 import { formatDateTime, formatWhen } from '../lib/time'
-import { Button, HIT_AREA } from './Button'
+import { Button } from './Button'
+import { IconButton } from './IconButton'
+import { ActivityRowStatic } from './ActivityRow'
 import { EventContentReader } from './EventContentReader'
 import { commandReaderProps } from '../lib/commandOutputNote'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
-
-/** What an operator calls the source of an operation: a named provider, else the
- *  event type as the filter's own source list names it. */
-export function sourceName(item: ActivitySummary, t: T): string {
-  if (item.provider === 'claude-code') return 'Claude Code'
-  if (item.provider === 'codex') return 'Codex'
-  return item.provider ?? agentTypeLabel(item.anchor.agentType, t)
-}
 
 /** The label a source-event tab carries: what the event is, and when. A
  *  scope verdict is a source of the command or request it judged (decision
@@ -164,9 +157,14 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
   </div>
 }
 
-/** The Reader for one operation: where the rows stop and the reading starts.
- *  One bar says which operation this is and steps to the neighbours; the rest
- *  is the existing saved-content reader, unchanged, inside it. */
+/** How many of the rows after the open one are drawn under it, as a hint of
+ *  what ↓ steps to. */
+const BEHIND_ROWS = 2
+
+/** The Reader for one operation, drawn in the list's own column in place of the
+ *  list: the way back and the step controls, the open row once more, then the
+ *  existing saved-content reader, unchanged. It has no scroll area of its own:
+ *  the list's scroll area holds it. */
 export function ActivityReader({ items, index, request, snapshot, active, filtering, hasMore, loading, onStep, onClose, onLocate }: {
   items: ActivitySummary[]; index: number; request: ActivityRequest; snapshot: ActivityPage['snapshot']
   active: boolean; filtering: boolean
@@ -178,14 +176,17 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
 }): JSX.Element {
   const { t } = useI18n()
   const item = items[index]
-  const root = useRef<HTMLDivElement>(null)
-  useFocusTrap(root, active)
-  // Marking a fragment opens the mark row at the top of the page, which this
-  // overlay covers; the Reader steps aside for it.
-  useEffect(() => {
-    window.addEventListener('redlog:mark-content', onClose)
-    return () => window.removeEventListener('redlog:mark-content', onClose)
-  }, [onClose])
+  const root = useRef<HTMLElement>(null)
+  // On opening and on each step the Reader's top is what the operator sees, and
+  // the keys act on it: focus goes to the Reader unless a control in it holds it
+  // already (a step button that has just been disabled drops the focus on <body>).
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    el.scrollIntoView?.({ block: 'start' })
+    if (!el.contains(document.activeElement)) el.focus({ preventScroll: true })
+    // Only the operation read moves this: the page being shown again (`active`) leaves the place as it was.
+  }, [item.id])
   // The event read, for the actions beside it. Remembered with its operation, so
   // a step to the next one never offers the previous one's event.
   const [chosen, setChosen] = useState<{ itemId: string; event: RedLogEvent } | null>(null)
@@ -193,43 +194,40 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
   const atStart = index <= 0
   const atEnd = index >= items.length - 1 && !hasMore
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 px-3 pb-3 pt-caption [--caption-floor:0.75rem]" role="presentation"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div ref={root} role="dialog" aria-modal="true" aria-label={t('activity.reader.title')} data-testid="activity-reader" tabIndex={-1}
-        onKeyDown={e => {
-          // An inner expanded reader answers Escape itself and stops it first.
-          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return }
-          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
-          // Arrows belong to text being read, typed or chosen from.
-          if ((e.target as HTMLElement).closest('pre,input,textarea,select,[role="tab"]')) return
-          e.preventDefault()
-          if (e.key === 'ArrowUp' ? !atStart : !atEnd) onStep(e.key === 'ArrowUp' ? -1 : 1)
-        }}
-        className="outline-none w-full max-w-5xl flex flex-col rounded-xl border border-redlog-border bg-redlog-bg shadow-xl min-h-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-redlog-border shrink-0">
-          <div className="flex items-center gap-2 min-w-0 text-xs">
-            <span data-testid="reader-badge" className="px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim shrink-0">
-              {sourceName(item, t)}
-            </span>
-            <time className="font-mono text-redlog-text-dim shrink-0">{formatWhen(item.firstAt, { seconds: true })}</time>
-            <span data-testid="reader-headline" title={eventTitle(item.anchor, t)} className="font-mono text-redlog-text truncate min-w-0">{eventTitle(item.anchor, t)}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1 rounded border border-redlog-border bg-redlog-bg p-0.5">
-              <button type="button" data-testid="reader-prev" aria-label={t('activity.reader.prev')} title={t('activity.reader.prev')} disabled={atStart} onClick={() => onStep(-1)}
-                className={`w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40 ${HIT_AREA}`}><ChevronUp size={14} aria-hidden /></button>
-              <span data-testid="reader-counter" className="text-xs font-mono text-redlog-text-dim px-1">{t('activity.reader.counter', { index: index + 1, total: items.length })}{hasMore ? '+' : ''}</span>
-              <button type="button" data-testid="reader-next" aria-label={t('activity.reader.next')} title={t('activity.reader.next')} disabled={atEnd || loading} onClick={() => onStep(1)}
-                className={`w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40 ${HIT_AREA}`}><ChevronDown size={14} aria-hidden /></button>
-            </div>
-            {onLocate && <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>}
-            <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><X size={14} aria-hidden className="inline mr-1" />{t('activity.reader.close')}</Button>
-          </div>
-        </div>
-        <div className="flex-1 min-h-0 overflow-y-auto p-3">
-          <ReaderSources key={item.id} item={item} request={request} snapshot={snapshot} active={active} filtering={filtering} onChoose={(event) => setChosen({ itemId: item.id, event })} />
+    <section ref={root} aria-label={t('activity.reader.title')} data-testid="activity-reader" tabIndex={-1}
+      onKeyDown={e => {
+        // An inner expanded reader answers Escape itself and stops it first.
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return }
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        // Arrows belong to text being read, typed or chosen from.
+        if ((e.target as HTMLElement).closest('pre,input,textarea,select,[role="tab"]')) return
+        e.preventDefault()
+        if (e.key === 'ArrowUp' ? !atStart : !atEnd) onStep(e.key === 'ArrowUp' ? -1 : 1)
+      }}
+      className="min-w-0 pb-4 outline-none">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs">
+        <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><ChevronLeft size={14} aria-hidden />{t('activity.pageTitle')}</Button>
+        <div className="flex items-center gap-1 text-redlog-text-faint">
+          <IconButton label={t('activity.reader.prev')} data-testid="reader-prev" disabled={atStart} onClick={() => onStep(-1)}
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronUp size={14} aria-hidden /></IconButton>
+          <span data-testid="reader-counter" className="px-1 font-mono text-redlog-text-dim">{t('activity.reader.counter', { index: index + 1, total: items.length })}{hasMore ? '+' : ''}</span>
+          <IconButton label={t('activity.reader.next')} data-testid="reader-next" disabled={atEnd || loading} onClick={() => onStep(1)}
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronDown size={14} aria-hidden /></IconButton>
+          <kbd aria-hidden className="ml-1 font-mono">Esc</kbd>
         </div>
       </div>
-    </div>
+      <div className="mt-2">
+        <ActivityRowStatic item={item} filtering={filtering} place="reader" />
+      </div>
+      <div className="mt-3 min-w-0">
+        <ReaderSources key={item.id} item={item} request={request} snapshot={snapshot} active={active} filtering={filtering} onChoose={(event) => setChosen({ itemId: item.id, event })} />
+      </div>
+      {onLocate && <div className="mt-3">
+        <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>
+      </div>}
+      {index + 1 < items.length && <div aria-hidden="true" className="pointer-events-none mt-4 select-none opacity-45">
+        {items.slice(index + 1, index + 1 + BEHIND_ROWS).map(next => <ActivityRowStatic key={next.id} item={next} filtering={filtering} place="behind" />)}
+      </div>}
+    </section>
   )
 }

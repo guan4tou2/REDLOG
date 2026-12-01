@@ -57,7 +57,7 @@ test('nothing the app draws sits under the OS window buttons', async () => {
     await openTestProject(page, 'caption-geometry')
     await everySize(app, page, 'dashboard (project open)')
 
-    // The Activity reader: a full-window dialog with its own top bar and close.
+    // The Activity reader: drawn in the list's column under the title strip, with the way back at its top.
     const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf8').trim()}`
     const token = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf8').trim()
     const seeded = await fetch(`${base}/api/events/seed`, {
