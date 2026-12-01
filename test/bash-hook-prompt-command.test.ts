@@ -230,8 +230,9 @@ describe.skipIf(process.platform === 'win32')('bash adapter with another tool\'s
     }
     return body
   }
-  const alone = bash32 ? '_redlog_debug_trap (guarded)' : '_redlog_debug_trap'
-  const chainedTrap = bash32 ? '_redlog_debug_trap "DOLLAR?" "DOLLAR_"' : '_redlog_debug_trap DOLLAR?'
+  // Every bash passes the previous `$_` through as the trap's last argument.
+  const alone = bash32 ? '_redlog_debug_trap (guarded)' : '_redlog_debug_trap 0 "DOLLAR_"'
+  const chainedTrap = '_redlog_debug_trap "DOLLAR?" "DOLLAR_"'
 
   it('installs exactly its own trap when there was none, and records in full', () => {
     expect(ourTrap(trapBody(runRaw(null, [SHOW])))).toBe(alone)

@@ -613,9 +613,12 @@ _redlog_trap_plan() {
     fi
   elif [[ -n "$body" ]]; then
     # A newline, not `;`: the other tool's last line may end in a comment.
-    _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap $?'
+    # `"$_"` last, on every bash: the shell sets $_ to the last argument of
+    # the trap's command, so without it the operator's next `$_` is our
+    # function's name. Found on bash 5 by the test written for 3.2 (#852).
+    _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap "$?" "$_"'
   else
-    _REDLOG_TRAP_NEXT='_redlog_debug_trap'
+    _REDLOG_TRAP_NEXT='_redlog_debug_trap 0 "$_"'
   fi
 }
 
