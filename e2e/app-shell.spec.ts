@@ -186,7 +186,7 @@ test.describe.serial('view-reachability', () => {
     await page.locator('[data-view-btn="loot"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'loot')
     await expect(header).toBeVisible()
-    await expect(page.getByTestId('loot-disclaimer')).toContainText('does not mean the credential works')
+    await expect(page.getByTestId('loot-disclaimer')).toContainText('does not mean a credential is valid')
     await page.locator('[data-view-btn="bookmarks"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'bookmarks')
     await expect(header).toBeVisible()

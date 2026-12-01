@@ -6,7 +6,8 @@ import type { BodySearchCoverage } from '../../../core/http-body-index'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { useBodyIndexCatchUp, type IndexBehind } from '../lib/bodyIndexCatchUp'
-import { eventTitle } from '../lib/eventTitle'
+import { eventTitle, type Translate } from '../lib/eventTitle'
+import { titleWithoutExit } from '../lib/timelineCard'
 import { listRow } from '../lib/listRow'
 import { foldSystemRuns } from '../lib/activityFolds'
 import { formatDate, formatTime } from '../lib/time'
@@ -23,6 +24,18 @@ const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:gr
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
  *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
 const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
+/** What `eventTitle` leads a title with to say its kind. The glyph column says
+ *  it on this row, so the content does not begin with it again. */
+const KIND_LEAD: Partial<Record<ActivityKind, string>> = { command: '$ ', http: '[req] ' }
+/** The row's content: the anchor's title, less what another column of the same
+ *  row states — the kind (the glyph) and the exit code, when the result column
+ *  shows that code. A result with no code leaves the title as it is. */
+function rowTitle(item: ActivitySummary, t: Translate): string {
+  const title = eventTitle(item.anchor, t)
+  const lead = KIND_LEAD[item.kind]
+  const body = lead && title.startsWith(lead) ? title.slice(lead.length) : title
+  return titleWithoutExit(body, item.result?.exitCode)
+}
 const PAGE_SIZE = 50
 
 export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCoverage; behind?: IndexBehind }): JSX.Element | null {
@@ -224,10 +237,11 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
               const source = sourceName(item, t)
               const kind = `${source} · ${t(item.kind === 'tool' ? `activity.tool.${item.toolAction}` : `activity.kind.${item.kind}`)}`
               const target = item.anchor.targetId
+              const title = rowTitle(item, t)
               return <>
                 <span data-testid="activity-kind" role="img" aria-label={kind} title={kind} className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
                 <span data-testid="activity-content" className={listRow.content}>
-                  <span className={listRow.primary} title={eventTitle(item.anchor, t)}>{eventTitle(item.anchor, t)}</span>
+                  <span className={listRow.primary} title={title}>{title}</span>
                   {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
                 </span>
                 <span data-testid="activity-target" title={target ?? undefined} className={listRow.target}>{target ?? ''}</span>

@@ -115,7 +115,8 @@ function typeTagOf(evt: RedLogEvent, lane: LaneId, t: Translate): string {
 
 /** The title without the ` → exit N` that `eventTitle` ends a finished
  *  command with. Only for a surface that states that exit code on its own
- *  (card meta, detail-bar facts), so it is said once; `exit ?` stays. */
+ *  (card meta, detail-bar facts, the Activity row's result), so it is said
+ *  once; `exit ?` stays. */
 export function titleWithoutExit(title: string, exitCode: unknown): string {
   const code = num(exitCode)
   if (code === null) return title
