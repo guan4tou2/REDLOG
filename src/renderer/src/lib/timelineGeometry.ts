@@ -97,9 +97,10 @@ export const SINGLE_DOT_PX = 9
 export const MARK_GAP_PX = 2
 /** The hit area a mark asks for: 27 CSS px is ~24 device px under `body { zoom: 0.9 }`. */
 export const MARK_HIT_PX = 27
-// The count is 11px weight 800 in tabular figures: one digit is under 7px, and
-// the badge keeps 4px either side of the number (1px of it is the border).
-const COUNT_DIGIT_PX = 7
+// The count is 13px weight 800 in tabular figures (COUNT_BADGE.fontPx): one
+// digit is under 8px, and the badge keeps 4px either side of the number (1px
+// of it is the border).
+const COUNT_DIGIT_PX = 8
 const COUNT_PAD_PX = 8
 
 /** A counted badge's height, and its width while the number fits inside it. */

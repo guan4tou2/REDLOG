@@ -45,6 +45,14 @@ export const LANE_COLORS: Record<LaneId, string> = Object.fromEntries(
   LANES.map((id) => [id, LANE_COLOR])
 ) as Record<LaneId, string>
 
+/** A counted badge: the number of events under one mark. The number is text,
+ *  so it has the text rules: 13px (§2), and 4.5:1 against what it sits on
+ *  (§5). On the lane colour it could not have them: #6e6e78 gives the darkest
+ *  possible text 4.1:1, and the number was 11px at 3.5:1. The badge is the
+ *  `muted` grey, one step lighter than a lone dot, and the number is the page
+ *  background colour on it: 6.0:1. Still no hue, which is kept for state. */
+export const COUNT_BADGE = { fill: '#91919c', text: '#121214', fontPx: 13 } as const
+
 // The Timeline composes these into strings with a hex alpha appended
 // (`${colour}40`), so they stay hex here — this module is where the
 // Timeline's inline colours live (test/design-palette.test.ts allows it).
