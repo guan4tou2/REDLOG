@@ -12,7 +12,7 @@ import { formatWhen, useDisplayZone } from '../lib/time'
 import { useI18n } from '../i18n'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { Modal } from './Modal'
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
 
@@ -329,9 +329,9 @@ export function ScreenshotsView(): JSX.Element {
             </label>
             <div role="group" aria-label={t('screenshots.viewMode')} className="flex items-center rounded border border-redlog-border bg-redlog-elevated p-0.5">
               <button type="button" data-testid="screenshots-view-list" aria-pressed={mode === 'list'} title={t('screenshots.viewList')} aria-label={t('screenshots.viewList')}
-                onClick={() => chooseMode('list')} className={`inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>
+                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>
               <button type="button" data-testid="screenshots-view-grid" aria-pressed={mode === 'grid'} title={t('screenshots.viewGrid')} aria-label={t('screenshots.viewGrid')}
-                onClick={() => chooseMode('grid')} className={`inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutGrid size={14} aria-hidden /></button>
+                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutGrid size={14} aria-hidden /></button>
             </div>
           </div>
         </div>

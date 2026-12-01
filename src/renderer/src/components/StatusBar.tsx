@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
-import { Button } from './Button'
+import { Button, HIT_AREA } from './Button'
 import { toggleRecordingWithFeedback, recordingChord } from '../lib/recordingToggle'
 import { useIssues, raiseIssue, clearIssue, snapshotIssues } from '../lib/issues'
 import { formatTime, formatDateTime, formatDuration, useDisplayZone, zoneLabel, zoneOffset } from '../lib/time'
@@ -461,7 +461,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         // min-w/min-h: at 800×600/150% the bar squeezes labels away and this
         // chip shrinks to the dot alone — 18×10, below the 24×24 floor. Same
         // floor as the HUD toggle beside it (e2e/ui-closeout hit-area check).
-        className="flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40 transition-colors"
+        className={`flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40 transition-colors ${HIT_AREA}`}
       >
         {scopeObservations > 0 ? (
           <>
@@ -518,7 +518,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           // Narrow, the label is gone and only the dot is left — which made
           // this the smallest target in the bar (18x10 at 150% zoom). The box
           // keeps a 24px floor either way; the dot stays 6px.
-          className={`flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
+          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
           title={t('statusBar.toggleOverlay')}
           aria-label={t('statusBar.toggleOverlay')}
         >
