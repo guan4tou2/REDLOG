@@ -1043,6 +1043,20 @@ def finish(argv):
     return 0
 
 
+def dups_descriptor(rest):
+    """What follows `>&`: a descriptor (`2`, `2-`, `-`, `$fd`), or a file name.
+
+    The shell reads `>& word` as a dup only when the word is a number or `-`.
+    Anything else is a file, and both streams go there.
+    """
+    word = rest.lstrip(" \t")
+    if not word:
+        return True  # nothing to judge; the shell will refuse the line
+    if word[0] in "-$":
+        return True
+    return re.match(r"[0-9]+-?(?=[\s;&|)]|$)", word) is not None
+
+
 def looks_redirected(line):
     """Did the operator send this command's stdout somewhere other than here?
 
@@ -1051,7 +1065,9 @@ def looks_redirected(line):
     distinctions that matter:
 
       `2> err`   stderr only; stdout still comes past the relay
-      `>& file`  a descriptor dup, so the bytes still reach a stream we hold
+      `>&2`      a descriptor dup, so the bytes still reach a stream we hold
+      `>& file`  not a dup: a word that is not a descriptor sends both streams
+                 to the file, as `&> file` does
       `&> file`  both, and stdout is gone
       `| tee f`  not a redirection: the pipeline's last stage still writes here
 
@@ -1077,7 +1093,7 @@ def looks_redirected(line):
                 pass  # the second `>` of `>>`, already judged
             elif i > 0 and line[i - 1] == "2" and (i < 2 or not line[i - 2].isalnum()):
                 pass  # `2>` / `2>>`: stderr only
-            elif line[i + 1:i + 2] == "&":
+            elif line[i + 1:i + 2] == "&" and dups_descriptor(line[i + 2:]):
                 pass  # `>&N`: a dup onto a descriptor the relay still holds
             else:
                 return True
