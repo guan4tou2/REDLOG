@@ -40,9 +40,10 @@ const DEFAULT_CALENDARS = [
 ]
 
 const HTTP_TIMEOUT_MS = 15000
+let calendarRequests = new AbortController()
 
 /** Returned instead of a result when `network.offline` (air-gap) is on: no
- *  request was made and nothing was written. */
+ *  request is started or left running, and nothing is written. */
 export interface AnchorSkipped { skipped: 'offline' }
 
 // Read from the open project's config on every call, so the periodic loop,
@@ -143,10 +144,11 @@ export function getLastAnchor(): ChainAnchor | null {
   return row ? rowToAnchor(row) : null
 }
 
-function postDigest(calendarUrl: string, hashBytes: Buffer): Promise<CalendarReceipt> {
+function postDigest(calendarUrl: string, hashBytes: Buffer, signal: AbortSignal): Promise<CalendarReceipt> {
   return new Promise((resolve) => {
     const submittedAt = Date.now()
     const parsed = new URL(calendarUrl + '/digest')
+    const fail = (err: Error): void => resolve({ calendar: calendarUrl, ok: false, error: err.message, submittedAt })
     const req = https.request({
       hostname: parsed.hostname,
       port: parsed.port || 443,
@@ -157,9 +159,11 @@ function postDigest(calendarUrl: string, hashBytes: Buffer): Promise<CalendarRec
         'Content-Length': hashBytes.length,
         'User-Agent': 'RedLog-anchor/0.1'
       },
-      timeout: HTTP_TIMEOUT_MS
+      timeout: HTTP_TIMEOUT_MS,
+      signal
     }, (res) => {
       const chunks: Buffer[] = []
+      res.on('error', fail)
       res.on('data', (c) => chunks.push(c as Buffer))
       res.on('end', () => {
         const body = Buffer.concat(chunks)
@@ -180,9 +184,7 @@ function postDigest(calendarUrl: string, hashBytes: Buffer): Promise<CalendarRec
         }
       })
     })
-    req.on('error', (err) => {
-      resolve({ calendar: calendarUrl, ok: false, error: err.message, submittedAt })
-    })
+    req.on('error', fail)
     req.on('timeout', () => {
       req.destroy()
       resolve({ calendar: calendarUrl, ok: false, error: 'timeout', submittedAt })
@@ -210,13 +212,15 @@ export async function anchorNow(calendars: string[] = DEFAULT_CALENDARS): Promis
   const head = computeChainHead()
   if (!head) return null
   const opened = dbGeneration()
+  const { signal } = calendarRequests
 
   const hashBytes = Buffer.from(head.hash, 'hex')
-  const receipts = await Promise.all(calendars.map((cal) => postDigest(cal, hashBytes)))
+  const receipts = await Promise.all(calendars.map((cal) => postDigest(cal, hashBytes, signal)))
   // The calendars can take 15 s each. A project switched in the meantime has
   // a different chain: this head written into its anchors table reads as
   // tampering on its next verify. Its own loop anchors it.
   if (dbGeneration() !== opened) return null
+  if (signal.aborted) return { skipped: 'offline' }
 
   const okCount = receipts.filter((r) => r.ok).length
   let status: ChainAnchor['status'] = 'failed'
@@ -290,6 +294,8 @@ export function stopAnchorLoop(): void {
   if (upgradeTimer) { clearInterval(upgradeTimer); upgradeTimer = null }
   for (const t of firstTicks) clearTimeout(t)
   firstTicks = []
+  calendarRequests.abort()
+  calendarRequests = new AbortController()
 }
 
 export function verifyLatestAnchor(): { ok: boolean; anchor: ChainAnchor | null; currentHead: string | null; noAnchor?: boolean } {
@@ -328,10 +334,11 @@ export function buildOtsBundle(headHashHex: string, receiptB64: string): Buffer 
   ])
 }
 
-function getTimestamp(calendarUrl: string, headHashHex: string): Promise<{ ok: boolean; status: number; body?: Buffer; error?: string }> {
+function getTimestamp(calendarUrl: string, headHashHex: string, signal: AbortSignal): Promise<{ ok: boolean; status: number; body?: Buffer; error?: string }> {
   return new Promise((resolve) => {
     let parsed: URL
     try { parsed = new URL(calendarUrl + '/timestamp/' + headHashHex) } catch (e) { return resolve({ ok: false, status: 0, error: (e as Error).message }) }
+    const fail = (err: Error): void => resolve({ ok: false, status: 0, error: err.message })
     const req = https.request({
       hostname: parsed.hostname,
       port: parsed.port || 443,
@@ -341,9 +348,11 @@ function getTimestamp(calendarUrl: string, headHashHex: string): Promise<{ ok: b
         'Accept': 'application/vnd.opentimestamps.v1',
         'User-Agent': 'RedLog-anchor/0.1'
       },
-      timeout: HTTP_TIMEOUT_MS
+      timeout: HTTP_TIMEOUT_MS,
+      signal
     }, (res) => {
       const chunks: Buffer[] = []
+      res.on('error', fail)
       res.on('data', (c) => chunks.push(c as Buffer))
       res.on('end', () => {
         const body = Buffer.concat(chunks)
@@ -352,7 +361,7 @@ function getTimestamp(calendarUrl: string, headHashHex: string): Promise<{ ok: b
         else resolve({ ok: false, status: s, error: `HTTP ${s}` })
       })
     })
-    req.on('error', (err) => resolve({ ok: false, status: 0, error: err.message }))
+    req.on('error', fail)
     req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, error: 'timeout' }) })
     req.end()
   })
@@ -363,10 +372,11 @@ export async function upgradeAnchor(id: string): Promise<ChainAnchor | AnchorSki
   const existing = getAnchorById(id)
   if (!existing) return null
   const opened = dbGeneration()
+  const { signal } = calendarRequests
 
   const receipts = await Promise.all(existing.calendarReceipts.map(async (r) => {
     if (!r.ok || r.upgraded) return r
-    const res = await getTimestamp(r.calendar, existing.headHash)
+    const res = await getTimestamp(r.calendar, existing.headHash, signal)
     if (res.ok && res.body) {
       const b64 = res.body.toString('base64')
       const wasPending = r.receiptB64 ?? ''
@@ -385,6 +395,7 @@ export async function upgradeAnchor(id: string): Promise<ChainAnchor | AnchorSki
   // handle it held had been closed by the switch — a throw, not a decision.
   // The anchor id is the old project's; its own loop upgrades it next time.
   if (dbGeneration() !== opened) return null
+  if (signal.aborted) return { skipped: 'offline' }
   const db = getDB()
 
   const anyUpgraded = receipts.some((r) => r.upgraded)
@@ -402,11 +413,14 @@ export async function upgradeAllPending(): Promise<{ upgraded: number; scanned: 
   if (airgapped()) return { skipped: 'offline' }
   const anchors = listAnchors(1000).filter((a) => a.calendarReceipts.some((r) => r.ok && !r.upgraded))
   const opened = dbGeneration()
+  const { signal } = calendarRequests
   let upgraded = 0
   for (const a of anchors) {
     // The list is the opening project's: the next project's ids are not in it.
     if (dbGeneration() !== opened) break
     const result = await upgradeAnchor(a.id)
+    if (dbGeneration() !== opened) break
+    if (signal.aborted || (result && 'skipped' in result)) return { skipped: 'offline' }
     if (result && 'calendarReceipts' in result && result.calendarReceipts.some((r) => r.upgraded)) upgraded++
   }
   return { upgraded, scanned: anchors.length }

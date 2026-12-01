@@ -55,15 +55,16 @@ export function restoreUnfinishedUpdate(): void {
 }
 export function onUpdateStatus(listener: (status: UpdateStatus) => void): () => void { return store().onChange(listener) }
 
-async function fetchLatest(): Promise<{ version: string; url: string; assets: string[] } | null> {
+async function fetchLatest(signal: AbortSignal): Promise<{ version: string; url: string; assets: string[] } | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
     const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`, {
       headers: { 'User-Agent': 'RedLog', Accept: 'application/vnd.github+json' },
-      signal: controller.signal
+      signal: AbortSignal.any([signal, controller.signal])
     })
     if (!res.ok) {
+      await res.body?.cancel()
       console.warn(TAG, `GitHub API responded ${res.status}`)
       return null
     }
@@ -73,7 +74,7 @@ async function fetchLatest(): Promise<{ version: string; url: string; assets: st
     console.log(TAG, `latest release: ${ver}`)
     return { version: ver, url: data.html_url || RELEASES_PAGE, assets: (data.assets ?? []).map((a) => String(a.name ?? '')) }
   } catch (e) {
-    console.warn(TAG, 'fetch failed:', (e as Error).message)
+    if (!signal.aborted) console.warn(TAG, 'fetch failed:', (e as Error).message)
     return null
   } finally {
     clearTimeout(timeout)
@@ -98,6 +99,11 @@ function setupWindowsUpdater(): void {
     error: (...args: unknown[]) => console.error(TAG, ...args),
     debug: (...args: unknown[]) => console.log(TAG, '[debug]', ...args)
   }
+  autoUpdater.on('download-progress', (info) => {
+    if (!downloadToken || downloadToken.cancelled || store().get().stage !== 'downloading') return
+    console.log(TAG, `downloading… ${Math.round(info.percent)}%`)
+    store().patch({ progress: Math.round(info.percent) })
+  })
   winUpdaterReady = true
   console.log(TAG, 'electron-updater initialised (win32)')
 }
@@ -125,7 +131,11 @@ function getFlow(autoUpdater: typeof import('electron-updater').autoUpdater): Up
         downloadToken = new CancellationToken()
         try { await autoUpdater.downloadUpdate(downloadToken) } finally { downloadToken = null }
       },
-      cancelDownload: () => { downloadToken?.cancel() },
+      cancelDownload: () => {
+        // A stalled Windows differential request may stay open until the
+        // server sends data or the connection times out. Air-gap discards its result.
+        downloadToken?.cancel()
+      },
       quitAndInstall: () => autoUpdater.quitAndInstall(false, true)
     },
     askDownload: async (version) => (await dialog.showMessageBox({
@@ -220,10 +230,6 @@ function getFlow(autoUpdater: typeof import('electron-updater').autoUpdater): Up
     })).response === 1 ? 'retry' : 'cancel',
     allowQuit
   })
-  autoUpdater.on('download-progress', (info) => {
-    console.log(TAG, `downloading… ${Math.round(info.percent)}%`)
-    store().patch({ progress: Math.round(info.percent) })
-  })
   return flow
 }
 
@@ -232,7 +238,9 @@ function getFlow(autoUpdater: typeof import('electron-updater').autoUpdater): Up
 // Returns true if it handled the flow (even "no update"), false to fall back.
 // How the check ended goes to the status About shows, not to a dialog: a
 // result nobody has to decide on does not need to interrupt anyone.
-async function windowsAutoUpdate(): Promise<boolean> {
+let pendingWindowsCheck: Promise<import('electron-updater').UpdateCheckResult | null> | null = null
+
+async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
   if (process.platform !== 'win32') return false
   try {
     setupWindowsUpdater()
@@ -252,13 +260,20 @@ async function windowsAutoUpdate(): Promise<boolean> {
 
   let result: Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>
   try {
+    // No cancellation API. The library coalesces checks while one is pending,
+    // so explicitly wait out an abandoned check before asking it for a new one.
+    if (pendingWindowsCheck) await pendingWindowsCheck.catch(() => {})
+    if (signal.aborted) return true
     console.log(TAG, 'checking for updates via electron-updater…')
-    result = await autoUpdater.checkForUpdates()
+    pendingWindowsCheck = autoUpdater.checkForUpdates().finally(() => { pendingWindowsCheck = null })
+    result = await pendingWindowsCheck
   } catch (e) {
+    if (signal.aborted) return true
     console.error(TAG, 'checkForUpdates failed:', (e as Error).message)
     store().patch({ stage: 'failed', result: 'failed', checkedAt: Date.now() })
     return true
   }
+  if (signal.aborted) return true
 
   const remoteVer = result?.updateInfo?.version
   if (!remoteVer || !isNewer(remoteVer, app.getVersion())) {
@@ -269,16 +284,19 @@ async function windowsAutoUpdate(): Promise<boolean> {
 
   console.log(TAG, `remote=${remoteVer} local=${app.getVersion()}`)
   store().patch({ stage: 'available', result: null, targetVersion: remoteVer, checkedAt: Date.now() })
-  await getFlow(autoUpdater).offer(remoteVer)
+  // The library would reuse an abandoned download that is still settling.
+  // Report the fresh check now. A later press can offer a fresh download.
+  if (!downloadToken && !signal.aborted) await getFlow(autoUpdater).offer(remoteVer)
   return true
 }
 
 // ---------------------------------------------------------------------------
 // macOS / Linux: open-browser fallback (original behaviour)
 // ---------------------------------------------------------------------------
-async function browserFallbackUpdate(): Promise<void> {
+async function browserFallbackUpdate(signal: AbortSignal): Promise<void> {
   console.log(TAG, 'using browser fallback path')
-  const latest = await fetchLatest()
+  const latest = await fetchLatest(signal)
+  if (signal.aborted) return
   if (!latest) {
     store().patch({ stage: 'failed', result: 'failed', checkedAt: Date.now() })
     return
@@ -298,6 +316,7 @@ async function browserFallbackUpdate(): Promise<void> {
   }
 
   store().patch({ stage: 'available', result: null, targetVersion: latest.version, releaseUrl: latest.url, checkedAt: Date.now() })
+  if (signal.aborted) return
   const detail = process.platform === 'darwin'
     ? (zh() ? 'macOS 版請前往下載頁手動更新（自動安裝需程式簽章）。' : 'On macOS, download the installer and replace the app yourself (automatic install needs code signing).')
     : (zh() ? '前往下載頁取得最新安裝檔。' : 'Open the download page to get the latest installer.')
@@ -312,7 +331,7 @@ async function browserFallbackUpdate(): Promise<void> {
       : `RedLog ${latest.version} is available (you have ${app.getVersion()})`,
     detail
   })
-  if (r.response === 0) {
+  if (!signal.aborted && r.response === 0) {
     // RedLog restarts nothing on this path, so there is no pause to mark in the
     // chain and nothing to anchor; only the version aimed for is remembered, so
     // the running version can say later whether it was finished.
@@ -346,12 +365,20 @@ export function setUpdaterAirgap(v: boolean): void {
   if (airgap === v) return
   airgap = v
   const status = store()
+  if (v && (inFlight || flow?.status().state === 'downloading')) {
+    inFlight?.controller.abort()
+    inFlight = null
+    flow?.discard()
+    flow = null
+    status.patch({ offline: true, stage: 'unavailable', result: 'airgap', checkedAt: Date.now(), targetVersion: null, progress: null })
+    return
+  }
   status.patch(!v && status.get().result === 'airgap'
     ? { offline: false, stage: 'idle', result: null, checkedAt: null }
     : { offline: v })
 }
 
-async function runCheck(): Promise<void> {
+async function runCheck(signal: AbortSignal): Promise<void> {
   if (airgap) {
     // No request is made. About says why, and where the setting is.
     console.log(TAG, 'skipped (air-gap mode)')
@@ -365,28 +392,36 @@ async function runCheck(): Promise<void> {
   // A download or a ready update is not a check in progress; leave its state.
   const stage = store().get().stage
   if (stage !== 'downloading' && stage !== 'ready' && stage !== 'installing') store().patch({ stage: 'checking' })
+  if (signal.aborted) return
 
   // Windows: in-app download+install. Falls back to browser on failure.
   if (process.platform === 'win32') {
-    const handled = await windowsAutoUpdate()
-    if (handled) return
+    const handled = await windowsAutoUpdate(signal)
+    if (handled || signal.aborted) return
   }
 
   // macOS / Linux / Windows fallback
-  await browserFallbackUpdate()
+  await browserFallbackUpdate(signal)
 }
 
 // One check at a time: a second press while one runs gets that one, not a
 // second request and a second dialog.
-let inFlight: Promise<void> | null = null
+let inFlight: { controller: AbortController; promise: Promise<void> } | null = null
 
 export function checkForUpdates(): Promise<void> {
-  if (inFlight) return inFlight
-  inFlight = runCheck()
+  if (inFlight) return inFlight.promise
+  const controller = new AbortController()
+  const { signal } = controller
+  const { promise, resolve, reject } = Promise.withResolvers<void>()
+  inFlight = { controller, promise }
+  signal.addEventListener('abort', () => resolve(), { once: true })
+  void runCheck(signal)
     .catch((e: unknown) => {
+      if (signal.aborted) return
       console.error(TAG, 'check failed unexpectedly:', (e as Error).message)
       store().patch({ stage: 'failed', result: 'failed', checkedAt: Date.now() })
     })
-    .finally(() => { inFlight = null })
-  return inFlight
+    .finally(() => { if (inFlight?.controller === controller) inFlight = null })
+    .then(resolve, reject)
+  return promise
 }

@@ -73,7 +73,7 @@
 |---|---|---|
 | US1 切換專案不會讓 A 的任何東西活到 B | P1 | 一個擁有者、一份資源清單；切換後沒有任何資源還持有 A 的 id |
 | US2 開不起來的專案不會留下半開的狀態，也不會毀掉設定 | P1 | 準備失敗時 A 照常；啟動失敗時乾淨地沒有專案；設定檔不被覆蓋 |
-| US3 一個設定值在所有消費者同時生效 | P1 | 單一設定檢視；air-gap 打開的那一刻，所有對外連線同時停止 |
+| US3 一個設定值在所有消費者同時生效 | P1 | 單一設定檢視；air-gap 打開時取消 RedLog 的請求，Windows 更新元件的例外見 US3 |
 | US4 機器與個人的事實只設一次 | P1 | 新專案繼承 operator、自有 IP、proxy 端點等；既有專案的值一個都不變 |
 | US5 回到專案時，被暫停的終端機自己恢復 | P1 | 外部終端機切走時暫停、切回時恢復並留下 `capture_resumed`；`redlog stop` 不受影響 |
 | US6 看得出 app 沒開的時段，關閉、封存是不同的操作 | P2 | `project_closed` 紀錄；封存的專案唯讀開啟 |
@@ -112,11 +112,11 @@
 
 **Why this priority**：air-gap 是 OPSEC 開關。今天在專案開著時打開它，錨定會停，NTP 每 5 分鐘仍然對外，更新檢查仍在跑，要重開專案才生效（07-F1）。
 
-**Independent Test**：對設定登記表中每一個鍵：在 session 開著時以存檔改變它，斷言每一個宣告讀取它的資源在存檔回覆之前已收到新值；宣告「無即時效果」的鍵有寫明的理由，且沒有任何資源在執行期讀它。另以網路替身斷言：打開 `network.offline` 之後，NTP、錨定、更新檢查、對外 IP 查詢的對外連線數為 0。
+**Independent Test**：對設定登記表中每一個鍵：在 session 開著時以存檔改變它，斷言每一個宣告讀取它的資源在存檔回覆之前已收到新值；宣告「無即時效果」的鍵有寫明的理由，且沒有任何資源在執行期讀它。以網路替身驗證開啟 `network.offline` 後不再排送請求，並透過 loopback socket 驗證進行中的 IP 查詢、NTP、OpenTimestamps 與版本查詢被取消。
 
 **Acceptance Scenarios**：
 
-1. **Given** 專案開著、air-gap 關，**When** 在設定頁打開 air-gap，**Then** 存檔回覆時錨定迴圈、NTP 迴圈、更新檢查、對外 IP 查詢都已停止，並寫一列 `opsec_airgap`。
+1. **Given** 專案開著、air-gap 關，**When** 在設定頁打開 air-gap，**Then** 取消進行中的日曆、NTP、版本查詢與對外 IP 請求，停止後續嘗試，並寫一列 `opsec_airgap`。Windows 安裝程式下載會要求取消。若差異下載在請求途中停住，連線可能維持到伺服器送出資料或連線逾時，下載結果會被捨棄。Windows 更新元件自己的版本檢查可能繼續，結果同樣會被捨棄。受管代理轉送的流量、擷取瀏覽器、系統瀏覽器開啟的連結、操作者啟動的相依套件安裝，以及受信任的外掛仍可連線。
 2. **Given** air-gap 開，**When** 關掉，**Then** 上述四者在存檔回覆時已重新排程（不立即對外連線，依各自的首次延遲）。
 3. **Given** 任何讀設定的程式碼，**Then** 它經由 session 的設定檢視讀，不自己讀檔。
 
@@ -372,7 +372,7 @@
 - **SC-002** `loadConfig(` 的直接呼叫：36 → 0（FR-012 的兩處除外）。
 - **SC-003** 切換洩漏測試對 100% 的登記資源通過；`reset*` 函式（`resetBodiesDirCache`、`resetCausesResolver`、`resetVisibilitySignalsCache`、`invalidateObservationCount`、`configureIngest({activeTarget:null})`）與 `dbGeneration()` 的懶重設全部刪除。
 - **SC-004** `project-open-rollback` 的六種故障（四種既有加兩種新增）全部符合 US2，沒有任何一種留下半開。
-- **SC-005** 打開 air-gap 後 5 分鐘內，網路替身記錄到的 NTP、錨定、更新、IP 查詢連線為 0；真機以 `lsof -i` 或 `nettop` 確認。
+- **SC-005** 打開 air-gap 後 5 分鐘內，網路替身記錄到的新 NTP、錨定、更新、IP 查詢連線為 0，真機以 `lsof -i` 或 `nettop` 確認。進行中的請求以 loopback 測試確認取消，Windows 更新元件的例外見 US3。
 - **SC-006** 遷移等價 property test（至少 10,000 組）：每個鍵的有效值在升級前後相同。
 - **SC-007** 結束方式 × `project_closed`：6 種結束方式各恰好一列，`reason` 正確。
 - **SC-008** 安裝 → 移除的位元組相同率 100%（帳本為空），或移除報告逐項說明；macOS、Linux、Windows 各跑一次（Windows 含 PowerShell 5.1 與 7 的 profile）。
