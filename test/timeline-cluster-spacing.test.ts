@@ -87,7 +87,7 @@ function assertSound(clusters: TimelineCluster[], rows: Record<string, RedLogEve
         const mean = c.events.reduce((a, e) => a + toX(displayTs(e)), 0) / n
         if (Math.abs(c.x - mean) > 1e-6) bad.push(`${row}#${i}: x ${c.x} is not the mean ${mean}`)
         // The number fits: 7px a digit plus 4px each side.
-        if (c.w < String(n).length * 7 + 8 || c.w !== clusterBadgeWidth(n)) bad.push(`${row}#${i}: width ${c.w} for ${n}`)
+        if (c.w < String(n).length * 8 + 8 || c.w !== clusterBadgeWidth(n)) bad.push(`${row}#${i}: width ${c.w} for ${n}`)
       }
       // The click area asks for no more than before and always keeps a share
       // around the mark's centre. It holds the whole mark unless the mark
@@ -166,7 +166,8 @@ describe('cluster marks never overlap', () => {
   })
 
   it('badges widen with digits and keep their old height', () => {
-    expect([2, 9, 10, 99, 100, 999, 1000, 9999].map(clusterBadgeWidth)).toEqual([16, 23, 23, 24, 29, 29, 36, 36])
+    // 13px digits (COUNT_BADGE.fontPx): 8px each, 4px either side.
+    expect([2, 9, 10, 99, 100, 999, 1000, 9999].map(clusterBadgeWidth)).toEqual([16, 23, 24, 24, 32, 32, 40, 40])
     expect(clusterBadgeSize(1000)).toBe(24)
   })
 

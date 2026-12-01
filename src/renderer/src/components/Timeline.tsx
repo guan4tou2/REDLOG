@@ -62,7 +62,7 @@ import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
-  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS,
+  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS, COUNT_BADGE,
   type PluginEventType, type DotShape, IO_MARK_COLOR,
   displayTs, toLane, binarySearchInsert,
   axisLabel, ioMark, dotShape, shapeTitle, ioTitle,
@@ -2781,7 +2781,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                           width: c.w, height: dot,
                           // diamond = a square turned 45°; ring = hollow.
                           borderRadius: !single ? 5 : marks.shape === 'diamond' ? 2 : '50%',
-                          backgroundColor: marks.shape === 'ring' ? 'transparent' : LANE_COLORS[c.lane],
+                          backgroundColor: marks.shape === 'ring' ? 'transparent' : single ? LANE_COLORS[c.lane] : COUNT_BADGE.fill,
                           border: marks.shape === 'ring'
                             ? `2.5px solid ${LANE_COLORS[c.lane]}`
                             : single ? undefined : '1px solid rgba(0,0,0,0.45)',
@@ -2799,7 +2799,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                               : `0 0 6px ${LANE_COLORS[c.lane]}40`
                         }}
                       >
-                        {!single && <span style={{ fontSize: 11, fontWeight: 800, color: 'rgba(0,0,0,0.78)', lineHeight: 1, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.events.length}</span>}
+                        {!single && <span data-testid="timeline-count" style={{ fontSize: COUNT_BADGE.fontPx, fontWeight: 800, color: COUNT_BADGE.text, lineHeight: 1, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.events.length}</span>}
                       </div>
                       {/* v0.9.6 (T3): I/O texture on single shell command_end
                           dots. A 3px notch = output exists on disk; amber =

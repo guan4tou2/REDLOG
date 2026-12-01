@@ -78,6 +78,31 @@ describe('UIUX §21 · source rules', () => {
     expect(bad).toEqual([])
   })
 
+  // The same floor, written the other way. The rule above reads class names,
+  // and the timeline's count badge set its size in an inline style: 11px, in
+  // the one place the class rule could not see, for as long as the rule has
+  // existed. Found by measuring the rendered pages, not by reading code.
+  it('no sub-13px inline font size outside the HUD (§2 floor)', () => {
+    // xterm's own `fontSize` option is terminal content, not interface text.
+    const TERMINAL = /SessionReplayPlayer|TerminalView|terminal/i
+    const SMALL = /\bfontSize:\s*['"`]?(\d+(?:\.\d+)?)(?:px)?['"`]?\s*[,}]/g
+    const bad: string[] = []
+    for (const { f, src } of RENDERER) {
+      if (/Overlay|hud/i.test(f) || TERMINAL.test(f)) continue
+      for (const m of src.matchAll(SMALL)) if (Number(m[1]) < 13) bad.push(`${f}: fontSize ${m[1]}`)
+    }
+    expect(bad).toEqual([])
+  })
+
+  it('the inline-size rule can bite', () => {
+    const SMALL = /\bfontSize:\s*['"`]?(\d+(?:\.\d+)?)(?:px)?['"`]?\s*[,}]/g
+    const sizes = (src: string): number[] => [...src.matchAll(SMALL)].map((m) => Number(m[1]))
+    expect(sizes("style={{ fontSize: 11, fontWeight: 800 }}")).toEqual([11])
+    expect(sizes("style={{ fontSize: '12px' }}")).toEqual([12])
+    expect(sizes("style={{ fontSize: COUNT_BADGE.fontPx, lineHeight: 1 }}")).toEqual([])
+    expect(sizes("style={{ fontSize: 13 }}")).toEqual([13])
+  })
+
   it('uses the neutral selected chip style on the audited filters (§4)', () => {
     const audited = [
       ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
