@@ -400,6 +400,32 @@ nestedPty.each([
 ] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
   await expectNestedShells(target!, [a, b, c])
 }, 110_000)
+// DIAGNOSTIC, temporary: which of the adapter and the moment the Ctrl-C is sent
+// decides whether an idle prompt comes back after it (CI's bash 5.3).
+nestedPty.each([
+  ['plain bash, at once', false, false],
+  ['adapter, at once', true, false],
+  ['plain bash, after a pause', false, true],
+  ['adapter, after a pause', true, true]
+] as const)('DIAG a Ctrl-C at an idle prompt: %s', async (_name, adapter, pause) => {
+  const run = await runZsh(target, {
+    shellKind: 'bash',
+    nestedShells: true,
+    rc: adapter ? `source '${hookPath(target, 'shell-bash-hook.sh')}'` : ':',
+    commands: [
+      { line: 'echo one', promptLevel: 1 },
+      ...(pause ? [{ sh: 'sleep 1' }] : []),
+      { raw: 'discard-me\x03', promptLevel: 1 },
+      { line: 'echo two', promptLevel: 1 }
+    ],
+    redlog: { port: 1, token: 'diag' },
+    env: { BASH_SILENCE_DEPRECATION_WARNING: '1' },
+    timeoutSeconds: 8,
+    totalTimeoutSeconds: 60
+  })
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+}, 80_000)
+
 // These checks compare shell behaviour on every Bash. Where the system
 // interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
 const systemBash32 = process.platform !== 'win32'
