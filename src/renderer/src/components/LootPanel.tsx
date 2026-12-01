@@ -306,12 +306,13 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                           row?.focus({ preventScroll: true })
                         }}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs italic text-redlog-text-faint">{t('loot.hitNotProof')}</span>
-                          {onOpenInTimeline && (
+                        {/* That a hit is not proof is said once, over the list
+                            (loot-disclaimer), not again in every open row. */}
+                        {onOpenInTimeline && (
+                          <div className="flex justify-end">
                             <Button size="compact" data-testid="loot-locate" onClick={() => onOpenInTimeline(le.id, le.timestamp)}>{t('loot.openInTimeline')}</Button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                         {projectId && (le.sourceEventId
                           ? <EventContentReader projectId={projectId} eventId={le.sourceEventId} active={active} find={le.hit || undefined} />
                           : <p data-testid="loot-no-source" role="status" className="text-xs text-redlog-text-dim">{t('content.status.not-captured')}</p>)}

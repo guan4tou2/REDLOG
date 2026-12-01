@@ -124,6 +124,36 @@ it('leaves the target empty, and the result position empty, when there is none t
   expect(screen.getByTestId('activity-result').textContent).toBe('')
 })
 
+// The glyph column says the kind and the result column says the exit code, so
+// the content says neither again: `$ nmap … → exit 0` beside `$` and `0` read
+// as the same two facts twice on every row.
+it('does not repeat the kind mark or the exit code in the content', async () => {
+  const now = Date.now()
+  mount([
+    summary('started', { anchor: ev('started', { timestamp: now, data: { command: 'nmap -sV 10.10.10.5', subtype: 'command_start' } }) }),
+    summary('ended', { result: { exitCode: 7 }, anchor: ev('ended', { timestamp: now, data: { command: 'curl -I https://t.test', subtype: 'command_end', exit_code: 7 } }) }),
+    summary('request', { kind: 'http', anchor: ev('request', { timestamp: now, agentType: 'scanner', data: { subtype: 'http_request_start', method: 'GET', url: 'https://t.test:8443/login' } }) }),
+    // No result on the row: the title is then the only place that has the code.
+    summary('unpaired', { state: 'result-only', anchor: ev('unpaired', { timestamp: now, data: { command: 'id', subtype: 'command_end', exit_code: 0 } }) }),
+    // A marker's own text is the operator's; nothing is taken off it.
+    summary('note', { kind: 'event', anchor: ev('note', { timestamp: now, agentType: 'marker', data: { title: '$ is the prompt here' } }) })
+  ])
+  await screen.findAllByTestId('activity-row')
+  const content = screen.getAllByTestId('activity-content').map((c) => c.firstElementChild as HTMLElement)
+  expect(content.slice(0, 4).map((c) => c.textContent)).toEqual([
+    'nmap -sV 10.10.10.5',
+    'curl -I https://t.test',
+    // Scheme, host and port stay: the target column has none of the first and
+    // last, and is the first column to go when the list is narrow.
+    'GET https://t.test:8443/login',
+    'id → exit 0'
+  ])
+  expect(content[4].textContent).toContain('$ is the prompt here')
+  // The tooltip is for a truncated row, so it is the same text.
+  for (const c of content) expect(c.getAttribute('title')).toBe(c.textContent)
+  expect(screen.getAllByTestId('activity-result').map((r) => r.textContent)).toEqual(['', 'activity.result.failed {"code":7}', '', '', ''])
+})
+
 // The glyph comes from the activity's kind, never from comparing event types.
 it('chooses the glyph by the kind of activity', async () => {
   const kinds = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' } as const

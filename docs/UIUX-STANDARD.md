@@ -611,7 +611,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
 
 - 只用 §1 的 token（`danger`、`warn`、`safe`、`redlog-cyan`、`--lane`）；Tailwind 原色（red/amber/emerald/blue/indigo/purple/orange）屬待收斂的既存債，新程式碼不得新增。連結與資訊狀態用 `redlog-cyan`。
 - **分類不上色**：事件類型、書籤標籤、HTTP 方法一律 dim——每個分類一個顏色，等於真的出事時顏色什麼都不代表。DELETE 不是紅色，那是目標的動詞，不是 RedLog 的警告。
-- **狀態只留例外的顏色**：HTTP 2xx／3xx dim，4xx `warn`，5xx `danger`。篩選 chip 選取態用 elevated + 1px 邊框。
+- **狀態只留例外的顏色**：HTTP 2xx／3xx dim，4xx 與 5xx 都是 `warn`（擁有者 2026-11-30 裁定：狀態碼是數字，§1 的狀態表與 §21 規則 6 規定數字不用 `danger`；`test/http-history-host-column.test.tsx` 守住兩者同色）。篩選 chip 選取態用 elevated + 1px 邊框。
 
 ### 25.8 可機檢的部分
 
