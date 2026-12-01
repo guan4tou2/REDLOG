@@ -14,6 +14,7 @@ import NetworkPage from './settings/NetworkPage'
 import BrowserPage from './settings/BrowserPage'
 import ScopePage from './settings/ScopePage'
 import CaptureControlPage from './settings/CaptureControlPage'
+import AgentsPanel from './settings/AgentsPanel'
 import CapturePackGroup from './settings/CapturePackGroup'
 import HooksPanel from './settings/HooksPanel'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
@@ -24,7 +25,7 @@ import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatc
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
 export type SettingsPage =
-  | 'hooks' | 'captureControl' | 'browser'
+  | 'hooks' | 'browser' | 'agents' | 'captureControl'
   | 'scope' | 'network' | 'loot' | 'retention'
   | 'general' | 'hud' | 'plugins' | 'about'
 
@@ -36,9 +37,11 @@ interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
  *  cheap and certain, and `›`. */
 const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeRow[] }> = [
   // What has to be connected before anything is recorded, in the order it is
-  // connected: the shell, then HTTP, then the sources that are optional.
+  // connected: the shell, then HTTP, then the AI tools, then the sources that
+  // are off unless asked for. The AI tools have their own row: they were the
+  // first block of "other capture sources", a name that did not say so.
   { key: 'capture', rows: [
-    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
+    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'agents', label: 'settings.pageAgents', badge: 'perProject' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
   ] },
   // What is stored in this project's own file. Retention is: it sat under
   // "other" with no scope beside it.
@@ -144,6 +147,13 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       const said = t(`httpCapture.state.${state}`)
       return { text: state === 'running' && listener ? `${said} · ${listener}` : said, attention: state === 'failed' || state === 'unavailable' }
     }
+    case 'agents': {
+      // What this project has switched on, from its own file. Whether a tool's
+      // integration is installed is on the page; a row cannot be wrong about
+      // a switch it reads from the config in hand.
+      const on = Object.values(config.agentTailer?.sources ?? {}).filter((source) => source?.enabled === true).length
+      return { text: t(on > 0 ? 'settings.home.value.agentsOn' : 'settings.home.value.agentsOff', { n: on }) }
+    }
     case 'scope': return { text: t('settings.home.scope.status', { n: config.scope?.targets?.length ?? 0, m: config.scope?.excludeTargets?.length ?? 0 }) }
     case 'network': {
       const lists = t('settings.home.value.ipLists', { n: config.network?.whitelist?.length ?? 0, m: config.network?.blacklist?.length ?? 0 })
@@ -179,6 +189,14 @@ const pinTo = (source: unknown, path: ConfigPatchOp['path']): ConfigPatchOp => {
   return value === undefined ? { path, unset: true } : { path, value }
 }
 
+/** A link to one capture source is written `settings/captureControl?source=<id>`
+ *  whichever page the source's row is on, so links saved or built elsewhere
+ *  keep working when a row moves. An AI tool's row is on the agents page. */
+const AGENT_SOURCE = 'agent-'
+function pageOfSource(page: SettingsPage, sourceId?: string | null): SettingsPage {
+  return page === 'captureControl' && sourceId?.startsWith(AGENT_SOURCE) ? 'agents' : page
+}
+
 /** `request` is the page a link asked for (lib/navigation.ts). A new object
  *  per request, so asking again for the same page switches back to it. */
 export default function Settings({ request = null }: { request?: { page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null } = {}): JSX.Element {
@@ -202,7 +220,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
   // `null` is the home list. Settings is one column: a list of pages, and a
   // page opened from it with a way back (#590) — no second sidebar. A link that
   // names a page (`request`) lands on that page directly.
-  const [tab, setTab] = useState<SettingsPage | null>(request?.page ?? null)
+  const [tab, setTab] = useState<SettingsPage | null>(request ? pageOfSource(request.page, request.sourceId) : null)
   // Spec 066: a link between an integration's plugin detail and its Capture
   // sources row. View-only; each side clears it once it has landed.
   const [pluginFocus, setPluginFocus] = useState<{ pluginId: string } | null>(null)
@@ -216,7 +234,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
   const [captureFocus, setCaptureFocus] = useState<string | null>(request?.sourceId ?? null)
   useEffect(() => {
     if (!request) return
-    setTab(request.page)
+    setTab(pageOfSource(request.page, request.sourceId))
     setCaptureFocus(request.sourceId ?? null)
   }, [request])
   const [pageQuery, setPageQuery] = useState('')
@@ -526,14 +544,19 @@ export default function Settings({ request = null }: { request?: { page: Setting
             {isWindows && <WslPanel t={t} />}
           </>
         )}
+        {/* Optional AI integrations are installed per tool (on the Plugins
+            page) and authorized per project (here). */}
+        {tab === 'agents' && <AgentsPanel config={config} setConfig={setConfig} t={t}
+          onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
+          focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
+          onFocusHandled={() => setCaptureFocus(null)} />}
         {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')}
-          onOpenIntegration={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
           focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
         {tab === 'loot' && <LootRulesGroup config={config} setConfig={setConfig} t={t} />}
         {tab === 'retention' && <RetentionPage config={config} setConfig={setConfig} t={t} />}
         {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
           selectedId={pluginDetail} onSelect={setPluginDetail}
-          onOpenCaptureSources={(agentKind) => { setCaptureFocus(`agent-${agentKind}`); setTab('captureControl') }} />}
+          onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}
         {tab === 'about' && <AboutPage t={t} />}
       </div>
 

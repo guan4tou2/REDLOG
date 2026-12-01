@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import CaptureControlPage from '../src/renderer/src/components/settings/CaptureControlPage'
+import AgentsPanel from '../src/renderer/src/components/settings/AgentsPanel'
 import type { ConfigState } from '../src/renderer/src/components/settings/SettingsShared'
 
 // #590: a link that names a source lands on that source's row — the row is
@@ -41,13 +42,23 @@ describe('Capture sources page: landing on a source row', () => {
     expect(onFocusHandled).toHaveBeenCalled()
   })
 
+  // The AI tools have a page of their own; Settings sends an `agent-<kind>`
+  // link there (renderer-smoke covers the routing) and the panel lands on the row.
   it('focuses the agent row for agent-<kind> once the catalog has loaded', async () => {
     stubBridge()
     const onFocusHandled = vi.fn()
-    const { container } = page('agent-claude-code', onFocusHandled)
+    const { container } = render(<I18nProvider><AgentsPanel config={config} setConfig={() => {}} t={k => k} focusAgentKind="claude-code" onFocusHandled={onFocusHandled} /></I18nProvider>)
     await waitFor(() => expect(document.activeElement).toBe(container.querySelector('[data-source-id="agent-claude-code"]')))
     expect(document.activeElement?.getAttribute('data-testid')).toBe('agent-source-claude-code')
     await waitFor(() => expect(onFocusHandled).toHaveBeenCalled())
+  })
+
+  it('draws no AI row on the capture sources page, and does not hold an agent link', async () => {
+    stubBridge()
+    const onFocusHandled = vi.fn()
+    const { container } = page('agent-claude-code', onFocusHandled)
+    await waitFor(() => expect(container.querySelector('[data-source-id="file-watcher"]')).not.toBeNull())
+    expect(container.querySelector('[data-source-id^="agent-"]')).toBeNull()
   })
 
   it('focuses a host-monitor member row', async () => {

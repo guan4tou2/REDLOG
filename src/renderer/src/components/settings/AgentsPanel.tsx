@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Button, FIELD_FOCUS_RING } from '../Button'
-import { FieldGroup, type ConfigState } from './SettingsShared'
+import type { ConfigState } from './SettingsShared'
 import { SourceLastSeen } from './SourceLastSeen'
 import { CheckRow } from './CheckRow'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
@@ -227,7 +227,8 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   }, [config.engagement.id, agentSignature])
   // Handled once the row has rendered (the effect inside the row scrolls to it).
   useEffect(() => { if (focusAgentKind && items) onFocusHandled?.() }, [focusAgentKind, items])
-  return <FieldGroup title={t('settings.agents')}>
+  // No group title: this panel is the whole of its page, which is named for it.
+  return <div className="space-y-2">
     {error && <div role="alert" className="mb-3 text-xs text-red-400"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
     {!items && !error && <p role="status" className="text-xs text-redlog-text-dim">{t('common.loading')}</p>}
     <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
@@ -239,5 +240,5 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
       />
       <p data-testid="agent-raw-copy" className="text-xs text-redlog-text-dim">{t('settings.agents.rawCopy')}</p>
     </>}
-  </FieldGroup>
+  </div>
 }

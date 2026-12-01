@@ -27,7 +27,7 @@ test('dashboard warning opens the source row; repairing it brings a new event', 
     const agentState = (): Promise<string | undefined> => page.evaluate(async () => (await window.redlog.capture.health()).sources.find(s => s.id === 'agent-claude-code')?.state)
 
     await openTestProject(page, 'source-deep-link')
-    await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
+    await openView(page, 'settings'); await openSettingsPage(page, 'agents')
     await installOfficialAgentOnPlugins(page, 'claude-code')
     // Authorised and on, but the default transcript folder does not exist in
     // this home: the source tried and could not, which is what the card warns about.
@@ -45,7 +45,9 @@ test('dashboard warning opens the source row; repairing it brings a new event', 
     await expect(link).toBeVisible()
     await link.click()
     const content = page.getByTestId('settings-content')
-    await expect(content).toHaveAttribute('data-page', 'captureControl')
+    // The link is written against capture sources; an AI tool's row is on the
+    // AI page, and that is where it opens.
+    await expect(content).toHaveAttribute('data-page', 'agents')
     const row = page.getByTestId('agent-source-claude-code')
     await expect(row).toBeFocused()
     await expect(row).toBeInViewport()

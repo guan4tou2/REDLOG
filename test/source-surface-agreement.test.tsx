@@ -25,7 +25,7 @@
 //   2 status bar        StatusBar
 //   3 commands & terminal  HooksPanel (Settings)
 //   4 HTTP              HttpCaptureStep
-//   5 capture control   CaptureControlPage (screenshot row, AI row)
+//   5 capture control   CaptureControlPage (screenshot row), AgentsPanel (AI row)
 //   6 plugin detail     PluginsPanel -> PluginDetailPanel
 //   7 first run         FirstRunView
 //   8 HUD               OverlayApp
@@ -38,6 +38,7 @@ import en from '../src/renderer/src/i18n/en.json'
 import StatusBar from '../src/renderer/src/components/StatusBar'
 import { CaptureHealthCard } from '../src/renderer/src/components/CaptureHealth'
 import CaptureControlPage from '../src/renderer/src/components/settings/CaptureControlPage'
+import AgentsPanel from '../src/renderer/src/components/settings/AgentsPanel'
 import HooksPanel from '../src/renderer/src/components/settings/HooksPanel'
 import PluginsPanel from '../src/renderer/src/components/settings/PluginsPanel'
 import { HttpCaptureStep } from '../src/renderer/src/components/HttpCaptureStep'
@@ -158,7 +159,8 @@ async function controlPage(): Promise<void> {
   bridge({ plugins: { list: async () => [{ id: 'pack-host-monitors', source: 'bundled', status: 'active' }, CLAUDE_PLUGIN], officialAgents: async () => [CLAUDE_ENTRY] } })
   function Harness(): JSX.Element {
     const [config, setConfig] = useState({ engagement: { id: 'p' }, packs: { hostMonitors: true }, screenshot: { quality: 85 }, agentTailer: { sources: { 'claude-code': CLAUDE_CONFIG } } } as never)
-    return <I18nProvider><CaptureControlPage config={config} setConfig={setConfig} t={t} /></I18nProvider>
+    // Two pages of Settings: the optional sources, and the AI tools.
+    return <I18nProvider><CaptureControlPage config={config} setConfig={setConfig} t={t} /><AgentsPanel config={config} setConfig={setConfig} t={t} /></I18nProvider>
   }
   render(<Harness />)
   const agent = await screen.findByTestId('agent-source-claude-code')

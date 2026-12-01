@@ -293,3 +293,29 @@ None. No stored shape changes.
 - Bringing screenshots into the capture-pack model.
 - Re-wording labels and hints beyond what FR-004 requires.
 - The `.redlog-app-root` self-exclusion behaviour.
+
+## Amendment 2026-12-01: the AI agents page is a page again
+
+Part A folded the AI agents page into capture sources to close D2: one flag,
+`packs.aiAgents`, with a switch on each of two pages. That flag is gone. The AI
+tools are official integrations now, installed on the Plugins page and
+authorized per project by one panel (`AgentsPanel`), which is still the only
+writer of `agentTailer.sources` (FR-002's intent holds).
+
+What the fold left was a page named "Other capture sources" whose first and
+longest block was the AI tools, which the name did not say (#557). The owner
+asked for the settings pages' order and flow to be reworked and said the
+current design need not be kept. So:
+
+- `agents` is a Settings page again, third in the capture block (shell, HTTP,
+  AI tools, the optional sources), with its own row on the home.
+- `captureControl` keeps its id and holds the host monitors, the tools the
+  operator starts by hand, and screenshot quality, in that order.
+- FR-009 holds: a link to one source is still written
+  `settings/captureControl?source=<id>`; Settings opens the `agents` page for
+  an `agent-<kind>` id. No stored shape and no link format changed.
+- SC-003: the `<FieldGroup title=` count is 27 (the AI panel has no group
+  title on a page that is named for it).
+
+Part B (one shared source list) is not started and is not replaced by this.
+
