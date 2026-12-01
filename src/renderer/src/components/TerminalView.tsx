@@ -12,7 +12,7 @@ import { castHistory, endedRecording, type CastHistory, type EndedRecording } fr
 import { usePersistentState } from '../lib/usePersistentState'
 import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
 import { isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 
@@ -383,14 +383,14 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                   // Clean up the dead pane's search-addon ref
                   paneSearchRefs.current.delete(tab.id)
                 }}
-                className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40"
+                className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40 ${HIT_AREA}`}
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
               ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
             )}
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
-              className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-redlog-elevated-hover opacity-60 hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim transition-opacity"
+              className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-redlog-elevated-hover opacity-60 hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim transition-opacity ${HIT_AREA}`}
               title={t('terminal.closeTitle')}
               aria-label={t('terminal.closeTitle')}
             >
@@ -489,19 +489,19 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
           <span className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.escToClose')}</span>
           <button
             onClick={() => runSearch(searchQuery, 'prev')}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchPrev')}
             aria-label={t('terminal.searchPrev')}
           >↑</button>
           <button
             onClick={() => runSearch(searchQuery, 'next')}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchNext')}
             aria-label={t('terminal.searchNext')}
           >↓</button>
           <button
             onClick={closeSearch}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchClose')}
             aria-label={t('terminal.searchClose')}
           >×</button>

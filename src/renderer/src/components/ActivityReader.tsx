@@ -10,7 +10,7 @@ import { eventTitle } from '../lib/eventTitle'
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import { agentTypeLabel } from '../lib/timelineDomain'
 import { formatDateTime, formatWhen } from '../lib/time'
-import { Button } from './Button'
+import { Button, HIT_AREA } from './Button'
 import { EventContentReader } from './EventContentReader'
 import { commandReaderProps } from '../lib/commandOutputNote'
 
@@ -211,10 +211,10 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
           <div className="flex items-center gap-2 shrink-0">
             <div className="flex items-center gap-1 rounded border border-redlog-border bg-redlog-bg p-0.5">
               <button type="button" data-testid="reader-prev" aria-label={t('activity.reader.prev')} title={t('activity.reader.prev')} disabled={atStart} onClick={() => onStep(-1)}
-                className="w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronUp size={14} aria-hidden /></button>
+                className={`w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40 ${HIT_AREA}`}><ChevronUp size={14} aria-hidden /></button>
               <span data-testid="reader-counter" className="text-xs font-mono text-redlog-text-dim px-1">{t('activity.reader.counter', { index: index + 1, total: items.length })}{hasMore ? '+' : ''}</span>
               <button type="button" data-testid="reader-next" aria-label={t('activity.reader.next')} title={t('activity.reader.next')} disabled={atEnd || loading} onClick={() => onStep(1)}
-                className="w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronDown size={14} aria-hidden /></button>
+                className={`w-6 h-6 flex items-center justify-center rounded text-redlog-text-dim hover:text-redlog-text disabled:opacity-40 ${HIT_AREA}`}><ChevronDown size={14} aria-hidden /></button>
             </div>
             {onLocate && <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>}
             <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><X size={14} aria-hidden className="inline mr-1" />{t('activity.reader.close')}</Button>
