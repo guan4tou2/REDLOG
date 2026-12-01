@@ -73,7 +73,7 @@ afterEach(() => cleanup())
 const openScopePage = async (): Promise<HTMLInputElement> => {
   render(<I18nProvider><Settings request={{ page: 'scope' }} /></I18nProvider>)
   return await waitFor(() => {
-    const el = document.querySelector('.flex-1 input') as HTMLInputElement | null
+    const el = document.querySelector('.flex-1 input[type="checkbox"]') as HTMLInputElement | null
     expect(el).not.toBeNull()
     return el!
   })
@@ -101,7 +101,7 @@ describe('Settings opened before a deferred scope:addTarget lands', () => {
     // Give the re-read time to land, then make an unrelated edit.
     await waitFor(() => expect(input.isConnected).toBe(true))
     await new Promise((r) => setTimeout(r, 50))
-    edit(document.querySelector('.flex-1 input') as HTMLInputElement)
+    edit(document.querySelector('.flex-1 input[type="checkbox"]') as HTMLInputElement)
     await waitFor(() => expect(saves).toHaveLength(1), { timeout: 3000 })
     expect(lastTargets()).toContain('new.example')
   })

@@ -153,7 +153,7 @@ describe('Settings is one column', () => {
     draw(null)
     await ready()
     const home = screen.getByTestId('settings-home')
-    for (const heading of ['擷取來源', '專案設定', '其他設定']) expect(within(home).getByText(heading)).toBeTruthy()
+    for (const heading of ['擷取來源', '專案設定', '這台機器']) expect(within(home).getByText(heading)).toBeTruthy()
     const row = home.querySelector('[data-settings-page="hooks"]') as HTMLElement
     expect(row.textContent).toContain('指令與終端')
     expect(row.textContent).toContain('本機')

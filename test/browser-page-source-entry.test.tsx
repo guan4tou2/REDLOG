@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider, useI18n } from '../src/renderer/src/i18n'
 import BrowserPage from '../src/renderer/src/components/settings/BrowserPage'
-vi.mock('../src/renderer/src/components/settings/BrowserPanel', () => ({ default: () => <div>web-capture-settings</div> }))
+// The page hands the panel its verification step and the manual steps to draw
+// inside its groups; the stand-in draws them in the same order.
+vi.mock('../src/renderer/src/components/settings/BrowserPanel', () => ({ default: ({ afterState, afterListener }: { afterState?: React.ReactNode; afterListener?: React.ReactNode }) => <div>web-capture-settings{afterState}{afterListener}</div> }))
 vi.mock('../src/renderer/src/components/HttpCaptureStep', () => ({ HttpCaptureStep: () => <div>https-verification-flow</div> }))
 afterEach(cleanup)
 it('offers HTTPS verification as a visible button that opens the verification flow', async () => {

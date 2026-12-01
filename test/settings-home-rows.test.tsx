@@ -29,18 +29,26 @@ const plugin = (id: string): Record<string, unknown> => ({
 })
 let lootRules: () => Promise<unknown>
 let pluginList: () => Promise<unknown>
+let hooksDetect: () => Promise<unknown>
+let captureStatus: () => Promise<unknown>
+const hook = (id: string, name: string, installed: boolean): Record<string, unknown> => ({ id, name, installed, available: true, builtin: true, description: '', agentType: 'shell' })
 
 beforeEach(() => {
   localStorage.setItem('redlog-locale', 'en')
   lootRules = async () => [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
   // `starter-pack` is listed by main but not on the Plugins page.
   pluginList = async () => [plugin('alpha'), plugin('beta'), plugin('starter-pack')]
+  // mitmproxy is on the browser page, and a user plugin's hook is not a shell.
+  hooksDetect = async () => [hook('shell-zsh', 'Zsh', true), hook('shell-bash', 'Bash', false), hook('mitmproxy', 'mitmproxy', true), { ...hook('x-capture', 'X', true), builtin: false }]
+  captureStatus = async () => ({ state: 'running', url: 'http://127.0.0.1:6661' })
   const fallback = (): unknown => new Proxy({}, { get: (_t, prop: string) => (prop.startsWith('on') ? () => () => {} : async () => null) })
   const known: Record<string, unknown> = {
     platform: 'darwin',
     config: { get: async () => structuredClone(CONFIG), patch: async () => ({ ok: true, config: structuredClone(CONFIG) }) },
     loot: { rules: vi.fn(() => lootRules()) },
     plugins: { list: vi.fn(() => pluginList()), officialAgents: async () => [], eventTypes: async () => [] },
+    hooks: { detect: vi.fn(() => hooksDetect()) },
+    httpCapture: { status: vi.fn(() => captureStatus()), onVerify: () => () => {} },
     events: { onNewBatch: () => () => {} }
   }
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy(known, { get: (t, prop: string) => (prop in t ? t[prop] : fallback()) })
@@ -87,6 +95,55 @@ describe('the Settings home', () => {
     expect(row('about').textContent).toMatch(/v\d+\.\d+\.\d+/)
     expect(row('scope').textContent).toContain('2 targets · 1 excluded')
     for (const id of PAGES) expect(row(id).textContent?.trim().endsWith('›'), id).toBe(true)
+  })
+
+  // The first thing an operator opens Settings for is a source that is not
+  // recording. The row says which one before a page is opened.
+  it('says on the row whether the shell and HTTP capture are connected', async () => {
+    await home()
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-hooks').textContent).toBe('Zsh installed'))
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture running · 127.0.0.1:6661'))
+    for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).not.toContain('text-redlog-warn')
+    expect(screen.getByTestId('settings-home-value-network').textContent).toBe('0 safe · 0 exposed IPs')
+  })
+
+  it('marks a source that is not connected or not working, and does not mark one that is only stopped', async () => {
+    hooksDetect = async () => [hook('shell-zsh', 'Zsh', false), hook('mitmproxy', 'mitmproxy', true)]
+    captureStatus = async () => ({ state: 'unavailable', url: null })
+    const first = render(<I18nProvider><Settings /></I18nProvider>)
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-hooks').textContent).toBe('Not installed'))
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('mitmdump unavailable'))
+    for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).toContain('text-redlog-warn')
+    first.unmount()
+    captureStatus = async () => ({ state: 'stopped', url: null })
+    await home()
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture stopped'))
+    expect(screen.getByTestId('settings-home-value-browser').className).not.toContain('text-redlog-warn')
+  })
+
+  it('shows no state, rather than "not installed" or "stopped", when the read failed', async () => {
+    hooksDetect = async () => { throw new Error('ipc down') }
+    captureStatus = async () => ({ state: 'something-new' })
+    await home()
+    await waitFor(() => expect((window.redlog.hooks.detect as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByTestId('settings-home-value-hooks')).toBeNull()
+    expect(screen.queryByTestId('settings-home-value-browser')).toBeNull()
+  })
+
+  // Scope beside every row of the project block, retention included: it is in
+  // the project's own file and sat under "other" with nothing beside it.
+  it('groups the rows by what they belong to, with the version last', async () => {
+    const root = await home()
+    const groups = Array.from(root.querySelectorAll('nav section')).map((sec) => ({
+      name: sec.getAttribute('aria-label'), rows: Array.from(sec.querySelectorAll('[data-settings-page]')).map((r) => r.getAttribute('data-settings-page'))
+    }))
+    expect(groups).toEqual([
+      { name: en['settings.home.group.capture'], rows: ['hooks', 'browser', 'captureControl'] },
+      { name: en['settings.home.group.project'], rows: ['scope', 'network', 'loot', 'retention'] },
+      { name: 'This machine', rows: ['general', 'hud', 'plugins', 'about'] }
+    ])
+    for (const id of groups[1].rows) expect(row(id as string).textContent, id as string).toContain(en['settings.home.badge.project'])
   })
 
   it('shows nothing, not 0, when a count could not be read', async () => {
