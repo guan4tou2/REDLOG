@@ -1,10 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { FieldGroup, NumberField, ListField, type ConfigState } from './SettingsShared'
 import CapturePackGroup, { PackMember } from './CapturePackGroup'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
-import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
+import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 
 /** Which health row speaks for a pack member. The health ids are the source
  *  names the capture runtime uses; the pack member ids are the config keys. */
@@ -36,12 +36,19 @@ export default function CaptureControlPage({
     health?.sources.find(s => s.id === id)
   // A row is found by its `data-source-id`; the pack and the external list
   // read their state before they draw, so the row may not exist yet.
+  // The hold outlives the request: reporting the landing clears `focusSource`,
+  // and the groups above the row may still be on their way.
+  const endHold = useRef<(() => void) | null>(null)
+  useEffect(() => () => endHold.current?.(), [])
   useEffect(() => {
     if (!focusSource) return
     const land = (): boolean => {
       const row = document.querySelector<HTMLElement>(`[data-source-id="${focusSource}"]`)
       if (!row) return false
-      landOnSourceRow(row); onFocusHandled?.()
+      landOnSourceRow(row)
+      endHold.current?.()
+      endHold.current = holdSourceRow(row, document.querySelector<HTMLElement>('[data-testid="settings-content"]') ?? document.body)
+      onFocusHandled?.()
       return true
     }
     if (land()) return
