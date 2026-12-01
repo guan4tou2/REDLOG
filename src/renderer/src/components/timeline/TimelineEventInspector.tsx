@@ -15,7 +15,7 @@ import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
 import { formatDateTime, formatTime } from '../../lib/time'
 import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
-import type { MarkerFold, MarkerValues } from '../../lib/markerFold'
+import type { MarkerFold, AmendableValues } from '../../lib/markerFold'
 import { isMarkerAmendment } from '../../lib/markerFold'
 import { TierBadge } from '../TierBadge'
 import { ReplayCommand } from '../ReplayCommand'
@@ -70,7 +70,7 @@ export interface TimelineEventInspectorProps {
   /** Fetch an event outside the loaded page and select it. */
   onResolve: (id: string) => void
   scrollToTs: (ts: number) => void
-  onAmend: (markerId: string, changes: Partial<MarkerValues>) => void
+  onAmend: (markerId: string, changes: Partial<AmendableValues>) => void
   t: Translate
 }
 

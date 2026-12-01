@@ -27,7 +27,7 @@ To make the timeline both **usable inside RedLog** and **portable to Ghostwriter
 | `comments` | string | Free-form notes / caveats |
 | `sha256` | string | SHA-256 of a payload / dropped file / screenshot |
 | `bytes` | number | Byte size of a transfer / payload |
-| `severity` | string | `marker`: `info` / `important` / `critical` (the vocabulary the marker dialog writes). `loot`: `info` / `low` / `medium` / `high` / `critical` |
+| `severity` | string | `marker`: `info` / `important` / `critical` (only on marks written before 2026-12-01; a new mark has none). `loot`: `info` / `low` / `medium` / `high` / `critical` |
 
 ## Stored `agent_type` values
 
@@ -72,12 +72,12 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
   because the logged tier — where most of the eligible corpus lives — is pruned
   after `retention.loggedTier.keepDays`.
 
-- `marker` — human-created finding notes / severity marks
+- `marker` — human-created finding notes (a new mark has a `title` and `notes`, and no `severity` or `category`; older marks still carry them)
 
   **`subtype: 'amended'`** — a correction to an earlier marker (design turn 8b).
   Chained, like the marker itself. Carries `markerId` (the marker it revises)
   and `_causes: [markerId]`, plus ONLY the fields that changed, flat, under the
-  marker's own names: `title`, `severity`, `notes`. Never `atTimestamp`,
+  marker's own names: `title`, `notes`; amendments written before 2026-12-01 may also carry `severity`, and are still read. Never `atTimestamp`,
   `category` or anything in the envelope — those are the record, not a
   description of it. What a marker says now is the fold over (marker,
   amendments in insertion order); the marker row is never modified, and

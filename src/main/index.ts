@@ -474,8 +474,6 @@ function addHudMarker(input: { title?: string; notes?: string; at?: number; bind
     const event = insertEvent('marker', redactFields({
       title: f.title,
       notes: f.notes,
-      severity: 'info',
-      category: 'custom',
       source_timestamp: f.source_timestamp,
       source: f.source
     }, MARKER_TEXT_FIELDS), { ...open, ...operatorSelectedTarget(selectedTarget()) })

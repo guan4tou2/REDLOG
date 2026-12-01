@@ -307,9 +307,10 @@ interface RedLogAPI {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>
   }
   marker: {
-    create: (data: Record<string, unknown>) => Promise<RedLogEvent>
+    /** A new mark is a title and notes, with the time, address, cited step or evidence fragment it points at. It carries no severity and no category. */
+    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
     /** Append a correction. Never mutates the marker — see core/marker-amend.ts. */
-    amend: (markerId: string, changes: { title?: string; severity?: string; notes?: string }) =>
+    amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       Promise<{ ok: true; event: RedLogEvent } | { ok: false; error: string; detail?: string }>
     amendments: (ids: string[]) => Promise<RedLogEvent[]>
     /** `heldFrame`: a screen frame taken when the shortcut fired, before

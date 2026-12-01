@@ -74,14 +74,26 @@ it('characterizes every formerly recommended type without treating rejected requ
   expect((await call('POST', '/api/events', { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'contract' } })).status).toBe(201)
 })
 
-it('characterizes target/notes persistence and the unvalidated severity without adding API aliases', async () => {
-  const wrong = await call('POST', '/api/marker', { title: 'wrong keys', target: 'lost.example', note: 'lost', severity: 'high' })
+it('characterizes target/notes persistence and a mark with no severity or category, without adding API aliases', async () => {
+  const wrong = await call('POST', '/api/marker', { title: 'wrong keys', target: 'lost.example', note: 'lost' })
   expect(wrong).toEqual({ status: 400, body: { error: 'Unknown field(s): target (use target_id), note (use notes)' } })
-  const right = await call('POST', '/api/marker', { title: 'right keys', target_id: 'kept.example', notes: 'kept', severity: 'high' })
+  const right = await call('POST', '/api/marker', { title: 'right keys', target_id: 'kept.example', notes: 'kept' })
   expect(right.status).toBe(201)
   expect(right.body.targetId).toBe('kept.example')
   expect(right.body.data.notes).toBe('kept')
-  expect(right.body.data.severity).toBe('high')
+  expect(Object.keys(right.body.data)).not.toContain('severity')
+  expect(Object.keys(right.body.data)).not.toContain('category')
+})
+
+it('refuses severity and category on /api/marker as unknown fields, and writes nothing', async () => {
+  const count = (): number => (db.getDB().prepare("SELECT COUNT(*) AS n FROM events WHERE agent_type = 'marker'").get() as { n: number }).n
+  const before = count()
+  for (const field of ['severity', 'category']) {
+    const res = await call('POST', '/api/marker', { title: 'refused', [field]: 'x' })
+    expect(res.status, field).toBe(400)
+    expect(res.body.error, field).toContain(field)
+  }
+  expect(count()).toBe(before)
 })
 
 // Run the actual CLI with a transport preload; no socket or operator token.
@@ -109,6 +121,15 @@ it('redlog-cli failed requests preserve the server message and exit nonzero', as
     expect(res.stderr).toContain('403')
     expect(res.stderr).toBe(`Error 403: ${body}\n`)
   }
+})
+it('redlog-cli mark refuses --severity and --category before sending anything', () => {
+  for (const flag of ['--severity', '--category']) {
+    const res = cli(['mark', 'Finding', flag, 'important'], 201, '{"id":"marker"}')
+    expect(res.status, flag).toBe(1)
+    expect(res.stderr, flag).toContain(`Unknown option ${flag}`)
+    expect(res.stdout, `${flag}: no request body was written`).toBe('')
+  }
+  expect(cli(['help'], 201).stdout).not.toContain('--severity')
 })
 it('redlog-cli maps --note to the marker notes field and keeps --notes working', async () => {
   for (const flag of ['--note', '--notes']) {
@@ -289,7 +310,7 @@ it('checks the API reference and surviving callers against the server contract',
   })
   expect(cliCalls).toBeGreaterThan(20)
   const help = read('cli/redlog-cli.js').split('Usage:\n')[1].split('Credentials:')[0]
-  expect(help).toContain('info|important|critical')
+  expect(help).toContain('redlog-cli mark <title> [--notes "..."] [--target <id>]')
   const commands = new Set([...read('cli/redlog-cli.js').matchAll(/case '([^']+)':/g)].map(m => m[1]))
   for (const m of help.matchAll(/redlog-cli (\w+)/g)) expect(commands.has(m[1]), `CLI help command ${m[1]}`).toBe(true)
   expect(help).not.toMatch(/info\|low|REDLOG_TOKEN|REDLOG_PORT/)

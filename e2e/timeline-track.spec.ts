@@ -260,6 +260,9 @@ test.describe.serial('timeline-encoding: timeline visual encoding', () => {
     await post('marker', { title: 'info mark', severity: 'info', atTimestamp: now - 40 * 60_000 })
     await post('marker', { title: 'important mark', severity: 'important', atTimestamp: now - 25 * 60_000 })
     await post('marker', { title: 'CRITICAL mark', severity: 'critical', atTimestamp: now - 10 * 60_000 })
+    // A mark written now has no severity key at all. The three above are rows
+    // written before that, which still read as they did.
+    await post('marker', { title: 'plain mark', atTimestamp: now - 55 * 60_000 })
     // Placed in time like the markers above it, and for the same reason: left
     // at receipt time it shares a 14px cluster bucket with the project's own
     // genesis rows and renders as a counted node instead of its own dot.
@@ -306,6 +309,14 @@ test.describe.serial('timeline-encoding: timeline visual encoding', () => {
     // inventing another colour.
     expect(critical!.filled, 'critical is hollow').toBe(false)
     expect(critical!.width, 'critical is the largest').toBeGreaterThan(important!.width)
+
+    // A mark with no severity key is the plain dot, and its title has no prefix.
+    const plain = all.find((x) => /plain mark/.test(x.title))
+    expect(plain, 'a mark with no severity should render').toBeTruthy()
+    expect(plain!.radius, 'no severity is a plain circle').toBe('50%')
+    expect(plain!.filled).toBe(true)
+    expect(plain!.width).toBe(9)
+    expect(plain!.title).not.toMatch(/INFO:/)
   })
 
   test('the tooltip names the emphasis, so shape is not the only channel', async () => {

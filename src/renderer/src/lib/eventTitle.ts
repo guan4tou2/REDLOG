@@ -5,7 +5,7 @@
 
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import en from '../i18n/en.json'
-import { AMENDABLE_FIELDS } from './markerFold'
+import { AMENDMENT_READ_FIELDS, markerHeadline } from './markerFold'
 import { firstStringArg } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
 import { safeDisplay } from './evidenceText'
@@ -243,9 +243,9 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       return t('eventTitle.cleanup', { tool: String(d.tool ?? ''), rest: `${d.subtype || ''}${d.target ? ` → ${d.target}` : ''}` }).trim()
     case 'marker': {
       if (d.subtype === 'amended') {
-        return AMENDABLE_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
+        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
       }
-      return `${(d.severity as string || 'info').toUpperCase()}: ${d.title}`
+      return markerHeadline(d.severity, d.title)
     }
     case 'loot': {
       // The first match, or the row itself when the type and confidence are on it.

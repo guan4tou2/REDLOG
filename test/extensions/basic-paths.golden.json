@@ -447,8 +447,6 @@
    "data": {
     "title": "SSH exposed",
     "notes": "open on 10.0.0.5",
-    "severity": "high",
-    "category": "finding",
     "_causes": [
      "<row 1>"
     ]
@@ -475,8 +473,6 @@
    "data": {
     "title": "login page reached",
     "notes": "via form",
-    "severity": "info",
-    "category": "custom",
     "source_timestamp": 1793527208000,
     "source": "hud"
    }
@@ -502,8 +498,6 @@
    "data": {
     "title": "HUD mark",
     "notes": "",
-    "severity": "info",
-    "category": "custom",
     "source_timestamp": 1793527210000,
     "source": "hud-instant"
    }
@@ -585,12 +579,12 @@
     "sealVersion": 1,
     "exportId": "00000000-0000-4000-8000-000000000043",
     "bundleVersion": 4,
-    "manifestSha256": "bfa0126ada92acdaa4ae4a838037cbb56073f67eb91b1bba1385d67cdaec9af0",
+    "manifestSha256": "29ceb08c51624b7a595d0062ce4823e966194a0ecdc15a35734fa821fc0e4831",
     "events": {
      "count": 18,
-     "bytes": 20375,
-     "sha256": "500b0cea545efc92d9b957e2ba8eb6548013c20735e9cae88ece19ff612f86d0",
-     "headHash": "5db6c9b445e03a75b923002b00f1ce7032d2f20f2fd045dc069e6c81687433bb"
+     "bytes": 20236,
+     "sha256": "93e157f076769f102191f01f9307ff6817cfa436b50ffe46a11032c611fac485",
+     "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
     "description": "export sealed: 18 chained row(s), 7 file(s), 0 omitted attachment(s)"
    }
@@ -966,21 +960,21 @@
  "exports": {
   "early": {
    "json": {
-    "bytes": 29191,
-    "sha256": "42922bb12cab10b1cdd273a1671578e42f5dd85762f9e7f7df6ecc744acb12bf",
+    "bytes": 29016,
+    "sha256": "bd6c36335ec4853530e5a9efb79ae0a54bba489975ed97bf53fbe0496314715e",
     "rows": 19,
-    "normalizedSha256": "805222142df37173a1d4abaa3e2f29e9deb6fc32315cbac6bf9b1f54b620ce59"
+    "normalizedSha256": "d58b22beab22b41dd4bf31cc8584c87718131ac6d9cb6397ff85c1656c1e5a0c"
    },
    "ndjson": {
-    "bytes": 21936,
-    "sha256": "009680971ecbeb9be1c5555191541ba86a8e55e0011864cc22353b2b23814dfa",
-    "normalizedSha256": "805222142df37173a1d4abaa3e2f29e9deb6fc32315cbac6bf9b1f54b620ce59",
+    "bytes": 21821,
+    "sha256": "b8d72398c80354f32c2b7971e9e15e52f17b6c5ac121339d9df00ff692409124",
+    "normalizedSha256": "d58b22beab22b41dd4bf31cc8584c87718131ac6d9cb6397ff85c1656c1e5a0c",
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 21712,
-    "sha256": "e6c82fd87c9f5677a7535e187a0d21d538b729aff78afb08d4c650a440c43a8b",
-    "normalizedSha256": "23e3407b423a7ebc59c311800c06d33e22245d5c83fea0f600d7b3221173ba5b",
+    "bytes": 21573,
+    "sha256": "e81473cd42f81f0756d8214d7e46c06877845b57759322f8c13462245a357afd",
+    "normalizedSha256": "9f5cdc522d643cf948d2bf0b048bb6e6f54b105d983cebf5f75d170e201b4e79",
     "rows": 19
    },
    "bundleLogged": {
@@ -1007,11 +1001,11 @@
   "final": {
    "json": {
     "rows": 28,
-    "normalizedSha256": "10a02314d4fa15ffe1b16be09484709a6616c86750875a8dfadbe1d1d5c709ef"
+    "normalizedSha256": "152f3f7d1bf4be57c3e3f59ba6190c166d8ea39ccb298843f7d1f7327647ab47"
    },
    "ndjson": {
     "rows": 28,
-    "normalizedSha256": "10a02314d4fa15ffe1b16be09484709a6616c86750875a8dfadbe1d1d5c709ef"
+    "normalizedSha256": "152f3f7d1bf4be57c3e3f59ba6190c166d8ea39ccb298843f7d1f7327647ab47"
    }
   }
  }

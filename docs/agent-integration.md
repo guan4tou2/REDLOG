@@ -189,7 +189,7 @@ EOF
 # POST request
 curl -K - -X POST http://127.0.0.1:$PORT/api/marker \
   -H "Content-Type: application/json" \
-  -d '{"title":"Finding","severity":"important"}' <<EOF
+  -d '{"title":"Finding","notes":"What was found and where"}' <<EOF
 header = "Authorization: Bearer $(cat ~/.redlog/api-token)"
 EOF
 ```

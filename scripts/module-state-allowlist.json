@@ -542,10 +542,6 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
-    "src/core/marker-amend.ts#MARKER_SEVERITIES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
     "src/core/marker-amend.ts#AMENDABLE_FIELDS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
