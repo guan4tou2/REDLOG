@@ -28,7 +28,7 @@ test.describe('settings interaction journey', () => {
       const cfg = await window.redlog.config.get()
       cfg.operator.name = 'Operator'.repeat(40)
       await window.redlog.config.save(cfg)
-      await window.redlog.marker.create({ title: 'Layout acceptance', severity: 'info' })
+      await window.redlog.marker.create({ title: 'Layout acceptance' })
     })
     for (const locale of ['en', 'zh-TW']) {
       await page.evaluate(value => localStorage.setItem('redlog-locale', value), locale)

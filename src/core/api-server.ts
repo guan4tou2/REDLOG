@@ -575,16 +575,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
     if (route === '/api/marker' && req.method === 'POST') {
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res, ['title', 'notes', 'severity', 'category', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
+      const body = await readJsonObject(req, res, ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
       if (!body) return
       // Same recheck as /api/events: the body read yields to a project switch,
       // and the token that authorised this belonged to the project open then.
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; marker refused' }); return }
       const event = ingest({ agentType: 'marker', data: {
         title: capMarkerText(body.title, MARKER_TITLE_MAX) || 'Untitled',
-        notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || '',
-        severity: body.severity || 'info',
-        category: body.category || 'external'
+        notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
       }, engagementId, operatorId: operator.id,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
       json(res, 201, event && withoutRowId(event))

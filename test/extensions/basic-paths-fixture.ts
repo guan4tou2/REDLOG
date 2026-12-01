@@ -337,7 +337,7 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     agent.configure({ identity: { projectId: 'proj-basic', engagementId: ENG, operatorId: OP } })
     markers.registerMarkersIpc(fakeIpc, ctx, agent)
     step()
-    const ipcMarker = handlers.get('marker:create')!({}, { title: 'SSH exposed', notes: 'open on 10.0.0.5', severity: 'high', category: 'finding', causes: firstEnd ? [firstEnd] : [] }) as { id: string } | null
+    const ipcMarker = handlers.get('marker:create')!({}, { title: 'SSH exposed', notes: 'open on 10.0.0.5', causes: firstEnd ? [firstEnd] : [] }) as { id: string } | null
     mark('marker-ipc')
 
     // 6. marker, HUD: addHudMarker in main/index.ts is not importable; this is its body from its exported parts.
@@ -345,7 +345,7 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     for (const input of [{ title: 'login page reached', notes: 'via form', at: Date.now() - 3000 }, { at: Date.now() - 1000 }]) {
       const f = markers.hudMarkerFields(input, Date.now())
       events.insertEvent('marker', redaction.redactFields({
-        title: f.title, notes: f.notes, severity: 'info', category: 'custom', source_timestamp: f.source_timestamp, source: f.source
+        title: f.title, notes: f.notes, source_timestamp: f.source_timestamp, source: f.source
       }, markers.MARKER_TEXT_FIELDS), who)
       step()
     }

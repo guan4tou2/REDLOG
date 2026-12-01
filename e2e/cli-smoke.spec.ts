@@ -52,7 +52,7 @@ test('redlog-cli smoke against a live app', async () => {
     ['whoami', ['whoami']],
     ['status', ['status']],
     ['health', ['health']],
-    ['mark', ['mark', 'release-check', '--severity', 'info']],
+    ['mark', ['mark', 'release-check']],
     ['log', ['log', 'terminal', '--data', '{"subtype":"note","command":"cli-test"}']],
     ['search', ['search', 'release-check']],
     ['recording pause', ['recording', 'pause']],

@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import {
   foldMarker, foldAllMarkers, groupAmendments, compareAmendments, diffAgainst,
-  isMarkerAmendment, isMarkerOriginal, amendedFields, MARKER_SEVERITIES
+  isMarkerAmendment, isMarkerOriginal, amendedFields, AMENDABLE_FIELDS, AMENDMENT_READ_FIELDS, markerHeadline
 } from '../src/renderer/src/lib/markerFold'
 import type { RedLogEvent } from '../src/core/db/events'
 
@@ -217,14 +217,14 @@ describe('grouping and folding a mixed list', () => {
 })
 
 describe('the no-op guard', () => {
-  const effective = { title: 'title', severity: 'info', notes: 'notes' }
+  const effective = { title: 'title', notes: 'notes' }
 
   it('returns nothing for an identical draft, so commit writes no row', () => {
-    expect(diffAgainst(effective, { title: 'title', severity: 'info', notes: 'notes' })).toEqual({})
+    expect(diffAgainst(effective, { title: 'title', notes: 'notes' })).toEqual({})
   })
 
   it('returns only what actually differs', () => {
-    expect(diffAgainst(effective, { title: 'new', severity: 'info' })).toEqual({ title: 'new' })
+    expect(diffAgainst(effective, { title: 'new', notes: 'notes' })).toEqual({ title: 'new' })
   })
 
   it('trims a title but never the notes', () => {
@@ -232,23 +232,63 @@ describe('the no-op guard', () => {
     expect(diffAgainst(effective, { notes: 'notes ' })).toEqual({ notes: 'notes ' })
   })
 
-  it('refuses an empty title and an unknown severity', () => {
+  it('refuses an empty title, and never carries a severity into a new amendment', () => {
     expect(diffAgainst(effective, { title: '   ' })).toEqual({})
-    expect(diffAgainst(effective, { severity: 'high' })).toEqual({})
+    expect(diffAgainst(effective, { severity: 'critical' } as never)).toEqual({})
   })
 })
 
-describe('the vocabulary that spans the bundle boundary', () => {
-  it('matches the copy in src/core/marker-amend.ts', () => {
+// Old rows are never rewritten: a mark and an amendment written before severity
+// stopped being amendable fold exactly as they did, and a mark written without
+// the keys folds without inventing them.
+describe('a mark with severity and one without', () => {
+  const plain = (): RedLogEvent => ev({ data: { title: 'plain', notes: 'n' } })
+
+  it('keeps the severity an old mark was written with, and gives a new one none', () => {
+    expect(foldMarker(marker(), []).effective.severity).toBe('info')
+    const f = foldMarker(plain(), [])
+    expect(f.effective.severity).toBeUndefined()
+    expect(Object.keys(f.effective)).not.toContain('severity')
+  })
+
+  it('folds an old severity amendment and lists it as a change from what the mark had', () => {
+    const m = marker()
+    const f = foldMarker(m, [amend(m.id, { severity: 'critical' })])
+    expect(f.effective.severity).toBe('critical')
+    expect(f.history[0].changes).toEqual([{ field: 'severity', from: 'info', to: 'critical' }])
+  })
+
+  it('never lists a severity amendment of a mark with none as a change from info', () => {
+    const m = plain()
+    const f = foldMarker(m, [amend(m.id, { severity: 'critical' })])
+    expect(f.effective.severity).toBe('critical')
+    expect(f.history[0].changes).toEqual([{ field: 'severity', from: undefined, to: 'critical' }])
+  })
+
+  it('heads a headline with the severity only when the mark has one', () => {
+    expect(markerHeadline('important', 'Found it')).toBe('IMPORTANT: Found it')
+    expect(markerHeadline(undefined, 'Found it')).toBe('Found it')
+    expect(markerHeadline('', 'Found it')).toBe('Found it')
+  })
+})
+
+describe('the field lists that span the bundle boundary', () => {
+  it('writes title and notes, and still reads severity from rows already in a chain', () => {
+    expect([...AMENDABLE_FIELDS]).toEqual(['title', 'notes'])
+    expect([...AMENDMENT_READ_FIELDS]).toEqual(['title', 'severity', 'notes'])
+  })
+
+  it('matches the writer in src/core/marker-amend.ts', () => {
     // The renderer and main bundles share no module graph (lib/defaults.ts),
-    // so the severity list is written twice on purpose. This reads both
-    // sources rather than importing, which is the only way to notice a drift
-    // that nothing else would fail on.
+    // so the list is written twice on purpose. This reads the source rather
+    // than importing, which is the only way to notice a drift that nothing
+    // else would fail on.
     const core = fs.readFileSync(path.join(__dirname, '../src/core/marker-amend.ts'), 'utf-8')
-    const m = core.match(/MARKER_SEVERITIES\s*=\s*\[([^\]]+)\]/)
-    expect(m, 'MARKER_SEVERITIES not found in src/core/marker-amend.ts').toBeTruthy()
+    const m = core.match(/AMENDABLE_FIELDS\s*=\s*\[([^\]]+)\]/)
+    expect(m, 'AMENDABLE_FIELDS not found in src/core/marker-amend.ts').toBeTruthy()
     const coreList = m![1].split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter(Boolean)
-    expect(coreList).toEqual([...MARKER_SEVERITIES])
+    expect(coreList).toEqual([...AMENDABLE_FIELDS])
+    expect(core).not.toContain('MARKER_SEVERITIES')
   })
 
   it('keeps each ordering in its one shared definition', () => {

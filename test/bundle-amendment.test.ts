@@ -55,7 +55,7 @@ describe.skipIf(!available)('an amended marker on the way out', () => {
 
   it('ships both rows, with the original exactly as it was written', () => {
     const m = marker()
-    amendMod!.amendMarker(m.id, { title: 'corrected title', severity: 'critical' }, OPTS)
+    amendMod!.amendMarker(m.id, { title: 'corrected title', notes: 'second pass' }, OPTS)
     const out = bundle!.exportBundle('eng', { outRoot: path.join(dir, 'exports') })
     const lines = readJsonl(path.join(out.outDir, 'events.jsonl'))
 

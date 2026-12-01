@@ -14,27 +14,43 @@
 import type { RedLogEvent } from '../../../core/db/events'
 import { compareMonotonicNs } from './eventOrder'
 
-/** The severity vocabulary a marker actually uses (EventMarker.tsx). Duplicated
- *  in src/core/marker-amend.ts because main cannot import this file; a test
- *  reads both sources and asserts the two lists are equal. */
-export const MARKER_SEVERITIES = ['info', 'important', 'critical'] as const
-export type MarkerSeverity = (typeof MARKER_SEVERITIES)[number]
+/** The severity vocabulary an old marker's amendment may carry. Only the
+ *  reader of those rows uses it: nothing writes a severity any more. */
+const MARKER_SEVERITIES = ['info', 'important', 'critical'] as const
+type MarkerSeverity = (typeof MARKER_SEVERITIES)[number]
 
-/** The three fields an amendment may carry. Everything else about a marker is
- *  fixed: `atTimestamp` is where the operator pointed, `category` is outside
- *  what turn 8b opened, and the envelope (time, operator, hash) is the record
- *  itself. Moving any of them would be moving evidence rather than correcting a
- *  description of it. */
+/** The fields an amendment may be WRITTEN with. Everything else about a marker
+ *  is fixed: `atTimestamp` is where the operator pointed, `severity` and
+ *  `category` are no longer something a new mark has (2026-12-01: the owner
+ *  removed amending severity), and the envelope (time, operator, hash) is the
+ *  record itself. Moving any of them would be moving evidence rather than
+ *  correcting a description of it. */
 // `url` is deliberately absent: it is where the mark POINTS, the web analogue
 // of `atTimestamp`, and moving it is moving the evidence rather than correcting
 // a description of it. docs/UIUX-STANDARD.md §20 rules it immutable.
-export const AMENDABLE_FIELDS = ['title', 'severity', 'notes'] as const
-export type AmendableField = (typeof AMENDABLE_FIELDS)[number]
+export const AMENDABLE_FIELDS = ['title', 'notes'] as const
 
-export interface MarkerValues {
+/** The fields an amendment row already in a chain may carry. A row written
+ *  before severity stopped being amendable still folds and still shows; the
+ *  reader of old rows never loses a field the writer gave up. */
+export const AMENDMENT_READ_FIELDS = ['title', 'severity', 'notes'] as const
+export type AmendableField = (typeof AMENDMENT_READ_FIELDS)[number]
+
+export interface AmendableValues {
   title: string
-  severity: string
   notes: string
+}
+
+/** `severity` is absent on a mark written without one, and stays absent: the
+ *  fold never invents `info` for it. */
+export interface MarkerValues extends AmendableValues {
+  severity?: string
+}
+
+/** A mark's one-line headline: `INFO: title` for a row that has a severity, the
+ *  title alone for a row that has none. */
+export function markerHeadline(severity: unknown, title: unknown): string {
+  return typeof severity === 'string' && severity ? `${severity.toUpperCase()}: ${title}` : String(title)
 }
 
 export interface FieldChange {
@@ -79,10 +95,10 @@ export function isMarkerOriginal(e: RedLogEvent): boolean {
   return e.agentType === 'marker' && !isMarkerAmendment(e)
 }
 
-/** Which of the three fields an amendment actually carries, in a fixed order. */
+/** Which fields an amendment row actually carries, in a fixed order. */
 export function amendedFields(e: RedLogEvent): AmendableField[] {
   const d = data(e)
-  return AMENDABLE_FIELDS.filter((f) => d[f] !== undefined)
+  return AMENDMENT_READ_FIELDS.filter((f) => d[f] !== undefined)
 }
 
 /**
@@ -140,8 +156,8 @@ export function foldMarker(original: RedLogEvent, amendments: readonly RedLogEve
   const od = data(original)
   const effective: MarkerValues = {
     title: typeof od.title === 'string' ? od.title : '',
-    severity: typeof od.severity === 'string' ? od.severity : 'info',
-    notes: typeof od.notes === 'string' ? od.notes : ''
+    notes: typeof od.notes === 'string' ? od.notes : '',
+    ...(typeof od.severity === 'string' ? { severity: od.severity } : {})
   }
   const mine = amendments
     .filter((e) => isMarkerAmendment(e) && data(e).markerId === original.id)
@@ -152,7 +168,7 @@ export function foldMarker(original: RedLogEvent, amendments: readonly RedLogEve
   for (const e of mine) {
     const d = data(e)
     const changes: FieldChange[] = []
-    for (const field of AMENDABLE_FIELDS) {
+    for (const field of AMENDMENT_READ_FIELDS) {
       const value = d[field]
       if (value === undefined || !applicable(field, value)) continue
       const from = effective[field]
@@ -186,8 +202,8 @@ export function foldAllMarkers(events: readonly RedLogEvent[]): Map<string, Mark
  *  opening the editor and pressing commit does not put a vacuous row in the
  *  chain. Compared against the EFFECTIVE values, never the original's — the
  *  operator is editing what they can see. */
-export function diffAgainst(effective: MarkerValues, draft: Partial<MarkerValues>): Partial<MarkerValues> {
-  const out: Partial<MarkerValues> = {}
+export function diffAgainst(effective: AmendableValues, draft: Partial<AmendableValues>): Partial<AmendableValues> {
+  const out: Partial<AmendableValues> = {}
   for (const field of AMENDABLE_FIELDS) {
     const raw = draft[field]
     if (raw === undefined) continue

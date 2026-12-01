@@ -56,7 +56,7 @@ import { parseQuery } from '../../../core/query/contract'
 import { formatGap } from '../lib/timelineEvents'
 import {
   isMarkerAmendment,
-  AMENDABLE_FIELDS, type MarkerValues
+  AMENDMENT_READ_FIELDS, markerHeadline, type AmendableValues
 } from '../lib/markerFold'
 import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
@@ -1029,14 +1029,14 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (isMarkerAmendment(e)) {
       const d = e.data as Record<string, unknown>
       const original = eventsMapRef.current.get(String(d.markerId))
-      const fields = AMENDABLE_FIELDS.filter((f) => d[f] !== undefined)
+      const fields = AMENDMENT_READ_FIELDS.filter((f) => d[f] !== undefined)
         .map((f) => t(`marker.field.${f}`)).join('、')
       const of = original ? eventTitle(original, t) : String(d.markerId ?? '')
       return t('marker.amendmentRow', { title: of, fields })
     }
     const fold = foldById.get(e.id)
     if (!fold) return unfinishedIds.has(e.id) ? `${eventTitle(e, t)} · ${t('timeline.command.unfinished')}` : eventTitle(e, t)
-    return `${fold.effective.severity.toUpperCase()}: ${fold.effective.title}`
+    return markerHeadline(fold.effective.severity, fold.effective.title)
   }, [foldById, t, unfinishedIds])
 
   // The ruler's two markers. [Focus] is the selected event's instant, [Latest]
@@ -1831,7 +1831,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Write a correction. No confirm dialog and no undo toast: the spec makes
   // this first-level with no undo, because an undo that quietly removed the
   // amendment would be an edit wearing another name. Amend again instead.
-  const handleAmend = useCallback(async (markerId: string, changes: Partial<MarkerValues>) => {
+  const handleAmend = useCallback(async (markerId: string, changes: Partial<AmendableValues>) => {
     const res = await window.redlog.marker.amend(markerId, changes)
     if (res?.ok) {
       toast(t('marker.amendSaved'), 'success')

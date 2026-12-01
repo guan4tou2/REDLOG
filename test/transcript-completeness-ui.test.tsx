@@ -93,18 +93,6 @@ describe('Transcript completeness UI', () => {
     expect(screen.getByTestId('transcript-completeness').textContent).toBe('transcript.recentSubset')
   })
 
-  it('discloses a partial dataset in copied Markdown', async () => {
-    installBridge(vi.fn().mockImplementation((opts: { agentType: string }) =>
-      Promise.resolve(opts.agentType === 'agent'
-        ? { items: [event], hasMore: true, nextCursor: 'agent-cursor' }
-        : emptyPage)))
-    render(<TranscriptView />)
-    await screen.findByText('loaded evidence')
-    fireEvent.click(screen.getByRole('button', { name: 'transcript.copyMd' }))
-
-    await waitFor(() => expect(clipboardWrite).toHaveBeenCalled())
-    expect(clipboardWrite.mock.calls[0][0]).toContain('transcript.partialMarkdown')
-  })
   it('replaces the inline output with the saved reader and restores it when closed', async () => {
     const shellEvent = { ...event, id: 'shell-end', engagementId: 'eng', agentType: 'shell',
       data: { subtype: 'command_end', command: 'printf result', stdout: 'shell-output', exit_code: 0 } }

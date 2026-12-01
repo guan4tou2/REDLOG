@@ -21,9 +21,8 @@ import { QueryReadout } from './QueryReadout'
 import { AlignLeft, ArrowUpRight } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
-import { blockToMarkdown, blocksToMarkdown } from '../lib/transcriptSnippet'
+import { blockToMarkdown } from '../lib/transcriptSnippet'
 import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
-import { pickedSteps, PICK_CATEGORIES, type PickCategory } from '../lib/transcriptPicks'
 import { EventContentReader } from './EventContentReader'
 
 /**
@@ -403,12 +402,6 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
   return out
 }
 
-function pickBadges(b: Block, picks: Map<string, Set<PickCategory>>): PickCategory[] {
-  const out = new Set<PickCategory>()
-  for (const e of b.events) for (const c of picks.get(e.id) ?? []) out.add(c)
-  return PICK_CATEGORIES.filter((c) => out.has(c))
-}
-
 function safeJson(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string') return v
@@ -425,7 +418,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const { t } = useI18n()
   const { filter: sharedFilter } = useSharedFilter()
   const unsupportedExport = useMemo<ExportRequest>(() => ({ format: 'json', subset: { kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter) } }), [sharedFilter])
-  // Blocks, pair completion and picked steps are not a raw event predicate.
+  // Blocks and pair completion are not a raw event predicate.
   useContributeExport(active ? sessionExport ? {label:t('activity.export.session'),request:{format:'json',subset:sessionExport}} : { label: t('export.current'), request: unsupportedExport, disabledReason: t('export.transcriptLimit') } : null)
   const [events, setEvents] = useState<Ev[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -438,8 +431,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const [loadError, setLoadError] = useState<string | null>(null)
   const [bucketPages, setBucketPages] = useState<Record<string, BucketPageState>>({})
   const [toolSession, setToolSession] = useState<ToolSessionInfo | null>(null)
-  const [pickedOnly, setPickedOnly] = useState(false)
-  const [picking, setPicking] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const loadSeqRef = useRef(0)
   // Where the operator is reading. Rows arriving above that point must not
@@ -641,17 +632,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const blocks = useMemo(() => buildBlocks(events, names, t, lateOutput), [events, names, t, lateOutput])
   const hasMore = Object.values(bucketPages).some((page) => page.hasMore)
 
-  // #225: steps the operator picked — markers citing the events of a block.
-  const picks = useMemo(() => pickedSteps(events), [events])
-
   const shown = useMemo(
     // Text is matched by the store now. Filtering again over the rendered
     // block would drop a row whose match lies in a field the block does not
     // show, making the answer depend on the presentation. Kind stays local and
     // is labelled as such.
-    () => blocks.filter((b) => (!kinds.size || kinds.has(b.kind))
-      && (!pickedOnly || b.events.some((e) => picks.has(e.id)))),
-    [blocks, kinds, pickedOnly, picks]
+    () => blocks.filter((b) => !kinds.size || kinds.has(b.kind)),
+    [blocks, kinds]
   )
 
   // Blocks are built oldest first (a tool result pairs with the call before it).
@@ -664,7 +651,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     try { localStorage.setItem('redlog.transcript.order', v ? 'oldest' : 'newest') } catch { /* order is a convenience only */ }
     return !v
   })
-  // Render order only: the Markdown copy and everything else stay oldest first.
+  // Render order only: everything else stays oldest first.
   const displayed = useMemo(() => (newestFirst ? [...shown].reverse() : shown), [shown, newestFirst])
 
   const recordPosition = useCallback((): void => {
@@ -724,27 +711,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     </div>
   )
 
-  // Picking a step records a marker that cites it. The step's own events are
-  // never edited, and the pick is append-only like any marker.
-  const pickStep = useCallback(async (b: Block, category: PickCategory) => {
-    setPicking(null)
-    const first = b.input.split('\n')[0].slice(0, 80)
-    try {
-      const ev = await window.redlog.marker.create({
-        title: `${t(`marker.category.${category}`)}: ${first}`,
-        severity: 'info',
-        category,
-        atTimestamp: b.ts,
-        causes: b.events.map((e) => e.id)
-      })
-      if (!ev) throw new Error('no-active-project')
-      toast(t('transcript.picked', { kind: t(`marker.category.${category}`) }), 'success')
-      void refreshHead()
-    } catch (err) {
-      toast(t('transcript.pickFailed'), { type: 'error', detail: err instanceof Error ? err.message : String(err) })
-    }
-  }, [refreshHead, t])
-
   const copyStep = useCallback(async (b: Block) => {
     if (await writeClipboard(blockToMarkdown(b, t))) toast(t('transcript.stepCopied'), 'success')
     else toast(t('transcript.copyFailed'), { type: 'error', why: t('transcript.copyFailedWhy') })
@@ -755,29 +721,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     if (next.has(k)) next.delete(k); else next.add(k)
     return next
   })
-
-  // Deliberately NOT folded into the shell's export control (§10). That menu
-  // writes files; this writes the clipboard, and the two want different
-  // afterwards — a file dialog versus paste straight into the report you are
-  // already writing. Collapsing it would have made the count tidier and the
-  // action worse.
-  const copyAsMarkdown = useCallback(async () => {
-    // The one report-adjacent thing RedLog can offer without becoming a
-    // reporting tool: a verbatim transcript, not an assessment.
-    const text = blocksToMarkdown(shown, t, {
-      clipAt: MAX_INLINE,
-      partialNote: hasMore ? t('transcript.partialMarkdown') : undefined,
-      selection: pickedOnly ? t('transcript.selectionPicked') : undefined
-    })
-    if (await writeClipboard(text)) {
-      toast(t('transcript.copied'), 'success')
-    } else {
-      toast(t('transcript.copyFailed'), {
-        type: 'error',
-        why: t('transcript.copyFailedWhy')
-      })
-    }
-  }, [hasMore, pickedOnly, shown, t])
 
   // What loads older rows (and says it could not) sits where they would appear:
   // below the list when newest is on top, above it when oldest is.
@@ -839,25 +782,11 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         </div>}
         <Button size="compact" level="quiet"
           type="button"
-          data-testid="transcript-picked-only"
-          aria-pressed={pickedOnly}
-          onClick={() => setPickedOnly((v) => !v)}
-          title={t('transcript.pickedOnlyHint')}
-        >
-          {t('transcript.pickedOnly', { n: picks.size ? new Set(blocks.filter((b) => b.events.some((e) => picks.has(e.id))).map((b) => b.id)).size : 0 })}
-        </Button>
-        <Button size="compact" level="quiet"
-          type="button"
           data-testid="transcript-order"
           onClick={toggleOrder}
           title={t('transcript.orderHint')}
         >
           {newestFirst ? t('transcript.orderNewest') : t('transcript.orderOldest')}
-        </Button>
-        <Button size="compact" level="quiet"
-          onClick={() => void copyAsMarkdown()}
-        >
-          {t('transcript.copyMd')}
         </Button>
       </div>
 
@@ -995,37 +924,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   >
                     {revealed ? '▼' : '▶'}{b.outputBytes ? ` ${fmtBytes(b.outputBytes)}` : ''}
                   </button>
-                )}
-                {pickBadges(b, picks).map((c) => (
-                  <span key={c} data-testid="transcript-pick-badge" className={`text-xs font-mono shrink-0 ${c === 'failed_attempt' ? 'text-amber-400' : 'text-red-400'}`}>
-                    ⚑ {t(`marker.category.${c}`)}
-                  </span>
-                ))}
-                {b.kind !== 'marker' && (
-                  picking === b.id
-                    ? PICK_CATEGORIES.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        data-testid={`transcript-pick-${c}`}
-                        onClick={() => void pickStep(b, c)}
-                        className="text-xs px-1.5 rounded border border-redlog-border text-redlog-text-dim hover:text-redlog-text shrink-0"
-                      >
-                        {t(`marker.category.${c}`)}
-                      </button>
-                    ))
-                    : (
-                      <button
-                        type="button"
-                        data-testid="transcript-pick"
-                        onClick={() => setPicking(b.id)}
-                        className="text-xs text-redlog-text-faint hover:text-red-400 font-mono shrink-0"
-                        title={t('transcript.pick')}
-                        aria-label={t('transcript.pick')}
-                      >
-                        ⚑
-                      </button>
-                    )
                 )}
                 <button
                   type="button"

@@ -125,11 +125,11 @@ returns `500`.
 
 #### `POST /api/marker`
 
-**Body:** `{ title, notes?, severity?, category?, target_id? }`
+**Body:** `{ title, notes?, target_id? }`
 
-Marker severity vocabulary: `info`, `important`, `critical`. The route currently stores other values unchanged.
+A new mark has a title and notes. `severity` and `category` are unknown fields and return `400`.
 
-Defaults: `title` → `"Untitled"`, `severity` → `"info"`, `category` → `"external"`. `title` is cut at 200 characters and `notes` at 10 000, as in the app.
+Defaults: `title` → `"Untitled"`. `title` is cut at 200 characters and `notes` at 10 000, as in the app.
 
 **Response:** `201` with the created event.
 
