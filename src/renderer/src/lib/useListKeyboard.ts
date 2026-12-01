@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 // One keyboard contract for every list in the app (docs/UIUX-STANDARD.md §9).
 //
-// Findings, Loot, Targets, Scope violations, Screenshots and Search results
-// are the same interaction wearing six different component names, and each one
+// Findings, Loot, Targets, Scope violations, Screenshots, Search results and
+// the Activity list are the same interaction wearing different component names, and each one
 // had arrived at a different answer to "what does the keyboard do here" —
 // mostly the answer "nothing". An operator who has learnt one list should not
 // have to discover the next.
@@ -39,6 +39,10 @@ export interface ListKeyboardOptions {
 export interface ListKeyboard {
   index: number
   setIndex: (i: number) => void
+  /** Points the selection at a row without moving focus or the scroll: for a
+   *  list that was read again, where the selected row now has another index.
+   *  `setIndex` is a move and takes the focus; this is bookkeeping. */
+  retarget: (i: number) => void
   /** Spread onto the scroll container. */
   containerProps: {
     role: 'listbox'
@@ -66,9 +70,13 @@ export function useListKeyboard(opts: ListKeyboardOptions): ListKeyboard {
     setIndex((i) => (i >= count ? count - 1 : i))
   }, [count])
 
+  // Set by `retarget`: the next change of `index` is not a move.
+  const quiet = useRef(false)
+
   // Keep the selected row on screen. `nearest` rather than `center` so
   // arrowing down a long list scrolls by a row instead of jumping.
   useEffect(() => {
+    if (quiet.current) { quiet.current = false; return }
     if (index < 0) return
     const row = rows.current[index]
     if (row) {
@@ -126,9 +134,18 @@ export function useListKeyboard(opts: ListKeyboardOptions): ListKeyboard {
     onClick: (): void => setIndex(i)
   }), [index])
 
+  const retarget = useCallback((i: number): void => {
+    setIndex((prev) => {
+      // Only when it changes: an unchanged index runs no effect to clear the flag.
+      if (prev !== i) quiet.current = true
+      return i
+    })
+  }, [])
+
   return {
     index,
     setIndex,
+    retarget,
     containerProps: { role: 'listbox', tabIndex: index >= 0 ? -1 : 0, onKeyDown },
     itemProps
   }
