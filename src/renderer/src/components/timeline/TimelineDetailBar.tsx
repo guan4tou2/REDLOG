@@ -1,8 +1,10 @@
 import { ArrowUpRight } from 'lucide-react'
 // The Timeline's bottom bar (Stitch 05): one compact summary of the selected
-// event, always shown while something is selected. It carries the event's
-// identity, the facts it really has, and the ways on from it. The Inspector
-// body (causal links, per-type detail, notes, ...) opens separately.
+// event, shown while something is selected and the Inspector body is closed.
+// It carries the event's identity, the facts it really has, and the ways on
+// from it. With the body open the bar is not drawn (2026-12-01, D45): the
+// Inspector states the same event, and holds the two actions and the facts
+// (TimelineEventInspector reads useScopePolicy and scopeStateKey from here).
 
 import { useEffect, useState } from 'react'
 import { Button } from '../Button'
@@ -19,7 +21,7 @@ type ScopePolicy = { targets: string[]; excludeTargets: string[] }
 /** `undefined` while the policy is being read; `null` when it could not be.
  *  Not read at all for an event with no target, and read again when the scope
  *  changes (as the HTTP log does). */
-function useScopePolicy(wanted: boolean): ScopePolicy | null | undefined {
+export function useScopePolicy(wanted: boolean): ScopePolicy | null | undefined {
   const [policy, setPolicy] = useState<ScopePolicy | null | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -41,7 +43,7 @@ function useScopePolicy(wanted: boolean): ScopePolicy | null | undefined {
 }
 
 /** FR-002: no declared scope is "not judged yet", never out of scope. */
-function scopeStateKey(target: string, policy: ScopePolicy | null | undefined): string | null {
+export function scopeStateKey(target: string, policy: ScopePolicy | null | undefined): string | null {
   if (policy === undefined) return null
   if (policy === null) return 'httpScope.unknown'
   const status = classifyScope(target, policy).status
@@ -54,13 +56,12 @@ const SEP = <span aria-hidden="true" className="text-redlog-text-faint"> · </sp
 
 export function TimelineDetailBar({
   event, pluginTypes, titleOf, onOpenInActivity,
-  bodyOpen, onToggleBody, onOpenReader, t
+  onToggleBody, onOpenReader, t
 }: {
   event: RedLogEvent
   pluginTypes: PluginEventType[]
   titleOf: (e: RedLogEvent) => string
   onOpenInActivity?: (eventId: string, ts: number) => void
-  bodyOpen: boolean
   onToggleBody: () => void
   onOpenReader: () => void
   t: Translate
@@ -114,7 +115,7 @@ export function TimelineDetailBar({
             onClick={() => onOpenInActivity(event.id, event.timestamp)}
           >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
         )}
-        <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body" aria-expanded={bodyOpen}
+        <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body" aria-expanded={false}
           onClick={hasContentReader(event) ? onOpenReader : onToggleBody}
         >{t('timeline.bar.read')}</Button>
       </div>

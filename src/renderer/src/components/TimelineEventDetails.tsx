@@ -139,10 +139,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
       )}
       <MetadataGrid
         entries={[
-          ['exit_code', data.exit_code],
-          ['duration_sec', data.duration_sec],
           ['cwd', data.cwd],
-          ['pid', data.pid],
           ['terminal_id', data.terminalId ?? data.terminal_id],
           ['source', data.source],
           ['captured_by', data.captured_by]

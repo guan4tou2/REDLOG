@@ -149,20 +149,21 @@ test('timeline-density: bottom detail fits at 900x600 and 800x500 before and aft
       await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual(contentSize)
     }
     const detail = page.getByTestId('timeline-detail-body')
+    // With the body open the summary bar is not drawn (D45); its two actions
+    // are in the body's header.
     const bar = page.getByTestId('timeline-detail-panel')
     const handle = page.getByTestId('timeline-detail-resize')
     const check = async (width: number, height: number, mode: string): Promise<void> => {
       const label = `${mode} at ${width}x${height}`
       await resize(width, height)
       await expect(page.getByTestId('timeline-split')).toHaveAttribute('data-layout', 'bottom')
-      await expect(bar, label).toBeVisible()
-      await expect(bar, label).toBeInViewport({ ratio: 1 })
+      await expect(bar, label).toHaveCount(0)
+      await expect(page.getByTestId('detail-open-activity'), label).toBeInViewport({ ratio: 1 })
       await expect.poll(() => page.evaluate(() => {
         const rect = (id: string): DOMRect =>
           document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect()
         const offsets = {
-          barBelowHandle: rect('timeline-detail-panel').bottom - rect('timeline-detail-resize').top,
-          listBelowBar: rect('timeline-event-list').bottom - rect('timeline-detail-panel').top,
+          listBelowHandle: rect('timeline-event-list').bottom - rect('timeline-detail-resize').top,
           bodyBelowSplit: rect('timeline-detail-body').bottom - rect('timeline-split').bottom,
           headerBelowBody: rect('timeline-detail-header').bottom - rect('timeline-detail-body').bottom
         }

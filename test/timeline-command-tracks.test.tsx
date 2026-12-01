@@ -94,6 +94,24 @@ describe('standard mode: one row per terminal (Spec 078 S1)', () => {
     expect(screen.getByTestId('timeline-lane-scroll').style.maxHeight).toBe(`${3 * LANE_H + AXIS_H}px`)
   })
 
+  it('a terminal row says where it is: the shell, the pid and the working directory, the full path in the title', async () => {
+    const a = { shell: 'zsh', pid: 4821 }
+    const b2 = { shell: 'zsh', pid: 977 }
+    b.queryPage.mockResolvedValue(page([
+      cmd('a1s', T0, 'command_start', 'ta', 'c1', 'ls', { ...a, cwd: '/Users/me/work/acme' }),
+      cmd('b1s', T0 + S, 'command_start', 'tb', 'd1', 'ls', { ...b2, cwd: '/Users/me/work/clients/acme-corp/internal/web/app' }),
+      cmd('c1s', T0 + 2 * S, 'command_start', 'tc', 'e1', 'ls', { shell: 'zsh', pid: 55 })
+    ]))
+    mount()
+    await waitFor(() => expect(tracks()).toHaveLength(3))
+    const labels = tracks().map((t) => t.querySelector('[data-testid="timeline-track-label"]') as HTMLElement)
+    const byText = (s: string): HTMLElement => labels.find((l) => l.textContent?.startsWith(s))!
+    expect(byText('zsh 4821').textContent).toBe('zsh 4821 · ~/work/acme')
+    expect(byText('zsh 977').textContent).toContain('…')
+    expect(byText('zsh 977').getAttribute('title')).toBe('zsh 977 · /Users/me/work/clients/acme-corp/internal/web/app')
+    expect(byText('zsh 55').textContent).toBe('zsh 55')
+  })
+
   it('commands move from the event row to interactive terminal marks (S3)', async () => {
     b.queryPage.mockResolvedValue(page(twoTerminals()))
     mount()

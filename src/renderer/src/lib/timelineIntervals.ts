@@ -61,6 +61,9 @@ export interface TimelineTrack {
   /** The label's facts, from the track's earliest row that carries them; not inferred. */
   shell: string | null
   pid: number | null
+  /** The working directory as recorded: the track's latest command row that
+   *  carries one, else its terminal's start row; null when none does. */
+  cwd: string | null
   builtin: boolean
   /** The earliest and latest known time among the track's intervals. */
   firstTs: number
@@ -78,21 +81,22 @@ export interface TimelineIntervalSet {
   byMemberId: ReadonlyMap<string, TimelineInterval>
 }
 
-type Role = 'start' | 'end' | 'boundary' | 'session-end'
+type Role = 'start' | 'end' | 'boundary' | 'session-end' | 'session-start'
 
 const ROLE: ReadonlyMap<string, Role> = new Map([
   ['shell\u0000command_start', 'start'],
   ['shell\u0000command_end', 'end'],
   ['shell\u0000command_boundary', 'boundary'],
-  ['shell\u0000session_end', 'session-end']
+  ['shell\u0000session_end', 'session-end'],
+  ['shell\u0000session_start', 'session-start']
 ])
 
 function roleOf(e: Pick<RedLogEvent, 'agentType' | 'data'>): Role | undefined {
   return ROLE.get(`${e.agentType}\u0000${String(e.data?.subtype ?? '')}`)
 }
 
-/** Whether a row takes part in any interval: a command's start, end or
- *  boundary, or a terminal's end. A batch without one changes nothing. */
+/** Whether a row takes part in any interval or its track's label: a command's
+ *  start, end or boundary, or a terminal's start or end. A batch without one changes nothing. */
 export function isIntervalRow(e: Pick<RedLogEvent, 'agentType' | 'data'>): boolean {
   return roleOf(e) !== undefined
 }
@@ -125,6 +129,8 @@ const byTime = (a: RedLogEvent, b: RedLogEvent): number =>
 const earliest = (rows: readonly RedLogEvent[]): RedLogEvent | undefined =>
   rows.reduce<RedLogEvent | undefined>((best, e) => (!best || byTime(e, best) < 0 ? e : best), undefined)
 
+const stringOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+
 const numberOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 /** Today's source: the page's loaded rows. 074 FR-100 replaces it with a
@@ -135,6 +141,7 @@ export function buildCommandIntervals(rows: readonly RedLogEvent[]): TimelineInt
   const boundaryByCause = new Map<string, RedLogEvent[]>()
   const boundaryByCommand = new Map<string, RedLogEvent[]>()
   const sessionEnds = new Map<string, RedLogEvent[]>()
+  const startCwd = new Map<string, string>()
   for (const e of rows) {
     const role = roleOf(e)
     if (role === 'start' || role === 'end') {
@@ -150,6 +157,11 @@ export function buildCommandIntervals(rows: readonly RedLogEvent[]): TimelineInt
       const track = terminalTrackKey(e)
       const cid = e.data?.command_id
       if (track && typeof cid === 'string' && cid) push(boundaryByCommand, `${track}\u0000${cid}`, e)
+    } else if (role === 'session-start') {
+      // Only the label reads this: a terminal whose commands carry no cwd.
+      const track = terminalTrackKey(e)
+      const cwd = stringOrNull(e.data?.cwd)
+      if (track && cwd && !startCwd.has(track)) startCwd.set(track, cwd)
     } else if (role === 'session-end') {
       const track = terminalTrackKey(e)
       if (track) push(sessionEnds, track, e)
@@ -230,6 +242,8 @@ export function buildCommandIntervals(rows: readonly RedLogEvent[]): TimelineInt
       terminalId: key.slice('terminal:'.length),
       shell: firstValue(members, (e) => (typeof e.data.shell === 'string' && e.data.shell ? e.data.shell : null)),
       pid: firstValue(members, (e) => numberOrNull(e.data.pid)),
+      // `members` is in time order; the latest command that says where it ran.
+      cwd: firstValue([...members].reverse(), (e) => stringOrNull(e.data.cwd)) ?? startCwd.get(key) ?? null,
       builtin: members.some((e) => e.data.source === 'builtin-terminal'),
       firstTs: Math.min(...times),
       lastTs: Math.max(...times),
@@ -287,4 +301,18 @@ export function nextTrackOrder(prev: readonly string[], tracks: readonly Timelin
     if (prev.every((k) => keys.has(k))) return prev as string[]
   }
   return [...tracks].sort((a, b) => b.lastTs - a.lastTs || cmp(a.key, b.key)).map((t) => t.key)
+}
+
+const HOME = /^(?:\/Users\/[^/]+|\/home\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/
+
+/** A working directory for a lane label: the home folder as `~` (the renderer
+ *  is not told which one is the user's, so the usual per-user roots stand in),
+ *  and past `max` characters cut in the middle so both the start and the folder
+ *  it is in stay readable. The full path belongs in a `title`. */
+export function shortCwd(cwd: string, max = 28): string {
+  const short = cwd.replace(HOME, '~')
+  if (short.length <= max) return short
+  const tail = Math.ceil((max - 1) * 0.6)
+  const head = max - 1 - tail
+  return `${short.slice(0, head)}…${short.slice(short.length - tail)}`
 }

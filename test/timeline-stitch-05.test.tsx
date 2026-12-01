@@ -35,7 +35,7 @@ function drawInspector(event: RedLogEvent, onOpenInActivity?: (id: string, ts: n
       <TimelineDetailBar
         event={event} pluginTypes={[]} titleOf={(e) => String(e.data?.command ?? e.id)} t={(k: string) => k}
         onOpenInActivity={onOpenInActivity}
-        bodyOpen={false} onToggleBody={vi.fn()} onOpenReader={vi.fn()}
+        onToggleBody={vi.fn()} onOpenReader={vi.fn()}
       />
     </I18nProvider>
   )
