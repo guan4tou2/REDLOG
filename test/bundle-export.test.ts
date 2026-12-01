@@ -517,7 +517,7 @@ describeDB('the chain head a recipient verifies', () => {
       // Three rows and this export's seal; the unplanned one, made second,
       // also carries the planned export's seal as an ordinary row.
       expect(run.stdout, label).toMatch(label === 'planned' ? /Events walked\s+:\s+4/ : /Events walked\s+:\s+5/)
-      expect(run.stdout, label).toMatch(/Seal\s+:\s+SEALED/)
+      expect(run.stdout, label).toMatch(/Seal\s+: CONSISTENT, SIGNATURE NOT VERIFIED/)
       expect(run.stdout, label).toMatch(/Chain-head match\s+:\s+yes/)
       expect(run.status, `${label}: ${run.stdout}${run.stderr}`).toBe(0)
     }

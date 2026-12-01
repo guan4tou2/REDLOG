@@ -585,7 +585,7 @@
     "sealVersion": 1,
     "exportId": "00000000-0000-4000-8000-000000000043",
     "bundleVersion": 4,
-    "manifestSha256": "bfa0126ada92acdaa4ae4a838037cbb56073f67eb91b1bba1385d67cdaec9af0",
+    "manifestSha256": "14e53ee25eb4a6292aaebc27d78c0c1e182f8c7c6aca5804ccdb42b95614fe5d",
     "events": {
      "count": 18,
      "bytes": 20375,
@@ -979,8 +979,8 @@
    },
    "bundleEvents": {
     "bytes": 21712,
-    "sha256": "e6c82fd87c9f5677a7535e187a0d21d538b729aff78afb08d4c650a440c43a8b",
-    "normalizedSha256": "23e3407b423a7ebc59c311800c06d33e22245d5c83fea0f600d7b3221173ba5b",
+    "sha256": "66346ba28f5dc85ca6b1dad51429763b2d4c1336ed1d7973053be7e69b92e385",
+    "normalizedSha256": "254d358c3dc04e0ee50d30a5ea7796eca42b9e0912838dfb8061878da08ce44a",
     "rows": 19
    },
    "bundleLogged": {
@@ -1002,16 +1002,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "39ff9d25b589879914bc6185ec2ada51c85055d61f474b3f61ff4b75879dacd4"
+   "bundleVerifierSha256": "b1453430e021d93bd579e03193eff7e98442b9b6e0df16f769fdb90ad71370e3"
   },
   "final": {
    "json": {
     "rows": 28,
-    "normalizedSha256": "10a02314d4fa15ffe1b16be09484709a6616c86750875a8dfadbe1d1d5c709ef"
+    "normalizedSha256": "8f76493a291ede10fb833090668a13b1536996f9daae5db8f1961348c606d43a"
    },
    "ndjson": {
     "rows": 28,
-    "normalizedSha256": "10a02314d4fa15ffe1b16be09484709a6616c86750875a8dfadbe1d1d5c709ef"
+    "normalizedSha256": "8f76493a291ede10fb833090668a13b1536996f9daae5db8f1961348c606d43a"
    }
   }
  }

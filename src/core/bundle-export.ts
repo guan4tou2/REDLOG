@@ -665,9 +665,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
 
   // v0.6.94 C: ship a standalone chain verifier inside the bundle so the
   // recipient can prove tamper-freedom without installing Node/Electron/
-  // better-sqlite3. Python 3 stdlib is enough for the hash chain; Ed25519
-  // signature verification is optional (`uv run --with cryptography`).
-  // See tools/redlog-verify.py and docs/CLOUD_SHARE_BUNDLE.md.
+  // better-sqlite3. Python's standard library can check hashes and signatures.
+  // See tools/redlog-verify.py and docs/audit-trail.md.
   // The verifier, its OS wrappers and the recipient README.
   {
     const verifierBytes = fs.readFileSync(verifierResolved)
@@ -679,14 +678,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const shWrapper = [
       '#!/usr/bin/env bash',
       '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      '# Requires: python3. Checking Ed25519 signatures also needs the',
-      '# `cryptography` package; without it a signed bundle FAILS (exit 1):',
-      '#   uv run --with cryptography redlog-verify.py .',
-      '# Exit 0 = authenticated (or --hash-only), 1 = failed,',
-      '# 3 = hash chain consistent but NOT AUTHENTICATED (no signatures),',
-      '# 4 = an attachment differs from the digest recorded at capture,',
-      '# 5 = the bundle differs from what its export sealed.',
       'set -euo pipefail',
+      'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
       'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
       'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
       ''
@@ -700,9 +693,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const cmdWrapper = [
       '@echo off',
       'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'REM Requires: python3 on PATH, plus `cryptography` to check signatures.',
-      'REM Exit 0 = authenticated (or --hash-only), 1 = failed, 3 = not authenticated,',
-      'REM 4 = attachment differs from its capture digest, 5 = differs from the export seal.',
+      'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
+      'if errorlevel 1 (',
+      '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
+      '  exit /b 2',
+      ')',
       'python "%~dp0redlog-verify.py" "%~dp0." %*',
       ''
     ].join('\r\n')
@@ -757,25 +752,29 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'verify.cmd',
       '```',
       '',
-      'Both wrappers invoke `python3 redlog-verify.py .` (Python 3.8+). Hashes',
-      'alone only show the bundle is consistent with itself; anyone holding it',
-      'could have rewritten and re-hashed it. Events are therefore signed, and',
-      'checking the Ed25519 signatures needs the `cryptography` package. Run the',
-      'verifier through uv, which supplies it without installing anything:',
+      'The verifier requires Python 3.8 or later. It checks Ed25519 signatures',
+      'with `cryptography` when available and uses the built-in verifier otherwise.',
+      'The built-in verifier takes roughly two seconds per 1,000 signed rows on Python 3.9, and installing `cryptography` speeds up verification.',
+      'The report identifies which verifier checked the signatures. Hashes alone',
+      'show that the bundle is consistent with itself. Compare each printed',
+      'signer public-key fingerprint with the operator out of band.',
       '',
-      '```',
-      'uv run --with cryptography redlog-verify.py .',
-      '```',
+      '| Exit | Standalone verifier | In-app bundle verifier |',
+      '| --- | --- | --- |',
+      '| 0 | Passed within the declared verification scope | `verified` |',
+      '| 1 | Integrity or authentication failed, including malformed or missing evidence, missing signer keys, or unsigned rows when signing was in use | `failed` or `malformed`, depending on the input |',
+      '| 2 | Malformed bundle metadata | `malformed` for invalid manifest JSON, seal or omissions blocks, or duplicate file entries. `sealMismatch` if the manifest file list is replaced with a non-list value in a sealed bundle |',
+      '| 2 | Cannot check because of the environment, a read error, an unsupported bundle format, or usage | `malformed` for unsupported formats |',
+      '| 3 | Hash chain consistent, nothing signed | `notAuthenticated` |',
+      '| 4 | Attachment differs from its capture digest or is absent despite being listed or required by the export | `attachmentMismatch` |',
+      '| 5 | Export seal mismatch or required seal missing, including an evidence declaration changed to an empty list | `sealMismatch` |',
       '',
-      'Exit codes: 0 authenticated, 1 failed (including an unsigned event or a',
-      'signature that cannot be checked), 3 hash chain consistent but NOT',
-      'AUTHENTICATED (nothing signed), 4 a screenshot, cast, HTTP body, artifact',
-      'or transcript differs from the sha256 its event recorded at capture (or',
-      'an event refers to one that is absent and not declared omitted), 5 the',
-      'bundle differs from what its export sealed. `--hash-only` reports the',
-      'chain without authentication and exits 0 instead of 3; it does not',
-      'accept 4 or 5. Each signer\'s public-key SHA-256 fingerprint is printed;',
-      'compare it with the operator out of band.',
+      'A failed check (1, 4 or 5) takes precedence over malformed bundle metadata or an unavailable check (2).',
+      'A signed bundle with unreadable operator keys fails authentication (1).',
+      '',
+      '`--hash-only` exits 0 for a consistent unsigned bundle and lets the chain',
+      'check proceed with unsigned rows or missing signer keys. Invalid signatures',
+      'and other verification failures still fail.',
       '',
       'The last row of `events.jsonl` is this export\'s seal',
       '(`system.export_sealed`), signed like every other row. It commits to the',

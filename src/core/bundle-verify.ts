@@ -303,7 +303,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (typeof rel === 'string') listed.add(rel)
     if (typeof rel !== 'string' || !rel || !want || SELF.has(rel)) continue
     const file = path.join(dir, rel)
-    if (!fs.existsSync(file)) { filesMissing.push(rel); continue }
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { filesMissing.push(rel); continue }
     const got = opts.selfCheck ? String(want) : hashFile(file).sha256
     actual.set(rel, got)
     if (got !== want) filesBad.push(rel)

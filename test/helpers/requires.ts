@@ -48,6 +48,7 @@ export type Capability =
   | 'bash'
   | 'zsh'
   | 'pwsh'
+  | 'python'
   | 'python-cryptography'
   | 'pty'
   | 'listen'
@@ -55,7 +56,7 @@ export type Capability =
 
 export const CAPABILITIES: readonly Capability[] = [
   'better-sqlite3', 'built-renderer', 'built-main', 'posix-shell', 'bash', 'zsh', 'pwsh',
-  'python-cryptography', 'pty', 'listen', 'electron-runtime'
+  'python', 'python-cryptography', 'pty', 'listen', 'electron-runtime'
 ]
 
 export type Expectation = 'required' | 'absent' | 'unknown'
@@ -133,9 +134,16 @@ const PROBES: Record<Capability, () => Probe> = {
   bash: () => { const r = run('bash', ['-c', 'echo "$BASH_VERSION"']); return { ok: r.ok && r.out !== '', detail: r.out } },
   zsh: () => { const r = run('zsh', ['-c', 'echo "$ZSH_VERSION"']); return { ok: r.ok && r.out !== '', detail: r.out } },
   pwsh: () => { const r = run('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()']); return { ok: r.ok, detail: r.out } },
+  python: () => {
+    for (const py of ['python3', 'python']) {
+      const r = run(py, ['--version'])
+      if (r.ok) return { ok: true, detail: `${py}: ${r.out}` }
+    }
+    return { ok: false, detail: 'no python3 or python on PATH' }
+  },
   'python-cryptography': () => {
     for (const py of ['python3', 'python']) {
-      const r = run(py, ['-c', 'import cryptography; print(cryptography.__version__)'])
+      const r = run(py, ['-I', '-c', 'import cryptography; print(cryptography.__version__)'])
       if (r.ok) return { ok: true, detail: `${py}: cryptography ${r.out}` }
     }
     return { ok: false, detail: 'no python3/python that imports cryptography' }
