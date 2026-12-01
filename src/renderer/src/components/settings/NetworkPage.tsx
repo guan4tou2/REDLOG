@@ -132,6 +132,16 @@ export default function NetworkPage({
           During an engagement that is OPSEC surface, and SS1's operator
           has to be able to see it, not discover it in a packet capture. */}
       <FieldGroup title={t('settings.ownTraffic')}>
+        {/* Offline first: it turns off every request the fields under it
+            tune, so it is the one to find without reading the others. */}
+        <div>
+          <CheckRow
+            checked={config.network.offline === true}
+            onChange={(offline) => setConfig({ ...config, network: { ...config.network, offline } })}
+            label={t('settings.offline')}
+          />
+          <p className={`text-xs text-redlog-text-faint ${PROSE_WIDTH}`}>{t('settings.offlineHint')}</p>
+        </div>
         <div>
           <label className="block text-xs text-redlog-text-dim mb-1">{t('settings.ipMode')}</label>
           <div className="flex flex-wrap gap-1">
@@ -148,14 +158,6 @@ export default function NetworkPage({
             ))}
           </div>
           <p className="text-xs text-redlog-text-faint mt-1">{t('settings.ipModeHint')}</p>
-        </div>
-        <div>
-          <CheckRow
-            checked={config.network.offline === true}
-            onChange={(offline) => setConfig({ ...config, network: { ...config.network, offline } })}
-            label={t('settings.offline')}
-          />
-          <p className={`text-xs text-redlog-text-faint ${PROSE_WIDTH}`}>{t('settings.offlineHint')}</p>
         </div>
         {/* Every platform: off keeps the SSID off every surface (main drops it
             before the HUD sees it). Only macOS also needs Location Services. */}

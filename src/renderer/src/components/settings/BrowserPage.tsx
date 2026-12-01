@@ -54,19 +54,21 @@ export default function BrowserPage({
   }
   return (
     <>
-      <div className="mb-4">
-        <Button level="secondary" aria-expanded={verify} aria-controls="http-verification-panel" onClick={() => setVerify(open => !open)}>{t('firstRun.http.verifySettings')}</Button>
-        {verify && <div id="http-verification-panel" className="mt-3"><HttpCaptureStep onPrepare={() => setPreparing(true)} /></div>}
-      </div>
       {preparing && <RuntimePreparation source="web" onClose={() => setPreparing(false)} />}
-      <BrowserPanel t={t} config={config} setConfig={setConfig} />
-      {hook.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-danger">
-        {hook.state.error} <Button size="compact" level="quiet" onClick={hook.retry}>{t('common.retry')}</Button>
-      </div>}
-      {hook.state.value && <details className="mb-4">
-        <summary className="min-h-8 cursor-pointer text-xs text-redlog-text content-center">{t('settings.hookOptionalSteps')}</summary>
-        <SetupAndTeardown setup={hook.state.value.manualSteps} teardown={hook.state.value.removalSteps} t={t} />
-      </details>}
+      <BrowserPanel t={t} config={config} setConfig={setConfig}
+        afterState={<div>
+          <Button level="secondary" aria-expanded={verify} aria-controls="http-verification-panel" onClick={() => setVerify(open => !open)}>{t('firstRun.http.verifySettings')}</Button>
+          {verify && <div id="http-verification-panel" className="mt-3"><HttpCaptureStep onPrepare={() => setPreparing(true)} /></div>}
+        </div>}
+        afterListener={<>
+          {hook.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-danger">
+            {hook.state.error} <Button size="compact" level="quiet" onClick={hook.retry}>{t('common.retry')}</Button>
+          </div>}
+          {hook.state.value && <details>
+            <summary className="min-h-8 cursor-pointer text-xs text-redlog-text content-center">{t('settings.hookOptionalSteps')}</summary>
+            <SetupAndTeardown setup={hook.state.value.manualSteps} teardown={hook.state.value.removalSteps} t={t} />
+          </details>}
+        </>} />
       <FieldGroup title={t('settings.cdp')}>
         <p className="text-xs text-redlog-text-faint mb-2">
           {t('settings.cdpHint', { command: chromeCommand, port })}

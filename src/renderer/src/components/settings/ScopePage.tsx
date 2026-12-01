@@ -87,14 +87,10 @@ export default function ScopePage({
 }): JSX.Element {
   return (
     <>
-      <FieldGroup title={t('settings.scopeEnforcement')}>
-        <CheckRow
-          checked={config.scope.warnOnViolation !== false}
-          onChange={(on) => setConfig({ ...config, scope: { ...config.scope, warnOnViolation: on } })}
-          label={t('settings.warnOnViolation')}
-        />
-        <p className="text-xs text-redlog-text-faint mt-1 leading-relaxed">{t('settings.warnOnViolationHint')}</p>
-      </FieldGroup>
+      {/* In the order the operator works: say what is in, say what is out, try
+          a host against both, then choose what happens when something falls
+          outside. The warning switch used to lead the page, above the lists
+          it has nothing to act on until they are filled. */}
       <FieldGroup title={t('settings.inScopeTargets')}>
         <ListField
           key={candidate ?? 'no-candidate'}
@@ -117,6 +113,14 @@ export default function ScopePage({
         />
       </FieldGroup>
       <ScopeTester targets={config.scope.targets} excludeTargets={config.scope.excludeTargets} t={t} />
+      <FieldGroup title={t('settings.scopeEnforcement')}>
+        <CheckRow
+          checked={config.scope.warnOnViolation !== false}
+          onChange={(on) => setConfig({ ...config, scope: { ...config.scope, warnOnViolation: on } })}
+          label={t('settings.warnOnViolation')}
+        />
+        <p className="text-xs text-redlog-text-faint mt-1 leading-relaxed">{t('settings.warnOnViolationHint')}</p>
+      </FieldGroup>
       <FieldGroup title={t('settings.personalDomains')}>
         <ListField
           label={t('settings.personalDomainsLabel')}

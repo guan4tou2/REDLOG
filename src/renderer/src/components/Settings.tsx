@@ -34,24 +34,42 @@ interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
 /** The settings home: blocks of one-line rows, each the page's own name (the
  *  same string as the page's heading), the page's current value when it is
  *  cheap and certain, and `›`. */
-const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'other'; rows: HomeRow[] }> = [
+const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeRow[] }> = [
+  // What has to be connected before anything is recorded, in the order it is
+  // connected: the shell, then HTTP, then the sources that are optional.
   { key: 'capture', rows: [
     { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
   ] },
+  // What is stored in this project's own file. Retention is: it sat under
+  // "other" with no scope beside it.
   { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'loot', label: 'settings.pageLoot', badge: 'project' }
+    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'loot', label: 'settings.pageLoot', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'project' }
   ] },
-  { key: 'other', rows: [
-    { id: 'plugins', label: 'settings.pagePlugins' }, { id: 'retention', label: 'settings.pageRetention' }, { id: 'general', label: 'settings.pageGeneral' }, { id: 'hud', label: 'settings.pageHud' }, { id: 'about', label: 'settings.pageAbout' }
+  // What belongs to this machine whichever project is open, the version last.
+  { key: 'machine', rows: [
+    { id: 'general', label: 'settings.pageGeneral' }, { id: 'hud', label: 'settings.pageHud' }, { id: 'plugins', label: 'settings.pagePlugins' }, { id: 'about', label: 'settings.pageAbout' }
   ] }
 ]
 
-/** Counts the home shows that need a read from main. `null` is "not known":
- *  still loading, or the read failed — never drawn as 0. Read again each time
- *  the home list is shown, so a plugin installed a moment ago is counted. */
-function useHomeCounts(onHome: boolean): { lootRules: Array<{ id: string }> | null; plugins: number | null } {
+const CAPTURE_STATES = ['stopped', 'starting', 'running', 'unavailable', 'failed'] as const
+type CaptureState = typeof CAPTURE_STATES[number]
+interface HomeReads {
+  lootRules: Array<{ id: string }> | null
+  plugins: number | null
+  /** The shell hooks that are installed, by id and name; [] is "none". */
+  shells: Array<{ id: string; name: string }> | null
+  capture: { state: CaptureState; listener: string | null } | null
+}
+
+/** What the home shows that needs a read from main. `null` is "not known":
+ *  still loading, or the read failed — never drawn as 0 or as "stopped". Read
+ *  again each time the home list is shown, so a plugin installed or a hook
+ *  connected a moment ago is counted. */
+function useHomeCounts(onHome: boolean): HomeReads {
   const [lootRules, setLootRules] = useState<Array<{ id: string }> | null>(null)
   const [plugins, setPlugins] = useState<number | null>(null)
+  const [shells, setShells] = useState<HomeReads['shells']>(null)
+  const [capture, setCapture] = useState<HomeReads['capture']>(null)
   useEffect(() => {
     if (!onHome) return
     let live = true
@@ -62,13 +80,30 @@ function useHomeCounts(onHome: boolean): { lootRules: Array<{ id: string }> | nu
     Promise.resolve().then(() => window.redlog.plugins.list() as Promise<unknown>)
       .then((r) => { if (live) setPlugins(Array.isArray(r) ? r.filter((p) => !isHiddenPlugin(p as { id: string; status: string })).length : null) },
         () => { if (live) setPlugins(null) })
+    // The same two reads the pages behind these rows make, so the row cannot
+    // say something its page does not.
+    Promise.resolve().then(() => window.redlog.hooks.detect() as Promise<unknown>)
+      .then((r) => {
+        if (!live) return
+        setShells(Array.isArray(r)
+          ? (r as HookInfo[]).filter((h) => h.builtin && h.id !== 'mitmproxy' && h.installed).map((h) => ({ id: h.id, name: h.name }))
+          : null)
+      }, () => { if (live) setShells(null) })
+    Promise.resolve().then(() => window.redlog.httpCapture.status() as Promise<{ state?: unknown; url?: unknown } | null>)
+      .then((r) => {
+        if (!live) return
+        const state = CAPTURE_STATES.find((known) => known === r?.state)
+        let listener: string | null = null
+        if (typeof r?.url === 'string') { try { listener = new URL(r.url).host } catch { listener = r.url } }
+        setCapture(state ? { state, listener } : null)
+      }, () => { if (live) setCapture(null) })
     return () => { live = false }
   }, [onHome])
-  return { lootRules, plugins }
+  return { lootRules, plugins, shells, capture }
 }
 
 function SettingsHomeRow({ row, title, value, onOpen, t }: {
-  row: HomeRow; title: string; value: string | null; onOpen: () => void; t: (k: string, v?: Record<string, string | number>) => string
+  row: HomeRow; title: string; value: HomeValue | null; onOpen: () => void; t: (k: string, v?: Record<string, string | number>) => string
 }): JSX.Element {
   return (
     <button
@@ -80,30 +115,51 @@ function SettingsHomeRow({ row, title, value, onOpen, t }: {
         <span data-testid={`settings-home-title-${row.id}`} className="text-sm font-medium text-redlog-text truncate" title={title}>{title}</span>
         {row.badge && <span className="shrink-0 text-xs px-1.5 rounded border border-redlog-border-subtle text-redlog-text-dim">{t(`settings.home.badge.${row.badge}`)}</span>}
       </span>
-      {value && <span className="shrink-0 text-xs text-redlog-text-dim tabular-nums">{value}</span>}
+      {value && <span data-testid={`settings-home-value-${row.id}`} className={`shrink-0 text-xs tabular-nums ${value.attention ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{value.text}</span>}
       <span aria-hidden="true" className="shrink-0 text-xs text-redlog-text-dim">›</span>
     </button>
   )
 }
 
+/** `attention` marks a state the operator came here to fix: a source that is
+ *  not connected or not working. It is the row to open, so it is not dim. */
+interface HomeValue { text: string; attention?: boolean }
+
 /** A home row's current value, or null when there is none cheap and certain
- *  to show. Config values come from the read this page already made; counts
+ *  to show. Config values come from the read this page already made; values
  *  that needed their own read show nothing until that read has succeeded. */
-function homeValue(id: SettingsPage, config: ConfigState, counts: { lootRules: Array<{ id: string }> | null; plugins: number | null },
-  t: (k: string, v?: Record<string, string | number>) => string): string | null {
+function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, platform: string | undefined,
+  t: (k: string, v?: Record<string, string | number>) => string): HomeValue | null {
   switch (id) {
-    case 'scope': return t('settings.home.scope.status', { n: config.scope?.targets?.length ?? 0, m: config.scope?.excludeTargets?.length ?? 0 })
-    case 'loot': {
-      if (!counts.lootRules) return null
-      const off = new Set(config.loot?.disabledRules ?? [])
-      return t('settings.home.value.lootRules', { n: counts.lootRules.filter((r) => !off.has(r.id)).length })
+    case 'hooks': {
+      if (!reads.shells) return null
+      if (reads.shells.length === 0) return { text: t('settings.home.value.hooksNone'), attention: true }
+      // Named as the page names them: bash on Windows is Git Bash there.
+      const names = reads.shells.map((h) => (h.id === 'shell-bash' && platform === 'win32' ? t('settings.hookName.gitBash') : h.name))
+      return { text: t('settings.home.value.hooks', { names: names.join(t('settings.home.value.listSeparator')) }) }
     }
-    case 'plugins': return counts.plugins === null ? null : t('settings.home.value.plugins', { n: counts.plugins })
+    case 'browser': {
+      if (!reads.capture) return null
+      const { state, listener } = reads.capture
+      const said = t(`httpCapture.state.${state}`)
+      return { text: state === 'running' && listener ? `${said} · ${listener}` : said, attention: state === 'failed' || state === 'unavailable' }
+    }
+    case 'scope': return { text: t('settings.home.scope.status', { n: config.scope?.targets?.length ?? 0, m: config.scope?.excludeTargets?.length ?? 0 }) }
+    case 'network': {
+      const lists = t('settings.home.value.ipLists', { n: config.network?.whitelist?.length ?? 0, m: config.network?.blacklist?.length ?? 0 })
+      return { text: config.network?.offline === true ? `${lists} · ${t('settings.offline')}` : lists }
+    }
+    case 'loot': {
+      if (!reads.lootRules) return null
+      const off = new Set(config.loot?.disabledRules ?? [])
+      return { text: t('settings.home.value.lootRules', { n: reads.lootRules.filter((r) => !off.has(r.id)).length }) }
+    }
+    case 'plugins': return reads.plugins === null ? null : { text: t('settings.home.value.plugins', { n: reads.plugins }) }
     case 'retention': {
       const days = config.retention?.loggedTier?.keepDays
-      return typeof days === 'number' && days > 0 ? t('settings.home.value.days', { n: days }) : null
+      return typeof days === 'number' && days > 0 ? { text: t('settings.home.value.days', { n: days }) } : null
     }
-    case 'about': return `v${__APP_VERSION__}`
+    case 'about': return { text: `v${__APP_VERSION__}` }
     default: return null
   }
 }
@@ -420,7 +476,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
                       {rows.map((row) => (
                         <SettingsHomeRow key={row.id} row={row} t={t}
                           title={pageLabel.get(row.id) ?? row.id}
-                          value={homeValue(row.id, config, homeCounts, t)}
+                          value={homeValue(row.id, config, homeCounts, window.redlog.platform, t)}
                           onOpen={() => setTab(row.id)} />
                       ))}
                     </div>
