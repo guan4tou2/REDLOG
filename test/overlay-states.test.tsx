@@ -75,6 +75,40 @@ it('keeps the details open while the IP is exposed, and says why', async () => {
   expect(screen.queryByTestId('hud-add-marker')).not.toBeNull()
 })
 
+// Main refuses click-through while the IP is exposed, and exposure holds the
+// details open whatever "keep expanded" says. Both controls looked as they
+// always do and did nothing; they are marked held, and each says why.
+it('marks click-through and keep-expanded as held while the IP is exposed', async () => {
+  install({ safety: 'exposed' }); mount()
+  const through = await screen.findByTestId('hud-pass-through')
+  const keep = screen.getByTestId('hud-keep-open')
+  await act(async () => {})
+  for (const control of [through, keep]) {
+    expect(control.getAttribute('aria-disabled')).toBe('true')
+    expect(control.style.opacity).toBe('0.45')
+  }
+  fireEvent.click(through)
+  expect((window.redlog.overlay.setPassThrough as unknown as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
+  fireEvent.click(keep)
+  expect(keep.getAttribute('aria-pressed')).toBe('false')
+  expect(keep.getAttribute('title')).toBe('Details stay open while the external IP is exposed')
+  fireEvent.focus(through)
+  expect((await screen.findByTestId('hud-pass-through-hint')).textContent).toBe('Click-through stays off while the external IP is exposed')
+})
+
+it('leaves both controls as they were when the IP is not exposed', async () => {
+  install({ safety: 'safe' }); mount()
+  fireEvent.click(await screen.findByTestId('hud-expand'))
+  const through = await screen.findByTestId('hud-pass-through')
+  const keep = screen.getByTestId('hud-keep-open')
+  expect(through.getAttribute('aria-disabled')).toBeNull()
+  expect(keep.getAttribute('aria-disabled')).toBeNull()
+  fireEvent.click(keep)
+  expect(keep.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(through)
+  expect((window.redlog.overlay.setPassThrough as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(true)
+})
+
 it('does not auto-collapse while a marker is being written', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   install(); mount()

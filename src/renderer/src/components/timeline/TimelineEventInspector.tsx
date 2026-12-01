@@ -1,4 +1,5 @@
 import { Button } from '../Button'
+import { titleWithoutExit } from '../../lib/timelineCard'
 import { writeClipboard } from '../../lib/clipboard'
 import { toast } from '../Toast'
 // The Timeline's detail panel body: everything shown for the selected event,
@@ -176,7 +177,10 @@ export function TimelineEventInspector({
           land first and the operator read the panel top to bottom every
           time. `break-all` because a URL with a query string is longer than
           any pane. */}
-      <p className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleOf(event)}</p>
+      {/* Without the ` → exit N` a finished command's title ends with: the
+          exit code is a row of this pane's own fields, and a fact on the bar
+          above it. It was said three times within one screen. */}
+      <p data-testid="timeline-detail-headline" className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleWithoutExit(titleOf(event), event.data?.exit_code)}</p>
       {/* The facts, as label/value rather than prose.
           `目標：10.0.4.12` reads as a sentence and scans as nothing: every
           line began with a different word at a different length, so finding

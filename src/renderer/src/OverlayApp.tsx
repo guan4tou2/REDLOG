@@ -25,6 +25,8 @@ const CORNERS: React.CSSProperties[] = [
 const BAR_MIN_H = 42
 
 /** Text for assistive tech only: in the accessibility tree, not on screen. */
+/** A control that is held by the state the HUD is in: there, and not available. */
+const BLOCKED: React.CSSProperties = { opacity: 0.45, cursor: 'default' }
 const SR_ONLY: React.CSSProperties = {
   position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden',
   clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0
@@ -313,6 +315,9 @@ export default function OverlayApp(): JSX.Element {
   const markChord = isMac ? '⌘⇧M' : 'Ctrl+Shift+M'
   // RedLog lives in the menu bar on macOS and in the tray elsewhere.
   const placeKey = (key: string): string => isMac ? key : `${key}Tray`
+  // What hovering or focusing the click-through button says: how to get out of
+  // it, or, while the IP is exposed, that it is not to be had.
+  const ptSays = status?.ipSafety === 'exposed' ? t('overlay.passThroughBlocked') : t(placeKey('overlay.passThroughHint'), { chord: ptChord })
 
   // The newest by time, not by position: nothing promises the list is ordered.
   const latestPivot = pivots.reduce<(typeof pivots)[number] | undefined>((a, p) => (!a || p.ts > a.ts ? p : a), undefined)
@@ -599,28 +604,34 @@ export default function OverlayApp(): JSX.Element {
                   type="button"
                   className="hudBtn"
                   data-testid="hud-pass-through"
-                  onClick={() => window.redlog.overlay.setPassThrough!(true)}
+                  // Main refuses click-through while the IP is exposed (§8). The
+                  // button used to look as it always does and do nothing; it
+                  // says so instead, as the collapse button beside it does.
+                  aria-disabled={exposedNow ? true : undefined}
+                  onClick={() => { if (!exposedNow) void window.redlog.overlay.setPassThrough!(true) }}
                   onMouseEnter={() => { if (!passThrough) setPtHover(true) }}
                   onMouseLeave={() => setPtHover(false)}
                   onFocus={() => { if (!passThrough) setPtFocus(true) }}
                   onBlur={() => setPtFocus(false)}
                   aria-describedby={ptExplain ? 'hud-pt-explain' : 'hud-pt-desc'}
-                  style={textBtn}
+                  style={{ ...textBtn, ...(exposedNow ? BLOCKED : {}) }}
                 >
                   {t('overlay.passThrough')}
                 </button>
                 {/* The same explanation for assistive tech while the line is not
                     on screen; no `title`, which would say it a second time. */}
-                {!ptExplain && <span id="hud-pt-desc" style={SR_ONLY}>{t(placeKey('overlay.passThroughHint'), { chord: ptChord })}</span>}
+                {!ptExplain && <span id="hud-pt-desc" style={SR_ONLY}>{ptSays}</span>}
                 {/* Keep expanded: controls the 8s auto-collapse. The box glyph
                     carries the state in words, not only the underline. */}
                 <button
                   type="button"
                   className="hudBtn"
                   data-testid="hud-keep-open"
-                  onClick={() => setPinned((p) => !p)}
-                  style={{ ...textBtn, ...(pinned ? on : {}) }}
-                  title={pinned ? t('overlay.keepOpenOnHint') : t('overlay.keepOpenOffHint')}
+                  // Exposure holds the details open whatever this says.
+                  aria-disabled={exposedNow ? true : undefined}
+                  onClick={() => { if (!exposedNow) setPinned((p) => !p) }}
+                  style={{ ...textBtn, ...(pinned ? on : {}), ...(exposedNow ? BLOCKED : {}) }}
+                  title={exposedNow ? t('overlay.collapseBlocked') : pinned ? t('overlay.keepOpenOnHint') : t('overlay.keepOpenOffHint')}
                   aria-pressed={pinned}
                 >
                   {pinned ? '☑' : '☐'} {t('overlay.keepOpen')}
@@ -628,7 +639,7 @@ export default function OverlayApp(): JSX.Element {
               </div>
               {ptExplain && (
                 <p id="hud-pt-explain" data-testid="hud-pass-through-hint" style={{ ...noDrag, ...note, color: HUD.muted }}>
-                  {t(placeKey('overlay.passThroughHint'), { chord: ptChord })}
+                  {ptSays}
                 </p>
               )}
             </div>
