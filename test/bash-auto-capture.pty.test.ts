@@ -280,3 +280,34 @@ describeShell(`a pty-class command in bash is marked as not PTY-recorded (${targ
     }
   })
 })
+
+// #850, the half bash 3.2 can show (it has no `|&`): a pager in a later command
+// of the line was relayed, because the line was classified by its first word.
+// Its stderr was then a pty nobody types into, and `q` went nowhere.
+describeShell(`a pager in a later command of the line can be left (${target.label})`, () => {
+  it('draws, leaves on q, and the next command runs', async () => {
+    const collector = await startCollector('pager-850')
+    const line = 'cd /tmp; less $HOME/f300.txt'
+    try {
+      const run = await runZsh(target, {
+        shellKind: 'bash',
+        rc: `seq 1 300 > $HOME/f300.txt\nexport LESS=\nsource ${hookPath(target, 'shell-bash-hook.sh')}`,
+        commands: [
+          // The pager has drawn its first screen: line 12 is on it.
+          { line, until: '12', timeout: 20 },
+          // Returns when the prompt is back.
+          { raw: 'q' },
+          'echo after-pager'
+        ],
+        redlog: { port: collector.port, token: 'pager-850' },
+        timeoutSeconds: 20
+      })
+      expect(run.ok, run.error).toBe(true)
+      expect(run.steps[run.steps.length - 1].output).toContain('after-pager')
+      const start = collector.events.find((e) => e.data.subtype === 'command_start' && e.data.command === line)
+      expect(start?.data.class, 'the line was relayed').toBe('native')
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+})
