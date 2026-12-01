@@ -394,12 +394,6 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
 const nestedPty = process.platform === 'win32' ? it.skip :
   requires('pty').ok && requires('zsh').ok ? it : it.skip
 
-nestedPty.each([
-  ['bash', 'zsh', 'bash'],
-  ['bash', 'bash', 'bash']
-] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
-  await expectNestedShells(target!, [a, b, c])
-}, 110_000)
 // DIAGNOSTIC, temporary: which of the adapter and the moment the Ctrl-C is sent
 // decides whether an idle prompt comes back after it (CI's bash 5.3).
 nestedPty.each([
@@ -426,6 +420,13 @@ nestedPty.each([
   expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
 }, 80_000)
 
+nestedPty.each([
+  ['bash', 'bash', 'bash'],
+  ['bash', 'zsh', 'bash'],
+  ['bash', 'zsh', 'zsh']
+] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
+  await expectNestedShells(target!, [a, b, c])
+}, 110_000)
 // These checks compare shell behaviour on every Bash. Where the system
 // interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
 const systemBash32 = process.platform !== 'win32'
