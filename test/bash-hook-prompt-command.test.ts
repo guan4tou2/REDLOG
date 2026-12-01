@@ -235,7 +235,8 @@ describe.skipIf(process.platform === 'win32')('bash adapter with another tool\'s
   const chainedTrap = '_redlog_debug_trap "DOLLAR?" "DOLLAR_"'
 
   it('installs exactly its own trap when there was none, and records in full', () => {
-    expect(ourTrap(trapBody(runRaw(null, [SHOW])))).toBe(alone)
+    // `trap -p` shows the body as it is; the PLAN lines below print `$` as DOLLAR.
+    expect(ourTrap(trapBody(runRaw(null, [SHOW]))).replace(/\$/g, 'DOLLAR')).toBe(alone)
     expect(dispositions(runRaw(null, typed))).toEqual(typed.map((c) => [c, 'interactive']))
   })
 
