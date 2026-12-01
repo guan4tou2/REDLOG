@@ -290,6 +290,25 @@ class Session:
         self.buffer = rest
         return before + needle
 
+    def terminal_state(self):
+        """The terminal's owner and modes, and every process in its session."""
+        lines = []
+        shell = self.proc.pid
+        lines.append("[terminal] shell pid=%d foreground pgrp=%d" % (shell, os.tcgetpgrp(self.master)))
+        lflag = termios.tcgetattr(self.master)[3]
+        lines.append("[terminal] modes: " + " ".join(
+            ("" if lflag & getattr(termios, name) else "-") + name.lower()
+            for name in ("ICANON", "ECHO", "ISIG", "NOFLSH", "TOSTOP")))
+        listing = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,pgid=,sess=,stat=,args="],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.splitlines()
+        for row in listing:
+            cols = row.split(None, 5)
+            if len(cols) == 6 and cols[3] == str(shell):
+                lines.append("[terminal] pid=%s ppid=%s pgid=%s stat=%s %s" % (cols[0], cols[1], cols[2], cols[4], cols[5][:160]))
+        return "\n".join(lines)
+
     def step(self, spec):
         if "promptLevel" in spec:
             line = spec.get("line")
@@ -441,6 +460,13 @@ def main():
         report["ok"] = True
     except Exception as exc:  # reported, never raised: the caller wants the transcript
         report["error"] = "{}: {}".format(type(exc).__name__, exc)
+        # What the terminal looked like when the step gave up, taken before
+        # `close` types `exit` into it. A timeout alone says a prompt did not
+        # come; this says who the terminal belonged to and how it was set.
+        try:
+            report["error"] += "\n" + session.terminal_state()
+        except Exception as state_exc:
+            report["error"] += "\n[terminal state unavailable: {}]".format(state_exc)
     finally:
         try:
             report["exit_code"] = session.close()
