@@ -1,20 +1,19 @@
 import type { ContentAnchor } from '../../../core/content-contract'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { ChevronDown, ChevronUp, Flag } from 'lucide-react'
 import { useI18n } from '../i18n'
-import { useFocusTrap } from '../lib/useFocusTrap'
 import { formatTime, formatWhen } from '../lib/time'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import type { MarkEventAnchor } from '../lib/markAnchor'
+import { FIELD_FOCUS_RING } from './Button'
+import { IconButton } from './IconButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
 
-const SEVERITIES = ['info', 'important', 'critical'] as const
-const CATEGORIES = [
-  'initial_access', 'privilege_escalation', 'lateral_movement',
-  'exfiltration', 'persistence', 'key_step', 'failed_attempt', 'custom'
-] as const
-
 interface EventMarkerProps {
   onClose: () => void
+  /** The event the page has selected. The mark cites it and is placed at its
+   *  time; with none, the mark is made now. */
+  anchor?: MarkEventAnchor | null
   // v0.6.87 C1: when set, marker is stamped "for" this wall-clock timestamp
   // (usually from a right-click on Timeline at a specific position). The
   // chain event is still created at Date.now() — timestamp forging would
@@ -24,84 +23,110 @@ interface EventMarkerProps {
   /** A frame the shortcut took before RedLog came forward (UI/UX audit F2). */
   contentAnchor?: ContentAnchor
   heldFrame?: string
-  /** What was typed when the dialog was last dismissed with Escape or a click
-   *  outside; the owner holds it for the open project. */
+  /** What was typed when the row was last dismissed with Escape; the owner
+   *  holds it for the open project. */
   draft?: MarkerDraft | null
-  /** The draft to keep, or null once it is saved or cancelled. */
+  /** The draft to keep, or null once it is saved. */
   onDraftChange?: (draft: MarkerDraft | null) => void
 }
 
 export interface MarkerDraft { title: string; notes: string }
 
-/** Stored when the title is left empty. Not translated and not timed: the title
- *  is inside the row's hash, so it must read the same in every locale, display
- *  zone and machine. The row carries its own time. */
-const UNTITLED_MARK = 'Mark'
+/** The time of saving, drawn beside 「現在」 and kept current while the row is
+ *  open. Its own component so a tick redraws this span and not the row. */
+function NowTime(): JSX.Element {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  return <time className="font-mono tabular-nums">{formatTime(now, { seconds: true })}</time>
+}
 
-export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAnchor, draft, onDraftChange }: EventMarkerProps): JSX.Element {
+/** What the mark will be attached to, in one truncating line. */
+function MarkAnchorLabel({ anchor, atTimestamp, content }: { anchor?: MarkEventAnchor | null; atTimestamp?: number; content: boolean }): JSX.Element {
+  const { t } = useI18n()
+  let text: string
+  let body: JSX.Element
+  if (content) {
+    text = t('marker.anchor.selection')
+    body = <>{text}</>
+  } else if (atTimestamp) {
+    text = t('marker.atTimestamp', { time: formatWhen(atTimestamp, { seconds: true }) })
+    body = <>{text}</>
+  } else if (anchor) {
+    const when = formatWhen(anchor.ts, { seconds: true })
+    text = `${when} ${anchor.title}`
+    body = <><time className="font-mono tabular-nums">{when}</time> {anchor.title}</>
+  } else {
+    text = t('marker.anchor.now')
+    body = <>{text} <NowTime /></>
+  }
+  return <span data-testid="mark-anchor" title={text} className="min-w-0 shrink truncate text-redlog-text-dim">{body}</span>
+}
+
+export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, contentAnchor, draft, onDraftChange }: EventMarkerProps): JSX.Element {
   const [title, setTitle] = useState(draft?.title ?? '')
   const [notes, setNotes] = useState(draft?.notes ?? '')
   const [url, setUrl] = useState('')
-  const [severity, setSeverity] = useState<string>('info')
-  const [category, setCategory] = useState<string>('custom')
   const [withScreenshot, setWithScreenshot] = useState(false)
+  // Kept notes are shown, not held out of sight: what a save writes is on screen.
+  const [moreOpen, setMoreOpen] = useState(() => (draft?.notes ?? '').trim() !== '')
   const [saving, setSaving] = useState(false)
   const { t } = useI18n()
 
-  // Prefilled once from the browser connector, then left alone. A poll would
-  // fight the operator: they open the dialog BECAUSE of the page they are on,
-  // and a later refresh would overwrite what they came to record. Silent on
-  // failure — no connector is the normal case.
+  // The page's address is offered when the options are opened, where it can be
+  // seen, and once: a poll would overwrite what the operator came to record.
+  // It used to be fetched as the dialog opened, and the dialog showed it. A
+  // row whose options are closed would write an address nobody looked at into
+  // the chain, so a closed row writes none (see the save). Silent on failure:
+  // no connector is the normal case.
+  const offered = useRef(false)
   useEffect(() => {
+    if (!moreOpen || offered.current) return
+    offered.current = true
     void window.redlog.cdp.getTab()
-      .then((tab) => { if (tab?.url) setUrl(tab.url) })
+      .then((tab) => { const offer = tab?.url; if (offer) setUrl((typed) => typed || offer) })
       .catch(() => { /* no browser connected */ })
-  }, [])
+  }, [moreOpen])
 
-  // The dialog used to focus itself once and stop there, so Tab walked out
-  // into the page behind it (§4). Trap it, and take Escape at the window
-  // rather than from a keydown on the backdrop — the backdrop only sees the
-  // key if focus happens to be inside it, which is exactly the case that was
-  // broken. Backdrop click still covers mouse dismiss.
-  // Escape and the backdrop close the dialog and hand the typed title and notes
-  // to the owner, so opening it again shows them. Save and Cancel drop them.
-  const hasDraft = title.trim() !== '' || notes.trim() !== ''
-  const dismiss = useCallback((): void => {
-    onDraftChange?.(hasDraft ? { title, notes } : null)
-    onClose()
-  }, [onClose, onDraftChange, hasDraft, title, notes])
-  const cancel = (): void => { onDraftChange?.(null); onClose() }
-  const dialogRef = useRef<HTMLDivElement | null>(null)
   const titleRef = useRef<HTMLInputElement | null>(null)
-  useFocusTrap(dialogRef, true, titleRef)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      // Escape that cancels an input-method candidate is not a dismiss.
-      if (e.key !== 'Escape' || isComposing(e)) return
-      // This Escape is the dialog's and closes nothing behind it.
-      e.preventDefault(); e.stopPropagation()
-      dismiss()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [dismiss])
+  useEffect(() => { titleRef.current?.focus() }, [])
+
+  // Escape closes the row and hands what was typed to the owner, so opening it
+  // again shows it. The page behind stays usable, so only an Escape pressed in
+  // the row is the row's.
+  const dismiss = (): void => {
+    const kept = title.trim() !== '' || notes.trim() !== ''
+    onDraftChange?.(kept ? { title, notes } : null)
+    onClose()
+  }
 
   const handleSave = async () => {
-    if (saving) return
+    const text = title.trim()
+    if (saving || !text) return
     setSaving(true)
     const ts = formatTime(Date.now(), { seconds: true })
     let markerEvent: { id?: string } | null = null
+    // A fragment of content, then a time the operator pointed at, then the
+    // selected event, else now. Only the selected event is cited as a cause;
+    // a fragment already carries its event.
+    const cites = !contentAnchor && !atTimestamp && anchor ? anchor : null
+    const placedAt = atTimestamp ?? cites?.ts
     try {
       markerEvent = await window.redlog.marker.create({
-        title: title.trim() || UNTITLED_MARK,
-        notes, severity, category,
+        title: text,
+        notes,
         ...(contentAnchor ? { contentAnchor } : {}),
-        ...(url.trim() ? { url: url.trim() } : {}),
-        ...(atTimestamp ? { atTimestamp } : {})
+        // Only an address that is on screen: the offered one is not the
+        // operator's until they have seen it.
+        ...(moreOpen && url.trim() ? { url: url.trim() } : {}),
+        ...(placedAt ? { atTimestamp: placedAt } : {}),
+        ...(cites ? { causes: [cites.id] } : {})
       }) as { id?: string } | null
       if (!markerEvent?.id) throw new Error(t('marker.amendErr.noActiveProject'))
     } catch (err) {
-      // Keep the dialog and the draft: the marker is the operator's claim,
+      // Keep the row and the draft: the marker is the operator's claim,
       // and losing it silently is worse than asking them to press again.
       setSaving(false)
       toast(t('marker.saveFailed'), {
@@ -120,7 +145,7 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
     if (withScreenshot) {
       try {
         // The frame from when the shortcut fired, else one taken with RedLog
-        // off screen — never a picture of this dialog.
+        // off screen.
         const shot = await window.redlog.screenshot.capture(markerEvent.id, { heldFrame, hideOwnWindows: true })
         if (!shot) shotFailed = t('palette.screenshotNotSavedWhy')
       } catch (err) {
@@ -134,114 +159,78 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
     onClose()
   }
 
-  const severityColor = {
-    info: 'border-redlog-cyan/50 text-redlog-cyan',
-    important: 'border-yellow-500/50 text-yellow-400',
-    critical: 'border-red-500/50 text-red-400'
-  }
+  const fieldClass = `bg-redlog-surface border border-redlog-border rounded px-3 text-redlog-text placeholder-redlog-text-faint focus:border-redlog-accent ${FIELD_FOCUS_RING}`
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 select-text"
-      onClick={dismiss}
-      role="presentation"
+      role="form"
+      aria-label={t('marker.title')}
+      data-testid="mark-line"
+      className="shrink-0 border-b border-redlog-border bg-redlog-surface px-pad py-2 text-xs select-text"
+      onKeyDown={(e) => {
+        // Escape that cancels an input-method candidate is not a dismiss.
+        if (e.key !== 'Escape' || isComposing(e)) return
+        e.preventDefault(); e.stopPropagation()
+        dismiss()
+      }}
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('marker.title')}
-        tabIndex={-1}
-        className="bg-redlog-surface border border-redlog-border rounded-xl w-[420px] max-h-[calc(100dvh_-_2rem)] flex flex-col p-pad gap-3 outline-none"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !saving) handleSave() }}
-      >
-        <h3 className="text-sm font-semibold text-redlog-text">
-          {t('marker.title')}
-          {atTimestamp && (
-            <span className="ml-2 text-xs text-amber-400/80 font-mono font-normal">
-              {t('marker.atTimestamp', { time: formatWhen(atTimestamp, { seconds: true }) })}
-            </span>
-          )}
-        </h3>
-
-        <div className="min-h-0 overflow-y-auto space-y-3">
+      <div className="flex items-center gap-2">
+        <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
+        <MarkAnchorLabel anchor={anchor} atTimestamp={atTimestamp} content={!!contentAnchor} />
         <input
           ref={titleRef}
           type="text"
           placeholder={t('marker.placeholder')}
+          aria-label={t('marker.field.title')}
           value={title}
+          readOnly={saving}
           onChange={(e) => setTitle(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.stopPropagation(); if (!saving) handleSave() } }}
-          className={`w-full bg-redlog-surface border border-redlog-border rounded px-3 py-2 text-sm text-redlog-text placeholder-redlog-text-faint focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); e.stopPropagation(); void handleSave() } }}
+          className={`${fieldClass} h-8 min-w-[50%] flex-1 text-sm`}
         />
-
-        <input
-          type="text"
-          placeholder={t('marker.fieldUrlPlaceholder')}
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          aria-label={t('marker.fieldUrl')}
-          className={`w-full bg-redlog-surface border border-redlog-border rounded px-3 py-2 text-xs text-redlog-text font-mono placeholder-redlog-text-faint focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
-        />
-
-        <div className="flex gap-1" role="group" aria-label={t('marker.field.severity')}>
-          {SEVERITIES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={severity === s}
-              onClick={() => setSeverity(s)}
-              className={`px-3 py-1 text-xs rounded border transition-colors
-                ${severity === s ? severityColor[s] : 'border-redlog-border text-redlog-text-dim'}`}
-            >
-              {t(`marker.severity.${s}`)}
-            </button>
-          ))}
-        </div>
-
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          aria-label={t('marker.field.category')}
-          className={`w-full bg-redlog-surface border border-redlog-border rounded px-3 py-1.5 text-xs text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
+        <IconButton
+          label={t('marker.options')}
+          aria-expanded={moreOpen}
+          aria-controls="mark-line-options"
+          onClick={() => setMoreOpen((open) => !open)}
+          className="shrink-0 text-redlog-text-dim hover:text-redlog-text"
         >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>{t(`marker.category.${c}`)}</option>
-          ))}
-        </select>
-
-        <textarea
-          placeholder={t('marker.notes')}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={2}
-          aria-label={t('marker.field.notes')}
-          className={`w-full bg-redlog-surface border border-redlog-border rounded px-3 py-2 text-xs text-redlog-text placeholder-redlog-text-faint focus:border-redlog-accent resize-none ${FIELD_FOCUS_RING}`}
-        />
-
-        <p className="text-xs text-redlog-text-faint">{t('marker.immutableHint')}</p>
-
-        <label className="flex items-center gap-2 min-h-8 py-1 cursor-pointer text-xs text-redlog-text-dim">
-          <input
-            type="checkbox"
-            checked={withScreenshot}
-            onChange={(e) => setWithScreenshot(e.target.checked)}
-            className="w-4 h-4 shrink-0 accent-red-600"
-          />
-          <span className="min-w-0 flex-1">{t('marker.withScreenshot')}</span>
-        </label>
-
-        </div>
-        <div className="flex shrink-0 gap-2 justify-end">
-          <Button onClick={cancel}>
-            {t('marker.cancel')}
-          </Button>
-          <Button level="primary" onClick={handleSave} disabled={saving}>
-            {saving ? t('marker.saving') : t('marker.submit')}
-          </Button>
-        </div>
+          {moreOpen ? <ChevronUp size={16} strokeWidth={1.75} aria-hidden /> : <ChevronDown size={16} strokeWidth={1.75} aria-hidden />}
+        </IconButton>
+        <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">⏎</kbd>
+        <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">Esc</kbd>
       </div>
+
+      {moreOpen && (
+        <div id="mark-line-options" data-testid="mark-line-options" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <textarea
+            rows={2}
+            placeholder={t('marker.notes')}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            aria-label={t('marker.field.notes')}
+            className={`${fieldClass} w-full resize-y py-1.5`}
+          />
+          <input
+            type="text"
+            placeholder={t('marker.fieldUrlPlaceholder')}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            aria-label={t('marker.fieldUrl')}
+            className={`${fieldClass} h-7 min-w-48 flex-1 font-mono`}
+          />
+          <label className="flex min-h-7 cursor-pointer items-center gap-2 text-redlog-text-dim">
+            <input
+              type="checkbox"
+              checked={withScreenshot}
+              onChange={(e) => setWithScreenshot(e.target.checked)}
+              className="h-4 w-4 shrink-0 accent-redlog-accent"
+            />
+            <span>{t('marker.withScreenshot')}</span>
+          </label>
+          <p className="w-full text-redlog-text-faint">{t('marker.immutableHint')}</p>
+        </div>
+      )}
     </div>
   )
 }

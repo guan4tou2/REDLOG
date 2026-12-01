@@ -1,3 +1,4 @@
+import type { MarkEventAnchor } from '../lib/markAnchor'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import SourceSessionPicker from './SourceSessionPicker'
 import type { SourceSession } from '../../../core/source-sessions'
@@ -50,8 +51,10 @@ type Reading = 'activities' | 'io' | 'ai' | 'events'
 const READINGS: Reading[] = ['activities', 'io', 'ai', 'events']
 
 /** Reading modes share a query; visited readers retain their own position. */
-export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, externalQuery, requestedReading }: {
+export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading }: {
   active?: boolean
+  /** The activity row selected, for the mark row. */
+  onSelectEvent?: (anchor: MarkEventAnchor | null) => void
   requestedReading?: { mode: 'io' | 'ai'; at: number } | null
   /** A query handed in from elsewhere (the Timeline's "open in activity log");
    *  each new `at` replaces the box's text once, and the operator edits on from there. */
@@ -169,7 +172,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     </div>
     <div role="tabpanel" id="reading-panel-search" aria-labelledby={`reading-tab-${reading === 'events' ? 'events' : 'activities'}`}
       hidden={!searching} className={searching ? 'flex-1 min-h-0' : undefined}>
-      <SearchPanel browse statsSlot={statsSlot} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
+      <SearchPanel browse statsSlot={statsSlot} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
     </div>
     {query.trim() && <details className="shrink-0 px-pad pb-2 text-xs text-redlog-text-dim"><summary>{t('workspace.searchCoverage')}</summary><p className="pt-1">{t('workspace.coverageBoundary')}</p></details>}
     {(['io', 'ai'] as const).filter(mode => visited.has(mode)).map(mode => <div key={mode} role="tabpanel"

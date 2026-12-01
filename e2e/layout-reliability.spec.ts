@@ -205,15 +205,14 @@ test('five workspaces remain usable across native size, zoom and language change
 
       await fit(800, 600, 2)
       await page.getByRole('button', { name: strings['app.mark'], exact: true }).click()
-      const marker = page.getByRole('dialog', { name: strings['marker.title'], exact: true })
-      const cancelMarker = marker.getByRole('button', { name: strings['marker.cancel'], exact: true })
-      await expect(cancelMarker).toBeInViewport()
-      await expect(marker.getByRole('button', { name: strings['marker.submit'], exact: true })).toBeInViewport()
-      const fields = marker.getByPlaceholder(strings['marker.placeholder']).locator('..')
-      expect(await fields.evaluate(el => getComputedStyle(el).overflowY)).toBe('auto')
-      await fields.evaluate(el => { el.scrollTop = el.scrollHeight })
-      await expect(cancelMarker).toBeInViewport()
-      await cancelMarker.click()
+      // The mark action is one row in the page, not a dialog: its input and
+      // the options control stay on screen, and Escape closes it.
+      const marker = page.getByTestId('mark-line')
+      await expect(marker.getByPlaceholder(strings['marker.placeholder'])).toBeInViewport()
+      await expect(marker.getByRole('button', { name: strings['marker.options'], exact: true })).toBeInViewport()
+      await marker.getByRole('button', { name: strings['marker.options'], exact: true }).click()
+      await expect(marker.getByRole('checkbox')).toBeInViewport()
+      await marker.getByPlaceholder(strings['marker.placeholder']).press('Escape')
       await expect(marker).toBeHidden()
 
       await fit(1280, 800, 1)

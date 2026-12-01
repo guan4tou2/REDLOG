@@ -180,6 +180,12 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
   const item = items[index]
   const root = useRef<HTMLDivElement>(null)
   useFocusTrap(root, active)
+  // Marking a fragment opens the mark row at the top of the page, which this
+  // overlay covers; the Reader steps aside for it.
+  useEffect(() => {
+    window.addEventListener('redlog:mark-content', onClose)
+    return () => window.removeEventListener('redlog:mark-content', onClose)
+  }, [onClose])
   // The event read, for the actions beside it. Remembered with its operation, so
   // a step to the next one never offers the previous one's event.
   const [chosen, setChosen] = useState<{ itemId: string; event: RedLogEvent } | null>(null)

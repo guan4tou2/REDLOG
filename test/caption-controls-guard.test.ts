@@ -19,7 +19,6 @@ const EXEMPT: Array<{ file: string; line: string; reason: string }> = [
   { file: 'components/ExportMenu.tsx', line: 'fixed inset-0 z-[90]', reason: 'only the dimmed backdrop; the dialog is centred and at most 82vh tall, so it stays below the strip' },
   { file: 'components/ConfirmDialog.tsx', line: 'fixed inset-0 z-[200]', reason: 'a short dialog centred in the window' },
   { file: 'components/CommandPalette.tsx', line: 'fixed inset-0 z-[150]', reason: 'starts 12vh down, already below the 40px strip at the 500px window floor, and is centred' },
-  { file: 'components/EventMarker.tsx', line: 'fixed inset-0 bg-black/60', reason: 'a short dialog centred in the window' },
   { file: 'components/TimelineHelpModal.tsx', line: 'fixed inset-0 z-50', reason: 'starts 96px down (pt-24), below the strip' }
 ]
 
