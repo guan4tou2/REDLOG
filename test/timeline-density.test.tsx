@@ -150,10 +150,11 @@ describe('the mounted panel', () => {
   it('says the event count once', async () => {
     mount()
     await waitFor(() => expect(document.querySelector('[data-timeline-event]')).not.toBeNull())
-    await waitFor(() => expect(screen.getByTestId('timeline-range-status').textContent).toBe('2 events loaded'))
+    await waitFor(() => expect(screen.getByTestId('timeline-range-status').textContent).toBe('Loaded 2'))
     expect(screen.getAllByTestId('timeline-range-status')).toHaveLength(1)
     expect(screen.queryByTestId('rail-count')).toBeNull()
-    expect(screen.getAllByText(/\b2 events\b/)).toHaveLength(1)
+    // The toolbar is the one place that says how many are loaded.
+    expect(screen.getAllByText(/^Loaded 2$/)).toHaveLength(1)
   })
 
   it('shows the attribution status only when traffic was attempted and none resolved', async () => {

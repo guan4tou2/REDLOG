@@ -82,7 +82,7 @@ it('offers new events as a quiet link, not a bordered button', async () => {
 it('says how much of a paged list is loaded, beside the way to load more', async () => {
   mount([summary('a'), summary('b')], { hasMore: true, nextCursor: 'next', totalGroups: 120 })
   await screen.findAllByTestId('activity-row')
-  expect(screen.getByTestId('activity-loaded').textContent).toBe('activity.loaded {"shown":2,"total":120}')
+  expect(screen.getByTestId('activity-loaded').textContent).toBe('list.loadedOfTotal {"shown":2,"total":120}')
   expect(screen.getByRole('button', { name: 'search.loadMore' })).toBeTruthy()
 })
 

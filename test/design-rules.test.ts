@@ -103,6 +103,26 @@ describe('UIUX §21 · source rules', () => {
     expect(sizes("style={{ fontSize: 13 }}")).toEqual([13])
   })
 
+  // `body { zoom: 0.9 }` draws 24 CSS px at 21.6, under the 24 a pointer
+  // target should have (WCAG 2.5.8). A control sized 24px or 20px extends what
+  // can be clicked instead of growing: HIT_AREA / HIT_AREA_20 (Button.tsx), or
+  // the same `after:-inset-*` written out. Measured on the rendered pages:
+  // the icon buttons, the status bar's and the terminal's were 22px.
+  it('a control drawn at 24px or under extends its hit area', () => {
+    const SMALL = /\b(?:w-6 h-6|h-6 w-6|min-w-6 min-h-6|w-5 h-5|h-5 w-5)\b/
+    const bad: string[] = []
+    for (const { f, src } of RENDERER) {
+      if (/Overlay|hud/i.test(f)) continue
+      src.split('\n').forEach((line, i) => {
+        if (!SMALL.test(line) || !/className/.test(line)) return
+        // A spinner is not a control.
+        if (/animate-spin/.test(line)) return
+        if (!/HIT_AREA|after:-inset-/.test(line)) bad.push(`${f}:${i + 1}`)
+      })
+    }
+    expect(bad).toEqual([])
+  })
+
   it('uses the neutral selected chip style on the audited filters (§4)', () => {
     const audited = [
       ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],

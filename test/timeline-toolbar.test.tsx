@@ -107,9 +107,9 @@ describe('TimelineToolbar', () => {
   // others count every recorded row — so the Timeline must not claim a total.
   it('names its count as what it loaded, never as the project total', () => {
     draw()
-    expect(screen.getByTestId('timeline-range-status').textContent).toBe('3 events loaded')
+    expect(screen.getByTestId('timeline-range-status').textContent).toBe('Loaded 3')
     for (const locale of [en, zh] as Array<Record<string, string>>) {
-      const own = locale['timeline.loadedEvents']
+      const own = locale['list.loaded']
       expect(own).toBeTruthy()
       expect(own).not.toMatch(/total|總計/i)
       for (const other of ['statusBar.events', 'targets.events', 'timeline.events']) expect(own).not.toBe(locale[other])

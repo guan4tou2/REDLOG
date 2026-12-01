@@ -78,7 +78,7 @@ describe('HTTP History auto-load', () => {
     render(<HttpHistoryPanel onOpenSettings={vi.fn()} />)
     await screen.findByTestId('http-load-error')
     expect(screen.queryByText('httpHistory.empty')).toBeNull()
-    expect(screen.queryByText('httpHistory.complete')).toBeNull()
+    expect(screen.queryByText('list.allLoaded')).toBeNull()
     expect(screen.queryByRole('button', { name: 'browser.openSettings' })).toBeNull()
   })
 
@@ -124,14 +124,14 @@ describe('HTTP History auto-load', () => {
 
     // All three pages are fetched unattended, and the view settles on complete.
     await waitFor(() => expect(query).toHaveBeenCalledTimes(3))
-    await waitFor(() => expect(screen.getByTestId('http-completeness').textContent).toBe('httpHistory.complete'))
+    await waitFor(() => expect(screen.getByTestId('http-completeness').textContent).toBe('list.allLoaded'))
     expect(screen.getByText('httpHistory.counts')).not.toBeNull()
     // No manual continue was ever needed below the cap.
     expect(screen.queryByText('httpHistory.loadMore')).toBeNull()
   })
 
   it.each([
-    { locale: 'en', heading: '5000 loaded', moreLabel: 'Load more flows' },
+    { locale: 'en', heading: 'Loaded 5000', moreLabel: 'Load more flows' },
     { locale: 'zh-TW', heading: '已載入 5000 筆', moreLabel: '載入更多請求' }
   ])('shows the loaded count and resolves the cap message in $locale', async ({ locale, heading, moreLabel }) => {
     localStorage.setItem('redlog-locale', locale)
