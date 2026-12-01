@@ -197,7 +197,7 @@ test.describe('transcript-view', () => {
     await resizeMainWindow(app, 1500, 1000)
     await openView(page, 'transcript')
     await page.waitForTimeout(1500)
-    await expect(page.getByTestId('transcript-completeness')).toContainText('Loaded set complete')
+    await expect(page.getByTestId('transcript-completeness')).toContainText('All loaded')
 
     // The shared input/output reader contains Shell and HTTP; AI has its own tab.
     const io = page.locator('#reading-panel-io')
