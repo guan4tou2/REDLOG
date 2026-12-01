@@ -5,7 +5,7 @@
 // saved-content reader inside it unchanged.
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
 
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, unknown>) => v ? `${k} ${JSON.stringify(v)}` : k }) }))
@@ -31,8 +31,10 @@ function mount(items: ReturnType<typeof summary>[], over: { hasMore?: boolean } 
     events: { onNewBatch: () => () => {}, ...api },
     content: { list: vi.fn().mockResolvedValue({ ok: true, value: [] }), read: vi.fn() }
   }
-  render(<ActivityResults onOpen={onOpen} request={{ parsed: { text: '', conditions: [], tokens: [] } } as any} />)
+  // The scroll area the page gives the list (SearchPanel's), which the Reader shares.
+  render(<div data-testid="search-results"><ActivityResults onOpen={onOpen} request={{ parsed: { text: '', conditions: [], tokens: [] } } as any} /></div>)
 }
+const scroller = (): HTMLElement => screen.getByTestId('search-results')
 const rows = async (): Promise<HTMLElement[]> => { await screen.findAllByTestId('activity-row'); return screen.getAllByTestId('activity-row') }
 const open = async (n = 0): Promise<void> => {
   fireEvent.click((await rows())[n])
@@ -74,10 +76,17 @@ it('steps with the arrow keys, but leaves the arrows to text being read or typed
   const reader = screen.getByTestId('activity-reader')
   fireEvent.keyDown(reader, { key: 'ArrowDown' })
   await waitFor(() => expect(screen.getByTestId('reader-headline').textContent).toContain('b'))
-  const field = document.createElement('input')
-  reader.appendChild(field)
-  fireEvent.keyDown(field, { key: 'ArrowUp' })
-  expect(screen.getByTestId('reader-headline').textContent).toContain('b')
+  // The element that holds the focus owns the arrows: text being read (pre), typed (input, textarea),
+  // chosen from (select) and the source tabs.
+  for (const tag of ['pre', 'input', 'textarea', 'select', 'tab']) {
+    const field = document.createElement(tag === 'tab' ? 'button' : tag)
+    if (tag === 'tab') field.setAttribute('role', 'tab')
+    reader.appendChild(field)
+    fireEvent.keyDown(field, { key: 'ArrowUp' })
+    expect(screen.getByTestId('reader-headline').textContent, tag).toContain('b')
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    field.remove()
+  }
   fireEvent.keyDown(reader, { key: 'ArrowUp' })
   await waitFor(() => expect(screen.getByTestId('reader-headline').textContent).toContain('a'))
 })
@@ -274,4 +283,118 @@ it('names a joined scope verdict\'s tab by what it says, and locates its own mar
   await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'))
   fireEvent.click(screen.getByTestId('reader-locate'))
   expect(onOpen).toHaveBeenCalledWith('v', 1001)
+})
+
+
+// The Reader stands where the list stood. The list is hidden, not removed: it is
+// not virtualised, and drawing it again would send every row's preview request
+// again and fold what the operator had unfolded (search-coverage-behind.test.tsx).
+it('takes the list\'s column: the list stays mounted and hidden while reading, and the Reader is no dialog', async () => {
+  mount([summary('a'), summary('b')])
+  const row = (await rows())[0]
+  await open(0)
+  const reader = screen.getByTestId('activity-reader')
+  expect(row.isConnected).toBe(true)
+  expect(row.closest('[hidden]')).not.toBeNull()
+  expect(reader.closest('[hidden]')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(reader.getAttribute('aria-modal')).toBeNull()
+  expect(reader.className).not.toMatch(/max-w-|fixed|rounded|shadow|overflow/)
+  // The keys act on it from the moment it opens.
+  expect(document.activeElement).toBe(reader)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByTestId('activity-reader')).toBeNull()
+  expect((await rows())[0]).toBe(row)
+  expect(row.closest('[hidden]')).toBeNull()
+})
+
+it('draws the open row once more at the head, and the next two faintly under it, neither clickable', async () => {
+  mount([summary('a'), summary('b'), summary('c'), summary('d')])
+  await open(0)
+  expect(screen.getAllByTestId('activity-row')).toHaveLength(4)
+  const reader = screen.getByTestId('activity-reader')
+  expect(reader.querySelector('[data-testid="activity-row"], button[aria-expanded]')).toBeNull()
+  const behind = reader.querySelector('[aria-hidden="true"].opacity-45') as HTMLElement
+  expect(behind.textContent).toContain('b')
+  expect(behind.textContent).toContain('c')
+  expect(behind.textContent).not.toContain('d')
+  expect(behind.querySelector('button, a, [tabindex]')).toBeNull()
+  fireEvent.click(screen.getByTestId('reader-next'))
+  await waitFor(() => expect(screen.getByTestId('reader-headline').textContent).toContain('b'))
+  expect(reader.querySelector('[aria-hidden="true"].opacity-45')!.textContent).toContain('d')
+})
+
+it('goes back to the list with the last-read row selected and focused, and the scroll where it was', async () => {
+  mount([summary('a'), summary('b'), summary('c')])
+  await rows()
+  scroller().scrollTop = 420
+  const focused: Array<{ id: string | undefined; hidden: boolean }> = []
+  const track = (e: Event): void => {
+    const el = e.target as HTMLElement
+    focused.push({ id: el.dataset?.activityId, hidden: el.closest('[hidden]') !== null })
+  }
+  document.addEventListener('focusin', track)
+  await open(0)
+  fireEvent.click(screen.getByTestId('reader-next'))
+  await waitFor(() => expect(screen.getByTestId('reader-headline').textContent).toContain('b'))
+  // Stepping does not take the place again: the list's scroll is what it was on the way in.
+  // (The hidden list leaves the area short, so the browser has moved it by now.)
+  scroller().scrollTop = 7
+  focused.length = 0
+  fireEvent.click(screen.getByTestId('reader-close'))
+  const b = (await rows())[1]
+  expect(scroller().scrollTop).toBe(420)
+  expect(b.getAttribute('aria-selected')).toBe('true')
+  expect(b.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(b)
+  // The focus landed after the list was shown again, not on a hidden row.
+  expect(focused.filter((f) => f.id === 'b').every((f) => !f.hidden)).toBe(true)
+  expect(focused.some((f) => f.id === 'b')).toBe(true)
+  document.removeEventListener('focusin', track)
+})
+
+it('goes back the same way with Escape', async () => {
+  mount([summary('a'), summary('b')])
+  await rows()
+  scroller().scrollTop = 90
+  await open(1)
+  scroller().scrollTop = 0
+  fireEvent.keyDown(screen.getByTestId('activity-reader'), { key: 'Escape' })
+  const b = (await rows())[1]
+  expect(scroller().scrollTop).toBe(90)
+  expect(document.activeElement).toBe(b)
+  expect(b.getAttribute('aria-selected')).toBe('true')
+})
+
+it('keeps the Reader open when a fragment is marked: the mark row is above the page, not under the Reader', async () => {
+  mount([summary('a')])
+  await open()
+  await act(async () => { window.dispatchEvent(new CustomEvent('redlog:mark-content', { detail: {} })) })
+  expect(screen.getByTestId('activity-reader')).toBeTruthy()
+})
+
+it('gives the list its keys back when the open row is gone after a refresh that reads only the first page', async () => {
+  let arrived: () => void = () => {}
+  const page = (items: ReturnType<typeof summary>[], more: boolean) => ({ items, hasMore: more, nextCursor: more ? 'next' : null, totalGroups: 2, totalMatches: 2, snapshot: {} })
+  api.activityPage.mockResolvedValueOnce(page([summary('a')], true)).mockResolvedValueOnce(page([summary('b')], false)).mockResolvedValueOnce(page([summary('a')], false))
+  api.activityMembers.mockResolvedValue({ items: [{ event: ev('b'), matched: true }], hasMore: false, nextCursor: null, sourceCount: 1, matchedCount: 1, snapshot: {} })
+  ;(window as any).redlog = {
+    config: { get: vi.fn().mockResolvedValue({ engagement: { id: 'p' } }) },
+    events: { onNewBatch: (cb: () => void) => { arrived = cb; return () => {} }, ...api },
+    content: { list: vi.fn().mockResolvedValue({ ok: true, value: [] }), read: vi.fn() }
+  }
+  render(<div data-testid="search-results"><ActivityResults request={{ parsed: { text: '', conditions: [], tokens: [] } } as any} /></div>)
+  await rows()
+  fireEvent.click(screen.getByText('search.loadMore'))
+  await waitFor(() => expect(screen.getAllByTestId('activity-row')).toHaveLength(2))
+  await open(1)
+  act(() => arrived())
+  fireEvent.click(await screen.findByTestId('activity-new-events'))
+  await waitFor(() => expect(screen.queryByTestId('activity-reader')).toBeNull())
+  const [only] = await rows()
+  expect(screen.getAllByTestId('activity-row')).toHaveLength(1)
+  expect(only.closest('[hidden]')).toBeNull()
+  // The list answers the arrows again.
+  fireEvent.keyDown(screen.getByTestId('activity-list'), { key: 'ArrowDown' })
+  expect(only.getAttribute('aria-selected')).toBe('true')
 })

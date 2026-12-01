@@ -2058,7 +2058,6 @@
   "activity.reader.counter": "活動 {{index}} / {{total}}",
   "activity.reader.prev": "上一個活動",
   "activity.reader.next": "下一個活動",
-  "activity.reader.close": "關閉 (Esc)",
   "activity.reader.sourceEvents": "來源事件",
   "activity.reader.info": "事件資訊",
   "activity.reader.field.time": "時間",

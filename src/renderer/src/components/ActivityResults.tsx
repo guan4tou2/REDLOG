@@ -1,43 +1,24 @@
 import { ArrowUpRight } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { useBodyIndexCatchUp, type IndexBehind } from '../lib/bodyIndexCatchUp'
-import { eventTitle, type Translate } from '../lib/eventTitle'
-import { titleWithoutExit } from '../lib/timelineCard'
+import { eventTitle } from '../lib/eventTitle'
 import { listRow } from '../lib/listRow'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { foldSystemRuns } from '../lib/activityFolds'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { formatDate, formatTime } from '../lib/time'
 import { Button } from './Button'
-import { activityResultLabel } from '../lib/commandStatus'
-import { ActivityReader, sourceName } from './ActivityReader'
+import { ActivityReader } from './ActivityReader'
+import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
 
-/** time | kind | content | target | result | source (01-activity prototype).
- *  The list is the container; narrow, the target column goes first. */
-const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_72px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_72px]'
-/** The kind of activity as one leading mark. Chosen by the projection's kind,
- *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
-const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
-/** What `eventTitle` leads a title with to say its kind. The glyph column says
- *  it on this row, so the content does not begin with it again. */
-const KIND_LEAD: Partial<Record<ActivityKind, string>> = { command: '$ ', http: '[req] ' }
-/** The row's content: the anchor's title, less what another column of the same
- *  row states — the kind (the glyph) and the exit code, when the result column
- *  shows that code. A result with no code leaves the title as it is. */
-function rowTitle(item: ActivitySummary, t: Translate): string {
-  const title = eventTitle(item.anchor, t)
-  const lead = KIND_LEAD[item.kind]
-  const body = lead && title.startsWith(lead) ? title.slice(lead.length) : title
-  return titleWithoutExit(body, item.result?.exitCode)
-}
 const PAGE_SIZE = 50
 
 export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCoverage; behind?: IndexBehind }): JSX.Element | null {
@@ -124,6 +105,18 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => new Set())
   // The operation being read in the Reader, by id so a refresh does not move it.
   const [readerId, setReaderId] = useState<string | null>(null)
+  // The Reader takes the list's place in the list's scroll area, so the list
+  // keeps its own place by hand: where it was scrolled when the Reader opened
+  // from it (not when it stepped), and which row was read last.
+  const top = useRef<HTMLDivElement>(null)
+  const listScroll = useRef(0)
+  const lastRead = useRef<string | null>(null)
+  const wasReading = useRef(false)
+  const scroller = (): HTMLElement | null => top.current?.closest<HTMLElement>('[data-testid="search-results"]') ?? null
+  const openReader = (id: string): void => {
+    if (readerId === null) listScroll.current = scroller()?.scrollTop ?? 0
+    setReaderId(id)
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Raw arrivals may not match this query; only promise a fresh read.
@@ -159,6 +152,12 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   })
   const restoring = pageRead.current.restore !== null
   const readerIndex = page && readerId !== null ? page.items.findIndex(item => item.id === readerId) : -1
+  // Reading is the Reader being drawn. A row that is no longer in the page (a
+  // refresh reads the first page only) ends it: the list must not stay hidden,
+  // and its keys must not stay off, for a Reader that is not there.
+  const reading = readerIndex >= 0
+  useEffect(() => { if (readerId !== null && page && readerIndex < 0) setReaderId(null) }, [readerId, page, readerIndex])
+  useEffect(() => { if (readerId !== null) lastRead.current = readerId }, [readerId])
   // Stepping past the last loaded operation loads the next page, then reads on.
   const step = (direction: -1 | 1): void => {
     if (!page || readerIndex < 0) return
@@ -219,8 +218,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   })
   const listNav = useListKeyboard({
     count: stops.length,
-    // The Reader is a dialog over the list and has its own keys.
-    enabled: readerId === null,
+    // The Reader stands in for the list and has its own keys.
+    enabled: !reading,
     onActivate: (i) => {
       const stop = stops[i]
       if (stop?.item) { const id = stop.item.id; setExpanded((open) => (open === id ? null : id)) }
@@ -228,6 +227,27 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     },
     onJumpToTimeline: (i) => { const item = stops[i]?.item; if (item) onOpen?.(item.anchor.id, item.anchor.timestamp) }
   })
+  // Back from the Reader: the list shows again, is put back where it was
+  // scrolled, and the row last read is the selected one and holds the focus.
+  // The list is already shown here (`hidden` goes in the same commit), so the
+  // focus has something to land on.
+  useLayoutEffect(() => {
+    if (reading) { wasReading.current = true; return }
+    if (!wasReading.current) return
+    wasReading.current = false
+    const el = scroller()
+    if (el) el.scrollTop = listScroll.current
+    const id = lastRead.current
+    const at = id === null ? undefined : stopAt.get(id)
+    if (id === null || at === undefined) return
+    listNav.setIndex(at)
+    if (active) {
+      const row = [...(top.current?.querySelectorAll<HTMLElement>('[data-testid="activity-row"]') ?? [])].find(r => r.dataset.activityId === id)
+      row?.scrollIntoView?.({ block: 'nearest' })
+      row?.focus({ preventScroll: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading])
   // The selection is a row, not a position. A list read again (a refresh, the
   // index catching up) may hold that row at another index; it is found again
   // without taking the focus from wherever the operator has put it since.
@@ -252,7 +272,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursorId, cursorTs, cursorTitle])
   useEffect(() => () => onSelectEvent?.(null), []) // eslint-disable-line react-hooks/exhaustive-deps
-  return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
+  return <div ref={top} className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && !restoring && <span role="status">{t('search.loading')}</span>}
     {/* Retry reads the list again from the top, for a failed next page too: the
         cursor it failed on may be the reason (the index moved under it), and
@@ -283,12 +303,13 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('filter.clearAll')}</button>}
         </p>
       })()}
+      <div hidden={reading}>
       <div data-testid="activity-list" className="@container flex flex-col" {...listNav.containerProps}
         aria-label={t('activity.count', { groups: page.totalGroups })}
         onKeyDown={(e) => {
           // One layer per Escape: the open row closes first, and the focus is
           // put back on it, since what held it (a button in the row's body) goes.
-          if (e.key === 'Escape' && expanded !== null && !e.defaultPrevented && readerId === null) {
+          if (e.key === 'Escape' && expanded !== null && !e.defaultPrevented && !reading) {
             e.preventDefault()
             const at = stopAt.get(expanded) ?? -1
             setExpanded(null)
@@ -310,37 +331,16 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           {withDay && day(at)}
           <div className={`${listRow.background} ${expanded === item.id ? 'bg-redlog-elevated' : listRow.hover}`}>
           <div className={listRow.rule}>
-          <button type="button" data-testid="activity-row" {...(stopAt.has(item.id) ? listNav.itemProps(stopAt.get(item.id)!) : {})}
+          <button type="button" data-testid="activity-row" data-activity-id={item.id} {...(stopAt.has(item.id) ? listNav.itemProps(stopAt.get(item.id)!) : {})}
             aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
             onClick={() => { if (stopAt.has(item.id)) listNav.setIndex(stopAt.get(item.id)!); setExpanded(expanded === item.id ? null : item.id) }}>
-            <time className="font-mono tabular-nums text-redlog-text-dim">{formatTime(item.firstAt, { seconds: true })}</time>
-            {(() => {
-              const r = activityResultLabel(item, t)
-              const source = sourceName(item, t)
-              const kind = `${source} · ${t(item.kind === 'tool' ? `activity.tool.${item.toolAction}` : `activity.kind.${item.kind}`)}`
-              const target = item.anchor.targetId
-              const title = rowTitle(item, t)
-              return <>
-                <span data-testid="activity-kind" role="img" aria-label={kind} title={kind} className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
-                <span data-testid="activity-content" className={listRow.content}>
-                  <span className={listRow.primary} title={title}>{title}</span>
-                  {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
-                </span>
-                <span data-testid="activity-target" title={target ?? undefined} className={listRow.target}>{target ?? ''}</span>
-                {/* A failure carries a word as well as its colour; success is the
-                    code alone; a state not known shows nothing (lib/commandStatus). */}
-                <span data-testid="activity-result" title={r?.title} className={`overflow-hidden text-ellipsis whitespace-nowrap text-right font-mono tabular-nums ${r?.tone === 'fail' ? 'font-medium text-red-300' : r?.tone === 'neutral' ? 'text-amber-300' : 'text-redlog-text-dim'}`}>
-                  {r && r.title && r.title !== r.text ? <><span aria-hidden="true">{r.text}</span><span className="sr-only">{r.title}</span></> : r?.text ?? ''}
-                </span>
-                <span data-testid="activity-row-source" title={source} className="min-w-0 truncate text-right text-redlog-text-faint">{source}</span>
-              </>
-            })()}
+            <ActivityRowCells item={item} filtering={filtering} place="list" />
           </button>
           {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
             <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => setReaderId(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => openReader(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
                 {onOpen && <Button size="compact" data-testid="activity-locate" onClick={() => onOpen(item.anchor.id, item.anchor.timestamp)}>{t('activity.reader.locate')}</Button>}
               </div>
               {/* Hit counts are on the row while a query is active, and the
@@ -382,7 +382,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         <span data-testid="activity-loaded" className="font-mono tabular-nums">{t('list.loadedOfTotal', { shown: page.items.length, total: page.totalGroups })}</span>
         {error === null && <Button size="compact" disabled={busy || restoring} onClick={() => void more()}>{t('search.loadMore')}</Button>}
       </div>}
-      {readerIndex >= 0 && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
+      </div>
+      {reading && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
         hasMore={page.hasMore} loading={busy || restoring}
         onStep={step} onClose={() => setReaderId(null)}
         // The Reader stays open under the Timeline, so coming back lands where the reading was (#589).

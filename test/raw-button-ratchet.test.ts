@@ -30,7 +30,8 @@ const ROOT = path.join(__dirname, '..')
 // Project picker rename and delete use IconButton and Button.
 // 2026-12-01: the raw-events type chips (two raw buttons) and their retry and clear links were deleted: 205 -> 202.
 // 2026-12-01: the Inspector's severity chip and the transcript's two pick buttons were deleted: 201 -> 198.
-const RAW_BUTTON_BASELINE = 198
+// 2026-12-01: the Activity Reader's two step buttons became IconButtons: 198 -> 196.
+const RAW_BUTTON_BASELINE = 196
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx'

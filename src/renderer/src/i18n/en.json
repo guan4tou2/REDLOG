@@ -2058,7 +2058,6 @@
   "activity.reader.counter": "Operation {{index}} of {{total}}",
   "activity.reader.prev": "Previous operation",
   "activity.reader.next": "Next operation",
-  "activity.reader.close": "Close (Esc)",
   "activity.reader.sourceEvents": "Source events",
   "activity.reader.info": "Event details",
   "activity.reader.field.time": "Time",
