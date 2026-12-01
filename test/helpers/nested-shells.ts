@@ -145,12 +145,15 @@ export async function expectExecShell(target: ShellTarget, shell: Shell, line: s
     { line: 'echo after-replacement', promptLevel: 2 },
     { line: 'tty', promptLevel: 2 }
   ], '', interpreter)
-  expect(run.ok, run.error).toBe(true)
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
   const events = run.spooledEvents!
   const originalTty = events.find(row => row.command === 'tty' && row.subtype === 'command_end')!
   const tty = String(originalTty.stdout).trim()
   expect(tty).toMatch(/^\/dev\//)
-  expect(run.steps[1].output).toContain(`startup stdout=${tty}\n`)
+  // A whole line, so `/dev/pts/1` is not found in `/dev/pts/10`; by lines and
+  // not by a trailing newline, which is only there when the shell prints
+  // something more before its prompt (bash 3.2 on macOS does, 5.3 does not).
+  expect(run.steps[1].output.split(/\r?\n/)).toContain(`startup stdout=${tty}`)
   const start = events.find(row => row.command === line && row.subtype === 'command_start')!
   expect(start).toMatchObject({ class: 'native', terminalId: originalTty.terminalId })
   const rows = events.filter(row => row.command_id === start.command_id)
