@@ -87,6 +87,10 @@ _REDLOG_EVENT_SOURCE=auto-relay
 #     operator's `$!` is left alone (#851).
 #   - a failure anywhere leaves the descriptors as they were. Unrecorded is
 #     bad; a wedged prompt is worse (FR-009).
+_REDLOG_BASH32=""
+if (( BASH_VERSINFO[0] == 3 && BASH_VERSINFO[1] == 2 )); then
+  _REDLOG_BASH32=1
+fi
 _REDLOG_RELAY_DIR=""
 # Not exported: a child shell reports for itself.
 _REDLOG_TOOLS_REPORTED=""
@@ -119,7 +123,7 @@ _redlog_state_path() {
 _redlog_state() {
   local home=$HOME
   [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
-  python3 "$_REDLOG_RELAY" state --home "$home" \
+  _redlog_transport_exec python3 "$_REDLOG_RELAY" state --home "$home" \
     --session "$_REDLOG_SESSION_ID" "$@" 2>/dev/null
 }
 
@@ -497,6 +501,7 @@ _redlog_trace_command() {
 # status is 0: the previous command's `$?` is not an answer to "may this run".
 _redlog_debug_trap() {
   local rc=${1:-0}
+  local _redlog_bash32_debug=$_REDLOG_BASH32
   _redlog_trace_command
   return "$rc"
 }
@@ -587,7 +592,26 @@ _redlog_trap_plan() {
     return 0
   fi
   _REDLOG_TRAP_INSTALLED=1
-  if [[ -n "$body" ]]; then
+  if [[ -n "$_REDLOG_BASH32" ]]; then
+    # Bash 3.2 runs DEBUG before expanding the command's arguments and
+    # exposes the trap's last argument as $_. Pass the previous value as our
+    # own last argument. A simple command also replaces PIPESTATUS with
+    # its own status, even if the command is an array assignment. Save the
+    # actual statuses, then write them back using arithmetic expansion in a
+    # case word: that performs the assignment without a simple command.
+    if [[ -n "$body" ]]; then
+      _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap "$?" "$_"'
+    else
+      _REDLOG_TRAP_NEXT='case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}" in
+        1::)
+          _redlog_debug_pipeline=("${PIPESTATUS[@]}") _redlog_debug_last=$_
+          _redlog_debug_trap 0 "$_redlog_debug_last"
+          for _redlog_debug_index in "${!_redlog_debug_pipeline[@]}"; do
+            case "$((PIPESTATUS[_redlog_debug_index] = _redlog_debug_pipeline[_redlog_debug_index]))" in esac
+          done ;;
+      esac'
+    fi
+  elif [[ -n "$body" ]]; then
     # A newline, not `;`: the other tool's last line may end in a comment.
     _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap $?'
   else

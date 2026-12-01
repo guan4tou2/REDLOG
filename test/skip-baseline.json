@@ -52,7 +52,7 @@
     }
   },
   "win32": {
-    "skippedCases": 801,
+    "skippedCases": 804,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -60,7 +60,7 @@
       "test/git-bash-direct-send.test.ts"
     ],
     "skippedFiles": {
-      "test/bash-auto-capture.pty.test.ts": 16,
+      "test/bash-auto-capture.pty.test.ts": 19,
       "test/bash-hook-prompt-command.test.ts": 20,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
