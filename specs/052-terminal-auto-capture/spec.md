@@ -61,8 +61,12 @@ command.
 
 1. **Given** an enrolled machine and a newly opened terminal, **When** the
    operator runs a command that writes to stdout and stderr, **Then** the
-   timeline shows one command record carrying both streams, the exit code, the
-   working directory, the start time and the duration.
+   timeline shows one command record carrying the terminal's output as one
+   merged stream, in the order the terminal showed it, the exit code, the
+   working directory, the start time and the duration. #849: the merged stream
+   is in `stdout` and the row carries `stdout_stderr: "merged"` and no `stderr`
+   fields. Rows recorded before that carry two streams, `stdout` and `stderr`,
+   and are read as they were.
 2. **Given** an enrolled machine, **When** the operator runs a command with no
    prefix and no wrapper, **Then** the record is indistinguishable in
    completeness from one produced by `redlog-session`.

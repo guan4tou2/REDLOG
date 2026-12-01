@@ -1344,6 +1344,18 @@
     "io": "uncaptured"
    }
   },
+  "shell:command_end#relay-merged": {
+   "badges": [],
+   "commandOutputState": "inline",
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": "recorded"
+   }
+  },
   "shell:command_end#relay-not-captured": {
    "badges": [],
    "commandOutputState": "not-captured",

@@ -14,6 +14,8 @@ export interface ContentDescriptor {
   bytes: number
   format: 'utf8' | 'json' | 'binary'
   capture: 'partial' | 'unknown'
+  /** The field holds one merged terminal stream (`mergedOutput`), not fd 1 alone. */
+  merged?: true
 }
 /** Reader presentation is independent of event kind and pagination. */
 export type ContentState = 'available' | 'empty' | 'not-captured' | 'unreadable' | 'truncated'
@@ -91,6 +93,15 @@ export const BODY_REF_FIELDS = [
   'request_body_ref', 'response_body_ref', 'ws_body_ref', 'tcp_body_ref',
   'stdout_ref', 'stderr_ref', 'output_body_ref'
 ] as const
+
+/** A shell command row whose `stdout` holds the terminal's merged stream (fd 1
+ *  and fd 2 on one pty), marked by the producer as `stdout_stderr: "merged"`.
+ *  Such a row carries no `stderr` fields. A row without the marker is read as
+ *  before: `stdout` is fd 1 and `stderr`, when present, is fd 2. Readers ask
+ *  this function; none compares the string itself. */
+export function mergedOutput(data: Record<string, unknown> | undefined): boolean {
+  return data?.stdout_stderr === 'merged'
+}
 
 /** Capture loss is independent of how many bytes a reader has paged in. */
 export function capturedContentIsPartial(data: Record<string, unknown>): boolean {

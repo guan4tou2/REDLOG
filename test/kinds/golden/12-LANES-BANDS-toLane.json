@@ -448,6 +448,10 @@
    "band": "commands",
    "lane": "shell"
   },
+  "shell:command_end#relay-merged": {
+   "band": "commands",
+   "lane": "shell"
+  },
   "shell:command_end#relay-not-captured": {
    "band": "commands",
    "lane": "shell"

@@ -80,7 +80,7 @@ These sources can record command output; a PTY stream does not imply separately 
 
 | Source | Output recorded |
 |---|---|
-| Ordinary Bash/Zsh commands in a connected shell | Bounded automatic output; native/interactive exceptions remain metadata-only |
+| Ordinary Bash/Zsh commands in a connected shell | Bounded automatic output as one merged terminal stream in `stdout`, marked `stdout_stderr: "merged"` (rows recorded before #849 carry separate `stdout` and `stderr`); native/interactive exceptions remain metadata-only |
 | RedLog's built-in terminal | PTY output, as an asciinema `.cast` per pane (per-command and full-session replay) |
 | `redlog-run <cmd>` in a hooked shell | Capped, separated stdout/stderr in that command's `command_end` |
 | `redlog-session` (macOS/Linux) | The full terminal session, bounded — see [external session recording](external-session-recording.md) |

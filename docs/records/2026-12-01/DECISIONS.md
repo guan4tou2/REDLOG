@@ -119,3 +119,28 @@ D5a、D5b、D8、D9a、D9c、D9d、D10、D11、D12、D13、D15、D19、D21、D22
 - 只在兩個條件同時成立時寫：該 `command_start` 帶的 `pid`（shell 的 `$$`）已經不存在，而且暫存目錄（`~/.redlog/pending`）沒有任何檔案提到這個 `command_id`。只靠逾時不寫。pid 還活著（機器休眠、切換專案後 shell 仍在）不寫；WSL 的 pid 在另一個 pid 命名空間，不判斷；內建終端機的指令由它自己收尾。
 - 每個 `command_id` 至多一筆；已有 `command_end` 或 `command_boundary` 的不寫。之後才到的真 `command_end` 照常收下，Timeline 與 Activity 顯示真正的結束，邊界列仍留在紀錄裡。
 - 匯出 manifest 的 `interruptedCommands` 也計入這一筆。
+
+## #849：自動擷取的 stdout 與 stderr 共用一個 PTY，合併輸出沿用 `stdout` 欄位並標記
+
+**問題一（協調者問擁有者）**：「#849：stdout 和 stderr 要改成共用一個 PTY 嗎？」選項：共用，順序正確／維持分開。
+
+**擁有者的答覆**：「共用，順序正確」。
+
+**問題二（協調者問擁有者）**：「#849：合併的輸出沿用 stdout 欄位，並逐筆標記「已合併」，可以嗎？」選項：可以，沿用並標記／改用新欄位。
+
+**擁有者的答覆**：「可以，沿用並標記」。
+
+**契約**（新的自動轉送列）：
+
+- 合併後的終端輸出放在既有的 `stdout`（連同 `stdout_ref`、`stdout_bytes`、`stdout_truncated`）。每一筆 `command_end` 與每一筆 `command_output` 區塊（含最後一筆）都帶 `stdout_stderr: "merged"`。
+- 這些列沒有 `stderr`、`stderr_bytes`、`stderr_truncated`：欄位不存在，不是空字串，因為空字串等於宣稱 stderr 什麼都沒印。
+- 區塊的 `stream` 為 `"merged"`，`limit_hit` 為 `"stdout:<上限>"`。
+- 沒有標記的列照舊讀取：舊列的 `stdout` 是 fd 1，`stderr`（若有）是 fd 2，`redlog-run` 的列也是。標記只由 `src/core/content-contract.ts` 的 `mergedOutput` 判斷。
+
+**協調者的選擇**（擁有者沒有回答這三項，除非被推翻就照做）：
+
+- 合併串流的位元組上限維持 100 KB。
+- shell 的 fd 1 與 fd 2 在不同檔案上的指令不轉向，記為 not-captured。
+- `redlog-run` 保留真正的兩條串流。
+
+**順序**：第一步只改讀取端與契約文件，沒有任何列帶標記，畫面與今天相同。下一步才改 `hooks/redlog-relay.py`（一個 PTY、同一個 slave 路徑寫在兩行 `pts`）；先改 relay 會讓新列被標成「stdout」，所以讀取端先上。

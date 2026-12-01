@@ -1,4 +1,4 @@
-import { streamedCommandId, capturedContentIsPartial, commandOutputState, responseBodyState, type CommandOutputState } from '../../../core/content-contract'
+import { streamedCommandId, mergedOutput, capturedContentIsPartial, commandOutputState, responseBodyState, type CommandOutputState } from '../../../core/content-contract'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { commandReaderProps, OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 
@@ -243,7 +243,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
         input: `$ ${String(d.command ?? '')}`,
         output, outputBytes, outputNote, stream: lateSum,
         inlinePrefix,
-        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${lateNote}`,
+        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${mergedOutput(d) ? ` · ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
         exitCode: exit,
         events: [e]
       })

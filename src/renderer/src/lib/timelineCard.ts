@@ -6,6 +6,7 @@
 
 import type { RedLogEvent } from '../../../core/db/event-types'
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
+import { mergedOutput } from '../../../core/content-contract'
 import { formatTime } from './time'
 import { LANE_LABEL_KEYS, toLane, type LaneId, type PluginEventType } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
@@ -30,6 +31,8 @@ export interface EventCard {
   meta: string[]
   /** The start of inline `data.stdout`, when the event carries it. */
   stdout?: string
+  /** `stdout` is the merged terminal stream, not fd 1 alone. */
+  merged?: true
 }
 
 const STDOUT_CHARS = 400
@@ -140,7 +143,7 @@ export function buildCard(evt: RedLogEvent, ctx: CardContext): EventCard {
   if (detail) card.detail = detail
   if (ctx.withStdout) {
     const stdout = stdoutStart(evt)
-    if (stdout) card.stdout = stdout
+    if (stdout) { card.stdout = stdout; if (mergedOutput(evt.data)) card.merged = true }
   }
   return card
 }

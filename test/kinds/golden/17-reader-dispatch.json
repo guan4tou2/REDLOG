@@ -448,6 +448,10 @@
    "hasContentReader": false,
    "reader": "command"
   },
+  "shell:command_end#relay-merged": {
+   "hasContentReader": false,
+   "reader": "command"
+  },
   "shell:command_end#relay-not-captured": {
    "hasContentReader": false,
    "reader": "command"
