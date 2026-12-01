@@ -151,7 +151,7 @@ export function TimelineToolbar({
             bar's count of recorded events includes. */}
         <span data-testid="timeline-range-status" className="text-xs text-redlog-text-faint font-mono tabular-nums whitespace-nowrap">
           {!hasMore
-            ? t('timeline.loadedEvents', { count: loadedCount })
+            ? t('list.loaded', { count: loadedCount })
             : total.state === 'ok'
               ? t('timeline.rangeOfTotal', { shown: loadedCount, total: total.value })
               : total.state === 'pending'

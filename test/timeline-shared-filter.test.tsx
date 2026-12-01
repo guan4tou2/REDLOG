@@ -70,9 +70,9 @@ describe('the Timeline on the shared filter', () => {
     b.queryPage.mockResolvedValue(page([makeEvent('new', T0, 'dns')]))
     mount()
     act(() => { filterApi.setAgentType('dns') })
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await act(async () => { first.resolve(page([makeEvent('old-1', T0 - 1), makeEvent('old-2', T0 - 2)])) })
-    expect(status()).toMatch(/\b1 event/)
+    expect(status()).toMatch(/^Loaded 1$/)
   })
 
   it('states "N of M" while older rows exist, from the count over the same filter', async () => {
@@ -101,13 +101,13 @@ describe('the Timeline on the shared filter', () => {
     expect(screen.queryByText('No events recorded yet')).toBeNull()
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     fireEvent.click(screen.getByText('Retry'))
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
   })
 
   it('lists the active conditions when the filter matches nothing', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     b.queryPage.mockResolvedValue(page([]))
     act(() => { filterApi.setAgentType('dns') })
     const empty = await screen.findByTestId('timeline-empty-filtered')
@@ -119,7 +119,7 @@ describe('the Timeline on the shared filter', () => {
     expect(screen.getByTestId('timeline-toolbar')).toBeTruthy()
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     fireEvent.click(within(empty).getByRole('button', { name: 'Clear all' }))
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     expect(filterApi.filter.agentType).toBeFalsy()
   })
 
@@ -137,7 +137,7 @@ describe('the Timeline on the shared filter', () => {
   it('says when a live batch could not be checked against the filter', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     b.matchIds.mockRejectedValueOnce(new Error('busy'))
     await act(async () => { b.emitBatch([makeEvent('live-1', T0 + 1)]) })
     const failed = await screen.findByTestId('timeline-live-failed')
@@ -151,7 +151,7 @@ describe('the Timeline on the shared filter', () => {
   it('clears and explains a selection the new filter excludes', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('sel', T0, 'shell')]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await selectOnlyDot()
     b.queryPage.mockResolvedValue(page([makeEvent('d1', T0 - 5, 'dns')]))
     b.matchIds.mockResolvedValue([])
@@ -194,19 +194,19 @@ describe('the Timeline on the shared filter', () => {
     b.getById.mockResolvedValue([makeEvent('mk', T0 - 86_400_000, 'marker', { data: { title: 'old' } })])
     b.matchIds.mockResolvedValue([])
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await selectOnlyDot()
     // The amendment's chip lives in the body, which a double-click opens.
     fireEvent.doubleClick(document.querySelector('[data-timeline-event]')!)
     fireEvent.click(await screen.findByTestId('marker-amend-resolve-original'))
     await screen.findByTestId('timeline-outside-filter')
-    expect(status()).toMatch(/\b1 event/)
+    expect(status()).toMatch(/^Loaded 1$/)
   })
 
   it('shows lane chips only for lanes the admitted rows populate', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('d1', T0, 'dns')]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     expect(screen.queryByTitle(/Shell/i)).toBeNull()
   })
 })

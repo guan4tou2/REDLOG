@@ -366,7 +366,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       </div>
       {/* A paged list must not look complete: say how much of it is here. */}
       {page.hasMore && <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
-        <span data-testid="activity-loaded" className="font-mono tabular-nums">{t('activity.loaded', { shown: page.items.length, total: page.totalGroups })}</span>
+        <span data-testid="activity-loaded" className="font-mono tabular-nums">{t('list.loadedOfTotal', { shown: page.items.length, total: page.totalGroups })}</span>
         {error === null && <Button size="compact" disabled={busy || restoring} onClick={() => void more()}>{t('search.loadMore')}</Button>}
       </div>}
       {readerIndex >= 0 && <ActivityReader items={page.items} index={readerIndex} request={request} snapshot={page.snapshot} active={active} filtering={filtering}
