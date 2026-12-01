@@ -191,12 +191,12 @@ describe('updater.ts wiring', () => {
     const run = src.slice(src.indexOf('async function runCheck'))
     expect(run.indexOf('if (airgap)')).toBeGreaterThan(-1)
     // Both ways of asking the network are reached only through runCheck.
-    expect(run.indexOf('await windowsAutoUpdate()')).toBeGreaterThan(-1)
-    expect(run.indexOf('await browserFallbackUpdate()')).toBeGreaterThan(-1)
-    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await windowsAutoUpdate()'))
-    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await browserFallbackUpdate()'))
-    expect(src.match(/windowsAutoUpdate\(\)/g)?.length).toBe(2) // declaration + the one call
-    expect(src.match(/browserFallbackUpdate\(\)/g)?.length).toBe(2)
+    expect(run.indexOf('await windowsAutoUpdate(signal)')).toBeGreaterThan(-1)
+    expect(run.indexOf('await browserFallbackUpdate(signal)')).toBeGreaterThan(-1)
+    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await windowsAutoUpdate(signal)'))
+    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await browserFallbackUpdate(signal)'))
+    expect(src.match(/windowsAutoUpdate\(/g)?.length).toBe(2) // declaration + the one call
+    expect(src.match(/browserFallbackUpdate\(/g)?.length).toBe(2)
   })
 
   it('stops the restart when this machine could not write its own record', () => {

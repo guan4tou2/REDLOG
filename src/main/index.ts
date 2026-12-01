@@ -1085,7 +1085,10 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   const airgap = config.network?.offline === true
   setUpdaterAirgap(airgap)
   recordAirgap(airgapEvent(airgap), opening)
-  if (!airgap) {
+  if (airgap) {
+    stopAnchorLoop()
+    stopNtpLoop()
+  } else {
     startAnchorLoop()
     startNtpLoop()
   }

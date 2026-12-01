@@ -43,6 +43,7 @@ vi.mock('dgram', () => {
 vi.mock('dns/promises', () => {
   class Resolver {
     setServers(): void { /* */ }
+    cancel(): void { /* requests in this double reject immediately */ }
     async resolve4(): Promise<string[]> { net.dns++; throw new Error('no network in tests') }
     async resolveTxt(): Promise<string[][]> { net.dns++; throw new Error('no network in tests') }
   }

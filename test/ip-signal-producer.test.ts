@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock('dns/promises', () => ({
   Resolver: class {
     setServers(): void {}
+    cancel(): void {}
     resolve4(host: string): Promise<string[]> { h.dnsQueries++; return h.resolve4(host) }
     resolveTxt(host: string): Promise<string[][]> { h.dnsQueries++; return h.resolveTxt(host) }
   }

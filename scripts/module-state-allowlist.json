@@ -242,6 +242,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/chain-anchor.ts#calendarRequests": {
+      "class": "app",
+      "reason": "Cancellation scope for calendar I/O from loops and explicit commands. Stopping the loop aborts the previous scope."
+    },
     "src/core/chain-anchor.ts#loopTimer": {
       "class": "project-legacy",
       "reason": "Anchor loop timer; started and stopped with the project."
@@ -265,6 +269,10 @@
     "src/core/clock.ts#queryTimer": {
       "class": "project-legacy",
       "reason": "NTP loop timer; started and stopped with the project."
+    },
+    "src/core/clock.ts#ntpRequests": {
+      "class": "machine",
+      "reason": "Cancellation scope for requests that measure this machine's clock. Rotated when the NTP loop stops."
     },
     "src/core/clock.ts#firstQuery": {
       "class": "project-legacy",
@@ -1257,6 +1265,10 @@
     "src/main/services/updater.ts#downloadToken": {
       "class": "app",
       "reason": "Update download token."
+    },
+    "src/main/services/updater.ts#pendingWindowsCheck": {
+      "class": "app",
+      "reason": "Tracks the library check through settlement so an explicit new check cannot adopt an abandoned result."
     },
     "src/main/services/updater.ts#airgap": {
       "class": "project-legacy",
