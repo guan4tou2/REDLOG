@@ -625,6 +625,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
           {filtered.length === 0 && emptyText && (
             <div className="flex flex-col items-center justify-center gap-3 py-6 text-redlog-text-faint text-sm">
               {emptyText}
+              {!narrowed && <p data-testid="http-empty-no-proxy" className="m-0 text-center">{t('httpHistory.emptyNoProxy')}</p>}
               {!narrowed && onOpenSettings && (
                 <button type="button" onClick={onOpenSettings} className="min-h-8 text-redlog-text-dim underline hover:text-redlog-text">{t('browser.openSettings')}</button>
               )}

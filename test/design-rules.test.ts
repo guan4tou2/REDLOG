@@ -127,8 +127,7 @@ describe('UIUX §21 · source rules', () => {
     const audited = [
       ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
       ['ScreenshotsView', /triggerFilter === chip\.id/],
-      ['LootPanel', /typeFilter === chip\.id/],
-      ['SearchPanel', /typeFilter === type/]
+      ['LootPanel', /typeFilter === chip\.id/]
     ] as const
 
     for (const [component, condition] of audited) {

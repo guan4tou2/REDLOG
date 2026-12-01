@@ -54,6 +54,16 @@ describe('HTTP History empty line', () => {
     expect(screen.queryByText('httpHistory.noMatch')).toBeNull()
   })
 
+  it('says what this page cannot show, only when nothing was captured', async () => {
+    mountEmpty()
+    const { HttpHistoryPanel } = await import('../src/renderer/src/components/HttpHistoryPanel')
+    render(<HttpHistoryPanel onOpenSettings={() => {}} />)
+    expect(await screen.findByText('httpHistory.emptyNoProxy')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '5xx' }))
+    expect(await screen.findByText('httpHistory.noMatch')).toBeTruthy()
+    expect(screen.queryByText('httpHistory.emptyNoProxy')).toBeNull()
+  })
+
   it('says no flows match when a status chip leaves nothing', async () => {
     mountEmpty()
     const { HttpHistoryPanel } = await import('../src/renderer/src/components/HttpHistoryPanel')

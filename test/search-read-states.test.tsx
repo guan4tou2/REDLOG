@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// #298 (read states). The panel must never say "fully indexed" or "no types"
+// #298 (read states). The panel must never say "fully indexed"
 // on the strength of a query that did not answer. Initial pending=0 plus a
 // swallowed rejection made a failed status read look like a complete index,
 // and an empty output search look authoritative.
@@ -10,11 +10,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { SearchPanel } from '../src/renderer/src/components/SearchPanel'
 
 // What the filter bar holds: a test sets a condition here, and clearing is a spy.
-const bar = vi.hoisted(() => ({ filter: { targetId: null as string | null, agentType: null, timeRange: null as { since: number; before: number } | null, inScopeOnly: false }, clearAll: (() => {}) as () => void }))
+const bar = vi.hoisted(() => ({ filter: { targetId: null as string | null, agentType: null as string | null, timeRange: null as { since: number; before: number } | null, inScopeOnly: false }, clearAll: (() => {}) as () => void }))
 vi.mock('../src/renderer/src/lib/FilterContext', () => ({
   useSharedFilter: () => ({ filter: bar.filter, clearAll: () => bar.clearAll() }),
   toEventFilter: (f: typeof bar.filter) => ({
     ...(f.targetId ? { targetId: f.targetId } : {}),
+    ...(f.agentType ? { agentType: f.agentType } : {}),
     ...(f.timeRange ? { since: f.timeRange.since, before: f.timeRange.before } : {})
   })
 }))
@@ -160,41 +161,36 @@ describe('cast index status is an explicit state', () => {
   })
 })
 
-describe('agent-type facets are an explicit state', () => {
+describe('the raw-events reading has no type chips', () => {
   beforeEach(() => vi.clearAllMocks())
-  afterEach(cleanup)
+  afterEach(() => { cleanup(); bar.filter.agentType = null })
 
   const okStatus = (): Fn => vi.fn().mockResolvedValue({ total: 0, indexed: 0, pending: 0 })
+  const shell = { id: 'e1', agentType: 'shell', timestamp: 1000, targetId: '10.10.10.5', data: { subtype: 'command_end', command: 'echo ready', exit_code: 0 } }
+  const agent = { id: 'e2', agentType: 'agent', timestamp: 2000, targetId: null, data: { subtype: 'user_prompt', prompt: 'hi' } }
 
-  it('a failed facets query is flagged, with retry', async () => {
-    // Facets re-read with every result set, so the fault has to outlast the
-    // search itself and end only when the user retries.
-    let broken = true
-    const distinctAgentTypes = vi.fn(async () => {
-      if (broken) throw new Error('db busy')
-      return ['shell', 'agent']
-    })
+  it('renders the results without a chip row or a facets read', async () => {
+    const distinctAgentTypes = vi.fn().mockResolvedValue(['shell', 'agent'])
     const { runQuery } = installBridge({ castIndexStatus: okStatus(), distinctAgentTypes })
+    runQuery.mockResolvedValue({ items: [shell, agent], hasMore: false, nextCursor: null })
     render(<SearchPanel />)
-    await searchForNothing(runQuery)
+    fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'needle' } })
+    expect(await screen.findAllByRole('option')).toHaveLength(2)
 
-    const note = await screen.findByTestId('search-types-failed')
-    expect(within(note).getByText('search.typesFailed')).not.toBeNull()
-    broken = false
-    fireEvent.click(within(note).getByRole('button', { name: 'common.retry' }))
-
-    await waitFor(() => expect(screen.queryByTestId('search-types-failed')).toBeNull())
-    expect(await screen.findByRole('button', { name: 'timeline.shell' })).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /timeline\.shell/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /timeline\.agent/ })).toBeNull()
+    expect(screen.queryByTestId('search-types-failed')).toBeNull()
+    expect(distinctAgentTypes).not.toHaveBeenCalled()
   })
 
-  it('"there are no types" is not a failure', async () => {
-    const distinctAgentTypes = vi.fn().mockResolvedValue([])
-    const { runQuery } = installBridge({ castIndexStatus: okStatus(), distinctAgentTypes })
+  it('still narrows by the type the filter bar holds', async () => {
+    bar.filter.agentType = 'shell'
+    const { runQuery } = installBridge({ castIndexStatus: okStatus() })
+    runQuery.mockResolvedValue({ items: [shell], hasMore: false, nextCursor: null })
     render(<SearchPanel />)
-    await searchForNothing(runQuery)
-
-    await waitFor(() => expect(distinctAgentTypes).toHaveBeenCalled())
-    expect(screen.queryByTestId('search-types-failed')).toBeNull()
+    fireEvent.change(screen.getByTestId('search-input'), { target: { value: 'needle' } })
+    await waitFor(() => expect(runQuery).toHaveBeenCalled(), { timeout: 1500 })
+    expect(runQuery.mock.calls[0]?.[0]?.filter).toMatchObject({ agentType: 'shell' })
   })
 })
 
