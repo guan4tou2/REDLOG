@@ -117,7 +117,7 @@ RedLog CLI v${VERSION}
 
 Usage:
   redlog-cli log <agent_type> [--target <id>] [--data '{"key":"val"}']
-  redlog-cli mark <title> [--severity info|important|critical] [--notes "..."] [--target <id>]
+  redlog-cli mark <title> [--notes "..."] [--target <id>]
   redlog-cli sanitize <event-id> [<event-id> …] [--fields output,command] [--dry-run|--confirm] [--reason "..."]
   redlog-cli search <query> [--limit N]
   redlog-cli events [--agent_type <type>] [--limit N] [--target <id>]
@@ -138,7 +138,7 @@ Credentials: ~/.redlog/api-token and ~/.redlog/api-port (no environment override
 
 Examples:
   redlog-cli log terminal --data '{"subtype":"command","command":"nmap -sV target.com"}'
-  redlog-cli mark "Found SQLi in /api/users" --severity important --target api.example.com
+  redlog-cli mark "Found SQLi in /api/users" --target api.example.com
   redlog-cli search "password"
   redlog-cli loot "root:x:0:0:root:/root:/bin/bash"
   redlog-cli whoami
@@ -179,15 +179,19 @@ Examples:
 
     case 'mark': {
       const title = positional[0]
-      if (!title) { console.error('Usage: redlog-cli mark <title> [--severity ...] [--notes ...] [--target ...]'); process.exit(1) }
+      if (!title) { console.error('Usage: redlog-cli mark <title> [--notes ...] [--target ...]'); process.exit(1) }
+      // A new mark has a title and notes. Refusing the old flags here says so,
+      // where dropping them would look like an accepted severity.
+      for (const gone of ['severity', 'category']) {
+        if (flags[gone] !== undefined) { console.error(`Unknown option --${gone}: a mark has a title and notes only.`); process.exit(1) }
+      }
       const res = await request('POST', '/api/marker', {
         title,
-        severity: flags.severity || 'info',
         notes: flags.notes || flags.note || '',
         target_id: flags.target || undefined
       })
       if (res.status === 201) {
-        console.log(`Marker created: ${res.data.id} [${flags.severity || 'info'}] ${title}`)
+        console.log(`Marker created: ${res.data.id} ${title}`)
       } else {
         console.error(`Error ${res.status}:`, res.data)
         process.exit(1)

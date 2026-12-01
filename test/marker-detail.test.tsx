@@ -150,14 +150,14 @@ describe('writing a correction', () => {
 
   it('cancels on Escape without letting the panel close underneath', () => {
     // The Timeline's window handler reads Escape as "close the Inspector" and
-    // only exempts real text inputs, so an edit cancelled from a severity chip
+    // only exempts real text inputs, so an edit cancelled from a button
     // would otherwise take the whole panel with it.
     const onWindowKey = vi.fn()
     window.addEventListener('keydown', onWindowKey)
     const { onAmend } = mount(marker())
     edit()
     fireEvent.change(title(), { target: { value: 'half-typed' } })
-    fireEvent.keyDown(screen.getByTestId('marker-amend-severity-critical'), { key: 'Escape', bubbles: true })
+    fireEvent.keyDown(screen.getByTestId('marker-amend-notes'), { key: 'Escape', bubbles: true })
     expect(onAmend).not.toHaveBeenCalled()
     expect(onWindowKey).not.toHaveBeenCalled()
     edit()
@@ -165,12 +165,48 @@ describe('writing a correction', () => {
     window.removeEventListener('keydown', onWindowKey)
   })
 
-  it('changes severity through the chips', () => {
-    const { onAmend } = mount(marker())
-    edit()
-    fireEvent.click(screen.getByTestId('marker-amend-severity-critical'))
-    fireEvent.keyDown(title(), { key: 'Enter' })
-    expect(onAmend.mock.calls[0][1]).toEqual({ severity: 'critical' })
+  it('offers no severity: not for a mark that has one, not for one that has none', () => {
+    for (const m of [marker(), ev({ title: 'no keys' })]) {
+      const { onAmend } = mount(m)
+      edit()
+      expect(document.querySelector('[data-testid^="marker-amend-severity-"]')).toBeNull()
+      fireEvent.change(title(), { target: { value: 'renamed' } })
+      fireEvent.keyDown(title(), { key: 'Enter' })
+      expect(onAmend.mock.calls[0][1]).toEqual({ title: 'renamed' })
+      cleanup()
+    }
+  })
+})
+
+// Old rows are never rewritten, so the Inspector reads both shapes for good.
+describe('a mark with and without severity and category', () => {
+  it('shows an old mark\'s severity and category, read-only', () => {
+    mount(marker({ severity: 'important', category: 'finding' }))
+    expect(document.body.textContent).toContain('Important · ')
+    expect(document.body.textContent).toContain('Category')
+  })
+
+  it('shows neither row for a mark written without them', () => {
+    mount(ev({ title: 'plain mark', notes: 'n' }))
+    expect(screen.getByText('plain mark')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Info|Important|Critical/)
+    expect(document.body.textContent).not.toContain('Category')
+    expect(document.body.textContent).not.toContain('undefined')
+  })
+
+  it('keeps an old mark\'s severity amendment in the history as a change from what it was', () => {
+    const m = marker()
+    mount(m, [amend(m.id, { severity: 'critical' })])
+    expect(screen.getByTestId('marker-history-row').textContent).toContain('Severity: info → critical')
+    expect(document.body.textContent).toContain('Critical')
+  })
+
+  it('does not show a severity amendment of a mark with none as a change from info', () => {
+    const m = ev({ title: 'plain mark' })
+    mount(m, [amend(m.id, { severity: 'critical' })])
+    const row = screen.getByTestId('marker-history-row').textContent ?? ''
+    expect(row).toContain('Severity: critical')
+    expect(row).not.toContain('info')
   })
 })
 

@@ -10,6 +10,7 @@ import StatusBar from './components/StatusBar'
 import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
+import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker from './components/ProjectPicker'
 import { TargetView } from './components/TargetView'
 import { ScopeStatus } from './components/ScopeStatus'
@@ -107,6 +108,10 @@ export default function App(): JSX.Element {
   // Typed into the mark dialog and left with Escape; lasts for the open project.
   const [markerDraft, setMarkerDraft] = useState<MarkerDraft | null>(null)
   useEffect(() => { setMarkerDraft(null) }, [project?.id])
+  // The row selected on the page shown, reported by that page: the mark row
+  // cites it. Each page reports null when its selection goes.
+  const [activitySelection, setActivitySelection] = useState<MarkEventAnchor | null>(null)
+  const [timelineSelection, setTimelineSelection] = useState<MarkEventAnchor | null>(null)
   const [contentAnchor,setContentAnchor]=useState<ContentAnchor|undefined>()
   const [workspaceProject,setWorkspaceProject]=useState<string|null>(null)
   useEffect(()=>{
@@ -470,6 +475,7 @@ export default function App(): JSX.Element {
         />
 
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
+          {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => navigate(settingsTarget('scope'))} />}
           {(view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
           {showFilterBar && <FilterBar />}
@@ -483,8 +489,8 @@ export default function App(): JSX.Element {
                 Latent today (no in-app switcher yet); guards the flow when one lands. */}
             {view === 'search' && backFrom === 'timeline' && <ReturnTrail testId="activity-return" steps={steps} onGoTo={goTo} />}
             {view === 'timeline' && backFrom && <ReturnTrail testId="timeline-return" steps={steps} onGoTo={goTo} />}
-            {view === 'timeline' && <TimelinePanel key={project?.id ?? 'no-project'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} />}
-            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} /></div>}
+            {view === 'timeline' && <TimelinePanel key={project?.id ?? 'no-project'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />}
+            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
@@ -501,7 +507,6 @@ export default function App(): JSX.Element {
           playing here when the operator switches views (§14). */}
       <ReplayDrawer />
       <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
-      {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

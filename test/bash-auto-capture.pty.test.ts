@@ -1,3 +1,4 @@
+import { expectNestedShells } from './helpers/nested-shells'
 import { spawnSync } from 'node:child_process'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
@@ -390,6 +391,15 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
   }, 120_000)
 })
 
+const nestedPty = process.platform === 'win32' ? it.skip :
+  requires('pty').ok && requires('zsh').ok ? it : it.skip
+
+nestedPty.each([
+  ['bash', 'zsh', 'bash'],
+  ['bash', 'bash', 'bash']
+] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
+  await expectNestedShells(target!, [a, b, c])
+}, 110_000)
 // These checks compare shell behaviour on every Bash. Where the system
 // interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
 const systemBash32 = process.platform !== 'win32'

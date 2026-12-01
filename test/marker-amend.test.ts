@@ -92,8 +92,8 @@ describe.skipIf(!available)('amending a marker', () => {
     const m = marker()
     const before = row(m.id)
     amendMod!.amendMarker(m.id, { title: 'second' }, OPTS)
-    amendMod!.amendMarker(m.id, { severity: 'critical' }, OPTS)
     amendMod!.amendMarker(m.id, { notes: 'third pass' }, OPTS)
+    amendMod!.amendMarker(m.id, { title: 'fourth', notes: 'again' }, OPTS)
     expect(row(m.id)).toEqual(before)
   })
 
@@ -110,7 +110,7 @@ describe.skipIf(!available)('amending a marker', () => {
   it('keeps the hash chain intact', async () => {
     const m = marker()
     amendMod!.amendMarker(m.id, { title: 'second' }, OPTS)
-    const third = amendMod!.amendMarker(m.id, { severity: 'critical' }, OPTS)
+    const third = amendMod!.amendMarker(m.id, { notes: 'third pass' }, OPTS)
     const ev = (third as { ok: true; event: import('../src/core/db/events').RedLogEvent }).event
     const all = events!.queryEvents({ limit: 100 })
     const prior = all.find((e) => e.hash === ev.prevHash)
@@ -184,16 +184,29 @@ describe.skipIf(!available)('amending a marker', () => {
       expect(amendMod!.amendMarker(m.id, {}, OPTS)).toMatchObject({ ok: false, error: 'invalid-changes' })
     })
 
-    it('a severity outside the vocabulary, and a blank title', () => {
+    it('a severity, valid or not — it is no longer amendable, and the marker that has one is refused like any other', () => {
+      const withSeverity = marker()
+      const without = events!.insertEvent('marker', { title: 'no severity key' }, OPTS)!
+      for (const m of [withSeverity, without]) {
+        for (const severity of ['critical', 'high']) {
+          const r = amendMod!.amendMarker(m.id, { severity } as never, OPTS)
+          expect(r).toMatchObject({ ok: false, error: 'invalid-changes' })
+          expect((r as { detail: string }).detail).toContain('severity')
+        }
+        // Not even beside a field that is amendable.
+        expect(amendMod!.amendMarker(m.id, { title: 'ok', severity: 'critical' } as never, OPTS)).toMatchObject({ ok: false, error: 'invalid-changes' })
+      }
+    })
+
+    it('a blank title', () => {
       const m = marker()
-      expect(amendMod!.amendMarker(m.id, { severity: 'high' }, OPTS)).toMatchObject({ ok: false, error: 'invalid-changes' })
       expect(amendMod!.amendMarker(m.id, { title: '   ' }, OPTS)).toMatchObject({ ok: false, error: 'invalid-changes' })
     })
 
     it('writes nothing when it refuses', () => {
       const m = marker()
       const before = events!.getEventCount()
-      amendMod!.amendMarker(m.id, { severity: 'high' }, OPTS)
+      amendMod!.amendMarker(m.id, { severity: 'high' } as never, OPTS)
       amendMod!.amendMarker('no-such-id', { title: 'x' }, OPTS)
       expect(events!.getEventCount()).toBe(before)
     })

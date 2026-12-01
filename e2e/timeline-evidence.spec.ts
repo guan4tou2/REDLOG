@@ -434,18 +434,16 @@ test.describe.serial('marker-amend: amending a marker', () => {
     await expect(page.locator('[data-testid="marker-amend-count"]').first()).toContainText('1')
   })
 
-  test('a second correction raises the severity and the dot follows it', async () => {
+  test('a second correction changes the notes, and severity is not offered', async () => {
     await page.click('[data-testid="marker-amend"]')
-    await page.click('[data-testid="marker-amend-severity-critical"]')
+    // Title and notes only: severity stopped being amendable on 2026-12-01.
+    expect(await page.locator('[data-testid^="marker-amend-severity-"]').count()).toBe(0)
+    await page.fill('[data-testid="marker-amend-notes"]', 'second pass')
     await page.press('[data-testid="marker-amend-notes"]', 'Meta+Enter')
     await page.waitForTimeout(1200)
 
     await expect(page.locator('[data-testid="marker-amend-count"]').first()).toContainText('2')
-    const filled = await page.evaluate(() => {
-      const el = document.querySelector('[data-timeline-event][title*="amended title"]')?.firstElementChild
-      return el ? getComputedStyle(el as HTMLElement).backgroundColor !== 'rgba(0, 0, 0, 0)' : null
-    })
-    expect(filled, 'critical draws as an outline').toBe(false)
+    expect(await page.locator('[data-testid="marker-history-row"]').count()).toBe(2)
   })
 
   test('searching the old title still finds the finding, reading as it does now', async () => {
@@ -480,7 +478,7 @@ test.describe.serial('marker-amend: amending a marker', () => {
       const r = (window as unknown as { redlog: AmendBridge }).redlog
       await r.recording.toggle()
       await r.marker.create({
-        title: 'written while paused', notes: '', severity: 'info', category: 'custom',
+        title: 'written while paused', notes: '',
         atTimestamp: Date.now() - 5 * 60_000
       })
     })

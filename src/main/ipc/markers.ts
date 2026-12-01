@@ -118,7 +118,7 @@ export function registerMarkersIpc(
     }
     const causes=markerCauses([...(Array.isArray(data.causes)?data.causes:[]),...(anchor?[anchor.ref.eventId]:[])])
     const at = data.atTimestamp
-    // A step picked in the transcript cites its events; the marker is about the
+    // A mark that cites a step names its events; the marker is about the
     // first of them and takes that row's target and how it was known, read from
     // the stored row (a renderer-supplied target is not believed). A step with
     // no target gives none. A marker that cites nothing the project holds is the
@@ -129,13 +129,11 @@ export function registerMarkersIpc(
       ...(anchor ? { contentAnchor: {v:anchor.v,coordinate:anchor.coordinate,ref:{projectId:anchor.ref.projectId,eventId:anchor.ref.eventId,field:anchor.ref.field,version:anchor.ref.version},start:anchor.start,end:anchor.end,sha256:anchor.sha256} } : {}),
       title: capMarkerText(data.title, MARKER_TITLE_MAX),
       notes: capMarkerText(data.notes, MARKER_NOTES_MAX),
-      severity: data.severity ?? 'info',
-      category: data.category ?? 'custom',
       ...(typeof at === 'number' && Number.isFinite(at) && at > 0 ? { atTimestamp: at } : {}),
       ...(typeof data.url === 'string' && data.url.trim()
         ? { url: data.url.trim().slice(0, 2048) }
         : {}),
-      // #225: a step picked in the transcript cites the events it is about.
+      // #225: a mark that cites a step names the events it is about.
       // The marker is a new chained row; the cited events are not touched.
       ...(causes.length > 0 ? { _causes: causes } : {})
     }, MARKER_TEXT_FIELDS), {

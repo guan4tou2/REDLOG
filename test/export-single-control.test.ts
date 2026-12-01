@@ -58,11 +58,11 @@ describe('one export control', () => {
   })
 
   it('keeps copy-to-clipboard out of the file-export menu', () => {
-    // The transcript's Markdown button writes the clipboard, not a file. It
-    // was counted as one of the six and is not one of them; folding it in
-    // would have made the count tidier and the action worse.
+    // The transcript's per-step Markdown copy writes the clipboard, not a file.
+    // It was never one of the six; folding it in would have made the count
+    // tidier and the action worse.
     const transcript = R('src/renderer/src/components/TranscriptView.tsx')
-    expect(transcript).toMatch(/copyAsMarkdown/)
+    expect(transcript).toMatch(/copyStep/)
     // Clipboard writes go through lib/clipboard's main-process bridge; the
     // renderer's Async Clipboard API is denied by the permission handler.
     expect(transcript).toMatch(/writeClipboard/)

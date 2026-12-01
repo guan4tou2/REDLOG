@@ -88,7 +88,7 @@ import { configureIngest, ingestEvent } from '../core/ingest'
 import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
-import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, registerSessionId, getRegisteredSessions, listAgentSessions, type TailerAdapter } from './services/tailer-host'
+import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
 import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit } from './services/browser-launcher'
@@ -474,8 +474,6 @@ function addHudMarker(input: { title?: string; notes?: string; at?: number; bind
     const event = insertEvent('marker', redactFields({
       title: f.title,
       notes: f.notes,
-      severity: 'info',
-      category: 'custom',
       source_timestamp: f.source_timestamp,
       source: f.source
     }, MARKER_TEXT_FIELDS), { ...open, ...operatorSelectedTarget(selectedTarget()) })
@@ -1030,17 +1028,12 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     testHooks: testHooks.e2e,
     configLoader: {
       getConfig: () => loadConfig(projectDir),
-      getTargets: () => loadConfig(projectDir).scope.targets,
-      getExcludeTargets: () => loadConfig(projectDir).scope?.excludeTargets ?? []
+      getTargets: () => loadConfig(projectDir).scope.targets
     },
     lootDetector: lootDetector,
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
     alertRuntime,
-    sessionRegistry: {
-      register: registerSessionId,
-      list: getRegisteredSessions
-    },
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
     httpVerifySink: (report) => {

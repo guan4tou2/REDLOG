@@ -15,7 +15,7 @@
     "skippedFiles": {
       "test/export-workflow-perf.test.ts": 1,
       "test/fs-acl.test.ts": 2,
-      "test/git-bash-direct-send.test.ts": 5,
+      "test/git-bash-direct-send.test.ts": 4,
       "test/http-flow-query-perf.test.ts": 2,
       "test/loot-emit-dedup.test.ts": 1,
       "test/secret-patterns-linear.test.ts": 1,
@@ -41,7 +41,7 @@
       "test/bash-hook-prompt-command.test.ts": 4,
       "test/export-workflow-perf.test.ts": 1,
       "test/fs-acl.test.ts": 2,
-      "test/git-bash-direct-send.test.ts": 5,
+      "test/git-bash-direct-send.test.ts": 4,
       "test/http-flow-query-perf.test.ts": 2,
       "test/loot-emit-dedup.test.ts": 1,
       "test/secret-patterns-linear.test.ts": 1,
@@ -52,7 +52,7 @@
     }
   },
   "win32": {
-    "skippedCases": 804,
+    "skippedCases": 808,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -60,7 +60,7 @@
       "test/git-bash-direct-send.test.ts"
     ],
     "skippedFiles": {
-      "test/bash-auto-capture.pty.test.ts": 19,
+      "test/bash-auto-capture.pty.test.ts": 21,
       "test/bash-hook-prompt-command.test.ts": 20,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
@@ -115,7 +115,7 @@
       "test/shell-status-live.test.ts": 15,
       "test/shell-status.test.ts": 4,
       "test/shell-terminal-app.test.ts": 14,
-      "test/shell-token-not-in-argv.test.ts": 6,
+      "test/shell-token-not-in-argv.test.ts": 4,
       "test/shell-unsaved-notice.test.ts": 24,
       "test/shell-wsl-directory.test.ts": 10,
       "test/tailer-sidecar-acl.test.ts": 1,
@@ -124,7 +124,7 @@
       "test/timeline-query-perf.test.ts": 9,
       "test/tool-detection-shell.test.ts": 8,
       "test/tool-detection.test.ts": 3,
-      "test/zsh-auto-capture.pty.test.ts": 26,
+      "test/zsh-auto-capture.pty.test.ts": 28,
       "test/zsh-builtin-source.test.ts": 3,
       "test/zsh-class-cache.test.ts": 24,
       "test/zsh-degradation.pty.test.ts": 16,

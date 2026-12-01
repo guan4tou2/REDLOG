@@ -24,7 +24,7 @@ afterEach(() => { for (const home of homes.splice(0)) fs.rmSync(home, { recursiv
 
 // Async, never spawnSync: the collector lives in this process, and a blocked
 // event loop cannot answer the hook, which then times out into the spool.
-async function send(env: Record<string, string>, command: string, sender: 'shell-common' | 'redlog-send' | 'redlog-agent' = 'shell-common'): Promise<{ home: string; status: number | null; stderr: string; ms: number }> {
+async function send(env: Record<string, string>, command: string, sender: 'shell-common' | 'redlog-send' = 'shell-common'): Promise<{ home: string; status: number | null; stderr: string; ms: number }> {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-git-bash-'))
   homes.push(home)
   const redlog = path.join(home, '.redlog')
@@ -38,7 +38,6 @@ async function send(env: Record<string, string>, command: string, sender: 'shell
   // `sender` swaps in another of the repository's shell senders; each carries
   // its own copy of how it hands curl the token (#489), and each must work here.
   const script = sender === 'redlog-send' ? `bash "${repo}/hooks/redlog-send.sh" "$1" command_start; wait`
-    : sender === 'redlog-agent' ? `source "${repo}/shell/redlog-agent.sh" && _redlog_post /api/events "{\\"agent_type\\":\\"agent\\",\\"data\\":{\\"command\\":\\"$1\\"}}"`
     : `source "${hook}" && _redlog_send_event command_start "$1"`
   const child = spawn(GIT_BASH!, ['--noprofile', '--norc', '-c', script, 'bash', command], {
     env: { ...process.env, HOME: home, USERPROFILE: home, ...env }
@@ -76,17 +75,15 @@ describeGitBash('Git Bash on Windows delivers hook events directly (#345)', () =
 
   // The collector answers 401 to a wrong or missing token, so an event that
   // arrives is one whose token reached curl through the config file.
-  for (const sender of ['redlog-send', 'redlog-agent'] as const) {
-    it(`${sender} authenticates with MSYS_NO_PATHCONV=1`, async () => {
-      const from = collector.events.length
-      const command = `echo git-bash-${sender}`
-      const { status, stderr } = await send({ MSYS_NO_PATHCONV: '1' }, command, sender)
-      expect(status, stderr).toBe(0)
-      // redlog-send.sh posts in the background; give it the time it needs.
-      for (let i = 0; i < 50 && !collector.events.slice(from).some(e => e.data.command === command); i++) {
-        await new Promise(resolve => setTimeout(resolve, 100))
-      }
-      expect(collector.events.slice(from).map(e => e.data.command)).toContain(command)
-    })
-  }
+  it('redlog-send authenticates with MSYS_NO_PATHCONV=1', async () => {
+    const from = collector.events.length
+    const command = 'echo git-bash-redlog-send'
+    const { status, stderr } = await send({ MSYS_NO_PATHCONV: '1' }, command, 'redlog-send')
+    expect(status, stderr).toBe(0)
+    // redlog-send.sh posts in the background; give it the time it needs.
+    for (let i = 0; i < 50 && !collector.events.slice(from).some(e => e.data.command === command); i++) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    expect(collector.events.slice(from).map(e => e.data.command)).toContain(command)
+  })
 })

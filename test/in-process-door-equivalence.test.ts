@@ -107,7 +107,7 @@ const recording = (subtype: string, source: string): Record<string, unknown> =>
   ({ subtype, description: subtype === 'recording_paused' ? 'Recording paused' : 'Recording resumed', source })
 
 const hudMarker = (): Record<string, unknown> => ({
-  title: 'HUD mark', notes: '', severity: 'info', category: 'custom', source_timestamp: SRC_TIME, source: 'hud-instant'
+  title: 'HUD mark', notes: '', source_timestamp: SRC_TIME, source: 'hud-instant'
 })
 
 const configChanged = sys('config_changed', {

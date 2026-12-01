@@ -3,6 +3,7 @@ import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { DEFAULT_CONFIG, saveConfig } from '../src/core/config'
 
 // GET /api/http-body/<sha> must answer to scope the way GET /api/export/har
 // does: a token holder cannot read an out-of-scope body by asking for its hash,
@@ -38,7 +39,9 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   let tmpDir: string
   let base: string
   let headers: Record<string, string>
-  let targets: string[] = []
+  function setScope(targets: string[], personalDomains: string[] = []): void {
+    saveConfig(tmpDir, { ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, targets, personalDomains } })
+  }
   let flow = 0
 
   /** Store one HTTP response with a body large enough to leave the event. */
@@ -67,8 +70,7 @@ describeDB('GET /api/http-body/<sha> scope', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bodyscope-'))
     initDB(tmpDir)
     api.configureApi({
-      engagementId: 'eng-1', operatorId: 'op-primary', operatorName: 'Primary',
-      configLoader: { getConfig: () => ({}), getTargets: () => targets }
+      engagementId: 'eng-1', operatorId: 'op-primary', operatorName: 'Primary'
     })
     const port = await api.startApiServer(0)
     api.onApiProjectOpen()
@@ -85,7 +87,7 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   })
 
   it('serves a body that an in-scope event references', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const sha = storeBody('in-scope-only body', IN_SCOPE)
     const res = await get(sha)
     expect(res.status).toBe(200)
@@ -93,7 +95,7 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   })
 
   it('answers 404 for a body that only out-of-scope events reference', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const sha = storeBody('out-of-scope-only body', OUT_OF_SCOPE)
     const res = await get(sha)
     expect(res.status).toBe(404)
@@ -101,14 +103,14 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   })
 
   it('serves a body that both an in-scope and an out-of-scope event reference', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const sha = storeBody('shared body', OUT_OF_SCOPE)
     expect(storeBody('shared body', IN_SCOPE)).toBe(sha)
     expect((await get(sha)).status).toBe(200)
   })
 
   it('answers 404 for a body whose only event has no target once targets are configured', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const sha = storeBody('untargeted body', undefined)
     expect((await get(sha)).status).toBe(404)
   })
@@ -117,22 +119,30 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   // stored without one is not masked by it, so the route checks the target
   // itself.
   it('answers 404 for an out-of-scope or untargeted body that has no preview field', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     expect((await get(storeBody('bare out-of-scope body', OUT_OF_SCOPE, false))).status).toBe(404)
     expect((await get(storeBody('bare untargeted body', undefined, false))).status).toBe(404)
     expect((await get(storeBody('bare in-scope body', IN_SCOPE, false))).status).toBe(200)
   })
 
   it('serves every body when no targets are configured, as the HAR export does', async () => {
-    targets = []
+    setScope([])
     const outside = storeBody('no-scope body for another host', OUT_OF_SCOPE)
     const untargeted = storeBody('no-scope untargeted body', undefined)
     expect((await get(outside)).status).toBe(200)
     expect((await get(untargeted)).status).toBe(200)
   })
 
+  it('answers 404 for a personal body unless the target is explicitly in scope', async () => {
+    setScope([], [OUT_OF_SCOPE])
+    const sha = storeBody('personal body only', OUT_OF_SCOPE)
+    expect((await get(sha)).status).toBe(404)
+    setScope([OUT_OF_SCOPE], [OUT_OF_SCOPE])
+    expect((await get(sha)).status).toBe(200)
+  })
+
   it('refuses out-of-scope and missing bodies with the same response', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const hidden = await get(storeBody('hidden body', OUT_OF_SCOPE))
     const missing = await get('0'.repeat(64))
     expect(hidden.status).toBe(404)
@@ -141,10 +151,10 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   })
 
   it('follows the scope as it changes, with no cached answer', async () => {
-    targets = [IN_SCOPE]
+    setScope([IN_SCOPE])
     const sha = storeBody('scope moves body', OUT_OF_SCOPE)
     expect((await get(sha)).status).toBe(404)
-    targets = [OUT_OF_SCOPE]
+    setScope([OUT_OF_SCOPE])
     expect((await get(sha)).status).toBe(200)
   })
 })

@@ -9,6 +9,7 @@ import { useBodyIndexCatchUp, type IndexBehind } from '../lib/bodyIndexCatchUp'
 import { eventTitle, type Translate } from '../lib/eventTitle'
 import { titleWithoutExit } from '../lib/timelineCard'
 import { listRow } from '../lib/listRow'
+import type { MarkEventAnchor } from '../lib/markAnchor'
 import { foldSystemRuns } from '../lib/activityFolds'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { formatDate, formatTime } from '../lib/time'
@@ -66,6 +67,8 @@ interface ActivityListHooks {
   onLocateEnd?: () => void
   /** Clears the filter bar's conditions, when an empty list is theirs to answer for. */
   onClearConditions?: () => void
+  /** The row the cursor is on, or null when there is none or the list is not the one shown. */
+  onSelectEvent?: (anchor: MarkEventAnchor | null) => void
 }
 
 function ActivityReadError({ error, retry }: { error: string; retry: () => void }): JSX.Element {
@@ -89,7 +92,7 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
   if (!project.state.value) return <span role="status">{t('search.loading')}</span>
   return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
 }
-function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
+function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const readPage = (cursor?: string): Promise<ActivityPage> =>
     window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE })
@@ -239,6 +242,16 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     listNav.retarget(stopAt.get(id) ?? -1)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stops])
+  // The mark row cites the row the cursor is on; none selected, it marks now.
+  const cursorItem = listNav.index >= 0 ? stops[listNav.index]?.item : undefined
+  const cursorId = active ? cursorItem?.anchor.id : undefined
+  const cursorTs = cursorItem?.anchor.timestamp ?? 0
+  const cursorTitle = cursorItem ? eventTitle(cursorItem.anchor, t) : ''
+  useEffect(() => {
+    onSelectEvent?.(cursorId ? { id: cursorId, ts: cursorTs, title: cursorTitle } : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursorId, cursorTs, cursorTitle])
+  useEffect(() => () => onSelectEvent?.(null), []) // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && !restoring && <span role="status">{t('search.loading')}</span>}
     {/* Retry reads the list again from the top, for a failed next page too: the

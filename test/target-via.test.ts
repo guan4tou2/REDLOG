@@ -241,7 +241,11 @@ sqlite.describe('target_via through the API and the spool', () => {
   it('a legacy API body\'s target is explicit, and a claim of operator-selected is not believed', async () => {
     const rt = await openRuntime(dir)
     try {
-      await rt.api(forged({ agent_type: 'marker', target_id: 'given.example', data: { subtype: 'created', title: 'm' } }))
+      // A claim in the envelope is an unknown field: refused, and nothing is stored.
+      await rt.api(forged({ agent_type: 'marker', target_id: 'refused.example', data: { subtype: 'created', title: 'r' } }), 400)
+      // A claim inside `data` is stored as data and does not change how the target was got.
+      const { target_via: _a, targetVia: _b, ...envelope } = forged({ agent_type: 'marker', target_id: 'given.example', data: { subtype: 'created', title: 'm' } }) as Item & Record<string, unknown>
+      await rt.api(envelope as Item)
       await rt.api({ agent_type: 'shell', data: { subtype: 'command_start', command: 'id', terminalId: 't9', pid: 9 } })
       await rt.api({ agent_type: 'shell', data: { subtype: 'command_start', command: 'curl http://10.0.0.9/', terminalId: 't9', pid: 10 } })
     } finally { await rt.close() }

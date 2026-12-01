@@ -1525,6 +1525,74 @@ def classify_argv(command, policy):
     return "relayed"
 
 
+SHELLS = {"bash", "sh", "zsh"}
+STAGE_PREFIXES = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
+
+
+def stage_command(words):
+    start = 0
+    while start < len(words) and (words[start] in STAGE_PREFIXES or ASSIGNMENT.match(words[start])):
+        start += 1
+    return words[start:]
+
+
+# Match quoted and escaped words whole before looking at redirections. A
+# numeric fd is special only at the start of a token (`file2<in` uses fd 0).
+SHELL_WORD = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s<>'"\\])+"""
+SHELL_REDIRECT = re.compile(
+    r"(?P<fd>[0-9]*)(?P<op><<<|<<-?|<&|<>|<|>>|>&|>)\s*" + SHELL_WORD
+    + "|" + SHELL_WORD
+)
+
+
+def interactive_shell(stage, words, policy):
+    """A local shell expecting terminal input needs the original descriptors."""
+    if "<" in stage or ">" in stage:
+        words = []
+        for token in SHELL_REDIRECT.finditer(stage):
+            fd, op = token.group("fd", "op")
+            if op is None:
+                words.extend(shlex.split(token[0]))
+            elif fd == "0" or (fd == "" and op.startswith("<")):
+                return False
+        words = stage_command(words)
+    if words[:1] == ["exec"]:
+        # Only the classification. An exec still replaces the parent shell.
+        words = words[1:]
+    i = walk_wrappers(words, policy)
+    if i >= len(words):
+        return False  # bare wrappers such as sudo -s already classify as native
+    program = basename(words[i])
+    if program not in SHELLS and program != "su":
+        return False
+    if any(entry["command"] == program and entry["source"] == "override"
+           and entry["mode"] == "relayed" for entry in policy["entries"]):
+        return False
+    args = words[i + 1:]
+    if program == "su":
+        return not any(arg == "--command" or arg.startswith("--command=") or
+                       (arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:])
+                       for arg in args)
+    # A shell flag can consume an operand without that operand being a script.
+    # -s (read stdin) also permits positional arguments.
+    read_stdin = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("--", "-"):
+            return read_stdin or next(options, None) is None
+        if arg in ("--rcfile", "--init-file", "--emulate", "-o", "+o", "-O", "+O"):
+            next(options, None)
+        elif arg.startswith("--"):
+            continue
+        elif arg.startswith("-"):
+            if "c" in arg[1:]:
+                return False
+            read_stdin = read_stdin or "s" in arg[1:]
+        elif not arg.startswith("+"):
+            return read_stdin
+    return True
+
+
 def classify_line(line, command, policy):
     """The shapes the relay has to decline, decided from the whole line.
 
@@ -1552,24 +1620,28 @@ def classify_line(line, command, policy):
         return "redirected"
     commands = split_command_line(line)
     has_pipeline = any(len(stages) > 1 for stages in commands)
-    if len(commands) < 2 and not has_pipeline:
+    if len(commands) == 1 and not has_pipeline:
+        stage = commands[0][0]
+        try:
+            if interactive_shell(stage, stage_command(shlex.split(stage)), policy):
+                return "native" if classify_argv(command, policy) == "relayed" else None
+        except ValueError:
+            pass
         return None
     # Pipelines already decide before the argv path. For other compound lines,
     # preserve a first command's native or pty answer from argv.
     if not has_pipeline and classify_argv(command, policy) != "relayed":
         return None
-    reserved = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
     for stages in commands:
-        for stage in stages:
+        for i, stage in enumerate(stages):
             try:
-                words = shlex.split(stage)
+                words = stage_command(shlex.split(stage))
             except ValueError:
                 # Unbalanced quotes: the safe answer is to hold nothing.
                 return "native"
-            start = 0
-            while start < len(words) and (words[start] in reserved or ASSIGNMENT.match(words[start])):
-                start += 1
-            if start < len(words) and classify_argv(words[start:], policy) in ("native", "pty"):
+            if words and classify_argv(words, policy) in ("native", "pty"):
+                return "native"
+            if i == 0 and interactive_shell(stage, words, policy):
                 return "native"
     return "relayed" if has_pipeline else None
 

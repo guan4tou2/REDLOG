@@ -1,4 +1,13 @@
-import type { RedLogConfig } from './config'
+import { personalDomainsForScope, type RedLogConfig, type ScopeInForce } from './config'
+import type { ExportScopeSnapshot } from './export-plan'
+
+export function exportScopePolicy(scope: ScopeInForce): ExportScopeSnapshot {
+  return {
+    targets: scope.targets,
+    excludeTargets: scope.excludeTargets,
+    personalDomains: personalDomainsForScope(scope)
+  }
+}
 
 // What a JSON export says about the project's configuration. The whole config
 // used to be embedded, which carried the operator's own fixed IPs

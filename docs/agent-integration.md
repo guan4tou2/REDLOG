@@ -189,112 +189,25 @@ EOF
 # POST request
 curl -K - -X POST http://127.0.0.1:$PORT/api/marker \
   -H "Content-Type: application/json" \
-  -d '{"title":"Finding","severity":"important"}' <<EOF
+  -d '{"title":"Finding","notes":"What was found and where"}' <<EOF
 header = "Authorization: Bearer $(cat ~/.redlog/api-token)"
 EOF
 ```
 
-### Endpoints
+### Request contract
 
-| Method | Route | Auth | Description |
-|--------|-------|------|-------------|
-| GET | `/api/health` | no | Health check (`{ ok, version }`) |
-| GET | `/api/whoami` | yes | Resolve token → operator + engagement ID |
-| GET | `/api/status` | yes | System status (IP, events, violations, capture health) |
-| GET | `/api/capture` | yes | Detailed capture subsystem health |
-| GET | `/api/config` | yes | Project configuration |
-| GET | `/api/scope` | yes | Scope targets + violations |
-| GET | `/api/recording` | yes | Recording state |
-| POST | `/api/recording` | yes | Control recording (`{"action":"pause\|resume\|toggle"}`) |
-| POST | `/api/events` | yes | Insert event (operator_id set from token; auto-detects targets, pivots, cleanup, file transfers, loot) |
-| GET | `/api/events` | yes | Query events (`?agent_type=&limit=&target_id=&since=&before=`) |
-| GET | `/api/events/search` | yes | Full-text search (`?q=&limit=&cursor=`; page with `hasMore` / `nextCursor`) |
-| GET | `/api/events/count` | yes | Event count |
-| POST | `/api/marker` | yes | Create marker (`{ title, notes?, severity?, target_id? }`) |
-| GET | `/api/bookmarks` | yes | List bookmarks |
-| POST | `/api/bookmarks` | yes | Create bookmark |
-| POST | `/api/loot/scan` | yes | Scan text for secrets/credentials |
-| POST | `/api/screenshot` | yes | Trigger manual capture |
-| POST | `/api/session/register` | yes | Register session IDs for the enabled capture (`{ session_id, cwd? }`); does not install, enable or broaden project working-directory permission |
-| GET | `/api/session/registered` | yes | List registered session ids |
-| GET | `/api/operators` | yes | List operators (sensitive fields stripped) |
-| POST | `/api/terminal/replay` | yes | Replay terminal command output from `.cast` file |
-| GET | `/api/chain` | yes | Chain length + latest anchor |
-| GET | `/api/anchors` | yes | List OTS anchors (`?limit=`) |
-| POST | `/api/anchors` | yes | Anchor current chain head now |
-| GET | `/api/anchors/verify` | yes | Fast prefix check (add `?full=1` for full re-walk) |
-| POST | `/api/anchors/upgrade-all` | yes | Upgrade all pending anchors (fetch OTS proofs) |
-| POST | `/api/anchors/:id/upgrade` | yes | Upgrade a specific anchor |
-| GET | `/api/anchors/:id/ots` | yes | Download `.ots` proof file (`?calendar=<url>` optional) |
-| GET | `/api/clock` | yes | NTP offset + last query time + host wall clock |
-| POST | `/api/export/bundle` | yes | Produce signed evidence bundle in `exports/` dir |
-| GET | `/api/export/har` | yes | Export scope-filtered HAR (`?since=&before=&target_id=&limit=`) |
-| GET | `/api/http-body/<sha>` | yes | Read a deliverable body (`?encoding=text` or `base64`) |
-| POST | `/api/http-verify` | yes | Capture-adapter verification report |
-| POST | `/api/sanitize` | yes | Layer 4 redaction: `{ event_ids, fields?, reason?, dry_run? }` → masked bytes + chained `system.sanitized` event |
+Use the [REST API reference](api-reference.md) for the supported routes and
+request fields. Unknown JSON fields return `400`. The event payload in
+`data` accepts source-specific fields. Invalid or refused events return an
+error to the caller without marking capture as failed.
 
-### Event Schema
+Search accepts text and documented structured conditions. An unquoted
+`status:500` returns `400`. Use HTTP history or HAR
+export for HTTP status codes.
 
-```json
-{
-  "agent_type": "agent",
-  "data": {
-    "subtype": "command_start|command_end|scan_complete",
-    "command": "nmap -sV target.com",
-    "output": "..."
-  },
-  "target_id": "target.com"
-}
-```
-
-### Marker Schema
-
-```json
-{
-  "title": "Found SQLi in /api/users",
-  "notes": "Parameter 'id' is injectable, time-based blind",
-  "severity": "important",
-  "target_id": "api.example.com"
-}
-```
-
-## 3. Shell Functions
-
-Source the helper script from a repository checkout for quick access from any terminal. It is not included in the installed app. For registration, set `SESSION_ID` from the calling tool’s actual session metadata; no vendor-specific environment variable is guaranteed:
-
-```bash
-source /path/to/redlog/shell/redlog-agent.sh
-```
-
-| Function | Description | Example |
-|----------|-------------|---------|
-| `redlog_session_register` | Opt this session into capture (call first) | `redlog_session_register "$SESSION_ID"` |
-| `redlog_status` | Check if RedLog is running | `redlog_status` |
-| `redlog_mark` | Create a marker | `redlog_mark "Finding" "Details" "important"` |
-| `redlog_event` | Log raw event | `redlog_event "agent" '{"subtype":"done"}'` |
-| `redlog_note` | Quick note marker | `redlog_note "Switching to auth bypass"` |
-| `redlog_search` | Search events | `redlog_search "password" 20` |
-| `redlog_loot` | Scan for creds | `redlog_loot "root:x:0:0:..."` |
-| `redlog_scope` | Get scope info | `redlog_scope` |
-| `redlog_config` | Get project config | `redlog_config` |
-| `redlog_bookmark` | Bookmark a URL | `redlog_bookmark "Endpoint" "https://..."` |
-| `redlog_screenshot` | Manual capture | `redlog_screenshot` |
-
-## 4. Codex / OpenAI Function Calling
-
-See [`codex-tools.json`](codex-tools.json) for OpenAI-compatible function definitions. These are schema examples, not installed tools. There is no MCP server. A calling framework must implement an HTTP adapter using `x-redlog-requests`; otherwise call the HTTP API or source the shell helper. Session-start and other frequently used tools:
-
-1. `redlog_session_register` — opt this session into capture (call first)
-2. `redlog_status` — get recording status
-3. `redlog_mark` — create finding/phase marker
-4. `redlog_log_event` — log arbitrary event
-5. `redlog_search` — full-text search
-6. `redlog_scope` — check scope config
-7. `redlog_loot_scan` — scan for credentials
-8. `redlog_screenshot` — capture screenshot
-9. `redlog_recording` — control recording state
-
-The file carries the full set (identity, events, bookmarks, chain/anchoring, config); the list above is the common subset.
+Bundle export takes no filters. HAR export accepts `since`, `before`,
+`target_id` and `limit`. Unsupported export fields return `400`. Both exports
+apply the project's personal and local traffic policy.
 
 ## Config Profile Sharing
 
@@ -353,7 +266,7 @@ browser:
 
 The `events` table is a SHA-256 hash chain (every row's `hash` covers the previous row's). Once an hour RedLog submits the chain head to three public OpenTimestamps calendars, producing receipts stored in `chain_anchors`. Anyone with a receipt can later prove the chain existed at that time — without touching your machine.
 
-Agents should call `redlog_chain_anchor_now` right before ending a session so anything done in-session is timestamped in-session (don't wait for the hourly loop).
+Agents should call `POST /api/anchors` right before ending a session so anything done in-session is timestamped in-session (don't wait for the hourly loop).
 
 Details, threat model, and verification workflow: [docs/audit-trail.md](audit-trail.md).
 

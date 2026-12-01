@@ -29,6 +29,7 @@ export type ZshCommand =
   | string
   | { line: string; until: string; timeout?: number }
   | { raw: string }
+  | ({ line: string } | { raw: string }) & { promptLevel: number }
   | { peer: { port: number; send?: string; hold?: number; host?: string } }
   | { sh: string }
   | { prompt: true }
@@ -40,6 +41,7 @@ export interface ZshReport {
   exit_code?: number
   transcript: string
   marker: string
+  spooledEvents?: Record<string, unknown>[]
   /** Wall clock for the shell itself, measured INSIDE the WSL lock.
    *  A caller timing `await runZsh(...)` from outside would be timing the
    *  queue as much as the shell, and the one test that asserts a ceiling on
@@ -238,6 +240,8 @@ export interface ZshRunOptions {
   shell?: string
   /** Lines written into the generated .zshrc before the commands run. */
   rc?: string
+  /** Write both rc files and give each nesting level its own prompt marker. */
+  nestedShells?: boolean
   commands: ZshCommand[]
   /** Written into <home>/.redlog so the adapter believes RedLog is running
    *  with a project open: `active-identity.json` is written too, with
@@ -267,6 +271,7 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
   const job = JSON.stringify({
     rc: opts.rc ?? '',
     shell_kind: opts.shellKind,
+    nested_shells: opts.nestedShells,
     shell: opts.shell,
     redlog: opts.redlog,
     commands: opts.commands,

@@ -529,7 +529,7 @@ test.describe('project-rename', () => {
       await expect(titleBar).toContainText('rename-before')
       expect(await page.evaluate(() => window.redlog.project.active())).toMatchObject({ id: project.id, name: 'rename-before' })
 
-      const marker = (title: string) => page.evaluate((t) => window.redlog.marker.create({ title: t, notes: '', severity: 'info', category: 'custom' }), title)
+      const marker = (title: string) => page.evaluate((t) => window.redlog.marker.create({ title: t, notes: '' }), title)
       const before = await marker('before rename')
       expect(before?.engagementId).toBe(project.id)
 

@@ -5,6 +5,15 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- A new mark carries a title and notes only, on every way of making one: the
+  main window, the HUD, `POST /api/marker` and `redlog-cli mark`. The last two
+  now refuse `severity` and `category` (400, and exit 1 for `--severity` and
+  `--category`). Marks already written keep their severity and category,
+  read as before, and a mark with neither reads as its title alone. A mark's
+  severity can no longer be amended; amendments that changed it are still
+  folded and listed. The transcript's pick buttons, "picked only" and
+  multi-step "copy as Markdown" are removed; copying one step stays
+  (rulings 4 and 5, 2026-11-12; severity amendment, 2026-12-01).
 - Timed screenshots and the screenshot taken when a command ends are removed
   (ruling 7, 2026-11-12). A project that had an interval set stops producing
   frames after the upgrade; its `screenshot.intervalSec`, `diffThreshold` and
