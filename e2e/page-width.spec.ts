@@ -46,7 +46,7 @@ const PAGES: PageSpec[] = [
   { name: 'dashboard', open: p => openView(p, 'dashboard'), first: '[data-testid="dashboard-header"] h1', body: '[data-testid="dashboard-header"]' },
   { name: 'activity', open: p => openView(p, 'search'), first: '[data-testid="activity-title"]', body: '[data-testid="activity-tab-row"]' },
   { name: 'targets', open: p => openView(p, 'targets'), first: '[data-testid="targets-scope-header"] h1', body: '[data-testid="targets-scope-header"] > div' },
-  { name: 'evidence', open: p => openView(p, 'screenshots'), first: '[data-testid="evidence-header"] h1', body: '[data-testid="evidence-header"] [role="tablist"]' },
+  { name: 'evidence', open: p => openView(p, 'evidence'), first: '[data-testid="evidence-header"] h1', body: '[data-testid="evidence-header"] [role="tablist"]' },
   { name: 'settings home', open: settingsHome, first: '[data-testid="settings-home"] h1', body: '[data-testid="settings-home"]' },
   { name: 'settings sub-page', open: async p => { await openView(p, 'settings'); await openSettingsPage(p, 'general') },
     first: '[data-testid="settings-content"] > :first-child', body: '[data-testid="settings-content"] > :first-child' }

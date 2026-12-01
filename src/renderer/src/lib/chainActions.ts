@@ -15,7 +15,7 @@ import { setLastVerifyResult, setVerifyInFlight, verifyInFlight, type FullVerify
 
 /** Where an integrity issue sends the operator: the Evidence page, whose
  *  verification block sits above every tab (owner's ruling 6, 2026-11-12). */
-const VERIFY_VIEW = 'screenshots'
+const VERIFY_VIEW = 'evidence'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 

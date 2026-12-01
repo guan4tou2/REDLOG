@@ -42,6 +42,7 @@ import { parseTarget, settingsTarget } from './lib/navigation'
 import { noteOpenProject } from './lib/verifyResultCache'
 import { TargetsScopeHeader } from './components/TargetsScopeHeader'
 import { EvidenceHeader } from './components/EvidenceHeader'
+import { EvidencePage } from './components/EvidencePage'
 import type { SettingsPage } from './components/Settings'
 import { isMac } from './lib/platform'
 import { FilterProvider } from './lib/FilterContext'
@@ -477,7 +478,7 @@ export default function App(): JSX.Element {
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => navigate(settingsTarget('scope'))} />}
-          {(view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
+          {(view==='evidence'||view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
           {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
@@ -494,6 +495,7 @@ export default function App(): JSX.Element {
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
+          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimeline} />}
           {origin('screenshots', <ScreenshotsView />)}
           {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} />)}
           {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => navigate(settingsTarget('scope', { candidate }))} />)}

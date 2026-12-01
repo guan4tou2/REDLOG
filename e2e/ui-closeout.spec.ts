@@ -150,7 +150,7 @@ test.describe.serial('read failures and a small window (#298)', () => {
   // viewport and which is NOT inside a horizontally scrollable region: the
   // timeline canvas is deliberately wider than the window and scrolls, so its
   // markers are reachable by scrolling and are not a defect.
-  const VIEWS = ['dashboard', 'timeline', 'search', 'transcript', 'http_history', 'terminal', 'screenshots', 'targets', 'scope', 'loot', 'bookmarks']
+  const VIEWS = ['dashboard', 'timeline', 'search', 'transcript', 'http_history', 'terminal', 'evidence', 'screenshots', 'targets', 'scope', 'loot', 'bookmarks']
   const VIEW_SIZES: Array<[number, number, number]> = [
     [1280, 800, 1], [800, 600, 1], [800, 600, 1.5], [800, 600, 2], [1280, 800, 2]
   ]

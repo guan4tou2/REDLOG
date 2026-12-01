@@ -71,7 +71,7 @@ test.describe.serial('project-flow: project flow', () => {
       ['3', 'timeline'],
       ['4', 'http_history'],
       ['5', 'targets'],
-      ['6', 'screenshots'],
+      ['6', 'evidence'],
       ['7', 'terminal'],
       ['1', 'dashboard'],
       ['9', 'settings']
@@ -118,7 +118,7 @@ test.describe.serial('view-reachability', () => {
   // control exists and that pressing it lands there. A view that can only be
   // reached by typing its name is not reachable.
   test('the seven daily workspaces each have a sidebar control', async () => {
-    for (const view of ['dashboard', 'search', 'timeline', 'http_history', 'targets', 'screenshots', 'terminal']) {
+    for (const view of ['dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal']) {
       const button = page.locator(`nav [data-view-btn="${view}"]`).first()
       await expect(button, `${view} has no sidebar row`).toBeVisible()
       await button.click()
@@ -176,8 +176,16 @@ test.describe.serial('view-reachability', () => {
   })
 
   test('evidence shares a heading and counted tabs, and each page opens with its own controls', async () => {
-    await page.locator('nav [data-view-btn="screenshots"]').first().click()
+    await page.locator('nav [data-view-btn="evidence"]').first().click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     const header = page.getByTestId('evidence-header')
+    // Verification first (three standing rows), then the count line and the export block.
+    await expect(page.getByTestId('evidence-standing')).toBeVisible()
+    await expect(page.getByTestId('evidence-count-link')).toBeVisible()
+    await expect(page.getByTestId('evidence-export-button')).toBeVisible()
+    await page.locator('[data-view-btn="screenshots"][role="tab"]').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
+    await expect(page.getByTestId('evidence-standing')).toHaveCount(0)
     await expect(header.getByRole('heading', { level: 1 })).toHaveText('Evidence')
     // Screenshots and bookmarks are counted over the project; loot has no second number.
     await expect(page.getByTestId('tab-count-screenshots')).toBeVisible()

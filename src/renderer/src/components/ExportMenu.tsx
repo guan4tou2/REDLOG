@@ -6,7 +6,7 @@ import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
-import { useViewExport } from '../lib/exportScope'
+import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
@@ -344,6 +344,18 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], scrubPii: false })
   }
 
+  // The Evidence page's Export button asks for this dialog by event, so the
+  // dialog and the call that writes the file stay in this one component.
+  const openRequest = useRef(openDialog)
+  openRequest.current = openDialog
+  const openState = useRef({ open, busy })
+  openState.current = { open, busy }
+  useEffect(() => {
+    const onRequest = (): void => { if (!openState.current.open && !openState.current.busy) openRequest.current() }
+    window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
+    return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
+  }, [])
+
   const changeFormat = (format: ExportFormat): void => {
     if (format === 'json' || format === 'ndjson' || format === 'bundle') {
       try { localStorage.setItem(FORMAT_KEY, format) } catch { /* convenience only */ }
@@ -421,6 +433,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       setRecent(delivery)
       setRevealError(false)
       setResultWarning(result.warnings.includes('recent-export-not-saved'))
+      window.dispatchEvent(new Event(EXPORT_DONE_EVENT))
     } catch (e) {
       if (!live.current) return
       // Stay open with the preview. A plan is single-use, so resolve it again

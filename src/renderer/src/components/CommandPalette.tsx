@@ -253,7 +253,7 @@ export function CommandPalette({
         run: () => onNavigate(view)
       })
     }
-    for (const view of ['transcript', 'scope', 'loot', 'bookmarks']) add({ id: `nav:${view}`, kind: 'nav', label: t(`sidebar.${view}`), run: () => onNavigate(view) })
+    for (const view of ['transcript', 'scope', 'screenshots', 'loot', 'bookmarks']) add({ id: `nav:${view}`, kind: 'nav', label: t(view === 'screenshots' ? 'sidebar.screens' : `sidebar.${view}`), run: () => onNavigate(view) })
     add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD}9`, run: () => onNavigate('settings') })
 
     add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
