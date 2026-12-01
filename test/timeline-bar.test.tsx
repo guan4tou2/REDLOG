@@ -29,7 +29,7 @@ function drawBar(event: RedLogEvent, over: Partial<BarProps> = {}): { toggle: ()
     <TimelineDetailBar
       event={event} pluginTypes={[]} titleOf={(e) => String(e.data?.command ?? e.id)} t={t}
       onOpenInActivity={open}
-      bodyOpen={false} onToggleBody={toggle} onOpenReader={reader} {...over}
+      onToggleBody={toggle} onOpenReader={reader} {...over}
     />
   )
   return { toggle, reader, open }
@@ -162,10 +162,10 @@ describe('bar actions', () => {
     expect(policy).toHaveBeenCalledTimes(2)
   })
 
-  it('Details reports whether the body is open', () => {
+  it('閱讀 says the body is closed: the bar is only drawn while it is', () => {
     setPolicy({ targets: [], excludeTargets: [] })
-    drawBar(ev('shell', { subtype: 'command_end', command: 'x' }), { bodyOpen: true })
-    expect(screen.getByTestId('detail-toggle-body').getAttribute('aria-expanded')).toBe('true')
+    drawBar(ev('shell', { subtype: 'command_end', command: 'x' }))
+    expect(screen.getByTestId('detail-toggle-body').getAttribute('aria-expanded')).toBe('false')
   })
 })
 
@@ -216,7 +216,9 @@ describe('click contract on the track', () => {
     expect(bar()).not.toBeNull()
     fireEvent.doubleClick(dot)
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(bar()).not.toBeNull()
+    // Selected still: the body names the event, and the bar is not drawn twice.
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
+    expect(bar()).toBeNull()
   })
 
   it('a double-click on the already selected dot ends selected with the body open', async () => {
@@ -252,7 +254,7 @@ describe('click contract on the track', () => {
     fireEvent.click(second, { detail: 2 })
     fireEvent.doubleClick(second)
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1')
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
   })
 
   it('a plain click on another dot still selects that dot', async () => {
@@ -391,7 +393,7 @@ describe('click contract on the track', () => {
       fireEvent.click(await screen.findByText('Saved content'))
       await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'e2' })))
       fireEvent.keyDown(window, { key: 'ArrowLeft' })
-      await waitFor(() => expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1'))
+      await waitFor(() => expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1'))
       await new Promise((r) => setTimeout(r, 30))
       expect(list.mock.calls.some(([req]) => (req as { eventId: string }).eventId === 'e1')).toBe(false)
     })
@@ -420,6 +422,54 @@ describe('click contract on the track', () => {
     await waitFor(() => expect(bar()).not.toBeNull())
     fireEvent.keyDown(window, { key: 'a' })
     expect(open).toHaveBeenCalledWith('e2', T0 - 1000)
+  })
+
+  // D45 (2026-12-01): one statement of the selected event at a time.
+  it('with the body open there is no summary bar; its two actions are in the body header', async () => {
+    const open = vi.fn()
+    cleanup()
+    render(<I18nProvider><FilterProvider><TimelinePanel onOpenInActivity={open} /></FilterProvider></I18nProvider>)
+    await waitFor(() => expect(dots()).toHaveLength(3))
+    // Closed: the bar, with both actions, and no body.
+    fireEvent.click(dots()[0], { detail: 1 })
+    await waitFor(() => expect(bar()).not.toBeNull())
+    expect(within(bar()!).getByTestId('detail-open-activity')).toBeTruthy()
+    expect(body()).toBeNull()
+    // Open: the bar goes, the actions are in the header row with the rest.
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    expect(bar()).toBeNull()
+    expect(screen.getAllByTestId('detail-open-activity')).toHaveLength(1)
+    const header = within(body()!).getByTestId('timeline-detail-header')
+    fireEvent.click(within(header).getByTestId('detail-open-activity'))
+    expect(open).toHaveBeenCalledWith('e1', T0 - 2000)
+    expect(within(header).getByTestId('detail-open-activity').getAttribute('aria-keyshortcuts')).toBe('a')
+    expect(within(header).getByTestId('detail-copy-ref')).toBeTruthy()
+    // Nothing saved to read, so no 閱讀: the X is the one way to close.
+    expect(screen.queryByTestId('detail-toggle-body')).toBeNull()
+    // The key does the same in both states.
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(open).toHaveBeenCalledTimes(2)
+    // Closing brings the bar back.
+    fireEvent.click(screen.getByTestId('timeline-detail-close'))
+    await waitFor(() => expect(bar()).not.toBeNull())
+  })
+
+  it('the body states the facts the bar did: exit code, duration, PID and the target with its scope', async () => {
+    b.queryPage.mockResolvedValue(page([
+      makeEvent('e1', T0 - 2000, 'shell', { targetId: '10.0.0.5', data: { subtype: 'command_end', command: 'nmap', exit_code: 3, duration_sec: 4.2, pid: 4821 } }),
+      makeEvent('e2', T0 - 1000), makeEvent('e3', T0)
+    ]))
+    ;(window as unknown as { redlog: Record<string, unknown> }).redlog.scope = { policy: vi.fn(async () => ({ targets: ['10.0.0.0/24'], excludeTargets: [] })) }
+    await ready()
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    expect(bar()).toBeNull()
+    const text = (): string => body()!.textContent!
+    expect(within(body()!).getByTestId('detail-exit').textContent).toBe('3')
+    expect(text()).toContain('4.2 s')
+    expect(text()).toContain('4821')
+    await waitFor(() => expect(within(body()!).getByTestId('detail-target').textContent).toBe('10.0.0.5 (by current Scope: In Scope)'))
   })
 
   it('closing the body with its X keeps the selection and the bar', async () => {
@@ -452,7 +502,7 @@ describe('click contract on the card rail', () => {
     fireEvent.click(cards()[1], { detail: 2 })
     fireEvent.doubleClick(cards()[1])
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1')
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
   })
 
   it('Enter on a card opens the body, and Enter again closes it', async () => {

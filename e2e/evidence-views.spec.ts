@@ -474,7 +474,8 @@ test.describe('activity-return-state', () => {
     await page.getByTestId('activity-row').first().click()
     await page.getByTestId('activity-read').first().click()
     await page.getByTestId('reader-locate').click()
-    await expect(page.getByTestId('timeline-detail-panel')).toHaveCount(1)
+    // Arriving opens the body, and the summary bar is not drawn beside it.
+    await expect(page.getByTestId('timeline-detail-body')).toHaveCount(1)
 
     await page.evaluate(async () => {
       const bridge = (window as unknown as { redlog: { project: { create: (n: string) => Promise<{ id: string }>; open: (id: string) => Promise<unknown> } } }).redlog
@@ -525,7 +526,8 @@ test.describe('activity-return-state', () => {
 
       await page.getByTestId('activity-return').getByRole('button').click()
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-      await expect(page.getByTestId('timeline-detail-panel')).toContainText('roundtrip-3')
+      // Arriving opens the body, and the summary bar is not drawn beside it.
+      await expect(page.getByTestId('timeline-detail-headline')).toContainText('roundtrip-3')
       expect(await page.evaluate(() => localStorage.getItem('redlog-timeline-focus-event'))).toBe(selected)
       await expect(page.getByTestId('activity-return')).toHaveCount(0)
     } catch (e) {
@@ -741,7 +743,8 @@ test.describe('ai-transcript-journey', () => {
       // Show that turn on the Timeline, then come back.
       await panel.getByTestId('transcript-open-timeline').first().click()
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-      await expect(page.getByTestId('timeline-detail-panel')).toContainText('kerberoast')
+      // Arriving opens the body, and the summary bar is not drawn beside it.
+      await expect(page.getByTestId('timeline-detail-headline')).toContainText('kerberoast')
       await page.getByTestId('timeline-return').getByRole('button').click()
 
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')

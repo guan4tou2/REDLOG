@@ -1,5 +1,5 @@
 import { memo, type RefObject } from 'react'
-import type { TimelineInterval, TimelineIntervalSet, TimelineTrack } from '../../lib/timelineIntervals'
+import { shortCwd, type TimelineInterval, type TimelineIntervalSet, type TimelineTrack } from '../../lib/timelineIntervals'
 import { TRACK_LINE_Y, OPEN_STUB_PX, type IntervalMark } from '../../lib/timelineIntervalLayout'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import { ioMark, ioTitle, IO_MARK_COLOR, type EventBadge } from '../../lib/timelineDomain'
@@ -7,9 +7,14 @@ import { safeDisplay } from '../../lib/evidenceText'
 import { formatDateTime, formatElapsedMs, useDisplayZone } from '../../lib/time'
 import { useI18n } from '../../i18n'
 
-function trackLabel(track: TimelineTrack, builtinLabel: (idPrefix: string) => string): string {
-  if (track.builtin) return builtinLabel(track.terminalId.slice(0, 4))
-  return safeDisplay(`${track.shell ?? ''} ${track.pid ?? track.terminalId.slice(-6)}`.trim())
+/** The one place a terminal row is named: the lane header and the tooltips of
+ *  its marks both read it. `full` is the label with the whole working
+ *  directory, for a `title`. */
+function trackLabel(track: TimelineTrack, builtinLabel: (idPrefix: string) => string): { label: string; full: string } {
+  const who = track.builtin ? builtinLabel(track.terminalId.slice(0, 4))
+    : safeDisplay(`${track.shell ?? ''} ${track.pid ?? track.terminalId.slice(-6)}`.trim())
+  if (!track.cwd) return { label: who, full: who }
+  return { label: `${who} · ${safeDisplay(shortCwd(track.cwd))}`, full: `${who} · ${safeDisplay(track.cwd)}` }
 }
 
 export interface TimelineCommandTracksProps {
@@ -91,7 +96,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
         if (row < rows.first - 1 || row > rows.last + 1) return null
         const track = tracks.get(key)
         if (!track) return null
-        const label = trackLabel(track, builtinLabel)
+        const { label, full } = trackLabel(track, builtinLabel)
         const own = byRow.get(row) ?? []
         const positions = own.flatMap((m) => [m.x0, m.x1]).sort((a, b) => a - b)
         return (
@@ -123,7 +128,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
               // was recovered. Preserve original order within each severity.
               const badge = badges.find(b => b.key === 'verify-broken') ?? badges.find(b => b.key === 'clock') ?? badges[0]
               const io = !cluster && endRows[0] ? ioMark(endRows[0]) : null
-              const lines = mark.intervals.slice(0, 10).map(member => intervalTitle(member, label, t))
+              const lines = mark.intervals.slice(0, 10).map(member => intervalTitle(member, full, t))
               if (mark.intervals.length > 10) lines.push(t('timeline.clusterMoreItems', { count: mark.intervals.length - 10 }))
               const title = lines.join('\n')
                 + (badgeTitle ? '\n' + badgeTitle : '')
@@ -193,7 +198,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
                 </button>
               )
             })}
-            <span data-testid="timeline-track-label" className="absolute pointer-events-none whitespace-nowrap font-mono text-xs leading-none text-redlog-text-faint"
+            <span data-testid="timeline-track-label" title={full} className="absolute pointer-events-none whitespace-nowrap font-mono text-xs leading-none text-redlog-text-faint"
               style={{ left: scrollLeft + 4, top: 0 }}>{label}</span>
           </div>
         )

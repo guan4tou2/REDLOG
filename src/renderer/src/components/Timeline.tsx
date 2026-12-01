@@ -2990,14 +2990,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           onOpen={openEventBody}
           t={t}
         />
-        {selectedEvent && (
+        {selectedEvent && !detailOpen && (
           <TimelineDetailBar
             event={selectedEvent}
             pluginTypes={pluginTypes}
             titleOf={titleOf}
             onOpenInActivity={onOpenInActivity}
-            bodyOpen={detailOpen}
-            onToggleBody={() => setDetailOpen((v) => !v)}
+            onToggleBody={() => setDetailOpen(true)}
             onOpenReader={() => { setReader('expanded'); setDetailOpen(true) }}
             t={t}
           />
@@ -3071,6 +3070,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             lookup={(id) => eventsMapRef.current.get(id)}
             onJump={(e) => { setSelectedEvent(e); setDetailOpen(true); scrollToEvent(e) }}
             reader={{ mode: readerMode, setMode: setReader }}
+            onOpenInActivity={onOpenInActivity}
             layout={layout}
             onToggleLayout={compactSplit ? undefined : () => setDetailLayout(preferredLayout === 'bottom' ? 'right' : 'bottom')}
             onClose={() => setDetailOpen(false)}

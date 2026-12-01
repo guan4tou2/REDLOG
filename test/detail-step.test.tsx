@@ -33,7 +33,7 @@ describe('stepping through events after selecting', () => {
       <I18nProvider>
         <TimelineDetailBar
           event={ev('a')} pluginTypes={[]} titleOf={(e) => String(e.data?.command ?? e.id)} t={(k: string) => k}
-          onOpenInActivity={vi.fn()} bodyOpen={false} onToggleBody={vi.fn()} onOpenReader={vi.fn()}
+          onOpenInActivity={vi.fn()} onToggleBody={vi.fn()} onOpenReader={vi.fn()}
         />
       </I18nProvider>
     )

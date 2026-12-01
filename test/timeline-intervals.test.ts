@@ -4,7 +4,7 @@ import { rowTerminal } from '../src/core/ingest/terminal'
 import { operationPairKey } from '../src/core/operation-pair-key'
 import { collapseCommandPairs, unfinishedCommandIds } from '../src/renderer/src/lib/timelineEvents'
 import {
-  buildCommandIntervals, nextTrackOrder, terminalTrackKey, type TimelineIntervalSet, type TimelineTrack
+  buildCommandIntervals, nextTrackOrder, shortCwd, terminalTrackKey, type TimelineIntervalSet, type TimelineTrack
 } from '../src/renderer/src/lib/timelineIntervals'
 
 // Spec 078: a terminal's commands as intervals. The pairing is the Timeline's
@@ -52,7 +52,7 @@ describe('buildCommandIntervals: pairing', () => {
     expect(set.byMemberId.get('s1')).toBe(set.intervals[0])
     expect(set.byMemberId.get('e1')).toBe(set.intervals[0])
     expect(set.tracks).toEqual([{
-      key: 'terminal:t1', terminalId: 't1', shell: 'zsh', pid: 4821, builtin: false,
+      key: 'terminal:t1', terminalId: 't1', shell: 'zsh', pid: 4821, cwd: null, builtin: false,
       firstTs: T0, lastTs: T0 + 42_000, intervalCount: 1
     }])
   })
@@ -243,11 +243,43 @@ describe('terminalTrackKey', () => {
       expect(terminalTrackKey(at(data)), JSON.stringify(data)).toBe(core === null ? null : `terminal:${core}`)
     }
   })
+  // R7: the label names the terminal by where it is working.
+  it('takes the cwd from the latest command row that has one, else from the terminal start', () => {
+    const set = buildCommandIntervals([
+      sh('t1s', T0 - 5, 'session_start', { cwd: '/Users/me' }),
+      start('s1', T0, 'c1', 'a', { cwd: '/Users/me/work/acme' }),
+      end('e1', T0 + 10, 'c1', 'a', { cwd: '/Users/me/work/acme' }),
+      start('s2', T0 + 20, 'c2', 'b', { cwd: '/Users/me/work/acme/web' }),
+      start('s3', T0 + 30, 'c3', 'c'),
+      start('u1', T0, 'c1', 'x', { terminalId: 't2' }),
+      sh('t2s', T0 - 5, 'session_start', { terminalId: 't2', cwd: '/opt/lab' }),
+      start('n1', T0, 'c1', 'x', { terminalId: 't3' })
+    ])
+    expect(set.tracks.map((t) => [t.terminalId, t.cwd])).toEqual([
+      ['t1', '/Users/me/work/acme/web'], ['t2', '/opt/lab'], ['t3', null]
+    ])
+  })
+})
+
+describe('shortCwd', () => {
+  it('writes the home folder as ~, and cuts a long path in the middle', () => {
+    expect(shortCwd('/Users/me/work/acme')).toBe('~/work/acme')
+    expect(shortCwd('/home/kali')).toBe('~')
+    expect(shortCwd('C:\\Users\\jo\\src')).toBe('~\\src')
+    expect(shortCwd('/opt/lab')).toBe('/opt/lab')
+    expect(shortCwd('/Users/mer/work')).toBe('~/work')
+    expect(shortCwd('/Users')).toBe('/Users')
+    const long = shortCwd('/Users/me/work/clients/acme-corp/internal/web/app')
+    expect(long.length).toBe(28)
+    expect(long.startsWith('~/work/')).toBe(true)
+    expect(long.endsWith('/web/app')).toBe(true)
+    expect(long).toContain('…')
+  })
 })
 
 describe('nextTrackOrder', () => {
   const track = (key: string, lastTs: number): TimelineTrack =>
-    ({ key, terminalId: key.slice(9), shell: 'zsh', pid: 1, builtin: false, firstTs: 0, lastTs, intervalCount: 1 })
+    ({ key, terminalId: key.slice(9), shell: 'zsh', pid: 1, cwd: null, builtin: false, firstTs: 0, lastTs, intervalCount: 1 })
 
   it('orders a new set by last activity, newest first', () => {
     expect(nextTrackOrder([], [track('terminal:a', 1), track('terminal:b', 3), track('terminal:c', 2)]))
