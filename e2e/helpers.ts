@@ -144,9 +144,11 @@ export async function openTestProject(
 export async function openView(page: Page, view: string): Promise<void> {
   const direct=page.locator(`[data-view-btn="${view}"]`).first()
   if(await direct.count())await direct.click()
-  else if(['scope','loot','bookmarks'].includes(view)){
-    await page.locator(`[data-view-btn="${view==='scope'?'targets':'screenshots'}"]`).first().click()
-    await page.locator(`[data-view-btn="${view}"]`).click()
+  else if(['scope','screenshots','loot','bookmarks'].includes(view)){
+    // The sidebar row is the page that holds them (Targets, Evidence); the
+    // view itself is a tab on that page's header.
+    await page.locator(`nav [data-view-btn="${view==='scope'?'targets':'evidence'}"]`).first().click()
+    await page.locator(`[data-view-btn="${view}"][role="tab"]`).click()
   }else{
     // The global palette deliberately yields to text editing. Move focus to
     // the current navigation control rather than changing that product rule.

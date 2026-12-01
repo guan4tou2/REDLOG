@@ -63,7 +63,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
   const itemMap: Record<string, NavItem> = {
     dashboard: { id: 'dashboard', label: t('sidebar.dashboard'), icon: Gauge },
     terminal: { id: 'terminal', label: t('sidebar.terminal'), icon: ChevronRight },
-    screenshots: { id: 'screenshots', label: t(primaryLabelKey('screenshots')), icon: Files, badge: countsUnknown ? null : lootCount, badgeColor: 'bg-amber-500/12 text-amber-400', badgeAtLeast: lootPartial, badgeLabel: countsUnknown ? t('evidence.readFailed') : t(lootPartial ? 'sidebar.lootBadgeAtLeast' : 'sidebar.lootBadge', {count:lootCount}) },
+    evidence: { id: 'evidence', label: t(primaryLabelKey('evidence')), icon: Files, badge: countsUnknown ? null : lootCount, badgeColor: 'bg-amber-500/12 text-amber-400', badgeAtLeast: lootPartial, badgeLabel: countsUnknown ? t('evidence.readFailed') : t(lootPartial ? 'sidebar.lootBadgeAtLeast' : 'sidebar.lootBadge', {count:lootCount}) },
     targets: { id: 'targets', label: t(primaryLabelKey('targets')), icon: Crosshair, badge: scopeObservations, badgeColor: 'bg-redlog-danger/12 text-redlog-danger', badgeLabel:t('sidebar.observationsBadge',{count:scopeObservations}) },
     search: { id: 'search', label: t('sidebar.search'), icon: Search },
     timeline: { id: 'timeline', label: t('sidebar.timeline'), icon: Rows3 },

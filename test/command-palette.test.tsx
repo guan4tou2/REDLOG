@@ -191,6 +191,14 @@ describe('command palette', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('still reaches the Screens view by name now that the sidebar row opens the Evidence page', async () => {
+    const { onNavigate } = open()
+    type('screens')
+    await screen.findAllByRole('option')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('screenshots')
+  })
+
   it('filters as you type and reports an honest miss', async () => {
     open()
     type('zzzznotathing')

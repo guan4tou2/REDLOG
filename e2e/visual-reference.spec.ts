@@ -27,7 +27,7 @@ const OUT = join(process.cwd(), 'test-results', 'visual')
 
 const PAGES = [
   'dashboard', 'search', 'timeline', 'terminal', 'targets', 'scope',
-  'screenshots', 'loot', 'bookmarks', 'http_history', 'settings'
+  'evidence', 'screenshots', 'loot', 'bookmarks', 'http_history', 'settings'
 ] as const
 
 const VARIANTS: Array<{ name: string; size: [number, number]; zoom: number }> = [

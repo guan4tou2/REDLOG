@@ -152,7 +152,8 @@ describe('every list view uses the shared contract', () => {
     timeline: 'has its own two-axis keyboard model (§7)',
     transcript: 'a scrolling document',
     terminal: 'xterm owns the keyboard',
-    screenshots: 'a grid, navigated by arrow keys in its own component'
+    screenshots: 'a grid, navigated by arrow keys in its own component',
+    evidence: 'two blocks of readouts and two buttons, no rows to move through'
   }
 
   const FILE_FOR: Record<string, string> = {

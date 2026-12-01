@@ -49,7 +49,7 @@ describe('DashboardIssues', () => {
     const { anchorNow } = install()
     raiseIssue({
       id: 'integrity', tier: 'attention', title: 'No anchor for 2 days',
-      view: 'screenshots', fix: 'anchor-now'
+      view: 'evidence', fix: 'anchor-now'
     })
     show()
     fireEvent.click(screen.getByTestId('dashboard-issue-fix-integrity'))
@@ -83,10 +83,10 @@ describe('DashboardIssues', () => {
   it('routes to where the condition is dealt with', () => {
     install()
     const onNavigate = vi.fn()
-    raiseIssue({ id: 'integrity', tier: 'attention', title: 'Chain drifted', view: 'screenshots' })
+    raiseIssue({ id: 'integrity', tier: 'attention', title: 'Chain drifted', view: 'evidence' })
     show(onNavigate)
     fireEvent.click(screen.getByText('Open'))
-    expect(onNavigate).toHaveBeenCalledWith('screenshots')
+    expect(onNavigate).toHaveBeenCalledWith('evidence')
   })
 
   it('keeps the store’s order — attention above pending', () => {

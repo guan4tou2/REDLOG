@@ -223,19 +223,47 @@ function AnchorLine({ anchors, chainLen, t }: { anchors: ChainAnchorInfo[]; chai
   const unanchored = unanchoredCount(anchors, chainLen)
   // With no anchor at all, "not anchored yet" is the whole statement.
   if (!latest) return <span>{t('evidence.anchorNone')}</span>
+  // The calendars that accepted the latest submission: where the timestamp
+  // came from, read from the anchor and not worded from a list.
+  const hosts = [...new Set(latest.calendarReceipts.filter((r) => r.ok).map((r) => calendarHost(r.calendar)))]
   return <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
     <span className="font-mono tabular-nums">{formatWhen(latest.createdAt, { seconds: true })}</span>
     <span>{statusLabel(t, latest.status)}</span>
+    {hosts.length > 0 && <span data-testid="anchor-hosts" className="font-mono">{hosts.join(', ')}</span>}
     {unanchored !== null && unanchored > 0 && <span className="font-mono">{t('evidence.unanchored', { n: n(unanchored) })}</span>}
   </span>
 }
 
+/** What is true before any verification has run: the chain's length, the
+ *  latest anchor, and the signature count of the last walk (or that there was
+ *  none). A label and a value each; the walk's verdict stays on the line above. */
+function StandingRows({ len, lenFailed, anchors, anchorsFailed, offline, record, t }: {
+  len: number | null; lenFailed: boolean; anchors: ChainAnchorInfo[] | null; anchorsFailed: boolean
+  offline: boolean; record: VerifyRecord | null; t: Translate
+}): JSX.Element {
+  const res = record?.result as FullVerifyResult | undefined
+  const signatures = !res ? t('evidence.notVerified')
+    : res.signedCount === undefined ? '—'
+    : t('evidence.signedOfTotal', { signed: n(res.signedCount), total: n(res.signedCount + (res.unsignedCount ?? 0) + (res.noPubKeyCount ?? 0)) })
+  return <dl data-testid="evidence-standing" className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 text-sm text-redlog-text-dim">
+    <dt className="text-redlog-text-faint">{t('evidence.chain')}</dt>
+    <dd data-testid="standing-chain" className="m-0 font-mono tabular-nums">
+      {lenFailed ? t('evidence.readFailed') : len !== null ? t('settings.integrityEvents', { n: n(len) }) : ''}
+    </dd>
+    <dt className="text-redlog-text-faint">{t('evidence.anchor')}</dt>
+    <dd data-testid="standing-anchor" className="m-0 min-w-0">
+      {anchorsFailed ? t('evidence.readFailed') : offline ? t('settings.integritySkippedOffline') : anchors ? <AnchorLine anchors={anchors} chainLen={len} t={t} /> : null}
+    </dd>
+    <dt className="text-redlog-text-faint">{t('evidence.signatures')}</dt>
+    <dd data-testid="standing-signatures" className="m-0 font-mono tabular-nums">{signatures}</dd>
+  </dl>
+}
 
 /** The Evidence heading and, beside it, the block's one line; the rest of
  *  the block opens below them. The heading is passed in so the two share one
  *  row: the header is then no taller than the heading alone, which a short
  *  window at high zoom needs (the tabs must not push the page out of reach). */
-export function EvidenceVerify({ heading }: { heading: JSX.Element }): JSX.Element {
+export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Element; standing?: boolean }): JSX.Element {
   const { t } = useI18n()
   useDisplayZone()
   // The length carries when its read started: a length read before the last
@@ -336,6 +364,14 @@ export function EvidenceVerify({ heading }: { heading: JSX.Element }): JSX.Eleme
   const resultAt = shown?.verifiedAt ?? null
   const open = openFor.at === resultAt ? openFor.open : !clean
   const detailsId = useId()
+  const anchorButtons = <span className="flex shrink-0 items-center gap-2">
+    <Button level="quiet" size="compact" onClick={() => { void handleAnchor() }} disabled={offline || anchoring}>
+      {anchoring ? t('settings.integrityAnchoring') : t('settings.integrityAnchorNow')}
+    </Button>
+    {anyPending && <Button level="quiet" size="compact" onClick={() => { void handleUpgrade() }} disabled={offline || upgrading}>
+      {upgrading ? t('evidence.upgrading') : t('settings.integrityUpgradeAll')}
+    </Button>}
+  </span>
 
   return <section data-testid="evidence-verify" aria-label={t('evidence.verify')} className="min-w-0">
     <div className="flex min-w-0 items-center gap-4">
@@ -352,12 +388,13 @@ export function EvidenceVerify({ heading }: { heading: JSX.Element }): JSX.Eleme
         </IconButton>
       </div>
     </div>
+    {standing && <StandingRows len={len} lenFailed={chainLen.state.phase === 'failed'} anchors={anchorList} anchorsFailed={anchors.state.phase === 'failed'} offline={offline} record={shown} t={t} />}
     {open && <div id={detailsId} data-testid="evidence-verify-details" className="mt-2 max-h-[40vh] space-y-2 overflow-auto">
       {list.some((f) => !f.inResult) && <ul className="space-y-0.5 font-mono text-xs">
         {list.filter((f) => !f.inResult || !shown).map((f) => <li key={f.id} className={TONE[f.tone]}>{f.detail ?? f.text}</li>)}
       </ul>}
       {shown && <ResultDetail r={shown.result as FullVerifyResult} t={t} />}
-      <dl data-testid="evidence-chain-facts" className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1 border-t border-redlog-border pt-2 text-xs text-redlog-text-dim">
+      {standing ? <div data-testid="evidence-chain-facts" className="border-t border-redlog-border pt-2">{anchorButtons}</div> : <dl data-testid="evidence-chain-facts" className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1 border-t border-redlog-border pt-2 text-xs text-redlog-text-dim">
         <dt className="text-redlog-text-faint">{t('evidence.chain')}</dt>
         <dd className="m-0 font-mono">
           {chainLen.state.phase === 'failed' ? t('evidence.readFailed') : len !== null ? t('settings.integrityEvents', { n: n(len) }) : ''}
@@ -367,16 +404,9 @@ export function EvidenceVerify({ heading }: { heading: JSX.Element }): JSX.Eleme
           {anchors.state.phase === 'failed'
             ? <span>{t('evidence.readFailed')}</span>
             : !offline && anchorList ? <AnchorLine anchors={anchorList} chainLen={len} t={t} /> : <span />}
-          <span className="flex shrink-0 items-center gap-2">
-            <Button level="quiet" size="compact" onClick={() => { void handleAnchor() }} disabled={offline || anchoring}>
-              {anchoring ? t('settings.integrityAnchoring') : t('settings.integrityAnchorNow')}
-            </Button>
-            {anyPending && <Button level="quiet" size="compact" onClick={() => { void handleUpgrade() }} disabled={offline || upgrading}>
-              {upgrading ? t('evidence.upgrading') : t('settings.integrityUpgradeAll')}
-            </Button>}
-          </span>
+          {anchorButtons}
         </dd>
-      </dl>
+      </dl>}
       {/* Every anchor, newest first: its head and each calendar's receipt are
           what an operator hands over, so they stay reachable here. */}
       {anchorList && anchorList.length > 0 && <div className="space-y-1">

@@ -17,7 +17,7 @@
 // sidebar and is not part of the numbered run.
 
 export type SidebarViewId =
-  | 'dashboard' | 'timeline' | 'transcript' | 'terminal' | 'screenshots'
+  | 'dashboard' | 'timeline' | 'transcript' | 'terminal' | 'evidence' | 'screenshots'
   | 'targets' | 'scope' | 'loot' | 'bookmarks' | 'search' | 'http_history'
 
 // Six daily workspaces plus the optional built-in terminal. The Timeline is a
@@ -25,19 +25,19 @@ export type SidebarViewId =
 // operators looked for it and could not find it behind Activity. Detail routes
 // stay addressable for evidence links; they do not take primary shortcuts.
 export const DEFAULT_ORDER: SidebarViewId[] = [
-  'dashboard', 'search', 'timeline', 'http_history', 'targets', 'screenshots', 'terminal'
+  'dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal'
 ]
 export const NUMBERED_SLOTS = 7
 
 export function primaryViewFor(view: string): string {
   if(view==='transcript')return 'search'
   if(view==='scope')return 'targets'
-  if(view==='loot'||view==='bookmarks')return 'screenshots'
+  if(view==='screenshots'||view==='loot'||view==='bookmarks')return 'evidence'
   return view
 }
 
 export function primaryLabelKey(view: string): string {
-  return view==='screenshots'?'sidebar.evidence':view==='targets'?'sidebar.targetsScope':view==='http_history'?'sidebar.httpHistory':`sidebar.${view}`
+  return view==='evidence'?'sidebar.evidence':view==='screenshots'?'sidebar.screens':view==='targets'?'sidebar.targetsScope':view==='http_history'?'sidebar.httpHistory':`sidebar.${view}`
 }
 
 export function shortcutNumberFor(id: SidebarViewId): number | null {

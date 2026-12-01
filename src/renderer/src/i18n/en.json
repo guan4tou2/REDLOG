@@ -2380,5 +2380,8 @@
   "evidence.signaturesUnchecked": "{{n}} not signature-checked",
   "evidence.noAnchorChecked": "Rows only, no anchor checked",
   "evidence.upgradeFailed": "Pending anchors could not be upgraded",
-  "evidence.upgrading": "Upgrading…"
+  "evidence.upgrading": "Upgrading…",
+  "evidence.signatures": "Signatures",
+  "evidence.signedOfTotal": "{{signed}} of {{total}}",
+  "evidence.exportNone": "None yet"
 }

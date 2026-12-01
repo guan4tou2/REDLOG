@@ -2380,5 +2380,8 @@
   "evidence.signaturesUnchecked": "{{n}} 筆未經簽章檢查",
   "evidence.noAnchorChecked": "只比對了各列，未比對錨點",
   "evidence.upgradeFailed": "無法升級待處理的錨點",
-  "evidence.upgrading": "升級中⋯"
+  "evidence.upgrading": "升級中⋯",
+  "evidence.signatures": "簽章",
+  "evidence.signedOfTotal": "{{signed}} / {{total}}",
+  "evidence.exportNone": "尚未匯出"
 }

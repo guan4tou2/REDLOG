@@ -166,7 +166,7 @@ describe('the verification block', () => {
     expect(screen.getByText(/Broken at event/).textContent).toContain('e2')
     // The walk counted signatures only up to the break; no count is offered as a result.
     expect(screen.getByTestId('evidence-verify-detail').textContent).not.toMatch(/Signatures/)
-    await waitFor(() => expect(chainIssue()?.view).toBe('screenshots'))
+    await waitFor(() => expect(chainIssue()?.view).toBe('evidence'))
   })
 
   // Rows re-hashed end to end, or cut short, still walk cleanly; only the
@@ -201,7 +201,7 @@ describe('the verification block', () => {
   })
 
   it('clears the chain issue when the walk and the anchor agree', async () => {
-    raiseIssue({ id: 'chain', tier: 'attention', title: 'x', detail: 'y', view: 'screenshots' })
+    raiseIssue({ id: 'chain', tier: 'attention', title: 'x', detail: 'y', view: 'evidence' })
     install()
     mount()
     await verify()
