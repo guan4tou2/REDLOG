@@ -265,9 +265,15 @@ stopped; restart RedLog and confirm recording resumes without re-enrolling.
   MUST be told what it costs when they move one into **PTY-captured** (loss of
   local suspension).
 - **FR-029**: The recorder MUST stand down and run the command untouched when
-  it cannot record faithfully — recording off, the command in a pipeline, its
-  input or output redirected, or a required runtime missing — rather than
+  it cannot record faithfully — recording off, a native or PTY program
+  anywhere on a line that would be relayed, its input or output redirected,
+  or a required runtime missing — rather than
   changing what the command does.
+
+  2026-12-01 (#850): The relay checks every simple command on the line and
+  every stage of each pipeline, including `|&`. Whole-line redirection still
+  takes precedence, and a compound line without a pipeline keeps the first
+  command's class if it was already native or PTY.
 
 **Scope of delivery**
 
@@ -382,8 +388,8 @@ what this spec therefore does not have to rediscover:
 - REPLs are classified by invocation, and the classification has to survive
   `sudo` / `env` / `proxychains`.
 - The relay must keep stdin and job control on the original terminal, keep
-  colour on screen while storing cleaned text, and stand down for pipelines and
-  redirections.
+  colour on screen while storing cleaned text, and stand down for redirections
+  or a native or PTY program anywhere on a line it would relay.
 - Background output arrives wherever it arrives; its position in the file is
   not its position in time.
 - A hand-written `precmd()` that prints can land inside the previous command's

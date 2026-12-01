@@ -641,3 +641,39 @@ describeShell('existing prompt rendering', () => {
     } finally { await collector.close() }
   }, 300_000) // includes the queue for the WSL lock when run from Windows
 })
+
+// #850. A pager is kept out of the relay by the classifier, and the classifier
+// read a line by its first word, or stage by stage inside one pipeline. `|&`
+// was not a pipe to it, and `;` `&&` `||` were not looked at, so the pager in
+// either of these lines was relayed: its stderr was a pty nobody types into,
+// `q` went nowhere and the prompt never came back. The class is checked too,
+// but what this holds is the terminal: the pager draws, leaves on `q`, and the
+// next command runs.
+describeShell('a pager the classifier used to miss can be left', () => {
+  it.each([
+    ['through |&', 'seq 1 300 |& less'],
+    ['in a later command of the line', 'cd /tmp; less $HOME/f300.txt']
+  ])('%s', async (_name, line) => {
+    const collector = await startCollector('pager-850')
+    try {
+      const run = await runZsh(target!, {
+        rc: `seq 1 300 > $HOME/f300.txt\nexport LESS=\nsource ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [
+          // The pager has drawn its first screen: line 12 is on it.
+          { line, until: '12', timeout: 20 },
+          // Returns when the prompt is back.
+          { raw: 'q' },
+          'echo after-pager'
+        ],
+        redlog: { port: collector.port, token: 'pager-850' },
+        timeoutSeconds: 20
+      })
+      expect(run.ok, run.error).toBe(true)
+      expect(run.steps[run.steps.length - 1].output).toContain('after-pager')
+      const start = collector.events.find((e) => e.data.subtype === 'command_start' && e.data.command === line)
+      expect(start?.data.class, 'the line was relayed').toBe('native')
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+})

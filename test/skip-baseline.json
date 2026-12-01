@@ -52,7 +52,7 @@
     }
   },
   "win32": {
-    "skippedCases": 794,
+    "skippedCases": 797,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -60,7 +60,7 @@
       "test/git-bash-direct-send.test.ts"
     ],
     "skippedFiles": {
-      "test/bash-auto-capture.pty.test.ts": 13,
+      "test/bash-auto-capture.pty.test.ts": 14,
       "test/bash-hook-prompt-command.test.ts": 20,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
@@ -124,7 +124,7 @@
       "test/timeline-query-perf.test.ts": 9,
       "test/tool-detection-shell.test.ts": 8,
       "test/tool-detection.test.ts": 3,
-      "test/zsh-auto-capture.pty.test.ts": 22,
+      "test/zsh-auto-capture.pty.test.ts": 24,
       "test/zsh-builtin-source.test.ts": 3,
       "test/zsh-class-cache.test.ts": 24,
       "test/zsh-degradation.pty.test.ts": 16,

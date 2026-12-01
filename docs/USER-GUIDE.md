@@ -93,7 +93,8 @@ macOS／Linux 上 RedLog
   `Ctrl-Z` → `stty raw -echo` → `fg` 那套升級互動 shell 的做法就壞了——
   而那通常發生在你花了兩天才打進去的機器上。
 - **編輯器和 pager（`vim`、`nano`、`less`…）也不碰。** 記下來的會是游標移動和重繪，
-  不是檔案內容。
+  不是檔案內容。這類程式出現在一行的任何位置都算（`cd /tmp; less f`、
+  `git log |& less`）：整行直接在終端機執行，同一行其他指令的輸出也不會被錄下。
 - **`claude`、`codex` 也不碰。** 它們是全螢幕介面，從畫面錄只會得到重繪。Shell 只記啟動指令；
   對話內容要在「設定 ▸ 其他擷取來源 ▸ AI 對話」啟用後，才會從本機 transcript 擷取。
 - **Zsh 的 `ssh`、`socat`、`pwncat-cs` 使用 PTY 錄製器**（`redlog-session`），

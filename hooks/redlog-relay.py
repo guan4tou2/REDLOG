@@ -1099,7 +1099,7 @@ def classify(argv):
     opts, command = parse(argv)
     policy = load_policy(terminal_home(opts))
     line = opts["command_line"]
-    result = classify_line(line, policy) if line else None
+    result = classify_line(line, command, policy) if line else None
     if result is None:
         result = classify_argv(command, policy)
     sys.stdout.write(result)
@@ -1512,7 +1512,7 @@ def classify_argv(command, policy):
     return "relayed"
 
 
-def classify_line(line, policy):
+def classify_line(line, command, policy):
     """The shapes the relay has to decline, decided from the whole line.
 
     FR-029. The relay holds the shell's descriptors for the duration of the
@@ -1520,8 +1520,10 @@ def classify_line(line, policy):
 
       `cat log | less`   classified on `cat` this is relayed, and then the
                          pager's stdout is a pipe instead of a terminal — it
-                         stops being a pager. Any native or pty stage anywhere
-                         in a pipeline stands the whole line down.
+                         stops being a pager. A native or pty stage anywhere
+                         on a relayed line stands it down.
+      `cd /tmp; less f` the same rule applies across a compound line: the
+                         relay would hold the descriptors for both commands.
       `nmap | tee f`     is NOT a hazard and is worth capturing: the last
                          stage still writes to the terminal, which is exactly
                          what the relay is holding.
@@ -1535,64 +1537,72 @@ def classify_line(line, policy):
     """
     if looks_redirected(line):
         return "redirected"
-    stages = split_pipeline(line)
-    if len(stages) < 2:
+    commands = split_command_line(line)
+    has_pipeline = any(len(stages) > 1 for stages in commands)
+    if len(commands) < 2 and not has_pipeline:
         return None
-    for stage in stages:
-        try:
-            words = shlex.split(stage)
-        except ValueError:
-            # Unbalanced quotes: zsh would not have run this as we read it, so
-            # the safe answer is to hold nothing.
-            return "native"
-        if classify_argv(words, policy) in ("native", "pty"):
-            return "native"
-    return "relayed"
+    # Pipelines already decide before the argv path. For other compound lines,
+    # preserve a first command's native or pty answer from argv.
+    if not has_pipeline and classify_argv(command, policy) != "relayed":
+        return None
+    reserved = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "("}
+    for stages in commands:
+        for stage in stages:
+            try:
+                words = shlex.split(stage)
+            except ValueError:
+                # Unbalanced quotes: the safe answer is to hold nothing.
+                return "native"
+            start = 0
+            while start < len(words) and (words[start] in reserved or ASSIGNMENT.match(words[start])):
+                start += 1
+            if start < len(words) and classify_argv(words[start:], policy) in ("native", "pty"):
+                return "native"
+    return "relayed" if has_pipeline else None
 
 
-def split_pipeline(line):
-    """Split on `|` outside quotes. `||` is not a pipeline."""
+def split_command_line(line):
+    """Split a line into simple commands, grouped into pipeline stages."""
+    commands = []
     stages = []
-    current = []
+    start = 0
     quote = None
     i = 0
+    # Keep the scan flat inside $(...) and backticks. A separator there can
+    # make us stand down unnecessarily, which is safer than wedging a prompt.
     while i < len(line):
         ch = line[i]
         if quote is not None:
             if ch == quote:
                 quote = None
             elif ch == "\\" and quote == '"':
-                current.append(ch)
                 i += 1
-                if i < len(line):
-                    current.append(line[i])
-                i += 1
-                continue
         elif ch in ("'", '"'):
             quote = ch
         elif ch == "\\":
-            current.append(ch)
             i += 1
-            if i < len(line):
-                current.append(line[i])
+        elif line[i:i + 2] in (">&", "<&", "&>"):
             i += 1
-            continue
-        elif ch == "|":
-            if line[i + 1:i + 2] == "|":
-                # `a || b` is two commands, not a pipeline, and neither half
-                # has the other's stdout.
-                current.append(ch)
-                current.append("|")
-                i += 2
-                continue
-            stages.append("".join(current))
-            current = []
-            i += 1
-            continue
-        current.append(ch)
+        elif ch in "|;&\n":
+            pair = line[i:i + 2]
+            stage = line[start:i].strip()
+            if stage:
+                stages.append(stage)
+            # A newline immediately after a pipe continues that pipeline.
+            if (ch != "|" or pair == "||") and (ch != "\n" or stage):
+                if stages:
+                    commands.append(stages)
+                    stages = []
+            if pair in ("||", "&&", "|&"):
+                i += 1
+            start = i + 1
         i += 1
-    stages.append("".join(current))
-    return [s.strip() for s in stages if s.strip()]
+    stage = line[start:].strip()
+    if stage:
+        stages.append(stage)
+    if stages:
+        commands.append(stages)
+    return commands
 
 
 def walk_wrappers(argv, policy):
