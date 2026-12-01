@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
@@ -10,6 +10,7 @@ import { eventTitle, type Translate } from '../lib/eventTitle'
 import { titleWithoutExit } from '../lib/timelineCard'
 import { listRow } from '../lib/listRow'
 import { foldSystemRuns } from '../lib/activityFolds'
+import { useListKeyboard } from '../lib/useListKeyboard'
 import { formatDate, formatTime } from '../lib/time'
 import { Button } from './Button'
 import { activityResultLabel } from '../lib/commandStatus'
@@ -182,6 +183,62 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   useEffect(() => {
     if (located.current && expanded === null) { located.current = null; onLocateEnd?.() }
   }, [expanded]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Matched vs context is only a fact once a query splits a group's sources
+  // into hits and everything else. With no query every group is 1 matched /
+  // 0 context, so the same "命中 1 · 相關 0" would repeat down the whole
+  // list and say nothing.
+  const filtering = request.parsed.text.trim().length > 0 || request.parsed.conditions.length > 0
+  // A query asked for these rows; of what it matched only clean scope
+  // verdicts fold (src/renderer/src/lib/activityFolds.ts).
+  const segments = useMemo(() => (page ? foldSystemRuns(page.items, !filtering) : []), [page, filtering])
+  // A run holding the open row or the Reader's row stays open.
+  const foldOpen = (seg: { key: string; items: ActivitySummary[] }): boolean =>
+    openFolds.has(seg.key) || seg.items.some((it) => it.id === expanded || it.id === readerId)
+  // What ↑ ↓ move through, top to bottom as drawn: every row, and the one
+  // line a folded run of system events is. The list is one Tab stop (§9); it
+  // was a Tab stop per row, fifty presses to get past a page of it, and the
+  // one list in the app the arrow keys did nothing in.
+  const stops = useMemo(() => {
+    const out: Array<{ id: string; item?: ActivitySummary; fold?: string }> = []
+    for (const seg of segments) {
+      if (seg.kind === 'item') { out.push({ id: seg.item.id, item: seg.item }); continue }
+      out.push({ id: `fold:${seg.key}`, fold: seg.key })
+      if (foldOpen(seg)) for (const it of seg.items) out.push({ id: it.id, item: it })
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segments, openFolds, expanded, readerId])
+  const stopAt = useMemo(() => new Map(stops.map((stop, i) => [stop.id, i])), [stops])
+  const toggleFold = (key: string): void => setOpenFolds((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    return next
+  })
+  const listNav = useListKeyboard({
+    count: stops.length,
+    // The Reader is a dialog over the list and has its own keys.
+    enabled: readerId === null,
+    onActivate: (i) => {
+      const stop = stops[i]
+      if (stop?.item) { const id = stop.item.id; setExpanded((open) => (open === id ? null : id)) }
+      else if (stop?.fold) toggleFold(stop.fold)
+    },
+    onJumpToTimeline: (i) => { const item = stops[i]?.item; if (item) onOpen?.(item.anchor.id, item.anchor.timestamp) }
+  })
+  // The selection is a row, not a position. A list read again (a refresh, the
+  // index catching up) may hold that row at another index; it is found again
+  // without taking the focus from wherever the operator has put it since.
+  const selectedStop = useRef<string | null>(null)
+  useEffect(() => {
+    selectedStop.current = listNav.index >= 0 ? stops[listNav.index]?.id ?? null : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listNav.index])
+  useEffect(() => {
+    const id = selectedStop.current
+    if (id === null || stops[listNav.index]?.id === id) return
+    listNav.retarget(stopAt.get(id) ?? -1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stops])
   return <div className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {read.state.phase === 'loading' && !restoring && <span role="status">{t('search.loading')}</span>}
     {/* Retry reads the list again from the top, for a failed next page too: the
@@ -189,11 +246,6 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         asking for that page again would fail the same way for ever. */}
     {(read.state.phase === 'failed' || error !== null) && <ActivityReadError error={error ?? (read.state.phase === 'failed' ? read.state.error : '')} retry={refresh} />}
     {page && (() => {
-      // Matched vs context is only a fact once a query splits a group's sources
-      // into hits and everything else. With no query every group is 1 matched /
-      // 0 context, so the same "命中 1 · 相關 0" would repeat down the whole
-      // list and say nothing.
-      const filtering = request.parsed.text.trim().length > 0 || request.parsed.conditions.length > 0
       return <>
       <SearchCoverage coverage={page.bodyCoverage} behind={behind} />
       {(() => {
@@ -218,7 +270,23 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('filter.clearAll')}</button>}
         </p>
       })()}
-      <div data-testid="activity-list" className="@container flex flex-col">
+      <div data-testid="activity-list" className="@container flex flex-col" {...listNav.containerProps}
+        aria-label={t('activity.count', { groups: page.totalGroups })}
+        onKeyDown={(e) => {
+          // One layer per Escape: the open row closes first, and the focus is
+          // put back on it, since what held it (a button in the row's body) goes.
+          if (e.key === 'Escape' && expanded !== null && !e.defaultPrevented && readerId === null) {
+            e.preventDefault()
+            const at = stopAt.get(expanded) ?? -1
+            setExpanded(null)
+            if (at !== listNav.index) listNav.setIndex(at)
+            else e.currentTarget.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')?.focus({ preventScroll: true })
+            return
+          }
+          // The open row's body has controls of its own; its keys are its own.
+          if ((e.target as HTMLElement).closest?.('[data-testid="activity-summary"]')) return
+          listNav.containerProps.onKeyDown(e)
+        }}>
         {(() => {
           const day = (at: number): JSX.Element | null => (at === 0 || formatDate(page.items[at - 1].firstAt) !== formatDate(page.items[at].firstAt))
             ? <div data-testid="activity-day" role="separator" className="mt-2 flex h-7 items-center gap-3 text-xs text-redlog-text-dim select-none">
@@ -229,8 +297,9 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           {withDay && day(at)}
           <div className={`${listRow.background} ${expanded === item.id ? 'bg-redlog-elevated' : listRow.hover}`}>
           <div className={listRow.rule}>
-          <button type="button" data-testid="activity-row" aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
-            onClick={() => setExpanded(expanded === item.id ? null : item.id)}>
+          <button type="button" data-testid="activity-row" {...(stopAt.has(item.id) ? listNav.itemProps(stopAt.get(item.id)!) : {})}
+            aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
+            onClick={() => { if (stopAt.has(item.id)) listNav.setIndex(stopAt.get(item.id)!); setExpanded(expanded === item.id ? null : item.id) }}>
             <time className="font-mono tabular-nums text-redlog-text-dim">{formatTime(item.firstAt, { seconds: true })}</time>
             {(() => {
               const r = activityResultLabel(item, t)
@@ -271,22 +340,16 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           </div>
           </div>
         </div>
-          // A query asked for these rows; of what it matched only clean scope
-          // verdicts fold (src/renderer/src/lib/activityFolds.ts).
-          return foldSystemRuns(page.items, !filtering).map((seg) => {
+          return segments.map((seg) => {
             if (seg.kind === 'item') return row(seg.item, seg.at, true)
-            // A run holding the open row or the Reader's row stays open.
-            const open = openFolds.has(seg.key) || seg.items.some((it) => it.id === expanded || it.id === readerId)
-            const toggle = (): void => setOpenFolds((prev) => {
-              const next = new Set(prev)
-              if (next.has(seg.key)) next.delete(seg.key); else next.add(seg.key)
-              return next
-            })
+            const open = foldOpen(seg)
+            const foldAt = stopAt.get(`fold:${seg.key}`)
+            const toggle = (): void => { if (foldAt !== undefined) listNav.setIndex(foldAt); toggleFold(seg.key) }
             return <div key={`fold:${seg.key}`} className="min-w-0">
               {day(seg.at)}
               <div className={`${listRow.background} ${listRow.hover}`}>
                 <div className={listRow.rule}>
-                  <button type="button" data-testid="activity-system-fold" aria-expanded={open} onClick={toggle}
+                  <button type="button" data-testid="activity-system-fold" {...(foldAt !== undefined ? listNav.itemProps(foldAt) : {})} aria-expanded={open} onClick={toggle}
                     className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}>
                     <time className="font-mono tabular-nums text-redlog-text-faint">{formatTime(seg.items[0].firstAt, { seconds: true })}</time>
                     <span aria-hidden="true" className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH.event}</span>
