@@ -82,8 +82,9 @@ _REDLOG_EVENT_SOURCE=auto-relay
 #   - bash 3.2 (what macOS ships) has no `exec {fd}>&1`, so the saved
 #     descriptors are fixed numbers, 8 and 9. If either is already open the
 #     command runs unrecorded rather than have the operator's own fd closed.
-#   - the relay is a background job that is disowned at once, so bash prints no
-#     `[1] 1234` notice and the operator's `jobs` never lists it.
+#   - the relay is started from a command substitution, so it is never a job
+#     of this shell: no `[1] 1234` notice, nothing in `jobs`, and the
+#     operator's `$!` is left alone (#851).
 #   - a failure anywhere leaves the descriptors as they were. Unrecorded is
 #     bad; a wedged prompt is worse (FR-009).
 _REDLOG_RELAY_DIR=""
@@ -318,22 +319,32 @@ _redlog_divert() {
   [[ "$(mkfifo "$dir/ready" 2>&1 && echo ok)" == ok ]] || return 1
   exec 7<>"$dir/ready" || return 1
   exec 8>&1 9>&2 || { exec 7>&-; return 1; }
-  # A background job of this shell, but not on its job list: the start notice
-  # goes to the 2>/dev/null of the group, and `disown` takes it off the list so
-  # `jobs` never shows it and no "Done" line is printed at a later prompt. A
-  # subshell around it was tried first and left a "Done" entry per command,
-  # which also pushed the operator's own job numbers up by one each time.
+  # Not a job of this shell at all. It used to be backgrounded here and
+  # disowned, which kept it off `jobs` but not out of `$!`: bash sets `$!` for
+  # every job it backgrounds and cannot be told to put it back, so on the line
+  # after `sleep 20 &` the operator's `$!` was this relay, and `kill $!` /
+  # `wait $!` acted on the recorder (#851). A command substitution's subshell
+  # does the backgrounding instead: this shell's `$!` and its job list are not
+  # touched, there is no start notice and no "Done" line to hide. The relay's
+  # stdout is descriptor 8, so the substitution does not wait for it; it puts
+  # itself in a process group of its own (redlog-relay.py, `pty_pipe`), which
+  # is where job control used to put it. `--owner`: the relay watches this
+  # shell to know when the command is over, and its parent is a subshell that
+  # is gone at once, so it is told which process the shell is (`$$` is this
+  # shell's pid in a subshell too).
   local relay_pid
   local home=$HOME
   [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
   # The command id, source and home let the relay send what a background job
   # prints after the prompt is back, attributed to this command.
-  { python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 --notify "$dir/ready" \
+  relay_pid=$(
+    python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 --notify "$dir/ready" \
       --max-bytes "$_REDLOG_MAX_BYTES" --command-id "$_REDLOG_CMD_ID" \
       --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
-      >&8 3>&9 8>&- 9>&- </dev/null &
-    relay_pid=$!; } 2>/dev/null
-  disown "$relay_pid" 2>/dev/null
+      --owner $$ \
+      >&8 3>&9 8>&- 9>&- </dev/null 2>/dev/null &
+    echo $!
+  )
   echo "$relay_pid" >"$dir/pid"
   [[ -s "$dir/pts" ]] || read -r -t 5 -u 7 ready
   exec 7>&-

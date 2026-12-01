@@ -735,6 +735,17 @@ def pty_pipe(argv):
     """
     import fcntl
     import termios
+    # A process group of our own. The adapters start this from a command
+    # substitution so that the shell's `$!` and job list stay the operator's
+    # (#851), which leaves it in the group it was forked in. Job control used
+    # to give it one; without it, a Ctrl-C at a loop the shell itself runs
+    # (`while :; do …; done`) is delivered to the shell's group and would end
+    # the relay in the middle of the command it is holding. Already a group
+    # leader, or not allowed to be one: either way there is nothing to do.
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        pass
     # Nothing past stderr is ours. bash starts the relay from its DEBUG trap,
     # which runs after the shell has made the pipe of `a | b` and before it
     # forks either side, so the relay is born holding that pipe's write end and
@@ -797,10 +808,12 @@ def pty_pipe(argv):
     # this must not wait for ever.
     opened = os.path.join(directory, "opened")
     closed = os.path.join(directory, "closed")
-    # The shell, by pid. Its parent is the default because zsh starts the relay
-    # as its own child; bash starts it from a throwaway subshell (so the shell
-    # prints no job notice), and that subshell is gone before the command ends,
-    # which would read as "the owner died" and close the ptys under the command.
+    # The shell, by pid. Both adapters start the relay from a command
+    # substitution, so that it is not a job of the shell (#851), and name the
+    # shell with `--owner`: the substitution's subshell is gone at once, and
+    # the parent would then read as "the owner died" and close the ptys under
+    # the command, or be pid 1, which may not even be asked. The parent is the
+    # default for a caller that starts it as its own child.
     owner = int(opts["owner"]) if opts["owner"] else os.getppid()
     late = None
     released_at = None

@@ -394,11 +394,27 @@ _redlog_divert() {
   [[ -n "${_REDLOG_DIR:-}" ]] && home="${_REDLOG_DIR:h}"
   # The command id, source and home let the relay send what a background job
   # prints after the prompt is back, attributed to this command.
-  python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 \
-    --max-bytes "$_REDLOG_MAX_BYTES" --command-id "$_REDLOG_CMD_ID" \
-    --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
-    >&$_REDLOG_SAVED_OUT 3>&$_REDLOG_SAVED_ERR &!
-  _REDLOG_RELAY_PID=$!
+  #
+  # Started inside a command substitution, not as a background job of this
+  # shell. A shell sets `$!` for every job it backgrounds and cannot be told to
+  # put it back, so with `&!` here the operator's `$!` on the line after
+  # `sleep 20 &` was this relay, and `kill $!` / `wait $!` acted on the recorder
+  # (#851). The substitution's subshell does the backgrounding: this shell's
+  # `$!` and its job table are not touched. The relay's stdout is the saved
+  # descriptor, so the substitution does not wait for it; it puts itself in a
+  # process group of its own (redlog-relay.py, `pty_pipe`), which is where job
+  # control used to put it. `--owner`: the relay watches this shell to know
+  # when the command is over, and its parent is now a subshell that is gone at
+  # once, so it is told which process the shell is (`$$` is this shell's pid in
+  # a subshell too).
+  _REDLOG_RELAY_PID=$(
+    python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 \
+      --max-bytes "$_REDLOG_MAX_BYTES" --command-id "$_REDLOG_CMD_ID" \
+      --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
+      --owner $$ \
+      >&$_REDLOG_SAVED_OUT 3>&$_REDLOG_SAVED_ERR &!
+    print -r -- $!
+  )
   while [[ ! -s "$dir/pts" ]]; do
     (( i++ >= 500 )) && break
     # `zselect -t` returns non-zero when it times out, which is its normal
