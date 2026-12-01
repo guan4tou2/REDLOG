@@ -162,7 +162,7 @@ export interface CapturedEvent { agentType: string; data: Record<string, unknown
  *  harness HOME for the Windows profile. Without it every WSL run — through
  *  `wsl.exe` or inside kali — recorded nothing and never defined `redlog`,
  *  while CI, which has no `WSL_DISTRO_NAME`, never asks. */
-export async function startCollector(token: string): Promise<{
+export async function startCollector(token: string, options: { rejectPosts?: boolean } = {}): Promise<{
   port: number; events: CapturedEvent[]; close: () => Promise<void>
 }> {
   const events: CapturedEvent[] = []
@@ -174,6 +174,11 @@ export async function startCollector(token: string): Promise<{
     // the relay's streaming threshold and out of `command_end`.
     if (req.url?.startsWith('/api/health')) { res.writeHead(200).end('{"ok":true,"projectOpen":true}'); return }
     if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401).end('{}'); return }
+    if (options.rejectPosts && req.method === 'POST') {
+      req.on('end', () => res.writeHead(503).end('{}'))
+      req.resume()
+      return
+    }
     // What `redlog status` asks after health, as the app answers it.
     if (req.url?.startsWith('/api/recording') && req.method === 'GET') { res.writeHead(200).end('{"recording":true}'); return }
     if (req.url?.startsWith('/api/whoami')) { res.writeHead(200).end('{"operator":null,"engagementId":null}'); return }
@@ -232,10 +237,11 @@ export interface ZshRunOptions {
   /** Lines written into the generated .zshrc before the commands run. */
   rc?: string
   commands: ZshCommand[]
-  /** Written into <home>/.redlog so the adapter believes RedLog is running.
-   *  `identity` additionally writes `active-identity.json`, which only the
-   *  PTY recorder needs — it pins identity when the session opens. */
-  redlog?: { port: number; token: string; identity?: { engagementId: string; operatorId?: string } }
+  /** Written into <home>/.redlog so the adapter believes RedLog is running
+   *  with a project open: `active-identity.json` is written too, with
+   *  `identity` or a stand-in. `identity: null` leaves it out, which is RedLog
+   *  with no project open — the adapters then do not relay output (#856). */
+  redlog?: { port: number; token: string; identity?: { engagementId: string; operatorId?: string } | null }
   /** Extra environment for the shell, on the far side of the pty. */
   env?: Record<string, string>
   /** Per COMMAND: how long the driver waits for a prompt or a string. */
@@ -348,6 +354,77 @@ export async function runInShell(
       resolve({ status, stdout, stderr, firstStdoutAt, startedAt, endedAt: Date.now() })
     })
   }))
+}
+
+// ── Reading what the adapter spooled ─────────────────────────────────────
+// A session's HOME is removed when it ends, so the spool is read from inside
+// it: the rc writes a small script, a command runs it, and it prints one line
+// per spooled `command_end` — its facts, not its body, which may be megabytes.
+//
+// This is how the INLINE record is looked at. With a project open and RedLog
+// answering, the relay sends a body past 16 KiB as `command_output` records
+// instead (hooks/redlog-relay.py, `maybe_start`), so a whole body inside
+// `command_end` exists only where that cannot happen: the project's identity
+// is there and RedLog is not, and the event waits in the spool for replay.
+
+/** rc lines that write `$HOME/spooled-ends.py`. */
+export const SPOOLED_ENDS_RC = [
+  `cat > $HOME/spooled-ends.py <<'EOF'`,
+  `import glob, json, os`,
+  `for f in sorted(glob.glob(os.path.expanduser('~/.redlog/pending/*.json'))):`,
+  `    try:`,
+  `        d = json.load(open(f, encoding='utf-8'))['data']`,
+  `    except Exception:`,
+  `        continue`,
+  `    if d.get('subtype') != 'command_end':`,
+  `        continue`,
+  `    out, err = d.get('stdout'), d.get('stderr')`,
+  `    print('SPOOLED-END ' + json.dumps({`,
+  `        'command': d.get('command'), 'exit_code': d.get('exit_code'),`,
+  `        'stdout_bytes': d.get('stdout_bytes'), 'stderr_bytes': d.get('stderr_bytes'),`,
+  `        'stdout_chars': len(out) if isinstance(out, str) else None,`,
+  `        'stdout_tail': out[-16:] if isinstance(out, str) else None,`,
+  `        'stderr_tail': err[-16:] if isinstance(err, str) else None,`,
+  `        'completeness': d.get('completeness'), 'stdout_truncated': d.get('stdout_truncated'),`,
+  `        'limit_hit': d.get('limit_hit'), 'captured_by': d.get('captured_by')}))`,
+  `EOF`,
+  ''
+].join('\n')
+
+/** The command that prints them. */
+export const SPOOLED_ENDS_COMMAND = 'python3 $HOME/spooled-ends.py'
+
+export interface SpooledEnd {
+  command: string
+  exit_code: number | null
+  stdout_bytes: number | null
+  stderr_bytes: number | null
+  /** Length of the stored `stdout` text; null when the event has none. */
+  stdout_chars: number | null
+  stdout_tail: string | null
+  stderr_tail: string | null
+  completeness: string | null
+  stdout_truncated: boolean | null
+  limit_hit: string | null
+  captured_by: string | null
+}
+
+/** The `command_end` records in the spool, from the output of
+ *  SPOOLED_ENDS_COMMAND. */
+export function spooledEnds(output: string): SpooledEnd[] {
+  return output.split('\n').flatMap((line) => {
+    const at = line.indexOf('SPOOLED-END {')
+    if (at < 0) return []
+    try { return [JSON.parse(line.slice(at + 'SPOOLED-END '.length).trim()) as SpooledEnd] } catch { return [] }
+  })
+}
+
+/** A port nothing listens on: RedLog's files are there and RedLog is not. */
+export async function closedPort(): Promise<number> {
+  const stillborn = await startCollector('unused')
+  const port = stillborn.port
+  await stillborn.close()
+  return port
 }
 
 /** The repository's own hook files, as the shell sees them. */

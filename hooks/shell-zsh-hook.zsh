@@ -473,7 +473,9 @@ _redlog_preexec() {
     fi
   fi
 
-  if [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
+  if [[ "$_REDLOG_CMD_CLASS" == "relayed" ]] && ! _redlog_has_project; then
+    _REDLOG_CMD_CLASS=native
+  elif [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
     # A failure anywhere here leaves the descriptors untouched and the command
     # runs unrecorded. Unrecorded is bad; a wedged prompt is worse (FR-009).
     # The shell's pid is in the name so a later shell can tell whose it was.
@@ -649,7 +651,7 @@ _redlog_install_pty_wrappers() {
     # `redlog class add native ssh` takes ssh out of the recorder in this
     # shell instead of only printing that it did (#296).
     functions[$prog]='
-      if _redlog_is_recording && _redlog_is_running && [[ -s "$(_redlog_identity_file)" ]] \
+      if _redlog_is_recording && _redlog_is_running && _redlog_has_project \
          && _redlog_class_of '"$prog"' && [[ "$REPLY" == pty ]]; then
         REDLOG_SESSION_COMMAND_ID="$_REDLOG_CMD_ID" python3 "$_REDLOG_SESSION_HELPER" --best-effort -- '"$prog"' "$@"
       else

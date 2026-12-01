@@ -340,8 +340,9 @@ stopped; restart RedLog and confirm recording resumes without re-enrolling.
 - RedLog is running on the same machine and reachable on its local API port,
   the way `hooks/shell-common.sh` already assumes, including its spool for
   back-pressure.
-- The operator has a project open; a terminal with no project to record into
-  says so rather than queueing indefinitely.
+- Bash and Zsh start the output relay only when a project identity exists.
+  Without one, commands that would use the relay keep their terminal output,
+  and an undeliverable event is dropped with a notice.
 - `tlogger-v2` is a reference for the experience and for the limits it already
   found. It is not a dependency, and none of its code or its in-band text
   format is carried into RedLog.

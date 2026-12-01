@@ -444,7 +444,10 @@ _redlog_trace_command() {
     : "${_REDLOG_CMD_CLASS:=native}"
   fi
 
-  if [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
+  if [[ "$_REDLOG_CMD_CLASS" == "relayed" ]] && ! _redlog_has_project; then
+    _REDLOG_DIVERT_FAILED=1
+    _REDLOG_CMD_CLASS=native
+  elif [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
     _REDLOG_RELAY_DIR="${TMPDIR:-/tmp}/redlog-relay.$$.$RANDOM$RANDOM"
     if [[ "$(mkdir -m 700 "$_REDLOG_RELAY_DIR" 2>&1 && echo ok)" == ok ]] \
        && _redlog_divert "$_REDLOG_RELAY_DIR"; then
