@@ -163,7 +163,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             <span data-testid="loot-count" className="ml-1.5 font-mono text-xs tabular-nums text-redlog-text-faint">{visibleMatchCount}</span>
           </h2>
           <span data-testid="loot-completeness" className="text-xs text-redlog-text-faint">
-            {t(hasMore ? 'loot.recentSubset' : lootEvents.some((le) => le.found !== null) ? 'loot.partialEvents' : 'loot.complete')}
+            {t(hasMore ? 'loot.recentSubset' : lootEvents.some((le) => le.found !== null) ? 'loot.partialEvents' : 'list.allLoaded')}
           </span>
         </div>
         <p className="mt-0.5 font-medium text-amber-300">{t('loot.disclaimerTitle')}</p>

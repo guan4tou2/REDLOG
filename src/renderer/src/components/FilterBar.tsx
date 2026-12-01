@@ -1,4 +1,4 @@
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
 import { useState, useRef, useEffect } from 'react'
 import { Filter, X, ChevronDown } from 'lucide-react'
 import { TimeRangeFields } from './TimeRangeFields'
@@ -30,7 +30,7 @@ export function FilterBar(): JSX.Element | null {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="filter-bar-panel"
-          className="flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors"
+          className={`flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors ${HIT_AREA}`}
           title={t('filter.title')}
         >
           <Filter size={12} strokeWidth={1.5} />
@@ -60,7 +60,7 @@ export function FilterBar(): JSX.Element | null {
           <button
             onClick={() => setInScopeOnly(!filter.inScopeOnly)}
             aria-pressed={filter.inScopeOnly}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.inScopeOnly
                 ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
@@ -76,7 +76,7 @@ export function FilterBar(): JSX.Element | null {
         <button
           onClick={() => setTier(filter.tier === 'chained' ? 'all' : 'chained')}
           aria-pressed={filter.tier === 'chained'}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+          className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
             filter.tier === 'chained'
               ? SELECTED_CHIP
               : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
@@ -89,7 +89,7 @@ export function FilterBar(): JSX.Element | null {
           <button
             onClick={() => setHidePersonal(!filter.hidePersonal)}
             aria-pressed={filter.hidePersonal}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.hidePersonal
                 ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text'

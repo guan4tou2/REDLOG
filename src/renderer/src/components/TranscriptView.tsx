@@ -811,7 +811,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
           <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-amber-400' : 'text-emerald-500'}`}>
             {t(backendQuery
               ? (hasMore ? 'transcript.querySubset' : 'transcript.queryComplete')
-              : (hasMore ? 'transcript.recentSubset' : 'transcript.complete'))}
+              : (hasMore ? 'transcript.recentSubset' : 'list.allLoaded'))}
           </span>
         )}
         {externalQuery === undefined && <input

@@ -526,7 +526,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           return (
           <>
             <div className="text-redlog-text-dim text-xs mb-2">
-              {t('search.loaded', { count: filtered.length })}
+              {t('list.loaded', { count: filtered.length })}
             </div>
             <div className="@container flex flex-col" {...listNav.containerProps} aria-label={t('search.resultsLabel', { count: filtered.length })}>
               {filtered.map((e, i) => {

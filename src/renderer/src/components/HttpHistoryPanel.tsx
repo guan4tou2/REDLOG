@@ -418,7 +418,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-2 px-pad py-2 border-b border-redlog-border-subtle/60 bg-redlog-bg/50">
         <span className="text-base font-semibold text-redlog-text">{t('httpHistory.title')}</span>
         <span className="text-xs text-redlog-text-dim font-mono tabular-nums">
-          {t(capped ? 'httpHistory.loadedCount' : 'httpHistory.counts', { flows: filtered.length })}
+          {capped ? t('list.loaded', { count: filtered.length }) : t('httpHistory.counts', { flows: filtered.length })}
         </span>
         {busy ? (
           // Auto-following to completion: either a page is in flight, or the
@@ -433,7 +433,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
           // At rest: complete, or — only past AUTO_LOAD_MAX_FLOWS — the capped
           // subset with a manual continue.
           <span data-testid="http-completeness" className={hasMore ? 'text-xs text-amber-400' : 'text-xs text-emerald-500'}>
-            {t(hasMore ? 'httpHistory.recentSubset' : 'httpHistory.complete', { max: AUTO_LOAD_MAX_FLOWS })}
+            {t(hasMore ? 'httpHistory.recentSubset' : 'list.allLoaded', { max: AUTO_LOAD_MAX_FLOWS })}
           </span>
         ) : null}
         {hasMore && !busy && (

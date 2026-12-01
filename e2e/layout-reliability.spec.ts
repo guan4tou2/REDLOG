@@ -92,7 +92,7 @@ test('five workspaces remain usable across native size, zoom and language change
       await expect(page.locator('tbody tr[role="option"]')).not.toHaveCount(1)
       await httpSearch.fill('layout-flow')
       await expect(page.locator('tbody tr[role="option"]')).toHaveCount(1)
-      await expect(page.getByTestId('http-completeness')).toContainText(strings['httpHistory.complete'])
+      await expect(page.getByTestId('http-completeness')).toContainText(strings['list.allLoaded'])
       await page.locator('tr', { hasText: '/layout-flow' }).first().click()
       await expect(page.getByTestId('http-detail-panel')).toBeVisible()
       await page.getByTestId('http-section-response').locator('pre').first().evaluate(el => { el.scrollTop = 60 })

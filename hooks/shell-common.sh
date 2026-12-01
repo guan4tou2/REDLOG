@@ -631,6 +631,18 @@ _redlog_build_payload_fast() {
   [[ -z "$out" ]] || printf '%s' "$body" > "$out" 2>/dev/null
 }
 
+# Bash 3.2 can leave a completed job for a foreground process run inside
+# DEBUG. A command substitution keeps it out of that job table. Exec replaces
+# the substitution process, so running an external still takes one fork.
+_redlog_transport_exec() {
+  if [[ -n "${_redlog_bash32_debug:-}" ]]; then
+    local unused
+    { unused=$(exec "$@" >&3 3>&-); } 3>&1
+  else
+    "$@"
+  fi
+}
+
 # curl with the bearer token supplied as a config, never as an argument (#489).
 # $1 is the token; the rest are curl's arguments, and stdin goes to curl as it
 # is, so the body can still be `--data-binary @-`.
@@ -661,12 +673,12 @@ _redlog_curl_authed() {
         _REDLOG_CURL_CONF="$win/.curl-auth.$$"
       fi
       printf '%s\n' "$conf" > "$_REDLOG_CURL_CONF" || return 1
-      curl -K "$_REDLOG_CURL_CONF" "$@"
+      _redlog_transport_exec curl -K "$_REDLOG_CURL_CONF" "$@"
       rc=$?
       : > "$_REDLOG_CURL_CONF"
       return $rc ;;
     *)
-      curl -K /dev/fd/4 "$@" 4<<<"$conf" ;;
+      _redlog_transport_exec curl -K /dev/fd/4 "$@" 4<<<"$conf" ;;
   esac
 }
 
@@ -779,9 +791,9 @@ _redlog_send_event() {
   local tmp="${TMPDIR:-/tmp}"
   work=$(mktemp -d "${tmp%/}/redlog-send.XXXXXX" 2>/dev/null) || return 0
   payload_file="$work/payload.json"
-  printf '%s' "$extra" > "$work/extra.json" 2>/dev/null || { rm -rf "$work"; return 0; }
+  printf '%s' "$extra" > "$work/extra.json" 2>/dev/null || { _redlog_transport_exec rm -rf "$work"; return 0; }
 
-  python3 -c "
+  _redlog_transport_exec python3 -c "
 import json, sys, os, pathlib, time
 # Arguments and the environment arrive as bytes. A sequence that is not UTF-8
 # becomes U+FFFD, as it does in extra.json below, rather than a lone surrogate
@@ -837,7 +849,7 @@ except Exception:
     pass
 sys.stdout.write(json.dumps(d))
 " "$subtype" "$command" "$work/extra.json" "$shell_name" > "$work/payload.json" 2>/dev/null \
-    || { rm -rf "$work"; return 0; }
+    || { _redlog_transport_exec rm -rf "$work"; return 0; }
   fi
 
   # v0.6.87 A2: local spool for back-pressure. Previously curl was fire-and-
@@ -881,13 +893,13 @@ sys.stdout.write(json.dumps(d))
       # The reason is recorded every time, `told` or not: the prompt compares
       # it with the last one it said, so a changed reason is not swallowed.
       if [[ "$post_rc" == 22 ]]; then _REDLOG_UNSAVED=no-project; else _REDLOG_UNSAVED=unreachable; fi
-      [[ -z "$work" ]] || rm -rf "$work"
+      [[ -z "$work" ]] || _redlog_transport_exec rm -rf "$work"
       return 0
     fi
     _redlog_text=""
     # `mkdir -p` leaves an existing directory and its mode alone, so only a
     # missing one needs the process.
-    [[ -d "$spool_dir" ]] || mkdir -m 700 -p "$spool_dir" 2>/dev/null
+    [[ -d "$spool_dir" ]] || _redlog_transport_exec mkdir -m 700 -p "$spool_dir" 2>/dev/null
     local spool_file
     _redlog_count_waiting "$spool_dir"
     if [[ "$_redlog_count" -lt 5000 ]]; then
@@ -897,8 +909,8 @@ sys.stdout.write(json.dumps(d))
         # %N is literal and several events share one second and shell PID.
         _redlog_ns_stamp
         spool_file="$spool_dir/$_redlog_ns.$$.${work##*/}.json"
-        chmod 600 "$payload_file" 2>/dev/null
-        mv "$payload_file" "$spool_file" 2>/dev/null
+        _redlog_transport_exec chmod 600 "$payload_file" 2>/dev/null
+        _redlog_transport_exec mv "$payload_file" "$spool_file" 2>/dev/null
       else
         # No work directory to borrow a unique name from. noclobber makes the
         # write fail rather than overwrite a name another event took, and it
@@ -908,15 +920,18 @@ sys.stdout.write(json.dumps(d))
         for try in 1 2 3 4 5; do
           _redlog_ns_stamp
           spool_file="$spool_dir/$_redlog_ns.$$.redlog-send.${RANDOM}${RANDOM}.json"
-          if ( umask 077; set -C; printf '%s' "$payload" > "$spool_file.tmp" ) 2>/dev/null; then
-            mv "$spool_file.tmp" "$spool_file" 2>/dev/null
+          # Like the isolated external calls above, this must not become a
+          # completed job when Bash 3.2 spools a command_start from DEBUG.
+          local written
+          if written=$(umask 077; set -C; printf '%s' "$payload" > "$spool_file.tmp") 2>/dev/null; then
+            _redlog_transport_exec mv "$spool_file.tmp" "$spool_file" 2>/dev/null
             break
           fi
         done
       fi
     fi
   fi
-  [[ -z "$work" ]] || rm -rf "$work"
+  [[ -z "$work" ]] || _redlog_transport_exec rm -rf "$work"
 }
 
 # True only for something the relay can actually launch as a process. A path

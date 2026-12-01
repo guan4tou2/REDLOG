@@ -13,7 +13,7 @@ import { formatDateTime } from '../lib/time'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
 import { Flag, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
-import { Button, FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, HIT_AREA_20 } from './Button'
 import { runMutation } from '../lib/mutation'
 import { BOOKMARKS_CHANGED } from './EvidenceHeader'
 
@@ -436,7 +436,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                 onClick={() => onStep(-1)}
                 title={t('timeline.stepPrev')}
                 aria-label={t('timeline.stepPrev')}
-                className="w-5 h-5 flex items-center justify-center rounded-l border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors"
+                className={`w-5 h-5 flex items-center justify-center rounded-l border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors ${HIT_AREA_20}`}
               ><ChevronLeft size={12} strokeWidth={2} aria-hidden /></button>
               <button
                 type="button"
@@ -445,7 +445,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                 onClick={() => onStep(1)}
                 title={t('timeline.stepNext')}
                 aria-label={t('timeline.stepNext')}
-                className="w-5 h-5 flex items-center justify-center rounded-r border border-l-0 border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors"
+                className={`w-5 h-5 flex items-center justify-center rounded-r border border-l-0 border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors ${HIT_AREA_20}`}
               ><ChevronRight size={12} strokeWidth={2} aria-hidden /></button>
             </span>
           )}
