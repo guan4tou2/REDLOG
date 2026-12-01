@@ -106,3 +106,16 @@ D5a、D5b、D8、D9a、D9c、D9d、D10、D11、D12、D13、D15、D19、D21、D22
 - 標題與備註仍可修訂。
 
 **同時落實**：2026-11-12 功能刪減裁定第 5 項（新標記只收標題與備註，舊標記的嚴重度與分類照常讀出）與第 4 項（刪除逐字稿的「挑選」「只看已挑選」與多步「複製為 Markdown」，以及手冊「整理報告素材」一節）由這次變更執行。逐字稿單一步驟的「複製此步驟」保留。
+
+## 被切斷的指令由 app 補寫結束列（#857）
+
+**問題（協調者問擁有者）**：「#857：app 替被切斷的指令補寫的結束列，要進證據鏈嗎？」選項：進鏈，標明來源／只在畫面顯示。
+
+**擁有者的答覆**：「進鏈，標明來源」。
+
+**寫入的內容**：
+
+- 一筆 `shell` 事件，`subtype: 'command_boundary'`，與內建終端機已經寫的同一種列；沒有新的事件子類型，沒有新的 `reason`。欄位：`reason: 'shell-exited'`、`source: 'app-inferred'`（hook 自己回報的是 `auto-relay`，內建終端機是 `builtin-terminal`）、`_causes: [該指令 command_start 的 id]`、該 start 的 `terminalId` 與 `command_id`。沒有結束碼。`source` 的名稱是提議，擁有者可以改。
+- 只在兩個條件同時成立時寫：該 `command_start` 帶的 `pid`（shell 的 `$$`）已經不存在，而且暫存目錄（`~/.redlog/pending`）沒有任何檔案提到這個 `command_id`。只靠逾時不寫。pid 還活著（機器休眠、切換專案後 shell 仍在）不寫；WSL 的 pid 在另一個 pid 命名空間，不判斷；內建終端機的指令由它自己收尾。
+- 每個 `command_id` 至多一筆；已有 `command_end` 或 `command_boundary` 的不寫。之後才到的真 `command_end` 照常收下，Timeline 與 Activity 顯示真正的結束，邊界列仍留在紀錄裡。
+- 匯出 manifest 的 `interruptedCommands` 也計入這一筆。

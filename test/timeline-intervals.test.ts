@@ -169,6 +169,18 @@ describe('buildCommandIntervals: what ends a command that was never seen to end'
   })
 })
 
+describe('buildCommandIntervals: a boundary the app inferred (#857)', () => {
+  it('cuts the command off, and a real end that arrives after it still wins', () => {
+    const boundary = sh('b1', T0 + 9000, 'command_boundary', { command_id: 'c1', _causes: ['s1'], source: 'app-inferred', reason: 'shell-exited', shell: undefined, pid: undefined })
+    const s1 = start('s1', T0, 'c1', 'sleep 60', { source: 'auto-relay' })
+    expect(buildCommandIntervals([s1, boundary]).intervals[0]).toMatchObject({ endBasis: 'superseded', supersededById: 'b1', exitCode: null })
+    const late = buildCommandIntervals([s1, boundary, end('e1', T0 + 30_000, 'c1', 'sleep 60', { exit_code: 130 })])
+    expect(late.intervals).toHaveLength(1)
+    expect(late.intervals[0]).toMatchObject({ endBasis: 'observed', endId: 'e1', exitCode: 130, supersededById: null })
+    expect(late.claimed.has('b1')).toBe(false)
+  })
+})
+
 describe('buildCommandIntervals: order and time', () => {
   it('does not depend on the order the rows arrive in', () => {
     const rows = [

@@ -85,6 +85,7 @@ import { readHookConfig, saveHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
 import { configureIngest, ingestEvent } from '../core/ingest'
+import { watchExternalCommands } from '../core/interrupted-commands'
 import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
@@ -965,6 +966,8 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     // One drain, every slice of it, counts what it did not write once, at its
     // end: one gap row per reason per drain.
     let spoolSession: SpoolDrainSession | null = null
+    const externalCommands = watchExternalCommands({ identity: opening, spoolDirectory: pendingSpoolDirectory(homedir()) })
+    projectRuntime.onStop(opening, () => externalCommands.stop())
     const drainSpool = (limit = Number.POSITIVE_INFINITY, after = ''): string | null => {
       if (!projectRuntime.isCurrent(opening)) return null
       if (after === '') {
@@ -985,6 +988,14 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       if (session && projectRuntime.isCurrent(opening)) session.commit()
       // Files of unknown owner it already moved go back, uncounted.
       else session?.abandon()
+      // After the files this drain could replay: a command whose shell is gone
+      // and whose result is not waiting in the spool gets its boundary (#857).
+      try {
+        if (projectRuntime.isCurrent(opening)) {
+          const n = externalCommands.sweep()
+          if (n > 0) console.log(`[terminal] closed ${n} command(s) whose shell is gone`)
+        }
+      } catch (e) { console.error('[terminal] interrupted-command sweep failed:', e) }
     }
     // The API shares this thread, so no drain holds it: the open starts one
     // that replays everything waiting ten files a turn once the open has

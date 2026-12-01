@@ -1,4 +1,15 @@
 {
-  "$comment": "Spec 072 T005 / plan D3. A literal kind comparison that is allowed to stay (a reader judging its own content, say) is listed here with its reason and is not counted by kind-literal-ratchet.test.ts. An entry that no longer matches anything fails the test. Empty today: nothing is exempt yet.",
-  "entries": []
+  "$comment": "Spec 072 T005 / plan D3. A literal kind comparison that is allowed to stay (a reader judging its own content, say) is listed here with its reason and is not counted by kind-literal-ratchet.test.ts. An entry that no longer matches anything fails the test. One entry pair today: the module that decides on shell command rows alone.",
+  "entries": [
+    {
+      "file": "src/core/interrupted-commands.ts",
+      "counter": "agent",
+      "reason": "src/core/interrupted-commands.ts reads one kind, the hook's shell command_start, and its end or boundary: it is the whole of that module and has no other kind to ask a registry about (#857)."
+    },
+    {
+      "file": "src/core/interrupted-commands.ts",
+      "counter": "subtype",
+      "reason": "src/core/interrupted-commands.ts reads one kind, the hook's shell command_start, and its end or boundary: it is the whole of that module and has no other kind to ask a registry about (#857)."
+    }
+  ]
 }
