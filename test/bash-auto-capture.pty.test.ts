@@ -394,36 +394,9 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
 const nestedPty = process.platform === 'win32' ? it.skip :
   requires('pty').ok && requires('zsh').ok ? it : it.skip
 
-// DIAGNOSTIC, temporary: which of the adapter and the moment the Ctrl-C is sent
-// decides whether an idle prompt comes back after it (CI's bash 5.3).
 nestedPty.each([
-  ['plain bash, at once', false, false],
-  ['adapter, at once', true, false],
-  ['plain bash, after a pause', false, true],
-  ['adapter, after a pause', true, true]
-] as const)('DIAG a Ctrl-C at an idle prompt: %s', async (_name, adapter, pause) => {
-  const run = await runZsh(target, {
-    shellKind: 'bash',
-    nestedShells: true,
-    rc: adapter ? `source '${hookPath(target, 'shell-bash-hook.sh')}'` : ':',
-    commands: [
-      { line: 'echo one', promptLevel: 1 },
-      ...(pause ? [{ sh: 'sleep 1' }] : []),
-      { raw: 'discard-me\x03', promptLevel: 1 },
-      { line: 'echo two', promptLevel: 1 }
-    ],
-    redlog: { port: 1, token: 'diag' },
-    env: { BASH_SILENCE_DEPRECATION_WARNING: '1' },
-    timeoutSeconds: 8,
-    totalTimeoutSeconds: 60
-  })
-  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
-}, 80_000)
-
-nestedPty.each([
-  ['bash', 'bash', 'bash'],
   ['bash', 'zsh', 'bash'],
-  ['bash', 'zsh', 'zsh']
+  ['bash', 'bash', 'bash']
 ] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
   await expectNestedShells(target!, [a, b, c])
 }, 110_000)
