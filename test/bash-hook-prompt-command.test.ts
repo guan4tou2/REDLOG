@@ -223,8 +223,20 @@ describe.skipIf(process.platform === 'win32')('bash adapter with another tool\'s
   const trapBody = (stderr: string): string => /trap -- '([\s\S]*?)' DEBUG/.exec(stderr)?.[1] ?? ''
   const count = (text: string, needle: string): number => text.split(needle).length - 1
 
+  const bash32 = bashMajor === 3 && bashMinor === 2
+  const ourTrap = (body: string): string => {
+    if (bash32 && body.trimStart().startsWith('case ') && body.includes('_redlog_debug_trap 0 ')) {
+      return '_redlog_debug_trap (guarded)'
+    }
+    return body
+  }
+  // Every bash passes the previous `$_` through as the trap's last argument.
+  const alone = bash32 ? '_redlog_debug_trap (guarded)' : '_redlog_debug_trap 0 "DOLLAR_"'
+  const chainedTrap = '_redlog_debug_trap "DOLLAR?" "DOLLAR_"'
+
   it('installs exactly its own trap when there was none, and records in full', () => {
-    expect(trapBody(runRaw(null, [SHOW]))).toBe('_redlog_debug_trap')
+    // `trap -p` shows the body as it is; the PLAN lines below print `$` as DOLLAR.
+    expect(ourTrap(trapBody(runRaw(null, [SHOW]))).replace(/\$/g, 'DOLLAR')).toBe(alone)
     expect(dispositions(runRaw(null, typed))).toEqual(typed.map((c) => [c, 'interactive']))
   })
 
@@ -246,15 +258,15 @@ describe.skipIf(process.platform === 'win32')('bash adapter with another tool\'s
       `plan "trap -- 'echo a # c' DEBUG"`,            // a trailing comment must not swallow ours
       `plan "trap -- '' DEBUG"`                       // an ignored trap is not a hook to keep
     ].join('; ')
-    expect(marks(runRaw(null, [define, calls]), 'PLAN')).toEqual([
-      '_redlog_debug_trap',
+    expect(marks(runRaw(null, [define, calls]), 'PLAN').map(ourTrap)).toEqual([
+      alone,
       '',
       '',
-      '_redlog_debug_trap',
+      alone,
       '',
-      "echo it's|_redlog_debug_trap DOLLAR?",
-      'echo a # c|_redlog_debug_trap DOLLAR?',
-      '_redlog_debug_trap'
+      `echo it's|${chainedTrap}`,
+      `echo a # c|${chainedTrap}`,
+      alone
     ])
   })
 

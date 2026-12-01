@@ -1,6 +1,7 @@
+import { spawnSync } from 'node:child_process'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { runZsh, startCollector, hookPath, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
+import { runZsh, startCollector, hookPath, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, spooledEnds, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
 import { bashCanChainDebugTrap } from './helpers/bash-trap-chain'
 
 // The bash adapter recorded the command and its exit status, and nothing the
@@ -329,8 +330,6 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
           'sleep 30 &',
           // Its own line: the relay for THIS line is started before it runs.
           'echo "bang=$! child=$(pgrep -P $$ -x sleep)"',
-          // Running jobs only: bash 3.2 also lists a finished entry carrying
-          // this line's own text (#852), which is not what is being held here.
           'echo "jobs=$(jobs -r | grep -c sleep)"',
           // A space after each `$!`: in an interactive bash, `!;` and `!"` are
           // history expansions.
@@ -389,4 +388,69 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
       await collector.close()
     }
   }, 120_000)
+})
+
+// These checks compare shell behaviour on every Bash. Where the system
+// interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
+const systemBash32 = process.platform !== 'win32'
+  && spawnSync('/bin/bash', ['-c', '(( BASH_VERSINFO[0] == 3 && BASH_VERSINFO[1] == 2 ))']).status === 0
+const describePty = process.platform === 'win32' ? describe.skip : requires('pty').describe
+
+describePty('Bash shell state with automatic capture (#852)', () => {
+  async function compare(commands: string[]) {
+    const shell = { shellKind: 'bash' as const, shell: systemBash32 ? '/bin/bash' : undefined }
+    const control = await runZsh(target, { ...shell, commands })
+    expect(control.ok, control.error).toBe(true)
+    // An enrolled project with no listener on TCP port 0. The real relay
+    // records output and the sender spools it, without needing a mock server.
+    const hooked = await runZsh(target, {
+      ...shell,
+      rc: `source "${hookPath(target, 'shell-bash-hook.sh')}"
+${SPOOLED_ENDS_RC}`,
+      commands: [...commands, SPOOLED_ENDS_COMMAND],
+      redlog: { port: 0, token: 'shell-state-852' },
+      totalTimeoutSeconds: 40
+    })
+    expect(hooked.ok, hooked.error).toBe(true)
+    return { control, hooked, ends: spooledEnds(hooked.steps[commands.length].output) }
+  }
+
+  it('keeps PIPESTATUS on the same line and across input lines', async () => {
+    const pipeline = 'false | true | (exit 3); echo "${PIPESTATUS[@]}"'
+    const readStatuses = 'echo "${PIPESTATUS[@]}"'
+    const barePipeline = 'false | true | (exit 3)'
+    const { control, hooked, ends } = await compare([pipeline, readStatuses, barePipeline, readStatuses])
+    expect(control.steps[0].output).toBe('1 0 3')
+    // The last command on that line was the successful echo.
+    expect(control.steps[1].output).toBe('0')
+    expect(control.steps[3].output).toBe('1 0 3')
+    expect([0, 1, 3].map((i) => hooked.steps[i].output))
+      .toEqual([0, 1, 3].map((i) => control.steps[i].output))
+    expect(ends.find((end) => end.command === pipeline))
+      .toMatchObject({ exit_code: 0, stdout_tail: '1 0 3\n' })
+    expect(ends.find((end) => end.command === barePipeline)?.exit_code).toBe(3)
+  }, 60_000)
+
+  it('keeps the previous command’s last argument in $_', async () => {
+    const printLastArg = 'echo "$_"'
+    const { control, hooked, ends } = await compare(['echo one two', printLastArg])
+    expect(control.steps[1].output).toBe('two')
+    expect(hooked.steps[1].output).toBe(control.steps[1].output)
+    expect(ends.find((end) => end.command === printLastArg))
+      .toMatchObject({ exit_code: 0, stdout_tail: 'two\n' })
+  }, 60_000)
+
+  it('assigns the first job number to the operator and lists only that job', async () => {
+    const { control, hooked, ends } = await compare([
+      'sleep 30 &', 'jobs', 'kill $! ; wait $! ; echo "waited=$?"'
+    ])
+    expect(control.steps[0].output).toMatch(/^\[1\] \d+$/)
+    expect(hooked.steps[0].output).toMatch(/^\[1\] \d+$/)
+    expect(control.steps[1].output).toMatch(/^\[1\]\+\s+Running\s+sleep 30 &$/)
+    expect(hooked.steps[1].output).toBe(control.steps[1].output)
+    expect(hooked.steps[2].output).toContain('waited=143')
+    expect(hooked.transcript).not.toMatch(/^\s*\[\d+\].*\bDone\b/m)
+    expect(ends.find((end) => end.command === 'jobs'))
+      .toMatchObject({ exit_code: 0, stdout_tail: '     sleep 30 &\n' })
+  }, 60_000)
 })
