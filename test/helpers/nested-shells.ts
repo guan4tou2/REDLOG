@@ -16,7 +16,19 @@ export async function expectNestedShells(target: ShellTarget, shells: [Shell, Sh
       type(line, level)
       recorded.push({ line, level, output })
       if (line.startsWith('echo')) {
-        commands.push({ raw: 'discard-me\x03', promptLevel: level })
+        // The terminal is this level's: a job it starts is the foreground one,
+        // a Ctrl-C reaches that job, and the prompt that comes back is this
+        // level's. The interrupt waits until the job IS the foreground group,
+        // so nothing here depends on timing.
+        //
+        // Not a Ctrl-C at an idle prompt, which is what this used to send. On
+        // CI's Linux runners (bash 5.3.9, zsh 5.9) a nested shell with NO
+        // adapter loaded ignored one until the next key in two samples of
+        // three, with the terminal's modes and foreground group as they
+        // should be: that step was measuring the runner's line editors.
+        commands.push({ line: `sleep 3${level}`, until: `sleep 3${level}` })
+        commands.push({ foreground: 'sleep' })
+        commands.push({ raw: '\x03', promptLevel: level })
       }
     }
   }

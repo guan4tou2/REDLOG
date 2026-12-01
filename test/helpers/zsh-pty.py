@@ -315,22 +315,8 @@ class Session:
             typed = line + "\n" if line is not None else spec["raw"]
             label = line if line is not None else repr(typed)
             marker = "%s:%d " % (self.marker, spec["promptLevel"])
-            echoed = ""
-            if line is None and typed.endswith("\x03") and len(typed) > 1:
-                # Text, then Ctrl-C: the Ctrl-C waits until the text has been
-                # echoed. A prompt on the screen does not mean the line editor
-                # is reading yet, and an interrupt that arrives in between is
-                # only noticed at the next key: on CI's Linux runners bash and
-                # zsh alike then sat at the old prompt until the harness gave
-                # up and typed `exit`, whose first letter went with the
-                # discarded line (`xit: command not found`). The echo is the
-                # editor saying it has read the text, which is also the state
-                # the step is about: a typed line, thrown away.
-                os.write(self.master, typed[:-1].encode("utf-8"))
-                echoed = self.read_until_text(typed[:-1], label)
-                typed = "\x03"
             os.write(self.master, typed.encode("utf-8"))
-            out = echoed + self.read_until_text(marker, label)
+            out = self.read_until_text(marker, label)
             return label, strip_ansi(out[:-len(marker)])
         if spec.get("foreground"):
             # Observe this PTY's job, rather than a global pgrep that can

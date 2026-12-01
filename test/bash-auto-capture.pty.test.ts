@@ -400,38 +400,6 @@ nestedPty.each([
 ] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
   await expectNestedShells(target!, [a, b, c])
 }, 110_000)
-// DIAGNOSTIC, temporary: is a Ctrl-C at a nested shell's prompt lost with the
-// adapter only, or without it too (CI's Linux runner)? Three samples of each.
-nestedPty.each(
-  ([false, true] as const).flatMap((adapter) => (['zsh -d', 'bash --noprofile --rcfile "$HOME/.bashrc"'] as const)
-    .flatMap((inner) => [1, 2, 3].map((n) => [adapter ? 'adapter' : 'plain', inner.split(' ')[0], n, adapter, inner] as const)))
-)('DIAG2 a Ctrl-C at a nested prompt: %s, bash -> %s, sample %i', async (_a, _i, _n, adapter, inner) => {
-  const hook = [
-    'if [ -n "$BASH_VERSION" ]; then',
-    `  source '${hookPath(target, 'shell-bash-hook.sh')}'`,
-    'else',
-    `  source '${hookPath(target, 'shell-zsh-hook.zsh')}'`,
-    'fi'
-  ].join('\n')
-  const run = await runZsh(target, {
-    shellKind: 'bash',
-    nestedShells: true,
-    rc: adapter ? hook : ':',
-    commands: [
-      { line: 'echo level-1', promptLevel: 1 },
-      { line: inner, promptLevel: 2 },
-      { line: 'echo level-2', promptLevel: 2 },
-      { raw: 'discard-me\x03', promptLevel: 2 },
-      { line: 'exit', promptLevel: 1 }
-    ],
-    redlog: { port: 1, token: 'diag2' },
-    env: { BASH_SILENCE_DEPRECATION_WARNING: '1' },
-    timeoutSeconds: 6,
-    totalTimeoutSeconds: 40
-  })
-  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
-}, 60_000)
-
 // These checks compare shell behaviour on every Bash. Where the system
 // interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
 const systemBash32 = process.platform !== 'win32'
