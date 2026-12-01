@@ -1,3 +1,4 @@
+import { expectNestedShells } from './helpers/nested-shells'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
 import { findShellTarget, runZsh, startCollector, hookPath, closedPort, spooledEnds, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
@@ -754,3 +755,13 @@ describeShell(`the operator's $! and jobs are their own (${target?.label ?? 'no 
     }
   }, 120_000)
 })
+
+const nestedPty = process.platform === 'win32' || !target ? it.skip :
+  requires('pty').ok && requires('bash').ok ? it : it.skip
+
+nestedPty.each([
+  ['zsh', 'bash', 'zsh'],
+  ['zsh', 'zsh', 'zsh']
+] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
+  await expectNestedShells(target!, [a, b, c])
+}, 110_000)

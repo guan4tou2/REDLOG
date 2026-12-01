@@ -1,0 +1,100 @@
+import { expect } from 'vitest'
+import { hookPath, runZsh, type ShellTarget, type ZshCommand } from './zsh-pty'
+
+type Shell = 'bash' | 'zsh'
+
+export async function expectNestedShells(target: ShellTarget, shells: [Shell, Shell, Shell]) {
+  const launch = (shell: Shell) => shell === 'bash' ? 'bash --noprofile --rcfile "$HOME/.bashrc"' : 'zsh -d'
+  const commands: ZshCommand[] = []
+  const recorded: { line: string; level: number; output?: string; exitCode?: number }[] = []
+  const type = (line: string, promptLevel: number) => commands.push({ line, promptLevel })
+  const checks = (level: number, suffix = '') => {
+    for (const [line, output] of [
+      [`echo level-${level}${suffix}`, `level-${level}${suffix}`],
+      [`printf '%s\\n' pipe-${level}${suffix} | cat`, `pipe-${level}${suffix}`]
+    ]) {
+      type(line, level)
+      recorded.push({ line, level, output })
+      if (line.startsWith('echo')) {
+        commands.push({ raw: 'discard-me\x03', promptLevel: level })
+      }
+    }
+  }
+  checks(1)
+  for (const [line, output] of [
+    ["bash -c 'echo noninteractive-bash-c'", 'noninteractive-bash-c'],
+    ["zsh -c 'echo noninteractive-zsh-c'", 'noninteractive-zsh-c'],
+    ['sh "$HOME/sh-script"', 'noninteractive-sh-script'],
+    ['bash "$HOME/bash-script"', 'noninteractive-bash-script'],
+    ["echo 'echo noninteractive-pipe' | bash", 'noninteractive-pipe'],
+    ["bash <<<'echo noninteractive-here-string'", 'noninteractive-here-string']
+  ]) {
+    type(line, 1)
+    recorded.push({ line, level: 1, output })
+  }
+  type(launch(shells[1]), 2)
+  recorded.push({ line: launch(shells[1]), level: 1, exitCode: 23 })
+  checks(2)
+  type(launch(shells[2]), 3)
+  recorded.push({ line: launch(shells[2]), level: 2, exitCode: 37 })
+  checks(3)
+  type('exit 37', 2)
+  checks(2, '-returned')
+  type('exit 23', 1)
+  checks(1, '-returned')
+
+  // The project identity keeps the relay active. No server is needed to
+  // assert the exact event payloads waiting in the spool.
+  const run = await runZsh(target, {
+    shellKind: shells[0],
+    nestedShells: true,
+    rc: [
+      `printf '%s\\n' 'echo noninteractive-sh-script' > "$HOME/sh-script"`,
+      `printf '%s\\n' 'echo noninteractive-bash-script' > "$HOME/bash-script"`,
+      'if [ -n "$BASH_VERSION" ]; then',
+      `  source '${hookPath(target, 'shell-bash-hook.sh')}'`,
+      'else',
+      `  source '${hookPath(target, 'shell-zsh-hook.zsh')}'`,
+      'fi'
+    ].join('\n'),
+    commands,
+    redlog: { port: 1, token: 'nested-853' },
+    env: { BASH_SILENCE_DEPRECATION_WARNING: '1' },
+    timeoutSeconds: 8,
+    totalTimeoutSeconds: 90
+  })
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+  const events = run.spooledEvents!
+  const sessions = new Map<number, unknown>()
+  for (const { line, level, output } of recorded.filter(entry => entry.output !== undefined)) {
+    const rows = events.filter(event => event.command === line)
+    expect(rows.map(row => row.subtype), line).toEqual(['command_start', 'command_end'])
+    const [start, end] = rows
+    expect(start.terminalId).toEqual(expect.any(String))
+    if (!sessions.has(level)) sessions.set(level, start.terminalId)
+    expect(start.terminalId).toBe(sessions.get(level))
+    expect(end).toMatchObject({ terminalId: start.terminalId, command_id: start.command_id, exit_code: 0 })
+    expect(start.shell).toBe(shells[level - 1])
+    expect(run.steps.find(step => step.command === line)?.output.split('\n')).toContain(output)
+    expect(end.stdout).toBe(`${output}\n`)
+    const withOutput = events.filter(event =>
+      [event.stdout, event.stderr, event.text].some(body => typeof body === 'string' && body.split('\n').includes(output!)))
+    expect(withOutput).toEqual([end])
+  }
+  expect(new Set(sessions.values()).size).toBe(3)
+  for (const { line, level, exitCode } of recorded.filter(entry => entry.exitCode !== undefined)) {
+    const rows = events.filter(event => event.command === line && event.terminalId === sessions.get(level))
+    expect(rows.map(row => row.subtype), line).toEqual(['command_start', 'command_end'])
+    const [start, end] = rows
+    const childRows = events.filter(event => event.command === `echo level-${level + 1}`)
+    expect(events.indexOf(start)).toBeLessThan(events.indexOf(childRows[0]))
+    expect(events.indexOf(end)).toBeGreaterThan(events.indexOf(childRows[1]))
+    expect(start.class).toBe('native')
+    expect(end).toMatchObject({
+      command_id: start.command_id, exit_code: exitCode,
+      completeness: 'metadata-only', output_disposition: 'interactive'
+    })
+    expect(end.stdout).toBeUndefined()
+    expect(end.stderr).toBeUndefined()
+  }
+}
