@@ -6,37 +6,19 @@ import { useReadState } from '../lib/readState'
 import { useAppCounts } from '../lib/useAppCounts'
 import { scopeConfigured } from '../lib/scope'
 import { Button } from './Button'
+import { ScopeRulesEditor, type ScopeRulesRead } from './ScopeRulesEditor'
 
 type Page = 'targets' | 'scope'
 const PAGES: Page[] = ['targets', 'scope']
 
 /** What the page can say about the declared rules, and nothing it cannot: a
  *  failed read is its own state, never "not set" and never "in scope". */
-async function loadRules(): Promise<{ allow: string[]; exclude: string[]; configured: boolean }> {
-  const c = await window.redlog.config.get() as { scope?: { targets?: string[]; excludeTargets?: string[] } } | null
-  return { allow: c?.scope?.targets ?? [], exclude: c?.scope?.excludeTargets ?? [], configured: scopeConfigured(c?.scope) }
-}
-
-/** How many rules the card shows before it says how many more there are. */
-const RULES_SHOWN = 6
-
-/** The declared rules themselves. An excluded one is marked by "!" and by its
- *  word, not by colour alone. Edited in Settings, not here. */
-function RuleList({ allow, exclude }: { allow: string[]; exclude: string[] }): JSX.Element | null {
-  const { t } = useI18n()
-  const all = [...allow.map((rule) => ({ rule, kind: 'allow' as const })), ...exclude.map((rule) => ({ rule, kind: 'exclude' as const }))]
-  if (all.length === 0) return null
-  const more = all.length - RULES_SHOWN
-  return <ul className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-x-4 gap-y-0.5 font-mono text-xs">
-    {all.slice(0, RULES_SHOWN).map(({ rule, kind }) => (
-      <li key={`${kind}:${rule}`} data-testid="scope-rule" data-kind={kind} data-rule={rule} className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap">
-        {kind === 'exclude' && <span aria-hidden="true" className="text-amber-300">!</span>}
-        <span title={rule} className={`min-w-0 overflow-hidden text-ellipsis ${kind === 'exclude' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{rule}</span>
-        {kind === 'exclude' && <span className="font-sans text-redlog-text-faint">{t('targetsScope.exclude')}</span>}
-      </li>
-    ))}
-    {more > 0 && <li data-testid="scope-rules-more" className="font-sans text-redlog-text-faint">{t('targetsScope.moreRules', { count: more })}</li>}
-  </ul>
+async function loadRules(): Promise<ScopeRulesRead> {
+  const c = await window.redlog.config.get() as { engagement?: { id?: string }; scope?: { targets?: string[]; excludeTargets?: string[] } } | null
+  return {
+    allow: c?.scope?.targets ?? [], exclude: c?.scope?.excludeTargets ?? [], configured: scopeConfigured(c?.scope),
+    projectId: c?.engagement?.id, absent: { allow: c?.scope?.targets === undefined, exclude: c?.scope?.excludeTargets === undefined }
+  }
 }
 
 function Dot({ tone }: { tone: 'good' | 'warn' }): JSX.Element {
@@ -44,7 +26,8 @@ function Dot({ tone }: { tone: 'good' | 'warn' }): JSX.Element {
 }
 
 /** Heading, the two pages as tabs with their counts, and the state of the scope
- *  rules, shared by Targets and Scope. Rules are edited in Settings, not here. */
+ *  rules, shared by Targets and Scope. The rules are edited in the card; the
+ *  rest of their settings stay in Settings. */
 export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
   page: Page
   onNavigate: (page: Page) => void
@@ -109,10 +92,10 @@ export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
             and are not the same thing. */}
         {failed && <p className="mt-0.5 text-xs text-redlog-text-dim">{t('targetsScope.failedBody')}</p>}
         {!failed && value && !configured && <p className="mt-0.5 text-xs text-redlog-text-dim">{t('targetsScope.unsetBody')}</p>}
-        {!failed && value && <RuleList allow={value.allow} exclude={value.exclude} />}
+        {!failed && value && <ScopeRulesEditor rules={value} />}
       </div>
       {failed && <Button size="compact" data-testid="scope-context-retry" onClick={retryRules}>{t('common.retry')}</Button>}
-      {/* The page's one way to Settings, where the rules are edited. */}
+      {/* The scope tester, warning switch and scope file live in Settings. */}
       <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
     </section>
   </div>

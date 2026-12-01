@@ -1,0 +1,173 @@
+import { X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { diffConfig } from '../../../core/config-patch'
+import { useI18n } from '../i18n'
+import { isComposing } from '../lib/ime'
+import { parseScopeInput } from '../lib/scopeInput'
+import { Button, FIELD_FOCUS_RING } from './Button'
+import { IconButton } from './IconButton'
+
+/** The declared rules as one read returned them. `absent` says which list the
+ *  file did not have at all: a save's `base` must say so, or main sees `[]`
+ *  where the file had nothing and refuses the write. */
+export interface ScopeRulesRead {
+  allow: string[]
+  exclude: string[]
+  configured: boolean
+  projectId?: string
+  absent: { allow: boolean; exclude: boolean }
+}
+
+interface Lists { allow: string[]; exclude: string[] }
+
+/** How many rules the card shows before it offers the rest. */
+const RULES_SHOWN = 6
+
+type Saved = { ok: true; after: Lists } | { ok: false }
+
+/** One `config.patch` of the two lists, each carrying the value this page last
+ *  read (Settings' path): a write from elsewhere since then is refused, not
+ *  overwritten. Announces the save the way Settings does, also when refused,
+ *  so every reader of the rules reads them again. */
+async function saveLists(
+  from: { allow: string[] | undefined; exclude: string[] | undefined },
+  to: Lists,
+  projectId: string | undefined
+): Promise<Saved> {
+  const ops = diffConfig({ scope: { targets: from.allow, excludeTargets: from.exclude } }, { scope: { targets: to.allow, excludeTargets: to.exclude } })
+  if (ops.length === 0) return { ok: true, after: to }
+  let res: Awaited<ReturnType<Window['redlog']['config']['patch']>>
+  try {
+    res = await window.redlog.config.patch({ ops, ...(projectId ? { expectProjectId: projectId } : {}) })
+  } catch {
+    return { ok: false }
+  }
+  window.dispatchEvent(new CustomEvent('redlog:config-saved', { detail: { source: 'targets-scope' } }))
+  if (!res.ok) return { ok: false }
+  const scope = (res.config as { scope?: { targets?: string[]; excludeTargets?: string[] } } | null)?.scope
+  return { ok: true, after: { allow: scope?.targets ?? to.allow, exclude: scope?.excludeTargets ?? to.exclude } }
+}
+
+/** Pasted text into the two lists. An entry that begins with "!" is an
+ *  exclusion; the rest is parsed as Settings parses it. The rejects keep
+ *  their "!" so the operator fixes them where they typed them. */
+function splitEntries(text: string): { allow: string[]; exclude: string[]; invalid: string[] } {
+  const tokens = text.split(/[\s,]+/).filter(Boolean)
+  const plain = tokens.filter((e) => !e.startsWith('!'))
+  const bang = tokens.filter((e) => e.startsWith('!')).map((e) => e.slice(1))
+  const a = parseScopeInput(plain.join(' '))
+  const x = parseScopeInput(bang.join(' '))
+  return { allow: a.valid, exclude: x.valid, invalid: [...a.invalid, ...x.invalid.map((e) => `!${e}`)] }
+}
+
+type Note =
+  | { kind: 'added'; count: number; undo: { before: Lists; after: Lists } }
+  | { kind: 'removed'; rule: string; undo: { before: Lists; after: Lists } }
+  | { kind: 'notSaved' }
+
+/** The rules, each removable, and the one field that adds more. Module scope:
+ *  declared inside TargetsScopeHeader it would remount on every render and
+ *  lose the field's text. */
+export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Element {
+  const { t } = useI18n()
+  const [draft, setDraft] = useState('')
+  const [rejected, setRejected] = useState<string[]>([])
+  const [expanded, setExpanded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<Note | null>(null)
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  const id = useId()
+  const rejectedId = `${id}-rejected`
+
+  const all = [
+    ...rules.allow.map((rule) => ({ rule, kind: 'allow' as const })),
+    ...rules.exclude.map((rule) => ({ rule, kind: 'exclude' as const }))
+  ]
+  const hidden = all.length > RULES_SHOWN
+  const shown = hidden && !expanded ? all.slice(0, RULES_SHOWN) : all
+  const current: Lists = { allow: rules.allow, exclude: rules.exclude }
+  const raw = { allow: rules.absent.allow ? undefined : rules.allow, exclude: rules.absent.exclude ? undefined : rules.exclude }
+
+  const write = async (from: typeof raw, to: Lists): Promise<Saved> => {
+    setBusy(true)
+    try { return await saveLists(from, to, rules.projectId) } finally { if (live.current) setBusy(false) }
+  }
+
+  const add = async (): Promise<void> => {
+    if (busy || !draft.trim()) return
+    const parsed = splitEntries(draft)
+    const allow = parsed.allow.filter((e) => !rules.allow.includes(e))
+    const exclude = parsed.exclude.filter((e) => !rules.exclude.includes(e))
+    const count = allow.length + exclude.length
+    if (count === 0) { setDraft(parsed.invalid.join(' ')); setRejected(parsed.invalid); return }
+    const after = { allow: [...rules.allow, ...allow], exclude: [...rules.exclude, ...exclude] }
+    const saved = await write(raw, after)
+    if (!live.current) return
+    if (!saved.ok) { setRejected([]); setNote({ kind: 'notSaved' }); return }
+    // The rejects stay in the box, and only the rejects.
+    setDraft(parsed.invalid.join(' '))
+    setRejected(parsed.invalid)
+    setNote({ kind: 'added', count, undo: { before: current, after: saved.after } })
+  }
+
+  const remove = async (rule: string, kind: 'allow' | 'exclude'): Promise<void> => {
+    if (busy) return
+    const after = { ...current, [kind]: current[kind].filter((r) => r !== rule) }
+    const saved = await write(raw, after)
+    if (!live.current) return
+    setNote(saved.ok ? { kind: 'removed', rule, undo: { before: current, after: saved.after } } : { kind: 'notSaved' })
+  }
+
+  const undo = async (u: { before: Lists; after: Lists }): Promise<void> => {
+    if (busy) return
+    const saved = await write(u.after, u.before)
+    if (!live.current) return
+    setNote(saved.ok ? null : { kind: 'notSaved' })
+  }
+
+  return <>
+    {all.length > 0 && <ul className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-0.5 font-mono text-xs">
+      {shown.map(({ rule, kind }) => (
+        <li key={`${kind}:${rule}`} data-testid="scope-rule" data-kind={kind} data-rule={rule} className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+          {kind === 'exclude' && <span aria-hidden="true" className="text-amber-300">!</span>}
+          <span title={rule} className={`min-w-0 overflow-hidden text-ellipsis ${kind === 'exclude' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{rule}</span>
+          {kind === 'exclude' && <span className="font-sans text-redlog-text-faint">{t('targetsScope.exclude')}</span>}
+          <IconButton label={t('common.removeItem', { item: rule })} disabled={busy} onClick={() => { void remove(rule, kind) }}
+            className="ml-auto shrink-0 text-redlog-text-faint hover:text-redlog-text disabled:opacity-40">
+            <X size={14} strokeWidth={1.5} aria-hidden />
+          </IconButton>
+        </li>
+      ))}
+    </ul>}
+    {hidden && <Button size="compact" level="quiet" data-testid="scope-rules-more" className="mt-1.5" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? t('targetsScope.showFewer') : t('targetsScope.showAll', { count: all.length })}
+    </Button>}
+    {/* A textarea, not an input: a single-line input strips the newlines of a
+        pasted list and glues its entries together. Enter adds; Shift+Enter is
+        a newline. */}
+    <textarea
+      aria-label={t('targetsScope.addPlaceholder')}
+      placeholder={t('targetsScope.addPlaceholder')}
+      data-testid="scope-rules-input"
+      aria-invalid={rejected.length > 0 || undefined}
+      aria-describedby={rejected.length > 0 ? rejectedId : undefined}
+      rows={1}
+      readOnly={busy}
+      value={draft}
+      onChange={(e) => { setDraft(e.target.value); setRejected([]) }}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); void add() } }}
+      className={`mt-2 block w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1 font-mono text-xs text-redlog-text placeholder:text-redlog-text-faint ${FIELD_FOCUS_RING}`}
+    />
+    {rejected.length > 0 && <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="mt-1 font-mono text-xs text-redlog-warn">
+      {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+    </p>}
+    {note && <p data-testid="scope-rules-note" role={note.kind === 'notSaved' ? 'alert' : 'status'}
+      className={`mt-1 flex flex-wrap items-center gap-2 text-xs ${note.kind === 'notSaved' ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>
+      {note.kind === 'added' && t('targetsScope.added', { count: note.count })}
+      {note.kind === 'removed' && t('targetsScope.removed', { rule: note.rule })}
+      {note.kind === 'notSaved' && t('targetsScope.notSaved')}
+      {note.kind !== 'notSaved' && <Button size="compact" level="quiet" data-testid="scope-rules-undo" disabled={busy} onClick={() => { void undo(note.undo) }}>{t('toast.undo')}</Button>}
+    </p>}
+  </>
+}
