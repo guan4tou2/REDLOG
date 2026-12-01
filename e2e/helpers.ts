@@ -242,15 +242,15 @@ export async function openSettingsPage(page: Page, id: string): Promise<void> {
 
 /**
  * Spec 066: official AI integrations are installed, updated and removed on the
- * Plugins page only. These walk that path and come back to Capture sources,
- * where the per-project settings still live.
+ * Plugins page only. These walk that path and come back to the AI agent
+ * capture page, where the per-project settings live.
  */
 export async function installOfficialAgentOnPlugins(page: Page, kind: string): Promise<void> {
   await openSettingsPage(page, 'plugins')
   await page.getByTestId(`plugin-details-official-ai-${kind}`).click()
   await page.getByTestId(`plugin-install-official-ai-${kind}`).click()
   await expect(page.getByTestId(`plugin-uninstall-official-ai-${kind}`)).toBeVisible()
-  await openSettingsPage(page, 'captureControl')
+  await openSettingsPage(page, 'agents')
 }
 
 export async function removeOfficialAgentOnPlugins(page: Page, kind: string): Promise<void> {
@@ -263,7 +263,7 @@ export async function removeOfficialAgentOnPlugins(page: Page, kind: string): Pr
   await expect(removal).toContainText('Records already captured are kept.')
   await removal.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByTestId(`plugin-install-official-ai-${kind}`)).toBeVisible()
-  await openSettingsPage(page, 'captureControl')
+  await openSettingsPage(page, 'agents')
 }
 
 /**

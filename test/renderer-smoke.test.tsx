@@ -539,7 +539,18 @@ describe('renderer views render without throwing', () => {
   it('the capture-sources deep link still resolves after the restructure', async () => {
     renderView(<Settings request={{ page: 'captureControl' }} />)
     // The group's heading, once: the jump bar that repeated it (#557) is gone.
-    expect((await screen.findAllByText('Pack: Host monitors')).length).toBe(1)
+    expect((await screen.findAllByText('Host monitors')).length).toBe(1)
+    expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('captureControl')
+  })
+
+  // A link to one source is written against `captureControl` wherever the
+  // source's row is. The AI tools moved to a page of their own; a warning
+  // about one of them, built before or after the move, opens that page.
+  it('a capture-sources link that names an AI tool opens the AI page', async () => {
+    renderView(<Settings request={{ page: 'captureControl', sourceId: 'agent-claude-code' }} />)
+    await waitFor(() => expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('agents'))
+    expect(await screen.findByTestId('agent-sources')).toBeTruthy()
+    expect(screen.queryByText('Host monitors')).toBeNull()
   })
 
   it('an issue that names a Settings page opens it', async () => {

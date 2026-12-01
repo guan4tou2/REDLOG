@@ -547,7 +547,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
           {/* A warning names its source and opens it: the row in Settings,
               not the page that holds it (#590). */}
           {!manage && isAgentRow(s) && (
-            <button data-testid={`capture-open-${s.id}`} onClick={() => onNavigate(settingsTarget('captureControl', { source: s.id }))} className="text-xs text-redlog-text-dim underline shrink-0">{t('settings.agents')}</button>
+            <button data-testid={`capture-open-${s.id}`} onClick={() => onNavigate(settingsTarget('captureControl', { source: s.id }))} className="text-xs text-redlog-text-dim underline shrink-0">{t('settings.pageAgents')}</button>
           )}
           {note && (
             <Button size="compact" level="quiet" data-testid={`capture-dismiss-${s.id}`} onClick={() => dismissNote(s)}>{t('capture.unrecordedDismiss')}</Button>
@@ -596,7 +596,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
                   browser, a terminal pane). Claiming "always on" would
                   overstate it, so the state column speaks for itself. */}
               {isAgentRow(s) && (
-                <button onClick={() => onNavigate(settingsTarget('captureControl', { source: s.id }))} className="text-xs text-redlog-text-dim underline">{t('settings.agents')}</button>
+                <button onClick={() => onNavigate(settingsTarget('captureControl', { source: s.id }))} className="text-xs text-redlog-text-dim underline">{t('settings.pageAgents')}</button>
               )}
               {!s.configPath && !s.hookId && !isAgentRow(s) && (
                 <span className="text-xs font-mono text-redlog-text-faint">{t('capture.passive')}</span>

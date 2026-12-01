@@ -13,7 +13,7 @@ import { join } from 'node:path'
 // one name (five pages had two). A value whose read failed is not shown,
 // rather than shown as 0.
 
-const PAGES = ['hooks', 'browser', 'captureControl', 'scope', 'network', 'loot', 'plugins', 'retention', 'general', 'hud', 'about']
+const PAGES = ['hooks', 'browser', 'agents', 'captureControl', 'scope', 'network', 'loot', 'plugins', 'retention', 'general', 'hud', 'about']
 const CONFIG = {
   engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, packs: {}, screenshot: {},
   processMonitor: {}, connectionMonitor: {}, fileWatcher: {},
@@ -105,6 +105,8 @@ describe('the Settings home', () => {
     await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture running · 127.0.0.1:6661'))
     for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).not.toContain('text-redlog-warn')
     expect(screen.getByTestId('settings-home-value-network').textContent).toBe('0 safe · 0 exposed IPs')
+    // From this project's own file: nothing switched on here.
+    expect(screen.getByTestId('settings-home-value-agents').textContent).toBe('Off in this project')
   })
 
   it('marks a source that is not connected or not working, and does not mark one that is only stopped', async () => {
@@ -139,7 +141,7 @@ describe('the Settings home', () => {
       name: sec.getAttribute('aria-label'), rows: Array.from(sec.querySelectorAll('[data-settings-page]')).map((r) => r.getAttribute('data-settings-page'))
     }))
     expect(groups).toEqual([
-      { name: en['settings.home.group.capture'], rows: ['hooks', 'browser', 'captureControl'] },
+      { name: en['settings.home.group.capture'], rows: ['hooks', 'browser', 'agents', 'captureControl'] },
       { name: en['settings.home.group.project'], rows: ['scope', 'network', 'loot', 'retention'] },
       { name: 'This machine', rows: ['general', 'hud', 'plugins', 'about'] }
     ])

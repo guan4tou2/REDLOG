@@ -1,11 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { FieldGroup, NumberField, ListField, type ConfigState } from './SettingsShared'
 import CapturePackGroup, { PackMember } from './CapturePackGroup'
-import AgentsPanel from './AgentsPanel'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
-import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
+import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 
 /** Which health row speaks for a pack member. The health ids are the source
  *  names the capture runtime uses; the pack member ids are the config keys. */
@@ -16,16 +15,15 @@ const MEMBER_HEALTH_ID: Record<string, string> = {
 }
 
 export default function CaptureControlPage({
-  config, setConfig, t, onOpenPlugins, onOpenIntegration, focusSource, onFocusHandled
+  config, setConfig, t, onOpenPlugins, focusSource, onFocusHandled
 }: {
   config: ConfigState
   setConfig: (c: ConfigState) => void
   t: (key: string, vars?: Record<string, string | number>) => string
   onOpenPlugins?: () => void
-  /** Spec 066: open the Plugins page on one integration's detail. */
-  onOpenIntegration?: (pluginId: string) => void
-  /** The capture health id of the row to land on (#590): `agent-<kind>`,
-   *  `screenshot`, a host-monitor member or an external hook. */
+  /** The capture health id of the row to land on (#590): `screenshot`, a
+   *  host-monitor member or an external hook. An AI tool's row is on its own
+   *  page, and Settings sends a link to one there. */
   focusSource?: string | null
   onFocusHandled?: () => void
 }): JSX.Element {
@@ -36,16 +34,21 @@ export default function CaptureControlPage({
   const { health } = useCaptureHealth(5_000, captureSignature)
   const healthOf = (id: string): CaptureSourceInfo | undefined =>
     health?.sources.find(s => s.id === id)
-  // Agent rows land themselves (AgentsPanel). Every other row is found by its
-  // `data-source-id`; the pack and the external list read their state before
-  // they draw, so the row may not exist yet.
-  const agentKind = focusSource?.startsWith('agent-') ? focusSource.slice('agent-'.length) : null
+  // A row is found by its `data-source-id`; the pack and the external list
+  // read their state before they draw, so the row may not exist yet.
+  // The hold outlives the request: reporting the landing clears `focusSource`,
+  // and the groups above the row may still be on their way.
+  const endHold = useRef<(() => void) | null>(null)
+  useEffect(() => () => endHold.current?.(), [])
   useEffect(() => {
-    if (!focusSource || agentKind) return
+    if (!focusSource) return
     const land = (): boolean => {
       const row = document.querySelector<HTMLElement>(`[data-source-id="${focusSource}"]`)
       if (!row) return false
-      landOnSourceRow(row); onFocusHandled?.()
+      landOnSourceRow(row)
+      endHold.current?.()
+      endHold.current = holdSourceRow(row, document.querySelector<HTMLElement>('[data-testid="settings-content"]') ?? document.body)
+      onFocusHandled?.()
       return true
     }
     if (land()) return
@@ -58,33 +61,13 @@ export default function CaptureControlPage({
   }, [focusSource])
   return (
     <>
-      {/* Spec 049: the four-bullet "what every project records" list is gone.
-          It had no control, no state and no link, and it held the first screen
-          of this page. The same four sources are rows in the Dashboard's
-          capture inventory, where they carry whether they are actually feeding
-          the record — which is what an operator came here to find out. */}
-      {/* Optional AI integrations are installed per tool and authorized per project. */}
-      <AgentsPanel config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenIntegration} focusAgentKind={agentKind} onFocusHandled={onFocusHandled} />
-
-      <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
-      <FieldGroup title={t('settings.screenshotGroup')}>
-        {/* Ruling 7 (2026-11-12): no timed capture and no capture when a
-            command ends. Screenshots are taken when the operator asks; the
-            quality below is the one setting those use. Nothing is supposed to
-            be arriving on its own, so "nothing received yet" is not said. */}
-        <SourceLastSeen source={healthOf('screenshot')} active={false} t={t} />
-        <NumberField
-          label={t('settings.jpegQuality')}
-          value={config.screenshot?.quality ?? 85}
-          min={1}
-          max={100}
-          onCommit={(n) => setConfig({ ...config, screenshot: { ...config.screenshot, quality: n } })}
-          invalid={t('settings.numberInvalidRange', { min: 1, max: 100 })}
-          pending={t('settings.numberPending')}
-        />
-      </FieldGroup>
-      </div>
-
+      {/* What is left once the shell, HTTP and the AI tools have pages of
+          their own: sources that are off unless asked for. Most to least
+          likely to be turned on. The host monitors are one switch for this
+          project; the tools the operator starts by hand are commands to run
+          on this machine; screenshot quality is a value set once, so it is
+          last. The AI tools led this page and were most of its length, under
+          a name ("other capture sources") that did not say they were here. */}
       <CapturePackGroup
         pack="hostMonitors" title={t('settings.packHostMonitors')} hint={t('settings.packHostMonitorsHint')}
         config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins}
@@ -135,7 +118,7 @@ export default function CaptureControlPage({
       </CapturePackGroup>
 
 
-      {/* Last, and the one block on this page that is not per project: what
+      {/* The one block on this page that is not per project: what
           the operator wires up on the machine itself. It sits here rather
           than on the Plugins page because the question it answers -- "is
           anything actually recording" -- is this page's question, and because
@@ -144,8 +127,24 @@ export default function CaptureControlPage({
         <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
 
-
-
+      <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
+      <FieldGroup title={t('settings.screenshotGroup')}>
+        {/* Ruling 7 (2026-11-12): no timed capture and no capture when a
+            command ends. Screenshots are taken when the operator asks; the
+            quality below is the one setting those use. Nothing is supposed to
+            be arriving on its own, so "nothing received yet" is not said. */}
+        <SourceLastSeen source={healthOf('screenshot')} active={false} t={t} />
+        <NumberField
+          label={t('settings.jpegQuality')}
+          value={config.screenshot?.quality ?? 85}
+          min={1}
+          max={100}
+          onCommit={(n) => setConfig({ ...config, screenshot: { ...config.screenshot, quality: n } })}
+          invalid={t('settings.numberInvalidRange', { min: 1, max: 100 })}
+          pending={t('settings.numberPending')}
+        />
+      </FieldGroup>
+      </div>
     </>
   )
 }

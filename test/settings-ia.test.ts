@@ -24,7 +24,7 @@ const SRC = R('src/renderer/src/components/Settings.tsx')
 const SETTINGS_DIR = path.join(ROOT, 'src/renderer/src/components/settings')
 
 const PAGES = [
-  'hooks', 'captureControl', 'browser',
+  'hooks', 'browser', 'agents', 'captureControl',
   'scope', 'network', 'loot', 'retention',
   'general', 'hud', 'plugins', 'about'
 ]
