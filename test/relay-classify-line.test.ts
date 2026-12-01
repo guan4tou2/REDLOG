@@ -47,6 +47,14 @@ describe('relay classification of a command line', () => {
     ['less f', 'native'],
     ['ls 2>&1 | less', 'native'],
     ['ls &> out.txt', 'redirected'],
+    // `>& word` is a dup only when the word is a descriptor; a file name takes
+    // both streams, so nothing is left for the relay to hold (#855).
+    ['ls >& out.txt', 'redirected'],
+    ['ls >&out.txt', 'redirected'],
+    ['ls 1>&out.txt', 'redirected'],
+    ['ls >&2', 'relayed'],
+    ['ls >&-', 'relayed'],
+    ['ls 2>&1', 'relayed'],
     ['nmap 10.0.0.1 2>&1', 'relayed'],
     ["echo 'a && less f'", 'relayed'],
     ['sleep 5 & less f', 'native'],

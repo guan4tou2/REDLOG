@@ -193,6 +193,7 @@ describeShell(`redirection detection (${target?.label ?? 'no shell reachable'})`
     ['echo hi 2> err.txt', false],
     ['echo hi 2>> err.txt', false],
     ['echo hi >&2', false],
+    ['echo hi >& out.txt', true],            // a file name, not a descriptor: both streams
     ['echo "a > b"', false],
     ["echo 'a > b'", false],
     ['echo 2 > out.txt', true],              // a word that happens to be `2`
