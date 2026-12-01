@@ -107,7 +107,7 @@ _redlog_policy_sig() {
       REPLY+="absent|"
     fi
   done
-  REPLY+="$home"
+  REPLY+="$home|${SHELL:-}"
 }
 
 _redlog_class_of() {
@@ -130,7 +130,7 @@ _redlog_class_of() {
   # relay has to decline — a pipeline with a pager in it, a redirection the
   # operator has already made (FR-029).
   REPLY=$(python3 "$_REDLOG_RELAY" classify --home "$(_redlog_home)" \
-    --command-line "$line" -- "${words[@]}" 2>/dev/null)
+    --command-line "$line" --shell "${SHELL:-}" -- "${words[@]}" 2>/dev/null)
   # Only an answer is kept: an empty one is python3 failing, and remembering
   # that would make one bad moment permanent.
   if [[ -n "$sig" && -n "$line" && -n "$REPLY" ]]; then
@@ -146,6 +146,7 @@ _redlog_class_of() {
 # whole of FR-022: a stop held in a shell variable survives neither a subshell
 # nor a prompt, and an operator who types `redlog stop` before a client's
 # credential and sees it recorded anyway uninstalls the tool.
+_redlog_accept_exec_boundary
 _redlog_mint_command_id
 _REDLOG_SESSION_ID=${REDLOG_TERMINAL_ID:-$_redlog_id}
 export _REDLOG_SESSION_ID
@@ -442,6 +443,13 @@ _redlog_divert() {
 }
 
 _redlog_preexec() {
+  # A theme can replace precmd_functions while a command is in flight.
+  # Restore our hook before its entries without changing their order. If the
+  # previous prompt missed cleanup, retire that relay before resetting state.
+  if [[ -n "$_REDLOG_LAST_CMD" ]] || (( ! ${precmd_functions[(I)_redlog_precmd]} )); then
+    precmd_functions=(_redlog_precmd "${(@)precmd_functions:#_redlog_precmd}")
+  fi
+  if [[ -n "$_REDLOG_LAST_CMD" ]]; then _redlog_precmd recovered-orphan; fi
   _redlog_check_project
   _REDLOG_LAST_CMD=""
   _REDLOG_CMD_START=""
@@ -510,10 +518,12 @@ _redlog_preexec() {
   _redlog_json_escape "$PWD"
   _redlog_send_event "command_start" "$1" \
     "{\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"class\":\"$_REDLOG_CMD_CLASS\",\"source\":\"$_REDLOG_EVENT_SOURCE\"$_REDLOG_CMD_CAPTURE}"
+  _redlog_offer_exec_boundary "$1"
 }
 
 _redlog_precmd() {
-  local exit_code=$?
+  local exit_code=$? boundary="${1:-}"
+  [[ -z "${_REDLOG_EXEC_PENDING:-}" ]] || unset _REDLOG_EXEC_PENDING
   # Once per shell, at the first prompt and ahead of the early return below,
   # which is what the first prompt takes: there is no command yet.
   # The flag is set by the function once a report has started. Until then (RedLog
@@ -532,24 +542,43 @@ _redlog_precmd() {
     # Putting the descriptors back is what gives the two relays their EOF.
     exec 1>&$_REDLOG_SAVED_OUT 2>&$_REDLOG_SAVED_ERR
     exec {_REDLOG_SAVED_OUT}>&- {_REDLOG_SAVED_ERR}>&-
-    # Only this hook knows the command has finished. A transient EOF/EIO on
-    # either PTY must not close a master while the command can still write.
-    : >"$_REDLOG_RELAY_DIR/closed"
     _redlog_pagers_restore
-    # O2: the body is read only after the component that owns the bytes has
-    # finished draining. `finish` waits for both part files — each written
-    # whole and renamed into place — rather than this function racing them.
-    extra=$(python3 "$_REDLOG_RELAY" finish \
-      --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
-      --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
-      --exit-code "$exit_code" --duration-sec "$duration" \
-      --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
-      --command-line "$_REDLOG_LAST_CMD" \
-      --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+    if [[ -z "$boundary" ]]; then
+      # Only this hook knows the command has finished. A transient EOF/EIO on
+      # either PTY must not close a master while the command can still write.
+      : >"$_REDLOG_RELAY_DIR/closed"
+      # O2: the body is read only after the component that owns the bytes has
+      # finished draining. `finish` waits for both part files — each written
+      # whole and renamed into place — rather than this function racing them.
+      extra=$(python3 "$_REDLOG_RELAY" finish \
+        --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
+        --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
+        --exit-code "$exit_code" --duration-sec "$duration" \
+        --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
+        --command-line "$_REDLOG_LAST_CMD" \
+        --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+    fi
     rm -rf "$_REDLOG_RELAY_DIR"
     _REDLOG_RELAY_DIR=""
   fi
 
+  if [[ -n "$boundary" ]]; then
+    _redlog_command_boundary "$_REDLOG_CMD_ID" "$boundary"
+  else
+    _redlog_send_command_end "$exit_code" "$duration" "$extra"
+  fi
+  _REDLOG_LAST_CMD=""
+  _REDLOG_CMD_START=""
+  _REDLOG_CMD_ID=""
+  _REDLOG_CMD_CLASS=""
+  _REDLOG_CMD_CAPTURE=""
+  # After descriptors and events, so the notice reflects the last send.
+  _redlog_warn_unsaved 1
+  return $exit_code
+}
+
+_redlog_send_command_end() {
+  local exit_code=$1 duration=$2 extra=$3
   if [[ -z "$extra" ]]; then
     # No body — and WHY there is no body is the part a reader needs. A command
     # that owns the terminal was never going to be relayed: recording `vim`
@@ -572,15 +601,6 @@ _redlog_precmd() {
   fi
 
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
-  _REDLOG_LAST_CMD=""
-  _REDLOG_CMD_START=""
-  _REDLOG_CMD_ID=""
-  _REDLOG_CMD_CLASS=""
-  _REDLOG_CMD_CAPTURE=""
-  # After the descriptors are back, so the line reaches the terminal rather
-  # than the relay, and after command_end, whose outcome it includes.
-  _redlog_warn_unsaved 1
-  return $exit_code
 }
 
 # --- The PTY class (spec 052 T024, research.md D7) ---

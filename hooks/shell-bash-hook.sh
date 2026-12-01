@@ -105,6 +105,7 @@ _REDLOG_CMD_CAPTURE=""
 # variable survives neither a subshell nor a prompt, and an operator who types
 # `redlog stop` before a client's credential and sees it recorded anyway
 # uninstalls the tool (FR-022). The transitions live in redlog-relay.py.
+_redlog_accept_exec_boundary
 _redlog_mint_command_id
 _REDLOG_SESSION_ID=${REDLOG_TERMINAL_ID:-$_redlog_id}
 export _REDLOG_SESSION_ID
@@ -160,7 +161,7 @@ _redlog_class_of() {
     fi
   done
   _redlog_text=""
-  sig+=$home
+  sig+="$home|${SHELL:-}"
   if [[ "$sig" != "$_REDLOG_CLASS_SIG" ]]; then
     _REDLOG_CLASS_SIG=$sig
     _REDLOG_CLASS_LINES=()
@@ -179,7 +180,7 @@ _redlog_class_of() {
   # number and leaves a "Done" line in the operator's `jobs`; the same command
   # in a command substitution does neither.
   _redlog_class=$(python3 "$_REDLOG_RELAY" classify --home "$home" \
-    --command-line "$line" -- "${words[@]}" 2>/dev/null)
+    --command-line "$line" --shell "${SHELL:-}" -- "${words[@]}" 2>/dev/null)
   [[ -n "$_redlog_class" ]] || return 0
   if (( ${#_REDLOG_CLASS_LINES[@]} >= 128 )); then
     _REDLOG_CLASS_LINES=()
@@ -491,6 +492,7 @@ _redlog_trace_command() {
   _redlog_json_escape "$PWD"
   _redlog_send_event "command_start" "$cmd" \
     "{\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"class\":\"$_REDLOG_CMD_CLASS\",\"source\":\"$_REDLOG_EVENT_SOURCE\"$_REDLOG_CMD_CAPTURE}"
+  _redlog_offer_exec_boundary "$cmd"
 }
 
 # What the DEBUG trap runs. Alone when nothing else holds the trap; behind
@@ -678,6 +680,7 @@ _redlog_record_untraced_line() {
 _redlog_prompt_command() {
   local exit_code=$?
   _REDLOG_TRAP_ARMED=
+  [[ -z "${_REDLOG_EXEC_PENDING:-}" ]] || unset _REDLOG_EXEC_PENDING
   # Once per shell, at the first prompt it can: see `_redlog_report_tools`, which
   # sets the flag when a report starts. Until then (RedLog down, or this shell
   # stopped) each prompt runs the recording check the DEBUG trap already pays

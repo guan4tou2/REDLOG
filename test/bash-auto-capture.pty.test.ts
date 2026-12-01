@@ -1,4 +1,4 @@
-import { expectNestedShells } from './helpers/nested-shells'
+import { expectExecShell, expectNestedShells, runHookedShell } from './helpers/nested-shells'
 import { spawnSync } from 'node:child_process'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
@@ -464,3 +464,30 @@ ${SPOOLED_ENDS_RC}`,
       .toMatchObject({ exit_code: 0, stdout_tail: '     sleep 30 &\n' })
   }, 60_000)
 })
+
+
+const execPty = process.platform === 'win32' ? it.skip : requires('pty').ok ? it : it.skip
+const execBash = systemBash32 ? '/bin/bash' : undefined
+
+execPty('closes the replaced Bash record and keeps its tty (exec bash)', async () => {
+  await expectExecShell(target, 'bash', 'exec bash', execBash)
+}, 60_000)
+
+execPty('records failed execs with their exit status and leaves Bash running', async () => {
+  const failed = ['exec no-such-shell', 'exec "$HOME/bash"']
+  const run = await runHookedShell(target, 'bash', [...failed, 'echo survived-exec'].map(line =>
+    ({ line, promptLevel: 1 })), 'shopt -s execfail; mkdir "$HOME/bash"', execBash)
+  expect(run.ok, run.error).toBe(true)
+  const events = run.spooledEvents!
+  const next = events.find(row => row.command === 'echo survived-exec' && row.subtype === 'command_end')!
+  expect(next?.exit_code).toBe(0)
+  expect(run.steps[2].output.split('\n')).toContain('survived-exec')
+  for (const [index, line] of failed.entries()) {
+    const start = events.find(row => row.command === line && row.subtype === 'command_start')!
+    const rows = events.filter(row => row.command_id === start.command_id)
+    expect(rows.map(row => row.subtype), line).toEqual(['command_start', 'command_end'])
+    expect(rows[1]).toMatchObject({ exit_code: index === 0 ? 127 : 126, terminalId: next.terminalId })
+  }
+  expect(events.find(row => row.command === failed[1] && row.subtype === 'command_start'))
+    .toMatchObject({ class: 'native' })
+}, 60_000)
