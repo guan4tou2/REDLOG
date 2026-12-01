@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FieldGroup, isMacOS } from './SettingsShared'
+import { isMacOS } from './SettingsShared'
 import { CheckRow } from './CheckRow'
 import { Button } from '../Button'
 import type { HudPrefs } from '../../../../core/hud-prefs'
@@ -40,7 +40,8 @@ export default function HudPage({ t }: {
   return (
     <>
       {unsaved && <div role="alert" className="mb-3 text-xs text-redlog-danger">{t('settings.hudSaveFailed')} {retryButton(() => set(unsaved))}</div>}
-      <FieldGroup title={t('settings.overlayGroup')}>
+      {/* No group title: the page is named HUD and this is all of it. */}
+      <div className="space-y-2">
         <CheckRow
           inputTestId="settings-overlay-autoshow"
           checked={prefs.autoShow}
@@ -154,7 +155,7 @@ export default function HudPage({ t }: {
             <p className="text-xs text-redlog-text-faint">{t('settings.overlayShowInDockHint')}</p>
           </>
         )}
-      </FieldGroup>
+      </div>
     </>
   )
 }
