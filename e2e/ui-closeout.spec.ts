@@ -67,7 +67,6 @@ test.describe.serial('read failures and a small window (#298)', () => {
     await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
 
     await failChannel('casts:status', 'casts db locked')
-    await failChannel('events:distinctAgentTypes', 'facet query failed')
     await openView(page, 'search')
     await page.locator('#reading-tab-events').click()
     await page.getByTestId('search-input').fill('nothing-matches-this')
@@ -78,20 +77,10 @@ test.describe.serial('read failures and a small window (#298)', () => {
     await expect(index).toContainText('no match does not mean there is none')
     await expect(index).toContainText('casts db locked')
 
-    const types = page.getByTestId('search-types-failed')
-    await expect(types).toBeVisible()
-    await expect(types).toContainText('Could not load the event-type filters')
-
-    // Retry with the index answering: the warning goes, the filter note stays
-    // until its own retry.
+    // Retry with the index answering: the warning goes.
     await answerChannel('casts:status', { total: 0, indexed: 0, pending: 0 })
     await index.getByRole('button', { name: 'Retry' }).click()
     await expect(page.getByTestId('search-index-status')).toHaveCount(0)
-    await expect(types).toBeVisible()
-
-    await answerChannel('events:distinctAgentTypes', [])
-    await types.getByRole('button', { name: 'Retry' }).click()
-    await expect(types).toHaveCount(0)
   })
 
   async function openScope(): Promise<void> {

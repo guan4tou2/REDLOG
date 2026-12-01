@@ -1,6 +1,6 @@
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { eventTitle, type Translate } from '../lib/eventTitle'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -139,8 +139,6 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   const [folds, setFolds] = useState<Map<string, MarkerFold>>(new Map())
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
-  const [typeFilter, setTypeFilter] = useState<string | null>(null)
-  const effectiveTypeFilter = sharedFilter.agentType ?? typeFilter
   const [castHits, setCastHits] = useState<CastHit[]>([])
   // Index completeness is a read that can fail or not have answered yet, and
   // neither is "fully indexed" (#298): ready / pending / unknown / failed.
@@ -150,9 +148,6 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   const indexStatus = indexStatusOf(castStatus.state)
   const castPending = indexStatus.kind === 'pending'||indexStatus.kind==='partial' ? indexStatus.pending : 0
   const hasRecordings = (castStatus.state.value?.total ?? 0) > 0
-  // Facets refresh with every result set. A failed read is not "no types".
-  const typesRead = useReadState(() => window.redlog.events.distinctAgentTypes(), true, [results])
-  const knownTypes = typesRead.state.value ?? []
   const [hasMore, setHasMore] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -174,9 +169,9 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   // Export is always the current view; an expanded activity does not narrow it.
   const exportQuery = controlledQuery ?? query
   const exportRequest = useMemo<ExportRequest>(() => ({ format: 'json', subset: {
-    kind: 'selection', projection: 'events', filter: { ...toEventFilter(sharedFilter), ...(effectiveTypeFilter ? { agentType: effectiveTypeFilter } : {}) }, query: exportQuery,
+    kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter), query: exportQuery,
     ...(browse && mode === 'activities' ? { excludeHousekeeping: true } : {})
-  } }), [sharedFilter, effectiveTypeFilter, exportQuery, mode, browse])
+  } }), [sharedFilter, exportQuery, mode, browse])
   useContributeExport(active ? { label: t(mode === 'activities' ? 'activity.exportMatches' : 'export.current'), request: exportRequest,
     ...(browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
 
@@ -185,15 +180,12 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     count: filtered.length,
     enabled: active && mode === 'events',
     onActivate: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) },
-    onJumpToTimeline: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) },
-    onEscape: () => setTypeFilter(null)
+    onJumpToTimeline: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) }
   })
 
   const buildSearchOpts = useCallback(() => {
-    const opts = toEventFilter(sharedFilter)
-    if (effectiveTypeFilter) opts.agentType = effectiveTypeFilter
-    return opts
-  }, [effectiveTypeFilter, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
+    return toEventFilter(sharedFilter)
+  }, [sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
 
   const doSearch = useCallback((q: string) => {
     abortRef.current?.abort()
@@ -378,7 +370,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     // search already uses the new one, so the old one must not land after it.
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null }
     if (active && (query.length >= 1 || browse)) doSearch(query)
-  }, [effectiveTypeFilter, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
+  }, [sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
 
   useEffect(() => () => { abortRef.current?.abort(); ++searchSeqRef.current; if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
@@ -477,11 +469,6 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             {t('search.hint')}
           </div>
         )}
-        {searched && typeFilter && (
-          <div className="text-redlog-text-dim text-xs mb-2">
-            <button onClick={() => setTypeFilter(null)} className="text-redlog-text-dim hover:text-redlog-text underline">{t('search.clearFilter')}</button>
-          </div>
-        )}
         {searched && !searchError && results.length === 0 && castHits.length === 0 && (
           <div className="text-redlog-text-faint text-sm text-center mt-8">
             {narrowsEvents(toEventFilter(sharedFilter)) ? <>
@@ -493,33 +480,6 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                 {t('castSearch.stillIndexing', { pending: castPending })}
               </p>
             )}
-          </div>
-        )}
-        {searched && typesRead.state.phase === 'failed' && (
-          <div data-testid="search-types-failed" role="status" className="mb-2 text-xs text-amber-300">
-            <span>{t('search.typesFailed')}</span>{' '}
-            <button type="button" onClick={typesRead.retry} className="underline hover:text-amber-200">
-              {t('common.retry')}
-            </button>
-          </div>
-        )}
-        {searched && knownTypes.length > 1 && (
-          <div className="flex flex-wrap gap-1 mb-2">
-            {knownTypes.map((type) => {
-              const count = results.filter((e) => e.agentType === type).length
-              return (
-                <button
-                  key={type}
-                  onClick={() => setTypeFilter(typeFilter === type ? null : type)}
-                  className={`px-2 py-0.5 ${listRow.meta} rounded border transition-colors ${listRow.focus} ${
-                    typeFilter === type ? SELECTED_CHIP : 'border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
-                  }`}
-                >
-                  <span className={typeFilter === type ? undefined : 'text-redlog-text-dim'}>{agentTypeLabel(type, t)}</span>
-                  {count > 0 && <span className="font-mono tabular-nums text-redlog-text-faint"> ·{count}</span>}
-                </button>
-              )
-            })}
           </div>
         )}
         {results.length > 0 && (() => {

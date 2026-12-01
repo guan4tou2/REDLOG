@@ -1,5 +1,5 @@
 import type { ContentAnchor } from '../../../core/content-contract'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { formatTime, formatWhen } from '../lib/time'
@@ -24,20 +24,27 @@ interface EventMarkerProps {
   /** A frame the shortcut took before RedLog came forward (UI/UX audit F2). */
   contentAnchor?: ContentAnchor
   heldFrame?: string
+  /** What was typed when the dialog was last dismissed with Escape or a click
+   *  outside; the owner holds it for the open project. */
+  draft?: MarkerDraft | null
+  /** The draft to keep, or null once it is saved or cancelled. */
+  onDraftChange?: (draft: MarkerDraft | null) => void
 }
+
+export interface MarkerDraft { title: string; notes: string }
 
 /** Stored when the title is left empty. Not translated and not timed: the title
  *  is inside the row's hash, so it must read the same in every locale, display
  *  zone and machine. The row carries its own time. */
 const UNTITLED_MARK = 'Mark'
 
-export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAnchor }: EventMarkerProps): JSX.Element {
-  const [title, setTitle] = useState('')
-  const [notes, setNotes] = useState('')
+export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAnchor, draft, onDraftChange }: EventMarkerProps): JSX.Element {
+  const [title, setTitle] = useState(draft?.title ?? '')
+  const [notes, setNotes] = useState(draft?.notes ?? '')
   const [url, setUrl] = useState('')
   const [severity, setSeverity] = useState<string>('info')
   const [category, setCategory] = useState<string>('custom')
-  const [withScreenshot, setWithScreenshot] = useState(!contentAnchor)
+  const [withScreenshot, setWithScreenshot] = useState(false)
   const [saving, setSaving] = useState(false)
   const { t } = useI18n()
 
@@ -56,24 +63,28 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
   // rather than from a keydown on the backdrop — the backdrop only sees the
   // key if focus happens to be inside it, which is exactly the case that was
   // broken. Backdrop click still covers mouse dismiss.
-  // A draft is worth keeping: a stray click on the backdrop used to throw away
-  // a typed title and notes. With nothing typed it still dismisses.
+  // Escape and the backdrop close the dialog and hand the typed title and notes
+  // to the owner, so opening it again shows them. Save and Cancel drop them.
   const hasDraft = title.trim() !== '' || notes.trim() !== ''
+  const dismiss = useCallback((): void => {
+    onDraftChange?.(hasDraft ? { title, notes } : null)
+    onClose()
+  }, [onClose, onDraftChange, hasDraft, title, notes])
+  const cancel = (): void => { onDraftChange?.(null); onClose() }
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const titleRef = useRef<HTMLInputElement | null>(null)
   useFocusTrap(dialogRef, true, titleRef)
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      // Escape that cancels an input-method candidate is not a dismiss, and a
-      // typed draft is kept just as the backdrop click keeps it.
+      // Escape that cancels an input-method candidate is not a dismiss.
       if (e.key !== 'Escape' || isComposing(e)) return
-      // Kept draft or not, this Escape is the dialog's and closes nothing behind it.
+      // This Escape is the dialog's and closes nothing behind it.
       e.preventDefault(); e.stopPropagation()
-      if (!hasDraft) onClose()
+      dismiss()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose, hasDraft])
+  }, [dismiss])
 
   const handleSave = async () => {
     if (saving) return
@@ -100,9 +111,7 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
       })
       return
     }
-    // Screenshot is opt-out — if the operator is looking at sensitive UI they
-    // shouldn't capture, they can uncheck. Default stays on (matches prior
-    // behaviour + is the safer default for evidence). Audit P1 #29.
+    // The screenshot is opt-in: the box starts unchecked on every mark.
     // v0.6.89 `_causes`: pass the marker event id so focus chain links
     // marker → screenshot → (later screenshot_deleted).
     // The marker is already in the chain here, so a failed screenshot is
@@ -119,6 +128,7 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
       }
     }
     setSaving(false)
+    onDraftChange?.(null)
     toast(t('marker.saved', { time: ts }), 'success')
     if (shotFailed) toast(t('marker.screenshotFailed'), { type: 'warning', why: shotFailed })
     onClose()
@@ -133,7 +143,7 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
   return (
     <div
       className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 select-text"
-      onClick={() => { if (!hasDraft) onClose() }}
+      onClick={dismiss}
       role="presentation"
     >
       <div
@@ -224,7 +234,7 @@ export default function EventMarker({ onClose, atTimestamp, heldFrame, contentAn
 
         </div>
         <div className="flex shrink-0 gap-2 justify-end">
-          <Button onClick={onClose}>
+          <Button onClick={cancel}>
             {t('marker.cancel')}
           </Button>
           <Button level="primary" onClick={handleSave} disabled={saving}>

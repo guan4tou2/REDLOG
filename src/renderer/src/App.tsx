@@ -9,7 +9,7 @@ import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
 import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel from './components/Timeline'
-import EventMarker from './components/EventMarker'
+import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import ProjectPicker from './components/ProjectPicker'
 import { TargetView } from './components/TargetView'
 import { ScopeStatus } from './components/ScopeStatus'
@@ -104,6 +104,9 @@ export default function App(): JSX.Element {
   // A target picked on the Targets page is the shared filter's (spec 038),
   // set there and shown as the FilterBar chip on every view that honours it.
   const [showMarker, setShowMarker] = useState(false)
+  // Typed into the mark dialog and left with Escape; lasts for the open project.
+  const [markerDraft, setMarkerDraft] = useState<MarkerDraft | null>(null)
+  useEffect(() => { setMarkerDraft(null) }, [project?.id])
   const [contentAnchor,setContentAnchor]=useState<ContentAnchor|undefined>()
   const [workspaceProject,setWorkspaceProject]=useState<string|null>(null)
   useEffect(()=>{
@@ -498,7 +501,7 @@ export default function App(): JSX.Element {
           playing here when the operator switches views (§14). */}
       <ReplayDrawer />
       <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
-      {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} />}
+      {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

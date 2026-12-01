@@ -82,22 +82,51 @@ describe('saving a new marker', () => {
     capture.mockRejectedValue(new Error('no display'))
     const onClose = vi.fn()
     render(<EventMarker onClose={onClose} />)
+    fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'marker.submit' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(toast).toHaveBeenCalledWith('marker.saved', 'success')
     expect(toast).toHaveBeenCalledWith('marker.screenshotFailed', expect.objectContaining({ type: 'warning', why: 'no display' }))
   })
 
-  it('does not throw a draft away on a stray backdrop click', () => {
+  it('closes on a backdrop click and hands the typed draft to its owner', () => {
     const onClose = vi.fn()
-    const { container } = render(<EventMarker onClose={onClose} />)
+    const onDraftChange = vi.fn()
+    const { container } = render(<EventMarker onClose={onClose} onDraftChange={onDraftChange} />)
     const backdrop = container.firstElementChild as HTMLElement
     typeTitle('draft')
+    fireEvent.change(screen.getByRole('textbox', { name: 'marker.field.notes' }), { target: { value: 'n1' } })
     fireEvent.click(backdrop)
-    expect(onClose).not.toHaveBeenCalled()
-    typeTitle('')
-    fireEvent.click(backdrop)
-    expect(onClose).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onDraftChange).toHaveBeenLastCalledWith({ title: 'draft', notes: 'n1' })
+  })
+
+  it('opens with the kept draft', () => {
+    render(<EventMarker onClose={() => {}} draft={{ title: 'draft', notes: 'n1' }} />)
+    expect((screen.getByPlaceholderText('marker.placeholder') as HTMLInputElement).value).toBe('draft')
+    expect((screen.getByRole('textbox', { name: 'marker.field.notes' }) as HTMLTextAreaElement).value).toBe('n1')
+  })
+
+  it('does not attach a screenshot unless the box is ticked', async () => {
+    create.mockResolvedValue({ id: 'm1' })
+    capture.mockResolvedValue({})
+    render(<EventMarker onClose={vi.fn()} />)
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'marker.submit' }))
+    await waitFor(() => expect(create).toHaveBeenCalled())
+    expect(capture).not.toHaveBeenCalled()
+  })
+
+  it('save and Cancel drop the kept draft', async () => {
+    create.mockResolvedValue({ id: 'm1' })
+    capture.mockResolvedValue(null)
+    const onDraftChange = vi.fn()
+    render(<EventMarker onClose={vi.fn()} draft={{ title: 'draft', notes: '' }} onDraftChange={onDraftChange} />)
+    fireEvent.click(screen.getByRole('button', { name: 'marker.cancel' }))
+    expect(onDraftChange).toHaveBeenLastCalledWith(null)
+    onDraftChange.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'marker.submit' }))
+    await waitFor(() => expect(onDraftChange).toHaveBeenCalledWith(null))
   })
 
   it('exposes the chosen severity to assistive tech', () => {
@@ -120,18 +149,21 @@ describe('saving a new marker', () => {
     expect(create).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps a typed draft on Escape, and ignores the Escape that cancels a composition', () => {
+  it('closes on Escape and keeps the typed draft, and ignores the Escape that cancels a composition', () => {
     const onClose = vi.fn()
-    render(<EventMarker onClose={onClose} />)
+    const onDraftChange = vi.fn()
+    render(<EventMarker onClose={onClose} onDraftChange={onDraftChange} />)
     fireEvent.keyDown(window, { key: 'Escape', isComposing: true })
     fireEvent.keyDown(window, { key: 'Escape', keyCode: 229 })
     expect(onClose).not.toHaveBeenCalled()
     typeTitle('draft')
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onDraftChange).toHaveBeenLastCalledWith({ title: 'draft', notes: '' })
     typeTitle('')
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(onDraftChange).toHaveBeenLastCalledWith(null)
   })
 })
 

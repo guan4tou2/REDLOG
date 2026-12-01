@@ -135,7 +135,7 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
 // read-to-adopt-or-fallback with no empty / pending / error surface of its
 // own (any failure just opens one more shell tab) — there is no read-state
 // contract to pin down. search's partial reads are pinned in ui-closeout
-// (search-index-status / search-types-failed / search-partial-warning), not
+// (search-index-status / search-partial-warning), not
 // duplicated here.
 //
 // One isolated app for the whole journey (same reasoning as the first test),

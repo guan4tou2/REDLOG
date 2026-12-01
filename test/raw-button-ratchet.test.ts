@@ -28,7 +28,8 @@ const ROOT = path.join(__dirname, '..')
 // 2026-11-18: Timeline interval marks add a mark on a track (§4.1); both mark buttons are counted explicitly.
 // 2026-11-19, UX defects batch 1: the marker dialog's Cancel became a Button.
 // Project picker rename and delete use IconButton and Button.
-const RAW_BUTTON_BASELINE = 205
+// 2026-12-01: the raw-events type chips (two raw buttons) and their retry and clear links were deleted: 205 -> 202.
+const RAW_BUTTON_BASELINE = 202
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx'

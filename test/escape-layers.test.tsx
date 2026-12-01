@@ -91,7 +91,7 @@ describe('one Escape closes one layer', () => {
     await waitFor(() => expect(body()).toBeNull())
   })
 
-  it('the marker dialog over the inspector, with and without a draft', async () => {
+  it('the marker dialog over the inspector, with a draft and without', async () => {
     const onClose = vi.fn()
     const ui = await inspectorOpen(<EventMarker onClose={onClose} />)
     await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true))
@@ -105,14 +105,14 @@ describe('one Escape closes one layer', () => {
       expect(document.activeElement).toBe(button)
       esc()
     }
-    // A typed draft is kept — and that Escape must not fall through to the inspector either.
+    // A typed draft is kept by the owner, and that Escape must not fall through to the inspector.
     fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'draft' } })
     onButton()
-    expect(onClose).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
     expect(body()).not.toBeNull()
     fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: '' } })
     onButton()
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledTimes(2)
     expect(body()).not.toBeNull()
     // The dialog's owner unmounts it; the next Escape is the inspector's.
     ui.rerender(<I18nProvider><FilterProvider><TimelinePanel /></FilterProvider></I18nProvider>)
