@@ -69,6 +69,7 @@ import {
   subagentIndentPx, SESSION_BAND_LABEL_COLOR
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
+import type { MarkEventAnchor } from '../lib/markAnchor'
 
 const MIN_LANE_H = 36
 // A dot is 9px. A lane taller than this is empty space either side of it, and
@@ -132,6 +133,8 @@ interface TimelinePanelProps {
   focusEventId?: string
   focusTs?: number
   onDropMarker?: (ts: number) => void
+  /** The selected event, for the mark row; null when none is. */
+  onSelectEvent?: (anchor: MarkEventAnchor | null) => void
   onOpenInActivity?: (eventId: string, ts: number) => void
   tierChip?: boolean
 }
@@ -147,20 +150,21 @@ export default function TimelinePanel(props: TimelinePanelProps = {}): JSX.Eleme
   const { filter, personalDomains, scopePolicyKey, setTimeRange, clearAll } = useSharedFilter()
   const latest = useRef(props)
   latest.current = props
-  const has = { drop: !!props.onDropMarker, inActivity: !!props.onOpenInActivity }
+  const has = { drop: !!props.onDropMarker, inActivity: !!props.onOpenInActivity, select: !!props.onSelectEvent }
+  const onSelectEvent = useMemo(() => (has.select ? (a: MarkEventAnchor | null) => latest.current.onSelectEvent?.(a) : undefined), [has.select])
   const onDropMarker = useMemo(() => (has.drop ? (ts: number) => latest.current.onDropMarker?.(ts) : undefined), [has.drop])
   const onOpenInActivity = useMemo(() => (has.inActivity ? (id: string, ts: number) => latest.current.onOpenInActivity?.(id, ts) : undefined), [has.inActivity])
   const shared = useMemo<SharedFilterSlice>(() => ({ filter, personalDomains, scopePolicyKey, setTimeRange, clearAll }), [filter, personalDomains, scopePolicyKey, setTimeRange, clearAll])
   return (
     <TimelinePanelView
       focusEventId={props.focusEventId} focusTs={props.focusTs} tierChip={props.tierChip}
-      onDropMarker={onDropMarker} onOpenInActivity={onOpenInActivity}
+      onDropMarker={onDropMarker} onSelectEvent={onSelectEvent} onOpenInActivity={onOpenInActivity}
       shared={shared}
     />
   )
 }
 
-const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onOpenInActivity, tierChip = true, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
+const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onSelectEvent, onOpenInActivity, tierChip = true, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
   // Spec 038: the shared filter is applied where the events are stored, for
   // every page, count and live row. Nothing below filters on it again.
   const { filter: sharedFilter, personalDomains, scopePolicyKey, setTimeRange: setSharedTimeRange, clearAll: clearSharedFilter } = shared
@@ -1042,6 +1046,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const latestShown = useTimelineDerived(latestDisplay, events)
   const rulerLatestTs = Number.isFinite(latestShown) ? latestShown : null
   const rulerFocusTs = selectedEvent ? displayTs(selectedEvent) : null
+  // The mark row cites the selected event and is placed at its time.
+  const selectedMarkId = selectedEvent?.id
+  const selectedMarkTitle = selectedEvent ? titleOf(selectedEvent) : ''
+  useEffect(() => {
+    onSelectEvent?.(selectedMarkId && rulerFocusTs !== null ? { id: selectedMarkId, ts: rulerFocusTs, title: selectedMarkTitle } : null)
+  }, [onSelectEvent, selectedMarkId, rulerFocusTs, selectedMarkTitle])
+  useEffect(() => () => onSelectEvent?.(null), [onSelectEvent])
   const rulerMarkers = useMemo(() => placeRulerMarkers({
     focusX: rulerFocusTs !== null && rulerFocusTs >= timeStart && rulerFocusTs <= timeEnd ? toX(rulerFocusTs) : null,
     latestX: rulerLatestTs !== null ? toX(rulerLatestTs) : null,
