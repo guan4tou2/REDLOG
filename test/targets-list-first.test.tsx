@@ -234,10 +234,10 @@ describe('G4: the status card lists the rules', () => {
     expect(screen.queryByTestId('scope-rules-more')).toBeNull()
   })
 
-  it('caps the list and says how many more there are', async () => {
+  it('caps the list and offers all of it in place', async () => {
     mountHeader({ targets: Array.from({ length: 9 }, (_, i) => `10.0.0.${i}`), excludeTargets: ['x.test'] })
     await waitFor(() => expect(rules()).toHaveLength(6))
-    expect(screen.getByTestId('scope-rules-more').textContent).toBe('4 more')
+    expect(screen.getByTestId('scope-rules-more').textContent).toBe('Show all 10')
   })
 
   it('has one way to Settings, whatever the state', async () => {
