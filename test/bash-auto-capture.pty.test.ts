@@ -311,3 +311,82 @@ describeShell(`a pager in a later command of the line can be left (${target.labe
     }
   }, 120_000)
 })
+
+// #851. The relay is started before every relayed command. It was a background
+// job of the shell (`&`, then disowned), and a shell sets `$!` for every
+// background job it starts and offers no way to put it back: on the line after
+// `sleep 20 &`, `$!` was the relay of that line, and `kill $!` / `wait $!`
+// acted on the recorder instead of the operator's job. It is started from a
+// command substitution now, which is not the shell's job at all.
+describeShell(`the operator's $! and jobs are their own (${target.label})`, () => {
+  it('$! on the next line is the job the operator started, and kill and wait act on it', async () => {
+    const collector = await startCollector('bang-851')
+    try {
+      const run = await runZsh(target, {
+        shellKind: 'bash',
+        rc: `source ${hookPath(target, 'shell-bash-hook.sh')}`,
+        commands: [
+          'sleep 30 &',
+          // Its own line: the relay for THIS line is started before it runs.
+          'echo "bang=$! child=$(pgrep -P $$ -x sleep)"',
+          // Running jobs only: bash 3.2 also lists a finished entry carrying
+          // this line's own text (#852), which is not what is being held here.
+          'echo "jobs=$(jobs -r | grep -c sleep)"',
+          // A space after each `$!`: in an interactive bash, `!;` and `!"` are
+          // history expansions.
+          'kill $! ; wait $! ; echo "waited=$?"',
+          'echo "left=$(pgrep -P $$ -x sleep | wc -l | tr -d " ")"'
+        ],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(run.ok, run.error).toBe(true)
+      const pids = /bang=(\d+) child=(\d+)/.exec(run.steps[1].output)
+      expect(pids, run.steps[1].output).toBeTruthy()
+      expect(pids![1], 'the relay took $!').toBe(pids![2])
+      expect(run.steps[2].output).toContain('jobs=1')
+      // 128 + SIGTERM: `wait` reported the job that was killed.
+      expect(run.steps[3].output).toContain('waited=143')
+      expect(run.steps[4].output).toContain('left=0')
+      // And the lines were still recorded, with their output.
+      const end = collector.events.find((e) => e.data.subtype === 'command_end' && String(e.data.command).startsWith('echo "bang='))
+      expect(String(end?.data.stdout)).toContain('bang=')
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+
+  // The relay is no longer in a process group of its own by the shell's doing,
+  // so it makes one itself: a Ctrl-C at a loop the SHELL is running goes to
+  // the shell's group, and must not take the recorder with it.
+  it('a Ctrl-C at a loop the shell itself runs does not take the relay with it', async () => {
+    const collector = await startCollector('bang-851')
+    try {
+      const run = await runZsh(target, {
+        shellKind: 'bash',
+        rc: `source ${hookPath(target, 'shell-bash-hook.sh')}`,
+        commands: [
+          // The text waited for is not in the line as typed, only in what it
+          // prints: a Ctrl-C sent on the line's own echo would reach the line
+          // editor, before anything ran.
+          { line: 'echo loop-$((1+1))-started; while :; do :; done', until: 'loop-2-started', timeout: 20 },
+          { raw: '\u0003' },
+          'echo after-interrupt'
+        ],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(run.ok, run.error).toBe(true)
+      expect(run.steps[run.steps.length - 1].output).toContain('after-interrupt')
+      const ends = collector.events.filter((e) => e.data.subtype === 'command_end')
+      const interrupted = ends.find((e) => String(e.data.command).startsWith('echo loop-'))
+      expect(interrupted, 'no command_end for the interrupted line').toBeTruthy()
+      // What it printed before the Ctrl-C was held by a relay that was still there.
+      expect(String(interrupted!.data.stdout)).toContain('loop-2-started')
+      const after = ends.find((e) => e.data.command === 'echo after-interrupt')
+      expect(after?.data).toMatchObject({ stdout: 'after-interrupt\n', exit_code: 0 })
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+})
