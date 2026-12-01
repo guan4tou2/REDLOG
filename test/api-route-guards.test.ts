@@ -104,7 +104,7 @@ describe('POST /api/recording needs an explicit action', () => {
 
 describe('a JSON body must be an object', () => {
   const ROUTES = ['/api/events', '/api/marker', '/api/bookmarks', '/api/loot/scan', '/api/http-verify',
-    '/api/terminal/replay', '/api/sanitize', '/api/session/register', '/api/recording']
+    '/api/terminal/replay', '/api/sanitize', '/api/export/bundle', '/api/recording']
 
   it.each(ROUTES)('null on %s is a 400 with a fixed message, not a 500 with internals', async (route) => {
     const r = await call('POST', route, 'null')
@@ -140,6 +140,56 @@ describe('a JSON body must be an object', () => {
     expect(r.body).not.toContain('call stack')
     expect(getEventCount()).toBe(before + 1)
   })
+})
+
+it('returns ordinary 404s for the removed session registry routes', async () => {
+  const register = await call('POST', '/api/session/register', '{"session_id":"former-client"}')
+  expect(register.status).toBe(404)
+  expect(register.json()).toEqual({ error: 'Unknown route: POST /api/session/register' })
+  const list = await call('GET', '/api/session/registered')
+  expect(list.status).toBe(404)
+  expect(list.json()).toEqual({ error: 'Unknown route: GET /api/session/registered' })
+})
+
+it.each([
+  ['POST', '/api/events', { data: {}, extra: 1 }, 'extra'],
+  ['POST', '/api/bookmarks', { title: 'example', context: {} }, 'context'],
+  ['POST', '/api/loot/scan', { text: 'example', target_id: 'sample.test' }, 'target_id (use targetId)'],
+  ['POST', '/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', extra: true }, 'extra'],
+  ['POST', '/api/recording', { action: 'pause', extra: true }, 'extra'],
+  ['POST', '/api/terminal/replay', { eventId: 'absent', event_id: 'typo' }, 'event_id (use eventId)'],
+  ['POST', '/api/sanitize', { event_ids: [], dry_run: true, extra: true }, 'extra'],
+  ['POST', '/api/export/bundle', { since: 1, before: 7_200_001 }, 'since, before'],
+  ['POST', '/api/export/bundle?since=1', undefined, 'since'],
+  ['GET', '/api/export/har?status=500', undefined, 'status']
+] as const)('names unsupported fields on %s %s', async (method, route, body, fields) => {
+  const r = await call(method, route, body === undefined ? undefined : JSON.stringify(body))
+  expect(r.status).toBe(400)
+  expect(r.json()).toEqual({ error: `Unknown field(s): ${fields}` })
+})
+
+it('rejects unsupported search conditions and accepts literal text', async () => {
+  const saved = await call('POST', '/api/events', JSON.stringify({ data: { command: 'sample status:500 log line' } }))
+  expect(saved.status).toBe(201)
+  const search = (q: string) => call('GET', `/api/events/search?q=${encodeURIComponent(q)}`)
+  const unsupported = await search('status:500')
+  expect(unsupported.status).toBe(400)
+  expect(unsupported.json()).toEqual({
+    error: 'Unsupported search field: status. Use HTTP history or HAR export for HTTP status codes',
+    reason: 'unsupported-field',
+    token: 'status:500'
+  })
+  // Any other word before a colon is text: credentials and host:port are searched for like this.
+  const pair = await call('POST', '/api/events', JSON.stringify({ data: { command: 'grep root:x /etc/passwd' } }))
+  const pairHit = await search('root:x')
+  expect(pairHit.status).toBe(200)
+  expect(pairHit.json().events).toEqual(expect.arrayContaining([expect.objectContaining({ id: pair.json().id })]))
+  expect((await search('localhost:8080')).status).toBe(200)
+  for (const q of ['"status:500"', 'sample log line', `event:${saved.json().id}`]) {
+    const result = await search(q)
+    expect(result.status).toBe(200)
+    expect(result.json().events).toEqual(expect.arrayContaining([expect.objectContaining({ id: saved.json().id })]))
+  }
 })
 
 describe('a 500 does not carry internal error text', () => {

@@ -303,7 +303,7 @@
 - **FR-030** HTTP 的事實依 client 分開記錄，每個 client 四個獨立事實（PRIOR-ART-C §6.3）：`proxyListening`、`clientRouted`、`tlsTrusted`、`trafficStored`。client 由本專案已保存的 flow 推出（UA 族群，加上 socket 歸因可得時的行程名稱）。HTTP 來源的狀態：proxy 失敗為失敗；不在聽為未啟動；任一 client 已保存為記錄中；在聽而沒有已保存的為待命。TLS 不信任、擷取瀏覽器送往別處、尚未有 client，都是理由。proxy 失敗時，client 的 TLS 事實為 unknown，不另外標失敗。
 - **FR-031** main 對外只送一份狀態 payload：整體、每個來源的狀態（含理由、動作、owner 與唯讀的事實）、完整性、暫停。（2026-11-13，修訂 C5：另加 `egress`，形狀為 Spec 071 FR-122 的 `Egress`。）`capture:health` IPC、`/api/status`、`/api/capture` 與 CLI 都讀這一份。
 - **FR-032** 儀表板卡、狀態列、設定的各來源列（指令與終端、HTTP、擷取控制、外掛詳情的生效軸）、首次使用、HUD、終端機 pane 徽章、CLI、`redlog status`（shell）都只渲染這份 payload；它們不得從事實算出任何狀態、整體或注意數。
-- **FR-033** `/api/status` 保留舊的 `capture.verdict` 與 `capture.sources[].state` 欄位一個 minor 版本並標為 deprecated，舊值由新狀態對映（plan「舊欄位對映」）；新欄位為 `capture.v`、`capture.overall`、`capture.statuses`。`docs/codex-tools.json` 與 agent skill 同步更新。
+- **FR-033** `/api/status` 保留舊的 `capture.verdict` 與 `capture.sources[].state` 欄位一個 minor 版本並標為 deprecated，舊值由新狀態對映（plan「舊欄位對映」）；新欄位為 `capture.v`、`capture.overall`、`capture.statuses`。`docs/api-reference.md` 與 agent skill 同步更新。
 - **FR-034** 首次使用就是儀表板上的同一份來源清單，預設展開；刪除「核心擷取已就緒」與 `coreCaptureReady`；preflight、hook 偵測、外掛目錄、proxy 自動啟動都在背景進行，列先以無法確認畫出再補上，不擋整頁（04-F6）。
 - **FR-035** `redlog status`（shell 內）印出這個 shell 的狀態字（來自 app）；app 不可達時只印本地事實並標為無法確認。來源是 Spec 071 FR-07B 的 `/api/whoami`，它回傳本規格 payload 中呼叫者來源的那一項。
 - **FR-040** 會寫設定、hook 檔、外掛狀態、同意或憑證的 handler，每個來源只有其 owner 會呼叫；其他畫面只有「前往」。例外是只開作業系統面板或複製指令的修復（不改 RedLog 狀態），可在顯示理由的地方就地提供。

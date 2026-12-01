@@ -212,6 +212,35 @@ describe('POST /api/export/bundle', () => {
     }
   }, 60_000)
 
+  it('drops personal flows from HAR and worker bundles unless they are in scope', async () => {
+    const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
+    const personal = 'personal.export.test', work = 'work.export.test'
+    saveConfig(dir, { ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, targets: [work], personalDomains: ['*.export.test'] } })
+    try {
+      const ids = new Map<string, string>()
+      for (const targetId of [personal, work]) {
+        const row = events.insertEvent('scanner', {
+          subtype: 'http_request_start', flow_id: targetId, method: 'GET', url: `https://${targetId}/request`
+        }, { targetId, engagementId: 'eng', operatorId: 'op-primary' })
+        expect(row).not.toBeNull()
+        ids.set(targetId, row!.id)
+      }
+      api.configureApi({ engagementId: 'eng', operatorId: 'op-primary', bundleExporter: createDirectBundleExporter(runExportTask, project) })
+      const har = await call('GET', '/api/export/har')
+      expect(har.status).toBe(200)
+      const { log } = har.json() as { log: { entries: Array<{ _redlog: { flowId: string } }> } }
+      expect(log.entries.map(entry => entry._redlog.flowId)).toEqual([work])
+
+      const bundle = await call('POST', '/api/export/bundle')
+      expect(bundle.status).toBe(201)
+      const { outDir, manifest } = bundle.json() as { outDir: string; manifest: { personalDropped: number; evidence: { kind: string } } }
+      const exported = lines(path.join(outDir, 'events_logged.jsonl')).map(row => row.id)
+      expect(exported).not.toContain(ids.get(personal))
+      expect(exported).toContain(ids.get(work))
+      expect(manifest).toMatchObject({ personalDropped: 1, evidence: { kind: 'projection' } })
+    } finally { fs.rmSync(path.join(dir, 'config.yaml'), { force: true }) }
+  }, 60_000)
+
   it('a failing stage answers the generic 500, with the stack only in console.error', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     api.configureApi({ engagementId: 'eng', operatorId: 'op-primary', bundleExporter: createDirectBundleExporter(async () => { throw new Error(`boom in ${dir}`) }, project) })

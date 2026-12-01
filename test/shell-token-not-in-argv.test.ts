@@ -147,34 +147,6 @@ bash ${repoFile('hooks', 'redlog-send.sh')} "echo $MARK" command_start
     expectDelivered(rec)
   }, 90_000)
 
-  it('shell/redlog-agent.sh, for every call it makes', async () => {
-    const rec = await run(`
-bash -c 'source "$1"
-redlog_mark "title $MARK" "note"
-redlog_event agent "{\\"subtype\\":\\"x\\",\\"note\\":\\"$MARK\\"}"
-redlog_search foo
-redlog_status >/dev/null' bash ${repoFile('shell', 'redlog-agent.sh')}
-`)
-    expectTokenOutOfArgv(rec)
-    expect(rec.argv, 'the event text is in an argument vector').not.toContain(MARK)
-    expect(eventCalls(rec).length).toBe(4)
-    // Reads authenticate too: four calls, four configs.
-    expect(rec.config.split(`Authorization: Bearer ${TOKEN}`).length - 1).toBe(4)
-    expect(rec.body).toContain(MARK)
-  }, 90_000)
-
-  // `${2:-{}}` closes at the FIRST brace, so a given argument came out with a
-  // `}` appended and the request body was not JSON.
-  it('shell/redlog-agent.sh redlog_event sends the data it is given as-is, and {} when it is given none', async () => {
-    const rec = await run(`
-bash -c 'source "$1"
-redlog_event agent "{\\"subtype\\":\\"x\\",\\"n\\":1}"
-redlog_event agent' bash ${repoFile('shell', 'redlog-agent.sh')}
-`)
-    const bodies = rec.body.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as { agent_type: string; data: unknown })
-    expect(bodies.map((b) => b.data)).toEqual([{ subtype: 'x', n: 1 }, {}])
-  }, 90_000)
-
   it('hooks/wsl-redlog-test.sh: its three authenticated calls carry the token in a config, not argv', async () => {
     const rec = await run(`
 export WSL_DISTRO_NAME=fake-distro
