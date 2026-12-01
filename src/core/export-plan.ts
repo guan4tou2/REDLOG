@@ -1,4 +1,5 @@
 import { capturedContentIsPartial } from './content-contract'
+import { APP_INFERRED_SOURCE } from './interrupted-commands'
 import { classifyScope } from './scope-evaluator'
 import type { ActivitySnapshot } from './activity-contract'
 import { parseQuery } from './query/contract'
@@ -135,14 +136,15 @@ export function truncatedOutputsFold(): EventFold<number> {
 
 /** Terminal recordings among these Events that the app never closed, and the
  *  commands they left running: recovered after a crash, so cut off rather than
- *  finished (#290). */
+ *  finished (#290). A hooked terminal's command that the app closed because its
+ *  shell was gone counts too (#857). */
 export function interruptedFold(): EventFold<{ recordings: number; commands: number }> {
   let recordings = 0, commands = 0
   return {
     add: e => {
       if (e.agentType !== 'shell') return
       if (e.data.subtype === 'session_end' && e.data.recovered === true) recordings++
-      else if (e.data.subtype === 'command_boundary' && e.data.reason === 'recovered-orphan') commands++
+      else if (e.data.subtype === 'command_boundary' && (e.data.reason === 'recovered-orphan' || e.data.source === APP_INFERRED_SOURCE)) commands++
     },
     done: () => ({ recordings, commands })
   }
