@@ -1112,7 +1112,7 @@ def classify(argv):
     opts, command = parse(argv)
     policy = load_policy(terminal_home(opts))
     line = opts["command_line"]
-    result = classify_line(line, command, policy) if line else None
+    result = classify_line(line, command, policy, opts["shell"]) if line else None
     if result is None:
         result = classify_argv(command, policy)
     sys.stdout.write(result)
@@ -1593,7 +1593,10 @@ def interactive_shell(stage, words, policy):
     return True
 
 
-def classify_line(line, command, policy):
+EXEC_LOGIN_SHELL = re.compile(r'^(exec[ \t]+)(\$SHELL|"\$SHELL")(?=\s|$)')
+
+
+def classify_line(line, command, policy, login_shell=None):
     """The shapes the relay has to decline, decided from the whole line.
 
     FR-029. The relay holds the shell's descriptors for the duration of the
@@ -1622,6 +1625,13 @@ def classify_line(line, command, policy):
     has_pipeline = any(len(stages) > 1 for stages in commands)
     if len(commands) == 1 and not has_pipeline:
         stage = commands[0][0]
+        # Only this known parameter is resolved. Do not expand arbitrary
+        # shell words or expand a single-quoted, literal $SHELL.
+        match = EXEC_LOGIN_SHELL.match(stage)
+        if match and login_shell and (
+            match[2].startswith('"') or not any(ch.isspace() for ch in login_shell)
+        ):
+            stage = match[1] + shlex.quote(login_shell) + stage[match.end():]
         try:
             if interactive_shell(stage, stage_command(shlex.split(stage)), policy):
                 return "native" if classify_argv(command, policy) == "relayed" else None

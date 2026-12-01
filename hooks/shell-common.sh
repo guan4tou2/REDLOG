@@ -708,6 +708,31 @@ _redlog_post() {
     --connect-timeout 1 --max-time "${3:-2}" >/dev/null 2>&1
 }
 
+# A boundary closes the timeline interval when no exit status was observed.
+_redlog_command_boundary() {
+  _redlog_json_escape "$1"
+  _redlog_send_event "command_boundary" "" \
+    "{\"command_id\":\"$_redlog_json\",\"reason\":\"$2\",\"source\":\"$_REDLOG_EVENT_SOURCE\"}"
+}
+
+# The replacement shell consumes this before assigning itself a terminal id.
+# A normal child has a different PID. A failed exec returns to our prompt,
+# where the ticket is cleared and the real status goes out as command_end.
+_redlog_offer_exec_boundary() {
+  [[ "$_REDLOG_EVENT_SOURCE" == auto-relay && "$_REDLOG_CMD_CLASS" == native ]] || return 0
+  case "$1" in
+    exec[[:blank:]]*) export _REDLOG_EXEC_PENDING="$$:$_REDLOG_CMD_ID" ;;
+  esac
+}
+
+_redlog_accept_exec_boundary() {
+  [[ -n "${_REDLOG_EXEC_PENDING:-}" ]] || return 0
+  local pending=$_REDLOG_EXEC_PENDING
+  unset _REDLOG_EXEC_PENDING
+  [[ "$pending" == "$$:"* && -n "${_REDLOG_SESSION_ID:-}" ]] || return 0
+  _redlog_command_boundary "${pending#*:}" shell-exited
+}
+
 _redlog_send_event() {
   _redlog_terminal_allowed || return 0
   [[ "${REDLOG_EXTERNAL_SESSION:-}" == "1" ]] && return 0

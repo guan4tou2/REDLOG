@@ -1,4 +1,4 @@
-import { expectNestedShells } from './helpers/nested-shells'
+import { expectExecShell, expectNestedShells, runHookedShell } from './helpers/nested-shells'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
 import { findShellTarget, runZsh, startCollector, hookPath, closedPort, spooledEnds, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
@@ -765,3 +765,31 @@ nestedPty.each([
 ] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
   await expectNestedShells(target!, [a, b, c])
 }, 110_000)
+
+
+nestedPty.each(['exec zsh', 'exec zsh -l', 'exec $SHELL', 'exec env FOO=1 zsh'])(
+  'closes the replaced shell’s record and keeps its tty (%s)', async (line) => {
+    await expectExecShell(target!, 'zsh', line)
+  }, 60_000
+)
+
+nestedPty('recovers when a theme replaces precmd_functions', async () => {
+  const assignment = 'precmd_functions=(my_theme_precmd)'
+  const commands = [assignment, 'stty -g', 'echo second-after-theme', 'cat "$HOME/theme.log"']
+  const run = await runHookedShell(target!, 'zsh', commands.map(line => ({ line, promptLevel: 1 })),
+    'my_theme_precmd() { print theme-ran >> "$HOME/theme.log"; }')
+  expect(run.ok, run.error).toBe(true)
+  const events = run.spooledEvents!
+  const start = events.find(row => row.command === assignment && row.subtype === 'command_start')!
+  expect(events.find(row => row.command_id === start.command_id && row.subtype === 'command_boundary'))
+    .toMatchObject({ reason: 'recovered-orphan', terminalId: start.terminalId })
+  for (const line of commands.slice(1)) {
+    const rows = events.filter(row => row.command === line)
+    expect(rows.map(row => row.subtype)).toEqual(['command_start', 'command_end'])
+    expect(rows[1]).toMatchObject({ terminalId: start.terminalId, command_id: rows[0].command_id, exit_code: 0 })
+  }
+  expect(events.find(row => row.command === commands[2] && row.subtype === 'command_end')?.stdout)
+    .toBe('second-after-theme\n')
+  expect(events.find(row => row.command === commands[3] && row.subtype === 'command_end')?.stdout)
+    .toBe('theme-ran\ntheme-ran\ntheme-ran\n')
+}, 60_000)

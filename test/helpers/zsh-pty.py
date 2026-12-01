@@ -90,6 +90,14 @@ class Session:
                 fh.write("PS1='%s:${_RL_SEQ} '\n" % self.marker)
                 fh.write(self.job.get("rc", "") + "\n")
                 fh.write(nested_prompt)
+        with open(os.path.join(home, ".zshenv"), "w") as fh:
+            # The same as the `-d` this harness starts zsh with, for a zsh the
+            # test itself starts without it (`exec zsh`, `exec $SHELL`): on
+            # Debian and Ubuntu the global zshrc runs compinit, which on a CI
+            # runner stops to ask "ignore insecure directories? [y/n]", and the
+            # replacement shell never reaches a prompt. This file is read
+            # before the global ones, and unsetting the option here skips them.
+            fh.write("unsetopt GLOBAL_RCS\n")
         with open(os.path.join(home, ".zshrc"), "w") as fh:
             # PROMPT_SP makes zsh print a reverse-video `%` and a line of
             # spaces whenever the previous output did not end with a newline,
