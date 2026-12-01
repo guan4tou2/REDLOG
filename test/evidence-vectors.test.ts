@@ -29,9 +29,6 @@ import { BODY_REF_FOR } from '../src/core/redact-export'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null
-const hasCryptography = python
-  ? spawnSync(python, ['-I', '-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519']).status === 0
-  : false
 const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k, v]) => [v, k])) as Record<number, VerifyCategory>
 const sha = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex')
 
@@ -43,9 +40,11 @@ function readManifest(dir: string): Record<string, any> {
   return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
 }
 function writeManifest(dir: string, m: Record<string, unknown>): void {
-  const p = path.join(dir, 'manifest.json')
-  fs.writeFileSync(p, JSON.stringify(m, null, 2))
-  fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(fs.readFileSync(p)) + '\n')
+  writeManifestBytes(dir, JSON.stringify(m, null, 2))
+}
+function writeManifestBytes(dir: string, bytes: Buffer | string): void {
+  fs.writeFileSync(path.join(dir, 'manifest.json'), bytes)
+  fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(bytes) + '\n')
 }
 /** Recompute a file's manifest entry, as anyone holding the bundle can. */
 function relist(dir: string, ...rels: string[]): void {
@@ -143,13 +142,11 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
 
 // ── Both verifiers ──────────────────────────────────────────────────────────
 function pythonVerdict(dir: string, flags: string[]): { category: VerifyCategory; out: string } {
-  // Without `cryptography` a signed bundle cannot be checked and fails closed;
-  // both sides then judge the chain alone.
-  const r = spawnSync(python!, ['-I', VERIFIER, ...flags, ...(hasCryptography ? [] : ['--hash-only']), dir], { encoding: 'utf8' })
+  const r = spawnSync(python!, ['-I', VERIFIER, ...flags, dir], { encoding: 'utf8' })
   return { category: CATEGORY_BY_EXIT[r.status ?? -1], out: r.stdout + r.stderr }
 }
 function judge(dir: string, opts: { requireSeal?: boolean } = {}) {
-  const ts = verifyBundleDir(dir, { requireSeal: opts.requireSeal, hashOnly: python !== null && !hasCryptography })
+  const ts = verifyBundleDir(dir, { requireSeal: opts.requireSeal })
   const py = python ? pythonVerdict(dir, opts.requireSeal ? ['--require-seal'] : []) : null
   return { ts, py }
 }
@@ -183,7 +180,7 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-type Vector = { name: string; expect: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
+type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
 const vectors: Vector[] = [
   { name: 'clean signed', expect: 'verified', build: () => A.bundle,
     check: (ts, py) => {
@@ -335,6 +332,19 @@ const vectors: Vector[] = [
     relist(d, 'events.jsonl')
     return d
   }, check: (ts) => expect(ts.seal).toBe('not-sealed') },
+  { name: 'signed row without its signer key', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'missing-signer')
+    const p = path.join(d, 'operators.json')
+    const operators = JSON.parse(fs.readFileSync(p, 'utf8')) as Array<Record<string, unknown>>
+    fs.writeFileSync(p, JSON.stringify(operators.map((o) => ({ ...o, signerPubKey: null }))))
+    relist(d, 'operators.json')
+    return d
+  } },
+  { name: 'non-attachment file absent while still listed', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'missing-listed-readme')
+    fs.rmSync(path.join(d, 'README.md'))
+    return d
+  } },
   { name: 'wrong key', expect: 'failed', build: () => {
     const d = copy(A.bundle, 'wrong-key')
     const p = path.join(d, 'operators.json')
@@ -356,6 +366,44 @@ const vectors: Vector[] = [
     list[0].data = JSON.stringify({ ...JSON.parse(list[0].data), query_name: 'elsewhere.test' })
     writeRows(d, list, 'events_logged.jsonl')
     relist(d, 'events_logged.jsonl')
+    return d
+  } },
+  { name: 'listed operators.json is a directory', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'operators-directory')
+    const file = path.join(d, 'operators.json')
+    fs.unlinkSync(file)
+    fs.mkdirSync(file)
+    return d
+  } },
+  ...([
+    ['non-JSON manifest', '{'],
+    ['non-UTF-8 manifest', Buffer.from([0xff])],
+    ['array manifest', '[]']
+  ] as const).map(([name, bytes], index): Vector => ({
+    name, expect: 'malformed', build: () => {
+      const d = copy(A.bundle, `malformed-manifest-${index}`)
+      writeManifestBytes(d, bytes)
+      return d
+    },
+    check: (_ts, py) => { if (py) expect(py).toMatch(/^MALFORMED BUNDLE: manifest.json/) }
+  })),
+  ...([
+    { name: 'non-object seal', change: () => ({ seal: 5 }), diagnostic: 'v4 manifest has no valid seal block' },
+    { name: 'non-list omissions', change: () => ({ omittedAttachments: 'x' }), diagnostic: 'v4 manifest has no valid omittedAttachments list' },
+    { name: 'duplicate v4 file entry', change: (m: Record<string, any>) => ({ files: [...m.files, m.files[0]] }), diagnostic: 'v4 manifest file list is malformed' },
+    { name: 'non-list files', change: () => ({ files: 'x' }), diagnostic: 'manifest files must be a list', app: 'sealMismatch' as const }
+  ]).map(({ name, change, diagnostic, app }, index): Vector => ({
+    name, expect: app ?? 'malformed', pythonExpect: 'malformed', build: () => {
+      const d = copy(A.bundle, `malformed-field-${index}`)
+      const m = readManifest(d)
+      writeManifest(d, { ...m, ...change(m) })
+      return d
+    },
+    check: (_ts, py) => { if (py) expect(py.split('\n')[0]).toContain(`MALFORMED BUNDLE: ${diagnostic}`) }
+  })),
+  { name: 'array evidence declaration', expect: 'sealMismatch', build: () => {
+    const d = copy(A.bundle, 'array-evidence')
+    writeManifest(d, { ...readManifest(d), evidence: [] })
     return d
   } },
   // Fail closed on what a v4 verifier does not understand.
@@ -386,13 +434,12 @@ describe('golden evidence vectors: tools/redlog-verify.py and the app agree', ()
     it(v.name, { timeout: 30_000 }, () => {
       const dir = v.build()
       const { ts, py } = judge(dir, { requireSeal: v.requireSeal })
-      const want = python && !hasCryptography && v.expect === 'failed' && /unsigned row|wrong key/.test(v.name) ? ts.category : v.expect
-      expect(ts.category, `${ts.problems.join('\n')}`).toBe(want)
-      expect(ts.exitCode).toBe(VERIFY_EXIT[want])
-      if (py) expect(py.category, py.out).toBe(ts.category)
+      expect(ts.category, `${ts.problems.join('\n')}`).toBe(v.expect)
+      expect(ts.exitCode).toBe(VERIFY_EXIT[v.expect])
+      if (py) expect(py.category, py.out).toBe(v.pythonExpect ?? ts.category)
       // Receiver provenance (FR-023): the same counts, or none from either
       // when the verdict came before every row was read.
-      if (py) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
+      if (py && py.category === ts.category) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
       v.check?.(ts, py?.out ?? '')
     })
   }

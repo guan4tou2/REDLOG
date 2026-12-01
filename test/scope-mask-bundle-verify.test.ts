@@ -23,9 +23,6 @@ import { VERIFY_EXIT, type VerifyCategory } from '../src/core/evidence-rules'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null
-const hasCryptography = python
-  ? spawnSync(python, ['-I', '-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519']).status === 0
-  : false
 const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k, v]) => [v, k])) as Record<number, VerifyCategory>
 
 const run = crypto.randomBytes(4).toString('hex')
@@ -120,13 +117,11 @@ describe('a scope-masked bundle', () => {
   })
 
   it('is accepted by both verifiers', { timeout: 30_000 }, () => {
-    // Without `cryptography` the Python side cannot check a signature, so both
-    // sides judge the chain alone, as test/evidence-vectors.test.ts does.
-    const ts = verifyBundleDir(bundle, { hashOnly: python !== null && !hasCryptography })
+    const ts = verifyBundleDir(bundle)
     expect(ts.category, ts.problems.join('\n')).toBe('verified')
     expect(ts.seal).toBe('sealed')
     if (python) {
-      const r = spawnSync(python, ['-I', VERIFIER, ...(hasCryptography ? [] : ['--hash-only']), bundle], { encoding: 'utf8' })
+      const r = spawnSync(python, ['-I', VERIFIER, bundle], { encoding: 'utf8' })
       expect(CATEGORY_BY_EXIT[r.status ?? -1], r.stdout + r.stderr).toBe(ts.category)
       expect(r.stdout).toMatch(/Seal\s+: SEALED/)
     }

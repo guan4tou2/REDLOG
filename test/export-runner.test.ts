@@ -120,7 +120,7 @@ it('seals a planned bundle built in the production worker, through main, and the
   if (python) {
     const r = spawnSync(python, ['-I', path.resolve('tools/redlog-verify.py'), '--hash-only', result.artifactPath], { encoding: 'utf8' })
     expect(r.status, r.stdout + r.stderr).toBe(0)
-    expect(r.stdout).toMatch(/Seal\s+: SEALED .*after rows recorded past the export boundary/)
+    expect(r.stdout).toMatch(/Seal\s+: CONSISTENT, SIGNATURE NOT VERIFIED .*after rows recorded past the export boundary/)
   }
 })
 it('cancels a running event file after project switch and refuses it on a completion policy change', async () => {

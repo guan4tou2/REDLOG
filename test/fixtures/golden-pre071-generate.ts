@@ -134,9 +134,11 @@ export const pythonBin = ['python3', 'python'].find((b) => spawnSync(b, ['--vers
 export function runPythonVerifier(bundleDir: string): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync(pythonBin, ['-I', VERIFIER, bundleDir], { encoding: 'utf8' })
   const real = fs.realpathSync(bundleDir)
+  // Omit the backend line, which depends on the Python environment.
   // The "Bundle dir" line is replaced whole: on Windows the verifier prints the
   // extended-length form (`\\?\C:\…`) of the path it was given.
   const scrub = (s: string): string => s.replace(/\r\n/g, '\n').replace(/^(Bundle dir\s*: ).*$/m, '$1<bundle>')
+    .replace(/^Signature check  : .*\n/m, '')
     .split(real).join('<bundle>').split(bundleDir).join('<bundle>')
   return { status: r.status, stdout: scrub(r.stdout ?? ''), stderr: scrub(r.stderr ?? '') }
 }

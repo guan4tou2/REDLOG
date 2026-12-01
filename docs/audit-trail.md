@@ -174,7 +174,8 @@ Evidence page (Verify). The rules live in one place —
 [src/core/bundle-verify.ts](../src/core/bundle-verify.ts) and ported to
 [tools/redlog-verify.py](../tools/redlog-verify.py) — and
 `test/evidence-vectors.test.ts` runs both verifiers over the same tampered
-bundles and requires the same verdict.
+bundles and compares their verdicts. The standalone script uses its built-in
+Ed25519 verifier when the optional `cryptography` package is unavailable.
 
 ### What each part of a bundle is checked against
 
@@ -261,22 +262,24 @@ included.
 is reported `NOT SEALED`; that is a statement, not a failure, unless the
 recipient passes `--require-seal`. The app's own reading follows the same rule.
 
-**Fails closed.** A version 4 verifier refuses (exit 2), and reports nothing as
-verified, on a bundle version newer than it knows, a top-level manifest field
-it does not know, or a seal of an unknown `sealVersion` or with unknown fields.
+**Fails closed.** A version 4 verifier reports an unavailable check for a newer bundle version,
+a top-level manifest field it does not know, or a seal with an unknown
+`sealVersion` or unknown fields. It still checks any supported evidence.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | verified within the stated scope (read the report's limits) |
-| 1 | the chain, a signature, the chain head, a non-attachment file or the logged digest failed; or signing is in use and a row is unsigned or uncheckable |
-| 2 | malformed, or not understood (see above) |
+| 1 | the chain, a signature, the chain head, a non-attachment file or the logged digest failed, evidence is missing or malformed, or signing was in use and a row lacks a signature or a signer key |
+| 2 | malformed bundle metadata (`MALFORMED BUNDLE`), or an unavailable check (`CANNOT CHECK`) because of the environment, an input read error, an unsupported format, or usage |
 | 3 | consistent but nothing is signed (`--hash-only` accepts this as 0) |
 | 4 | an attachment differs from its capture digest, or is absent without a declaration (above) |
 | 5 | not what its export sealed, or a v4 bundle without its seal, or `--require-seal` on an unsealed one |
 
-When several apply: 2, 1, 4, 5, then 3. `--hash-only` never accepts 4 or 5.
+Reportable outcomes take precedence in this order: 1, 4, 5, 2, 3.
+`--hash-only` also relaxes unsigned rows and missing keys. The app still
+reports missing signer keys as `failed` and unsupported formats as `malformed`. In a signed bundle, unreadable `operators.json` prevents authentication and exits 1.
 
 ### The app's own walk (the Evidence page's Verify)
 

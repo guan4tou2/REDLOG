@@ -40,9 +40,6 @@ type Handler = (_e: unknown, ...args: unknown[]) => unknown
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null
-const hasCryptography = python
-  ? spawnSync(python, ['-I', '-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519']).status === 0
-  : false
 const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k, v]) => [v, k])) as Record<number, VerifyCategory>
 
 let root: string
@@ -181,10 +178,10 @@ describe('the rows a `default` project already holds', () => {
     for (const r of before) expect(delivered.find((d) => d.id === r.id)).toMatchObject({ engagement_id: 'default', hash: r.hash })
     expect(delivered.find((d) => d.id === fresh.id)).toMatchObject({ engagement_id: 'gamma-m1x2' })
 
-    const ts = verifyBundleDir(bundle, { hashOnly: python !== null && !hasCryptography })
+    const ts = verifyBundleDir(bundle)
     expect(ts.category, ts.problems.join('\n')).toBe('verified')
     if (python) {
-      const r = spawnSync(python, ['-I', VERIFIER, ...(hasCryptography ? [] : ['--hash-only']), bundle], { encoding: 'utf8' })
+      const r = spawnSync(python, ['-I', VERIFIER, bundle], { encoding: 'utf8' })
       expect(CATEGORY_BY_EXIT[r.status ?? -1], r.stdout + r.stderr).toBe(ts.category)
     }
   })
