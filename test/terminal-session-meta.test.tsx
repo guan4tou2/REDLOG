@@ -146,6 +146,56 @@ it('an adopted tab shows no badge for a clean exit or none at all', async () => 
   expect(badge()).toBeNull()
 })
 
+// Returning to the page adopts the shells that are still running. Which of
+// them the operator was in is part of what they left, so the tab they left is
+// the one that comes back selected (2026-12-02).
+const adoptList = (ids: string[]): void => {
+  ;(window as unknown as { redlog: { terminal: { list: unknown } } }).redlog.terminal.list = vi.fn(async () => ids.map((id) => (
+    { id, pid: 4242, lastActivity: 0, recording: true, castBytes: 0, castTruncated: false, paused: false, castStartedAt: 0 }
+  )))
+}
+// The pane wrapper of the active tab is the visible one (display: block); the
+// others are display: none. Read from the panes rather than the tab class,
+// because the pane is what the operator sees.
+const activePane = (): number => {
+  const panes = Array.from(document.querySelectorAll('.absolute.inset-0')) as HTMLElement[]
+  expect(panes).toHaveLength(2)
+  return panes.findIndex((p) => p.style.display === 'block')
+}
+async function mountTwo(): Promise<void> {
+  const { default: TerminalView } = await import('../src/renderer/src/components/TerminalView')
+  render(<I18nProvider><TerminalView /></I18nProvider>)
+  await waitFor(() => expect(screen.getAllByTestId('terminal-tab')).toHaveLength(2))
+}
+
+it('comes back to the tab the operator left, not the first one', async () => {
+  const a = `live-${++adoptSeq}`
+  const b = `live-${++adoptSeq}`
+  adoptList([a, b])
+  await mountTwo()
+  expect(activePane()).toBe(0)
+  fireEvent.click(screen.getAllByTestId('terminal-tab')[1])
+  expect(activePane()).toBe(1)
+  cleanup()
+  await mountTwo()
+  expect(activePane()).toBe(1)
+})
+
+it('falls back to the first tab when the one it remembers is gone', async () => {
+  const a = `live-${++adoptSeq}`
+  const b = `live-${++adoptSeq}`
+  const c = `live-${++adoptSeq}`
+  adoptList([a, b])
+  await mountTwo()
+  fireEvent.click(screen.getAllByTestId('terminal-tab')[1])
+  expect(activePane()).toBe(1)
+  cleanup()
+  // B was closed elsewhere: the list holds A and a shell started since.
+  adoptList([a, c])
+  await mountTwo()
+  expect(activePane()).toBe(0)
+})
+
 it('says "not recording" as a word on the tab, no fainter than "recording" was, and one line in the pane', async () => {
   await mount()
   cast('t1', { recording: false })
