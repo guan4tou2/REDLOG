@@ -143,6 +143,9 @@ it('opening the built-in terminal on the first-run page brings it into view, so 
   // The viewport has answered long before a shell prints anything.
   await act(async () => { await frames() })
 
-  await act(async () => { ptyData!(PROMPT) })
+  // A hooked pane's first output ends RedLog's setup line with a clear, and a
+  // fresh pane draws from that clear on (lib/terminalSetupHold.ts). The prompt
+  // comes after it, as it does from a real shell.
+  await act(async () => { ptyData!('\x1b[H\x1b[2J' + PROMPT) })
   await waitFor(() => expect(drawn()).toContain(PROMPT.trimEnd()))
 })
