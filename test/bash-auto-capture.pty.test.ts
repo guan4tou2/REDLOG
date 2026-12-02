@@ -386,7 +386,18 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
       // What it printed before the Ctrl-C was held by a relay that was still there.
       expect(String(interrupted!.data.stdout)).toContain('loop-2-started')
       const after = ends.find((e) => e.data.command === 'echo after-interrupt')
-      expect(after?.data).toMatchObject({ stdout: 'after-interrupt\n', exit_code: 0 })
+      // #942: this has failed three times on macOS with the body missing and
+      // nothing else known about the row. Say everything the collector got
+      // for the two lines, so the next time it happens names its cause: a
+      // `not-captured` end with a `native` start is a relay that was not
+      // started, an empty `stdout` is one that was and saw nothing.
+      const said = JSON.stringify(collector.events
+        .filter((e) => /loop-|after-interrupt/.test(String(e.data.command ?? '')) || e.data.subtype === 'command_boundary')
+        .map((e) => {
+          const { stdout, ...rest } = e.data as Record<string, unknown>
+          return { ...rest, ...(stdout === undefined ? {} : { stdout: String(stdout).slice(0, 80) }) }
+        }))
+      expect(after?.data, said).toMatchObject({ stdout: 'after-interrupt\n', exit_code: 0 })
     } finally {
       await collector.close()
     }
