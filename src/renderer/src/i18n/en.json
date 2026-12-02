@@ -1075,7 +1075,6 @@
   "plugins.integration.removeFailed": "Could not remove {{name}}",
   "plugins.integration.conflictHint": "RedLog does not overwrite files it did not create. Open the plugins folder to inspect it.",
   "plugins.integration.openCaptureSources": "Open in Capture sources",
-  "settings.agents.installOnPlugins": "Install on the Plugins page",
   "settings.agents.updateOnPlugins": "Update on the Plugins page",
   "settings.agents.enableOnPlugins": "Enable on the Plugins page",
   "settings.agents.manageOnPlugins": "Manage on the Plugins page",

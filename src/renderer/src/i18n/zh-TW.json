@@ -1075,7 +1075,6 @@
   "plugins.integration.removeFailed": "無法移除 {{name}}",
   "plugins.integration.conflictHint": "RedLog 不會覆蓋不是它建立的檔案。請開啟插件資料夾自行檢查。",
   "plugins.integration.openCaptureSources": "在擷取來源中開啟",
-  "settings.agents.installOnPlugins": "到插件頁安裝",
   "settings.agents.updateOnPlugins": "到插件頁更新",
   "settings.agents.enableOnPlugins": "到插件頁啟用",
   "settings.agents.manageOnPlugins": "到插件頁管理",
