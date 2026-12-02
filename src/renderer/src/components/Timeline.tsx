@@ -1300,7 +1300,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // 工作階段邊界 switches the terminal bands only. A pause is a gap in the
   // record and is always drawn.
   // A terminal's band label; the built-in terminal's row (Spec 078 Q2) says the same.
-  const termLabel = useCallback((id: string) => t('timeline.boundaries.termLabelFmt', { id }), [t])
+  const termLabel = useCallback((name: string) => t('timeline.boundaries.termLabelFmt', { id: name }), [t])
   const sessionBands = useMemo<SessionBand[]>(() => {
     const bands = buildSessionBands(boundaryRows, toX, {
       termLabel,

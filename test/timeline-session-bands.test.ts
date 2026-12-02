@@ -22,7 +22,7 @@ describe('buildSessionBands', () => {
     expect(bands[0].kind).toBe('term')
     expect(bands[0].x0).toBe(20000)
     expect(bands[0].x1).toBe(50000)
-    expect(bands[0].label).toBe('T:abcd')
+    expect(bands[0].label).toBe('T:cd1234')
   })
 
   it('creates a paused band from pause/resume pair', () => {

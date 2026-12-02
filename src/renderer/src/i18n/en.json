@@ -687,7 +687,7 @@
   "timeline.marker.focus": "Focus",
   "timeline.marker.latest": "Latest",
   "timeline.boundaries.toggle": "Session boundaries",
-  "timeline.boundaries.termLabelFmt": "term-{{id}}",
+  "timeline.boundaries.termLabelFmt": "term {{id}}",
   "timeline.boundaries.pausedLabel": "⏸ paused",
   "timeline.boundaries.pausedRange": "⏸ paused {{from}}–{{to}}",
   "timeline.boundaries.pausedSince": "⏸ paused since {{from}}",

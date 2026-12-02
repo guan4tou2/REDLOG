@@ -197,9 +197,9 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
               <div className="space-y-5 border-t border-redlog-border bg-redlog-surface p-4">
                 <p className="rounded border border-redlog-border-subtle bg-redlog-bg p-2.5 text-xs leading-relaxed text-redlog-text-dim">{t('project.scopeNotBlocking')}</p>
                 <ListField label={t('project.targetsLabel')} items={targets} onChange={setTargets} placeholder={t('settings.targetsPlaceholder')} parse={parseScopeInput}
-                  draft={targetDraft} onDraftChange={setTargetDraft} />
+                  draft={targetDraft} onDraftChange={(d) => { setTargetDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
                 <ListField label={t('project.excludeLabel')} items={excludes} onChange={setExcludes} placeholder={t('settings.excludePlaceholder')} parse={parseScopeInput}
-                  draft={excludeDraft} onDraftChange={setExcludeDraft} />
+                  draft={excludeDraft} onDraftChange={(d) => { setExcludeDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
                 {residualProse > 0 && (
                   <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-red-300">{t('project.residualProse', { count: residualProse })}</p>
                 )}

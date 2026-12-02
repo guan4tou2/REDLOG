@@ -63,6 +63,29 @@ describe('create project with a scope', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('says a refused create once: the create line replaces the field notice, and an edit clears it', async () => {
+    mount()
+    await openCard('Acme')
+    addTo('Authorised targets (IP, CIDR, *.domain)', '10.0.0.0/8\nTargets from the client: and so on\nweb01')
+    expect(screen.getByTestId('list-field-prose')).toBeTruthy()
+    expect(screen.queryByTestId('create-project-residual-prose')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(await screen.findByTestId('create-project-residual-prose')).toBeTruthy()
+    expect(screen.queryByTestId('list-field-prose')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Authorised targets (IP, CIDR, *.domain)'), { target: { value: 'Targets from the client: and so on!' } })
+    expect(screen.queryByTestId('create-project-residual-prose')).toBeNull()
+    expect(screen.queryByTestId('list-field-prose')).toBeNull()
+  })
+
+  it('a rejected entry keeps both lines: one names the entry and the format, the other says the project was not created', async () => {
+    mount()
+    await openCard('Acme')
+    addTo('Authorised targets (IP, CIDR, *.domain)', '10.0.0.0/33')
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(await screen.findByTestId('create-project-residual')).toBeTruthy()
+    expect(screen.getByTestId('list-field-rejected')).toBeTruthy()
+  })
+
   it('rejects an entry that could never match, instead of saving a dead rule', async () => {
     const { create } = mount()
     await openCard('Acme')

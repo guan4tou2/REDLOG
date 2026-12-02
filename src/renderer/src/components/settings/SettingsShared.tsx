@@ -204,7 +204,7 @@ export function NumberField({ label, value, min, max, onCommit, invalid, pending
   )
 }
 
-export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange }: {
+export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange, proseReportedByOwner }: {
   label: string; items: string[]; onChange: (items: string[]) => void; placeholder: string
   /** Spec 037 FR: a field that takes pasted scope splits the text on newline,
    *  comma or space, validates each entry against the scope evaluator, and
@@ -218,6 +218,9 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
    *  typed and never added is not dropped on the floor. */
   draft?: string
   onDraftChange?: (draft: string) => void
+  /** The owner is reporting the lines left in the box in a line of its own
+   *  (the create card, once it has refused), so the field hides its notice for them. */
+  proseReportedByOwner?: boolean
   parse?: (text: string) => { valid: string[]; invalid: string[]; prose?: string[] }
 }): JSX.Element {
   const { t } = useI18n()
@@ -297,7 +300,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
           {t('settings.scopeRejected', { entries: rejected.join(', ') })}
         </p>
       )}
-      {proseCount > 0 && (
+      {proseCount > 0 && !proseReportedByOwner && (
         <p data-testid="list-field-prose" role="status" className="text-xs text-redlog-warn mb-1">
           {t('settings.scopeProse', { count: proseCount })}
         </p>

@@ -177,15 +177,48 @@ describe('standard mode: one row per terminal (Spec 078 S1)', () => {
     expect(px(lineOf('c1')!.style.left)).toBeGreaterThan(0)
   })
 
-  it('the built-in terminal keeps its session-band label', async () => {
+  it('two built-in terminals get different, meaningful lane labels (hands-on 2026-12-02)', async () => {
+    const bi = { source: 'builtin-terminal' }
     b.queryPage.mockResolvedValue(page([
-      cmd('s', T0, 'command_start', 'ab12cd34-0000', 'c1', 'ls', { source: 'builtin-terminal' }),
-      cmd('e', T0 + 5 * S, 'command_end', 'ab12cd34-0000', 'c1', 'ls', { source: 'builtin-terminal' })
+      cmd('s1', T0, 'command_start', 'term-1796191250000-1', 'c1', 'ls', { ...bi, shell: 'zsh', pid: 4821 }),
+      cmd('e1', T0 + 5 * S, 'command_end', 'term-1796191250000-1', 'c1', 'ls', { ...bi, shell: 'zsh', pid: 4821 }),
+      cmd('s2', T0 + 10 * S, 'command_start', 'term-1796191260000-2', 'c2', 'ls', { ...bi, shell: 'zsh', pid: 4822 }),
+      cmd('e2', T0 + 15 * S, 'command_end', 'term-1796191260000-2', 'c2', 'ls', { ...bi, shell: 'zsh', pid: 4822 })
+    ]))
+    mount()
+    await waitFor(() => expect(tracks()).toHaveLength(2))
+    const labels = tracks().map((t) => t.querySelector('[data-testid="timeline-track-label"]')?.textContent ?? '').sort()
+    expect(labels[0]).not.toBe(labels[1])
+    for (const l of labels) expect(l).not.toContain('term-term')
+    expect(labels[0]).toContain('zsh 4821')
+    expect(labels[1]).toContain('zsh 4822')
+  })
+
+  it('a built-in terminal with no pid is told apart by the end of its id, for both id shapes', async () => {
+    const bi = { source: 'builtin-terminal', shell: 'zsh', pid: null }
+    b.queryPage.mockResolvedValue(page([
+      cmd('s1', T0, 'command_start', 'term-1796191250000-1', 'c1', 'ls', bi),
+      cmd('e1', T0 + 5 * S, 'command_end', 'term-1796191250000-1', 'c1', 'ls', bi),
+      cmd('s2', T0 + 10 * S, 'command_start', 'term-1796191260000-r3', 'c2', 'ls', bi),
+      cmd('e2', T0 + 15 * S, 'command_end', 'term-1796191260000-r3', 'c2', 'ls', bi)
+    ]))
+    mount()
+    await waitFor(() => expect(tracks()).toHaveLength(2))
+    const labels = tracks().map((t) => t.querySelector('[data-testid="timeline-track-label"]')?.textContent ?? '').sort()
+    expect(labels[0]).not.toBe(labels[1])
+    for (const l of labels) expect(l).not.toContain('term-term')
+    expect(labels.some((l) => l.includes('zsh 0000-1'))).toBe(true)
+    expect(labels.some((l) => l.includes('zsh 000-r3'))).toBe(true)
+  })
+
+  it('an external terminal keeps its shell and pid label', async () => {
+    b.queryPage.mockResolvedValue(page([
+      cmd('s', T0, 'command_start', 'ta', 'c1', 'ls'),
+      cmd('e', T0 + 5 * S, 'command_end', 'ta', 'c1', 'ls')
     ]))
     mount()
     await waitFor(() => expect(tracks()).toHaveLength(1))
-    const want = (en as Record<string, string>)['timeline.boundaries.termLabelFmt'].replace('{{id}}', 'ab12')
-    expect(tracks()[0].querySelector('[data-testid="timeline-track-label"]')?.textContent).toBe(want)
+    expect(tracks()[0].querySelector('[data-testid="timeline-track-label"]')?.textContent).toBe('zsh 4821')
   })
 
   it('holds the label at the visible left edge from the scroll position, not with sticky (E-6)', async () => {
