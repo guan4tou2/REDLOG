@@ -206,7 +206,7 @@ it('offers no export scope in the expanded row, and keeps its four things', asyn
 // alone, in the same amber, and says the convention in its title. No word and
 // no medium weight, because RedLog does not know whether the operator ended it.
 it('shows a signal exit as the bare code, without the word failed', async () => {
-  mount([summary('a', { result: { exitCode: 130 } })])
+  mount([summary('a', { result: { exitCode: 130 }, anchor: ev('a', { timestamp: Date.now(), data: { command: 'a', subtype: 'command_end', shell: 'zsh' } }) })])
   await screen.findByTestId('activity-row')
   const cell = screen.getByTestId('activity-result')
   // The visible text is the bare code; the sentence is the accessible name.
@@ -215,6 +215,18 @@ it('shows a signal exit as the bare code, without the word failed', async () => 
   expect(cell.className).toContain('text-redlog-warn')
   expect(cell.className).not.toContain('font-medium')
   expect(cell.getAttribute('title')).toMatch(/^activity\.result\.signalNamed/)
+})
+
+// 2026-12-02: the convention is bash's and zsh's. A row whose shell RedLog
+// cannot confirm keeps the bare code and says nothing about a signal.
+it('keeps the bare code and no sentence for a shell it cannot confirm', async () => {
+  mount([summary('a', { result: { exitCode: 130 }, anchor: ev('a', { timestamp: Date.now(), data: { command: 'a', subtype: 'command_end', shell: 'powershell' } }) })])
+  await screen.findByTestId('activity-row')
+  const cell = screen.getByTestId('activity-result')
+  // No sentence, so the cell is the bare code and nothing else.
+  expect(cell.textContent).toBe('130')
+  expect(cell.querySelector('.sr-only')).toBeNull()
+  expect(cell.getAttribute('title')).toBeNull()
 })
 
 // A row keeps one height whatever its result says: the result cell cannot

@@ -17,6 +17,7 @@ import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
 import { confirmGraded } from './ConfirmDialog'
 import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import { isFailedExit } from '../lib/commandStatus'
 
 interface Tab {
   id: string
@@ -405,7 +406,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               <span
                 className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              ><X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />{tab.lastExit}</span>
+              >{isFailedExit(tab.lastExit) && <X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button

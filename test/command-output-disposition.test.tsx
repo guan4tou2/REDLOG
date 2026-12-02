@@ -11,7 +11,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { commandOutputState, type CommandOutputState } from '../src/core/content-contract'
 import { IoAbsenceNote } from '../src/renderer/src/components/TimelineEventDetails'
 import { EventContentReader } from '../src/renderer/src/components/EventContentReader'
-import { ioMark } from '../src/renderer/src/lib/timelineDomain'
+import { ioMark, exitHintTitle } from '../src/renderer/src/lib/timelineDomain'
 import { OUTPUT_NOTE_KEY } from '../src/renderer/src/lib/commandOutputNote'
 
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -69,6 +69,29 @@ describe('the track marks uncaptured output apart from no output', () => {
     if (state === 'empty') expect(io).toBeNull()
     else if (['inline', 'saved', 'recorded'].includes(state)) expect(io).toBe('recorded')
     else expect(io).toBe('uncaptured')
+  })
+  // 2026-12-02: 129–159 is the shell's 128 + N, so the track does not ring it.
+  it('rings a failure, not a signal-range exit', () => {
+    const end = (exit_code: number) => ev({ ...base, exit_code })
+    for (const code of [1, 128, 160]) expect(ioMark(end(code)).fail, String(code)).toBe(true)
+    expect(ioMark(end(130)).fail).toBe(false)
+  })
+})
+
+describe('the swim-lane dot says the shell convention for a signal exit', () => {
+  const t = (key: string, vars?: Record<string, string | number>) => `${key}${vars ? JSON.stringify(vars) : ''}`
+  const end = (data: Record<string, unknown>) => ({ id: 'e', timestamp: 1, agentType: 'shell', data: { subtype: 'command_end', ...data } }) as unknown as RedLogEvent
+  it('adds the hint with its separator for bash and zsh, and nothing for any other shell', () => {
+    expect(exitHintTitle(end({ exit_code: 130, shell: 'zsh' }), t)).toBe(' · activity.result.signalNamed{"n":2,"name":"SIGINT"}')
+    for (const shell of ['powershell', 'unknown', undefined]) {
+      expect(exitHintTitle(end({ exit_code: 130, shell }), t), String(shell)).toBe('')
+    }
+  })
+  it('says nothing for an event that records no exit code', () => {
+    // The helper reads the fields, not the kind: a row with no `exit_code` has
+    // nothing to say a signal about.
+    expect(exitHintTitle({ id: 'e', timestamp: 1, agentType: 'shell', data: { subtype: 'command_start', shell: 'zsh' } } as unknown as RedLogEvent, t)).toBe('')
+    expect(exitHintTitle({ id: 'e', timestamp: 1, agentType: 'http_navigation', data: { shell: 'zsh' } } as unknown as RedLogEvent, t)).toBe('')
   })
 })
 

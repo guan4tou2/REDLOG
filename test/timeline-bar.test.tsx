@@ -64,6 +64,19 @@ describe('bar facts', () => {
     expect(screen.getByTestId('detail-exit').textContent).toBe('3')
   })
 
+  // 2026-12-02: a signal-range code says the shell convention in its title, for
+  // a shell RedLog knows; any other shell keeps the code and says nothing.
+  it('titles a signal-range exit with the convention, and only for bash or zsh', () => {
+    setPolicy({ targets: [], excludeTargets: [] })
+    for (const [shell, hint] of [['zsh', true], ['bash', true], ['powershell', false], ['unknown', false], [undefined, false]] as const) {
+      drawBar(ev('shell', { subtype: 'command_end', command: 'sleep 9', exit_code: 130, shell }), { titleOf: (e) => eventTitle(e) })
+      const title = screen.getByTestId('detail-exit').getAttribute('title')
+      if (hint) expect(title, String(shell)).toMatch(/^activity\.result\.signalNamed/)
+      else expect(title, String(shell)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('shows PID only when the event records one', () => {
     setPolicy({ targets: [], excludeTargets: [] })
     drawBar(ev('shell', { subtype: 'command_end', command: 'id', exit_code: 1, pid: 49102 }))

@@ -9,6 +9,7 @@ import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import { formatTime, formatDate, formatDateTime } from './time'
 import { compareEventOrder } from '../../../core/event-order'
 import { commandOutputState } from '../../../core/content-contract'
+import { exitSignalHint, isFailedExit } from './commandStatus'
 
 // ── Lane / band topology ────────────────────────────────────────────
 // v0.6.92 W-project: added `browser` (CDP console) between scanner and dns,
@@ -209,7 +210,8 @@ export function axisLabel(ts: number, i: number, ticks: number[], span: number):
 
 export function ioMark(e: RedLogEvent): { io: IoMark; fail: boolean } {
   if (e.agentType !== 'shell' || e.data?.subtype !== 'command_end') return { io: null, fail: false }
-  const fail = Number(e.data?.exit_code ?? 0) !== 0
+  // 129–159 is the shell's 128 + N, not a failure (lib/commandStatus).
+  const fail = isFailedExit(Number(e.data?.exit_code ?? 0))
   // The reader's answer, so the notch and the detail never disagree: no notch
   // only for a command the producer says printed nothing.
   const state = commandOutputState(e.data as Record<string, unknown>)
@@ -249,6 +251,14 @@ export function ioTitle(m: { io: IoMark; fail: boolean }, t: (k: string) => stri
   if (m.io === 'recorded') parts.push(t('timeline.io.recorded'))
   else if (m.io === 'uncaptured') parts.push(t('timeline.io.uncaptured'))
   return parts.length ? ` · ${parts.join(' · ')}` : ''
+}
+
+/** The signal-range hint for an event's title, with its separator; '' when the
+ * event records no signal-range `exit_code` from a shell RedLog knows. It reads
+ * the fields, not the kind: only a command's end row carries `exit_code`. */
+export function exitHintTitle(e: RedLogEvent, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  const hint = exitSignalHint(e.data?.exit_code, t, e.data?.shell)
+  return hint ? ` · ${hint}` : ''
 }
 
 export function computeBadges(

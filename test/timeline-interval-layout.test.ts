@@ -77,6 +77,16 @@ it('all four states are determined by observed evidence', () => {
   expect([0, 2, null].map((exitCode) => layout([interval('a', 100, 200, { exitCode })])[0].endCap)).toEqual(['ok', 'failed', 'no-result'])
   expect(layout([interval('a', 100, 200, { endBasis: 'superseded' })])[0].endCap).toBe('no-result')
 })
+it('a signal-range exit ends like a success, and a count does not call it failed', () => {
+  // 2026-12-02: 129–159 is the shell's 128 + N, not a failure. It takes the
+  // ordinary end shape, so a count of it carries no ✕ either.
+  const [signal] = layout([interval('a', 100, 200, { exitCode: 130 })])
+  expect(signal).toMatchObject({ endCap: 'signal', failed: 0 })
+  expect(layout([interval('a', 28, 31, { exitCode: 130 }), interval('b', 35, 90, { exitCode: 1 })])[0])
+    .toMatchObject({ kind: 'cluster', endCap: 'failed', failed: 1 })
+  expect(layout([interval('a', 28, 31, { exitCode: 130 }), interval('b', 35, 90, { exitCode: 0 })])[0])
+    .toMatchObject({ kind: 'cluster', failed: 0 })
+})
 it('filters horizontal geometry and visible rows plus one either side', () => {
   const m = layout([interval('a', 100, 200), interval('b', 300, 350)])
   expect(filterVisibleMarks(m, 1000, 150, 20, { first: 2, last: 2 }).map((m) => m.key)).toEqual(['a'])

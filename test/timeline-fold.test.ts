@@ -94,6 +94,9 @@ describe('what it refuses to fold', () => {
     // the shell hooks write snake_case
     expect(neverFold(ev('x', 'shell', { subtype: 'command_end', exit_code: 1 }))).toBe(true)
     expect(neverFold(ev('x', 'shell', { subtype: 'command_end', exit_code: 0 }))).toBe(false)
+    // 2026-12-02: a signal-range exit is still a non-zero code, so it is still
+    // never folded — the fold rule is about the code, not about failure.
+    expect(neverFold(ev('x', 'shell', { subtype: 'command_end', exit_code: 130 }))).toBe(true)
   })
 
   it('ignores a cause that is not in this list', () => {

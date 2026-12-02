@@ -12,6 +12,7 @@ import { classifyScope } from '../../../../core/scope-evaluator'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import { formatTime } from '../../lib/time'
 import { LANE_LABEL_KEYS, toLane, type PluginEventType } from '../../lib/timelineDomain'
+import { exitSignalHint } from '../../lib/commandStatus'
 import { hasContentReader } from '../../lib/timelineEvents'
 import { titleWithoutExit } from '../../lib/timelineCard'
 
@@ -76,7 +77,7 @@ export function TimelineDetailBar({
   const title = titleWithoutExit(titleOf(event), exit)
   const facts: JSX.Element[] = []
   if (typeof exit === 'number') {
-    facts.push(<span key="exit">{t('timeline.detail.exit')} <span data-testid="detail-exit" className={exit === 0 ? '' : 'text-amber-400'}>{exit}</span></span>)
+    facts.push(<span key="exit">{t('timeline.detail.exit')} <span data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={exit === 0 ? '' : 'text-amber-400'}>{exit}</span></span>)
   }
   if (typeof duration === 'number') facts.push(<span key="dur">{t('timeline.detail.duration')} {duration} s</span>)
   if (typeof pid === 'number') facts.push(<span key="pid">PID: {pid}</span>)

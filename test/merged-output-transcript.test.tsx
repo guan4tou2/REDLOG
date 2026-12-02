@@ -40,10 +40,20 @@ describe('Transcript merged terminal stream', () => {
   // A code in the signal range carries the shell convention in its title, so
   // the Transcript says the same thing the Activity row does (2026-12-02).
   it('a signal exit carries the convention in the meta line title', async () => {
-    install(end({ stdout: 'a\n', exit_code: 130 }))
+    install(end({ stdout: 'a\n', exit_code: 130, shell: 'zsh' }))
     render(<TranscriptView />)
     await screen.findByText('$ echo a; echo b >&2')
     expect((await screen.findByTestId('transcript-meta')).getAttribute('title')).toMatch(/^activity\.result\.signalNamed/)
+  })
+  // 2026-12-02: the convention is bash's and zsh's. A PowerShell row keeps its
+  // code and says nothing about a signal.
+  it('a PowerShell row with a signal-range exit has no convention in its title', async () => {
+    install(end({ stdout: 'a\n', exit_code: 130, shell: 'powershell' }))
+    render(<TranscriptView />)
+    await screen.findByText('$ echo a; echo b >&2')
+    const meta = await screen.findByTestId('transcript-meta')
+    expect(meta.textContent).toContain('transcript.metaExit')
+    expect(meta.getAttribute('title')).toBeNull()
   })
   it('an unmarked row with both streams has no merged label', async () => {
     install(end({ stdout: 'a\n', stderr: 'b\n' }))

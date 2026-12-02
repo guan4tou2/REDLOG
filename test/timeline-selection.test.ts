@@ -102,6 +102,9 @@ describe('state skipping', () => {
     expect(carriesState(failed)).toBe(true)
     expect(carriesState(noise[0])).toBe(false)
     expect(nextSelection('nav-state-next', start, ctx([start, ...noise, failed]))?.id).toBe(failed.id)
+    // 2026-12-02: a signal-range exit is still a non-zero code, so it is still
+    // a ⇧-arrow stop — the walk is about the code, not about failure.
+    expect(carriesState(hook(600, 130))).toBe(true)
   })
 
   it('goes backwards to the nearest one behind, not the first overall', () => {

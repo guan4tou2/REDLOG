@@ -15,6 +15,7 @@ import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
 import { formatDateTime, formatTime } from '../../lib/time'
 import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
+import { exitSignalHint } from '../../lib/commandStatus'
 import type { MarkerFold, AmendableValues } from '../../lib/markerFold'
 import { isMarkerAmendment } from '../../lib/markerFold'
 import { TierBadge } from '../TierBadge'
@@ -241,7 +242,7 @@ export function TimelineEventInspector({
         {typeof exit === 'number' && (
           <>
             <dt className="text-redlog-text-faint">{t('timeline.detail.exit')}</dt>
-            <dd data-testid="detail-exit" className={`font-mono text-right ${exit === 0 ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{exit}</dd>
+            <dd data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={`font-mono text-right ${exit === 0 ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{exit}</dd>
           </>
         )}
         {typeof duration === 'number' && (
