@@ -103,6 +103,8 @@ export interface CommandPaletteProps {
   open: boolean
   onClose: () => void
   onNavigate: (view: string) => void
+  /** A setting found by its text opens its page with the way back kept. */
+  onJump: (target: string) => void
   onOpenEvent: (id: string, ts: number) => void
   recording: boolean | null
   onProjectClosed?: () => void
@@ -147,7 +149,7 @@ async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onOpenEvent, recording, onProjectClosed
+  open, onClose, onNavigate, onJump, onOpenEvent, recording, onProjectClosed
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -311,7 +313,7 @@ export function CommandPalette({
     for (const h of settingsHits) {
       add({
         id: `setting:${h.page}:${h.key}`, kind: 'setting', label: h.text,
-        run: () => { onNavigate(settingsTarget(h.page)); landOnSetting(h.page, h.key, h.text) }
+        run: () => { onJump(settingsTarget(h.page)); landOnSetting(h.page, h.key, h.text) }
       })
     }
 
@@ -342,7 +344,7 @@ export function CommandPalette({
       .filter((x) => x.s > 0)
       .sort((a, b) => rank(a.i.kind) - rank(b.i.kind) || b.s - a.s)
       .map((x) => x.i)
-  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onOpenEvent, onProjectClosed])
+  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onJump, onOpenEvent, onProjectClosed])
 
   useEffect(() => { setCursor(0) }, [query])
   // Keep the keyboard selection on screen: ↓ past the fold used to move an

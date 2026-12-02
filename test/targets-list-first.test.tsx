@@ -313,7 +313,10 @@ describe('G6: the status bar scope chip leads to what it counts', () => {
       render(<I18nProvider><StatusBar /></I18nProvider>)
       await waitFor(() => expect(screen.getByTestId('status-bar-scope-state').textContent).toBe(word))
       fireEvent.click(screen.getByTestId('status-bar-scope'))
-      return (navigate.mock.calls[0]?.[0] as CustomEvent | undefined)?.detail as string | undefined
+      const detail = (navigate.mock.calls[0]?.[0] as CustomEvent | undefined)?.detail as { target: string; jump: boolean } | undefined
+      // A link inside the page on screen: the way back is kept.
+      expect(detail?.jump).toBe(true)
+      return detail?.target
     } finally { window.removeEventListener('redlog:navigate', navigate) }
   }
   beforeEach(() => { _resetCaptureHealth(); _resetIssues() })

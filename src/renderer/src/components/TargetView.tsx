@@ -30,6 +30,8 @@ interface TargetViewProps {
    *  the shared filter (spec 038), which this view sets before calling. Optional
    *  so the view still renders standalone in tests. */
   onOpenInTimeline?: (ts: number, eventId?: string) => void
+  /** The target's activity, read through the shared target this view sets. */
+  onOpenActivity?: () => void
 }
 
 type Aggregate = Awaited<ReturnType<typeof window.redlog.events.aggregateTargets>>
@@ -74,7 +76,7 @@ function Relation({ inScope, scopeFailed }: { inScope: boolean | null; scopeFail
 }
 const eventKey = (event: RedLogEvent): string => event.id
 
-export function TargetView({ onOpenInTimeline }: TargetViewProps = {}): JSX.Element {
+export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps = {}): JSX.Element {
   const { setTargetId } = useSharedFilter()
   const [rows, setRows] = useState<Omit<TargetEntry, 'inScope'>[]>([])
   // §5.4: distinguish "still loading" from "genuinely empty" so a project that
@@ -300,7 +302,7 @@ export function TargetView({ onOpenInTimeline }: TargetViewProps = {}): JSX.Elem
   // The Activity page reads the shared target, as the Timeline does.
   const openInActivity = (tgt: TargetEntry): void => {
     setTargetId(tgt.target)
-    window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'search' }))
+    onOpenActivity?.()
   }
 
   // §7's main path: target → expand its commands → ⌘↩ to the Timeline.
