@@ -25,6 +25,7 @@ import { narrowsEvents } from '../lib/filterNarrowing'
 import { isAgentEvent } from '../lib/timelineEvents'
 import { blockToMarkdown } from '../lib/transcriptSnippet'
 import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
+import { exitSignalHint } from '../lib/commandStatus'
 import { EventContentReader } from './EventContentReader'
 
 /**
@@ -920,6 +921,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 {b.meta && (
                   <span
                     data-testid="transcript-meta"
+                    title={exitSignalHint(b.exitCode, t)}
                     className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-amber-400' : 'text-redlog-text-faint'}`}
                   >{b.meta}</span>
                 )}
