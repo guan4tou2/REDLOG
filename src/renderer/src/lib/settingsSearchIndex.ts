@@ -162,6 +162,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.agents.pathRequired',
     'settings.agents.sourceUnchanged',
     'settings.agents.changeSource',
+    'settings.agents.installCapture',
     'settings.agents.scopeChanged',
     'settings.agents.projectWork',
     'settings.agents.removeWork',
