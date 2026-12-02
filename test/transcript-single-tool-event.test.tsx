@@ -9,7 +9,7 @@ vi.mock('../src/renderer/src/lib/FilterContext', () => ({
   toEventFilter: () => ({})
 }))
 vi.mock('../src/renderer/src/i18n/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('../src/renderer/src/components/EventContentReader', () => ({ EventContentReader: () => <div>saved-reader</div> }))
+vi.mock('../src/renderer/src/components/EventContentReader', () => ({ EventContentReader: ({ agentSource }: { agentSource?: boolean }) => <div data-testid="saved-reader" data-agent-source={String(!!agentSource)}>saved-reader</div> }))
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn() }))
 
 const empty = { items: [], hasMore: false, nextCursor: null }
@@ -38,6 +38,9 @@ describe('Transcript: a tool run reported as one event (#546)', () => {
     render(<TranscriptView reading="ai" />)
     expect(await screen.findByText(/22\/tcp open ssh/)).not.toBeNull()
     expect(screen.getAllByTestId('transcript-toggle')).toHaveLength(1)
+    // The saved-content reader is told the output is the agent's own report.
+    fireEvent.click(screen.getByRole('button', { name: 'content.savedContent' }))
+    expect((await screen.findByTestId('saved-reader')).getAttribute('data-agent-source')).toBe('true')
   })
 
   it('says the output was not captured, rather than dropping the row, when there is no output_preview', async () => {
