@@ -171,6 +171,73 @@ describe('a hook whose pids are not this machine\'s (a container, a forwarded po
   })
 })
 
+describe('the operator switches to another project while a command runs (#857)', () => {
+  it('writes one project-switched boundary per open command, naming its start, with no exit code, while the shell is alive', async () => {
+    const w = watch()
+    const a = start('a')
+    const b = start('b', { terminalId: 'tty2', pid: 4343 })
+    await tick()
+    expect(w.closeForProjectSwitch()).toBe(2)
+    const written = boundaries()
+    expect(written).toHaveLength(2)
+    for (const [row, startRow, id, terminalId] of [[written[0], a, 'a', 'tty1'], [written[1], b, 'b', 'tty2']] as const) {
+      expect(row.agentType).toBe('shell')
+      expect(row.data).toMatchObject({ subtype: 'command_boundary', source: APP_INFERRED_SOURCE, reason: 'project-switched', command_id: id, terminalId, _causes: [startRow.id] })
+      expect(row.data.exit_code).toBeUndefined()
+    }
+  })
+
+  it('writes nothing when the app quits: stop() alone leaves the command open for the next open to decide by its pid', async () => {
+    const w = watch()
+    start('a')
+    await tick()
+    w.stop()
+    expect(boundaries()).toHaveLength(0)
+    dead.add(4242)
+    expect(watch().sweep()).toBe(1)
+    expect(boundaries()[0].data.reason).toBe('shell-exited')
+  })
+
+  it('writes none for a command that already ended or was already closed', async () => {
+    const w = watch()
+    start('a'); end('a')
+    start('b')
+    await tick()
+    ingestEvent('shell', { subtype: 'command_boundary', source: 'auto-relay', terminalId: 'tty1', command_id: 'b', reason: 'hook' }, who)
+    await tick()
+    expect(w.closeForProjectSwitch()).toBe(0)
+    expect(boundaries()).toHaveLength(1)
+  })
+
+  it('writes one however many times it runs, and none from a second watch of the same record', async () => {
+    const w = watch()
+    start('a')
+    await tick()
+    expect(w.closeForProjectSwitch()).toBe(1)
+    expect(w.closeForProjectSwitch()).toBe(0)
+    expect(watch().closeForProjectSwitch()).toBe(0)
+    expect(boundaries()).toHaveLength(1)
+  })
+
+  it('writes none for a terminal the watch marked as not this machine\'s', async () => {
+    const w = watch()
+    const sentNow = Date.now()
+    dead.add(4242)
+    start('a', { source_timestamp: sentNow })
+    await tick()
+    expect(w.closeForProjectSwitch()).toBe(0)
+    expect(boundaries()).toHaveLength(0)
+  })
+
+  it('the chain verifies with the rows in it', async () => {
+    const w = watch()
+    start('a')
+    await tick()
+    w.closeForProjectSwitch()
+    expect((await verifyChainFullAsync()).ok).toBe(true)
+  })
+})
+
 describe('a result that may still be replayed', () => {
   it('writes nothing while a spooled file names the command', () => {
     start('a')
