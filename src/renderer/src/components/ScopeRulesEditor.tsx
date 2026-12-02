@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { diffConfig } from '../../../core/config-patch'
 import { useI18n } from '../i18n'
 import { isComposing } from '../lib/ime'
-import { parseScopeInput } from '../lib/scopeInput'
+import { isProseLine, parseScopeInput } from '../lib/scopeInput'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 
@@ -51,13 +51,15 @@ async function saveLists(
 /** Pasted text into the two lists. An entry that begins with "!" is an
  *  exclusion; the rest is parsed as Settings parses it. The rejects keep
  *  their "!" so the operator fixes them where they typed them. */
-function splitEntries(text: string): { allow: string[]; exclude: string[]; invalid: string[] } {
-  const tokens = text.split(/[\s,]+/).filter(Boolean)
+function splitEntries(text: string): { allow: string[]; exclude: string[]; invalid: string[]; prose: string[] } {
+  const lines = text.split(/\r?\n/)
+  const prose = lines.filter(isProseLine)
+  const tokens = lines.filter((l) => !isProseLine(l)).join('\n').split(/[\s,]+/).filter(Boolean)
   const plain = tokens.filter((e) => !e.startsWith('!'))
   const bang = tokens.filter((e) => e.startsWith('!')).map((e) => e.slice(1))
   const a = parseScopeInput(plain.join(' '))
   const x = parseScopeInput(bang.join(' '))
-  return { allow: a.valid, exclude: x.valid, invalid: [...a.invalid, ...x.invalid.map((e) => `!${e}`)] }
+  return { allow: a.valid, exclude: x.valid, invalid: [...a.invalid, ...x.invalid.map((e) => `!${e}`)], prose }
 }
 
 type Note =
@@ -72,6 +74,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
   const { t } = useI18n()
   const [draft, setDraft] = useState('')
   const [rejected, setRejected] = useState<string[]>([])
+  const [proseCount, setProseCount] = useState(0)
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
@@ -100,14 +103,16 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     const allow = parsed.allow.filter((e) => !rules.allow.includes(e))
     const exclude = parsed.exclude.filter((e) => !rules.exclude.includes(e))
     const count = allow.length + exclude.length
-    if (count === 0) { setDraft(parsed.invalid.join(' ')); setRejected(parsed.invalid); return }
+    const left = [...(parsed.invalid.length > 0 ? [parsed.invalid.join(' ')] : []), ...parsed.prose].join('\n')
+    if (count === 0) { setDraft(left); setRejected(parsed.invalid); setProseCount(parsed.prose.length); return }
     const after = { allow: [...rules.allow, ...allow], exclude: [...rules.exclude, ...exclude] }
     const saved = await write(raw, after)
     if (!live.current) return
-    if (!saved.ok) { setRejected([]); setNote({ kind: 'notSaved' }); return }
-    // The rejects stay in the box, and only the rejects.
-    setDraft(parsed.invalid.join(' '))
+    if (!saved.ok) { setRejected([]); setProseCount(0); setNote({ kind: 'notSaved' }); return }
+    // The rejects stay in the box, and the lines that read as text; nothing else.
+    setDraft(left)
     setRejected(parsed.invalid)
+    setProseCount(parsed.prose.length)
     setNote({ kind: 'added', count, undo: { before: current, after: saved.after } })
   }
 
@@ -155,12 +160,15 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
       rows={1}
       readOnly={busy}
       value={draft}
-      onChange={(e) => { setDraft(e.target.value); setRejected([]) }}
+      onChange={(e) => { setDraft(e.target.value); setRejected([]); setProseCount(0) }}
       onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); void add() } }}
       className={`mt-2 block w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1 font-mono text-xs text-redlog-text placeholder:text-redlog-text-faint ${FIELD_FOCUS_RING}`}
     />
     {rejected.length > 0 && <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="mt-1 font-mono text-xs text-redlog-warn">
       {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+    </p>}
+    {proseCount > 0 && <p data-testid="list-field-prose" role="status" className="mt-1 text-xs text-redlog-warn">
+      {t('settings.scopeProse', { count: proseCount })}
     </p>}
     {note && <p data-testid="scope-rules-note" role={note.kind === 'notSaved' ? 'alert' : 'status'}
       className={`mt-1 flex flex-wrap items-center gap-2 text-xs ${note.kind === 'notSaved' ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>

@@ -83,6 +83,18 @@ describe('adding', () => {
     expect(screen.getByTestId('list-field-rejected').textContent).toContain('10.0.0.0/33')
   })
 
+  it('a pasted sentence stays in the field with one notice and the other lines are added', async () => {
+    install({ targets: [], excludeTargets: [] })
+    mount()
+    await screen.findByText('Scope is not set')
+    enter('10.0.0.0/8\nTargets from the client: and so on\nweb01')
+    expect(await screen.findByText('Added 2')).toBeTruthy()
+    expect(stored.scope.targets).toEqual(['10.0.0.0/8', 'web01'])
+    expect(input().value).toBe('Targets from the client: and so on')
+    expect(screen.getAllByTestId('list-field-prose')).toHaveLength(1)
+    expect(screen.getByTestId('list-field-prose').textContent).toBe('1 line(s) look like text, not targets, and were left in the box. Put one target per line.')
+  })
+
   it('an entry that begins with "!" is an exclusion', async () => {
     install({ targets: ['a.test'], excludeTargets: [] })
     mount()

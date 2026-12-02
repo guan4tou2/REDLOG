@@ -47,6 +47,22 @@ describe('create project with a scope', () => {
     expect(create.mock.calls[0][1]).toMatchObject({ scope: { targets: ['10.0.0.0/24', '*.acme.test'] } })
   })
 
+  it('adds the targets of a paste, leaves its sentence in the box and says so once', async () => {
+    const { create } = mount()
+    await openCard('Acme')
+    addTo('Authorised targets (IP, CIDR, *.domain)', '10.0.0.0/8\nTargets from the client: and so on\nweb01')
+    const field = screen.getByLabelText('Authorised targets (IP, CIDR, *.domain)') as HTMLTextAreaElement
+    expect(field.value).toBe('Targets from the client: and so on')
+    expect(screen.getAllByTestId('list-field-prose')).toHaveLength(1)
+    expect(screen.getByTestId('list-field-prose').textContent).toBe('1 line(s) look like text, not targets, and were left in the box. Put one target per line.')
+    // The sentence is not a target: creating stops and keeps it in the box, as for a reject.
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+    // And says so: the reject message beside it does, and a blocked create that
+    // only says "left in the box" reads as if the project had been made.
+    expect((await screen.findByTestId('create-project-residual-prose')).textContent).toContain('the project was not created')
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('rejects an entry that could never match, instead of saving a dead rule', async () => {
     const { create } = mount()
     await openCard('Acme')

@@ -218,13 +218,14 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
    *  typed and never added is not dropped on the floor. */
   draft?: string
   onDraftChange?: (draft: string) => void
-  parse?: (text: string) => { valid: string[]; invalid: string[] }
+  parse?: (text: string) => { valid: string[]; invalid: string[]; prose?: string[] }
 }): JSX.Element {
   const { t } = useI18n()
   const [localInput, setLocalInput] = useState(initialDraft)
   const input = draft ?? localInput
   const setInput = (v: string): void => { if (onDraftChange) onDraftChange(v); else setLocalInput(v) }
   const [rejected, setRejected] = useState<string[]>([])
+  const [proseCount, setProseCount] = useState(0)
   const id = useId()
   const rejectedId = `${id}-rejected`
   const draftId = `${id}-draft`
@@ -232,7 +233,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
   // -- not of what is still sitting in the box. A draft is only saved once it
   // is added, so say so while there is one. Not stacked on the rejection
   // message, which already says the same about the entries it names.
-  const hasDraft = input.trim() !== '' && rejected.length === 0
+  const hasDraft = input.trim() !== '' && rejected.length === 0 && proseCount === 0
   const describedBy = [rejected.length > 0 ? rejectedId : null, hasDraft ? draftId : null]
     .filter((v): v is string => v !== null).join(' ') || undefined
 
@@ -246,13 +247,15 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       }
       return
     }
-    const { valid, invalid } = parse(trimmed)
+    const { valid, invalid, prose = [] } = parse(trimmed)
     const added = valid.filter((entry) => !items.includes(entry))
     if (added.length > 0) onChange([...items, ...added])
     setRejected(invalid)
+    setProseCount(prose.length)
     // Leave the rejects in the box, and only the rejects: the operator fixes
-    // them where they typed them instead of retyping the whole paste.
-    setInput(invalid.join(' '))
+    // them where they typed them instead of retyping the whole paste. Lines
+    // that read as text stay too, one per line, as they were written.
+    setInput([...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n'))
   }
 
   return (
@@ -270,7 +273,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
             aria-describedby={describedBy}
             rows={2}
             value={input}
-            onChange={(e) => { setInput(e.target.value); setRejected([]) }}
+            onChange={(e) => { setInput(e.target.value); setRejected([]); setProseCount(0) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposing(e)) { e.preventDefault(); addItem() } }}
             placeholder={placeholder}
             className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono resize-y focus:border-red-500 ${FIELD_FOCUS_RING}`}
@@ -292,6 +295,11 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       {rejected.length > 0 && (
         <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="text-xs text-redlog-warn mb-1 font-mono">
           {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+        </p>
+      )}
+      {proseCount > 0 && (
+        <p data-testid="list-field-prose" role="status" className="text-xs text-redlog-warn mb-1">
+          {t('settings.scopeProse', { count: proseCount })}
         </p>
       )}
       {hasDraft && (
