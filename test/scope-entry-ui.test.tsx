@@ -219,4 +219,20 @@ describe('scope and project identity entry', () => {
     expect(alert.textContent).toContain('IP address, CIDR, hostname or *.domain')
     expect((field as HTMLInputElement).value).toBe('10.0.0.0/33 host:8080')
   })
+  it('leaves a pasted sentence in the box with one notice and adds the rest', () => {
+    const setConfig = vi.fn()
+    const config = {
+      engagement: { id: 'p1' }, operator: { id: 'op', name: 'Operator' },
+      network: { whitelist: [], blacklist: [], checkInterval: 60 },
+      scope: { targets: [], excludeTargets: [], personalDomains: [], scopeFile: '' },
+      screenshot: { quality: 80 }
+    } as unknown as ConfigState
+    render(<I18nProvider><ScopePage config={config} setConfig={setConfig} t={(k: string) => k} /></I18nProvider>)
+    const field = screen.getAllByPlaceholderText('settings.targetsPlaceholder')[0]
+    fireEvent.change(field, { target: { value: '10.0.0.0/8\nTargets from the client: and so on\nweb01' } })
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
+    expect(setConfig.mock.calls[0][0].scope.targets).toEqual(['10.0.0.0/8', 'web01'])
+    expect((field as HTMLTextAreaElement).value).toBe('Targets from the client: and so on')
+    expect(screen.getByTestId('list-field-prose').textContent).toBe('1 line(s) look like text, not targets, and were left in the box. Put one target per line.')
+  })
 })

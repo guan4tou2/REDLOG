@@ -25,11 +25,13 @@ function describeFailure(f: ProfileFailure, t: Translate): string {
 /** Entries still sitting in a scope box when the form is submitted. Valid ones
  *  are taken as if "+" had been pressed; any invalid one stops the create and
  *  is named, because silently dropping it would create a project without a
- *  target the operator typed. */
-function takeResidual(items: string[], draft: string): { items: string[]; invalid: string[] } {
-  if (!draft.trim()) return { items, invalid: [] }
-  const { valid, invalid } = parseScopeInput(draft)
-  return { items: [...items, ...valid.filter((v) => !items.includes(v))], invalid }
+ *  target the operator typed. A line that reads as text stops it the same way
+ *  and stays in the box (`left` is what the box keeps). */
+function takeResidual(items: string[], draft: string): { items: string[]; invalid: string[]; prose: string[]; left: string } {
+  if (!draft.trim()) return { items, invalid: [], prose: [], left: '' }
+  const { valid, invalid, prose } = parseScopeInput(draft)
+  const left = [...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n')
+  return { items: [...items, ...valid.filter((v) => !items.includes(v))], invalid, prose, left }
 }
 
 /** Stitch 01: the create-project dialog. Title bar with a close control, a
@@ -65,6 +67,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
   const [targetDraft, setTargetDraft] = useState('')
   const [excludeDraft, setExcludeDraft] = useState('')
   const [residualInvalid, setResidualInvalid] = useState<string[]>([])
+  const [residualProse, setResidualProse] = useState(0)
 
   // A draft survives closing the dialog (Escape, Cancel, ×): what was typed is
   // still there when it is opened again, as before the dialog had a title bar.
@@ -81,14 +84,17 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
     const tgt = takeResidual(targets, targetDraft)
     const exc = takeResidual(excludes, excludeDraft)
     const invalid = [...tgt.invalid, ...exc.invalid]
-    if (invalid.length > 0) {
+    const prose = tgt.prose.length + exc.prose.length
+    if (invalid.length > 0 || prose > 0) {
       setTargets(tgt.items); setExcludes(exc.items)
-      setTargetDraft(tgt.invalid.join(' ')); setExcludeDraft(exc.invalid.join(' '))
+      setTargetDraft(tgt.left); setExcludeDraft(exc.left)
       setResidualInvalid(invalid)
+      setResidualProse(prose)
       setAdvancedOpen(true)
       return
     }
     setResidualInvalid([])
+    setResidualProse(0)
     setCreateError('')
     createPending.current = true
     setCreating(true)
@@ -194,6 +200,9 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
                   draft={targetDraft} onDraftChange={setTargetDraft} />
                 <ListField label={t('project.excludeLabel')} items={excludes} onChange={setExcludes} placeholder={t('settings.excludePlaceholder')} parse={parseScopeInput}
                   draft={excludeDraft} onDraftChange={setExcludeDraft} />
+                {residualProse > 0 && (
+                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-red-300">{t('project.residualProse', { count: residualProse })}</p>
+                )}
                 {residualInvalid.length > 0 && (
                   <p role="alert" data-testid="create-project-residual" className="text-xs text-red-300">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
                 )}
