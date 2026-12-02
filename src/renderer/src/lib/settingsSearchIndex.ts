@@ -303,7 +303,6 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'firstRun.http.ownBrowser',
     'firstRun.http.captureBrowser',
     'firstRun.http.proxyLead',
-    'firstRun.http.proxyHint',
     'firstRun.http.caDownload',
     'firstRun.http.caLink',
     'firstRun.http.verifyOwn',

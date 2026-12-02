@@ -329,7 +329,6 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
               <code className="font-mono bg-redlog-bg border border-redlog-border rounded px-2 py-1 text-redlog-text">{listenAddress(status.url)}</code>
               <CopyButton text={listenAddress(status.url)} />
             </div>
-            <p className="text-redlog-text-faint">{t('firstRun.http.proxyHint')}</p>
           </div>
           {status.caPath && (
             <div>
