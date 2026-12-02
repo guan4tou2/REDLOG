@@ -135,6 +135,17 @@ select project working directories and explicitly enable the chosen integration.
 
 > **Windows / WSL users** — see [docs/windows-setup.md](docs/windows-setup.md) for PowerShell hooks and WSL integration.
 
+## Screenshots
+
+<table>
+<tr>
+<td width="50%"><a href="docs/screenshots/activity.png"><img src="docs/screenshots/activity.png" alt="Activity" /></a><br/><b>Activity</b> — what was done, in order: commands, HTTP exchanges, AI tool calls and markers in one list, with search across all of them.</td>
+<td width="50%"><a href="docs/screenshots/timeline.png"><img src="docs/screenshots/timeline.png" alt="Timeline" /></a><br/><b>Timeline</b> — the same record on a time axis, with each event's source, target and result.</td>
+</tr>
+</table>
+
+Static renderings of the app's own components with a demo project (`ACME`, `example.test`, documentation address ranges), in the Traditional Chinese interface. They are not captures of a running window: positions on the Timeline's axis are approximate here.
+
 ## Why RedLog
 
 Penetration testers need a tamper-evident record of what they did during an engagement. RedLog runs in the background and records it into a per-project SQLite database, timestamped and hash-chained. What it records, and what it does not, is stated rather than implied:
