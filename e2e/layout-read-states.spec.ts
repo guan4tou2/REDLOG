@@ -282,7 +282,11 @@ test('remaining views distinguish pending, empty, failed and partial reads', asy
       await releaseOne()
       await expect(timelineEmpty).toBeVisible()
       await answer('events:queryPage', emptyPage, true)
-      await openView(page, 'dashboard')
+      // The Timeline is kept mounted once visited (it keeps its rows, scroll and
+      // filter), so leaving and re-entering no longer re-reads. A reload is the
+      // fresh mount that meets the failing channel.
+      await page.reload()
+      await page.waitForLoadState('domcontentloaded')
       await openView(page, 'timeline')
       const timelineError = page.getByTestId('timeline-load-failed')
       await expect(timelineError).toBeVisible()
