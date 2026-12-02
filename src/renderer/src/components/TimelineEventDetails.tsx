@@ -287,7 +287,7 @@ export function AgentTurnDetail(
   const pairedCallStr = pairedCallInput ? safePretty(pairedCallInput) : ''
 
   if (projectId && eventId && reader && reader.mode !== 'closed') return (
-    <div className="mt-2"><EventContentReader key={eventId} projectId={projectId} eventId={eventId}
+    <div className="mt-2"><EventContentReader key={eventId} projectId={projectId} eventId={eventId} agentSource
       expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} /></div>
   )
 

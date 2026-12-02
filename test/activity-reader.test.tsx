@@ -21,7 +21,7 @@ const summary = (id: string, anchor = ev(id)) => ({
 
 const api = { activityPage: vi.fn(), activityMembers: vi.fn() }
 const onOpen = vi.fn()
-function mount(items: ReturnType<typeof summary>[], over: { hasMore?: boolean } = {}): void {
+function mount(items: ReturnType<typeof summary>[], over: { hasMore?: boolean; fields?: unknown[] } = {}): void {
   api.activityPage.mockResolvedValueOnce({ items, hasMore: over.hasMore ?? false, nextCursor: over.hasMore ? 'next' : null, totalGroups: items.length, totalMatches: items.length, snapshot: {} })
   api.activityMembers.mockImplementation(({ ref }: { ref: { id: string } }) => Promise.resolve({
     items: [{ event: items.find((i) => i.id === ref.id)?.anchor ?? ev(ref.id), matched: true }], hasMore: false, nextCursor: null, sourceCount: 1, matchedCount: 1, snapshot: {}
@@ -29,7 +29,7 @@ function mount(items: ReturnType<typeof summary>[], over: { hasMore?: boolean } 
   ;(window as any).redlog = {
     config: { get: vi.fn().mockResolvedValue({ engagement: { id: 'p' } }) },
     events: { onNewBatch: () => () => {}, ...api },
-    content: { list: vi.fn().mockResolvedValue({ ok: true, value: [] }), read: vi.fn() }
+    content: { list: vi.fn().mockResolvedValue({ ok: true, value: over.fields ?? [] }), read: vi.fn() }
   }
   // The scroll area the page gives the list (SearchPanel's), which the Reader shares.
   render(<div data-testid="search-results"><ActivityResults onOpen={onOpen} request={{ parsed: { text: '', conditions: [], tokens: [] } } as any} /></div>)
@@ -397,4 +397,28 @@ it('gives the list its keys back when the open row is gone after a refresh that 
   // The list answers the arrows again.
   fireEvent.keyDown(screen.getByTestId('activity-list'), { key: 'ArrowDown' })
   expect(only.getAttribute('aria-selected')).toBe('true')
+})
+
+// A tool result in an agent's transcript is what the agent says the tool
+// returned, not output RedLog captured. The label says so; output from any
+// other source keeps the plain one.
+const outputField = { field: 'output', status: 'available', ref: { projectId: 'p', eventId: 'x', field: 'output', version: 'v' }, bytes: 4, format: 'utf8', capture: 'unknown' }
+
+it('labels an agent tool result as reported by the agent, in the tab and in the field picker', async () => {
+  const toolResult = ev('r', { agentType: 'agent', data: { subtype: 'tool_result', output: 'done' } })
+  mount([summary('r', toolResult)], { fields: [outputField] })
+  await open()
+  expect((await screen.findByTestId('reader-source-tab')).textContent).toContain('content.field.output_agent')
+  const picker = await screen.findByRole('combobox')
+  expect(picker.textContent).toContain('content.field.output_agent')
+  expect(picker.textContent).not.toMatch(/content\.field\.output(?!_agent)/)
+})
+
+it('keeps the plain tool-result label for output that did not come from an agent', async () => {
+  const shellOutput = ev('s', { data: { subtype: 'command_end', command: 's', output: 'done' } })
+  mount([summary('s', shellOutput)], { fields: [outputField] })
+  await open()
+  const picker = await screen.findByRole('combobox')
+  expect(picker.textContent).toContain('content.field.output')
+  expect(picker.textContent).not.toContain('content.field.output_agent')
 })

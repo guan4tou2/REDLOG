@@ -14,6 +14,7 @@ import { IconButton } from './IconButton'
 import { ActivityRowStatic } from './ActivityRow'
 import { EventContentReader } from './EventContentReader'
 import { commandReaderProps } from '../lib/commandOutputNote'
+import { isAgentEvent } from '../lib/timelineEvents'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 
@@ -25,7 +26,7 @@ export function sourceLabel(event: RedLogEvent, t: T): string {
   const what = subtype === 'command_start' ? t('content.field.command')
     : subtype === 'command_end' ? t('activity.commandResult')
       : subtype === 'tool_call' ? t('content.field.tool_input')
-        : subtype === 'tool_result' ? t('content.field.output')
+        : subtype === 'tool_result' ? t(isAgentEvent(event) ? 'content.field.output_agent' : 'content.field.output')
           : subtype === SCOPE_VIOLATION_SUBTYPE ? eventTitle(event, t) : subtype
   return `${what} · ${formatWhen(event.timestamp, { seconds: true })}`
 }
@@ -150,7 +151,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
       </div>
       {sources.filter(source => visited.has(source.event.id) || source.event.id === current.event.id).map(source =>
         <div key={source.event.id} hidden={source.event.id !== current.event.id}>
-          <EventContentReader active={active} projectId={request.projectId} eventId={source.event.id} {...commandReaderProps(source.event)} />
+          <EventContentReader active={active} projectId={request.projectId} eventId={source.event.id} agentSource={isAgentEvent(source.event)} {...commandReaderProps(source.event)} />
         </div>)}
       <EventFacts event={current.event} t={t} />
     </>}

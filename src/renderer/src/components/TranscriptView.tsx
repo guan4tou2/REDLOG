@@ -21,6 +21,8 @@ import { QueryReadout } from './QueryReadout'
 import { AlignLeft, ArrowUpRight } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
+import { narrowsEvents } from '../lib/filterNarrowing'
+import { isAgentEvent } from '../lib/timelineEvents'
 import { blockToMarkdown } from '../lib/transcriptSnippet'
 import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
 import { EventContentReader } from './EventContentReader'
@@ -416,7 +418,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   sessionExport?: Extract<ExportRequest['subset'],{kind:'session'}>
 }): JSX.Element {
   const { t } = useI18n()
-  const { filter: sharedFilter } = useSharedFilter()
+  const { filter: sharedFilter, clearAll: clearSharedConditions } = useSharedFilter()
   const unsupportedExport = useMemo<ExportRequest>(() => ({ format: 'json', subset: { kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter) } }), [sharedFilter])
   // Blocks and pair completion are not a raw event predicate.
   useContributeExport(active ? sessionExport ? {label:t('activity.export.session'),request:{format:'json',subset:sessionExport}} : { label: t('export.current'), request: unsupportedExport, disabledReason: t('export.transcriptLimit') } : null)
@@ -651,6 +653,14 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     try { localStorage.setItem('redlog.transcript.order', v ? 'oldest' : 'newest') } catch { /* order is a convenience only */ }
     return !v
   })
+  // An empty page owes that to the conditions when any narrows it: the shared
+  // bar's, a kind chip, or a typed query. Only the first two, and the Transcript's own query box, can be cleared
+  // from here; a query handed in by the workspace is cleared in its own bar.
+  const narrowedByBar = narrowsEvents(toEventFilter(sharedFilter))
+  const clearable = narrowedByBar || kinds.size > 0 || (externalQuery === undefined && query !== '')
+  const narrowedHere = clearable || activeQuery.trim() !== ''
+  const clearConditions = (): void => { clearSharedConditions(); setKinds(new Set()); setQuery('') }
+
   // Render order only: everything else stays oldest first.
   const displayed = useMemo(() => (newestFirst ? [...shown].reverse() : shown), [shown, newestFirst])
 
@@ -831,6 +841,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 })}
               />
             )
+            : narrowedHere
+            ? (
+              <p data-testid="transcript-empty-filtered" role="status" className="text-sm text-redlog-text-faint">
+                {t('search.noEventsFiltered')}
+                {clearable && <Button size="compact" level="quiet" data-testid="transcript-clear-conditions" className="ml-2" onClick={clearConditions}>{t('filter.clearAll')}</Button>}
+              </p>
+            )
             : (
               <EmptyState
                 icon={AlignLeft}
@@ -1005,7 +1022,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     return next
                   })}>{t('content.savedContent')}</Button>
                 <div hidden={!readerOpen}>
-                  {readerOpen && <EventContentReader active={active} projectId={savedSource.engagementId!} eventId={savedSource.id} {...commandReaderProps(savedSource)} />}
+                  {readerOpen && <EventContentReader active={active} projectId={savedSource.engagementId!} eventId={savedSource.id} agentSource={isAgentEvent(savedSource)} {...commandReaderProps(savedSource)} />}
                 </div>
               </div>}
             </div>

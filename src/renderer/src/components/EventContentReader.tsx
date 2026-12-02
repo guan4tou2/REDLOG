@@ -182,13 +182,16 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
 export type ReaderMode = 'closed' | 'inline' | 'expanded'
 export interface ReaderControl { mode: ReaderMode; setMode: (mode: ReaderMode) => void }
 
-export function EventContentReader({ projectId, eventId, active = true, anchor, find, expanded: expandedProp, onExpandedChange, outputState, commandData }: { projectId: string; eventId: string; active?: boolean; anchor?: ContentAnchor
+export function EventContentReader({ projectId, eventId, active = true, anchor, find, expanded: expandedProp, onExpandedChange, outputState, commandData, agentSource }: { projectId: string; eventId: string; active?: boolean; anchor?: ContentAnchor
   /** Text to open each field at, through the reader's own Find. */
   find?: string
   expanded?: boolean; onExpandedChange?: (expanded: boolean) => void
   /** A shell command's output state: an empty stdout/stderr is only "no
    *  content" when the producer said so (report 10, A.4 #1). */
-  outputState?: CommandOutputState; commandData?: Record<string, unknown> }): JSX.Element {
+  outputState?: CommandOutputState; commandData?: Record<string, unknown>
+  /** The event is an AI agent's. Its `output` is what the agent's transcript
+   *  says the tool returned, and the label says so. */
+  agentSource?: boolean }): JSX.Element {
   const { t } = useI18n()
   const outputEmptyKey = outputState && !['inline', 'saved', 'recorded'].includes(outputState) ? OUTPUT_NOTE_KEY[outputState] : undefined
   const streamId = commandData && streamedCommandId(commandData)
@@ -235,7 +238,7 @@ export function EventContentReader({ projectId, eventId, active = true, anchor, 
     {(current || streamId) && <div className="flex flex-wrap gap-2 items-center">
       <Button size="compact" level="quiet" onClick={()=>setExpanded(!expanded)}>{t(expanded?'content.collapseReader':'content.expandReader')}</Button>
       {current && <select aria-label={t('content.field')} value={current.field} onChange={e => setSelected(e.target.value)} className="max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1 text-sm">
-        {visibleFields?.map(f => <option key={f.field} value={f.field}>{f.storage === 'terminal-cast' || f.merged ? t('content.terminalOutput') : t(`content.field.${f.field}`)}</option>)}
+        {visibleFields?.map(f => <option key={f.field} value={f.field}>{f.storage === 'terminal-cast' || f.merged ? t('content.terminalOutput') : t(agentSource && f.field === 'output' ? 'content.field.output_agent' : `content.field.${f.field}`)}</option>)}
       </select>}
     </div>}
     {streamId && <div className="min-w-0 space-y-2" aria-busy={stream.state.phase === 'loading'}>
