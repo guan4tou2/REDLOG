@@ -153,6 +153,12 @@ it('does not repeat the kind mark or the exit code in the content', async () => 
   // The tooltip is for a truncated row, so it is the same text.
   for (const c of content) expect(c.getAttribute('title')).toBe(c.textContent)
   expect(screen.getAllByTestId('activity-result').map((r) => r.textContent)).toEqual(['', 'activity.result.failed {"code":7}', '', '', ''])
+  // An exit code is a numeric status: amber, never danger red (UIUX-STANDARD
+  // line 74). The word beside it keeps the medium weight.
+  const failed = screen.getAllByTestId('activity-result')[1]
+  expect(failed.className).toContain('font-medium')
+  expect(failed.className).toContain('text-redlog-warn')
+  expect(failed.className).not.toContain('text-red-300')
 })
 
 // The glyph comes from the activity's kind, never from comparing event types.
@@ -194,6 +200,21 @@ it('offers no export scope in the expanded row, and keeps its four things', asyn
   expect(screen.getByTestId('activity-locate')).toBeTruthy()
   expect(screen.getByTestId('activity-around-toggle')).toBeTruthy()
   expect(screen.getByTestId('activity-summary-meta').textContent).toBe('activity.summary.sources {"count":3}')
+})
+
+// A code in the signal range is the shell's 128 + N: the row shows the code
+// alone, in the same amber, and says the convention in its title. No word and
+// no medium weight, because RedLog does not know whether the operator ended it.
+it('shows a signal exit as the bare code, without the word failed', async () => {
+  mount([summary('a', { result: { exitCode: 130 } })])
+  await screen.findByTestId('activity-row')
+  const cell = screen.getByTestId('activity-result')
+  // The visible text is the bare code; the sentence is the accessible name.
+  expect(cell.querySelector('[aria-hidden="true"]')?.textContent).toBe('130')
+  expect(cell.querySelector('.sr-only')?.textContent).toMatch(/^activity\.result\.signalNamed/)
+  expect(cell.className).toContain('text-redlog-warn')
+  expect(cell.className).not.toContain('font-medium')
+  expect(cell.getAttribute('title')).toMatch(/^activity\.result\.signalNamed/)
 })
 
 // A row keeps one height whatever its result says: the result cell cannot

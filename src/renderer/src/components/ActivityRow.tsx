@@ -66,7 +66,7 @@ export function ActivityRowCells({ item, filtering, place }: { item: ActivitySum
     <span data-testid={ids.target} title={target ?? undefined} className={listRow.target}>{target ?? ''}</span>
     {/* A failure carries a word as well as its colour; success is the
         code alone; a state not known shows nothing (lib/commandStatus). */}
-    <span data-testid={ids.result} title={r?.title} className={`overflow-hidden text-ellipsis whitespace-nowrap text-right font-mono tabular-nums ${r?.tone === 'fail' ? 'font-medium text-red-300' : r?.tone === 'neutral' ? 'text-amber-300' : 'text-redlog-text-dim'}`}>
+    <span data-testid={ids.result} title={r?.title} className={`overflow-hidden text-ellipsis whitespace-nowrap text-right font-mono tabular-nums ${r?.tone === 'fail' ? 'font-medium text-redlog-warn' : r?.tone === 'neutral' ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>
       {r && r.title && r.title !== r.text ? <><span aria-hidden="true">{r.text}</span><span className="sr-only">{r.title}</span></> : r?.text ?? ''}
     </span>
     <span data-testid={ids.source} title={source} className="min-w-0 truncate text-right text-redlog-text-faint">{source}</span>

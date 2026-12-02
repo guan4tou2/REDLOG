@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { activityResultLabel } from '../src/renderer/src/lib/commandStatus'
+import { activityResultLabel, exitSignalHint } from '../src/renderer/src/lib/commandStatus'
 import { CommandUnfinishedNote } from '../src/renderer/src/components/TimelineEventDetails'
 import { I18nProvider } from '../src/renderer/src/i18n'
 
@@ -20,6 +20,26 @@ describe('activityResultLabel', () => {
   it('says failure with a word and the code, titled with the same', () => {
     expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: 127 } }, t))
       .toEqual({ text: 'activity.result.failed{"code":127}', title: 'activity.result.failed{"code":127}', tone: 'fail' })
+  })
+  // 2026-12-02: a code in the signal range is the shell's 128 + N, not a
+  // failure the operator asked for. The row shows the bare code and says the
+  // convention in its title, because RedLog records the code, not the signal.
+  it('shows a signal exit as the bare code, with the convention as its title', () => {
+    expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: 130 } }, t))
+      .toEqual({ text: '130', title: 'activity.result.signalNamed{"n":2,"name":"SIGINT"}', tone: 'neutral' })
+  })
+  it('takes both ends of the signal range, and names a signal only when it has one', () => {
+    expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: 129 } }, t))
+      .toEqual({ text: '129', title: 'activity.result.signalNamed{"n":1,"name":"SIGHUP"}', tone: 'neutral' })
+    // 159 is 128 + 31, which has no name in the shared table.
+    expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: 159 } }, t))
+      .toEqual({ text: '159', title: 'activity.result.signal{"n":31}', tone: 'neutral' })
+  })
+  it('leaves the codes just outside the range as failures', () => {
+    for (const code of [128, 160]) {
+      expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: code } }, t), String(code))
+        .toEqual({ text: `activity.result.failed{"code":${code}}`, title: `activity.result.failed{"code":${code}}`, tone: 'fail' })
+    }
   })
   it('shortens ended-without-a-code, and keeps the sentence as the title', () => {
     expect(activityResultLabel({ kind: 'command', state: 'paired', result: { exitCode: null } }, t))
@@ -48,6 +68,14 @@ describe('activityResultLabel', () => {
   it('leaves other kinds alone', () => {
     expect(activityResultLabel({ kind: 'tool', state: 'call-only' }, t)).toBeNull()
     expect(activityResultLabel({ kind: 'http', state: 'paired' }, t)).toBeNull()
+  })
+})
+
+describe('exitSignalHint', () => {
+  it('says nothing outside the signal range, or for no code at all', () => {
+    expect(exitSignalHint(0, t)).toBeUndefined()
+    expect(exitSignalHint(null, t)).toBeUndefined()
+    expect(exitSignalHint(undefined, t)).toBeUndefined()
   })
 })
 
