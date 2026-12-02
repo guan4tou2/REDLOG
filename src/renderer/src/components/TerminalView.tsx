@@ -12,9 +12,10 @@ import { castHistory, endedRecording, type CastHistory, type EndedRecording } fr
 import { usePersistentState } from '../lib/usePersistentState'
 import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
+import { createSetupHold, type SetupHold } from '../lib/terminalSetupHold'
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
 import { confirmGraded } from './ConfirmDialog'
-import { isMac } from '../lib/platform'
+import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 
 interface Tab {
@@ -61,6 +62,8 @@ interface PaneRuntime {
   castState: TerminalCastState | null
   unhookedShell: string | null
   shellLabel?: string
+  /** Holds back the setup line of a freshly spawned pane; null for an adopted one. */
+  setupHold: SetupHold | null
   handlers: { pid: (pid: number, shellLabel?: string) => void; state: (state: TerminalCastState) => void; exit: () => void; unhooked: (shell: string | null) => void; spawnFailed: (error: string) => void } | null
   dispose: () => void
 }
@@ -563,6 +566,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               fontSize={fontSize}
               onSearch={() => setSearchOpen(true)}
               shellId={tab.shellId}
+              adopted={tab.pid > 0}
               ended={tab.alive ? undefined : endedRecording(tab.castHistory ?? {})}
               onPid={(pid, shellLabel) => setTabs((prev) => prev.map((t) => t.id === tab.id ? withShell({ ...t, pid }, shellLabel, prev) : t))}
               onCastState={(state) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, castRecording: state.recording, castTruncated: state.castTruncated, castPaused: state.paused, ...(state.paused ? { running: undefined } : {}), recordingReason: state.recordingReason, recordingError: state.recordingError, castHistory: recordCastState(tab.id, state) } : t))}
@@ -663,10 +667,12 @@ function gapLine(t: (key: string, vars?: Record<string, string | number>) => str
   return null
 }
 
-function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, onUnhooked, fontSize, onSearch, onSearchAddon }: {
+function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState, onExit, onUnhooked, fontSize, onSearch, onSearchAddon }: {
   id: string
   active: boolean
   shellId?: string
+  /** The shell was already running when this view mounted (re-attached, not spawned). */
+  adopted: boolean
   /** Undefined while the shell runs; once it has ended, what its recording went through. */
   ended: EndedRecording | undefined
   onPid: (pid: number, shellLabel?: string) => void
@@ -808,7 +814,7 @@ function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, 
     const updateCastState = (state: TerminalCastState): void => { setRecordingState(state); onCastState(state) }
     const runtime: PaneRuntime = retained ?? {
       term, fit: fitAddon, search: searchAddon, alive: true, pid: 0,
-      castState: null, unhookedShell: null, handlers: null, dispose: () => {}
+      castState: null, unhookedShell: null, setupHold: null, handlers: null, dispose: () => {}
     }
     runtime.handlers = { pid: onPid, state: updateCastState, exit: onExit, unhooked: (shell) => { setUnhookedShell(shell); onUnhooked(shell) }, spawnFailed: setSpawnError }
     if (!retained) {
@@ -818,9 +824,19 @@ function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, 
       // Flow control: main pauses the pty while too much output is unparsed
       // here, so each write reports back once xterm has parsed it.
       const ack = createAckBatcher((chars) => window.redlog.terminal.ack?.(id, chars))
-      const unsubData = window.redlog.terminal.onData(id, data => term.write(data, () => ack(data.length)))
+      // A pane the app has just spawned gets RedLog's own setup line from the
+      // pty; its display is held until that line's clear. An adopted pane
+      // (replay of a running shell) and any pane on Windows, where the clear
+      // sequences are not recorded, are drawn as they come.
+      const hold = adopted || isWindows ? null : createSetupHold({ write: (d, done) => term.write(d, done), ack })
+      runtime.setupHold = hold
+      const unsubData = window.redlog.terminal.onData(id, data => {
+        if (hold) hold.push(data)
+        else term.write(data, () => ack(data.length))
+      })
       const unsubExit = window.redlog.terminal.onExit(id, () => {
         runtime.alive = false
+        hold?.release()
         term.write('\r\n\x1b[90m[process exited]\x1b[0m\r\n')
         if (runtime.handlers) runtime.handlers.exit()
         else disposePaneRuntime(id)
@@ -831,7 +847,7 @@ function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, 
       })
       const input = term.onData(data => window.redlog.terminal.write(id, data))
       const resize = term.onResize(({ cols, rows }) => window.redlog.terminal.resize(id, cols, rows))
-      runtime.dispose = () => { unsubData(); unsubExit(); unsubCast?.(); input.dispose(); resize.dispose(); term.dispose() }
+      runtime.dispose = () => { hold?.dispose(); unsubData(); unsubExit(); unsubCast?.(); input.dispose(); resize.dispose(); term.dispose() }
     } else {
       onPid(runtime.pid, runtime.shellLabel)
       if (runtime.castState) updateCastState(runtime.castState)
@@ -881,12 +897,15 @@ function TerminalPane({ id, active, shellId, ended, onPid, onCastState, onExit, 
           runtime.shellLabel = r.shellLabel
           runtime.castState = r
           runtime.unhookedShell = r.hookSourced ? null : r.shell
+          // No setup line was sent to a pane that takes no hook.
+          if (!r.hookSourced) runtime.setupHold?.release()
           runtime.handlers?.pid(r.pid, r.shellLabel)
           runtime.handlers?.state(r)
           runtime.handlers?.unhooked(runtime.unhookedShell)
         })
         .catch(error => {
           runtime.alive = false
+          runtime.setupHold?.release()
           runtime.castState = { recording: false, castTruncated: false, paused: false, recordingReason: 'recording-failed', recordingError: String(error) }
           runtime.handlers?.spawnFailed(String(error))
           runtime.handlers?.state(runtime.castState)
