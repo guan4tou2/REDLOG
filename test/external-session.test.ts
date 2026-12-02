@@ -149,14 +149,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     expect(r.events.filter(e => e.subtype === 'session_output').map(e => e.stdout).join('')).toContain('PTY_OK')
     expect(new Set(r.identities)).toEqual(new Set(['project-a']))
     expect(new Set(r.events.map(e => e.terminalId)).size).toBe(1)
-  })
-
-  // #873: the whole connection is one entry. A command typed inside it is text
-  // in that entry, not a record of its own, so a `curl` run inside it produces
-  // no target, scope or HTTP event. The one line printed before the shell starts
-  // is the only place the operator can learn that boundary.
-  socketIt('says the whole session is one entry, not one per command typed inside', async () => {
-    const r = await session(1024, false, ['/bin/echo', 'one-entry'])
+    // #873: the whole connection is one entry. A command typed inside it is
+    // text in that entry, not a record of its own, so a `curl` run inside it
+    // produces no target, scope or HTTP event. The one line printed before the
+    // session starts is the only place the operator can learn that boundary.
+    // (Asserted here rather than in a case of its own: this block skips on
+    // Windows, and a new case would be one more skip there.)
     const line = '[redlog] recording the whole session as one entry, not one per command typed inside; exit the shell to finish'
     expect(r.diagnostic.split(line)).toHaveLength(2)
     expect(r.diagnostic).not.toContain('merged output only')
