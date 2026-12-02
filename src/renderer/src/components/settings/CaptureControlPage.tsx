@@ -90,7 +90,6 @@ export default function CaptureControlPage({
             onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, ignorePatterns: items } })}
             placeholder={t('settings.fileWatcherIgnorePlaceholder')}
           />
-          <p className="text-xs text-redlog-text-faint">{t('settings.fileWatcherIgnoreHint')}</p>
         </PackMember>
 
         <PackMember
