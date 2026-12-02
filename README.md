@@ -232,7 +232,7 @@ Built-in English and Traditional Chinese (zh-TW). Locale files in `src/renderer/
 
 ## AI Agent Integration
 
-Claude Code is the first conversation workflow, followed by Codex. Install the selected RedLog capture integration in **Settings ▸ Other capture sources ▸ AI conversations**, select its project working directories, then enable new conversations. Installation alone does not start capture or import history. Supported local transcripts supply user messages, AI replies and tool calls/results. This does not cover Claude desktop/web conversations or promise hidden reasoning and image attachments.
+Claude Code is the first conversation workflow, followed by Codex. Install the selected RedLog capture integration in **Settings ▸ AI agent capture**, select its project working directories, then enable new conversations. Installation alone does not start capture or import history. Supported local transcripts supply user messages, AI replies and tool calls/results. This does not cover Claude desktop/web conversations or promise hidden reasoning and image attachments.
 
 **What the raw copy holds.** Besides the structured events, RedLog keeps each authorized conversation byte for byte in `agent-transcripts/*.jsonl`. That copy is the agent's transcript as written, not the redacted event preview. It may include thinking, unredacted credentials, tool input and output, and the contents of files outside the working directory that the agent read. **Include thinking blocks** only decides whether thinking becomes a structured event; the raw copy keeps it either way. Nothing is saved while capture is paused or disabled, and resuming does not backfill what was skipped. Saving, display and export are authorized separately. No export screen includes the raw copy today; the bundle writer accepts it only as a separate opt-in, and refuses it alongside a plan-approved selection or time/session range, because a transcript is a whole file that cannot be trimmed to selected events, and alongside scope masking, a snapshot, personal domains or any event marked Exclude from export, because the raw copy is neither masked nor trimmed. When it is included, the bundle manifest lists every transcript with its SHA-256 and byte count under `rawAgentTranscripts`, marked `redacted: false`.
 
@@ -242,7 +242,7 @@ Shell hooks record terminal commands separately; a shell hook alone does not cap
 
 Connect your interactive terminal to record its commands and supported output. Non-interactive shells spawned by AI tools may not load shell hooks; use the optional AI transcript integration for their conversation and source-reported tool results.
 
-> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration in Settings ▸ Other capture sources ▸ AI conversations, add project working directories, then explicitly enable it to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
+> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration in Settings ▸ AI agent capture, add project working directories, then explicitly enable it to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
 
 **Any agent via shell hook (zsh/bash):**
 
@@ -389,7 +389,7 @@ Changes are hot-reloaded — no restart needed.
 
 Export your project config as a `.yaml` or `.json` profile:
 
-1. **Export**: Settings → Team Profile Sync → Export Profile
+1. **Export**: Settings ▸ Project & scope ▸ Export profile
 2. **Import**: Project Picker → New project → Import Profile. Importing replaces what an earlier import set (fields the file leaves out return to the defaults); a file that cannot be used is refused with the reason and leaves your current choice as it was; **Clear imported settings** drops it
 3. Share the file with teammates — they import it when creating a new project
 
