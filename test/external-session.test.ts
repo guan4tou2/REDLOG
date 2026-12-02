@@ -151,6 +151,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     expect(new Set(r.events.map(e => e.terminalId)).size).toBe(1)
   })
 
+  // #873: the whole connection is one entry. A command typed inside it is text
+  // in that entry, not a record of its own, so a `curl` run inside it produces
+  // no target, scope or HTTP event. The one line printed before the shell starts
+  // is the only place the operator can learn that boundary.
+  socketIt('says the whole session is one entry, not one per command typed inside', async () => {
+    const r = await session(1024, false, ['/bin/echo', 'one-entry'])
+    const line = '[redlog] recording the whole session as one entry, not one per command typed inside; exit the shell to finish'
+    expect(r.diagnostic.split(line)).toHaveLength(2)
+    expect(r.diagnostic).not.toContain('merged output only')
+  })
+
   // #296. `ssh host 'sleep 20'` was recorded as `ssh host sleep 20`, which is a
   // different command: the operator's own quoting is what says where one
   // argument ends. The record has to be one that could be pasted back.
