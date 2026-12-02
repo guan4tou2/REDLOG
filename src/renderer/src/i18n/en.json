@@ -455,7 +455,6 @@
   "settings.fileWatcherPathsPlaceholder": "/absolute/path or **/*.pdf",
   "settings.fileWatcherIgnore": "Additional ignore patterns",
   "settings.fileWatcherIgnorePlaceholder": "**/vendor/**",
-  "settings.fileWatcherIgnoreHint": "Gitignore-style globs on top of the built-in defaults. One per line.",
   "settings.processMonitorGroup": "Process monitor (spawn tree)",
   "settings.processMonitorIgnore": "Extra commands to ignore",
   "settings.processMonitorIgnorePlaceholder": "cargo",

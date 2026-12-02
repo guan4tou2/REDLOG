@@ -190,7 +190,6 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.fileWatcherPathsPlaceholder',
     'settings.fileWatcherIgnore',
     'settings.fileWatcherIgnorePlaceholder',
-    'settings.fileWatcherIgnoreHint',
     'settings.processMonitorGroup',
     'settings.processMonitorIgnore',
     'settings.processMonitorIgnorePlaceholder',
