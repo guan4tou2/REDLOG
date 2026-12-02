@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Spec 069 T019 (dashboard): the page's header, the record summary with its
+// Spec 069 T019 (dashboard): the page's title-only header, the record summary with its
 // chain / local-only / anchor breakdown, the network card and the project
 // summary. Each block says only what its data says.
 
@@ -46,12 +46,17 @@ beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en'); _resetCap
 afterEach(() => { cleanup(); window.localStorage.clear() })
 
 describe('dashboard header', () => {
-  it('names the page, says how to read every status, and carries no status of its own', async () => {
+  it('names the page and nothing else; freshness stays on the capture card, not in a standing note', async () => {
     install(); show()
     const header = await screen.findByTestId('dashboard-header')
     expect(header.querySelector('h1')?.textContent).toBe('Dashboard')
-    expect(header.textContent).toContain('OVERVIEW')
-    expect(screen.getByTestId('dashboard-freshness-note').textContent).toBe('Each status is as its source last reported it')
+    expect(header.textContent).toBe('Dashboard')
+    expect(screen.queryByTestId('dashboard-freshness-note')).toBeNull()
+    expect(document.body.textContent).not.toContain('OVERVIEW')
+    // The two places that state freshness: the per-source age cell and the card's subline.
+    expect(await screen.findByTestId('capture-core-commands-age')).toBeTruthy()
+    expect(screen.getByTestId('capture-core-http-age')).toBeTruthy()
+    expect(screen.getByTestId('capture-subline').textContent?.length).toBeGreaterThan(0)
   })
 })
 
