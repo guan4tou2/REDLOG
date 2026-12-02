@@ -251,15 +251,8 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
 
   return (
     <div className="p-pad overflow-auto h-full"><div className={`${PAGE_BODY} space-y-section`}>
-      <div data-testid="dashboard-header" className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          {/* The small label and the hint give way when the window is short, as on the evidence page. */}
-          <p className="hidden text-xs font-semibold tracking-[0.15em] text-redlog-accent [@media(min-height:640px)]:block">{t('dashboard.eyebrow')}</p>
-          <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.dashboard')}</h1>
-          <p className="mt-1 hidden text-xs text-redlog-text-dim [@media(min-height:640px)]:block">{t('dashboard.hint')}</p>
-        </div>
-        {/* Says how to read every status on the page; carries no status itself. */}
-        <p data-testid="dashboard-freshness-note" className="rounded border border-redlog-border px-2 py-1 text-xs text-redlog-text-dim">{t('dashboard.freshnessNote')}</p>
+      <div data-testid="dashboard-header">
+        <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.dashboard')}</h1>
       </div>
       {/* First, and above the capture card: what is wrong now outranks what is
           merely true now. Renders nothing when nothing is wrong. */}
