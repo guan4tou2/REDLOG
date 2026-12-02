@@ -165,3 +165,21 @@ it('11: Escape returns from details and yields to a visible modal', async () => 
   fireEvent.click(row)
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note (optional)' }).value).toBe('unsaved draft')
 })
+
+// A page kept hidden behind the Timeline (lib/keptOrigin.ts) is told it is not
+// active: it takes no Escape, and its open detail waits for the way back.
+it('takes no Escape while it is not the active page, and keeps its detail open', async () => {
+  const view = (active: boolean): JSX.Element => <I18nProvider><BookmarksView active={active} /></I18nProvider>
+  const { rerender } = render(view(true))
+  fireEvent.click(await screen.findByText('Current mark'))
+  rerender(view(false))
+  const hidden = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { window.dispatchEvent(hidden) })
+  expect(hidden.defaultPrevented).toBe(false)
+  expect(screen.getByTestId('bookmarks-back')).toBeTruthy()
+  rerender(view(true))
+  const shown = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { window.dispatchEvent(shown) })
+  expect(shown.defaultPrevented).toBe(true)
+  expect(screen.queryByTestId('bookmarks-back')).toBeNull()
+})
