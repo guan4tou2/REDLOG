@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useReadState } from './readState'
 import type { RedLogEvent } from '../../../core/db/events'
+import { mergedOutput } from '../../../core/content-contract'
 
 export const isCommandStreamChunk = (e: RedLogEvent): boolean =>
   e.agentType === 'shell' && e.data.subtype === 'command_output' && (e.data.late === true || e.data.streamed === true) && typeof e.data.command_id === 'string'
@@ -12,6 +13,8 @@ export const isCommandStreamChunk = (e: RedLogEvent): boolean =>
 export interface LateOutputSummary {
   stdout: string
   stderr: string
+  /** The chunks are marked as one merged terminal stream: the text is in `stdout`. */
+  merged: boolean
   /** Output segments in sequence order. Null is an observed sequence gap. */
   segments: Array<string | null>
   /** `running`: no final row yet. `incomplete`: finished, but bytes were lost. */
@@ -39,6 +42,7 @@ export function summarizeLateOutput(rows: Array<{ data: Record<string, unknown> 
   return {
     stdout: text('stdout'),
     stderr: text('stderr'),
+    merged: rows.some(c => mergedOutput(c.data)),
     segments,
     state: hasMore ? 'preview' : !last ? 'running' : (last.data.truncated === true || lostBytes > 0 || segments.includes(null) ? 'incomplete' : 'done'),
     lateBytes: Number(last?.data.late_bytes ?? 0),

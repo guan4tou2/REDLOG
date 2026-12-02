@@ -112,6 +112,7 @@
   "shell:command_end#relay-complete": "$ nmap -oN scan.txt 10.0.0.5 → exit 0",
   "shell:command_end#relay-complete-empty": "$ true → exit 0",
   "shell:command_end#relay-drain-timeout": "$ nmap -oN scan.txt 10.0.0.5 → exit 0",
+  "shell:command_end#relay-merged": "$ nmap -oN scan.txt 10.0.0.5 → exit 0",
   "shell:command_end#relay-not-captured": "$ vim notes → exit 0",
   "shell:command_end#relay-partial-background": "$ ping -c 100 t & → exit 0",
   "shell:command_end#relay-partial-streamed": "$ tail -f log → exit 0",

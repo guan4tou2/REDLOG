@@ -112,6 +112,7 @@
   "shell:command_end#relay-complete": "shell",
   "shell:command_end#relay-complete-empty": "shell",
   "shell:command_end#relay-drain-timeout": "shell",
+  "shell:command_end#relay-merged": "shell",
   "shell:command_end#relay-not-captured": "shell",
   "shell:command_end#relay-partial-background": "shell",
   "shell:command_end#relay-partial-streamed": "shell",

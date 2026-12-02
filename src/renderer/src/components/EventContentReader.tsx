@@ -235,7 +235,7 @@ export function EventContentReader({ projectId, eventId, active = true, anchor, 
     {(current || streamId) && <div className="flex flex-wrap gap-2 items-center">
       <Button size="compact" level="quiet" onClick={()=>setExpanded(!expanded)}>{t(expanded?'content.collapseReader':'content.expandReader')}</Button>
       {current && <select aria-label={t('content.field')} value={current.field} onChange={e => setSelected(e.target.value)} className="max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1 text-sm">
-        {visibleFields?.map(f => <option key={f.field} value={f.field}>{f.storage === 'terminal-cast' ? t('content.terminalOutput') : t(`content.field.${f.field}`)}</option>)}
+        {visibleFields?.map(f => <option key={f.field} value={f.field}>{f.storage === 'terminal-cast' || f.merged ? t('content.terminalOutput') : t(`content.field.${f.field}`)}</option>)}
       </select>}
     </div>}
     {streamId && <div className="min-w-0 space-y-2" aria-busy={stream.state.phase === 'loading'}>

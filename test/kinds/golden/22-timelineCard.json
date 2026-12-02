@@ -711,6 +711,15 @@
    ],
    "typeTag": "timeline.shell"
   },
+  "shell:command_end#relay-merged": {
+   "detail": null,
+   "lane": "shell",
+   "meta": [
+    "transcript.metaExit",
+    "3s"
+   ],
+   "typeTag": "timeline.shell"
+  },
   "shell:command_end#relay-not-captured": {
    "detail": null,
    "lane": "shell",

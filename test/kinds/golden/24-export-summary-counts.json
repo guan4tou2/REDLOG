@@ -1134,6 +1134,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "shell:command_end#relay-merged": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "shell:command_end#relay-not-captured": {
    "gaps": [],
    "interrupted": {

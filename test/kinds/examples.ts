@@ -262,7 +262,9 @@ const VARIANT_SPECS: Array<[kind: string, variant: string, note: string, data: R
   ['scanner:c2_checkin', 'generic', 'c2-tailers: generic framework', { framework: 'generic', host: '10.0.0.5' }],
   ['scanner:c2_pivot', 'closed', 'c2-tailers: pivot closed', { framework: 'sliver', host: '10.0.0.5', state: 'closed' }],
   ['c2_checkin:beacon', 'agent-type-with-no-writer', 'the agent_type the c2 lane and title were written for; no writer produces it', { subtype: 'beacon', host: '10.0.0.5' }, true],
-  ['plugin-kind:probe', 'plugin-declared', 'a kind only a plugin manifest could declare', { subtype: 'probe' }, true]
+  ['plugin-kind:probe', 'plugin-declared', 'a kind only a plugin manifest could declare', { subtype: 'probe' }, true],
+  // #849: one terminal stream in `stdout`, marked; no stderr fields at all
+  ['shell:command_end', 'relay-merged', 'relay: one merged terminal stream, stdout_stderr marked, no stderr fields', { ...BASE_END, stdout: 'a\nc\nb\n', stdout_bytes: 6, stdout_truncated: false, stdout_stderr: 'merged', completeness: 'complete', output_disposition: 'captured', limit_hit: null }]
 ]
 
 export const EXAMPLES: readonly Example[] = [

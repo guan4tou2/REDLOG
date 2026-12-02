@@ -1,4 +1,4 @@
-import { commandOutputState, streamedCommandId } from '../../../core/content-contract'
+import { commandOutputState, mergedOutput, streamedCommandId } from '../../../core/content-contract'
 import { OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 import { screenshotSrc } from '../lib/screenshotSrc'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
@@ -34,8 +34,8 @@ const asRef = (value: unknown): BodyRef | undefined => {
 function LateOutput({ commandId }: { commandId: string }): JSX.Element {
   const { t } = useI18n()
   const read = useCommandStream(commandId)
-  const { stdout, stderr, state, lateBytes, lostBytes: lost } = read.state.value ?? {
-    stdout: '', stderr: '', state: 'running', lateBytes: 0, lostBytes: 0
+  const { stdout, stderr, merged, state, lateBytes, lostBytes: lost } = read.state.value ?? {
+    stdout: '', stderr: '', merged: false, state: 'running', lateBytes: 0, lostBytes: 0
   }
   const last = state !== 'running'
   const status = state === 'preview' ? t('timeline.detail.outputPreview')
@@ -52,7 +52,7 @@ function LateOutput({ commandId }: { commandId: string }): JSX.Element {
         {last && lost > 0 ? ` · ${t('timeline.detail.lateLost', { bytes: formatBytes(lost) })}` : ''}
       </p>
       {stdout !== '' && (
-        <CollapsibleStream label={t('timeline.detail.stdout')} content={stdout} accent="emerald" startOpen />
+        <CollapsibleStream label={merged ? t('content.terminalOutput') : t('timeline.detail.stdout')} content={stdout} accent="emerald" startOpen />
       )}
       {stderr !== '' && (
         <CollapsibleStream label={t('timeline.detail.stderr')} content={stderr} accent="amber" startOpen />
@@ -84,6 +84,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
   const setReaderOpen = (open: boolean): void => { if (reader) reader.setMode(open ? 'inline' : 'closed'); else setOwnReaderOpen(open) }
   const outputState = commandOutputState(data)
   const hasStdout = typeof data.stdout === 'string'
+  const merged = mergedOutput(data)
   const hasStderr = typeof data.stderr === 'string'
   const stdoutRef = asRef(data.stdout_ref)
   const stderrRef = asRef(data.stderr_ref)
@@ -102,7 +103,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
       {lostPart && <IoAbsenceNote data={{ completeness: 'truncated' }} builtin={false} />}
       {hasStdout && ((data.stdout as string).length > 0 || Number(data.stdout_bytes) > 0 || data.stdout_truncated === true) && (
         <CollapsibleStream
-          label={t('timeline.detail.stdout')}
+          label={merged ? t('content.terminalOutput') : t('timeline.detail.stdout')}
           content={data.stdout as string}
           bytes={typeof data.stdout_bytes === 'number' ? data.stdout_bytes : undefined}
           truncated={data.stdout_truncated === true}
@@ -111,7 +112,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
         />
       )}
 
-      {hasStderr && ((data.stderr as string).length > 0 || Number(data.stderr_bytes) > 0 || data.stderr_truncated === true) && (
+      {hasStderr && !merged && ((data.stderr as string).length > 0 || Number(data.stderr_bytes) > 0 || data.stderr_truncated === true) && (
         <CollapsibleStream
           label={t('timeline.detail.stderr')}
           content={data.stderr as string}

@@ -448,6 +448,10 @@
    "agentTypeLabel": "timeline.shell",
    "laneLabel": "timeline.shell"
   },
+  "shell:command_end#relay-merged": {
+   "agentTypeLabel": "timeline.shell",
+   "laneLabel": "timeline.shell"
+  },
   "shell:command_end#relay-not-captured": {
    "agentTypeLabel": "timeline.shell",
    "laneLabel": "timeline.shell"

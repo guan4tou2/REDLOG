@@ -122,7 +122,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
         )}
         {card.stdout && (
           <div data-testid="rail-card-stdout" className="mt-1 rounded bg-redlog-bg/60 px-2 py-1">
-            <p className="text-redlog-text-faint">{t('timeline.card.stdout')}</p>
+            <p className="text-redlog-text-faint">{card.merged ? t('content.terminalOutput') : t('timeline.card.stdout')}</p>
             <pre className="font-mono text-redlog-text-dim whitespace-pre-wrap break-all">{card.stdout}</pre>
           </div>
         )}
