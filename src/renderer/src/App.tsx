@@ -92,8 +92,8 @@ export default function App(): JSX.Element {
   // receive it. The command itself is held by lib/terminalRunner until the
   // view mounts, so this only has to do the navigating.
   useEffect(() => onRunInTerminal(() => setView('terminal')), [])
-  // Event to focus when the Timeline opens (set when jumping from Loot); cleared
-  // on plain sidebar navigation so a normal Timeline visit scrolls to "now".
+  // Event to focus when the Timeline opens (set by a jump); cleared by every
+  // page move (`navigate`) so a normal Timeline visit scrolls to "now".
   const [focusEvent, setFocusEvent] = useState<{ id: string; ts: number } | null>(null)
   // The steps a jump took — origin › Timeline › Activity at most — so the
   // operator can go back to the target, finding or search they were reading
@@ -174,6 +174,9 @@ export default function App(): JSX.Element {
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
+    // A page move names no event: one left over from an earlier jump would be an
+    // arrival for a Timeline opened or re-created later.
+    setFocusEvent(null)
     setTrail([])
     setKept(null)
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
@@ -188,6 +191,12 @@ export default function App(): JSX.Element {
     if (view !== 'timeline') setTimelineArrival((n) => n + 1)
     setView('timeline')
   }, [view, projectId])
+  // A toast's action and a file picker's answer come after the operator may have
+  // moved: they take the jump of the page on screen when they are pressed, not
+  // of the page they were made on.
+  const openInTimelineRef = useRef(openInTimeline)
+  useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
+  const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
 
   // Stitch 05: from an event on the Timeline to the activity that holds it.
   // The Activity workspace already answers `event:<id>` (the condition
@@ -376,7 +385,7 @@ export default function App(): JSX.Element {
         if (!e.dataTransfer.files.length) return
         e.preventDefault()
         setDropping(false)
-        void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimeline)
+        void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimelineNow)
       }}
     >
       {dropping && (
@@ -458,7 +467,7 @@ export default function App(): JSX.Element {
             <button
               type="button"
               data-testid="titlebar-add-file"
-              onClick={() => { void addArtifactsWithFeedback(t, openInTimeline) }}
+              onClick={() => { void addArtifactsWithFeedback(t, openInTimelineNow) }}
               aria-label={t('app.evidenceFile')}
               title={t('app.evidenceFile')}
               className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border focus-visible:ring-redlog-text-dim/40`}
@@ -487,7 +496,7 @@ export default function App(): JSX.Element {
         <Sidebar
           active={view}
           projectId={project.id}
-          onNavigate={(v) => { setFocusEvent(null); navigate(v) }}
+          onNavigate={navigate}
         />
 
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
@@ -512,12 +521,12 @@ export default function App(): JSX.Element {
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
-          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimeline} />}
+          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimelineNow} />}
           {origin('screenshots', <ScreenshotsView />)}
           {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} />)}
           {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => navigate(settingsTarget('scope', { candidate }))} />)}
           {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
-          {origin('bookmarks', <BookmarksView onOpenInTimeline={(ts) => openInTimeline('', ts)} />)}
+          {origin('bookmarks', <BookmarksView active={view === 'bookmarks'} onOpenInTimeline={(ts) => openInTimeline('', ts)} />)}
           </div>
         </div>
       </div>
@@ -530,7 +539,7 @@ export default function App(): JSX.Element {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onNavigate={navigate}
-        onOpenEvent={openInTimeline}
+        onOpenEvent={openInTimelineNow}
         recording={recordingOn}
         onProjectClosed={() => setProject(null)}
       />

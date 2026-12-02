@@ -45,13 +45,15 @@ function readPinned(): string[] {
   } catch { return [] }
 }
 
-export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: number) => void } = {}): JSX.Element {
+export function BookmarksView({ onOpenInTimeline, active = true }: { onOpenInTimeline?: (ts: number) => void; active?: boolean } = {}): JSX.Element {
   // One column at every width: the list, then one bookmark's detail or editor
   // in its place, then back. The list's search, scroll and selection survive
   // the round trip (below).
   const [detailOpen, setDetailOpen] = useState(false)
+  // Kept hidden behind the Timeline (lib/keptOrigin.ts), the page takes no key:
+  // its detail stays open for the way back, and Escape belongs to the page shown.
   useEffect(() => {
-    if (!detailOpen) return
+    if (!detailOpen || !active) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || isComposing(e) || escapeBelongsAbove(e)) return
       e.preventDefault()
@@ -59,7 +61,7 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [detailOpen])
+  }, [detailOpen, active])
   const listRef = useRef<HTMLDivElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const listPosition = useRef(0)
