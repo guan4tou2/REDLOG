@@ -20,7 +20,7 @@ import { isMarkerAmendment } from '../../lib/markerFold'
 import { TierBadge } from '../TierBadge'
 import { ReplayCommand } from '../ReplayCommand'
 import { CommandEndDetail, CommandUnfinishedNote, AgentTurnDetail, BrowserConsoleDetail, EvidenceFileDetail, GenericEventDetail, ScreenshotDetail } from '../TimelineEventDetails'
-import { eventReader, hasContentReader } from '../../lib/timelineEvents'
+import { eventReader, hasContentReader, isAgentEvent } from '../../lib/timelineEvents'
 import { scopeStateKey, useScopePolicy } from './TimelineDetailBar'
 import { HttpDetail } from '../HttpDetail'
 import { MarkerDetail } from '../MarkerDetail'
@@ -516,7 +516,7 @@ export function TimelineEventInspector({
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />
       )}
       {kindReader === 'generic' && (reader && reader.mode !== 'closed'
-        ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id}
+        ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id} agentSource={isAgentEvent(event)}
             expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} />
         : <GenericEventDetail data={event.data as Record<string, unknown>}
             kind={[event.agentType, event.data?.subtype].filter(Boolean).join(' · ')} />)}

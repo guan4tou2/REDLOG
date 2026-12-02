@@ -23,8 +23,16 @@ const COLLAPSIBLE_AGENT_SUBTYPES = new Set([
   'away_summary'
 ])
 
-export function isCollapsibleAgentTurn(e: RedLogEvent): boolean {
+/** The event came from an AI agent's transcript. What such an event carries
+ *  (a tool's result above all) is the agent's own report, not something RedLog
+ *  observed, and readers label it so. Not the same question as "is this turn
+ *  collapsible": that is a display choice and may change. */
+export function isAgentEvent(e: { agentType: string }): boolean {
   return e.agentType === 'agent'
+}
+
+export function isCollapsibleAgentTurn(e: RedLogEvent): boolean {
+  return isAgentEvent(e)
     && COLLAPSIBLE_AGENT_SUBTYPES.has(String(e.data?.subtype ?? ''))
 }
 
