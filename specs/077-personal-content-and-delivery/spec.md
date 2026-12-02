@@ -105,7 +105,7 @@ R23、R24 沒有改變 F 段任何一條的文字：FR-050 已列出指令列的
 8. **私人列不從全文索引刪除，而是讀取時排除**；token 只由清除內容移除（plan D10；Q2）。
 9. **遵循 shell 歷史排除預設關**（plan D11；Q1）。
 10. **在私人 shell 裡打的攻擊指令 v1 不支援補錄**；以一個標記加備註代替（plan D12）。
-11. **附件跟著列走**；跨到被扣下列的整檔附件（cast 分段、AI 原始 transcript）不交付（plan D13）。
+11. **附件跟著列走**；跨到被扣下列的整檔附件（cast 分段）不交付（plan D13）。AI 原始 transcript 不是附件：任何交付都不含它（擁有者 2026-12-02，FR-054）。
 12. **在 app 內選「私人」也扣下這個終端機已記錄的列**（plan D16）。
 13. **名稱與位址**：目標有名稱與位址兩面；比對規則、觀察到的對應、RedLog 自己的查詢的邊界見 K 段（plan D17–D19）。
 14. **交付一律遮蔽**：匯出面沒有「不遮蔽」的選項；今天的「清洗操作者資訊」開關成為遮蔽區段內的一項（plan D20）。
@@ -476,7 +476,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
   > **修訂註記（2026-11-13，DECISIONS §9；Spec 072 修訂 D1）**：擁有者裁定 bundle 附 `kinds.json` 與 `intervals.jsonl`（072 Q3）。第 5 版的 bundle 因此另含這兩個必要檔：列在 manifest 的 `files`、在 seal 的 `manifestSha256` 之內，manifest 不新增欄位；內容只取交付的完整列（不含 stub、被扣下的 logged 列與 seal 列），不得透露被扣下的列（072 FR-060–FR-065；074 FR-049）。缺任一檔的第 5 版 bundle 為 `malformed`。兩個檔是否併入本條的第 5 版、而不是另一次改版，是 072 的開放問題 Q6（建議：併入，本條仍是 bundle 格式與版本的唯一擁有者）。T002 的不洩漏 property test 涵蓋兩個檔（072 T066）；T040–T042 與 072 T063、T065 配對。
 - **FR-044** app 內驗證（`verifyChainFullAsync`、證據頁）對**清除**過的列套用同一規則；其他理由的列在專案資料庫中不是 stub，照常完整驗證。
 - **FR-045** 沒有鏈的格式各帶明確的扣下計數：JSON 的頂層 `delivery`（`DeliverySummary`）；NDJSON 的最後一行 `{"_delivery": …}`；CSV（076 對齊列）的最後一列 `kind = "redlog:delivery"`、`result = "operator-excluded=a;out-of-scope=b;unanswered=c;cleared=d;redacted=e"`；HAR 的 `log.comment` 加 `log._redlog.delivery`；API 讀取回應的 `excluded`（076 FR-091 的「排除 N 筆」即此）；Exporter 的 `system:export_shipped` 加 `withheld`。
-- **FR-046** 附件跟著列：截圖、artifact 跟著它的列；http body 跟著引用它的交付列；cast 分段與 AI 原始 transcript 只要涵蓋任何被扣下的列就整檔不附，宣告於 `omittedAttachments`，理由 `contains-withheld`，不能勾回（plan D13）。
+- **FR-046** 附件跟著列：截圖、artifact 跟著它的列；http body 跟著引用它的交付列；cast 分段只要涵蓋任何被扣下的列就整檔不附，宣告於 `omittedAttachments`，理由 `contains-withheld`，不能勾回（plan D13）。AI 原始 transcript 永遠不附（FR-054），不經過這條規則。
 
 #### F. 遮蔽（R5；DECISIONS §5）
 
@@ -484,7 +484,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - **FR-051** 交付時以**目前**政策對每個交付列的每個字串葉重掃（依 072 的欄位形狀，sidecar 一併讀出）；寫入時算的 `data.redactions` 不是交付的依據。
 - **FR-052** 替代值是 `[REDACTED:<規則 id>]`（封閉清單：`bearer`、`cookie`、`query`、`password-flag`、`hex-key`、`loot`、`denylist`、`pii` 等）；不保留原值長度或前後綴。
 - **FR-053** 有任何替代時，在交付快照之後、seal 之前寫一列上鏈的 `system:redacted{exportId, policyVersion, replacements:[{event, field, sha256}]}`；遮蔽後的 body 以 `http-bodies/<原 sha>.redacted` 附上並列在同一列。verifier 對被遮蔽的列：連結照 FR-043 檢查，不重算雜湊，交付的欄位位元組雜湊必須等於該列中的值；報告 `N rows redacted by policy <版本>; their content cannot be checked against the chain`。可證明的是「這一列存在、在這個位置、沒被換成別的列、交付的替代值是匯出當時宣告的」；不能證明未遮蔽的欄位等於原文（plan D9）。
-- **FR-054** 無法遮蔽的（截圖、cast、二進位 body、artifact、AI 原始 transcript）從不被稱為「已遮蔽」：列入 `unredactable`，預設附上並在「無法遮蔽 M」中逐項可取消。
+- **FR-054** 無法遮蔽的（截圖、cast、二進位 body、artifact）從不被稱為「已遮蔽」：列入 `unredactable`，預設附上並在「無法遮蔽 M」中逐項可取消。**AI 原始 transcript 不在其中：任何交付都不含原始副本，也不提供附上的選項**（擁有者 2026-12-02 裁定，[當日紀錄](../../docs/records/2026-12-02/DECISIONS.md) §6 第 2 題；原文是「預設附上、逐項可取消」，與同日裁定的同意畫面文字「任何匯出都不含原始副本」相反）。manifest 照今天的做法宣告它沒有被要求（`raw-transcripts-not-requested`）。Reader 的「另存來源內容」把單一欄位存成檔案，不是交付，不受本條限制；同意畫面的句子要寫成不會被它推翻的樣子。
 - **FR-055** 報告 11 的 18 條路徑歸併（逐條見 plan「18 條路徑的去向」）：交付端的 P9–P16、P18 由 FR-040／FR-050 取代並刪除；寫入端的 P1、P2、P3、P7、P8 改呼叫同一引擎的 `scanWrite`；P4、P5、P6 不改（Assumptions）；P17 由 FR-007 與 G 段處理。I1–I12 各對應一個測試。
 
 #### G. 清除內容（R4、R11）
