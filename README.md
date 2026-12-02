@@ -113,15 +113,6 @@ select project working directories and explicitly enable the chosen integration.
 
 > **Windows / WSL users** — see [docs/windows-setup.md](docs/windows-setup.md) for PowerShell hooks and WSL integration.
 
-## Screenshots
-
-<table>
-<tr>
-<td width="50%"><a href="docs/screenshots/dashboard.jpg"><img src="docs/screenshots/dashboard.jpg" alt="Dashboard" /></a><br/><b>Dashboard</b> — capture health as an exception report, external / internal IP with the live pivot topology, session counters, engagement metadata</td>
-<td width="50%"><a href="docs/screenshots/timeline.jpg"><img src="docs/screenshots/timeline.jpg" alt="Timeline" /></a><br/><b>Attack Timeline</b> — 17 lanes banded into commands / traffic / artifacts / signals, density minimap, cluster popups, per-command and full-session <code>.cast</code> replay</td>
-</tr>
-</table>
-
 ## Why RedLog
 
 Penetration testers need a tamper-evident record of what they did during an engagement. RedLog runs in the background and records it into a per-project SQLite database, timestamped and hash-chained. What it records, and what it does not, is stated rather than implied:

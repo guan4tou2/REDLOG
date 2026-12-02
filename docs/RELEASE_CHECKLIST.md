@@ -14,6 +14,9 @@ Record actual run IDs/results; never turn an untested platform into a pass.
   on a new branch. Never reuse or move an existing release tag.
 - [ ] Match package.json, package-lock.json, README download names, CHANGELOG
   and docs/RELEASE-v<version>.md. Keep known limits in the published notes.
+- [ ] Any screenshot in README is of this version and shows the app window
+  only: taken from a copy started with an isolated home and seeded demo data,
+  never from the operator's own desktop or project.
 - [ ] Run the ordered repository gates from CLAUDE.md: typecheck, Spec Kit,
   architecture, i18n, then npm test. Read actual pass/skip/failure counts.
 - [ ] Build and run the affected Electron journeys; tests must use the selected
