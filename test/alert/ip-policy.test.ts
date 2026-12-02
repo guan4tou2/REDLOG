@@ -89,3 +89,67 @@ describe('IPPolicy — five-verdict matrix', () => {
     expect(r).toHaveLength(0)
   })
 })
+
+describe('IPPolicy — a stale or settling reading is written once, not on every tick', () => {
+  let p: IPPolicy
+  beforeEach(() => { p = new IPPolicy() })
+
+  const run = (n: number, sig: () => IPChangeSignal) => Array.from({ length: n }, () => p.evaluate(sig())).flat()
+
+  it('30 stale signals in a row → 1 verdict (unknown, stale)', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    const out = run(30, () => ipChange(null, { stale: true }))
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ value: 'unknown', stale: true })
+  })
+
+  it('safe, then 30 settling signals on the same address → 1 + 1 verdicts, the second settling on an unchanged value', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    const first = p.evaluate(ipChange('10.0.0.1'))
+    const out = run(30, () => ipChange('10.0.0.1', { settling: true }))
+    expect(first).toHaveLength(1)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ value: 'safe', settling: true })
+  })
+
+  it('settling ends on the same value → nothing; settling starts again → exactly 1 more', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    p.evaluate(ipChange('10.0.0.1'))
+    expect(run(3, () => ipChange('10.0.0.1', { settling: true }))).toHaveLength(1)
+    expect(run(3, () => ipChange('10.0.0.1'))).toHaveLength(0)
+    const again = run(5, () => ipChange('10.0.0.1', { settling: true }))
+    expect(again).toHaveLength(1)
+    expect(again[0]).toMatchObject({ value: 'safe', settling: true })
+  })
+
+  it('stale ends with a known address → 1 verdict (value changed); stale again → 1 more', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    p.evaluate(ipChange('10.0.0.1'))
+    expect(run(4, () => ipChange('10.0.0.1', { stale: true }))).toHaveLength(1)
+    const recovered = run(4, () => ipChange('10.0.0.1'))
+    expect(recovered).toHaveLength(1)
+    expect(recovered[0]).toMatchObject({ value: 'safe' })
+    const again = run(4, () => ipChange('10.0.0.1', { stale: true }))
+    expect(again).toHaveLength(1)
+    expect(again[0]).toMatchObject({ value: 'unknown', stale: true })
+  })
+
+  it('stale and settling both on, repeated → 1', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    expect(run(10, () => ipChange('10.0.0.1', { stale: true, settling: true }))).toHaveLength(1)
+  })
+
+  it('configure() in the middle of a stale run → the next signal emits once, then quiet', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    expect(run(5, () => ipChange(null, { stale: true }))).toHaveLength(1)
+    p.configure({ safeIps: ['192.168.0.0/16'] })
+    expect(run(5, () => ipChange(null, { stale: true }))).toHaveLength(1)
+  })
+
+  it('reset() in the middle of a settling run → the next signal emits once, then quiet', () => {
+    p.configure({ safeIps: ['10.0.0.0/8'] })
+    expect(run(5, () => ipChange('10.0.0.1', { settling: true }))).toHaveLength(1)
+    p.reset()
+    expect(run(5, () => ipChange('10.0.0.1', { settling: true }))).toHaveLength(1)
+  })
+})
