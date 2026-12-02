@@ -10,6 +10,7 @@ import { Modal } from '../Modal'
 import { CAPTURE_PACKS } from '../../../../core/capture-packs'
 import { matchesQuery } from '../../lib/textQuery'
 import { pluginViewModel, needsAttention, matchesPluginFilter, mergeOfficialCatalog, withCaptureSeen, officialProjectLevel, officialHealth, type PluginFilter, type PluginView, type PluginViewModel } from '../../lib/pluginViewModel'
+import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import PluginDetailPanel from './PluginDetailPanel'
 import { PluginRow } from './PluginRow'
 
@@ -301,28 +302,23 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
 
   // Install / update / remove: the only place they happen (FR-003). What is
   // drawn afterwards is what main now says, read back — not the button pressed.
+  const { pending: mutating, mutate } = useOfficialAgentMutation(t)
   const mutateOfficial = async (p: PluginView, op: 'install' | 'uninstall'): Promise<void> => {
     const kind = p.official?.agentKind
     if (!kind) return
-    setBusy(p.id)
-    const failure = t(op === 'install' ? 'plugins.integration.installFailed' : 'plugins.integration.removeFailed', { name: p.name })
-    try {
-      const result = await (op === 'install' ? api.installOfficialAgent(kind) : api.uninstallOfficialAgent(kind))
-      if (!result.ok) toast(failure, { type: 'error', why: t('plugins.failedWhy'), detail: result.error })
-    } catch (e) {
-      toast(failure, { type: 'error', why: t('plugins.failedWhy'), detail: errorText(e) })
-    }
-    try {
-      const mine = ++newest.current
-      const [listed, official] = await Promise.allSettled([api.list(), api.officialAgents()])
-      if (listed.status === 'rejected') throw listed.reason
-      if (mine === newest.current) applyCatalog(listed.value, official)
-    } catch (e) {
-      toast(t('plugins.loadFailed'), { type: 'error', detail: errorText(e) })
-    } finally {
-      setBusy((current) => (current === p.id ? null : current))
-      refreshHealth()
-    }
+    const outcome = await mutate(op, kind, p.name, async () => {
+      try {
+        const mine = ++newest.current
+        const [listed, official] = await Promise.allSettled([api.list(), api.officialAgents()])
+        if (listed.status === 'rejected') throw listed.reason
+        if (mine === newest.current) applyCatalog(listed.value, official)
+      } catch (e) {
+        toast(t('plugins.loadFailed'), { type: 'error', detail: errorText(e) })
+      } finally {
+        refreshHealth()
+      }
+    })
+    if (!outcome.ok) toast(outcome.title, { type: 'error', why: t('plugins.failedWhy'), detail: outcome.detail })
   }
   /** Removing is machine-wide: say what stops and what stays before it happens. */
   const removeOfficial = async (p: PluginView): Promise<void> => {
@@ -374,7 +370,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
 
   const detail = selected && selectedVm ? (
     <PluginDetailPanel
-      p={selected} vm={selectedVm} t={t} busy={busy === selected.id}
+      p={selected} vm={selectedVm} t={t} busy={busy === selected.id || (!!selected.official && mutating === selected.official.agentKind)}
       onEnable={() => void enable(selected)} onDisable={() => void toggle(selected, false)}
       onReview={() => setConfirmGrant(selected)} onRevoke={() => void revoke(selected)}
       officialAxes={officialAxes}

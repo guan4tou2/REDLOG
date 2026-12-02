@@ -89,7 +89,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     expect(await parserLoaded()).toBe(false)
     expect(await reads()).toEqual([])
     await openView(page, 'settings'); await openSettingsPage(page, 'agents')
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(await page.getByTestId(`agent-enabled-${kind}`).count()).toBe(0)
     await installOfficialAgentOnPlugins(page, kind)
     await expect(page.getByTestId(`agent-enabled-${kind}`)).toBeDisabled()
@@ -188,7 +188,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     // A local removal is machine-wide, so it asks first and names what stops
     // and what stays — on the Plugins page, its only entry (Spec 066).
     await removeOfficialAgentOnPlugins(page, kind)
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(readFileSync(file).equals(bytes)).toBe(true)
     expect(existsSync(join(tmpHome, '.redlog', 'plugins', `official-ai-${kind}`))).toBe(false)
     // Project permission is tied to the removed installation, not any later one.
@@ -219,7 +219,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     await expect.poll(sidecarText).toContain('REACTIVATED_SENTINEL')
     expect(sidecarText()).not.toMatch(/WHILE_DISABLED_SENTINEL|AFTER_REINSTALL_SENTINEL/)
     await removeOfficialAgentOnPlugins(page, kind)
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(await parserLoaded()).toBe(false)
     expect(existsSync(installedModule)).toBe(false)
     appendFileSync(source, user('AFTER_ACTIVE_UNINSTALL_SENTINEL'))

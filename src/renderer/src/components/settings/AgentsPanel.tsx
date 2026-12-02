@@ -4,6 +4,7 @@ import type { ConfigState } from './SettingsShared'
 import { SourceLastSeen } from './SourceLastSeen'
 import { CheckRow } from './CheckRow'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
+import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import type { OfficialAgentPlugin } from '../../../../core/plugins/official-agents'
 import type { AgentKind, AgentCaptureSourceConfig } from '../../../../core/agent-capture-policy'
@@ -12,8 +13,8 @@ import { addWorkPath } from '../../../../core/agent-capture-policy'
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
 
+/** Not-installed has no entry: it installs in place (see AgentRow). */
 const MANAGE_KEY = {
-  'not-installed': 'settings.agents.installOnPlugins',
   'update-available': 'settings.agents.updateOnPlugins',
   inactive: 'settings.agents.enableOnPlugins',
   conflict: 'settings.agents.manageOnPlugins',
@@ -29,11 +30,13 @@ const MANAGE_KEY = {
 // different screens (this panel, Plugins, the capture-health card) are now
 // told here, in the health card's own vocabulary, with the recovery action
 // next to the sentence that says something is wrong.
-function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, focused, health, sessions }: {
+function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, onInstalled, focused, health, sessions }: {
   item: OfficialAgentPlugin; source?: Source; active: boolean; config: ConfigState; setConfig: (c: ConfigState) => void; t: T
-  /** Spec 066: install, update and removal live on the Plugins page; this row
-   *  only points at the integration's detail there. */
+  /** Update and removal live on the Plugins page; this row installs in place
+   *  and otherwise points at the integration's detail there. */
   onOpenPlugins?: (pluginId: string) => void
+  /** Re-read what main says after an install, so this row redraws as installed. */
+  onInstalled: () => Promise<void>
   focused: boolean
   sessions: Array<{ sessionId: string; cwd?: string; recording: boolean }>
   health?: CaptureSourceInfo
@@ -41,6 +44,12 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
   const latest = useRef(config); latest.current = config
   const [error, setError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
+  const { pending, mutate } = useOfficialAgentMutation(t)
+  const install = async (): Promise<void> => {
+    setError(null)
+    const outcome = await mutate('install', item.agentKind, source?.label ?? item.name, onInstalled)
+    if (!outcome.ok) setError(`${outcome.title}: ${outcome.detail}`)
+  }
   const [manualPath, setManualPath] = useState('')
   const [manualSource, setManualSource] = useState('')
   const value = config.agentTailer?.sources?.[item.agentKind] ?? {}
@@ -139,7 +148,8 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
         disabled={picking || !paths.length}
         onChange={(next) => update({ ...value, enabled: next, installationId: item.installationId, startedAt: next ? Date.now() : value.startedAt, scopeChangedAt: undefined })}
         label={t(scopeChanged ? 'settings.agents.confirmScope' : 'settings.agents.enableProject')}
-      /> : <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t(MANAGE_KEY[item.state === 'installed' ? 'inactive' : item.state])}</Button>}
+      /> : item.state === 'not-installed' ? <Button level="secondary" type="button" data-testid={`agent-install-${item.agentKind}`} disabled={pending !== null} onClick={() => void install()}>{t('settings.agents.installCapture')}</Button>
+      : <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t(MANAGE_KEY[item.state === 'installed' ? 'inactive' : item.state])}</Button>}
     </div>
     {(item.state === 'conflict' || item.state === 'error') && <p role="alert" className="text-xs text-red-400 break-words">{item.error}</p>}
     {health?.lastError && <p role="alert" className="text-xs text-red-400 break-words">{health.lastError.message}</p>}
@@ -231,7 +241,7 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   return <div className="space-y-2">
     {error && <div role="alert" className="mb-3 text-xs text-red-400"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
     {!items && !error && <p role="status" className="text-xs text-redlog-text-dim">{t('common.loading')}</p>}
-    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
+    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} onInstalled={load} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
     {items?.some(item => item.state === 'installed') && <>
       <CheckRow
         checked={config.agentTailer?.emitThinking ?? false}

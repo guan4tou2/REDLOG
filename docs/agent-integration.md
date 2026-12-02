@@ -57,7 +57,7 @@ RedLog captures **nothing** until a source is wired up. Being open is not enough
 
 Each tool has an independent capture integration.
 
-1. Install the capture integration for the desired tool on **Settings ▸ Plugins** (the **Install on the Plugins page** button on the tool's row in **Settings ▸ AI agent capture** opens it). This does not install the AI tool or contact a model.
+1. Install the capture integration for the desired tool with the **Install integration** button on the tool's row in **Settings ▸ AI agent capture** (it is also on the tool's page in **Settings ▸ Plugins**). This does not install the AI tool or contact a model.
 
 Then, in **Settings ▸ AI agent capture**:
 
