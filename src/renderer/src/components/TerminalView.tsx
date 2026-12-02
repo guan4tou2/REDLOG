@@ -108,6 +108,13 @@ function oneLine(command: string): string {
   return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat
 }
 
+/** The last segment of a directory the shell reported. Split on either
+ *  separator so a Windows `C:\Users\foo\proj` doesn't render as one giant tab
+ *  label (audit P1-3, WINDOWS_COMPAT_AUDIT.md). */
+function lastSegment(dir: string): string | undefined {
+  return dir.split(/[\\/]/).pop() || undefined
+}
+
 const FONT_SIZE_KEY = 'redlog-terminal-fontsize'
 const SHELL_KEY = 'redlog-terminal-shell'
 // Decorations make the addon report match counts. Colours must be #RRGGBB.
@@ -282,6 +289,12 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
         if (!Array.isArray(live) || live.length === 0) { addTab(); return }
         setTabs(live.map((s) => ({
           id: s.id, pid: s.pid, alive: true,
+          // What the pane last did, as main remembers it: the tab has no event
+          // handler of its own until the next command ends, so without this a
+          // re-attached tab loses its badge and its directory (2026-12-02).
+          ...(s.lastExit !== undefined ? { lastExit: s.lastExit } : {}),
+          ...(s.cwdFull ? { cwdFull: s.cwdFull, cwd: lastSegment(s.cwdFull) } : {}),
+          ...(s.running !== undefined ? { running: s.running } : {}),
           castRecording: s.recording, castTruncated: s.castTruncated, castPaused: s.paused,
           recordingReason: s.recordingReason, recordingError: s.recordingError, castHistory: recordCastState(s.id, s)
         })))
@@ -325,9 +338,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
         const running = last ? (started || undefined) : tab.running
         if (!d && running === tab.running) return tab
         return d
-        // Split on either separator so a Windows `C:\Users\foo\proj` doesn't
-        // render as one giant tab label. Audit P1-3 (WINDOWS_COMPAT_AUDIT.md).
-        ? { ...tab, running, cwd: d.cwd?.split(/[\\/]/).pop() || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
+        ? { ...tab, running, cwd: (d.cwd && lastSegment(d.cwd)) || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
         : { ...tab, running }
       }))
     })

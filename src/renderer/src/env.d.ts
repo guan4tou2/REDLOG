@@ -433,6 +433,9 @@ interface RedLogAPI {
       /** 2b per-pane chip: open cast stream; capacity continues in the next part. */
       recording: boolean; castBytes: number; castTruncated: boolean; paused: boolean; castStartedAt: number | null
       recordingReason?: 'no-project' | 'recording-failed'; recordingError?: string
+      /** What the pane last did, so a tab adopted after navigation says it
+       *  without waiting for the next command to end. */
+      lastExit?: number; cwdFull?: string; running?: string
     }>>
     onData: (id: string, cb: (data: string) => void) => () => void
     onExit: (id: string, cb: (exitCode: number) => void) => () => void

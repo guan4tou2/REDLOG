@@ -101,6 +101,51 @@ it('keeps the full directory and the PID on the tab, and a failed exit code on i
   expect(exitCodes[0].textContent).toBe('2')
 })
 
+// Leaving the Terminal page and coming back adopts the running shells; the
+// tab it draws has to say what the pane last did, not wait for the next
+// command to end (2026-12-02).
+let adoptSeq = 0
+const adopt = (meta: Record<string, unknown>): string => {
+  // A fresh id per test: the pane runtimes are module state, so a reused one
+  // would be re-attached rather than spawned and the mount would differ.
+  const id = `live-${++adoptSeq}`
+  ;(window as unknown as { redlog: { terminal: { list: unknown } } }).redlog.terminal.list = vi.fn(async () => [
+    { id, pid: 4242, lastActivity: 0, recording: true, castBytes: 0, castTruncated: false, paused: false, castStartedAt: 0, ...meta }
+  ])
+  return id
+}
+const badge = (): HTMLElement | null => screen.queryByTitle(/^Last command exited with code/)
+
+it('an adopted tab keeps the exit code and the directory it had before the page was left', async () => {
+  adopt({ lastExit: 130, cwdFull: '/home/op/acme' })
+  await mount()
+  const tab = await screen.findByTestId('terminal-tab')
+  expect(tab.getAttribute('title')).toContain('/home/op/acme')
+  // 130 is the shell's convention for a child a signal ended: the code, no cross.
+  expect(badge()?.textContent).toBe('130')
+  expect(badge()?.querySelector('svg')).toBeNull()
+})
+
+it('an adopted tab draws a failed exit with the cross', async () => {
+  adopt({ lastExit: 1 })
+  await mount()
+  await screen.findByTestId('terminal-tab')
+  expect(badge()?.textContent).toBe('1')
+  expect(badge()?.querySelector('svg')).not.toBeNull()
+})
+
+it('an adopted tab shows no badge for a clean exit or none at all', async () => {
+  adopt({ lastExit: 0 })
+  await mount()
+  await screen.findByTestId('terminal-tab')
+  expect(badge()).toBeNull()
+  cleanup(); install()
+  adopt({})
+  await mount()
+  await screen.findByTestId('terminal-tab')
+  expect(badge()).toBeNull()
+})
+
 it('says "not recording" as a word on the tab, no fainter than "recording" was, and one line in the pane', async () => {
   await mount()
   cast('t1', { recording: false })
