@@ -10,9 +10,12 @@ import { useI18n } from '../../i18n'
 /** The one place a terminal row is named: the lane header and the tooltips of
  *  its marks both read it. `full` is the label with the whole working
  *  directory, for a `title`. */
-function trackLabel(track: TimelineTrack, builtinLabel: (idPrefix: string) => string): { label: string; full: string } {
-  const who = track.builtin ? builtinLabel(track.terminalId.slice(0, 4))
-    : safeDisplay(`${track.shell ?? ''} ${track.pid ?? track.terminalId.slice(-6)}`.trim())
+function trackLabel(track: TimelineTrack, builtinLabel: (name: string) => string): { label: string; full: string } {
+  // A built-in terminal's id starts `term-<epoch>-`, so its head never tells two
+  // panes apart; the shell and pid the track carries do, and the end of the id
+  // stands in for a pid the events did not carry.
+  const named = safeDisplay(`${track.shell ?? ''} ${track.pid ?? track.terminalId.slice(-6)}`.trim())
+  const who = track.builtin ? builtinLabel(named) : named
   if (!track.cwd) return { label: who, full: who }
   return { label: `${who} · ${safeDisplay(shortCwd(track.cwd))}`, full: `${who} · ${safeDisplay(track.cwd)}` }
 }
@@ -34,7 +37,7 @@ export interface TimelineCommandTracksProps {
   trackW: number
   scrollLeft: number
   rows: { first: number; last: number }
-  builtinLabel: (idPrefix: string) => string
+  builtinLabel: (name: string) => string
 }
 
 type Translate = ReturnType<typeof useI18n>['t']

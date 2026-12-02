@@ -134,7 +134,7 @@
   "shell:session_end#incomplete": [
    {
     "kind": "term",
-    "label": "term:ext-"
+    "label": "term:ext-1"
    }
   ],
   "shell:session_end#recovered": [

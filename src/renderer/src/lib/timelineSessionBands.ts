@@ -23,7 +23,7 @@ interface MinimalEvent {
 }
 
 export interface SessionBandLabels {
-  termLabel: (termIdPrefix: string) => string
+  termLabel: (termName: string) => string
   pausedLabel: string
 }
 
@@ -56,7 +56,7 @@ export function buildSessionBands(
         from: startTs,
         to: endTs,
         open: false,
-        label: labels.termLabel(tid.slice(0, 4)),
+        label: labels.termLabel(tid.slice(-6)),
         kind: 'term',
         row: 0
       })
