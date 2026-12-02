@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { getReadonlyDB } from './db/index'
 import { withVerifiedBody, withVerifiedSavedFile, savedFileRefs, withInlineBase64, ContentAccessError, type ByteSource } from './body-source'
 import type { BodyRef } from './http-body-store'
+import { findInSavedText, MAX_RESUME_BACK } from './content-find'
+import { ESCAPE_DECODED_BODY_FIELDS, mergedOutput } from './content-contract'
 import type { ContentField, ContentDescriptor, ContentRef, ContentReadRequest, ContentFindRequest, ContentWindow, ContentFindResult, ContentResult } from './content-contract'
 const FIELDS: Array<{
   field: ContentField
@@ -117,8 +119,11 @@ export function describeEventContent(projectId: string, eventId: string): Conten
     // beside it would say the opposite of the row.
     const outputPreviewField = FIELDS.find(field => field.field === 'output_preview')!
     const hasOutputPreview = probe(o, outputPreviewField).kind !== null
+    const merged = isMergedRow(o)
     for (const field of FIELDS.filter(field => field.field !== 'event_data')) {
       const p = probe(o, field)
+      // One merged terminal stream: there is no stderr to list, as for a cast.
+      if (merged && field.field === 'stderr' && !p.kind && !p.ref) continue
       if (field.field === 'stderr' && !p.kind && !p.ref && castRange(o, 'stdout')) continue
       // #550: a command that produced more than the inline threshold has its
       // bytes in the terminal recording, not in `$.stdout`. Reporting that as
@@ -139,7 +144,8 @@ export function describeEventContent(projectId: string, eventId: string): Conten
       if (!p.kind && !p.ref && field.field === 'stdout' && hasOutputPreview)
         continue
       const found = result(() => withSource(o, field, (source, partial) => ({ field: field.field, status: 'available' as const, ref: refOf(projectId, eventId, field.field, source), bytes: source.bytes, format: source.format, capture: partial ? 'partial' as const : 'unknown' as const })))
-      descriptors.push(found.ok ? found.value : { field: field.field, status: found.status, ref: null, bytes: 0, format: 'utf8', capture: 'unknown' })
+      const entry: ContentDescriptor = found.ok ? found.value : { field: field.field, status: found.status, ref: null, bytes: 0, format: 'utf8', capture: 'unknown' }
+      descriptors.push(merged && field.field === 'stdout' ? { ...entry, merged: true } : entry)
     }
     if (descriptors.length === 0 && o.agent_type === 'agent') {
       const expected = ['user_message', 'assistant_message', 'thinking'].includes(o.subtype) ? 'full'
@@ -157,6 +163,14 @@ export function describeEventContent(projectId: string, eventId: string): Conten
     }
     return descriptors
   })
+}
+
+/** A row the producer marked as one merged terminal stream. Only a shell
+ *  command row carries the marker beside `stdout` (`redlog-session` writes it on
+ *  `session_start`, which has no output fields). */
+function isMergedRow(o: Owner): boolean {
+  const row = o.db.prepare(`SELECT json_extract(data,'$.stdout_stderr') AS marker FROM ${o.tab} WHERE rowid=?`).get(o.rowid) as { marker: string | null }
+  return mergedOutput({ stdout_stderr: row.marker })
 }
 
 /** Bytes this row recorded into the terminal cast for `field`, or null when
@@ -237,18 +251,18 @@ export function findEventContent(request: ContentFindRequest): ContentResult<Con
     const needle = Buffer.from(request.needle, 'utf8'), offset = position(request.ref, request.cursor)
     if (!needle.length || needle.length > 4096 || offset > source.bytes)
       throw new ContentAccessError('failed', 'Invalid content search')
-    const query = createHash('sha256').update(needle).digest('hex')
+    // The digest names the matching too (content-find.ts), so a cursor issued
+    // when a match was the needle's bytes alone is not continued as this one.
+    const query = createHash('sha256').update('find-decoded\0').update(needle).digest('hex')
     if (request.cursor && request.cursor.query !== query)
       throw new ContentAccessError('changed', 'Content search cursor belongs to another query')
-    const through = Math.min(source.bytes, offset + SCAN)
-    for (let off = offset; off < through; off += WINDOW) {
-      const span = Math.min(WINDOW, through - off), buf = source.read(off, Math.min(source.bytes - off, span + needle.length - 1)), index = buf.indexOf(needle)
-      if (index >= 0 && index < span) {
-        const next = off + index + needle.length
-        return { match: { offset: off + index, bytes: needle.length }, searchedThrough: next, total: source.bytes, hasMore: next < source.bytes, nextCursor: next < source.bytes ? { version: request.ref.version, offset: next, query } : null }
-      }
-    }
-    return { match: null, searchedThrough: through, total: source.bytes, hasMore: through < source.bytes, nextCursor: through < source.bytes ? { version: request.ref.version, offset: through, query } : null }
+    const from = request.cursor ? request.cursor.from : offset
+    if (!Number.isSafeInteger(from) || from > offset || offset - from > MAX_RESUME_BACK)
+      throw new ContentAccessError('failed', 'Invalid content search cursor')
+    const decode = (ESCAPE_DECODED_BODY_FIELDS as readonly string[]).includes(request.ref.field)
+    const scan = findInSavedText(source.read, source.bytes, request.needle, { offset, from }, SCAN, decode, WINDOW)
+    const next = scan.next, more = next.offset < source.bytes
+    return { match: scan.match, searchedThrough: next.offset, total: source.bytes, hasMore: more, nextCursor: more ? { version: request.ref.version, offset: next.offset, from: next.from, query } : null }
   })
 }
 

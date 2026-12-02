@@ -17,7 +17,7 @@ interface NavItem {
   id: string
   label: string
   icon: LucideIcon
-  badge?: number
+  badge?: number | null
   badgeColor?: string
   badgeLabel?: string
   /** The badge count is a lower bound. */
@@ -39,7 +39,7 @@ import { isMac } from '../lib/platform'
 import { useAppCounts } from '../lib/useAppCounts'
 
 export default function Sidebar({ active, onNavigate, projectId }: SidebarProps): JSX.Element {
-  const { lootCount, lootPartial, scopeObservations } = useAppCounts()
+  const { lootCount, lootPartial, countsUnknown, scopeObservations } = useAppCounts()
   const { t } = useI18n()
 
   // §4: 12% tint + same-colour text, the same vocabulary the badges elsewhere
@@ -49,21 +49,21 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
   // `label` names what the count counts, so a screen reader (and the tooltip)
   // says "1 violation" rather than a bare digit that could be a shortcut.
   // `atLeast`: the count is a lower bound, shown as "N+".
-  const badge = (count: number, tone: string, label: string, atLeast = false): JSX.Element | null =>
-    count > 0 ? (
+  const badge = (count: number | null, tone: string, label: string, atLeast = false): JSX.Element | null =>
+    count === null || count > 0 ? (
       <span
         className={`min-w-[18px] h-[18px] rounded-full ${tone} text-xs font-semibold tabular-nums flex items-center justify-center px-1`}
         title={label}
         aria-label={label}
       >
-        {count > 99 ? '99+' : atLeast ? `${count}+` : count}
+        {count === null ? '—' : count > 99 ? '99+' : atLeast ? `${count}+` : count}
       </span>
     ) : null
 
   const itemMap: Record<string, NavItem> = {
     dashboard: { id: 'dashboard', label: t('sidebar.dashboard'), icon: Gauge },
     terminal: { id: 'terminal', label: t('sidebar.terminal'), icon: ChevronRight },
-    screenshots: { id: 'screenshots', label: t(primaryLabelKey('screenshots')), icon: Files, badge: lootCount, badgeColor: 'bg-amber-500/12 text-amber-400', badgeAtLeast: lootPartial, badgeLabel: t(lootPartial ? 'sidebar.lootBadgeAtLeast' : 'sidebar.lootBadge', {count:lootCount}) },
+    evidence: { id: 'evidence', label: t(primaryLabelKey('evidence')), icon: Files, badge: countsUnknown ? null : lootCount, badgeColor: 'bg-amber-500/12 text-amber-400', badgeAtLeast: lootPartial, badgeLabel: countsUnknown ? t('evidence.readFailed') : t(lootPartial ? 'sidebar.lootBadgeAtLeast' : 'sidebar.lootBadge', {count:lootCount}) },
     targets: { id: 'targets', label: t(primaryLabelKey('targets')), icon: Crosshair, badge: scopeObservations, badgeColor: 'bg-redlog-danger/12 text-redlog-danger', badgeLabel:t('sidebar.observationsBadge',{count:scopeObservations}) },
     search: { id: 'search', label: t('sidebar.search'), icon: Search },
     timeline: { id: 'timeline', label: t('sidebar.timeline'), icon: Rows3 },
@@ -106,16 +106,13 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
   // prototype, colour and type stay the app's). Room for the longest label, a
   // count badge and the chord in its box ("⌘1", "Ctrl+1").
   return (
-    <nav className={`${collapsed ? 'w-[48px]' : 'w-[240px]'} bg-redlog-bg border-r border-redlog-border flex flex-col py-3 px-2 shrink-0 select-none overflow-hidden transition-[width] duration-150`}>
+    <nav aria-label={t('sidebar.workspaces')} className={`${collapsed ? 'w-[48px]' : 'w-[240px]'} bg-redlog-bg border-r border-redlog-border flex flex-col py-3 px-2 shrink-0 select-none overflow-hidden transition-[width] duration-150`}>
       {/* The rows scroll; the footer does not. With `overflow-hidden` on the
           nav and the footer pushed by `mt-auto`, turning every page on clipped
           Settings and the collapse toggle straight off the bottom — and which
           of the two carried `mt-auto` changed with the row count, so the
           footer moved as pages appeared. Three fixed bands instead: rows that
           scroll, then the hint, then the footer. */}
-      {!collapsed && (
-        <p className="px-2 pb-2 mb-2 border-b border-redlog-border-subtle text-xs font-semibold tracking-[0.18em] text-redlog-muted">{t('sidebar.workspaces')}</p>
-      )}
       <div className="flex-1 min-h-0 overflow-y-auto rl-thin-scroll space-y-0.5">
         {items.map((item) => {
           const isActive = primaryViewFor(active) === item.id
@@ -132,7 +129,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
               title={`${item.label}${chordLabel}`}
               aria-label={`${item.label}${chordLabel.replace(' · ', ' — ')}`}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 px-2 ${
+              className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 px-2 ${
                 isActive
                   ? 'text-redlog-accent'
                   : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'
@@ -185,7 +182,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
             title={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-label={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-expanded={!collapsed}
-            className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
+            className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
           >
             <PanelLeft size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden className="shrink-0" />
             {!collapsed && <span className="text-xs leading-none truncate font-medium">{t('sidebar.collapse')}</span>}
@@ -197,7 +194,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
           title={`${t('sidebar.config')} · ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-label={`${t('sidebar.config')} — ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-current={active === 'settings' ? 'page' : undefined}
-          className={`w-full h-[var(--row-h)] rounded-md flex items-center gap-2 transition-colors duration-150 text-left relative px-2 ${
+          className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative px-2 ${
             active === 'settings'
               ? 'text-redlog-accent'
               : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'

@@ -13,19 +13,19 @@
 
 ## Phase 0 — 工作流程前置
 
-- [ ] T001 依憲章（跨層契約、證據呈現）執行 Clarify、Checklist、Analyze，結果記入 `verification.md` 的 Gates。開放問題 Q1–Q3 取得擁有者答覆前，Phase 4 的 T040 與 T042 不開始。
+- [ ] T001 依憲章（跨層契約、證據呈現）執行 Clarify、Checklist、Analyze，結果記入 `verification.md` 的 Gates。開放問題 Q1–Q3 取得擁有者答覆前，Phase 4 的 T040 與 T042 不開始。（2026-11-13：Q1–Q3 已裁定，DECISIONS §9；新增的 Q4–Q6 答覆前，Phase 6 的 T063–T066 依建議進行，答覆與建議不同時先改 spec G 段再實作。）
 
 ## Phase 1 — 釘住今天的行為（只加測試與 gate，不改程式行為）
 
-- [ ] T002 [P] 種類清單：`test/kinds/inventory.ts`，以 plan D2 的掃描樣式與 AST 列出今天所有寫入者寫出的 `(agent_type, subtype)`，附檔案與行號；與 10 的 A.1 對照，差異寫入 `verification.md`。
-- [ ] T003 [P] 範例列：`test/kinds/examples.ts`，T002 每個種類至少一列（含 relay 的每種 `completeness × output_disposition`、內建終端機 `io` 三種、無欄位的舊 `command_end`、`shell:command`、`agent:*` 的未知 subtype、外掛的 `scanner:packet_flow` 與 `c2_*`）。
-- [ ] T004 golden：`test/kinds/golden/<表>.json`，以**今天的函式**對 T003 的每列求值，涵蓋 plan「表的清點」中要摺的 31 張；SQL 類另存 SQL 文字與 in-memory SQLite 的求值結果。依賴 T003。
-- [ ] T005 [P] `test/kinds/kind-literal-ratchet.test.ts`（plan D3）：量得兩個基準（種類比較、subtype 比較），只能下降；建立空的 `kind-literal-allowlist.json`。另加「以種類為鍵的表」計數：plan 表中 31 張的特徵樣式各一，基準 31。
-- [ ] T006 [P] `test/kinds/registry-pure.test.ts` 的後半：renderer 經非 type import 走訪到、且 import Node 模組的 `src/core` 檔案數，基準 3（FR-022）。
-- [ ] T007 [P] [US1] RED：`test/kinds/completeness.test.ts`，依 spec US1 的七個情境斷言閱讀器第一行與時間軸點標記；以 `it.fails` 標示（今天 `redirected` 顯示為「未產生內容」）。
-- [ ] T008 [P] [US2] RED：`test/kinds/every-kind-presentable.test.tsx`，對 T003 的每列斷言標題不走預設分支、閱讀器不因缺分支而為通用；以 `it.fails` 逐項標示今天的 29 個與截圖。
-- [ ] T009 [P] [US4] RED：內務規則一致性，`HOUSEKEEPING_SQL`、`EVIDENCE_SQL`、`isEvidence`、`knownLists.isHousekeeping` 對同一組列（含 PowerShell profile 與 `tlogger_prompt_command` 行）回答一致；以 `it.fails` 標示（F9）。
-- [ ] T010 [P] 特徵化：擴充 `test/db/tier-classifier.test.ts`，對 T002 的每個種類斷言今天的實際 tier，包括瀏覽器 console 的 chained；修正 `event-write.ts:96-99` 的註解指向本測試。
+- [x] T002 [P] 種類清單：`test/kinds/inventory.ts`，以 plan D2 的掃描樣式與 AST 列出今天所有寫入者寫出的 `(agent_type, subtype)`，附檔案與行號；與 10 的 A.1 對照，差異寫入 `verification.md`。
+- [x] T003 [P] 範例列：`test/kinds/examples.ts`，T002 每個種類至少一列（含 relay 的每種 `completeness × output_disposition`、內建終端機 `io` 三種、無欄位的舊 `command_end`、`shell:command`、`agent:*` 的未知 subtype、外掛的 `scanner:packet_flow` 與 `c2_*`）。
+- [x] T004 golden：`test/kinds/golden/<表>.json`，以**今天的函式**對 T003 的每列求值，涵蓋 plan「表的清點」中要摺的 31 張；SQL 類另存 SQL 文字與 in-memory SQLite 的求值結果。依賴 T003。
+- [x] T005 [P] `test/kinds/kind-literal-ratchet.test.ts`（plan D3）：量得兩個基準（種類比較、subtype 比較），只能下降；建立空的 `kind-literal-allowlist.json`。另加「以種類為鍵的表」計數：plan 表中 31 張的特徵樣式各一，基準 31。
+- [ ] T006 [P] `test/kinds/registry-pure.test.ts` 的後半：renderer 經非 type import 走訪到、且 import Node 模組的 `src/core` 檔案數，基準 3（FR-022）。 （2026-11-13：後半「renderer→core 匯入」已完成於 #757；前半依賴的 `import-graph.ts` 已隨 #754 進 main，尚未接上）
+- [x] T007 [P] [US1] RED：`test/kinds/completeness.test.ts`，依 spec US1 的七個情境斷言閱讀器第一行與時間軸點標記；以 `it.fails` 標示（今天 `redirected` 顯示為「未產生內容」）。
+- [x] T008 [P] [US2] RED：`test/kinds/every-kind-presentable.test.tsx`，對 T003 的每列斷言標題不走預設分支、閱讀器不因缺分支而為通用；以 `it.fails` 逐項標示今天的 29 個與截圖。
+- [x] T009 [P] [US4] RED：內務規則一致性，`HOUSEKEEPING_SQL`、`EVIDENCE_SQL`、`isEvidence`、`knownLists.isHousekeeping` 對同一組列（含 PowerShell profile 與 `tlogger_prompt_command` 行）回答一致；以 `it.fails` 標示（F9）。
+- [x] T010 [P] 特徵化：擴充 `test/db/tier-classifier.test.ts`，對 T002 的每個種類斷言今天的實際 tier，包括瀏覽器 console 的 chained；修正 `event-write.ts:96-99` 的註解指向本測試。
 - **Gate**：五道 gate 全綠；新測試在三個平台的 unit leg 都有執行，或計為 `not-run` 並附原因。
 
 ## Phase 2 — 建立登記表（沒有任何消費者切換，行為不變）
@@ -58,7 +58,8 @@
 - [ ] T040 tier：`classifyTier` 呼叫 `tierFor`；`LOGGED_TIER` 刪除；T010 的特徵化測試改為「每個登記種類的 tier = 登記表，差異只來自 `TIER_CHANGES`」；把 071 T027 的項目寫入 `TIER_CHANGES`。與 071 T027 是同一個 PR（071 FR-113 由此生效）。依 Q1 的答覆處理瀏覽器 console。
 - [ ] T041 暫停：`PAUSE_EXEMPT_AGENT_TYPES` 與 `delayedCapture` 改讀 `pause`；與 071 T015 同一個 PR。
 - [ ] T042 [US3] 寫入者：先 RED（F10：`credential_use` 經契約 1 入口應被拒）；071 的種類政策改讀 `writers`；`EXTERNAL_ALLOWED_AGENT_TYPES` 刪除；舊入口的狀態碼不變（071 T003 的特徵化不變）。依 Q2 的答覆。
-- [ ] T043 目標：`ACTIVE_TARGET_FALLBACK_TYPES` 改讀 `identity.target`；與 071 T024 同一個 PR。
+- [x] T043 目標：不再有消費者。`ACTIVE_TARGET_FALLBACK_TYPES`（表 #4）由 071 T024 刪除，登記表不設 `identity.target`。本任務只剩把 #4 從摺疊清單拿掉：刪 `test/kinds/golden/04-ACTIVE-TARGET-FALLBACK-TYPES.json` 與 `test/kinds/golden-tables.ts` 的 `n: 4`，並在 `test/kinds/kind-literal-ratchet.test.ts` 把 4 加進 `FOLDED`（該檔的做法：`TABLES` 留著 #4 的錨點以確認宣告已不在，`TABLE_BASELINE` 維持 31）；與 071 T024 同一個 PR。
+  > **Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：原任務（`identity.target`）不做；071 FR-010 沒有可套用到種類的目標規則。
 - [ ] T044 [P] 因果與範圍訊號：`causes-resolver.ts` 的起訖判斷讀 `INTERVALS`；`socket-attribution.ts:189` 讀 `cause`；`scopeSignalFor` 改為 `Record<ScopeSignalKind, …>`，鍵由 `scopeSignal` 導出。golden 不變。
 - [ ] T045 [US3] 型別化入口：`insertEvent`／`ingestEvent`／071 的行程內入口的種類參數改為登記表型別；推導器的 subtype 型別化；AI adapter 的 `subtypeFor` 回傳型別化；`test/kinds/untyped-kind-calls.test.ts` 的 ratchet 降到 0。與 071 T037 的檔案群同批。
 - **Gate**：五道 gate；071 T002（舊列 golden）與 T003（舊入口狀態碼）不變；`folded-tables` 只多 F10。
@@ -76,7 +77,12 @@
 - [ ] T060 [P] 匯出：`export-plan.ts` 的摘要計數、`export-attachments.ts` 的附件、`export-selection.ts` 的 HTTP 伴隨列、`do-not-export.ts` 的串連改讀 `export` 與 `INTERVALS` 的 `members`。golden 不變；071 T002 的匯出位元組不變。
 - [ ] T061 [US5] 外掛：`validatePluginKind` 取代 `event-registry.ts`；075 的 manifest v2 載入時呼叫它，拒絕原因由 075 呈現；`color`、`icon` 不再接受。依賴 075 的 manifest v2。
 - [ ] T062 capture-health 的來源探測（#28）改由 075 的來源描述列出 `KindId`（075 的任務；本任務只確認 `KindId` 型別被使用）。
-- **Gate**：五道 gate；T005 的表數為 0（扣除 2 張不摺的）；SC-001。
+- [ ] T063 [P] [US8] RED（修訂 D1）：`test/kinds/export-companions.test.ts`：`kindsJsonFor(rows, plugins)` 的形狀（FR-061）、只列交付的完整列中出現的種類、外掛種類帶 `source: plugin:<id>`、未登記的種類 `role: null`、同一組列兩次產生逐位元組相同；並在 `test/evidence-vectors.test.ts` 加入 plan D12 的向量 a–i，兩個 verifier 都以 `it.fails` 標示（今天的 verifier 不認得這兩個檔）。
+- [ ] T064 [US8] `src/core/kinds/export.ts` 的 `kindsJsonFor`（純函式，受 FR-020 的純度 gate）；匯出 worker 的 bundle writer 依 plan D12 的四步產生兩個檔並列入 manifest 的 `files`，在 `manifestSha256` 與 seal 之前。依賴 074 T056（重建函式）與 077 T043（`deliver` 的 bundle writer）；077 尚未落地時不開始（Q6：不另做第 4 版的過渡）。T063 的形狀測試翻正。
+- [ ] T065 [US8] 兩個 verifier（`bundle-verify.ts`、`tools/redlog-verify.py`，規則在 `evidence-rules.ts`）：FR-065 的五項；依 Q5 的答覆決定不一致時的判定（答覆前依建議：判定類別與結束碼不變，另印一行並在 verdict 加 `derived` 欄）。與 077 T041、T042 同一個 PR 或配對 PR（Q6）。T063 的向量翻正；任一向量讓任一 verifier 丟例外即失敗。
+- [ ] T066 [P] 077 的不洩漏 property test（077 T002）擴及 `kinds.json` 與 `intervals.jsonl`（FR-063、SC-012）：被扣下列的 id、時間、種類與值出現 0 次。依賴 T064。
+- [ ] T067 [P] `docs/audit-trail.md`「Evidence bundle」一節加入兩個檔、它們在 `files` 中、受 seal 涵蓋、只是解讀不是證據；`docs/USER-GUIDE.md` 的匯出說明若列出 bundle 的檔案，同一個 PR 更新。與 T065 同一個 PR。
+- **Gate**：五道 gate；T005 的表數為 0（扣除 2 張不摺的）；SC-001；（修訂 D1）SC-011、SC-012；`verify:package-resources` 不受影響（兩個檔不是打包資源）。
 
 ## Phase 7 — 文件與領域契約
 
@@ -88,17 +94,19 @@
 
 ## Phase 8 — 驗收
 
-- [ ] T080 建立 `verification.md`（依 `.specify/templates/overrides/verification-template.md`）：RED（T007–T009、T042、T050 失敗的原因）、GREEN、Gates、`DOCUMENTED_FIXES` 的逐項證據。
+- [ ] T080 建立 `verification.md`（依 `.specify/templates/overrides/verification-template.md`）：RED（T007–T009、T042、T050、T063 失敗的原因）、GREEN、Gates、`DOCUMENTED_FIXES` 的逐項證據。
 - [ ] T081 真機驗收：
   - macOS：T031 與 T053 的全部情境；bash 3.2；受管代理 `curl`；claude-code adapter 一段對話；匯出對話框與 HTTP 紀錄沒有變化。
   - Linux 或 Kali：pcap-capture 外掛與 `hooks/pcap-agent.py`（sudo）、host-monitors pack 的連線監控、c2 tailer 範例日誌：三者同泳道、同閱讀器；外掛寫入的新列為 logged（071 T027）。
   - Windows：PowerShell transcript pack 的 `command_end` 在閱讀器的完整性（確認其欄位）。
+  - （修訂 D1）任一平台：從真實 app 匯出一份含指令、暫停、專案切換與被扣下列的 bundle，在另一台沒有 RedLog 的機器以 bundle 內附的 `redlog-verify.py` 驗證，並人工對照 `intervals.jsonl` 與時間軸。
   - 沒有環境的項目記為 NOT RUN 並附原因。
 - [ ] T082 更新 `specs/README.md` 的索引；全部完成並驗證前，Spec 072 維持 Draft。
 
 ## Dependencies & Execution Order
 
 - 依序：Phase 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8；Phase 7 可與 4–6 平行。
+- （修訂 D1）T063 可在 Phase 2 之後任何時候寫；T064 依賴 074 T056 與 077 T043；T065 與 077 T041、T042 同一個 PR 或配對 PR；T066 依賴 T064 與 077 T002；T067 與 T065 同一個 PR。
 - Phase 1 的 T002、T005–T010 互相平行；T003 依賴 T002，T004 依賴 T003。
 - Phase 3 的順序是 T020 → T021 → T023 → T024 → T025，其後 T022、T026、T027 平行；T030 隨各自的 PR。
 - Phase 4 需要 071 Phase 3（T040 與 071 T027 同 PR；T041 與 071 T015、T042 與 071 T010、T043 與 071 T024 同 PR）；Phase 5 的 T051 需要 071 的行程內入口（073 的掛鉤可選）；T052 需要 074 Phase 5；Phase 6 的 T061、T062 需要 075 Phase 7。跨 071–075 的順序只寫在 [specs/README.md](../README.md)「071–075 的跨規格順序」。

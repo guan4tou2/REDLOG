@@ -6,11 +6,12 @@
 // The bar states only facts the event carries.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import TimelinePanel from '../src/renderer/src/components/Timeline'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { TimelineDetailBar } from '../src/renderer/src/components/timeline/TimelineDetailBar'
+import { eventTitle } from '../src/renderer/src/lib/eventTitle'
 import type { RedLogEvent } from '../src/core/db/event-types'
 import { installTimelineBridge, makeEvent, page, type TimelineBridge } from './helpers/timeline-bridge'
 
@@ -27,8 +28,8 @@ function drawBar(event: RedLogEvent, over: Partial<BarProps> = {}): { toggle: ()
   render(
     <TimelineDetailBar
       event={event} pluginTypes={[]} titleOf={(e) => String(e.data?.command ?? e.id)} t={t}
-      onStep={vi.fn()} canStepPrev canStepNext onOpenInActivity={open}
-      bodyOpen={false} onToggleBody={toggle} onOpenReader={reader} {...over}
+      onOpenInActivity={open}
+      onToggleBody={toggle} onOpenReader={reader} {...over}
     />
   )
   return { toggle, reader, open }
@@ -54,6 +55,26 @@ describe('bar facts', () => {
     expect(facts).toContain('4.2 s')
     expect(facts).not.toContain('PID')
     expect(facts).not.toContain('timeline.detail.target')
+  })
+
+  it('states the exit code once: in the facts, not again at the end of the title', () => {
+    setPolicy({ targets: [], excludeTargets: [] })
+    drawBar(ev('shell', { subtype: 'command_end', command: 'nmap -sV', exit_code: 3 }), { titleOf: (e) => eventTitle(e) })
+    expect(screen.getByTestId('timeline-bar-title').textContent).toBe('$ nmap -sV')
+    expect(screen.getByTestId('detail-exit').textContent).toBe('3')
+  })
+
+  // 2026-12-02: a signal-range code says the shell convention in its title, for
+  // a shell RedLog knows; any other shell keeps the code and says nothing.
+  it('titles a signal-range exit with the convention, and only for bash or zsh', () => {
+    setPolicy({ targets: [], excludeTargets: [] })
+    for (const [shell, hint] of [['zsh', true], ['bash', true], ['powershell', false], ['unknown', false], [undefined, false]] as const) {
+      drawBar(ev('shell', { subtype: 'command_end', command: 'sleep 9', exit_code: 130, shell }), { titleOf: (e) => eventTitle(e) })
+      const title = screen.getByTestId('detail-exit').getAttribute('title')
+      if (hint) expect(title, String(shell)).toMatch(/^activity\.result\.signalNamed/)
+      else expect(title, String(shell)).toBeNull()
+      cleanup()
+    }
   })
 
   it('shows PID only when the event records one', () => {
@@ -94,16 +115,27 @@ describe('bar facts', () => {
 describe('bar actions', () => {
   const refd = { subtype: 'command_end', command: 'x', stdout_ref: { sha256: 'a', size: 9, file: 'f', encoding: 'text' } }
 
-  it('wires Details, copy reference and the activity link; the Reader only where there is content to read', () => {
+  // One primary action after selecting (閱讀) and one secondary (在活動紀錄
+  // 開啟). Step, copy reference, a separate Reader and Details are gone from
+  // the bar: the arrow keys step, copying is in the inspector, and 閱讀 is
+  // the one way in to the content.
+  it('has two actions: 閱讀 as the primary, and the activity link with its key', () => {
     setPolicy({ targets: [], excludeTargets: [] })
     const { toggle, reader, open } = drawBar(ev('shell', refd))
-    fireEvent.click(screen.getByTestId('detail-toggle-body'))
-    expect(toggle).toHaveBeenCalled()
-    fireEvent.click(screen.getByTestId('detail-open-reader'))
-    expect(reader).toHaveBeenCalled()
+    const buttons = screen.getByTestId('timeline-detail-panel').querySelectorAll('button')
+    expect([...buttons].map((b) => b.getAttribute('data-testid'))).toEqual(['detail-open-activity', 'detail-toggle-body'])
+    const read = screen.getByTestId('detail-toggle-body')
+    expect(read.textContent).toBe('timeline.bar.read')
+    expect(read.className).toContain('bg-redlog-accent')
+    expect(screen.getByTestId('detail-open-activity').getAttribute('aria-keyshortcuts')).toBe('a')
+    // With saved content, 閱讀 opens the Reader in the body.
+    fireEvent.click(read)
+    expect(reader).toHaveBeenCalledTimes(1)
+    expect(toggle).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('detail-open-activity'))
     expect(open).toHaveBeenCalledWith('x1', 1_700_000_000_000)
-    expect(screen.getByTestId('detail-copy-ref')).not.toBeNull()
+    expect(screen.queryByTestId('detail-copy-ref')).toBeNull()
+    expect(screen.queryByTestId('detail-open-reader')).toBeNull()
   })
 
   it.each([
@@ -111,16 +143,20 @@ describe('bar actions', () => {
     ['a command with no saved output', ev('shell', { subtype: 'command_end', command: 'x', stdout: 'short' })],
     ['a scanner gap', ev('scanner', { subtype: 'capture_gap' })],
     ['an HTTP response whose body is shown inline', ev('scanner', { subtype: 'http_response', response_body: { data: 'hi', encoding: 'text' } })]
-  ])('offers no Reader for %s', (_n, event) => {
+  ])('閱讀 opens the body, not a Reader, for %s', (_n, event) => {
     setPolicy({ targets: [], excludeTargets: [] })
-    drawBar(event)
-    expect(screen.queryByTestId('detail-open-reader')).toBeNull()
+    const { toggle, reader } = drawBar(event)
+    fireEvent.click(screen.getByTestId('detail-toggle-body'))
+    expect(toggle).toHaveBeenCalledTimes(1)
+    expect(reader).not.toHaveBeenCalled()
   })
 
-  it('offers the Reader for an HTTP body that is only saved', () => {
+  it('閱讀 opens the Reader for an HTTP body that is only saved', () => {
     setPolicy({ targets: [], excludeTargets: [] })
-    drawBar(ev('scanner', { subtype: 'http_response', response_body_ref: { sha256: 'a', size: 1, file: 'f', encoding: 'text' } }))
-    expect(screen.getByTestId('detail-open-reader')).not.toBeNull()
+    const { toggle, reader } = drawBar(ev('scanner', { subtype: 'http_response', response_body_ref: { sha256: 'a', size: 1, file: 'f', encoding: 'text' } }))
+    fireEvent.click(screen.getByTestId('detail-toggle-body'))
+    expect(reader).toHaveBeenCalledTimes(1)
+    expect(toggle).not.toHaveBeenCalled()
   })
 
   it('reads the scope again when it changes, and not at all for an event with no target', async () => {
@@ -139,10 +175,10 @@ describe('bar actions', () => {
     expect(policy).toHaveBeenCalledTimes(2)
   })
 
-  it('Details reports whether the body is open', () => {
+  it('閱讀 says the body is closed: the bar is only drawn while it is', () => {
     setPolicy({ targets: [], excludeTargets: [] })
-    drawBar(ev('shell', { subtype: 'command_end', command: 'x' }), { bodyOpen: true })
-    expect(screen.getByTestId('detail-toggle-body').getAttribute('aria-expanded')).toBe('true')
+    drawBar(ev('shell', { subtype: 'command_end', command: 'x' }))
+    expect(screen.getByTestId('detail-toggle-body').getAttribute('aria-expanded')).toBe('false')
   })
 })
 
@@ -172,6 +208,16 @@ describe('click contract on the track', () => {
     expect(screen.getByTestId('detail-toggle-body').getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('lets a saved bottom detail height shrink within the split', async () => {
+    localStorage.setItem('redlog-timeline-detail-h', '640')
+    await ready()
+    fireEvent.doubleClick(dots()[0])
+    const pane = await screen.findByTestId('timeline-detail-body')
+    expect(screen.getByTestId('timeline-split').dataset.layout).toBe('bottom')
+    expect(pane.style.height).toBe('640px')
+    expect(pane.classList.contains('shrink-0'), 'a saved height must be allowed to shrink').toBe(false)
+  })
+
   it('a double-click opens the body and keeps the selection (the second click does not toggle it off)', async () => {
     await ready()
     const dot = dots()[0]
@@ -183,7 +229,9 @@ describe('click contract on the track', () => {
     expect(bar()).not.toBeNull()
     fireEvent.doubleClick(dot)
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(bar()).not.toBeNull()
+    // Selected still: the body names the event, and the bar is not drawn twice.
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
+    expect(bar()).toBeNull()
   })
 
   it('a double-click on the already selected dot ends selected with the body open', async () => {
@@ -199,6 +247,17 @@ describe('click contract on the track', () => {
     await waitFor(() => expect(body()).not.toBeNull())
   })
 
+  // One name per kind: the inspector's header names the kind the way the bar
+  // does, not by the raw stored agentType beside it.
+  it('the open body names the kind by its translated name, not the raw agentType', async () => {
+    await ready()
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    const texts = Array.from(body()!.querySelectorAll('span')).map((s) => s.textContent)
+    expect(texts).not.toContain('shell')
+    expect(texts).toContain('Shell')
+  })
+
   it('a double-click opens the event the FIRST click landed on, even if the layout moved under the pointer', async () => {
     await ready()
     const [first, second] = dots()
@@ -208,7 +267,7 @@ describe('click contract on the track', () => {
     fireEvent.click(second, { detail: 2 })
     fireEvent.doubleClick(second)
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1')
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
   })
 
   it('a plain click on another dot still selects that dot', async () => {
@@ -243,12 +302,12 @@ describe('click contract on the track', () => {
     expect(bar()).not.toBeNull()
   })
 
-  it('the bar steps the selection without opening the body, and its Details button opens it', async () => {
+  it('→ steps the selection without opening the body, and 閱讀 opens it', async () => {
     await ready()
     fireEvent.click(dots()[0], { detail: 1 })
     await waitFor(() => expect(bar()).not.toBeNull())
     const before = bar()!.textContent
-    fireEvent.click(screen.getByTestId('detail-step-next'))
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
     await waitFor(() => expect(bar()!.textContent).not.toBe(before))
     expect(body()).toBeNull()
     fireEvent.click(screen.getByTestId('detail-toggle-body'))
@@ -285,7 +344,7 @@ describe('click contract on the track', () => {
     await ready()
     fireEvent.click(dots()[0], { detail: 1 })
     await waitFor(() => expect(bar()).not.toBeNull())
-    fireEvent.keyDown(screen.getByTestId('detail-step-next'), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByTestId('detail-toggle-body'), { key: 'Enter' })
     expect(body()).toBeNull()
   })
 
@@ -311,16 +370,18 @@ describe('click contract on the track', () => {
       await ready()
       fireEvent.click(dots()[0], { detail: 1 })
       await waitFor(() => expect(bar()).not.toBeNull())
-      fireEvent.click(screen.getByTestId('detail-open-reader'))
+      fireEvent.click(screen.getByTestId('detail-toggle-body'))
       await waitFor(() => expect(body()).not.toBeNull())
       await waitFor(() => expect(screen.getAllByRole('dialog', { name: /./ })).toHaveLength(1))
     })
 
-    it('has no Reader button for an event with nothing saved', async () => {
+    it('閱讀 on an event with nothing saved opens the body and no Reader', async () => {
       await ready()
       fireEvent.click(dots()[2], { detail: 1 })
       await waitFor(() => expect(bar()).not.toBeNull())
-      expect(screen.queryByTestId('detail-open-reader')).toBeNull()
+      fireEvent.click(screen.getByTestId('detail-toggle-body'))
+      await waitFor(() => expect(body()).not.toBeNull())
+      expect(dialog()).toBeNull()
     })
 
     it('always ends expanded: from the inline Reader, and again after collapsing it', async () => {
@@ -330,11 +391,11 @@ describe('click contract on the track', () => {
       fireEvent.click(await screen.findByText('Saved content'))
       await waitFor(() => expect(list).toHaveBeenCalled())
       expect(dialog()).toBeNull()
-      fireEvent.click(screen.getByTestId('detail-open-reader'))
+      fireEvent.click(screen.getByTestId('detail-toggle-body'))
       await waitFor(() => expect(dialog()).not.toBeNull())
       fireEvent.click(screen.getByText('Close expanded reader'))
       await waitFor(() => expect(dialog()).toBeNull())
-      fireEvent.click(screen.getByTestId('detail-open-reader'))
+      fireEvent.click(screen.getByTestId('detail-toggle-body'))
       await waitFor(() => expect(dialog()).not.toBeNull())
     })
 
@@ -344,11 +405,84 @@ describe('click contract on the track', () => {
       await waitFor(() => expect(body()).not.toBeNull())
       fireEvent.click(await screen.findByText('Saved content'))
       await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'e2' })))
-      fireEvent.click(screen.getByTestId('detail-step-prev'))
-      await waitFor(() => expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1'))
+      fireEvent.keyDown(window, { key: 'ArrowLeft' })
+      await waitFor(() => expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1'))
       await new Promise((r) => setTimeout(r, 30))
       expect(list.mock.calls.some(([req]) => (req as { eventId: string }).eventId === 'e1')).toBe(false)
     })
+  })
+
+  // Copying the reference and excluding from export live in the inspector.
+  it('the open body offers the event reference to copy, beside exclude-from-export', async () => {
+    const writeText = vi.fn(async () => true)
+    ;(window as unknown as { redlog: Record<string, unknown> }).redlog.clipboard = { writeText }
+    await ready()
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    fireEvent.click(within(body()!).getByTestId('detail-copy-ref'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('event:e1'))
+    expect(within(body()!).getByRole('button', { name: /^(Exclude from export|匯出時排除)$/ })).toBeTruthy()
+  })
+
+  it('a opens the selection in the activity log', async () => {
+    cleanup()
+    const open = vi.fn()
+    render(<I18nProvider><FilterProvider><TimelinePanel onOpenInActivity={open} /></FilterProvider></I18nProvider>)
+    await waitFor(() => expect(dots()).toHaveLength(3))
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(dots()[1], { detail: 1 })
+    await waitFor(() => expect(bar()).not.toBeNull())
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(open).toHaveBeenCalledWith('e2', T0 - 1000)
+  })
+
+  // D45 (2026-12-01): one statement of the selected event at a time.
+  it('with the body open there is no summary bar; its two actions are in the body header', async () => {
+    const open = vi.fn()
+    cleanup()
+    render(<I18nProvider><FilterProvider><TimelinePanel onOpenInActivity={open} /></FilterProvider></I18nProvider>)
+    await waitFor(() => expect(dots()).toHaveLength(3))
+    // Closed: the bar, with both actions, and no body.
+    fireEvent.click(dots()[0], { detail: 1 })
+    await waitFor(() => expect(bar()).not.toBeNull())
+    expect(within(bar()!).getByTestId('detail-open-activity')).toBeTruthy()
+    expect(body()).toBeNull()
+    // Open: the bar goes, the actions are in the header row with the rest.
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    expect(bar()).toBeNull()
+    expect(screen.getAllByTestId('detail-open-activity')).toHaveLength(1)
+    const header = within(body()!).getByTestId('timeline-detail-header')
+    fireEvent.click(within(header).getByTestId('detail-open-activity'))
+    expect(open).toHaveBeenCalledWith('e1', T0 - 2000)
+    expect(within(header).getByTestId('detail-open-activity').getAttribute('aria-keyshortcuts')).toBe('a')
+    expect(within(header).getByTestId('detail-copy-ref')).toBeTruthy()
+    // Nothing saved to read, so no 閱讀: the X is the one way to close.
+    expect(screen.queryByTestId('detail-toggle-body')).toBeNull()
+    // The key does the same in both states.
+    fireEvent.keyDown(window, { key: 'a' })
+    expect(open).toHaveBeenCalledTimes(2)
+    // Closing brings the bar back.
+    fireEvent.click(screen.getByTestId('timeline-detail-close'))
+    await waitFor(() => expect(bar()).not.toBeNull())
+  })
+
+  it('the body states the facts the bar did: exit code, duration, PID and the target with its scope', async () => {
+    b.queryPage.mockResolvedValue(page([
+      makeEvent('e1', T0 - 2000, 'shell', { targetId: '10.0.0.5', data: { subtype: 'command_end', command: 'nmap', exit_code: 3, duration_sec: 4.2, pid: 4821 } }),
+      makeEvent('e2', T0 - 1000), makeEvent('e3', T0)
+    ]))
+    ;(window as unknown as { redlog: Record<string, unknown> }).redlog.scope = { policy: vi.fn(async () => ({ targets: ['10.0.0.0/24'], excludeTargets: [] })) }
+    await ready()
+    fireEvent.doubleClick(dots()[0])
+    await waitFor(() => expect(body()).not.toBeNull())
+    expect(bar()).toBeNull()
+    const text = (): string => body()!.textContent!
+    expect(within(body()!).getByTestId('detail-exit').textContent).toBe('3')
+    expect(text()).toContain('4.2 s')
+    expect(text()).toContain('4821')
+    await waitFor(() => expect(within(body()!).getByTestId('detail-target').textContent).toBe('10.0.0.5 (by current Scope: In Scope)'))
   })
 
   it('closing the body with its X keeps the selection and the bar', async () => {
@@ -381,7 +515,7 @@ describe('click contract on the card rail', () => {
     fireEvent.click(cards()[1], { detail: 2 })
     fireEvent.doubleClick(cards()[1])
     await waitFor(() => expect(body()).not.toBeNull())
-    expect(screen.getByTestId('timeline-bar-title').textContent).toContain('cmd e1')
+    expect(screen.getByTestId('timeline-detail-headline').textContent).toContain('cmd e1')
   })
 
   it('Enter on a card opens the body, and Enter again closes it', async () => {

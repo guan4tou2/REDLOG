@@ -1,0 +1,110 @@
+{
+  "generatedFrom": "test/fixtures/depth-vectors-generate.ts (Spec 071 FR-097)",
+  "rows": {
+    "events": [
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "hash": "42d72e4f393fbb4ab0542d0a15ac26f802692edc5729fc439287fe15d63d02f0",
+        "sha256": "18ed8bfee7637b073534df48ac01c25b26983afed46a351034bfdb2d3e73ccd7"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "hash": "c2a97de054580f65c05df46856dcddd4d507310e479f6aa58a8dce51041a8bef",
+        "sha256": "88c759ff8f0bc07820d207cc2784104e84ccb2fe67507c591981d75e5c3b93d0"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "hash": "bec2e4e3f90aca9e07863170f9da5892b6345aedadfedd5a3160598a7a5dd7b8",
+        "sha256": "11e51985c92f0a0ff9dc85926e07505e52d65360200da884f3680e5f2b6bc6a6"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "hash": "77e973ac5bb2b15cb6d7aa51b2341f23a1329aae3faf42fe76573f315e2385f1",
+        "sha256": "da8173591a936a08ef05d1943a4de8822764dd65861a2088cd678e6877e94eda"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000014",
+        "hash": "30e734c73bd2282b252f664aac052d509c0a3b5b6c2851d41c4c1ae59f0e2bbe",
+        "sha256": "c8d58ee06d627b805263dee2a89cad26def16fdb4216a48d9941e0f139203d02"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000016",
+        "hash": "8a0c44cad55785282c8762f3748fa300d42f0b44af3ce6aa3e24f243cb0bc9f6",
+        "sha256": "b7c99c512f98375aec17146ef226cd02da085fd926e9d8a51f013e9fd830baab"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000018",
+        "hash": "d7ab4fcdc5fd243ac21c4fb168fdd88eb943eff63bec63a101765cd52216b431",
+        "sha256": "f5629288541619b2faa53ebde0ac77186e25cd7520ce74935e3695beec1163d2"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000021",
+        "hash": "bd32d88190e60ab3a49fbb9ddc6124116d32fe2458d3e689ee66c758e441580c",
+        "sha256": "f2de54857f67a80db14fc663c4a798bb776d2ae340073a53ab3067669b146f3e"
+      }
+    ],
+    "events_logged": [
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "hash": null,
+        "sha256": "c14b3cb401a7690d400989a2a95e7f4845f443e669772035c72ecfb62be5bfed"
+      }
+    ]
+  },
+  "rowsSha256": "ff5b9f0b41f86d41264928f922628187d41d48a5f5c64394cc351155efac063d",
+  "collapsed": {
+    "events:command_start:curl -d @deep.json http://10.0.0.5/api": 1,
+    "events:command_start:echo markers": 1,
+    "events:command_start:ls /deep": 1,
+    "events_logged:http_request_start:": 1
+  },
+  "appVerify": {
+    "ok": true,
+    "walked": 8,
+    "brokenAtEventId": null,
+    "brokenReason": null,
+    "currentHead": "57c58664149015256a5e8bf3541a1be60318b57869a6ff8a11e9ee4bfcf5639b",
+    "anchorMatchesWalkedHead": false,
+    "clockAnomalies": [],
+    "signedCount": 8,
+    "unsignedCount": 0,
+    "noPubKeyCount": 0,
+    "authentication": "verified",
+    "authenticationReasons": [],
+    "firstUncheckedEventId": null,
+    "badSignatureAtEventId": null
+  },
+  "bundleVerify": {
+    "exitCode": 0,
+    "category": "verified",
+    "problems": [],
+    "seal": "sealed",
+    "attachments": {
+      "bound": [],
+      "boundUnverifiedRow": [],
+      "unbound": [],
+      "mismatched": [],
+      "omittedDeclared": [],
+      "missingUndeclared": [],
+      "unlisted": []
+    },
+    "provenance": {
+      "chained": {
+        "proven": 8,
+        "selfDescribed": 0,
+        "undetermined": 0
+      },
+      "logged": {
+        "selfDescribed": 1,
+        "stamped": 1,
+        "undetermined": 0
+      }
+    }
+  },
+  "pythonVerify": {
+    "status": 0,
+    "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-depth-vectors\nEvents walked    : 8\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000019; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 8 verified\nSigner           : op-depth  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 8 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
+    "stderr": ""
+  },
+  "verifierSha256": "b1453430e021d93bd579e03193eff7e98442b9b6e0df16f769fdb90ad71370e3"
+}

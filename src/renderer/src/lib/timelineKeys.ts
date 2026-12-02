@@ -52,6 +52,7 @@ export type TimelineKeyAction =
   | 'zoom-out' // −
   | 'zoom-reset' // 0
   | 'toggle-detail' // Enter → open/close the Inspector on the selection
+  | 'open-activity' // 'a' → open the selection in the activity log
   | 'toggle-focus' // 'f'  → enter/exit focus-chain mode
 
 interface KeyLike {
@@ -88,7 +89,7 @@ export function resolveTimelineKey(e: KeyLike, ctx: TimelineKeyContext): Timelin
   //        "what else was happening then" means.
   //   ⇧← ⇧→ skip to the next event that carries state — a non-zero exit, a
   //        scope violation, loot. The dense middle of a run is mostly noise.
-  if (e.metaKey || e.ctrlKey || e.altKey) return 'none'
+  if (e.metaKey || e.ctrlKey || (e.altKey && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return 'none'
   // This handler is on the window: the arrows on a focused select used to move
   // the Timeline's selection, and +/−/0 to zoom it, instead of choosing an option.
   if (ctx.ownsKeys) return 'none'
@@ -121,6 +122,7 @@ export function resolveTimelineKey(e: KeyLike, ctx: TimelineKeyContext): Timelin
   if (e.key === '/') return 'focus-filter'
   if (e.key === '?') return 'toggle-help'
   if (e.key === 'f' || e.key === 'F') return 'toggle-focus'
+  if (e.key === 'a' || e.key === 'A') return ctx.hasSelection ? 'open-activity' : 'none'
 
   return 'none'
 }

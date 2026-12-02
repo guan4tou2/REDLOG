@@ -6,6 +6,7 @@
 
 import type { RedLogEvent } from '../../../core/db/event-types'
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
+import { mergedOutput } from '../../../core/content-contract'
 import { formatTime } from './time'
 import { LANE_LABEL_KEYS, toLane, type LaneId, type PluginEventType } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
@@ -30,6 +31,8 @@ export interface EventCard {
   meta: string[]
   /** The start of inline `data.stdout`, when the event carries it. */
   stdout?: string
+  /** `stdout` is the merged terminal stream, not fd 1 alone. */
+  merged?: true
 }
 
 const STDOUT_CHARS = 400
@@ -113,6 +116,17 @@ function typeTagOf(evt: RedLogEvent, lane: LaneId, t: Translate): string {
   return t(LANE_LABEL_KEYS[lane])
 }
 
+/** The title without the ` → exit N` that `eventTitle` ends a finished
+ *  command with. Only for a surface that states that exit code on its own
+ *  (card meta, detail-bar facts, the Activity row's result), so it is said
+ *  once; `exit ?` stays. */
+export function titleWithoutExit(title: string, exitCode: unknown): string {
+  const code = num(exitCode)
+  if (code === null) return title
+  const suffix = ` → exit ${code}`
+  return title.endsWith(suffix) ? title.slice(0, -suffix.length) : title
+}
+
 export function buildCard(evt: RedLogEvent, ctx: CardContext): EventCard {
   const lane = toLane(evt.agentType, evt.data?.subtype as string | undefined, ctx.pluginTypes)
   const card: EventCard = {
@@ -122,11 +136,14 @@ export function buildCard(evt: RedLogEvent, ctx: CardContext): EventCard {
     title: ctx.titleOf(evt),
     meta: metaOf(evt, ctx.t)
   }
+  // The meta carries the exit code; the title does not end with it again.
+  const code = num(evt.data?.exit_code)
+  if (code !== null && card.meta.includes(ctx.t('transcript.metaExit', { code }))) card.title = titleWithoutExit(card.title, code)
   const detail = detailOf(evt)
   if (detail) card.detail = detail
   if (ctx.withStdout) {
     const stdout = stdoutStart(evt)
-    if (stdout) card.stdout = stdout
+    if (stdout) { card.stdout = stdout; if (mergedOutput(evt.data)) card.merged = true }
   }
   return card
 }

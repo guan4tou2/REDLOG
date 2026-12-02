@@ -9,8 +9,10 @@ const MAX_PAGE = 2000
  * supplies row admission/selection; neither can accidentally accept an old page. */
 export function useTimelinePages(
   filter: MutableRefObject<ReturnType<typeof toEventFilter>>,
+  filterKey: string,
   generation: MutableRefObject<number>,
-  callbacks: { reset: (generation: number) => void; rows: (events: RedLogEvent[]) => void; ready: (generation: number) => void }
+  callbacks: { reset: (generation: number) => void; rows: (events: RedLogEvent[]) => void; ready: (generation: number) => void; /** A reload is starting because the panel was shown again. */ shown?: () => void },
+  active = true
 ) {
   const handlers = useRef(callbacks)
   handlers.current = callbacks
@@ -26,6 +28,11 @@ export function useTimelinePages(
   // 200 rows for a 70 000-row project, each followed by a render. Growing the
   // page makes that ~40.
   const nextLimit = useRef(FIRST_PAGE)
+  // A kept-mounted Timeline that is hidden does not read: a filter change, or
+  // live rows it had to drop, mark the first page stale and it is loaded once
+  // when the panel is shown again.
+  const stale = useRef(false)
+  const activeRef = useRef(active); activeRef.current = active
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++ } }, [generation])
 
   const acceptPage = useCallback((page: Page, gen: number, from: string | null): boolean => {
@@ -40,6 +47,7 @@ export function useTimelinePages(
 
   const loadFirstPage = useCallback((): void => {
     const gen = ++generation.current
+    stale.current = false
     cursorRef.current = null; setCursor(null); setHasMore(false); setError(null)
     pending.current = true; setLoading(true)
     nextLimit.current = FIRST_PAGE
@@ -50,8 +58,9 @@ export function useTimelinePages(
       .catch(error => { if (alive.current && generation.current === gen) setError(String(error instanceof Error ? error.message : error)) })
       .finally(() => { if (alive.current && generation.current === gen) { pending.current = false; setLoading(false) } })
   }, [filter, generation, acceptPage])
-  const filterKey = JSON.stringify(filter.current)
-  useEffect(() => { loadFirstPage() }, [filterKey, loadFirstPage])
+  useEffect(() => { if (activeRef.current) loadFirstPage(); else stale.current = true }, [filterKey, loadFirstPage])
+  useEffect(() => { if (active && stale.current) { handlers.current.shown?.(); loadFirstPage() } }, [active, loadFirstPage])
+  const markStale = useCallback((): void => { stale.current = true }, [])
 
   const loadMore = useCallback((): void => {
     if (pending.current || !hasMore || !cursorRef.current) return
@@ -64,5 +73,5 @@ export function useTimelinePages(
       .catch(error => { if (alive.current && generation.current === gen) setError(String(error instanceof Error ? error.message : error)) })
       .finally(() => { if (alive.current && generation.current === gen) { pending.current = false; setLoading(false) } })
   }, [filter, generation, hasMore, acceptPage])
-  return { pageCursorRef: cursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage }
+  return { pageCursorRef: cursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale }
 }

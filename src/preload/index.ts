@@ -18,7 +18,6 @@ const api: RedLogAPI = {
     updateStatus: () => ipcRenderer.invoke('app:updateStatus') as Promise<import('../main/services/update-status').UpdateStatus>,
     cancelUpdate: () => ipcRenderer.invoke('app:cancelUpdate') as Promise<boolean>,
     installUpdate: () => ipcRenderer.invoke('app:installUpdate') as Promise<void>,
-    setAutoUpdateCheck: (on: boolean) => ipcRenderer.invoke('app:setAutoUpdateCheck', on) as Promise<import('../main/services/update-status').UpdateStatus>,
     takeUpdateOutcome: () => ipcRenderer.invoke('app:takeUpdateOutcome') as Promise<import('../main/services/update-marker').UpdateOutcome | null>,
     onUpdateOutcomeReady: (cb: () => void) => {
       const handler = (): void => cb()
@@ -150,6 +149,7 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('events:queryScreenshotPage', opts) as Promise<{
         items: import('../core/db/events').RedLogEvent[]
         hasMore: boolean
+        deletedIds?: string[]
         nextCursor: string | null
       }>,
     distinctHosts: () => ipcRenderer.invoke('events:distinctHosts') as Promise<import('../core/db/events').HostAggregate[]>,
@@ -159,6 +159,7 @@ const api: RedLogAPI = {
     // and this product cannot let that read as "nothing there".
     searchCasts: (query: string, limit?: number) => ipcRenderer.invoke('casts:search', query, limit),
     castIndexStatus: () => ipcRenderer.invoke('casts:status'),
+    bodyIndexStatus: () => ipcRenderer.invoke('events:bodyIndexStatus'),
     readCastRange: (castRel: string, off: number, len: number, version?:string) =>
       ipcRenderer.invoke('casts:readRange', castRel, off, len, version),
     queryByFlowId: (flowId: string) => ipcRenderer.invoke('events:queryByFlowId', flowId) as Promise<RedLogEvent[]>,
@@ -191,8 +192,8 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('httpBody:read', ref) as Promise<string | null>
   },
   marker: {
-    create: (data: Record<string, unknown>) => ipcRenderer.invoke('marker:create', data),
-    amend: (markerId: string, changes: Record<string, unknown>) =>
+    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => ipcRenderer.invoke('marker:create', data),
+    amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       ipcRenderer.invoke('marker:amend', markerId, changes),
     amendments: (ids: string[]) => ipcRenderer.invoke('marker:amendments', ids) as Promise<RedLogEvent[]>,
     onShortcut: (cb: (info: { heldFrame?: string }) => void) => {
@@ -285,7 +286,8 @@ const api: RedLogAPI = {
     terminalPolicy: () => ipcRenderer.invoke('hooks:terminalPolicy'),
     setTerminalApp: (value: string) => ipcRenderer.invoke('hooks:setTerminalApp', value),
     install: (hookId: string) => ipcRenderer.invoke('hooks:install', hookId),
-    uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId)
+    uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
+    removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
   tools: {
     detection: () => ipcRenderer.invoke('tools:detection'),

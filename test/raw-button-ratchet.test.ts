@@ -17,10 +17,21 @@ import { repoRelative } from './helpers/repo-path'
 
 const ROOT = path.join(__dirname, '..')
 
-// Counted 2026-11-11 (the #677 jump links and the #561 session picker trigger added one each; the
+// Counted 2026-11-18: 213. 217 after the Evidence verification block replaced the Settings integrity page (its raw "upgrade"
+// button became a Button); 213 once a screenshot row became one click target and its four action buttons left it.
+// Earlier, 2026-11-11 (the #677 jump links and the #561 session picker trigger added one each; the
 // Network page's custom VPN adapter remove became an IconButton), excluding the two files that implement
 // the shared controls (they render the one raw <button> each).
-const RAW_BUTTON_BASELINE = 223
+// 2026-11-18: measured on the merged tree after the Timeline strip's retry links became Buttons, the
+// Terminal strip lost its font/find buttons, and the Evidence change made a screenshot row one target
+// and moved verification out of Settings.
+// 2026-11-18: Timeline interval marks add a mark on a track (§4.1); both mark buttons are counted explicitly.
+// 2026-11-19, UX defects batch 1: the marker dialog's Cancel became a Button.
+// Project picker rename and delete use IconButton and Button.
+// 2026-12-01: the raw-events type chips (two raw buttons) and their retry and clear links were deleted: 205 -> 202.
+// 2026-12-01: the Inspector's severity chip and the transcript's two pick buttons were deleted: 201 -> 198.
+// 2026-12-01: the Activity Reader's two step buttons became IconButtons: 198 -> 196.
+const RAW_BUTTON_BASELINE = 196
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx'
@@ -43,4 +54,10 @@ describe('raw <button> in components', () => {
       'Use Button/IconButton, or see UIUX-STANDARD §4.1 and raise the baseline with a reason.')
       .toBeLessThanOrEqual(RAW_BUTTON_BASELINE)
   })
+})
+
+it('F5: timeline track controls remain visible to the raw-button ratchet', () => {
+  const timeline = fs.readFileSync(path.join(ROOT, 'src/renderer/src/components/Timeline.tsx'), 'utf8')
+  const tracks = fs.readFileSync(path.join(ROOT, 'src/renderer/src/components/timeline/TimelineCommandTracks.tsx'), 'utf8')
+  expect(timeline + tracks, 'F5: no raw-button wrapper may hide timeline marks').not.toContain('TimelineMarkButton')
 })

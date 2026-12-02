@@ -123,9 +123,10 @@ describe('resolveTimelineKey', () => {
       for (const id of ['b', 'inner']) expect(document.getElementById(id)!.matches(KEY_OWNING_CONTROLS), id).toBe(false)
       document.body.innerHTML = ''
     })
-    it('yields to ⌘/Ctrl/Alt so it cannot shadow a system or app chord', () => {
+    it('yields to system chords except option arrows for in-row navigation', () => {
       for (const mod of ['metaKey', 'ctrlKey', 'altKey'] as const) {
-        expect(resolveTimelineKey(key('ArrowLeft', { [mod]: true }), CTX())).toBe('none')
+        expect(resolveTimelineKey(key('ArrowLeft', { [mod]: true }), CTX())).toBe(mod === 'altKey' ? 'nav-lane-prev' : 'none')
+        expect(resolveTimelineKey(key('ArrowRight', { [mod]: true }), CTX())).toBe(mod === 'altKey' ? 'nav-lane-next' : 'none')
         expect(resolveTimelineKey(key('0', { [mod]: true }), CTX())).toBe('none')
       }
     })
@@ -144,6 +145,14 @@ describe('resolveTimelineKey', () => {
   })
 
   it('ignores unrelated keys', () => {
-    expect(resolveTimelineKey(key('a'), CTX({ hasDetail: true }))).toBe('none')
+    expect(resolveTimelineKey(key('q'), CTX({ hasDetail: true }))).toBe('none')
+  })
+
+  // The detail bar's secondary action, 在活動紀錄開啟, has a key of its own.
+  it('a opens the selection in the activity log, and needs a selection and no modifier', () => {
+    expect(resolveTimelineKey(key('a'), CTX({ hasSelection: true }))).toBe('open-activity')
+    expect(resolveTimelineKey(key('a'), CTX())).toBe('none')
+    expect(resolveTimelineKey(key('a', { metaKey: true }), CTX({ hasSelection: true }))).toBe('none')
+    expect(resolveTimelineKey(key('a'), CTX({ hasSelection: true, inField: true }))).toBe('none')
   })
 })

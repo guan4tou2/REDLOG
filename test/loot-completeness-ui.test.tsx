@@ -50,7 +50,7 @@ describe('Loot completeness UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'loot.loadOlder' }))
 
     expect(await screen.findByText('old secret')).not.toBeNull()
-    expect(screen.getByTestId('loot-completeness').textContent).toBe('loot.complete')
+    expect(screen.getByTestId('loot-completeness').textContent).toBe('list.allLoaded')
     expect(queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ agentType: 'loot', cursor: 'older' }))
   })
 

@@ -3,6 +3,7 @@ import dgram from 'dgram'
 let cachedOffsetMs: number | null = null
 let lastQueryAt = 0
 let queryTimer: ReturnType<typeof setInterval> | null = null
+let ntpRequests = new AbortController()
 
 const NTP_SERVER = process.env.REDLOG_NTP_SERVER || 'pool.ntp.org'
 const NTP_TIMEOUT_MS = 4000
@@ -19,7 +20,8 @@ export function getLastNtpQuery(): number {
   return lastQueryAt
 }
 
-export function queryNtp(server: string = NTP_SERVER): Promise<number> {
+export function queryNtp(server: string = NTP_SERVER, _port = 123): Promise<number> {
+  const { signal } = ntpRequests
   return new Promise((resolve, reject) => {
     const socket = dgram.createSocket('udp4')
     const packet = Buffer.alloc(48)
@@ -29,15 +31,19 @@ export function queryNtp(server: string = NTP_SERVER): Promise<number> {
     const finish = (err: Error | null, offsetMs?: number): void => {
       if (done) return
       done = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', cancel)
       try { socket.close() } catch { /* */ }
       if (err) reject(err)
       else resolve(offsetMs ?? 0)
     }
 
+    const cancel = (): void => finish(new Error('NTP query cancelled'))
     const timer = setTimeout(() => finish(new Error('NTP timeout')), NTP_TIMEOUT_MS)
+    signal.addEventListener('abort', cancel, { once: true })
 
     socket.on('message', (msg) => {
-      clearTimeout(timer)
+      if (done) return
       const t4 = Date.now()
 
       // Transmit Timestamp: bytes 40-47 — seconds since 1900-01-01
@@ -50,23 +56,17 @@ export function queryNtp(server: string = NTP_SERVER): Promise<number> {
       finish(null, offset)
     })
 
-    socket.on('error', (err) => {
-      clearTimeout(timer)
-      finish(err)
-    })
+    socket.on('error', finish)
 
-    socket.send(packet, 123, server, (err) => {
-      if (err) {
-        clearTimeout(timer)
-        finish(err)
-      }
-    })
+    socket.send(packet, _port, server, (err) => { if (err) finish(err) })
   })
 }
 
 async function tick(): Promise<void> {
+  const { signal } = ntpRequests
   try {
     const offset = await queryNtp()
+    if (signal.aborted) return
     cachedOffsetMs = Math.round(offset)
     lastQueryAt = Date.now()
   } catch {
@@ -90,4 +90,6 @@ export function stopNtpLoop(): void {
     queryTimer = null
   }
   if (firstQuery) { clearTimeout(firstQuery); firstQuery = null }
+  ntpRequests.abort()
+  ntpRequests = new AbortController()
 }

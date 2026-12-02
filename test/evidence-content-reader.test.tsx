@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
 import { EventContentReader } from '../src/renderer/src/components/EventContentReader'
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
@@ -45,7 +45,7 @@ it('refreshes the query instead of retrying an invalidated pagination cursor for
   render(<ActivityResults request={{parsed:{text:'id',conditions:[],tokens:[]}} as any}/>)
   fireEvent.click(await screen.findByRole('button',{name:'search.loadMore'}))
   await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button',{name:'activity.refresh'}))
+  fireEvent.click(screen.getByRole('button',{name:'common.retry'}))
   await waitFor(()=>expect(activityPage).toHaveBeenCalledTimes(3))
   expect(activityPage.mock.calls[1][0]).toHaveProperty('cursor','old-cursor')
   expect(activityPage.mock.calls[2][0]).not.toHaveProperty('cursor')
@@ -56,7 +56,9 @@ it('keeps the open source and its reading position when another source page arri
   const end={...start,id:'end',timestamp:2,data:{command:'id',subtype:'command_end',exit_code:0}}
   const item={id:'activity',kind:'command',toolAction:'unknown',provider:null,firstAt:1,anchor:start,matchedCount:2,contextCount:0}
   const first={items:[{event:start,matched:true}],hasMore:true,nextCursor:'source-next',sourceCount:2,matchedCount:2,snapshot:{}}
-  const activityMembers=vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({...first,items:[{event:end,matched:true}],hasMore:false,nextCursor:null})
+  const activityMembers=vi.fn().mockImplementation(async ({ cursor }: { cursor?: string }) => cursor
+    ? {...first,items:[{event:end,matched:true}],hasMore:false,nextCursor:null}
+    : first)
   ;(window as any).redlog={
     config:{get:vi.fn().mockResolvedValue({engagement:{id:'p'}})},
     events:{onNewBatch:()=>()=>{},activityPage:vi.fn().mockResolvedValue({items:[item],hasMore:false,totalGroups:1,totalMatches:2,snapshot:{}}),activityMembers},
@@ -68,11 +70,12 @@ it('keeps the open source and its reading position when another source page arri
   render(<ActivityResults request={{parsed:{text:'id',conditions:[],tokens:[]}} as any}/>)
   fireEvent.click(await screen.findByTestId('activity-row'))
   fireEvent.click(await screen.findByTestId('activity-read'))
-  await screen.findByText('input',{selector:'pre'})
+  const reader = within(screen.getByTestId('activity-reader'))
+  await reader.findByText('input',{selector:'pre'})
   fireEvent.click(screen.getByRole('button',{name:'activity.moreSources'}))
   await waitFor(()=>expect(screen.getAllByTestId('reader-source-tab')).toHaveLength(2))
   expect(screen.getAllByTestId('reader-source-tab').find(tab=>tab.getAttribute('aria-selected')==='true')?.getAttribute('data-event-id')).toBe('start')
-  expect(screen.getByText('input',{selector:'pre'})).toBeTruthy()
+  expect(reader.getByText('input',{selector:'pre'})).toBeTruthy()
 })
 
 it('restores each content field window and Find input after switching stdout and stderr', async () => {
@@ -155,4 +158,40 @@ it('keeps the read window when whole-content copy is refused and offers a cancel
   fireEvent.click(screen.getByRole('button',{name:'content.saveSaved'}))
   expect((await screen.findByRole('alert')).textContent).toBe('content.saveFailed')
   expect(screen.getByText('head',{selector:'pre'})).toBeTruthy()
+})
+
+// The main process says which saved bytes matched; an escaped run is longer
+// than the needle and is not the needle's text, so the Reader marks that range.
+function findFixture(text: string, match: { offset: number; bytes: number }): void {
+  const ref = { projectId: 'p', eventId: 'e', field: 'response_body', version: 'v' }, total = new TextEncoder().encode(text).length
+  // The window is the whole text from offset 0, wherever the match is.
+  const read = vi.fn().mockResolvedValue({ ok: true, value: { offset: 0, end: total, total, text, format: 'utf8', hasMore: false, nextCursor: null } })
+  const find = vi.fn().mockResolvedValue({ ok: true, value: { match, searchedThrough: match.offset + match.bytes, total, hasMore: false, nextCursor: null } })
+  ;(window as any).redlog = { content: { list: vi.fn().mockResolvedValue({ ok: true, value: [{ field: 'response_body', status: 'available', ref, bytes: total, format: 'utf8', capture: 'unknown' }] }), read, find } }
+}
+// Types the needle and presses Find. Find is disabled while a read is in flight, and
+// the Reader starts one when it mounts: the search box is in the DOM before that read
+// has settled (and, when React has not flushed the mount effect yet, a change made
+// the moment the box appears is followed by the read starting, so the button is
+// disabled). A click on a disabled button does nothing and Find is never called, so
+// wait until it is enabled.
+async function findAndMark(needle: string): Promise<string | null | undefined> {
+  render(<EventContentReader projectId="p" eventId="e"/>)
+  await screen.findByRole('searchbox')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: needle } })
+  const button = screen.getByRole('button', { name: 'content.find' }) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(button)
+  await waitFor(() => expect((window as any).redlog.content.find).toHaveBeenCalled())
+  return waitFor(() => { const m = document.querySelector('pre mark'); expect(m).toBeTruthy(); return m?.textContent })
+}
+it('marks the escaped run the main process matched, not a later literal occurrence', async () => {
+  const text = '{"a":"\\u738b\\u5c0f\\u660e","b":"王小明"}'
+  findFixture(text, { offset: 6, bytes: 18 })
+  expect(await findAndMark('王小明')).toBe('\\u738b\\u5c0f\\u660e')
+})
+it('marks a literal match by its byte range after multibyte text', async () => {
+  const text = '中文 head 王小明 tail'
+  findFixture(text, { offset: new TextEncoder().encode('中文 head ').length, bytes: 9 })
+  expect(await findAndMark('王小明')).toBe('王小明')
 })

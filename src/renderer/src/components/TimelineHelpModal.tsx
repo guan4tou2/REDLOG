@@ -1,4 +1,5 @@
 import { timelineShortcuts } from '../lib/shortcuts'
+import { HIT_AREA_20 } from './Button'
 import { SectionLabel } from './SectionLabel'
 import { Modal } from './Modal'
 
@@ -23,7 +24,7 @@ export function TimelineHelpModal({ open, onClose, isMac, t }: TimelineHelpModal
           <span className="text-xs font-mono uppercase tracking-wider text-redlog-text-dim">{t('timeline.help.title')}</span>
           <button
             onClick={onClose}
-            className="ml-auto text-xs text-redlog-text-dim hover:text-redlog-text leading-none w-5 h-5 flex items-center justify-center rounded hover:bg-white/10"
+            className={`ml-auto text-xs text-redlog-text-dim hover:text-redlog-text leading-none w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 ${HIT_AREA_20}`}
             aria-label={t('timeline.help.close')}
             title={t('timeline.help.close')}
           >×</button>

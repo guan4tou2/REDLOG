@@ -75,8 +75,7 @@ sqlite.describe('hash input of a chained row', () => {
     pubKey = op.signerPubKey!
     events.insertEvent('system', { subtype: 'session_start' }, { engagementId: 'eng-pin', operatorId: 'op-pin' })
     const ev = events.insertEvent('shell', { subtype: 'command_start', command: 'id', terminalId: 't1' }, {
-      engagementId: 'eng-pin', operatorId: 'op-pin', targetId: '10.0.0.1',
-      envelope: { source: 'api', mapper: { id: 'identity', version: '1' } }
+      engagementId: 'eng-pin', operatorId: 'op-pin', targetId: '10.0.0.1'
     })
     expect(ev).not.toBeNull()
     returned = ev as unknown as Record<string, unknown>
@@ -113,9 +112,9 @@ sqlite.describe('hash input of a chained row', () => {
   })
 
   it('the writer: columns outside the key set (envelope, subtype, signature) are stored but not hashed', () => {
-    // The envelope columns are filled here, so the claim is not vacuous.
-    expect(row.source).toBe('api')
-    expect(row.mapper).toBe(JSON.stringify({ id: 'identity', version: '1' }))
+    // `source` and `mapper` stay in the schema for older rows; a new row
+    // leaves them NULL (Spec 071 T036), so they are in this list as columns.
+    expect([row.source, row.mapper]).toEqual([null, null])
     expect(row.subtype).toBe('command_start')
     const unhashed = Object.keys(row).filter((c) => !['agent_type', 'created_at', 'data', 'engagement_id', 'hostname', 'id',
       'monotonic_ns', 'ntp_offset_ms', 'operator_id', 'prev_hash', 'session_id', 'source_ip', 'target_id', 'timestamp', 'hash'].includes(c)).sort()
@@ -172,11 +171,17 @@ sqlite.describe('PRAGMA synchronous on the project database', () => {
   const write = (): void => {
     dbMod.getDB().prepare('INSERT INTO bookmarks (id, title, created_at) VALUES (?, ?, ?)').run(crypto.randomUUID(), 'sync', Date.now())
   }
+  let savedReal: string | undefined
   beforeAll(() => {
+    // test/setup.ts runs the suite's connections at OFF; this block checks production's setting.
+    savedReal = process.env.REDLOG_TEST_REAL_SYNCHRONOUS
+    process.env.REDLOG_TEST_REAL_SYNCHRONOUS = '1'
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-sync-'))
     other = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-sync-other-'))
   })
   afterAll(() => {
+    if (savedReal === undefined) delete process.env.REDLOG_TEST_REAL_SYNCHRONOUS
+    else process.env.REDLOG_TEST_REAL_SYNCHRONOUS = savedReal
     dbMod.closeDB()
     fs.rmSync(dir, { recursive: true, force: true })
     fs.rmSync(other, { recursive: true, force: true })
@@ -231,5 +236,48 @@ sqlite.describe('PRAGMA synchronous on the project database', () => {
       expect(level(db)).toBe(NORMAL)
     } finally { db.exec('ROLLBACK') }
     dbMod.closeDB()
+  })
+})
+
+// test/setup.ts runs every connection at OFF for the rest of the suite; this
+// pins that, so suite timings are not mistaken for production ones.
+sqlite.describe('the suite runs its connections at synchronous=OFF', () => {
+  let dir = ''
+  beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-sync-relaxed-')) })
+  afterAll(() => {
+    dbMod.closeDB()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reports OFF without REDLOG_TEST_REAL_SYNCHRONOUS', () => {
+    expect(process.env.REDLOG_TEST_REAL_SYNCHRONOUS).not.toBe('1')
+    dbMod.initDB(dir)
+    dbMod.getDB().prepare('INSERT INTO bookmarks (id, title, created_at) VALUES (?, ?, ?)').run(crypto.randomUUID(), 'sync', Date.now())
+    expect(dbMod.getDB().pragma('synchronous', { simple: true })).toBe(0)
+  })
+
+  it('also relaxes a new WAL connection that never explicitly requests FULL', async () => {
+    const Database = (await import('better-sqlite3')).default
+    const index = new Database(path.join(dir, 'derived.db'))
+    try {
+      expect(index.pragma('journal_mode = WAL', { simple: true })).toBe('wal')
+      expect(index.pragma('synchronous', { simple: true })).toBe(0)
+    } finally { index.close() }
+  })
+
+  it('leaves a new WAL connection at its real setting when opted out', async () => {
+    const Database = (await import('better-sqlite3')).default
+    const saved = process.env.REDLOG_TEST_REAL_SYNCHRONOUS
+    process.env.REDLOG_TEST_REAL_SYNCHRONOUS = '1'
+    const index = new Database(path.join(dir, 'real-derived.db'))
+    try {
+      index.pragma('synchronous = FULL')
+      expect(index.pragma('journal_mode = WAL', { simple: true })).toBe('wal')
+      expect(index.pragma('synchronous', { simple: true })).toBe(2)
+    } finally {
+      index.close()
+      if (saved === undefined) delete process.env.REDLOG_TEST_REAL_SYNCHRONOUS
+      else process.env.REDLOG_TEST_REAL_SYNCHRONOUS = saved
+    }
   })
 })

@@ -7,7 +7,7 @@ import os from 'os'
 
 // Integration test for the app-hosted REST server: real HTTP requests against
 // a live server backed by a temp SQLite project. Guarded so it skips cleanly when
-// better-sqlite3 isn't compiled for the running Node ABI (same pattern as the
+// the better-sqlite3 binding cannot load (same pattern as the
 // other DB-backed suites).
 let initDB: typeof import('../src/core/db/index').initDB
 let closeDB: typeof import('../src/core/db/index').closeDB
@@ -44,7 +44,8 @@ if (requires('better-sqlite3').ok) {
   dbAvailable = true
 }
 
-const describeDB = dbAvailable ? describe : describe.skip
+const listen = requires('listen')
+const describeDB = dbAvailable ? listen.describe : describe.skip
 
 // The sidecar, inside this file's own home — never the operator's, so there is
 // nothing to back up and nothing another worker can race us for.
@@ -81,6 +82,119 @@ describeDB('api-server', () => {
     closeDB()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     fs.rmSync(FAKE_HOME, { recursive: true, force: true })
+  })
+
+  const post = (route: string, body: object) => fetch(`${base}${route}`, {
+    method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  })
+  const get = (route: string) => fetch(`${base}${route}`, { headers: authHeaders })
+
+  it('answers unknown route for a valid session registration request', async () => {
+    const r = await post('/api/session/register', { session_id: 'ordinary-session' })
+    expect(r.status).toBe(404)
+    expect(await r.json()).toEqual({ error: 'Unknown route: POST /api/session/register' })
+  })
+
+  it('rejects malformed or disallowed events without changing capture health', async () => {
+    const capture = async () => (await (await get('/api/capture')).json()).lastDbError
+    const before = await capture()
+    for (const [body, status] of [
+      [{ agent_type: 'external', data: [] }, 400],
+      [{ agent_type: 'never-registered' }, 403],
+      [{ agent_type: 'system', data: { subtype: 'not-a-heartbeat' } }, 403],
+      [{ agent_type: 'marker', data: { subtype: 'amended' } }, 403]
+    ] as const) {
+      expect((await post('/api/events', body)).status).toBe(status)
+      expect(await capture()).toEqual(before)
+    }
+  })
+
+  it.each([
+    ['/api/events', { data: {}, extra: true }, 'extra'],
+    ['/api/marker', { title: 'typos', target: 'host.test', note: 'detail' }, 'target (use target_id), note (use notes)'],
+    ['/api/bookmarks', { title: 'bookmark', context: {} }, 'context'],
+    ['/api/loot/scan', { text: 'plain text', target_id: 'host.test' }, 'target_id (use targetId)'],
+    ['/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', userAgent: 'Example' }, 'userAgent (use user_agent)'],
+    ['/api/recording', { action: 'pause', unexpected: true }, 'unexpected'],
+    ['/api/terminal/replay', { eventId: 'absent', event_id: 'typo' }, 'event_id (use eventId)'],
+    ['/api/sanitize', { event_ids: [], dry_run: true, extra: true }, 'extra']
+  ] as const)('rejects unknown JSON fields on %s', async (route, body, field) => {
+    const before = getEventCount()
+    const r = await post(route, body)
+    expect(r.status).toBe(400)
+    expect(await r.json()).toEqual({ error: `Unknown field(s): ${field}` })
+    expect(getEventCount()).toBe(before)
+  })
+
+  it('rejects filters that the export endpoints cannot apply', async () => {
+    const before = getEventCount()
+    const exportsDir = path.join(tmpDir, 'exports')
+    const artifacts = () => fs.existsSync(exportsDir) ? fs.readdirSync(exportsDir).sort() : []
+    const beforeArtifacts = artifacts()
+    for (const [r, fields] of [
+      [await post('/api/export/bundle', { since: 1, before: 7_200_001 }), 'since, before'],
+      [await post('/api/export/bundle?target_id=one.test', {}), 'target_id'],
+      [await get('/api/export/har?status=500&range=2h'), 'status, range']
+    ] as const) {
+      expect(r.status).toBe(400)
+      expect(await r.json()).toEqual({ error: `Unknown field(s): ${fields}` })
+    }
+    expect(getEventCount()).toBe(before)
+    expect(artifacts()).toEqual(beforeArtifacts)
+  })
+
+  it('applies the project export policy to HAR flows and evidence bundle rows', async () => {
+    const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
+    const personal = 'personal.export.test'
+    const exception = 'work.export.test'
+    saveConfig(tmpDir, {
+      ...DEFAULT_CONFIG,
+      scope: { ...DEFAULT_CONFIG.scope, targets: [exception], personalDomains: ['*.export.test'] }
+    })
+    try {
+      const flows: string[] = []
+      const eventIds: string[] = []
+      for (const target_id of [personal, exception]) {
+        const flow_id = `flow-${target_id}`
+        flows.push(flow_id)
+        const r = await post('/api/events', {
+          agent_type: 'scanner', target_id,
+          data: { subtype: 'http_request_start', flow_id, method: 'GET', url: `https://${target_id}/sample` }
+        })
+        expect(r.status).toBe(201)
+        eventIds.push((await r.json()).id)
+      }
+      const har = await get('/api/export/har')
+      expect(har.status).toBe(200)
+      const entries = (await har.json()).log.entries.map(({ _redlog }: { _redlog: { flowId: string } }) => _redlog.flowId)
+      expect(entries).not.toContain(flows[0])
+      expect(entries).toContain(flows[1])
+      const bundle = await post('/api/export/bundle', {})
+      expect(bundle.status).toBe(201)
+      const { outDir, manifest } = await bundle.json()
+      const logged = fs.readFileSync(path.join(outDir, 'events_logged.jsonl'), 'utf8')
+      expect(logged).not.toContain(eventIds[0])
+      expect(logged).toContain(eventIds[1])
+      expect(manifest).toMatchObject({ personalDropped: 1 })
+    } finally { fs.rmSync(path.join(tmpDir, 'config.yaml'), { force: true }) }
+  })
+
+  it('directs HTTP status searches to HTTP history or HAR while allowing quoted text', async () => {
+    const saved = await post('/api/events', { data: { command: 'example status:500 literal token' } })
+    expect(saved.status).toBe(201)
+    const { id } = await saved.json()
+    for (const token of ['status:500', 'STATUS:5xx']) {
+      const response = await get(`/api/events/search?q=${encodeURIComponent(token)}`)
+      expect(response.status).toBe(400)
+      const error = await response.json()
+      expect(error).toMatchObject({ reason: 'unsupported-field', token })
+      expect(error.error).toContain('HTTP history or HAR export')
+    }
+    for (const q of ['"status:500"', 'literal token', 'https://example.test', 'method:GET', 'admin:admin']) {
+      const response = await get(`/api/events/search?q=${encodeURIComponent(q)}`)
+      expect(response.status).toBe(200)
+      if (q === '"status:500"' || q === 'literal token') expect((await response.json()).events.map((row: { id: string }) => row.id)).toContain(id)
+    }
   })
 
   it('rejects events pinned to a different engagement before ingest', async () => {
@@ -362,5 +476,37 @@ describeDB('api-server', () => {
     expect(r.status).toBe(400)
     const body = await r.json() as { error: string; reason?: string }
     expect(body.reason).toBe('empty-condition-value')
+  })
+
+  it('reports saved-body search catch-up until results are complete', async () => {
+    const { closeHttpBodyIndex, startHttpBodyIndexCatchUp } = await import('../src/core/http-body-index')
+    const { savedBody } = await import('./helpers/body-index-work')
+    const { insertEvent } = await import('../src/core/db/event-write')
+    closeHttpBodyIndex()
+    fs.rmSync(path.join(tmpDir, 'http-body-index.db'), { force: true })
+    const inserted = ['firstbodyword', 'secondbodyword', 'latebodyword'].map(word =>
+      insertEvent('scanner', {
+        subtype: 'http_response', url: 'http://local.test/', response_body_ref: savedBody(tmpDir, word)
+      }, { engagementId: 'eng-1', operatorId: 'op-primary' })!)
+
+    const queue: Array<() => void> = []
+    let now = 0
+    startHttpBodyIndexCatchUp(tmpDir, {
+      isCurrent: () => true, schedule: run => { queue.push(run) }, now: () => now++, inlineMs: 1
+    })
+    try {
+      const url = `${base}/api/events/search?q=latebodyword`
+      const partial = await fetch(url, { headers: authHeaders })
+      expect(partial.status).toBe(200)
+      expect(await partial.json()).toMatchObject({ count: 0, events: [], hasMore: false, behind: { rows: 2, total: 3 } })
+
+      for (let i = 0; queue.length && i <= inserted.length; i++) queue.shift()!()
+      expect(queue).toHaveLength(0)
+      const complete = await fetch(url, { headers: authHeaders })
+      expect(complete.status).toBe(200)
+      const body = await complete.json()
+      expect(body).toMatchObject({ count: 1, events: [{ id: inserted.at(-1)!.id }], hasMore: false })
+      expect(body).not.toHaveProperty('behind')
+    } finally { closeHttpBodyIndex() }
   })
 })

@@ -34,7 +34,7 @@ it('keeps the older pages it loaded across a live refresh, and still says whethe
   await screen.findByText('new secret')
   fireEvent.click(screen.getByRole('button', { name: 'loot.loadOlder' }))
   await screen.findByText('old secret')
-  expect(screen.getByTestId('loot-completeness').textContent).toBe('loot.complete')
+  expect(screen.getByTestId('loot-completeness').textContent).toBe('list.allLoaded')
   const oldRow = (): HTMLElement => screen.getByText('old secret').closest('[aria-expanded]') as HTMLElement
   fireEvent.click(oldRow())
   expect(oldRow().getAttribute('aria-expanded')).toBe('true')
@@ -44,5 +44,5 @@ it('keeps the older pages it loaded across a live refresh, and still says whethe
   await waitFor(() => expect(screen.getByText('live secret')).toBeTruthy(), { timeout: 3000 })
   expect(oldRow().getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('new secret')).toBeTruthy()
-  expect(screen.getByTestId('loot-completeness').textContent).toBe('loot.complete')
+  expect(screen.getByTestId('loot-completeness').textContent).toBe('list.allLoaded')
 })

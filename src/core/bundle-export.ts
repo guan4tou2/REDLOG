@@ -1,21 +1,26 @@
+import { isPersonalDomain } from './scope-evaluator'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import os from 'os'
 import { getDB, getProjectDir } from './db/index'
 import { mkdirPrivate, restrictTree } from './private-fs'
-import { queryEvents, insertEvent, loggedTierDigest } from './db/events'
+import { queryEvents, loggedTierDigest } from './db/events'
+import { ingestEvent } from './ingest'
 import type { ExportCounts, ExportSnapshot, NormalizedExportRequest } from './export-plan'
-import { eventBus } from './event-bus'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
 import { getSanitizedFields, countSanitizedEvents } from './sanitize'
-import { isOutOfScope, isPersonalDomain, scopeMaskReplacements, type ScopeForSanitize } from './scope-sanitize'
+import { isOutOfScope, scopeMaskReplacements, type ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR, scopeBodyRefsToDrop } from './redact-export'
 import { getDoNotExportIds } from './db/do-not-export'
-import { isAttachmentId, type ExportAttachment } from './export-attachments'
+import { isAttachmentId, personalScreenshotNames, type ExportAttachment } from './export-attachments'
+import { iterateSnapshotEvents } from './export-selection'
 import { BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, sealedManifestDigest, sha256Hex } from './evidence-rules'
 import { verifyBundleDir } from './bundle-verify'
+import { findBundleVerifier } from './bundle-verifier-path'
+import { compareCodeUnits } from './code-unit-order'
+import { ROW_ADDITIONS_README } from './bundle-readme-rows'
 
 interface ManifestFile {
   path: string
@@ -100,9 +105,8 @@ export function writeExportSeal(engagementId: string, data: Record<string, unkno
   // seal is an unsigned row like the rest of its chain, so the bundle still
   // verifies as consistent and NOT AUTHENTICATED rather than as unsealed.
   const operatorId = getPrimaryOperator()?.id ?? UNATTRIBUTED_EXPORT_OPERATOR
-  const ev = insertEvent('system', data, { engagementId, operatorId })
+  const ev = ingestEvent('system', data, { engagementId, operatorId })
   if (!ev) throw new Error('Export seal could not be recorded')
-  eventBus.publish(ev)
   const row = getDB().prepare(`SELECT ${EXPORTED_EVENT_COLUMNS} FROM events WHERE id = ?`).get(ev.id) as Record<string, unknown> | undefined
   if (!row) throw new Error('Export seal could not be read back')
   return row
@@ -229,21 +233,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (opts.includeAgentTranscripts && getDoNotExportIds().size > 0) {
     throw new Error('Raw agent transcripts cannot be exported while events are marked do-not-export: those events are dropped, but the sidecar would still carry them.')
   }
-  // __dirname resolves differently between dev (src/core/) and packaged
-  // builds (out/main/). Try the same two-then-three-parents pattern
-  // hooks-manager.ts uses for shipped assets, then fall back to cwd.
-  const verifierCandidates = [
-    path.join(__dirname, '..', '..', '..', 'tools', 'redlog-verify.py'),
-    path.join(__dirname, '..', '..', 'tools', 'redlog-verify.py'),
-    path.join(process.cwd(), 'tools', 'redlog-verify.py')
-  ]
-  // Resolved before anything is written: this bundle is sold as "with
-  // verifier", so a build that lost the file (it was once not packaged at all)
-  // must fail loudly here rather than ship a bundle a recipient cannot check.
-  const verifierResolved = verifierCandidates.find((p) => fs.existsSync(p))
-  if (!verifierResolved) {
-    throw new Error(`Evidence bundle verifier not found — this RedLog build is missing tools/redlog-verify.py. Tried: ${verifierCandidates.join(', ')}`)
-  }
+  const verifierResolved = findBundleVerifier(__dirname)
   const outRoot = opts.outRoot
   const projectDir = getProjectDir()
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -299,7 +289,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (opts.loggedDigest && !opts.snapshot) throw new Error('A precomputed logged-tier digest needs the snapshot it was taken under')
   const loggedDigest = opts.loggedDigest ?? loggedTierDigest(opts.snapshot?.loggedMaxRowId)
   if (!opts.snapshot && loggedDigest.count > 0 && primary) {
-    const ev = insertEvent('system', {
+    ingestEvent('system', {
       subtype: 'logged_tier_digest',
       count: loggedDigest.count,
       sha256: loggedDigest.sha256,
@@ -308,7 +298,6 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       reason: 'export',
       description: `export: logged-tier snapshot — ${loggedDigest.count} row(s), sha256 ${loggedDigest.sha256.slice(0, 12)}…`
     }, { engagementId, operatorId: primary.id })
-    if (ev) eventBus.publish(ev)
   }
 
   // 1. events.jsonl (in insertion order)
@@ -520,6 +509,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let screenshotsExcluded = 0
   let screenshotsUnattributed = 0
   if (fs.existsSync(srcShots)) {
+    const personalScreenshots = opts.attachments && opts.snapshot
+      ? personalScreenshotNames(iterateSnapshotEvents(opts.snapshot, { agentType: 'screenshot' }), opts.scope)
+      : null
     const shotFilenameToTarget = new Map<string, string | null>()
     if (scope) {
       const shotRows = db.prepare(
@@ -531,13 +523,18 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       }
     }
     let dirCreated = false
-    for (const name of fs.readdirSync(srcShots)) {
+    for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
       const s = path.join(srcShots, name)
       if (!fs.statSync(s).isFile()) continue
+      if (personalScreenshots?.has(name)) {
+        screenshotsExcluded++
+        omitReason.set(`screenshots/${name}`, 'personal-domain')
+        continue
+      }
       if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
       {
         const target = shotFilenameToTarget.get(name)
-        if (isPersonalDomain(target ?? null, opts.scope)) {
+        if (!personalScreenshots && isPersonalDomain(target, opts.scope)) {
           screenshotsExcluded++
           omitReason.set(`screenshots/${name}`, 'personal-domain')
           continue
@@ -574,7 +571,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let castsIncluded = 0
   if (fs.existsSync(srcCasts)) {
     fs.mkdirSync(dstCasts, { recursive: true })
-    for (const name of fs.readdirSync(srcCasts)) {
+    for (const name of fs.readdirSync(srcCasts).sort(compareCodeUnits)) {
       if (leftOutByOperatorOrPlan(`casts/${name}`)) continue
       const s = path.join(srcCasts, name)
       const d = path.join(dstCasts, name)
@@ -597,7 +594,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let httpBodiesExcluded = 0
   if (fs.existsSync(srcBodies)) {
     const dstBodies = path.join(bundleDir, 'http-bodies')
-    const bodyFiles = fs.readdirSync(srcBodies).filter((n) => n.endsWith('.body'))
+    const bodyFiles = fs.readdirSync(srcBodies).filter((n) => n.endsWith('.body')).sort(compareCodeUnits)
     if (bodyFiles.length > 0) {
       let dirCreated = false
       for (const name of bodyFiles) {
@@ -668,9 +665,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
 
   // v0.6.94 C: ship a standalone chain verifier inside the bundle so the
   // recipient can prove tamper-freedom without installing Node/Electron/
-  // better-sqlite3. Python 3 stdlib is enough for the hash chain; Ed25519
-  // signature verification is optional (`uv run --with cryptography`).
-  // See tools/redlog-verify.py and docs/CLOUD_SHARE_BUNDLE.md.
+  // better-sqlite3. Python's standard library can check hashes and signatures.
+  // See tools/redlog-verify.py and docs/audit-trail.md.
   // The verifier, its OS wrappers and the recipient README.
   {
     const verifierBytes = fs.readFileSync(verifierResolved)
@@ -682,14 +678,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const shWrapper = [
       '#!/usr/bin/env bash',
       '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      '# Requires: python3. Checking Ed25519 signatures also needs the',
-      '# `cryptography` package; without it a signed bundle FAILS (exit 1):',
-      '#   uv run --with cryptography redlog-verify.py .',
-      '# Exit 0 = authenticated (or --hash-only), 1 = failed,',
-      '# 3 = hash chain consistent but NOT AUTHENTICATED (no signatures),',
-      '# 4 = an attachment differs from the digest recorded at capture,',
-      '# 5 = the bundle differs from what its export sealed.',
       'set -euo pipefail',
+      'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
       'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
       'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
       ''
@@ -703,9 +693,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const cmdWrapper = [
       '@echo off',
       'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'REM Requires: python3 on PATH, plus `cryptography` to check signatures.',
-      'REM Exit 0 = authenticated (or --hash-only), 1 = failed, 3 = not authenticated,',
-      'REM 4 = attachment differs from its capture digest, 5 = differs from the export seal.',
+      'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
+      'if errorlevel 1 (',
+      '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
+      '  exit /b 2',
+      ')',
       'python "%~dp0redlog-verify.py" "%~dp0." %*',
       ''
     ].join('\r\n')
@@ -732,6 +724,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'The verifier below walks `events.jsonl` only; the logged tier is present',
       'for completeness but is not part of the audit-verified chain.',
       '',
+      ...ROW_ADDITIONS_README,
       '`manifest.evidence` declares complete-chain versus projection, and lists',
       'the transformed IDs. A projection omits records or transforms delivery',
       'fields; its original hashes are retained, not recomputed into an invented',
@@ -759,25 +752,29 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'verify.cmd',
       '```',
       '',
-      'Both wrappers invoke `python3 redlog-verify.py .` (Python 3.8+). Hashes',
-      'alone only show the bundle is consistent with itself; anyone holding it',
-      'could have rewritten and re-hashed it. Events are therefore signed, and',
-      'checking the Ed25519 signatures needs the `cryptography` package. Run the',
-      'verifier through uv, which supplies it without installing anything:',
+      'The verifier requires Python 3.8 or later. It checks Ed25519 signatures',
+      'with `cryptography` when available and uses the built-in verifier otherwise.',
+      'The built-in verifier takes roughly two seconds per 1,000 signed rows on Python 3.9, and installing `cryptography` speeds up verification.',
+      'The report identifies which verifier checked the signatures. Hashes alone',
+      'show that the bundle is consistent with itself. Compare each printed',
+      'signer public-key fingerprint with the operator out of band.',
       '',
-      '```',
-      'uv run --with cryptography redlog-verify.py .',
-      '```',
+      '| Exit | Standalone verifier | In-app bundle verifier |',
+      '| --- | --- | --- |',
+      '| 0 | Passed within the declared verification scope | `verified` |',
+      '| 1 | Integrity or authentication failed, including malformed or missing evidence, missing signer keys, or unsigned rows when signing was in use | `failed` or `malformed`, depending on the input |',
+      '| 2 | Malformed bundle metadata | `malformed` for invalid manifest JSON, seal or omissions blocks, or duplicate file entries. `sealMismatch` if the manifest file list is replaced with a non-list value in a sealed bundle |',
+      '| 2 | Cannot check because of the environment, a read error, an unsupported bundle format, or usage | `malformed` for unsupported formats |',
+      '| 3 | Hash chain consistent, nothing signed | `notAuthenticated` |',
+      '| 4 | Attachment differs from its capture digest or is absent despite being listed or required by the export | `attachmentMismatch` |',
+      '| 5 | Export seal mismatch or required seal missing, including an evidence declaration changed to an empty list | `sealMismatch` |',
       '',
-      'Exit codes: 0 authenticated, 1 failed (including an unsigned event or a',
-      'signature that cannot be checked), 3 hash chain consistent but NOT',
-      'AUTHENTICATED (nothing signed), 4 a screenshot, cast, HTTP body, artifact',
-      'or transcript differs from the sha256 its event recorded at capture (or',
-      'an event refers to one that is absent and not declared omitted), 5 the',
-      'bundle differs from what its export sealed. `--hash-only` reports the',
-      'chain without authentication and exits 0 instead of 3; it does not',
-      'accept 4 or 5. Each signer\'s public-key SHA-256 fingerprint is printed;',
-      'compare it with the operator out of band.',
+      'A failed check (1, 4 or 5) takes precedence over malformed bundle metadata or an unavailable check (2).',
+      'A signed bundle with unreadable operator keys fails authentication (1).',
+      '',
+      '`--hash-only` exits 0 for a consistent unsigned bundle and lets the chain',
+      'check proceed with unsigned rows or missing signer keys. Invalid signatures',
+      'and other verification failures still fail.',
       '',
       'The last row of `events.jsonl` is this export\'s seal',
       '(`system.export_sealed`), signed like every other row. It commits to the',

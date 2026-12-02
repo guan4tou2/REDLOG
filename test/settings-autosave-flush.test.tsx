@@ -92,10 +92,13 @@ describe('the settings autosave does not lose a change on the way out', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
   /** Wait for the initial config fetch to land: the form is rendered once it
-   *  has, and until then Settings shows only a loading line. */
+   *  has, and until then Settings shows only a loading line. The control is
+   *  the scope warning switch, asked for by kind: it is no longer the first
+   *  field on the page, and the first text input (the scope tester) saves
+   *  nothing. */
   const ready = async (): Promise<HTMLInputElement> =>
     await waitFor(() => {
-      const el = document.querySelector('[data-testid="view-root"] input, .flex-1 input') as HTMLInputElement | null
+      const el = document.querySelector('.flex-1 input[type="checkbox"]') as HTMLInputElement | null
       expect(el).not.toBeNull()
       return el!
     })
@@ -198,7 +201,7 @@ describe('the settings autosave does not lose a change on the way out', () => {
     mount()
     expect(await screen.findByTestId('settings-load-failed')).not.toBeNull()
     fail = false
-    fireEvent.click(screen.getByRole('button', { name: /Check again|重新檢查/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^(Retry|重試)$/ }))
     await ready()
     expect(screen.queryByTestId('settings-load-failed')).toBeNull()
   })

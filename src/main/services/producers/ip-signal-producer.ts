@@ -42,10 +42,13 @@ const DEFAULT_CONFIRMATIONS = 3
 
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/
 
-async function getExternalIPviaDNS(): Promise<string> {
-  for (const q of DNS_LOOKUPS) {
+async function getExternalIPviaDNS(lookups: typeof DNS_LOOKUPS, signal: AbortSignal): Promise<string> {
+  for (const q of lookups) {
+    signal.throwIfAborted()
+    const resolver = new Resolver({ timeout: 3000, tries: 1 })
+    const cancel = (): void => resolver.cancel()
+    signal.addEventListener('abort', cancel, { once: true })
     try {
-      const resolver = new Resolver({ timeout: 3000, tries: 1 })
       resolver.setServers([q.server])
       if (q.type === 'A') {
         const ips = await resolver.resolve4(q.host)
@@ -56,7 +59,9 @@ async function getExternalIPviaDNS(): Promise<string> {
         const ip = rows?.[0]?.join('').replace(/"/g, '').trim()
         if (ip && IPV4_RE.test(ip)) return ip
       }
-    } catch { /* try next */ }
+    } catch { /* try next */ } finally {
+      signal.removeEventListener('abort', cancel)
+    }
   }
   throw new Error('All DNS resolvers failed')
 }
@@ -77,17 +82,22 @@ function addressIn(data: unknown): string | null {
   return isIPv4(address) ? address : null
 }
 
-async function getExternalIPviaHTTP(providers: string[]): Promise<string> {
+async function getExternalIPviaHTTP(providers: string[], signal: AbortSignal): Promise<string> {
   for (const url of providers) {
+    signal.throwIfAborted()
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 5000)
     try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 5000)
-      const res = await fetch(url, { signal: controller.signal })
-      clearTimeout(timeout)
-      if (!res.ok) continue
+      const res = await fetch(url, { signal: AbortSignal.any([signal, controller.signal]) })
+      if (!res.ok) {
+        await res.body?.cancel()
+        continue
+      }
       const address = addressIn(await res.json())
       if (address) return address
-    } catch { /* try next */ }
+    } catch { /* try next */ } finally {
+      clearTimeout(timeout)
+    }
   }
   throw new Error('All IP providers failed')
 }
@@ -170,14 +180,14 @@ export class IPSignalProducer {
     stale: false,
     link: { type: 'unknown', name: '' }
   }
-  private checking = false
+  private checking: AbortController | null = null
   /** Fired after every check completes — even when the address didn't
    *  change. Main subscribes so the StatusBar/HUD `ip:status` push still
    *  fires when only `lastCheck`/`link` shifts (which the badge doesn't
    *  care about, but the UI does). */
   private stateListeners = new Set<(s: IPProducerState) => void>()
 
-  constructor(private bus: AlertBus) {}
+  constructor(private bus: AlertBus, private readonly _dnsLookups = DNS_LOOKUPS) {}
 
   onCheck(fn: (s: IPProducerState) => void): () => void {
     this.stateListeners.add(fn)
@@ -194,6 +204,7 @@ export class IPSignalProducer {
     }
     if (next.ipMode) this.cfg.ipMode = next.ipMode
     if (next.offline !== undefined) this.cfg.offline = next.offline
+    if (this.offline) this.checking?.abort()
     // Re-arm the timer if it's running so the new interval takes effect.
     if (this.timer) { this.stop(); this.start() }
   }
@@ -201,6 +212,8 @@ export class IPSignalProducer {
   setLink(link: IPProducerState['link']): void {
     this.state.link = link
   }
+
+  get offline(): boolean { return this.cfg.offline === true }
 
   getState(): IPProducerState {
     return { ...this.state }
@@ -215,32 +228,35 @@ export class IPSignalProducer {
     if (this.timer) { clearInterval(this.timer); this.timer = null }
   }
 
-  private fetchExternalIP(): Promise<string> {
+  private fetchExternalIP(signal: AbortSignal): Promise<string> {
     // Air-gap: never touch the network. The catch in check() turns this into
     // a stale read, and IPPolicy renders that as `unknown` with the internal
     // IP still shown — the honest state for "I chose not to look".
     if (this.cfg.offline) return Promise.reject(new Error('offline (air-gap)'))
-    if (this.cfg.ipMode === 'dns') return getExternalIPviaDNS()
-    if (this.cfg.ipMode === 'http') return getExternalIPviaHTTP(this.cfg.providers)
-    return getExternalIPviaDNS().catch(() => getExternalIPviaHTTP(this.cfg.providers))
+    if (this.cfg.ipMode === 'http') return getExternalIPviaHTTP(this.cfg.providers, signal)
+    const dns = getExternalIPviaDNS(this._dnsLookups, signal)
+    if (this.cfg.ipMode === 'dns') return dns
+    return dns.catch(() => getExternalIPviaHTTP(this.cfg.providers, signal))
   }
 
   private async check(): Promise<void> {
     if (this.checking) return
-    this.checking = true
-    // Cleared in a `finally`: a flag left set by a throw would turn every later
-    // check into a no-op, stale marking included (TESTING.md G-IP2).
-    try { await this.read() } finally { this.checking = false }
+    // The controller is what a switch to offline aborts. Cleared in a
+    // `finally`: left set by a throw it would turn every later check into a
+    // no-op, stale marking included (TESTING.md G-IP2).
+    const controller = this.checking = new AbortController()
+    try { await this.read(controller.signal) } finally { this.checking = null }
   }
 
-  private async read(): Promise<void> {
+  private async read(signal: AbortSignal): Promise<void> {
     let external: string | null = null
     let error: string | null = null
     try {
-      external = await this.fetchExternalIP()
+      external = await this.fetchExternalIP(signal)
     } catch (err) {
       error = err instanceof Error ? err.message : 'unknown IP fetch error'
     }
+    if (signal.aborted) error = 'offline (air-gap)'
     // Display only: failing to read the interfaces must not cost the external
     // read its result.
     let internal: string | null = null
@@ -279,8 +295,9 @@ export class IPSignalProducer {
         }
       }
     }
-    // Emit every tick — IPPolicy dedups verdicts, so an unchanged address
-    // costs one bus.dispatch + one policy no-op. The per-tick emit is
+    // Dispatch every tick — IPPolicy dedups verdicts (a stale or settling run
+    // is written once, when it starts), so an unchanged state costs one
+    // bus.dispatch + one policy no-op. The per-tick dispatch is
     // what lets the StatusBar/HUD refresh `lastCheck`/`link` without a
     // separate polling loop.
     this.dispatch()

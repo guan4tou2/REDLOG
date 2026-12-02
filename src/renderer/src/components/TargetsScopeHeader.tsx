@@ -1,19 +1,24 @@
-import { PAGE_COLUMN } from '../lib/pageColumn'
+import { ArrowUpRight } from 'lucide-react'
+import { HEADER_GUTTER, PAGE_BODY } from '../lib/pageLayout'
 import { useEffect, useRef } from 'react'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { useAppCounts } from '../lib/useAppCounts'
 import { scopeConfigured } from '../lib/scope'
 import { Button } from './Button'
+import { ScopeRulesEditor, type ScopeRulesRead } from './ScopeRulesEditor'
 
 type Page = 'targets' | 'scope'
 const PAGES: Page[] = ['targets', 'scope']
 
 /** What the page can say about the declared rules, and nothing it cannot: a
  *  failed read is its own state, never "not set" and never "in scope". */
-async function loadRules(): Promise<{ allow: number; exclude: number; configured: boolean }> {
-  const c = await window.redlog.config.get() as { scope?: { targets?: string[]; excludeTargets?: string[] } } | null
-  return { allow: c?.scope?.targets?.length ?? 0, exclude: c?.scope?.excludeTargets?.length ?? 0, configured: scopeConfigured(c?.scope) }
+async function loadRules(): Promise<ScopeRulesRead> {
+  const c = await window.redlog.config.get() as { engagement?: { id?: string }; scope?: { targets?: string[]; excludeTargets?: string[] } } | null
+  return {
+    allow: c?.scope?.targets ?? [], exclude: c?.scope?.excludeTargets ?? [], configured: scopeConfigured(c?.scope),
+    projectId: c?.engagement?.id, absent: { allow: c?.scope?.targets === undefined, exclude: c?.scope?.excludeTargets === undefined }
+  }
 }
 
 function Dot({ tone }: { tone: 'good' | 'warn' }): JSX.Element {
@@ -21,7 +26,8 @@ function Dot({ tone }: { tone: 'good' | 'warn' }): JSX.Element {
 }
 
 /** Heading, the two pages as tabs with their counts, and the state of the scope
- *  rules, shared by Targets and Scope. Rules are edited in Settings, not here. */
+ *  rules, shared by Targets and Scope. The rules are edited in the card; the
+ *  rest of their settings stay in Settings. */
 export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
   page: Page
   onNavigate: (page: Page) => void
@@ -48,18 +54,12 @@ export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
 
   const value = rules.state.value
   const failed = rules.state.phase === 'failed' && !value
-  // Core's rule: exclusions alone are not a scope. Their count is still shown,
-  // as a fact, beside "not set".
+  // Core's rule: exclusions alone are not a scope. They are still listed, as
+  // a fact, under "not set".
   const configured = !!value && value.configured
 
-  return <div data-testid="targets-scope-header" className="shrink-0 px-4 pt-4"><div className={`${PAGE_COLUMN} space-y-3`}>
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0">
-        <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.targetsScope')}</h1>
-        <p className="mt-1 text-xs text-redlog-text-dim">{t('targetsScope.hint')}</p>
-      </div>
-      <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} ↗</Button>
-    </div>
+  return <div data-testid="targets-scope-header" className="flex shrink-0 px-pad pt-3"><div className={`${PAGE_BODY} flex-1 space-y-3`}>
+    <h1 className="min-w-0 text-lg font-semibold text-redlog-text">{t('sidebar.targetsScope')}</h1>
     <div role="tablist" aria-label={t('sidebar.targetsScope')} className="flex gap-4 border-b border-redlog-border">
       {PAGES.map((id, index) => {
         // Observations are judged against the rules: with none set, or none
@@ -81,20 +81,25 @@ export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
         </button>
       })}
     </div>
-    <section data-testid="scope-context" role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-redlog-border bg-redlog-surface px-4 py-3">
+    <section data-testid="scope-context" role="status" className="flex flex-wrap items-start gap-3 rounded-lg border border-redlog-border bg-redlog-surface px-4 py-3">
       <div className="min-w-[14rem] flex-1">
-        <p className="flex items-center gap-2 text-sm font-medium text-redlog-text">
+        {/* Nothing until the first read answers: "not set" is a reading too. */}
+        {(failed || value) && <p className="flex items-center gap-2 text-sm font-medium text-redlog-text">
           <Dot tone={configured ? 'good' : 'warn'} />
           {failed ? t('targetsScope.failedTitle') : configured ? t('targetsScope.configuredTitle') : t('targetsScope.unsetTitle')}
-        </p>
-        <p className="mt-0.5 text-xs text-redlog-text-dim">
-          {failed ? t('targetsScope.failedBody') : configured ? t('targetsScope.configuredBody') : t('targetsScope.unsetBody')}
-        </p>
+        </p>}
+        {/* Set, the rules say it; not set and unreadable are said in words,
+            and are not the same thing. */}
+        {failed && <p className="mt-0.5 text-xs text-redlog-text-dim">{t('targetsScope.failedBody')}</p>}
+        {!failed && value && !configured && <p className="mt-0.5 text-xs text-redlog-text-dim">{t('targetsScope.unsetBody')}</p>}
+        {!failed && value && <ScopeRulesEditor rules={value} />}
       </div>
-      {configured && value && <span className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs text-redlog-text-dim">{t('targetsScope.allow')} <b className="font-mono text-redlog-text">{value.allow}</b></span>}
-      {value && (configured || value.exclude > 0) && <span data-testid="scope-context-exclude" className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs text-redlog-text-dim">{t('targetsScope.exclude')} <b className="font-mono text-redlog-text">{value.exclude}</b></span>}
       {failed && <Button size="compact" data-testid="scope-context-retry" onClick={retryRules}>{t('common.retry')}</Button>}
-      {!failed && !configured && value && <Button size="compact" onClick={onOpenSettings}>{t('targetsScope.goSettings')}</Button>}
+      {/* The scope tester, warning switch and scope file live in Settings. */}
+      <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
     </section>
-  </div></div>
+  </div>
+    {/* The page below keeps a scrollbar gutter; this keeps the same one. */}
+    <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />
+  </div>
 }

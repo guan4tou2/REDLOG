@@ -8,8 +8,9 @@ function plan(included: number): ResolvedExportPlan {
   return {
     id: 'plan-1', fingerprint: '1234567890abcdef', expiresAt: Date.now() + 1000,
     snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1_700_000_000_000 },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['10.0.0.0/24'], excludeTargets: [], personalDomains: [] },
-    capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: true, attachments: false },
+    capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
     request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: true },
     counts: {
       examined: included, included, excludedDoNotExport: 0, excludedPersonal: 0,
@@ -48,7 +49,7 @@ describe('ExportMenu plan preview', () => {
     expect(screen.getByTestId('export-preview-no-attachments').textContent).toContain('Attachments')
     expect(screen.getByTestId('export-projection-notice').textContent).toContain('not proof of the complete source chain')
     expect(container.textContent).not.toMatch(/attachments are chosen individually|Entire recording attachments|HTTP bodies/)
-    expect(screen.getByTestId('export-commands-note').textContent).toContain('not filtered by web scope')
+    expect(screen.getByTestId('export-commands-note').textContent).toContain('Command text is kept')
   })
 
   afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })

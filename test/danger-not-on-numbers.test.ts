@@ -17,7 +17,8 @@ import { repoRelative } from './helpers/repo-path'
 // from the source the same way lane-colours.test.ts and buttons.test.ts work.
 
 const ROOT = path.join(__dirname, '..')
-const DANGER = /(?:text|bg|border)-(?:redlog-danger|red-[45]00|redlog-on-danger)\b/
+// red-300 is included: it coloured a failed exit code until 2026-12-02.
+const DANGER = /(?:text|bg|border)-(?:redlog-danger|red-[345]00|redlog-on-danger)\b/
 const NUMERIC = /\btabular-nums\b/
 // Every className="…", className={`…`} and className={'…'} literal.
 const CLASSNAME = /className=(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\}|\{'([^']*)'\})/g

@@ -1,5 +1,7 @@
+import { expectExecShell, expectNestedShells, runHookedShell } from './helpers/nested-shells'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
+import { requires } from './helpers/requires'
+import { findShellTarget, runZsh, startCollector, hookPath, closedPort, spooledEnds, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
 
 // Spec 052 T018, FR-001. The whole feature in one assertion: an operator opens
 // a terminal, types a command, and the command, its output, its exit status
@@ -17,7 +19,8 @@ import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget, ty
 // relay has to leave intact. See test/helpers/zsh-pty.py.
 
 const target: ShellTarget | null = findShellTarget()
-const describeShell = target ? describe : describe.skip
+const listen = requires('listen')
+const describeShell = target ? listen.describe : describe.skip
 
 const shellEvents = (events: CapturedEvent[], subtype: string, match: string): CapturedEvent[] =>
   events.filter((e) => e.agentType === 'shell'
@@ -239,7 +242,7 @@ describeShell(`auto capture in an enrolled zsh (${target?.label ?? 'no zsh reach
       const result = await runZsh(target!, {
         rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
         commands: ['ssh -V'],
-        redlog: { port: collector.port, token },
+        redlog: { port: collector.port, token, identity: null },
         timeoutSeconds: 60
       })
       expect(result.ok, result.error).toBe(true)
@@ -549,15 +552,24 @@ ${source()}`,
   //
   // Driven by `REDLOG_MAX_BYTES` so the bound can be hit without producing
   // eight megabytes through a pty.
+  //
+  // The bound is the inline record's. With a project open and RedLog
+  // answering, a body past it is sent on as `command_output` records and
+  // `command_end` is `partial` instead (redlog-relay.py, `maybe_start`). So
+  // the bound is reached where that cannot happen: the project's identity is
+  // there and RedLog is not, and the capped record waits in the spool. Before
+  // #856 this ran against a live collector with no identity file, a state in
+  // which the adapters no longer relay at all.
   describe('the bound, when it fires', () => {
     let run: Awaited<ReturnType<typeof runZsh>>
 
     beforeAll(async () => {
       run = await runZsh(target!, {
-        rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
-        commands: [`printf 'x%.0s' $(seq 1 200)`],
-        redlog: { port: collector.port, token },
-        env: { REDLOG_MAX_BYTES: '64' },
+        rc: `${SPOOLED_ENDS_RC}source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [`printf 'x%.0s' $(seq 1 200)`, SPOOLED_ENDS_COMMAND],
+        redlog: { port: await closedPort(), token: 'nobody-home' },
+        // The native spool, in this HOME (#326).
+        env: { REDLOG_MAX_BYTES: '64', WSL_DISTRO_NAME: '' },
         timeoutSeconds: 60
       })
     }, 300_000)
@@ -565,15 +577,15 @@ ${source()}`,
     it('cuts the record, names the bound, and does not cut the terminal', () => {
       expect(run.ok, run.error).toBe(true)
 
-      const end = shellEvents(collector.events, 'command_end', 'seq 1 200')[0]
-      expect(end, 'no command_end for the capped command').toBeTruthy()
+      const end = spooledEnds(run.steps[1].output).find((e) => e.command.includes('seq 1 200'))
+      expect(end, `no spooled command_end for the capped command: ${run.steps[1].output.slice(0, 400)}`).toBeTruthy()
 
-      expect(String(end.data.stdout)).toHaveLength(64)
+      expect(end!.stdout_chars).toBe(64)
       // Counted in full. An operator reading `stdout_bytes: 64` of a 200-byte
       // scan would believe the record is complete; the whole point of the
       // field is to say it is not.
-      expect(end.data.stdout_bytes).toBe(200)
-      expect(end.data).toMatchObject({
+      expect(end!.stdout_bytes).toBe(200)
+      expect(end).toMatchObject({
         stdout_truncated: true,
         completeness: 'truncated',
         limit_hit: 'stdout:64'
@@ -630,3 +642,177 @@ describeShell('existing prompt rendering', () => {
     } finally { await collector.close() }
   }, 300_000) // includes the queue for the WSL lock when run from Windows
 })
+
+// #850. A pager is kept out of the relay by the classifier, and the classifier
+// read a line by its first word, or stage by stage inside one pipeline. `|&`
+// was not a pipe to it, and `;` `&&` `||` were not looked at, so the pager in
+// either of these lines was relayed: its stderr was a pty nobody types into,
+// `q` went nowhere and the prompt never came back. The class is checked too,
+// but what this holds is the terminal: the pager draws, leaves on `q`, and the
+// next command runs.
+describeShell('a pager the classifier used to miss can be left', () => {
+  it.each([
+    ['through |&', 'seq 1 300 |& less'],
+    ['in a later command of the line', 'cd /tmp; less $HOME/f300.txt']
+  ])('%s', async (_name, line) => {
+    const collector = await startCollector('pager-850')
+    try {
+      const run = await runZsh(target!, {
+        rc: `seq 1 300 > $HOME/f300.txt\nexport LESS=\nsource ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [
+          // The pager has drawn its first screen: line 12 is on it.
+          { line, until: '12', timeout: 20 },
+          // Returns when the prompt is back.
+          { raw: 'q' },
+          'echo after-pager'
+        ],
+        redlog: { port: collector.port, token: 'pager-850' },
+        timeoutSeconds: 20
+      })
+      expect(run.ok, run.error).toBe(true)
+      expect(run.steps[run.steps.length - 1].output).toContain('after-pager')
+      const start = collector.events.find((e) => e.data.subtype === 'command_start' && e.data.command === line)
+      expect(start?.data.class, 'the line was relayed').toBe('native')
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+})
+
+// #851. The relay is started before every relayed command. It was a background
+// job of the shell (`&`, then disowned), and a shell sets `$!` for every
+// background job it starts and offers no way to put it back: on the line after
+// `sleep 20 &`, `$!` was the relay of that line, and `kill $!` / `wait $!`
+// acted on the recorder instead of the operator's job. It is started from a
+// command substitution now, which is not the shell's job at all.
+describeShell(`the operator's $! and jobs are their own (${target?.label ?? 'no zsh reachable'})`, () => {
+  it('$! on the next line is the job the operator started, and kill and wait act on it', async () => {
+    const collector = await startCollector('bang-851')
+    try {
+      const run = await runZsh(target!, {
+        rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [
+          'sleep 30 &',
+          // Its own line: the relay for THIS line is started before it runs.
+          'echo "bang=$! child=$(pgrep -P $$ -x sleep)"',
+          // Running jobs only: bash 3.2 also lists a finished entry carrying
+          // this line's own text (#852), which is not what is being held here.
+          'echo "jobs=$(jobs -r | grep -c sleep)"',
+          // A space after each `$!`: in an interactive bash, `!;` and `!"` are
+          // history expansions.
+          'kill $! ; wait $! ; echo "waited=$?"',
+          'echo "left=$(pgrep -P $$ -x sleep | wc -l | tr -d " ")"'
+        ],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(run.ok, run.error).toBe(true)
+      const pids = /bang=(\d+) child=(\d+)/.exec(run.steps[1].output)
+      expect(pids, run.steps[1].output).toBeTruthy()
+      expect(pids![1], 'the relay took $!').toBe(pids![2])
+      expect(run.steps[2].output).toContain('jobs=1')
+      // 128 + SIGTERM: `wait` reported the job that was killed.
+      expect(run.steps[3].output).toContain('waited=143')
+      expect(run.steps[4].output).toContain('left=0')
+      // And the lines were still recorded, with their output.
+      const end = collector.events.find((e) => e.data.subtype === 'command_end' && String(e.data.command).startsWith('echo "bang='))
+      expect(String(end?.data.stdout)).toContain('bang=')
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+
+  // The relay is no longer in a process group of its own by the shell's doing,
+  // so it makes one itself: a Ctrl-C at a loop the SHELL is running goes to
+  // the shell's group, and must not take the recorder with it.
+  it('a Ctrl-C at a loop the shell itself runs does not take the relay with it', async () => {
+    const collector = await startCollector('bang-851')
+    try {
+      const run = await runZsh(target!, {
+        rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
+        commands: [
+          // The text waited for is not in the line as typed, only in what it
+          // prints: a Ctrl-C sent on the line's own echo would reach the line
+          // editor, before anything ran.
+          { line: 'echo loop-$((1+1))-started; while :; do :; done', until: 'loop-2-started', timeout: 20 },
+          { raw: '\u0003' },
+          'echo after-interrupt'
+        ],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(run.ok, run.error).toBe(true)
+      expect(run.steps[run.steps.length - 1].output).toContain('after-interrupt')
+      const ends = collector.events.filter((e) => e.data.subtype === 'command_end')
+      const interrupted = ends.find((e) => String(e.data.command).startsWith('echo loop-'))
+      expect(interrupted, 'no command_end for the interrupted line').toBeTruthy()
+      // What it printed before the Ctrl-C was held by a relay that was still there.
+      expect(String(interrupted!.data.stdout)).toContain('loop-2-started')
+      const after = ends.find((e) => e.data.command === 'echo after-interrupt')
+      expect(after?.data).toMatchObject({ stdout: 'after-interrupt\n', exit_code: 0 })
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+})
+
+const nestedPty = process.platform === 'win32' || !target ? it.skip :
+  requires('pty').ok && requires('bash').ok ? it : it.skip
+
+nestedPty.each([
+  ['zsh', 'bash', 'zsh'],
+  ['zsh', 'zsh', 'zsh']
+] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
+  await expectNestedShells(target!, [a, b, c])
+}, 110_000)
+
+
+nestedPty.each(['exec zsh', 'exec zsh -l', 'exec $SHELL', 'exec env FOO=1 zsh'])(
+  'closes the replaced shell’s record and keeps its tty (%s)', async (line) => {
+    await expectExecShell(target!, 'zsh', line)
+  }, 60_000
+)
+
+nestedPty('recovers when a theme replaces precmd_functions', async () => {
+  const assignment = 'precmd_functions=(my_theme_precmd)'
+  const commands = [assignment, 'stty -g', 'echo second-after-theme', 'cat "$HOME/theme.log"']
+  const run = await runHookedShell(target!, 'zsh', commands.map(line => ({ line, promptLevel: 1 })),
+    'my_theme_precmd() { print theme-ran >> "$HOME/theme.log"; }')
+  expect(run.ok, run.error).toBe(true)
+  const events = run.spooledEvents!
+  const start = events.find(row => row.command === assignment && row.subtype === 'command_start')!
+  expect(events.find(row => row.command_id === start.command_id && row.subtype === 'command_boundary'))
+    .toMatchObject({ reason: 'recovered-orphan', terminalId: start.terminalId })
+  for (const line of commands.slice(1)) {
+    const rows = events.filter(row => row.command === line)
+    expect(rows.map(row => row.subtype)).toEqual(['command_start', 'command_end'])
+    expect(rows[1]).toMatchObject({ terminalId: start.terminalId, command_id: rows[0].command_id, exit_code: 0 })
+  }
+  expect(events.find(row => row.command === commands[2] && row.subtype === 'command_end')?.stdout)
+    .toBe('second-after-theme\n')
+  expect(events.find(row => row.command === commands[3] && row.subtype === 'command_end')?.stdout)
+    .toBe('theme-ran\ntheme-ran\ntheme-ran\n')
+}, 60_000)
+
+// #849: one pty serves a shell whose stdout and stderr are the same terminal.
+// When the operator has pointed one of them elsewhere, merging would bring it
+// back onto the screen and into the record, so the relay declines the command:
+// it runs on the shell's own descriptors, and the record says the capture did
+// not happen (`not-captured`), not that it was a decision (`interactive`).
+nestedPty('leaves a command alone when the shell\'s stderr is not its terminal, and says not-captured (#849)', async () => {
+  const line = 'echo out-x; echo err-x >&2'
+  const run = await runHookedShell(target!, 'zsh', [
+    { line: 'exec 2>>"$HOME/err.log"', promptLevel: 1 },
+    { line, promptLevel: 1 },
+    { line: 'exec 2>&1', promptLevel: 1 },
+    { line: 'cat "$HOME/err.log"', promptLevel: 1 }
+  ])
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+  const shown = run.steps[1].output.split(/\r?\n/)
+  expect(shown).toContain('out-x')
+  expect(shown, 'stderr came back onto the screen').not.toContain('err-x')
+  expect(run.steps[3].output.split(/\r?\n/), 'stderr did not reach the file it was sent to').toContain('err-x')
+  const end = run.spooledEvents!.find(row => row.command === line && row.subtype === 'command_end')!
+  expect(end).toMatchObject({ completeness: 'metadata-only', output_disposition: 'not-captured' })
+  expect(end).not.toHaveProperty('stdout')
+}, 60_000)

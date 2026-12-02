@@ -18,6 +18,7 @@ export type UpdateStage =
 export type UpdateResult = 'upToDate' | 'failed' | 'airgap' | 'noInstaller'
 
 export interface UpdateStatus {
+  offline?: boolean
   stage: UpdateStage
   /** `in-app`: downloaded and installed by RedLog. `download-page`: the
    *  operator fetches the installer and replaces the app. */
@@ -31,8 +32,6 @@ export interface UpdateStatus {
   checkedAt: number | null
   /** Where the installer can be fetched by hand. */
   releaseUrl: string
-  /** Whether RedLog looks by itself at launch. Air-gap overrides it. */
-  autoCheck: boolean
   /** The operator was sent to the download page for `targetVersion` and the
    *  running version is still older: not finished, and only a newer running
    *  version ends it (never the page having been opened). */
@@ -43,7 +42,7 @@ export class UpdateStatusStore {
   private status: UpdateStatus
   private listeners = new Set<(status: UpdateStatus) => void>()
 
-  constructor(initial: Pick<UpdateStatus, 'method' | 'packaged' | 'currentVersion' | 'releaseUrl' | 'autoCheck'>) {
+  constructor(initial: Pick<UpdateStatus, 'method' | 'packaged' | 'currentVersion' | 'releaseUrl'>) {
     this.status = { stage: 'idle', targetVersion: null, progress: null, result: null, checkedAt: null, unfinished: false, ...initial }
   }
 

@@ -20,7 +20,8 @@ import { insertEvent, lastRecordingResumeTime, PAUSE_EXEMPT_AGENT_TYPES, type Re
 import { dbEngagement, dbGeneration } from './db/index'
 import { eventBus } from './event-bus'
 import { isCapturePlumbing } from './capture-plumbing'
-import { relatedCommandCandidates, resolveIncomingCauses, noteStartEvent, resetCausesResolver } from './causes-resolver'
+import { commandIdOf, relatedCommandCandidates, resolveIncomingCauses, noteStartEvent, resetCausesResolver, type StoredLinks } from './causes-resolver'
+import { storedCommand, storedHighestSeq, storedLastFinal, storedOpenFlowStart, storedSeqSeen, type StoredCommand } from './db/stored-links'
 import { socketCausesFor, noteCommandPid } from './socket-attribution'
 import { scopeSignalFor } from './alert/scope-signal'
 import { detectCredentialUse } from './credential-detector'
@@ -31,7 +32,10 @@ import { tagCommand } from './command-tagger'
 import { redact, getRules } from './redaction'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
 import { linkHttpBodyEvent } from './http-body-index'
-import { noteDbError } from './capture-health'
+import { noteDbError, notePipelineWarning } from './capture-health'
+import { DERIVED, currentEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
+import { terminalIdentity } from './ingest/terminal'
+import { fieldNumber, fieldText } from './ingest/field-text'
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 // core/ cannot import main/, so the pieces that live there are handed in.
@@ -48,7 +52,7 @@ export interface LootMatchLike {
 export interface LootDetectorLike {
   findMatches?: (text: string) => LootMatchLike[]
   scan: (text: string, targetId?: string, source?: string, causeEventId?: string) => LootMatchLike[]
-  emit?: (matches: LootMatchLike[], opts: { targetId?: string; source?: string; causeEventId?: string }) => boolean
+  emit?: (matches: LootMatchLike[], opts: { targetId?: string; targetVia?: TargetVia; source?: string; causeEventId?: string }) => boolean
 }
 
 export interface AlertRuntimeLike {
@@ -62,19 +66,16 @@ export type CastProbe = (terminalId: string) => { castPath: string; offset: numb
 let lootDetectorRef: LootDetectorLike | null = null
 let alertRuntimeRef: AlertRuntimeLike | null = null
 let castProbe: CastProbe | null = null
-let activeTarget: string | null = null
 export interface TerminalLifecycle {
   prepare: (data: Record<string, unknown>, engagementId: string) => boolean
   recorded: (event: RedLogEvent) => void
 }
 let terminalLifecycle: TerminalLifecycle | null = null
-const ACTIVE_TARGET_FALLBACK_TYPES = new Set(['shell', 'marker', 'screenshot'])
 
-export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; alertRuntime?: AlertRuntimeLike | null; castProbe?: CastProbe | null; activeTarget?: string | null; terminalLifecycle?: TerminalLifecycle | null }): void {
+export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; alertRuntime?: AlertRuntimeLike | null; castProbe?: CastProbe | null; terminalLifecycle?: TerminalLifecycle | null }): void {
   if (opts.lootDetector !== undefined) lootDetectorRef = opts.lootDetector
   if (opts.alertRuntime !== undefined) alertRuntimeRef = opts.alertRuntime
   if (opts.castProbe !== undefined) castProbe = opts.castProbe
-  if (opts.activeTarget !== undefined) activeTarget = opts.activeTarget?.trim() || null
   if (opts.terminalLifecycle !== undefined) terminalLifecycle = opts.terminalLifecycle
 }
 
@@ -90,8 +91,13 @@ export interface IngestInput {
   operatorId: string
   engagementId: string
   targetId?: string
+  /** `operator-selected`: `targetId` is the operator's currently selected
+   *  target, passed by an in-app action (Spec 071 `_ingest.target_via`). Taken
+   *  from the in-process door only; any other door's target is `explicit`.
+   *  A derived row's writer passes the via its target came with. */
+  targetVia?: TargetVia
   bypassPause?: boolean
-  /** Envelope: raw bytes / ref, mapper, producer id, producer timestamp. */
+  /** Envelope: raw bytes / ref, producer timestamp. */
   envelope?: EnvelopeInput
   /** When the reported thing actually happened at the source, if the producer
    *  knows and it is not simply "now" — a replayed transcript, a spool that sat
@@ -101,12 +107,27 @@ export interface IngestInput {
    *  db/event-write.ts for the precedence and the validation. */
   occurredAt?: number
   /** A companion emitted by the pipeline itself. Skips enrichment so a
-   *  derived row cannot derive further rows (no pivot-of-a-pivot). */
+   *  derived row cannot derive further rows (no pivot-of-a-pivot). Stamped
+   *  with the `derived` producer, whatever `entrance` says. */
   derived?: boolean
+  /** The writer hands on the target AND the `target_via` of a row it cites
+   *  (a marker picked from a transcript step, an amendment of a marker), so
+   *  the via it passes is believed as given. Any other non-derived writer may
+   *  claim `operator-selected` and nothing else. */
+  inheritsVia?: boolean
+  /** Which door received the row, as that door authenticated it (Spec 071
+   *  FR-005). Absent: the caller's (withEntrance), else in-process. */
+  entrance?: IngestEntrance
   /** Set by the spool drain only: the file was judged against the project's
    *  recorded pause intervals before it got here (Spec 071 FR-082 as revised
    *  2026-11-13). The pause in effect now still refuses it. */
   spoolJudged?: boolean
+}
+
+/** `_ingest.target_via` of a row that landed. */
+export function storedTargetVia(event: RedLogEvent): TargetVia {
+  const stamp = event.data._ingest as { target_via?: TargetVia } | undefined
+  return stamp?.target_via ?? 'none'
 }
 
 /** The row an error was thrown after: ingest committed it, then a step after
@@ -134,7 +155,7 @@ export interface IngestResult {
 export function ingestEvent(
   agentType: string,
   data: Record<string, unknown>,
-  opts: { engagementId: string; operatorId: string; targetId?: string; bypassPause?: boolean; envelope?: EnvelopeInput; occurredAt?: number }
+  opts: { engagementId: string; operatorId: string; targetId?: string; targetVia?: TargetVia; inheritsVia?: boolean; bypassPause?: boolean; envelope?: EnvelopeInput; occurredAt?: number }
 ): RedLogEvent | null {
   return ingest({ agentType, data, ...opts }).event
 }
@@ -143,7 +164,10 @@ export function ingestEvent(
 
 export function ingest(input: IngestInput): IngestResult {
   const { agentType, engagementId, operatorId } = input
-  const data = input.data
+  // A copy: the pipeline below takes keys out of `data` and adds to it, and the
+  // caller's object is the caller's. Reusing one object for two calls must
+  // record the same `stripped` both times.
+  const data = { ...input.data }
   let targetId = input.targetId
 
   // A row for another engagement is work that outlived its project. insertEvent
@@ -158,10 +182,21 @@ export function ingest(input: IngestInput): IngestResult {
   }
   dropStateOfClosedProject()
 
-  // Runtime pairs must settle even if the evidence write is paused. Otherwise
+  // The stamp's half that must happen first (FR-090: stamp before dedup,
+  // policy and derivation): the producer's values for the receiver-owned keys
+  // leave `data` before anything reads it. insertEvent writes the stamp.
+  const entrance = input.derived ? DERIVED : (input.entrance ?? currentEntrance())
+  const stripped = stripReserved(data)
+
+  // The cwd hint settles here even if the evidence write is paused: otherwise
   // a command_end seen during pause leaves a phantom active command that can
-  // be correlated with unrelated files after recording resumes.
-  const lifecycleCauseIds = resolveIncomingCauses(agentType, data)
+  // be correlated with unrelated files after recording resumes. The causal
+  // links settle only once the row is stored (`settled`, run after the
+  // commit): a refused row was never recorded, so the command it would have
+  // closed is still open in the record, as the stored rows say after a restart.
+  const stored = storedLinks()
+  const settled: Array<() => void> = []
+  const lifecycleCauseIds = resolveIncomingCauses(agentType, data, stored, (change) => { settled.push(change) })
   if (agentType === 'shell' && !input.derived && terminalLifecycle && !terminalLifecycle.prepare(data, engagementId)) {
     return { event: null, skipped: 'unrecorded', companions: [] }
   }
@@ -171,8 +206,9 @@ export function ingest(input: IngestInput): IngestResult {
   // whole mixed batch conservatively, before any sidecar or derivation.
   const outputAt = data.subtype === 'command_end' && data.output_streamed !== true
     ? data.output_started_at : data.source_timestamp
-  const delayedCapture = (agentType === 'shell' && ['command_output', 'session_output', 'command_end'].includes(String(data.subtype)))
-    || (agentType === 'scanner' && ['http_response_chunk', 'ws_message', 'tcp_message'].includes(String(data.subtype)))
+  const subtypeText = fieldText(data.subtype) ?? ''
+  const delayedCapture = (agentType === 'shell' && ['command_output', 'session_output', 'command_end'].includes(subtypeText))
+    || (agentType === 'scanner' && ['http_response_chunk', 'ws_message', 'tcp_message'].includes(subtypeText))
   // The spool drain has already judged its file against the recorded pause
   // intervals (core/spool-drain.ts); this "older than the last resume" rule
   // is what left a command_end observed before a pause stuck there forever.
@@ -236,38 +272,53 @@ export function ingest(input: IngestInput): IngestResult {
     })
   }
 
+  // 2a''. What ingest remembers about a command whose background output this
+  //     is: the target the command was filed under and the chunks already
+  //     stored. When it remembers nothing — the app restarted, or the entry
+  //     was evicted — it is read back from the command's rows, as it would have
+  //     been remembered (restoreLateState).
+  const lateCommandId = agentType === 'shell' && data.subtype === 'command_output' ? commandIdOf(data) : null
+  const late = lateCommandId && !input.derived
+    ? lateByCommand.get(lateCommandId) ?? restoreLateState(lateCommandId, stored)
+    : undefined
+
   // 2a'. A relay that times out waiting for our answer sends the same chunk
   //     again, and we may already have it: the request landed, the reply was
   //     late. Same command, same seq is the same chunk, so it is kept once --
   //     otherwise the detail pane prints those lines twice and the byte count
   //     on the final row stops matching what is stored.
-  if (agentType === 'shell' && !input.derived && data.subtype === 'command_output'
-      && (data.late === true || data.streamed === true) && typeof data.command_id === 'string' && typeof data.seq === 'number'
-      && lateChunkSeen.get(data.command_id)?.has(data.seq)) {
+  if (late && lateCommandId && (data.late === true || data.streamed === true) && typeof data.seq === 'number'
+      && (late.seen.has(data.seq)
+        || (late.stored !== undefined && data.seq <= late.stored.highest
+          && stored.guard(() => storedSeqSeen(lateCommandId, data.seq as number, late.stored!.after), false)))) {
     return { event: null, skipped: 'dedup', companions: [] }
-  }
-
-  // 2b. A background job's late output has no command text to read a target
-  //     from, and must not get one by reading its bytes. The command it belongs
-  //     to was filed under a target when it ended; the chunk goes to the same.
-  const lateCommandId = agentType === 'shell' && data.subtype === 'command_output'
-    && typeof data.command_id === 'string' ? data.command_id : null
-  if (lateCommandId && !targetId && lateTargetByCommand.has(lateCommandId)) {
-    targetId = lateTargetByCommand.get(lateCommandId) ?? undefined
   }
 
   // 3. Enrichment stamps + what the companions will need. Only for primary
   //    rows: a companion is already the product of enrichment.
-  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId)
-  if (plan.targetId && !targetId) targetId = plan.targetId
-  // A file the operator adds by hand is their act, like a marker or a
-  // screenshot, so it belongs to the target they are working on. Transfers RedLog
-  // detects itself are not: nothing says which target they were for.
-  const operatorAct = ACTIVE_TARGET_FALLBACK_TYPES.has(agentType)
-    || (agentType === 'file_transfer' && data.subtype === 'artifact_added')
-  if (!targetId && operatorAct && activeTarget) {
-    targetId = activeTarget
+  //
+  //    How the row got its target (`_ingest.target_via`), first non-empty
+  //    wins: the writer's own (explicit, or operator-selected from an in-app
+  //    action — in-process only, held by insertEvent), then a host the extractor read from the
+  //    command, then the target a background job's command was filed under.
+  //    Nothing else gives a row a target: not the terminal it came from, not
+  //    the engagement's selected target.
+  let targetVia: TargetVia = 'none'
+  if (targetId) {
+    const claimed = input.targetVia
+    // What a writer may claim: a derived row any via it inherited; any other
+    // writer only `operator-selected`. Which DOOR may claim it is insertEvent's
+    // rule (db/event-write.ts targetViaOf), which every writer passes through.
+    const believed = claimed !== undefined && claimed !== 'none' && (input.derived || input.inheritsVia || claimed === 'operator-selected')
+    targetVia = believed ? claimed : 'explicit'
   }
+  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId)
+  if (plan.targetId && !targetId) { targetId = plan.targetId; targetVia = 'extracted' }
+  // 2b. A background job's late output has no command text to read a target
+  //     from, and must not get one by reading its bytes. The command it belongs
+  //     to was filed under a target when it ended; the chunk goes to the same.
+  //     A command filed under none gives a chunk none.
+  if (!targetId && late?.filed && late.target) { targetId = late.target; targetVia = 'command' }
 
   // 4. Redaction spans (docs/redaction-design.md layer 2). Detect only; the
   //    bytes stay so the chain closes over the true text. UI masks, export
@@ -276,8 +327,8 @@ export function ingest(input: IngestInput): IngestResult {
 
   // 5. Write. insertEvent stores the raw bytes and hashes the envelope.
   const event = insertEvent(agentType, data, {
-    engagementId, operatorId, targetId, bypassPause: input.bypassPause, envelope: input.envelope,
-    occurredAt: input.occurredAt
+    engagementId, operatorId, targetId, targetVia, bypassPause: input.bypassPause, envelope: input.envelope,
+    occurredAt: input.occurredAt, entrance, stripped
   })
   if (!event) return { event: null, skipped: 'dedup', companions: [] }
   // Everything after the commit. A throw from here still propagates, but
@@ -291,63 +342,94 @@ export function ingest(input: IngestInput): IngestResult {
   }
 
   function afterCommit(event: RedLogEvent): IngestResult {
-  if (agentType === 'shell' && !input.derived) terminalLifecycle?.recorded(event)
-  if (agentType === 'shell' && !input.derived && data.subtype === 'command_output' && (data.late === true || data.streamed === true)
-      && typeof data.command_id === 'string' && typeof data.seq === 'number') {
-    let seen = lateChunkSeen.get(data.command_id)
-    if (!seen) {
-      if (lateChunkSeen.size >= LATE_TARGET_MAX) lateChunkSeen.delete(lateChunkSeen.keys().next().value as string)
-      seen = new Set()
-      lateChunkSeen.set(data.command_id, seen)
-    }
-    seen.add(data.seq)
-  }
-  if (agentType === 'shell' && !input.derived && typeof data.command_id === 'string') {
-    if (data.subtype === 'command_start' || (data.subtype === 'command_end' && (data.late_output === true || data.output_streamed === true))) {
-      if (lateTargetByCommand.size >= LATE_TARGET_MAX) lateTargetByCommand.delete(lateTargetByCommand.keys().next().value as string)
-      lateTargetByCommand.set(data.command_id, targetId ?? null)
-    } else if (data.subtype === 'command_output' && data.final === true) {
-      lateTargetByCommand.delete(data.command_id)
-      lateChunkSeen.delete(data.command_id)
+  // What the row's target is as STORED: the late-output bookkeeping, the
+  // companions and the loot below read it from the row that landed, so what
+  // they carry is what a restart finds again (restoreLateState reads the same
+  // columns), not a local variable that insertEvent never saw.
+  const landed = { target: event.targetId ?? null, via: storedTargetVia(event) }
+  // Each step on its own: one that throws is reported and the rest still run,
+  // and the row — committed — is still the answer. A caller must never be told
+  // a written row failed (it would resend it, or record a gap for it).
+  const step = (name: string, run: () => void): void => {
+    try { run() } catch (error) {
+      console.error(`[ingest] a step after the commit failed (${name}); the row is written:`, error)
+      notePipelineWarning('ingest-post-commit', error)
     }
   }
+  step('terminal lifecycle', () => {
+    if (agentType === 'shell' && !input.derived) terminalLifecycle?.recorded(event)
+  })
+  step('late-output bookkeeping', () => {
+    const commandId = agentType === 'shell' && !input.derived ? commandIdOf(data) : null
+    if (!commandId) return
+    if (data.subtype === 'command_start') {
+      // A new round of this id: its chunks are counted afresh. (A chunk that
+      // came before its start is forgotten here, so its resend after the start
+      // is stored again; keeping it would take a lookup at every start to
+      // agree after a restart. The reader keeps one row per number.)
+      remember(commandId, { filed: true, target: landed.target, seen: new Set() })
+    } else if (data.subtype === 'command_end' && (data.late_output === true || data.output_streamed === true)) {
+      const entry = lateByCommand.get(commandId)
+      if (entry) { entry.filed = true; entry.target = landed.target } else remember(commandId, { filed: true, target: landed.target, seen: new Set() })
+    } else if (lateCommandId && data.final === true) {
+      lateByCommand.delete(commandId)
+    } else if (lateCommandId && !late?.transient && (data.late === true || data.streamed === true) && typeof data.seq === 'number') {
+      const entry = late ?? lateByCommand.get(commandId)
+      if (entry && lateByCommand.get(commandId) === entry) entry.seen.add(data.seq)
+      else remember(commandId, { ...(entry ?? { filed: false, target: null }), seen: new Set([...(entry?.seen ?? []), data.seq]) })
+    }
+  })
 
   if (agentType === 'scanner') {
     try { linkHttpBodyEvent(event) } catch (error) { noteDbError('http-body-index', error) }
   }
 
   // 6. Publish — once, here, for every producer.
-  eventBus.publish(event, { bypassPause: input.bypassPause })
-  noteStartEvent(agentType, data, event.id)
-  // Record pid → this command_start so later traffic on that pid's sockets can
-  // cite it (docs/design/DESIGN-traffic-attribution.md §2.3).
-  if (agentType === 'shell' && data.subtype === 'command_start') {
-    noteCommandPid(data.pid as number | undefined, event.id)
-  }
+  step('publish', () => {
+    eventBus.publish(event, { bypassPause: input.bypassPause })
+  })
+  step('causal links', () => {
+    for (const change of settled) change()
+    noteStartEvent(agentType, data, event.id)
+    // Record pid → this command_start so later traffic on that pid's sockets can
+    // cite it (docs/design/DESIGN-traffic-attribution.md §2.3).
+    if (agentType === 'shell' && data.subtype === 'command_start') {
+      noteCommandPid(data.pid as number | undefined, event.id)
+    }
+  })
 
   // 7. Scope dispatch, after the insert so the violation cites this row.
-  if (alertRuntimeRef) {
-    const hit = scopeSignalFor(agentType, data)
-    if (hit) alertRuntimeRef.dispatchTargetHit({ ...hit, sourceEventId: event.id })
-  }
+  step('scope dispatch', () => {
+    if (alertRuntimeRef) {
+      const hit = scopeSignalFor(agentType, data)
+      // A scope_violation is derived from this row (external-event-policy.ts).
+      if (hit) withEntrance(DERIVED, () => alertRuntimeRef!.dispatchTargetHit({ ...hit, sourceEventId: event.id }))
+    }
+  })
 
   // 8. Companions. Each goes back through ingest as `derived`, so it gets a
   //    raw ref and an envelope like any row, and never enriches further.
   const companions: RedLogEvent[] = []
+  // A companion takes its source row's target and how it got it; a host the
+  // detector itself names (`tid`) is explicit. A detector that names none says
+  // `undefined` or `''` (an HTTP request with no host): both mean none named.
   const emitCompanion = (type: string, d: Record<string, unknown>, tid?: string): void => {
     try {
       const r = ingest({
         agentType: type, data: { ...d, _causes: [event.id] }, operatorId, engagementId,
-        targetId: tid ?? targetId, derived: true,
-        envelope: { source: input.envelope?.source, mapper: { id: 'derived', version: '1' } }
+        targetId: tid || landed.target || undefined, targetVia: tid ? 'explicit' : landed.via, derived: true
       })
       if (r.event) companions.push(r.event)
     } catch { /* companions are additive; the primary row already landed */ }
   }
 
-  if (plan.pendingLootMatches.length > 0 && lootDetectorRef?.emit) {
-    lootDetectorRef.emit(plan.pendingLootMatches, { targetId, source: data.command as string, causeEventId: event.id })
-  }
+  step('loot', () => {
+    if (plan.pendingLootMatches.length > 0 && lootDetectorRef?.emit) {
+      // Loot is derived from this row, like the companions below.
+      const loot = lootDetectorRef
+      withEntrance(DERIVED, () => loot.emit!(plan.pendingLootMatches, { targetId: landed.target ?? undefined, targetVia: landed.via, source: fieldText(data.command), causeEventId: event.id }))
+    }
+  })
   if (plan.pivot) {
     const p = plan.pivot
     emitCompanion('pivot', {
@@ -355,7 +437,7 @@ export function ingest(input: IngestInput): IngestResult {
       socks_port: p.socksPort, forward: p.forward, mitre_ttp: p.mitreTtp,
       command: data.command,
       description: `Pivot via ${p.tool}${p.via ? ` → ${p.via}` : ''}${p.route ? ` (${p.route})` : ''}`
-    }, p.via ?? targetId)
+    }, p.via)
   }
   if (plan.cleanup) {
     const c = plan.cleanup
@@ -378,14 +460,14 @@ export function ingest(input: IngestInput): IngestResult {
       subtype: 'closed', tool: p.tool, via: p.via, route: p.route, forward: p.forward,
       command: data.command, exit_code: data.exit_code, duration_sec: data.duration_sec,
       description: `Pivot closed [${p.tool}]${p.via ? ` → ${p.via}` : ''}`
-    }, p.via ?? targetId)
+    }, p.via)
   }
   if (plan.httpCred) {
     const c = plan.httpCred
     emitCompanion('credential_use', {
       subtype: c.method, url: data.url, host: data.host,
       description: `${c.detail} → ${c.target}`, mitre_ttp: 'T1078'
-    }, c.target || targetId)
+    }, c.target)
   }
   for (const cred of plan.commandCreds) {
     emitCompanion('credential_use', {
@@ -394,7 +476,7 @@ export function ingest(input: IngestInput): IngestResult {
       ...(cred.userContext ? { user_context: cred.userContext } : {}),
       ...(cred.scheme ? { scheme: cred.scheme } : {}),
       description: `credential in command (${cred.kind})`, mitre_ttp: 'T1078'
-    }, cred.destHost || targetId)
+    }, cred.destHost)
   }
 
   return { event, companions }
@@ -420,16 +502,98 @@ interface Plan {
  *  in count so sessions that never sent `session_end` cannot accumulate. */
 const sessionTail = new Map<string, string>()
 
-// command_id → the target its command was filed under, for commands whose
-// `command_end` said a background job would keep printing. The chunks that
-// follow are filed there too. Bounded; released at the relay's `final` row.
-const lateTargetByCommand = new Map<string, string | null>()
-/** Which chunk numbers of a still-running background command are already
- *  stored, so a resend is recognised. Cleared when the final row lands; a
- *  resend after an app restart is not caught here, and the reader keeps one row
- *  per seq (queryCommandOutput). */
-const lateChunkSeen = new Map<string, Set<number>>()
+/** What ingest keeps per command id for a background job's late output: the
+ *  target the command was filed under (`filed`: set by its command_start, and
+ *  by a command_end that said a job keeps printing), and which chunk numbers
+ *  are already stored, so a resend is recognised (live keeps a resent chunk
+ *  once, so a restart must too: SC-003). One map, so an entry is evicted
+ *  whole: two maps bounded alike but filled by different rows lost one half and
+ *  kept the other, and a chunk of a command 256 starts back was filed under
+ *  none. Released at the relay's `final` row. */
+interface LateCommand {
+  filed: boolean
+  target: string | null
+  seen: Set<number>
+  /** Rebuilt from the database: chunks up to number `highest` written after
+   *  rowid `after` are stored but not in `seen`, so a resend among them is
+   *  asked of the database, one seek. */
+  stored?: { after: number; highest: number }
+  /** Rebuilt while a lookup failed: used for this row, never kept. */
+  transient?: true
+}
+const lateByCommand = new Map<string, LateCommand>()
 const LATE_TARGET_MAX = 256
+
+/** Set `commandId`'s entry, evicting the oldest at the bound. */
+function remember(commandId: string, entry: LateCommand): LateCommand {
+  if (!lateByCommand.has(commandId) && lateByCommand.size >= LATE_TARGET_MAX) lateByCommand.delete(lateByCommand.keys().next().value as string)
+  lateByCommand.set(commandId, entry)
+  return entry
+}
+
+/** Rebuild `commandId`'s entry from its stored rows, as the bookkeeping would
+ *  have left it. The target is the one last filed — the newest command_end of
+ *  the round that said a job keeps printing, else the command_start — unless a
+ *  final chunk came after it. Chunk numbers count from the newer of the round's
+ *  start and the last final chunk, as the bookkeeping forgets them at both.
+ *  Three statements. Two are one
+ *  index step; the highest-number probe walks down that id's chunk numbers past
+ *  any written before the last final chunk or carrying neither flag, so it is
+ *  bounded by the id's chunk count, not the table's. Once per restore: the
+ *  entry is kept, and the next chunk of this id asks nothing. If a lookup
+ *  failed the entry is not kept, so the next chunk asks again. */
+function restoreLateState(commandId: string, stored: StoredReads): LateCommand {
+  const command = stored.command(commandId)
+  const filedBy = command?.lastLateEnd ?? command?.start ?? null
+  const finalAt = stored.lastFinal(commandId)
+  const filed = filedBy !== null && (finalAt === null || finalAt < filedBy.rowid)
+  const after = Math.max(command?.start?.rowid ?? 0, finalAt ?? 0)
+  const highest = stored.guard(() => storedHighestSeq(commandId, after), null)
+  const entry: LateCommand = {
+    filed, target: filed ? filedBy.targetId : null, seen: new Set(),
+    ...(highest !== null ? { stored: { after, highest } } : {})
+  }
+  return stored.failed ? { ...entry, transient: true } : remember(commandId, entry)
+}
+
+/** The stored reads, for ingest and the resolver. */
+interface StoredReads extends StoredLinks {
+  /** `read`, or `none` if it throws: a failed lookup costs the link, never the
+   *  row. The failure is noted as a pipeline warning and marks the row
+   *  `failed`, so nothing is remembered on it. */
+  guard<T>(read: () => T, none: T): T
+}
+
+/** The project's rows, read once per ingested row however many steps ask. */
+function storedLinks(): StoredReads {
+  const commands = new Map<string, StoredCommand | null>()
+  const finals = new Map<string, number | null>()
+  let failed = false
+  const guard = <T>(read: () => T, none: T): T => {
+    try { return read() } catch (error) {
+      // Once per row: the first failure is the one to see.
+      if (!failed) {
+        console.error('[ingest] a stored-link lookup failed; the row is written without the link:', error)
+        notePipelineWarning('ingest-stored-links', error)
+      }
+      failed = true
+      return none
+    }
+  }
+  return {
+    command(commandId) {
+      if (!commands.has(commandId)) commands.set(commandId, guard(() => storedCommand(commandId), null))
+      return commands.get(commandId) ?? null
+    },
+    lastFinal(commandId) {
+      if (!finals.has(commandId)) finals.set(commandId, guard(() => storedLastFinal(commandId), null))
+      return finals.get(commandId) ?? null
+    },
+    openFlowStart: (flowId) => guard(() => storedOpenFlowStart(flowId), null),
+    get failed() { return failed },
+    guard
+  }
+}
 const SESSION_TAIL_CHARS = 4096
 const SESSION_TAIL_MAX = 64
 
@@ -452,8 +616,7 @@ function dropStateOfClosedProject(): void {
 function clearPerProjectState(): void {
   castOffsetAtStart.clear()
   sessionTail.clear()
-  lateTargetByCommand.clear()
-  lateChunkSeen.clear()
+  lateByCommand.clear()
 }
 
 function emptyPlan(): Plan {
@@ -465,19 +628,21 @@ function emptyPlan(): Plan {
 function enrich(agentType: string, data: Record<string, unknown>, targetId: string | undefined): Plan {
   const plan = emptyPlan()
 
-  if (agentType === 'shell' && data.command) {
-    const cmd = data.command as string
+  // A `command` that is not a scalar is not a command (./ingest/field-text.ts).
+  const commandText = fieldText(data.command)
+  if (agentType === 'shell' && data.command && commandText !== undefined) {
+    const cmd = commandText
     const isStart = data.subtype === 'command_start'
     // A command_end for a foreground pivot (ssh -D until Ctrl-C) is the
     // closest signal that the tunnel shut. The duration guard skips
     // backgrounded `-fN` / `&` variants that exit at once while the tunnel
     // keeps running.
-    const isEnd = data.subtype === 'command_end' && Number(data.duration_sec ?? 0) >= 2
+    const isEnd = data.subtype === 'command_end' && fieldNumber(data.duration_sec ?? 0) >= 2
     if (isEnd) plan.pivotClose = detectPivot(cmd)
 
     // Bracket this command's output by byte range in the session .cast. The
     // bytes stay on disk; only the reference enters the chain.
-    const termId = typeof data.terminalId === 'string' ? data.terminalId : null
+    const termId = terminalIdentity(data)
     if (termId && data.source === 'builtin-terminal' && castProbe) {
       const pos = castProbe(termId)
       if (pos) {
@@ -519,7 +684,8 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
           plan.pendingLootMatches = lootDetectorRef.findMatches(textToScan)
           plan.lootValues = plan.pendingLootMatches.map((m) => m.value).filter((v) => v && v.length >= 6)
         } else {
-          const matches = lootDetectorRef.scan(textToScan, targetId ?? plan.targetId, cmd)
+          const loot = lootDetectorRef
+          const matches = withEntrance(DERIVED, () => loot.scan(textToScan, targetId ?? plan.targetId, cmd))
           plan.lootValues = matches.map((m) => m.value).filter((v) => v && v.length >= 6)
         }
       }
@@ -532,8 +698,9 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
   // includes the tail of the previous chunk of the same session — a secret
   // split across two chunks is found when its second half arrives. Values
   // already recorded are dropped by the detector's dedup, not here.
-  if (agentType === 'shell' && typeof data.terminalId === 'string') {
-    const tid = data.terminalId
+  const sessionTerminal = agentType === 'shell' ? terminalIdentity(data) : null
+  if (sessionTerminal !== null) {
+    const tid = sessionTerminal
     if (data.subtype === 'session_output' && typeof data.stdout === 'string' && data.stdout && lootDetectorRef?.findMatches) {
       const text = (sessionTail.get(tid) ?? '') + data.stdout
       sessionTail.delete(tid)
@@ -589,11 +756,15 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
   }
 
   if (agentType === 'scanner') {
+    // It reads headers, `host` and `request_body_preview`, none of which the
+    // sidecar move touches, so the order does not change what it finds. It
+    // runs first anyway: what can still fail before the insert is better done
+    // before a sidecar file exists for a row that may not be written.
+    if (data.subtype === 'http_request_start') plan.httpCred = detectHttpCredential(data)
     extractBodyToSidecar(data, 'request_body')
     extractBodyToSidecar(data, 'response_body')
     extractBodyToSidecar(data, 'ws_body')
     extractBodyToSidecar(data, 'tcp_body')
-    if (data.subtype === 'http_request_start') plan.httpCred = detectHttpCredential(data)
   }
 
   return plan
@@ -624,11 +795,19 @@ const KNOWN_AUTH_SCHEMES: Record<string, { method: string; detail: string }> = {
 }
 
 function detectHttpCredential(data: Record<string, unknown>): Plan['httpCred'] {
-  const host = String(data.host ?? '')
-  const reqHeaders = data.request_headers as string[][] | Record<string, string> | undefined
-  const headerList: [string, string][] = Array.isArray(reqHeaders)
-    ? reqHeaders as [string, string][]
-    : reqHeaders ? Object.entries(reqHeaders) : []
+  const host = fieldText(data.host) ?? ''
+  const reqHeaders = data.request_headers
+  // A header is a pair of scalars; anything else in the list is not one, and
+  // is passed over rather than coerced (./ingest/field-text.ts).
+  const pairs: unknown[] = Array.isArray(reqHeaders)
+    ? reqHeaders
+    : reqHeaders !== null && typeof reqHeaders === 'object' ? Object.entries(reqHeaders) : []
+  const headerList: [string, string][] = []
+  for (const pair of pairs) {
+    if (!Array.isArray(pair)) continue
+    const name = fieldText(pair[0]), value = fieldText(pair[1])
+    if (name !== undefined && value !== undefined) headerList.push([name, value])
+  }
   let found: Plan['httpCred'] = null
   for (const [name, value] of headerList) {
     const ln = name.toLowerCase()
@@ -667,7 +846,9 @@ function detectRedactions(data: Record<string, unknown>, lootValues: string[]): 
     if (typeof v === 'string' && v) {
       const result = redact(v, rules)
       if (result.redacted.length > 0) {
-        const redactions = (data.redactions as unknown[] | undefined) ?? []
+        // A sender's `redactions` that is not a list is replaced by the spans
+        // (spreading it would throw).
+        const redactions = Array.isArray(data.redactions) ? data.redactions as unknown[] : []
         data.redactions = [...redactions, ...result.redacted.map((r) => ({ ...r, field }))]
       }
     }
@@ -682,6 +863,5 @@ export function _resetIngest(): void {
   lootDetectorRef = null
   alertRuntimeRef = null
   castProbe = null
-  activeTarget = null
   terminalLifecycle = null
 }

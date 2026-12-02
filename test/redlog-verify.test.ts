@@ -14,6 +14,8 @@ import { spawnSync } from 'child_process'
 //   - python3 isn't on PATH (pythonAvailable=false)
 
 let initDB: typeof import('../src/core/db/index').initDB
+
+let bindDBEngagement: typeof import('../src/core/db/index').bindDBEngagement
 let closeDB: typeof import('../src/core/db/index').closeDB
 let events: typeof import('../src/core/db/events')
 let ops: typeof import('../src/core/db/operators')
@@ -25,7 +27,7 @@ try {
   events = await import('../src/core/db/events')
   ops = await import('../src/core/db/operators')
   bundleExport = await import('../src/core/bundle-export')
-  initDB = dbMod.initDB
+  initDB = dbMod.initDB; bindDBEngagement = dbMod.bindDBEngagement
   closeDB = dbMod.closeDB
   dbAvailable = true
 } catch { /* better-sqlite3 not compiled */ }
@@ -44,14 +46,6 @@ if (!pythonBin) {
   console.warn('[redlog-verify.test] python3 not found on PATH — skipping verifier E2E test')
 }
 
-// Ed25519 checks need the optional `cryptography` package. The verifier fails
-// closed without it when signing is in use, so signed fixtures behave
-// differently on machines with and without it. Detect once, with the same
-// interpreter the tests spawn.
-const hasCryptography = pythonBin
-  ? spawnSync(pythonBin, ['-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519'], { encoding: 'utf-8' }).status === 0
-  : false
-
 const describeVerify = (dbAvailable && pythonBin) ? describe : describe.skip
 
 describeVerify('tools/redlog-verify.py against real bundle', () => {
@@ -66,7 +60,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     keysDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verify-keys-'))
     prevKeysEnv = process.env.REDLOG_KEYS_DIR
     process.env.REDLOG_KEYS_DIR = keysDir
-    initDB(tmpDir)
+    initDB(tmpDir); bindDBEngagement('default')
   })
 
   afterEach(() => {
@@ -101,7 +95,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     expect(fs.existsSync(path.join(bundle.outDir, 'operators.json'))).toBe(true)
 
     // operators.json must carry signerPubKey now — the verifier needs it to
-    // check signatures (when cryptography is installed).
+    // check signatures.
     const opsExport = JSON.parse(
       fs.readFileSync(path.join(bundle.outDir, 'operators.json'), 'utf-8')
     ) as Array<{ id: string; signerPubKey: string | null }>
@@ -109,10 +103,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     expect(verifyOp).toBeTruthy()
     expect(verifyOp!.signerPubKey).toMatch(/^[A-Za-z0-9+/=]+$/)
 
-    // With `cryptography` the signatures are checked and the chain is INTACT.
-    // Without it that test is about the hash chain only: --hash-only must still
-    // exit 0 and say plainly that nothing was authenticated.
-    const r = spawnSync(pythonBin!, [verifierPath, ...(hasCryptography ? [] : ['--hash-only']), bundle.outDir], { encoding: 'utf-8' })
+    const r = spawnSync(pythonBin!, [verifierPath, bundle.outDir], { encoding: 'utf-8' })
     if (r.status !== 0) {
       // eslint-disable-next-line no-console
       console.error('verifier stdout:', r.stdout)
@@ -120,11 +111,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       console.error('verifier stderr:', r.stderr)
     }
     expect(r.status).toBe(0)
-    if (hasCryptography) expect(r.stdout).toContain('Chain            : INTACT')
-    else {
-      expect(r.stdout).toContain('Chain            : hash chain consistent, NOT AUTHENTICATED')
-      expect(r.stdout).not.toContain('Chain            : INTACT')
-    }
+    expect(r.stdout).toContain('Chain            : INTACT')
 
     fs.rmSync(outRoot, { recursive: true, force: true })
   })
@@ -171,7 +158,6 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       const bundle = bundleExport.exportBundle('default', { scope: { targets: [], personalDomains: ['127.0.0.0/8'] } })
       expect(bundle.manifest.personalDropped).toBe(placement === 'all' ? 3 : 1)
       expect(fs.readFileSync(path.join(bundle.outDir, 'events.jsonl'), 'utf8')).not.toContain('private-secret')
-      // About the projection boundary, not signatures: --hash-only keeps it independent of `cryptography`.
       const r = spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' })
       expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
       expect(r.stdout).toContain('Projection')
@@ -189,7 +175,6 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     const manifestPath = path.join(bundle.outDir, 'manifest.json')
     const original = fs.readFileSync(eventPath, 'utf8').trim().split('\n')
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    // Chain/projection test: --hash-only so a missing `cryptography` cannot be the reason for either verdict.
     expect(spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' }).status).toBe(0)
     for (const mutation of ['delete', 'duplicate', 'payload'] as const) {
       const rows = [...original]
@@ -303,13 +288,6 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     it('passes an untouched signed bundle and prints each signer key fingerprint', { timeout: 30_000 }, () => {
       const dir = signedBundle('auth-ok')
       const r = run(dir)
-      if (!hasCryptography) {
-        // Fail closed: signatures cannot be checked, so the bundle must not pass.
-        expect(r.status, r.stdout + r.stderr).toBe(1)
-        expect(r.stdout).toMatch(/AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
-        expect(r.stdout).not.toContain('Chain            : INTACT')
-        return
-      }
       expect(r.status, r.stdout + r.stderr).toBe(0)
       expect(r.stdout).toContain('Chain            : INTACT')
       const pub = (JSON.parse(fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')) as Array<{ id: string; signerPubKey: string }>)
@@ -364,24 +342,14 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       expect(r.stdout).not.toContain('SIGNATURE INVALID')
     })
 
-    it('fails when a signed event\'s operator has no public key in operators.json', { timeout: 30_000 }, () => {
+    it('fails authentication with a distinct message when a signer key is missing', { timeout: 30_000 }, () => {
       const dir = signedBundle('auth-nopub')
       fs.writeFileSync(path.join(dir, 'operators.json'), JSON.stringify([{ id: 'someone-else', signerPubKey: 'AAAA' }]))
       refresh(dir)
       const r = run(dir)
-      expect(r.status, r.stdout).toBe(1)
-      // Without `cryptography` the verifier reports the missing module, not the missing key.
-      expect(r.stdout).toMatch(hasCryptography
-        ? /AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: their operator has no signerPubKey/
-        : /AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
-    })
-
-    it('fails, rather than skips, when `cryptography` is missing from a signed bundle', { timeout: 30_000 }, () => {
-      const dir = signedBundle('auth-nodep')
-      const code = `import sys, runpy; sys.modules['cryptography'] = None; sys.argv = ['v', ${JSON.stringify(dir)}]; runpy.run_path(${JSON.stringify(verifierPath)}, run_name='__main__')`
-      const r = spawnSync(pythonBin!, ['-c', code], { encoding: 'utf8' })
       expect(r.status, r.stdout + r.stderr).toBe(1)
-      expect(r.stdout).toMatch(/AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
+      expect(r.stdout).toMatch(/^VERIFICATION FAILED: bundle integrity or authentication check failed/)
+      expect(r.stdout).toMatch(/4 signed event\(s\) cannot be checked: their operator has no signerPubKey/)
     })
 
     it('a bundle with nothing signed fails by default and passes with --hash-only, with the distinct verdict', { timeout: 30_000 }, () => {

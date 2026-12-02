@@ -28,8 +28,8 @@ import golden from './fixtures/shell-session-golden.json'
 // Driven like an operator's terminal without a PTY: an interactive shell
 // reading its lines from stdin, in a throwaway HOME (and ZDOTDIR), with a fake
 // curl that keeps each body and exits with the status in a file the session
-// can rewrite. Every command it runs is classed native in the overlay, so no
-// relay is started. REDLOG_TEST_HOOK_DIR points the shells at another copy of
+// can rewrite. The golden session uses the native overlay and never starts
+// the relay. REDLOG_TEST_HOOK_DIR points the shells at another copy of
 // the hooks; REDLOG_SESSION_DUMP writes the normalised session to a file, which
 // is how the golden file was made.
 
@@ -42,6 +42,8 @@ const hookDir = (): string =>
 type Shell = 'zsh' | 'bash'
 
 const NATIVE = ['echo', 'printf', 'false', 'true', 'redlog', 'rm', 'mv', 'cd']
+const IDENTITY = '{"engagementId":"eng-1","operatorId":"op-1"}'
+type RelayIdentity = 'project' | 'missing' | 'empty'
 
 const SESSION = [
   'echo plain-one',
@@ -69,7 +71,7 @@ const SESSION = [
   'echo after-switch'
 ]
 
-function script(shell: Shell, lines: string[], counting: boolean): string {
+function script(shell: Shell, lines: string[], counting: boolean, relayIdentity?: RelayIdentity): string {
   const shellRun = shell === 'zsh'
     ? `zsh -d -i < "$work/cmds" > "$work/out" 2>&1`
     : `bash --rcfile "$work/bashrc" -i < "$work/cmds" > "$work/out" 2>&1`
@@ -81,6 +83,34 @@ function script(shell: Shell, lines: string[], counting: boolean): string {
   chmod +x "$work/bin/$c"
 done`
     : ''
+  // Use real classification and a failed descriptor handshake so counting
+  // a relay start never requires opening a PTY or holding terminal output.
+  const relayShims = relayIdentity ? `for c in mkdir mktemp python3; do
+  real=$(command -v "$c") || exit 1
+  {
+    printf '#!/bin/sh\\nreal="%s"\\nname="%s"\\n' "$real" "$c"
+    cat <<'SHIM'
+case "$name:$*" in
+  mkdir:*redlog-relay.*|mktemp:*redlog-relay.*) echo "$name relay" >> "$EXECLOG" ;;
+esac
+if [ "$name" = python3 ]; then
+  echo python3 >> "$EXECLOG"
+  case "$1:$2" in
+    */redlog-relay.py:pty)
+      echo 'python3 pty' >> "$EXECLOG"
+      [ "$3" = --dir ] || exit 1
+      printf '\\n\\n' > "$4/pts"
+      if [ -p "$4/ready" ]; then printf 'ready\\n' > "$4/ready"; fi
+      exit 0 ;;
+  esac
+fi
+exec "$real" "$@"
+SHIM
+  } > "$work/bin/$c"
+  chmod +x "$work/bin/$c"
+done
+printf '#!/bin/sh\\necho probe-output\\nexit 37\\n' > "$work/bin/relay-probe"
+chmod +x "$work/bin/relay-probe"` : ''
   // A UTF-8 locale, named the way this machine names it: bash 3.2 in the C
   // locale drops the bytes of `café` it reads, so the line recorded would
   // depend on the machine.
@@ -95,10 +125,12 @@ export WORKDIR="$work" TABDIR="$work/tab	dir"
 mkdir -p "$HOME/.redlog" "$ZDOTDIR" "$work/bin" "$CAP" "$TABDIR"
 : > "$EXECLOG"
 printf 6660 > "$HOME/.redlog/api-port"; printf tok > "$HOME/.redlog/api-token"
-printf '%s' '{"engagementId":"eng-1","operatorId":"op-1"}' > "$HOME/.redlog/active-identity.json"
+${relayIdentity === 'missing' ? '' :
+    `printf '%s' '${relayIdentity === 'empty' ? '{}' : IDENTITY}' > "$HOME/.redlog/active-identity.json"`}
 printf '%s' '{"native":${JSON.stringify(NATIVE)}}' > "$HOME/.redlog/command-class.json"
 printf 0 > "$RCF"
 ${shims}
+${relayShims}
 cat > "$work/bin/curl" <<'FAKE'
 #!/bin/sh
 echo curl >> "$EXECLOG"
@@ -156,8 +188,8 @@ function normalise(text: string, work: string, ids: Map<string, string>): unknow
   return JSON.parse(JSON.stringify(value).split(work).join('$WORK'))
 }
 
-async function runSession(shell: Shell, lines: string[], counting = false): Promise<Session> {
-  const r = await runInShell(target!, script(shell, lines, counting), { timeoutMs: 120_000 })
+async function runSession(shell: Shell, lines: string[], counting = false, relayIdentity?: RelayIdentity): Promise<Session> {
+  const r = await runInShell(target!, script(shell, lines, counting, relayIdentity), { timeoutMs: 120_000 })
   const out = r.stdout
   const work = /^@@WORK (.*)$/m.exec(out)?.[1]
   expect(work, `harness did not finish: ${r.stderr.slice(0, 400)}`).toBeTruthy()
@@ -175,6 +207,45 @@ async function runSession(shell: Shell, lines: string[], counting = false): Prom
       .filter((l) => l.startsWith('[redlog]')),
     exec: out.slice(out.indexOf('@@EXEC\n') + 7).split('\n').filter(Boolean),
     raw: out + r.stderr
+  }
+}
+
+async function checkRelayStarts(shell: Shell): Promise<void> {
+  for (const identity of ['project', 'missing', 'empty'] as const) {
+    const label = `${shell}: ${identity} identity`
+    // The same marker and probe run twice so neither needs classifying
+    // inside the measured interval. Each marker records the probe's status.
+    const mark = 'echo "probe-status:$?" >> "$EXECLOG"'
+    const restore = `printf '%s' '${IDENTITY}' > "$HOME/.redlog/active-identity.json"`
+    const lines = ['relay-probe', mark, 'relay-probe', mark]
+    if (identity === 'missing') lines.push(restore, 'relay-probe', mark)
+    const s = await runSession(shell, lines, false, identity)
+    const intervals = s.exec.join('\n').split(/^probe-status:.*$/m)
+    const probes = identity === 'missing' ? 3 : 2
+    expect(s.exec.filter((line) => line.startsWith('probe-status:')), label)
+      .toEqual(Array(probes).fill('probe-status:37'))
+
+    const measured = intervals[1].split('\n')
+    const count = (name: string): number => measured.filter((line) => line === name).length
+    if (identity === 'project') {
+      expect(count('python3 pty'), label).toBeGreaterThanOrEqual(1)
+    } else {
+      expect.soft(count('python3'), `${label}: ${measured.join(' ')}`).toBe(0)
+      expect.soft(count(shell === 'zsh' ? 'mktemp relay' : 'mkdir relay'), label).toBe(0)
+      expect(s.raw.match(/^probe-output\r?$/gm), label).toHaveLength(probes)
+    }
+
+    // The fake curl keeps one POST per invocation. The command IDs pair
+    // those POSTs without counting the marker commands' own transport.
+    const posts = s.posts as { data: { command: string; command_id: string; subtype: string } }[]
+    const probePosts = posts.filter(({ data }) => data.command === 'relay-probe')
+    const starts = probePosts.filter(({ data }) => data.subtype === 'command_start')
+    expect(starts, label).toHaveLength(probes)
+    for (const { data } of starts) {
+      expect(probePosts.filter((post) => post.data.command_id === data.command_id).length, label)
+        .toBeLessThanOrEqual(2)
+    }
+    if (identity === 'missing') expect(intervals[2], label).toContain('python3 pty')
   }
 }
 
@@ -264,6 +335,8 @@ describeShell('the shell hooks per command', () => {
         // One `find` is the relay-directory sweep the hook starts behind the
         // first prompt, once per shell, which can land after the marker.
         expect(count('find'), 'find').toBeLessThanOrEqual(1)
+
+        await checkRelayStarts(shell)
       }, 120_000)
     })
   }

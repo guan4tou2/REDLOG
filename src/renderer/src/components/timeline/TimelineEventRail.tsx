@@ -12,6 +12,7 @@ import { foldByCause, statusSummary } from '../../lib/timelineFold'
 import { buildCard } from '../../lib/timelineCard'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import { LANE_COLORS, type PluginEventType } from '../../lib/timelineDomain'
+import { exitSignalHint } from '../../lib/commandStatus'
 import { TierBadge } from '../TierBadge'
 import { LANE_GLYPHS } from './TypeLegend'
 
@@ -60,6 +61,8 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
   }, [isSel])
   const card = buildCard(evt, { t, titleOf, pluginTypes, withStdout: isSel && settled })
   const amended = amendCountOf(evt.id)
+  // Asked once: the meta line's first item is the exit code only on a command's end row.
+  const endsCommand = evt.data?.subtype === 'command_end'
   return (
     <div className={`flex ${nested ? 'pl-8 pr-4' : 'px-4'}`}>
       <Spine lane={card.lane} selected={isSel} />
@@ -110,7 +113,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
           {card.meta.length > 0 && (
             <span data-testid="rail-card-meta" className="ml-auto shrink-0 font-mono tabular-nums text-redlog-text-faint">
               {card.meta.map((m, i) => (
-                <span key={i} className={evt.data?.subtype === 'command_end' && i === 0 && typeof evt.data.exit_code === 'number' && evt.data.exit_code !== 0 ? 'text-amber-400' : ''}>
+                <span key={i} title={endsCommand && i === 0 ? exitSignalHint(evt.data.exit_code, t, evt.data.shell) : undefined} className={endsCommand && i === 0 && typeof evt.data.exit_code === 'number' && evt.data.exit_code !== 0 ? 'text-amber-400' : ''}>
                   {i > 0 ? ' · ' : ''}{m}
                 </span>
               ))}
@@ -122,7 +125,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
         )}
         {card.stdout && (
           <div data-testid="rail-card-stdout" className="mt-1 rounded bg-redlog-bg/60 px-2 py-1">
-            <p className="text-redlog-text-faint">{t('timeline.card.stdout')}</p>
+            <p className="text-redlog-text-faint">{card.merged ? t('content.terminalOutput') : t('timeline.card.stdout')}</p>
             <pre className="font-mono text-redlog-text-dim whitespace-pre-wrap break-all">{card.stdout}</pre>
           </div>
         )}

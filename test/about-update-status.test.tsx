@@ -2,6 +2,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
 import AboutPage from '../src/renderer/src/components/settings/AboutPage'
+import en from '../src/renderer/src/i18n/en.json'
+import zhTW from '../src/renderer/src/i18n/zh-TW.json'
 import type { UpdateStatus } from '../src/main/services/update-status'
 
 // Spec 061 US1: About says what the last check found. A check that failed, or
@@ -13,7 +15,7 @@ const t = (key: string, vars?: Record<string, string | number>): string =>
 const base: UpdateStatus = {
   stage: 'idle', method: 'download-page', packaged: true, currentVersion: '1.0.0', targetVersion: null,
   progress: null, result: null, checkedAt: null, releaseUrl: 'https://example.test/releases',
-  autoCheck: true, unfinished: false
+  unfinished: false
 }
 
 function draw(initial: Partial<UpdateStatus>, platform = 'darwin') {
@@ -24,8 +26,7 @@ function draw(initial: Partial<UpdateStatus>, platform = 'darwin') {
     onUpdateStatus: vi.fn((cb: (s: UpdateStatus) => void) => { push = cb; return () => {} }),
     cancelUpdate: vi.fn(async () => true),
     installUpdate: vi.fn(async () => {}),
-    openExternal: vi.fn(async () => {}),
-    setAutoUpdateCheck: vi.fn(async (on: boolean) => ({ ...base, ...initial, autoCheck: on }))
+    openExternal: vi.fn(async () => {})
   }
   ;(window as unknown as { redlog: unknown }).redlog = {
     platform,
@@ -52,7 +53,7 @@ describe('About: update status', () => {
   it('says a failed check failed, and offers a retry and the download page', async () => {
     draw({ stage: 'failed', result: 'failed' })
     expect(await state()).toBe('update.state.failed')
-    expect(screen.getByTestId('update-check').textContent).toBe('update.retry')
+    expect(screen.getByTestId('update-check').textContent).toBe('common.retry')
     fireEvent.click(screen.getByTestId('update-open-page'))
     expect(window.redlog.app.openExternal).toHaveBeenCalledWith('https://example.test/releases')
   })
@@ -63,10 +64,39 @@ describe('About: update status', () => {
     expect(screen.getByTestId('update-open-page')).not.toBeNull()
   })
 
+  it('shows checks are disabled before a check, and restores the prior result when switched off', async () => {
+    const { push } = draw({ stage: 'failed', result: 'failed' })
+    expect(await state()).toBe('update.state.failed')
+    push({ offline: true })
+    expect(await state()).toBe('update.state.airgap')
+    expect((screen.getByTestId('update-check') as HTMLButtonElement).disabled).toBe(true)
+    push({})
+    expect(await state()).toBe('update.state.failed')
+  })
+
   it('says why air-gap made no request, and where to change it', async () => {
     draw({ stage: 'unavailable', result: 'airgap' })
     expect(await state()).toBe('update.state.airgap')
     expect(screen.getByTestId('update-airgap-hint')).not.toBeNull()
+    expect(screen.queryByTestId('update-open-page')).toBeNull()
+  })
+
+  // Air-gap switched on after an earlier check: pressing Check replaces the old
+  // "up to date" with why nothing was asked, not with an error
+  // (test/airgap-live.test.ts shows main answering this status after the switch).
+  it.each([en, zhTW])('directs the operator to the existing Network setting', (locale) => {
+    expect(locale['update.airgapHint']).toContain(locale['settings.pageNetwork'])
+    expect(locale['update.airgapHint']).toContain(locale['settings.offline'])
+  })
+
+  it('a check pressed after air-gap was switched on says air-gap stopped it, not an error or "up to date"', async () => {
+    const { app, push } = draw({ result: 'upToDate', checkedAt: 1 })
+    expect(await state()).toBe('update.state.upToDate')
+    fireEvent.click(screen.getByTestId('update-check'))
+    expect(app.checkForUpdates).toHaveBeenCalledTimes(1)
+    push({ stage: 'unavailable', result: 'airgap', checkedAt: 2 })
+    expect(await state()).toBe('update.state.airgap')
+    expect(screen.getByTestId('update-airgap-hint').textContent).toBe('update.airgapHint')
     expect(screen.queryByTestId('update-open-page')).toBeNull()
   })
 
@@ -120,12 +150,9 @@ describe('About: update status', () => {
     expect(await state()).toBe('update.state.unfinished|version=2.0.0')
   })
 
-  it('shows the launch check as on, and turns it off with main having the last word', async () => {
-    const { app } = draw({})
-    const box = (await screen.findByTestId('update-auto-check')) as HTMLInputElement
-    expect(box.checked).toBe(true)
-    fireEvent.click(box)
-    expect(app.setAutoUpdateCheck).toHaveBeenCalledWith(false)
-    await vi.waitFor(() => expect(box.checked).toBe(false))
+  it('has no launch-check switch: the update check runs only when pressed (ruling 7)', async () => {
+    draw({})
+    expect(await screen.findByTestId('update-check')).toBeTruthy()
+    expect(screen.queryByTestId('update-auto-check')).toBeNull()
   })
 })

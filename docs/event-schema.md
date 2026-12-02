@@ -27,9 +27,11 @@ To make the timeline both **usable inside RedLog** and **portable to Ghostwriter
 | `comments` | string | Free-form notes / caveats |
 | `sha256` | string | SHA-256 of a payload / dropped file / screenshot |
 | `bytes` | number | Byte size of a transfer / payload |
-| `severity` | string | `marker`: `info` / `important` / `critical` (the vocabulary the marker dialog writes). `loot`: `info` / `low` / `medium` / `high` / `critical` |
+| `severity` | string | `marker`: `info` / `important` / `critical` (only on marks written before 2026-12-01; a new mark has none). `loot`: `info` / `low` / `medium` / `high` / `critical` |
 
-## Standard `agent_type` values
+## Stored `agent_type` values
+
+This section describes stored rows, including RedLog-derived types; it is not an external POST allow-list. For external requests use [the API reference](api-reference.md#post-apievents).
 
 All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 
@@ -39,7 +41,7 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 - `http_navigation` — page loads inside the built-in CDP-connected browser
 - `dns` — DNS resolutions and probes (`subtype: dns_query` / `dns_response`)
 - `pivot` — tunnel/pivot lifecycle — RedLog auto-detects from shell (see below)
-- `screenshot` — desktop captures (periodic + on-demand, SHA-256 hashed)
+- `screenshot` — desktop captures, SHA-256 hashed, taken on demand (`trigger: manual` or `api`). `periodic` and `command` triggers appear only in data recorded before ruling 7 (decided 2026-11-12, carried out 2026-11-18) removed them
 - `file_transfer` — ingress/exfil — RedLog auto-detects from shell (see below)
 - `credential_use` — every attempted / successful credential use
 - `c2_checkin` — C2 beacon / callback
@@ -70,12 +72,12 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
   because the logged tier — where most of the eligible corpus lives — is pruned
   after `retention.loggedTier.keepDays`.
 
-- `marker` — human-created finding notes / severity marks
+- `marker` — human-created finding notes (a new mark has a `title` and `notes`, and no `severity` or `category`; older marks still carry them)
 
   **`subtype: 'amended'`** — a correction to an earlier marker (design turn 8b).
   Chained, like the marker itself. Carries `markerId` (the marker it revises)
   and `_causes: [markerId]`, plus ONLY the fields that changed, flat, under the
-  marker's own names: `title`, `severity`, `notes`. Never `atTimestamp`,
+  marker's own names: `title`, `notes`; amendments written before 2026-12-01 may also carry `severity`, and are still read. Never `atTimestamp`,
   `category` or anything in the envelope — those are the record, not a
   description of it. What a marker says now is the fold over (marker,
   amendments in insertion order); the marker row is never modified, and
@@ -107,7 +109,7 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
   - `opsec_state_changed` — VPN interfaces, DNS resolvers, primary MAC, or hostname changed
   - `recording_paused` / `recording_resumed` — recording was toggled. Carries
     `source`: `ui` (operator at the keyboard), `api` (redlog-cli or another
-    local REST client) or `mcp` (an AI agent calling `redlog_recording`).
+    local REST client) or historical `mcp` (the MCP server has been removed).
     While paused RedLog records nothing except `system` and `marker` events —
     see [audit-trail.md](audit-trail.md)
   - `config_changed` — security-relevant setting saved (scope targets, warn-on-violation, IP blacklist…) with a from→to diff
@@ -133,6 +135,8 @@ Agents can also log them explicitly. Keys:
 | `socks_port` | local SOCKS port opened, if any |
 | `forward` | raw forward spec (e.g. `8080:10.0.0.5:80`) |
 | `mitre_ttp` | `T1090` (Proxy) or `T1572` (Protocol Tunneling) |
+
+Stored derived row (not an external POST body):
 
 ```json
 {
@@ -204,6 +208,20 @@ A body over `MAX_BODY` (10 MiB by default) is cut by the addon. Its ref then
 has `"truncated": true`, `size` is the bytes stored, and `totalSize` is the
 size the addon saw, when it reported one. Without `totalSize` the total is
 unknown: it is never filled in from `size`.
+
+The body is recorded once, as `request_body` / `request_body_ref` (with
+`request_body_preview`). `params` holds only `query`, `body_form`,
+`body_multipart` and `body_raw`; a JSON body is not parsed into it. `body_raw`
+is a preview sent for a body declared JSON that does not parse, and for every
+body that is not JSON, form-urlencoded or multipart.
+
+Search reads a body through the body index (`http-body-index.db`, derived,
+never written back): the saved text as written; for request, response,
+WebSocket and TCP bodies, also that text with JSON `\uXXXX` escapes decoded,
+inline or saved, when it has any; and a body with a textual media type saved
+as base64 because it is not valid UTF-8, read in the charset its content type
+declares (`request_headers` / `content_type`, UTF-8 when none) as far as it
+decodes. The rules are in docs/domain/SPEC-search-query-semantics.md.
 
 The `tls` object (HTTPS only):
 ```json
@@ -356,13 +374,13 @@ File transfer:
 }
 ```
 
-C2 check-in:
+External C2 observation (the source is `scanner`, the category is in `data.subtype`):
 ```json
 {
-  "agent_type": "c2_checkin",
+  "agent_type": "scanner",
   "target_id": "10.0.0.15",
   "data": {
-    "subtype": "beacon",
+    "subtype": "c2_checkin",
     "dest_ip": "10.0.0.15",
     "user_context": "SYSTEM",
     "mitre_ttp": "T1071.001",

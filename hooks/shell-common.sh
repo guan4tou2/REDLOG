@@ -9,6 +9,10 @@ _REDLOG_CMD_START=""
 # empty while events are delivered or kept, `unreachable` or `no-project` once
 # one was dropped, `told` once the prompt has said so. See `_redlog_warn_unsaved`.
 _REDLOG_UNSAVED=""
+# The reason the prompt last said a command was not saved. The notice is once
+# per reason, so a changed reason is said and an unchanged one is not; a
+# delivered event clears it, so a later loss is said again.
+_REDLOG_TOLD_REASON=""
 # Set when a terminal that loaded with no project open first sees one; cleared
 # once the prompt has said so. See `_redlog_announce_adoption`.
 _REDLOG_ADOPTED=""
@@ -131,11 +135,18 @@ _redlog_terminal_allowed() {
 # hook loaded" is `redlog status`; what is said is a change the operator would
 # otherwise not see. Each adapter arranges the one prompt-time call.
 _redlog_announce_terminal_refused() {
-  local dir="${_REDLOG_DIR:-$HOME/.redlog}" wanted=""
-  { IFS= read -r -d '' wanted <"$dir/terminal-app"; } 2>/dev/null
-  wanted=${wanted#"${wanted%%[![:space:]]*}"}
-  wanted=${wanted%"${wanted##*[![:space:]]}"}
-  printf '%s\n' "[redlog] this terminal is not recorded — RedLog is set to record only in ${wanted:-another terminal app}" >&2
+  _redlog_terminal_wanted
+  printf '%s\n' "[redlog] this terminal is not recorded — RedLog is set to record only in ${_redlog_wanted:-another terminal app}" >&2
+}
+
+# The terminal app the machine records, as `terminal-app` names it, in
+# `_redlog_wanted`: what the notice above and `redlog status` both say.
+_redlog_terminal_wanted() {
+  local dir="${_REDLOG_DIR:-$HOME/.redlog}"
+  _redlog_wanted=""
+  { IFS= read -r -d '' _redlog_wanted <"$dir/terminal-app"; } 2>/dev/null
+  _redlog_wanted=${_redlog_wanted#"${_redlog_wanted%%[![:space:]]*}"}
+  _redlog_wanted=${_redlog_wanted%"${_redlog_wanted##*[![:space:]]}"}
 }
 
 # --- Resolve reachable host ---
@@ -282,7 +293,7 @@ _redlog_identity_file() {
 # The same path in `_redlog_path`, for a caller on the per-command path, where
 # `$(_redlog_identity_file)` would be a fork for a string.
 _redlog_identity_path() {
-  _redlog_path="${_REDLOG_DIR:-$HOME/.redlog}/active-identity.json"
+  _redlog_path="${_REDLOG_DIR:-${HOME:-}/.redlog}/active-identity.json"
 }
 
 _redlog_is_running() {
@@ -300,6 +311,13 @@ _redlog_read_text() {
   [[ -r "$1" ]] || return 1
   while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
   return 0
+}
+
+# The same identity check gates live relay and spooling.
+_redlog_has_project() {
+  local _redlog_path _redlog_text
+  _redlog_identity_path
+  _redlog_read_text "$_redlog_path" && [[ "$_redlog_text" == *'"engagementId"'* ]]
 }
 
 # Whether a terminal state file says this terminal records: what
@@ -613,6 +631,18 @@ _redlog_build_payload_fast() {
   [[ -z "$out" ]] || printf '%s' "$body" > "$out" 2>/dev/null
 }
 
+# Bash 3.2 can leave a completed job for a foreground process run inside
+# DEBUG. A command substitution keeps it out of that job table. Exec replaces
+# the substitution process, so running an external still takes one fork.
+_redlog_transport_exec() {
+  if [[ -n "${_redlog_bash32_debug:-}" ]]; then
+    local unused
+    { unused=$(exec "$@" >&3 3>&-); } 3>&1
+  else
+    "$@"
+  fi
+}
+
 # curl with the bearer token supplied as a config, never as an argument (#489).
 # $1 is the token; the rest are curl's arguments, and stdin goes to curl as it
 # is, so the body can still be `--data-binary @-`.
@@ -643,12 +673,12 @@ _redlog_curl_authed() {
         _REDLOG_CURL_CONF="$win/.curl-auth.$$"
       fi
       printf '%s\n' "$conf" > "$_REDLOG_CURL_CONF" || return 1
-      curl -K "$_REDLOG_CURL_CONF" "$@"
+      _redlog_transport_exec curl -K "$_REDLOG_CURL_CONF" "$@"
       rc=$?
       : > "$_REDLOG_CURL_CONF"
       return $rc ;;
     *)
-      curl -K /dev/fd/4 "$@" 4<<<"$conf" ;;
+      _redlog_transport_exec curl -K /dev/fd/4 "$@" 4<<<"$conf" ;;
   esac
 }
 
@@ -676,6 +706,31 @@ _redlog_post() {
     -H "Content-Type: application/json" \
     --data-binary @- \
     --connect-timeout 1 --max-time "${3:-2}" >/dev/null 2>&1
+}
+
+# A boundary closes the timeline interval when no exit status was observed.
+_redlog_command_boundary() {
+  _redlog_json_escape "$1"
+  _redlog_send_event "command_boundary" "" \
+    "{\"command_id\":\"$_redlog_json\",\"reason\":\"$2\",\"source\":\"$_REDLOG_EVENT_SOURCE\"}"
+}
+
+# The replacement shell consumes this before assigning itself a terminal id.
+# A normal child has a different PID. A failed exec returns to our prompt,
+# where the ticket is cleared and the real status goes out as command_end.
+_redlog_offer_exec_boundary() {
+  [[ "$_REDLOG_EVENT_SOURCE" == auto-relay && "$_REDLOG_CMD_CLASS" == native ]] || return 0
+  case "$1" in
+    exec[[:blank:]]*) export _REDLOG_EXEC_PENDING="$$:$_REDLOG_CMD_ID" ;;
+  esac
+}
+
+_redlog_accept_exec_boundary() {
+  [[ -n "${_REDLOG_EXEC_PENDING:-}" ]] || return 0
+  local pending=$_REDLOG_EXEC_PENDING
+  unset _REDLOG_EXEC_PENDING
+  [[ "$pending" == "$$:"* && -n "${_REDLOG_SESSION_ID:-}" ]] || return 0
+  _redlog_command_boundary "${pending#*:}" shell-exited
 }
 
 _redlog_send_event() {
@@ -761,9 +816,9 @@ _redlog_send_event() {
   local tmp="${TMPDIR:-/tmp}"
   work=$(mktemp -d "${tmp%/}/redlog-send.XXXXXX" 2>/dev/null) || return 0
   payload_file="$work/payload.json"
-  printf '%s' "$extra" > "$work/extra.json" 2>/dev/null || { rm -rf "$work"; return 0; }
+  printf '%s' "$extra" > "$work/extra.json" 2>/dev/null || { _redlog_transport_exec rm -rf "$work"; return 0; }
 
-  python3 -c "
+  _redlog_transport_exec python3 -c "
 import json, sys, os, pathlib, time
 # Arguments and the environment arrive as bytes. A sequence that is not UTF-8
 # becomes U+FFFD, as it does in extra.json below, rather than a lone surrogate
@@ -819,7 +874,7 @@ except Exception:
     pass
 sys.stdout.write(json.dumps(d))
 " "$subtype" "$command" "$work/extra.json" "$shell_name" > "$work/payload.json" 2>/dev/null \
-    || { rm -rf "$work"; return 0; }
+    || { _redlog_transport_exec rm -rf "$work"; return 0; }
   fi
 
   # v0.6.87 A2: local spool for back-pressure. Previously curl was fire-and-
@@ -839,7 +894,7 @@ sys.stdout.write(json.dumps(d))
       _redlog_post "$port" "$token" 1 <<<"$payload" && delivered=1 || post_rc=$?
     fi
   fi
-  [[ "$delivered" == 1 ]] && _REDLOG_UNSAVED=""
+  [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; }
   if [[ "$delivered" != 1 ]]; then
     # Cap spool at 5000 entries — beyond that we accept loss over disk fill.
     #
@@ -855,33 +910,32 @@ sys.stdout.write(json.dumps(d))
     # makes "no identity" the same thing as "no project to record into".
     # The test is grep's, `grep -qs '"engagementId"'`, made by `read` rather
     # than a process.
-    if ! { _redlog_read_text "${_REDLOG_DIR:-${HOME:-}/.redlog}/active-identity.json" \
-           && [[ "$_redlog_text" == *'"engagementId"'* ]]; }; then
+    if ! _redlog_has_project; then
       # Dropped, and the operator has not been told. The next prompt says so
       # (`_redlog_warn_unsaved`), from this outcome: no extra request per
       # prompt. `curl -f` exits 22 for an HTTP error, so RedLog answered; with
       # no identity that is the 503 it gives while no project is open.
-      if [[ "${_REDLOG_UNSAVED:-}" != told ]]; then
-        if [[ "$post_rc" == 22 ]]; then _REDLOG_UNSAVED=no-project; else _REDLOG_UNSAVED=unreachable; fi
-      fi
-      [[ -z "$work" ]] || rm -rf "$work"
+      # The reason is recorded every time, `told` or not: the prompt compares
+      # it with the last one it said, so a changed reason is not swallowed.
+      if [[ "$post_rc" == 22 ]]; then _REDLOG_UNSAVED=no-project; else _REDLOG_UNSAVED=unreachable; fi
+      [[ -z "$work" ]] || _redlog_transport_exec rm -rf "$work"
       return 0
     fi
     _redlog_text=""
     # `mkdir -p` leaves an existing directory and its mode alone, so only a
     # missing one needs the process.
-    [[ -d "$spool_dir" ]] || mkdir -m 700 -p "$spool_dir" 2>/dev/null
+    [[ -d "$spool_dir" ]] || _redlog_transport_exec mkdir -m 700 -p "$spool_dir" 2>/dev/null
     local spool_file
     _redlog_count_waiting "$spool_dir"
     if [[ "$_redlog_count" -lt 5000 ]]; then
-      _REDLOG_UNSAVED=""
+      _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""
       if [[ -n "$work" ]]; then
         # The work directory is already unique, including on BSD date where
         # %N is literal and several events share one second and shell PID.
         _redlog_ns_stamp
         spool_file="$spool_dir/$_redlog_ns.$$.${work##*/}.json"
-        chmod 600 "$payload_file" 2>/dev/null
-        mv "$payload_file" "$spool_file" 2>/dev/null
+        _redlog_transport_exec chmod 600 "$payload_file" 2>/dev/null
+        _redlog_transport_exec mv "$payload_file" "$spool_file" 2>/dev/null
       else
         # No work directory to borrow a unique name from. noclobber makes the
         # write fail rather than overwrite a name another event took, and it
@@ -891,15 +945,18 @@ sys.stdout.write(json.dumps(d))
         for try in 1 2 3 4 5; do
           _redlog_ns_stamp
           spool_file="$spool_dir/$_redlog_ns.$$.redlog-send.${RANDOM}${RANDOM}.json"
-          if ( umask 077; set -C; printf '%s' "$payload" > "$spool_file.tmp" ) 2>/dev/null; then
-            mv "$spool_file.tmp" "$spool_file" 2>/dev/null
+          # Like the isolated external calls above, this must not become a
+          # completed job when Bash 3.2 spools a command_start from DEBUG.
+          local written
+          if written=$(umask 077; set -C; printf '%s' "$payload" > "$spool_file.tmp") 2>/dev/null; then
+            _redlog_transport_exec mv "$spool_file.tmp" "$spool_file" 2>/dev/null
             break
           fi
         done
       fi
     fi
   fi
-  [[ -z "$work" ]] || rm -rf "$work"
+  [[ -z "$work" ]] || _redlog_transport_exec rm -rf "$work"
 }
 
 # True only for something the relay can actually launch as a process. A path
@@ -1112,7 +1169,7 @@ _redlog_warn_dropped() {
         fi
       fi
       # Whatever was dropped meanwhile is the loss that line describes.
-      [[ -z "${_REDLOG_UNSAVED:-}" ]] || _REDLOG_UNSAVED=told
+      if [[ -n "${_REDLOG_UNSAVED:-}" ]]; then _REDLOG_UNSAVED=told; _REDLOG_TOLD_REASON=unreachable; fi
       return 0
     fi
   fi
@@ -1124,11 +1181,88 @@ _redlog_warn_dropped() {
     _REDLOG_UNSAVED=""
     return 0
   fi
+  # Once per reason: the same reason again is not said, a different one is.
+  if [[ "$_REDLOG_UNSAVED" == "${_REDLOG_TOLD_REASON:-}" ]]; then
+    _REDLOG_UNSAVED=told
+    return 0
+  fi
   if [[ "$_REDLOG_UNSAVED" == no-project ]]; then
     printf '%s\n' "[redlog] no project is open in RedLog; this terminal is not being recorded" >&2
   else
     printf '%s\n' "[redlog] RedLog is not reachable; this terminal is not being recorded" >&2
   fi
+  _REDLOG_TOLD_REASON=$_REDLOG_UNSAVED
   _REDLOG_UNSAVED=told
   return 0
+}
+
+# `redlog status`: what this terminal's relay state says, and what RedLog says
+# about taking it. The state file alone said "recording enabled" with RedLog
+# closed, paused, or open on the project list. Asked here and nowhere else —
+# no request on the per-command path. Prints the line, no newline; the status
+# is 0 only when commands in this terminal are being recorded. The mode and
+# project stay in every state, since the terminal has them in every state.
+#
+# `_redlog_read_text`'s `read` ends at EOF with status 1, which ended this under
+# the caller's errexit before anything was printed. bash: the adapter calls this
+# from an `if`, where `set -e` does not apply. zsh: `ERR_RETURN` does apply to a
+# function called from an `if`, so it is switched off here, for this call only.
+_redlog_status() {
+  [[ -n "${ZSH_VERSION:-}" ]] && setopt localoptions noerrreturn noerrexit
+  local line app=unread port="" token="" host="" body=""
+  line=$(_redlog_state --action show --format human)
+  # Only a terminal whose own switch is on has anything left to ask: the
+  # machine's terminal selection first, as `_redlog_send_event` checks it, then
+  # RedLog.
+  if [[ "$line" != "recording enabled"* ]]; then
+    printf '%s' "$line"
+    return 1
+  fi
+  if ! _redlog_terminal_allowed; then
+    _redlog_terminal_wanted
+    printf '%s' "this terminal is not recorded — RedLog is set to record only in ${_redlog_wanted:-another terminal app}${line#recording enabled}"
+    return 1
+  fi
+  if ! _redlog_is_running; then
+    app=unreachable
+  else
+    _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
+    _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
+    _redlog_text=""
+    host=${_REDLOG_HOST:-}
+    if [[ -z "$host" ]]; then
+      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
+    fi
+    if body=$(_redlog_status_get "http://${host}:${port}/api/health"); then
+      case "$body" in
+        *'"projectOpen":false'*) app=no-project ;;
+        *'"projectOpen":true'*)
+          # Only a RedLog that said "recording":true is recording; a refused
+          # token or an answer of another shape is not read as either.
+          if body=$(_redlog_curl_authed "$token" --noproxy '*' -sf --connect-timeout 1 --max-time 2 "http://${host}:${port}/api/recording" 2>/dev/null </dev/null); then
+            case "$body" in
+              *'"recording":true'*) app=recording ;;
+              *'"recording":false'*) app=paused ;;
+            esac
+          fi ;;
+      esac
+    else
+      app=unreachable
+    fi
+  fi
+  case "$app" in
+    recording) printf '%s' "$line"; return 0 ;;
+    paused) printf '%s' "recording paused${line#recording enabled}" ;;
+    no-project) printf '%s' "RedLog running, no project open${line#recording enabled}" ;;
+    unreachable) printf '%s' "RedLog not reachable${line#recording enabled}" ;;
+    *) printf '%s' "RedLog running, recording state could not be read${line#recording enabled}" ;;
+  esac
+  return 1
+}
+
+# One GET to RedLog, body on stdout. `curl` is written here, not inside the
+# `$(…)` that calls it: a shell reads a command substitution again when it runs,
+# and an alias made after the hook loaded would stand in for curl there.
+_redlog_status_get() {
+  curl --noproxy '*' -sf --connect-timeout 1 --max-time 2 "$1" 2>/dev/null </dev/null
 }

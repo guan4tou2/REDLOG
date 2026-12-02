@@ -14,20 +14,20 @@
 ## Phase 0 — 工作流程前置
 
 - [ ] T001 依憲章對本功能（跨層契約：API 欄位、manifest 公開契約、證據歸屬）執行 Clarify、Checklist、Analyze，結果記入 `verification.md` 的 Gates。
-- [ ] T002 確認進行中分支 `work/1112-plugsafe`（`hash-changed`、`contentStillApproved`、bundled id 保留、使用者步驟需核准、`requiresAll`）是否已合併；未合併時，Phase 7 的 T073 以它的行為為 RED 測試的期望，並與其作者協調檔案歸屬（`loader.ts`、`manifest.ts`、`hooks-manager.ts`）。
+- [ ] T002 確認進行中分支 `work/1112-plugsafe`（`hash-changed`、`contentStillApproved`、bundled id 保留、使用者步驟需核准、`requiresAll`）是否已合併；未合併時，Spec 076 的 T023（原本這裡 Phase 7 的 T073）以它的行為為 RED 測試的期望，並與其作者協調檔案歸屬（`loader.ts`、`manifest.ts`、`hooks-manager.ts`）。
 - [ ] T003 確認 plan「對姊妹規格的需求與提供」中每一個名稱仍與兄弟規格一致（2026-11-12 已對帳：071 接受 `/api/whoami` 與 `_ingest.rules`；憑證改為機器層加專案層政策；`detached` 的傳遞仍待 071 定義）；之後的差異記入 `verification.md`。跨 071–075 的順序只寫在 [specs/README.md](../README.md)「071–075 的跨規格順序」。
 
 ## Phase 1 — 釘住今天的行為（只加測試與 gate）
 
-- [ ] T004 [P] `test/capture-payload-golden.test.ts`：以 8 種固定事實組合（新專案無 hook、有 hook、缺 python3、proxy 失敗、外掛停用仍在送、AI 相對路徑、HTTPS 未驗證、chain 抽樣失敗）呼叫 `getCaptureHealth`，釘住今天的 `verdict` 與每列 `state`。
-- [ ] T005 [P] [US2] `test/source-surface-agreement.test.tsx`：對同一份 payload 渲染 9 個 surface（儀表板卡、狀態列、指令與終端、HTTP、擷取控制、外掛詳情、首次使用、HUD、pane 徽章），記錄每個來源今天顯示的字。今天不一致的組合以 `it.fails` 標示；同時重新計數 renderer 受影響的檔案，更新 plan 的估計。
-- [ ] T006 [P] G2 ratchet：`test/source-status-boundary.test.ts`，基準 20（plan「要取代的判斷」J1–J7、S1–S13），只能下降；形式同 `test/mutation-guard.test.ts`。
-- [ ] T007 [P] G5 的 shell 名稱字面陣列 ratchet，基準 9（plan「現況」的清單；先開檔確認 `wsl-manager.ts:288`）。
-- [ ] T008 [P] G4：`test/source-owner-actions.test.ts`，以今天呼叫 `hooks.install|uninstall`、`httpCapture.start|stop`、`plugins.setEnabled|grant|revoke`、寫 `packs`／`packMembers`／`agentTailer.sources` 的檔案為允許清單，只能變短。
-- [ ] T009 [P] G7 雛形：`test/plugin-manifest-consumers.test.ts`，以今天的 `PluginManifest` 欄位為對象，列出沒有讀者的欄位（`kind`、`capabilities` 的行為、`signature`、`publisher`、`schemaVersion`、頂層 `emits`、`health`、`homepage`）為允許清單，只能變短。
-- [ ] T010 [P] [US1] RED：新專案無 hook 時整體應為等待第一筆事件（今天 `dark`，`test/capture-health.test.ts:65` 釘住相反的契約）；有 hook 的機器上的新專案應與無 hook 時相同。`it.fails`。
-- [ ] T011 [P] [US3] RED：POSIX 缺 python3 時內建終端機不應為 ready（04-U6a）；外掛停用後仍收到事件應為失敗。`it.fails`。
-- [ ] T012 [P] [US2] 特徵化：`test/cli-status-words.test.ts` 釘住今天 CLI 對每種 verdict 的輸出（含 `wired but idle`）；`test/api-status-compat.test.ts` 釘住 `/api/status` 的 `capture` 形狀。
+- [x] T004 [P] `test/capture-payload-golden.test.ts`：以 8 種固定事實組合（新專案無 hook、有 hook、缺 python3、proxy 失敗、外掛停用仍在送、AI 相對路徑、HTTPS 未驗證、chain 抽樣失敗）呼叫 `getCaptureHealth`，釘住今天的 `verdict` 與每列 `state`。
+- [x] T005 [P] [US2] `test/source-surface-agreement.test.tsx`：對同一份 payload 渲染 9 個 surface（儀表板卡、狀態列、指令與終端、HTTP、擷取控制、外掛詳情、首次使用、HUD、pane 徽章），記錄每個來源今天顯示的字。今天不一致的組合以 `it.fails` 標示；同時重新計數 renderer 受影響的檔案，更新 plan 的估計。
+- [x] T006 [P] G2 ratchet：`test/source-status-boundary.test.ts`，基準 20（plan「要取代的判斷」J1–J7、S1–S13），只能下降；形式同 `test/mutation-guard.test.ts`。
+- [x] T007 [P] G5 的 shell 名稱字面陣列 ratchet，基準 9（plan「現況」的清單；先開檔確認 `wsl-manager.ts:288`）。
+- [x] T008 [P] G4：`test/source-owner-actions.test.ts`，以今天呼叫 `hooks.install|uninstall`、`httpCapture.start|stop`、`plugins.setEnabled|grant|revoke`、寫 `packs`／`packMembers`／`agentTailer.sources` 的檔案為允許清單，只能變短。
+- [x] T009 [P] G7 雛形：`test/plugin-manifest-consumers.test.ts`，以今天的 `PluginManifest` 欄位為對象，列出沒有讀者的欄位（`kind`、`capabilities` 的行為、`signature`、`publisher`、`schemaVersion`、頂層 `emits`、`health`、`homepage`）為允許清單，只能變短。
+- [x] T010 [P] [US1] RED：新專案無 hook 時整體應為等待第一筆事件（今天 `dark`，`test/capture-health.test.ts:65` 釘住相反的契約）；有 hook 的機器上的新專案應與無 hook 時相同。`it.fails`。
+- [x] T011 [P] [US3] RED：POSIX 缺 python3 時內建終端機不應為 ready（04-U6a）；外掛停用後仍收到事件應為失敗。`it.fails`。
+- [x] T012 [P] [US2] 特徵化：`test/cli-status-words.test.ts` 釘住今天 CLI 對每種 verdict 的輸出（含 `wired but idle`）；`test/api-status-compat.test.ts` 釘住 `/api/status` 的 `capture` 形狀。
 - **Gate**：五道 gate 全綠；新測試在三個平台的 unit leg 都有執行，或記為 not-run 並附原因。
 
 ## Phase 2 — 模型進核心，介面不變
@@ -47,13 +47,17 @@
 - [ ] T030 [US2] RED → GREEN：`captureIssueView` 與 `sourceTarget`（`captureIssue.ts:15-37`）刪除；每個 attention 來源一則 issue（`source:<id>`），目的地讀 `owner`。同 PR 改 `test/capture-issue-route.test.tsx`。G2 −1。
 - [ ] T031 [US1] StatusBar：dot、label、tooltip 讀 `overall`；issue 依 T030；toast 只在來源進入 attention 且過寬限期時；issue 狀態以專案為範圍（依 073 的 `ProjectSession`，未落地前以 project id 為鍵重置）。同 PR 改 `statusbar-narrow.test.tsx`、`capture-health-unknown.test.tsx`。G2 −1。`[真機]`：從有事件的專案切到新專案，無 toast（04-U1）。
 - [ ] T032 [P] RecordingWorkspace 的來源警示讀 `statuses.filter(attention)`；同 PR 改 `recording-workspace.test.tsx`。G2 −1。
-- [ ] T033 [P] [US2] CLI 印英文狀態字與整體字；T012 翻正。`shell/redlog-agent.sh` 與 agent skill 的讀法同步。G2 −1。
-- [ ] T034 `/api/status`、`/api/capture`：新欄位 `capture.v/overall/statuses`；舊欄位依 plan「舊欄位對映」，標 deprecated 一個 minor 版本；更新 `docs/codex-tools.json`、`docs/api-reference.md`。
+- [ ] T033 [P] [US2] CLI 印英文狀態字與整體字；T012 翻正。同步 agent skill 的讀法。G2 −1。
+- [ ] T034 `/api/status`、`/api/capture`：新欄位 `capture.v/overall/statuses`；舊欄位依 plan「舊欄位對映」，標 deprecated 一個 minor 版本；更新 `docs/api-reference.md`。
 - [ ] T035 [US1] 完整性移出整體：chain 抽樣與 DB 寫入改走 StatusBar 既有的完整性 issue；T010 翻正；同 PR 改 `test/capture-health.test.ts:65` 等釘住舊契約的案例、`capture-readiness.test.ts`、`capture-onboarding-render.test.tsx`。
 - [ ] T036 修訂 `README.md:247`；`docs/UIUX-STANDARD.md:342` 與 FR-016 的差異是 spec 的開放問題 Q1（AGENTS.md：不自行判定），擁有者答覆後依答覆修訂標準或本規格，記入 verification。
 - **Gate**：五道 gate；e2e（ubuntu）中斷言舊整體字的 spec 同 PR 修改（以 `verify:i18n` 與 grep `data-capture` 的結果為準，候選見 Phase 6 T061）。`[真機]` 狀態列在新專案、缺 python3、proxy 埠被占用三種情況的截圖與 payload 對照。
 
 ## Phase 4 — 儀表板卡與 HTTP
+
+> **裁定（2026-11-13，DECISIONS §8 第 9 項）**：儀表板移除，不替它接新的狀態模型。T040 的對象改為
+> 活動紀錄頂端的狀態讀數與其展開區（DECISIONS §4）：要刪的判斷與要改的測試不變，渲染的位置改變。
+> 儀表板頁面本身的移除屬導覽收斂，不在本規格。T041、T042 不受影響。
 
 - [ ] T040 [US2] CaptureHealthCard 只渲染 `statuses` 與 `overall`：刪 `coreCommandState`、`ownShellKey`、`isRogue`、`isProblem`、`isAgentRow`、`dark`／`partial`／`coreGap`／`healthyGap`、7 處 `settingsTarget(...)` 對照；指令列以 shell 群組呈現（D5）。同 PR 改 `capture-core-commands-own-shell`、`capture-source-rows`、`capture-health-prerequisite-card`、`capture-health-proxy-failed`、`capture-health-unrecorded-card` 等測試。G2 −4（J2、S2、S10、S13）。
 - [ ] T041 [US4] HTTP client 事實：收集器從本專案的 flow 推出 client（UA 族群、socket 歸因的行程名稱），產生四個事實；擷取瀏覽器 proxy 非受管端點的事實。先 RED（`test/http-client-facts.test.ts`，US4 的四個情境）。
@@ -82,11 +86,13 @@
 
 ## Phase 7 — Manifest v2
 
-- [ ] T070 [P] [US5] `plugins/plugin.schema.json` 與手寫驗證器；`ajv`（devDependency）只在 `test/plugin-manifest-schema.test.ts` 比對兩者結果（G6）。
-- [ ] T071 [US5] `src/core/plugins/manifest-v2.ts`：v1 與 v2 轉成內部形狀；v1 同時有 capture 與規則時拆成 Source 與 Processor；v2 拒絕 FR-053 的欄位並說明原因；錯誤帶 JSON pointer。`loadStarterPack`（`hooks-manager.ts:237-268`）與 `official-agents.ts` 的 manifest 讀取改經它或刪除。
-- [ ] T072 [US5] `manifest-consumers.ts` 與 G7 轉為以 v2 schema 為準；T009 的允許清單清空。
-- [ ] T073 [US5] RED → GREEN：v2 內容雜湊涵蓋 `files` 的每個檔；未列出的檔為錯誤；載入、顯示步驟、發放憑證前重算（G9）；bundled id 保留（建立在 T002 確認的行為上）。
-- [ ] T074 [P] bundled 改寫為 v2：`pcap-capture`、`c2-tailers`（Source，`files`、結構化 `requires`、`stop`、`elevated`）、`builtin-tools`（Processor）；`examples/plugins/*` 同步。
+> **裁定（2026-11-13，DECISIONS §8 第 8 項）**：T070–T074 已移除，由 Spec 076 的任務承接：
+> T070（schema 與驗證器）→ 076 T020、T022；T071（v1 與新 manifest 轉成內部形狀）→ 076 T022、T029；
+> T072（每個欄位都有讀者）→ 076 T022；T073（內容雜湊涵蓋 `files`）→ 076 T023；T074（bundled 改寫）→ 076 T030。
+> 下面四個在 076 沒有對應任務，留在這裡：刪除三個 pack 與 `STARTER_PACK_FALLBACK`（T075）、
+> `state.json` 的停用旗標（T076）、`optional-plugins` 不再被讀成 pack（T077）、v1 遷移的 fixture（T078）。
+> T072 原本要清空的 T009 允許清單，改由 076 T022 完成時清空。
+
 - [ ] T075 刪 `plugins/starter-pack`、`plugins/pack-host-monitors`、`plugins/pack-windows-output`；`hooks-manager.ts` 的內建 producer 改讀描述表，刪 `STARTER_PACK_FALLBACK` 與 parity 測試；`isPackAvailable` 不再看外掛；同 PR 修訂 Spec 035 FR-001／002 與 `capture-packs.ts:1-10`、`capture-health.ts:736-746` 的註解，改寫 `starter-pack.test.ts`、`capture-packs.test.ts`、`capture-pack-group.test.tsx`。`verify:package-resources` 的清單同步（release-only gate）。
 - [ ] T076 [P] `state.json` 中 bundled pack 與 starter-pack 的停用旗標轉成一次性通知並刪除；使用者外掛與 `builtin-tools` 的旗標保留（FR-072）。
 - [ ] T077 `optional-plugins/*/plugin.json` 不再被通用 loader 讀成 `kind: pack`；官方 AI 來源改由描述表提供（載入路徑與收據轉換屬 Spec 073，協調同一版本出貨）。
@@ -129,7 +135,7 @@
 
 ## Dependencies & Execution Order
 
-- Phase 0 → 1 → 2 → 3 → 4 → 5 → 6 依序；Phase 7 可在 Phase 2 之後與 3–6 平行（不同檔案；T075 與 T055 都改 `hooks-manager.ts`，不可同時）。
+- Phase 0 → 1 → 2 → 3 → 4 → 5 → 6 依序；Phase 7 可在 Phase 2 之後與 3–6 平行（不同檔案；T075 與 T055 都改 `hooks-manager.ts`，不可同時）。Phase 7 剩下的 T075–T078 依賴 Spec 076 Phase 2、3（原 T070–T074 的承接者）。
 - Phase 8 依賴 Phase 7，以及 Spec 071（憑證）與 Spec 073（同意紀錄、安裝帳本）的對應部分。
 - Phase 9 依賴 Spec 071 Phase 3 的蓋章（`_ingest.rules` 已由 071 接受）。
 - Phase 6 的 T064 讀 071 T060；決策表 F6（`detached`）在 071 定義傳遞方式之前不會成立（spec 開放問題下的注記）。

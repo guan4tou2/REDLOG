@@ -6,10 +6,11 @@ import { LoadingSpinner } from './Feedback'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight } from 'lucide-react'
+import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
 import { useI18n } from '../i18n'
-import { formatTime, formatSize } from '../lib/time'
+import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
+import { listRow } from '../lib/listRow'
 import { usePanelHeight } from '../hooks/usePanelHeight'
 import { useKeepScroll } from '../lib/useKeepScroll'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
@@ -17,10 +18,14 @@ import { HttpDetail } from './HttpDetail'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice'
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
 const HTTP_FLOW_AGENT_TYPE = 'scanner'
+
+const HTTP_ROW_HEIGHT = 37
+// Keep the focus outline inside the full-bleed row so the scroller cannot clip it.
+const HTTP_ROW_FOCUS = 'focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-red-400'
 
 // §US2 revisited (spec 010): the recent-subset state is a backstop, not the
 // resting state. HTTP History auto-follows the cursor to completion, so a
@@ -60,7 +65,7 @@ const STATUS_COLORS: Record<string, string> = {
   '2': 'text-redlog-text-dim',
   '3': 'text-redlog-text-dim',
   '4': 'text-redlog-warn',
-  '5': 'text-redlog-danger'
+  '5': 'text-redlog-warn'
 }
 
 function hostOf(url: string): string {
@@ -135,7 +140,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   active?: boolean
 }): JSX.Element {
   const { t } = useI18n()
-  const { filter: sharedFilter } = useSharedFilter()
+  const { filter: sharedFilter, scopePolicyKey, personalDomains } = useSharedFilter()
   const scopeRead = useReadState(() => window.redlog.scope.policy())
   useRevalidateOnFocus(scopeRead.retry)
   useEffect(() => window.redlog.events.onNewBatch(events => {
@@ -221,7 +226,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // the empty list read as "no HTTP traffic was recorded".
   const httpQuery = { ...(methodFilter ? { method: methodFilter } : {}), ...(statusFilter ? { statusPrefix: statusFilter } : {}), ...(hostFilter ? { host: hostFilter } : {}), text: filterTextDebounced }
   const flowRead = useLivePagedQuery<HttpFlow>({
-    key: JSON.stringify([sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery]),
+    key: JSON.stringify([sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery, scopePolicyKey]),
     enabled: !sharedFilter.agentType || sharedFilter.agentType === HTTP_FLOW_AGENT_TYPE,
     fetch: async (cursor) => {
       const page = await window.redlog.events.queryHttpFlowPage({
@@ -250,7 +255,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // the cap is reached. `loadError` stops the chain so a failed page surfaces
   // its retry (§US3) instead of being re-requested in a tight loop; the live
   // guards on `loading`/`loadingMore` keep only one page in flight.
-  const autoFollowPending = hasMore && flows.length < AUTO_LOAD_MAX_FLOWS && !loadError
+  const capped = hasMore && flows.length >= AUTO_LOAD_MAX_FLOWS
+  const autoFollowPending = hasMore && !capped && !loadError
   // One page in flight, or the gap between pages before the next dispatch. The
   // completeness strip reads this as "loading", so the resting subset marker
   // and Load More button only appear once the cap is actually reached.
@@ -306,7 +312,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   const rowVirtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 42,
+    estimateSize: () => HTTP_ROW_HEIGHT,
     overscan: 12
   })
 
@@ -354,7 +360,35 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // this view cannot know under that condition, so it is not shown.
   const emptyExplained = (!!sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE)
     || sharedFilter.tier === 'chained'
-  const emptyText = flows.length === 0 ? (emptyExplained || loadError ? null : t('httpHistory.empty')) : t('httpHistory.noMatch')
+  // Every filter here is applied in the query, so a filter that matches
+  // nothing returns zero flows too. Which line is true depends on whether
+  // anything is narrowing the list, not on how many flows came back.
+  const narrowedByChoice = !!(filterText || methodFilter || statusFilter || hostFilter
+    || sharedFilter.targetId || sharedFilter.timeRange || sharedFilter.inScopeOnly)
+  // The non-work filter is on in every project until someone turns it off, so
+  // "it is on" does not say it is hiding anything: a new project's empty list
+  // is empty because nothing was captured. Asked only when the list came back
+  // empty and nothing else narrows it — is there a flow with that filter off?
+  // Until that answers, neither line is shown: each would be a claim.
+  const askHidden = !!(sharedFilter.hidePersonal && personalDomains?.length)
+    && !narrowedByChoice && !emptyExplained && loadedOnce && !loadError && flows.length === 0
+  const hiddenRead = useReadState(async () => {
+    const page = await window.redlog.events.queryHttpFlowPage({
+      ...toEventFilter({ ...sharedFilter, hidePersonal: false }),
+      agentType: HTTP_FLOW_AGENT_TYPE,
+      http: httpQuery,
+      limit: 1
+    })
+    return page.items.length > 0
+  }, askHidden, [scopePolicyKey])
+  const retryHidden = hiddenRead.retry
+  useEffect(() => {
+    if (!askHidden) return
+    return window.redlog.events.onNewBatch((events) => { if (isHttpFlowBatch(events)) retryHidden() })
+  }, [askHidden, retryHidden])
+  const hiddenUnknown = askHidden && hiddenRead.state.value === null
+  const narrowed = narrowedByChoice || (askHidden && hiddenRead.state.value === true)
+  const emptyText = emptyExplained || loadError || hiddenUnknown ? null : narrowed ? t('httpHistory.noMatch') : t('httpHistory.empty')
 
   const toggleSort = (col: typeof sortCol) => {
     if (sortCol === col) setSortAsc(!sortAsc)
@@ -381,11 +415,80 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
 
   return (
     <div ref={containerRef} data-testid="http-workspace" className="flex flex-col h-full min-w-0 overflow-auto">
-      <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-2 px-3 py-2 border-b border-redlog-border-subtle/60 bg-redlog-bg/50">
-        <span className="text-sm font-semibold text-redlog-text">{t('httpHistory.title')}</span>
+      <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-2 px-pad py-2 border-b border-redlog-border-subtle/60 bg-redlog-bg/50">
+        <span className="text-base font-semibold text-redlog-text">{t('httpHistory.title')}</span>
         <span className="text-xs text-redlog-text-dim font-mono tabular-nums">
-          {t('httpHistory.counts', { flows: filtered.length })}
+          {capped ? t('list.loaded', { count: filtered.length }) : t('httpHistory.counts', { flows: filtered.length })}
         </span>
+        {busy ? (
+          // Auto-following to completion: either a page is in flight, or the
+          // last one settled and the next is about to be dispatched. Held as
+          // one "loading" state (§FR-004) so the Load More button does not
+          // flicker into the gap between pages.
+          <span data-testid="http-completeness" className="flex items-center gap-1.5 text-xs text-redlog-text-dim">
+            <span aria-hidden className="animate-spin w-3 h-3 border-2 border-redlog-border border-t-transparent rounded-full" />
+            {t('httpHistory.loadingMore')}
+          </span>
+        ) : !loadError ? (
+          // At rest: complete, or — only past AUTO_LOAD_MAX_FLOWS — the capped
+          // subset with a manual continue.
+          <span data-testid="http-completeness" className={hasMore ? 'text-xs text-amber-400' : 'text-xs text-emerald-500'}>
+            {t(hasMore ? 'httpHistory.recentSubset' : 'list.allLoaded', { max: AUTO_LOAD_MAX_FLOWS })}
+          </span>
+        ) : null}
+        {hasMore && !busy && (
+          <Button type="button" size="compact" onClick={loadMore}>
+            {t('httpHistory.loadMore')}
+          </Button>
+        )}
+        {loadError && (
+          <span data-testid="http-load-error" role="alert" className="min-w-0 break-words text-xs text-red-300">
+            {t('httpHistory.loadFailed')}{' '}
+            <button type="button" onClick={flowRead.retry} className="underline">{t('common.retry')}</button>
+          </span>
+        )}
+        <div className="flex flex-wrap min-w-0 items-center gap-1.5">
+          <button
+            onClick={() => { setMethodFilter(null); setStatusFilter(null); setHostFilter(null) }}
+            aria-pressed={!methodFilter && !statusFilter && !hostFilter}
+            className={`text-xs font-mono px-1.5 py-0.5 rounded ${!methodFilter && !statusFilter && !hostFilter ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+          >{t('httpHistory.filterAll')}</button>
+          {methods.map(m => (
+            <button
+              key={m}
+              onClick={() => setMethodFilter(methodFilter === m ? null : m)}
+              className={`text-xs font-mono px-1.5 py-0.5 rounded ${methodFilter === m ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            >{m}</button>
+          ))}
+          <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
+          {['2', '3', '4', '5'].map(s => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(statusFilter === s ? null : s)}
+              className={`text-xs font-mono px-1.5 py-0.5 rounded ${statusFilter === s ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            >{s}xx</button>
+          ))}
+          {(hosts.length > 1 || hostFilter) && (
+            <>
+              <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
+              <select
+                value={hostFilter ?? ''}
+                onChange={e => setHostFilter(e.target.value || null)}
+                className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-1.5 py-0.5 text-redlog-text-dim focus:border-redlog-accent/50 max-w-[200px] ${FIELD_FOCUS_RING}`}
+              >
+                <option value="">{t('httpHistory.allHosts')}</option>
+                {hostOptions.map(h => (
+                  <option key={h} value={h}>{h}</option>
+                ))}
+              </select>
+            </>
+          )}
+        </div>
+        {/* One group, pushed to the right edge: when the pane is too narrow for
+            the whole row it wraps as a unit and stays at the right, where it
+            sits on a single line, instead of the field landing alone at the
+            left of a second line. */}
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         {/* The prototype keeps the way to the capture settings in the header.
             An empty history already offers it as the one button of its empty
             state, so it is not drawn twice. */}
@@ -394,52 +497,14 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
             className="min-h-8 text-xs text-redlog-text-dim underline hover:text-redlog-text">{t('httpHistory.captureSettings')}</button>
         )}
 
-        <div className="flex-1" />
         <input
           type="text"
           value={filterText}
           onChange={e => setFilterText(e.target.value)}
           placeholder={t('httpHistory.filterPlaceholder')}
-          className="text-xs font-mono bg-redlog-surface border border-redlog-border/60 rounded px-2 py-1 text-redlog-text placeholder-redlog-text-faint w-64 min-w-0 max-w-full focus:outline-none focus:border-redlog-accent/50"
+          className={`text-xs font-mono bg-redlog-surface border border-redlog-border-subtle rounded px-2 py-1 text-redlog-text placeholder-redlog-text-faint w-64 min-w-0 max-w-full focus:border-redlog-accent/50 ${FIELD_FOCUS_RING}`}
         />
-      </div>
-
-      <div className="shrink-0 flex flex-wrap min-w-0 items-center gap-1.5 px-3 py-1 border-b border-redlog-border-subtle/40 bg-redlog-bg/30">
-        <button
-          onClick={() => { setMethodFilter(null); setStatusFilter(null); setHostFilter(null) }}
-          aria-pressed={!methodFilter && !statusFilter && !hostFilter}
-          className={`text-xs font-mono px-1.5 py-0.5 rounded ${!methodFilter && !statusFilter && !hostFilter ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-        >{t('httpHistory.filterAll')}</button>
-        {methods.map(m => (
-          <button
-            key={m}
-            onClick={() => setMethodFilter(methodFilter === m ? null : m)}
-            className={`text-xs font-mono px-1.5 py-0.5 rounded ${methodFilter === m ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-          >{m}</button>
-        ))}
-        <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
-        {['2', '3', '4', '5'].map(s => (
-          <button
-            key={s}
-            onClick={() => setStatusFilter(statusFilter === s ? null : s)}
-            className={`text-xs font-mono px-1.5 py-0.5 rounded ${statusFilter === s ? 'bg-redlog-elevated border border-redlog-border text-redlog-text' : 'border border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-          >{s}xx</button>
-        ))}
-        {(hosts.length > 1 || hostFilter) && (
-          <>
-            <span className="w-px h-3 bg-redlog-elevated-hover/60 mx-1" />
-            <select
-              value={hostFilter ?? ''}
-              onChange={e => setHostFilter(e.target.value || null)}
-              className="text-xs font-mono bg-redlog-surface border border-redlog-border/60 rounded px-1.5 py-0.5 text-redlog-text-dim focus:outline-none focus:border-redlog-accent/50 max-w-[200px]"
-            >
-              <option value="">{t('httpHistory.allHosts')}</option>
-              {hostOptions.map(h => (
-                <option key={h} value={h}>{h}</option>
-              ))}
-            </select>
-          </>
-        )}
+        </div>
       </div>
 
       {sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE && (
@@ -451,36 +516,6 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       {sharedFilter.tier === 'chained' && (
         <EmptyByConstructionNotice text={t('filter.chainedOnlyHttp')} />
       )}
-
-      <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1 border-b border-redlog-border-subtle/40 text-xs">
-        {busy ? (
-          // Auto-following to completion: either a page is in flight, or the
-          // last one settled and the next is about to be dispatched. Held as
-          // one "loading" state (§FR-004) so the Load More button does not
-          // flicker into the gap between pages.
-          <span data-testid="http-completeness" className="flex items-center gap-1.5 text-redlog-text-dim">
-            <span aria-hidden className="animate-spin w-3 h-3 border-2 border-redlog-border border-t-transparent rounded-full" />
-            {t('httpHistory.loadingMore')}
-          </span>
-        ) : !loadError ? (
-          // At rest: complete, or — only past AUTO_LOAD_MAX_FLOWS — the capped
-          // subset with a manual continue.
-          <span data-testid="http-completeness" className={hasMore ? 'text-amber-400' : 'text-emerald-500'}>
-            {t(hasMore ? 'httpHistory.recentSubset' : 'httpHistory.complete', { max: AUTO_LOAD_MAX_FLOWS })}
-          </span>
-        ) : null}
-        {hasMore && !busy && (
-          <button type="button" onClick={loadMore} className="text-redlog-cyan underline">
-            {t('httpHistory.loadMore')}
-          </button>
-        )}
-        {loadError && (
-          <span data-testid="http-load-error" role="alert" className="min-w-0 break-words text-red-300">
-            {t('httpHistory.loadFailed')}{' '}
-            <button type="button" onClick={flowRead.retry} className="underline">{t('common.retry')}</button>
-          </span>
-        )}
-      </div>
 
       <div data-testid="http-workspace-split" data-layout={layout} className={`flex-1 min-h-48 flex ${layout === 'right' ? 'flex-row' : 'flex-col'}`}>
         <div
@@ -494,9 +529,10 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
               truncating. Narrower, the table drops the low-priority columns
               rather than scrolling sideways. */}
           <table className="w-full table-fixed text-xs font-mono">
-            <thead className="sticky top-0 whitespace-nowrap bg-redlog-surface/95 z-10">
+            {/* Opaque: at 95% the rows scrolled under it showed through the header. */}
+            <thead className="sticky top-0 whitespace-nowrap bg-redlog-surface z-10">
               <tr className="text-redlog-text-dim uppercase tracking-wider text-left">
-                <th className="px-2 py-1.5 font-medium w-24" aria-sort={ariaSort('timestamp')}>
+                <th className="pl-pad pr-2 py-1.5 font-medium w-36" aria-sort={ariaSort('timestamp')}>
                   <Button level="quiet" size="compact" onClick={() => toggleSort('timestamp')}>{t('httpHistory.colWhen')}{sortArrow('timestamp')}</Button>
                 </th>
                 <th className="px-2 py-1.5 font-medium w-20">{t('httpHistory.colMethod')}</th>
@@ -506,15 +542,15 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                 {columns.hostApart
                   ? <>
                     <th className={`px-2 py-1.5 font-medium ${columns.tier === 'wide' ? 'w-[25%]' : 'w-[30%]'}`}>{t('httpHistory.colHost')}</th>
-                    <th className="px-2 py-1.5 font-medium">{t('httpHistory.colUrl')}</th>
+                    <th className={`pl-2 ${columns.detail ? 'pr-2' : 'pr-pad'} py-1.5 font-medium`}>{t('httpHistory.colUrl')}</th>
                   </>
-                  : <th className="px-2 py-1.5 font-medium truncate" title={`${t('httpHistory.colHost')} / ${t('httpHistory.colUrl')}`}>{t('httpHistory.colHost')} / {t('httpHistory.colUrl')}</th>}
+                  : <th className={`pl-2 ${columns.detail ? 'pr-2' : 'pr-pad'} py-1.5 font-medium truncate`} title={`${t('httpHistory.colHost')} / ${t('httpHistory.colUrl')}`}>{t('httpHistory.colHost')} / {t('httpHistory.colUrl')}</th>}
                 {columns.detail && <>
                   <th className="px-2 py-1.5 font-medium w-28">{t('httpHistory.colType')}</th>
                   <th className="px-2 py-1.5 font-medium w-20 text-right" aria-sort={ariaSort('size')}>
                     <Button level="quiet" size="compact" onClick={() => toggleSort('size')}>{t('httpHistory.colSize')}{sortArrow('size')}</Button>
                   </th>
-                  <th className="px-2 py-1.5 font-medium w-20 text-right" aria-sort={ariaSort('durationMs')}>
+                  <th className="pl-2 pr-pad py-1.5 font-medium w-20 text-right" aria-sort={ariaSort('durationMs')}>
                     <Button level="quiet" size="compact" onClick={() => toggleSort('durationMs')}>{t('httpHistory.colTime')}{sortArrow('durationMs')}</Button>
                   </th>
                 </>}
@@ -551,32 +587,31 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     key={f.flowId}
                     {...rowProps}
                     ref={(el) => rowProps.ref(el as unknown as HTMLElement | null)}
-                    style={{ height: 42 }}
-                    className="border-b border-redlog-border-subtle/30 hover:bg-redlog-elevated/30 cursor-pointer focus-visible:outline-none focus-visible:bg-redlog-elevated/50"
+                    style={{ height: HTTP_ROW_HEIGHT }}
+                    className={`${listRow.rule} ${listRow.hover} cursor-pointer ${HTTP_ROW_FOCUS}`}
                     onClick={() => { rowProps.onClick(); openDetail(eventId) }}
                   >
-                    <td className="px-2 py-1 text-redlog-text-faint tabular-nums truncate" title={formatTime(f.timestamp, { seconds: true })}>{formatTime(f.timestamp, { seconds: true })}</td>
+                    <td className="pl-pad pr-2 py-1 text-redlog-text-faint tabular-nums whitespace-nowrap" title={formatDateTime(f.timestamp, { seconds: true })}>{formatWhen(f.timestamp, { seconds: true, year: false })}</td>
                     <td className={`px-2 py-1 font-semibold truncate ${methodClass}`} title={f.method}>{f.method}</td>
                     <td className={`px-2 py-1 truncate ${statusClass}`} title={String(f.status ?? '—')}>{f.status ?? '—'}</td>
-                    <td className="px-2 py-1 text-redlog-text-dim">
-                      {/* Host apart: host over its scope word. Host and path in
-                          one cell: host and scope word share the first line,
-                          so the row keeps its fixed 42px for the virtualizer. */}
-                      <span className={columns.hostApart ? 'block' : 'flex min-w-0 items-baseline gap-2'}>
-                        <span className="block min-w-0 truncate" title={f.host}>{f.host}</span>
+                    <td className={`pl-2 ${columns.hostApart || columns.detail ? 'pr-2' : 'pr-pad'} py-1 text-redlog-text-dim`}>
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className={`block min-w-0 truncate${columns.hostApart ? '' : ' basis-1/2'}`} title={f.host}>{f.host}</span>
                         {/* No scope at all is a fact about the project, not the row: the
                             status bar's scope chip says it on every page. */}
                         {scopeState !== 'in-scope' && scopeState !== 'no-scope' && <span data-testid="http-scope-state" data-scope={scopeState} className={`block shrink-0 text-xs ${scopeState === 'out-of-scope' ? 'text-amber-400' : 'text-redlog-text-faint'}`}>{t(`httpScope.${scopeState}`)}</span>}
+                        {!columns.hostApart && <span className={`flex-1 ${listRow.primary}`} title={f.url}>{urlPath}</span>}
                       </span>
-                      {!columns.hostApart && <span className="block truncate text-redlog-text" title={f.url}>{urlPath}</span>}
                     </td>
-                    {columns.hostApart && <td className="px-2 py-1 text-redlog-text truncate" title={f.url}>{urlPath}</td>}
+                    {columns.hostApart && <td className={`pl-2 ${columns.detail ? 'pr-2' : 'pr-pad'} py-1 ${listRow.primary}`} title={f.url}>{urlPath}</td>}
                     {columns.detail && <>
                       <td className="px-2 py-1 text-redlog-text-dim truncate" title={f.contentType}>
                         {f.contentType.replace(/^application\//, '').replace(/;.*/, '')}
                       </td>
                       <td className="px-2 py-1 text-redlog-text-dim text-right truncate" title={f.size !== null ? formatBytes(f.size) : '—'}>{f.size !== null ? formatBytes(f.size) : '—'}</td>
-                      <td className="px-2 py-1 text-redlog-text-dim text-right truncate" title={f.durationMs !== null ? `${f.durationMs}ms` : '—'}>{f.durationMs !== null ? `${f.durationMs}ms` : '—'}</td>
+                      {/* Not `truncate`: "123456…" read as a smaller number with
+                          no unit. The short form always fits; the title is exact. */}
+                      <td data-testid="http-flow-duration" className="pl-2 pr-pad py-1 text-redlog-text-dim text-right whitespace-nowrap" title={f.durationMs !== null ? `${f.durationMs} ms` : '—'}>{f.durationMs !== null ? formatElapsedMs(f.durationMs) : '—'}</td>
                     </>}
                   </tr>
                 )
@@ -590,8 +625,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
           {filtered.length === 0 && emptyText && (
             <div className="flex flex-col items-center justify-center gap-3 py-6 text-redlog-text-faint text-sm">
               {emptyText}
-              {flows.length === 0 && !filterText && !methodFilter && !statusFilter && !hostFilter
-                && !sharedFilter.targetId && !sharedFilter.timeRange && !sharedFilter.inScopeOnly && onOpenSettings && (
+              {!narrowed && <p data-testid="http-empty-no-proxy" className="m-0 text-center">{t('httpHistory.emptyNoProxy')}</p>}
+              {!narrowed && onOpenSettings && (
                 <button type="button" onClick={onOpenSettings} className="min-h-8 text-redlog-text-dim underline hover:text-redlog-text">{t('browser.openSettings')}</button>
               )}
             </div>
@@ -642,7 +677,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     disabled={detailIndex <= 0}
                     title={t('timeline.stepPrev')}
                     aria-label={t('timeline.stepPrev')}
-                    className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
+                    className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
                   ><ChevronLeft size={14} aria-hidden /></button>
                   <button
                     data-testid="http-detail-step-next"
@@ -650,7 +685,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     disabled={detailIndex < 0 || detailIndex >= filtered.length - 1}
                     title={t('timeline.stepNext')}
                     aria-label={t('timeline.stepNext')}
-                    className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
+                    className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
                   ><ChevronRight size={14} aria-hidden /></button>
                 </div>
 
@@ -658,8 +693,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                   <button
                     onClick={() => { const d = detailEvent.data; onOpenInTimeline(detailEvent.id, typeof d.timestamp === 'number' ? d.timestamp : Date.now()) }}
                     title={t('common.openAtMoment')}
-                    className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border/60 hover:bg-redlog-elevated/40"
-                  >↗ {t('httpHistory.openInTimeline')}</button>
+                    className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border-subtle hover:bg-redlog-elevated/40"
+                  ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
                 )}
                 <div className="flex-1" />
 
@@ -671,7 +706,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                   title={t(layout === 'bottom' ? 'timeline.layoutToRight' : 'timeline.layoutToBottom')}
                   aria-label={t(layout === 'bottom' ? 'timeline.layoutToRight' : 'timeline.layoutToBottom')}
                   aria-pressed={layout === 'right'}
-                  className="text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40 disabled:opacity-40"
+                  className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40 disabled:opacity-40"
                 >
                   {layout === 'bottom'
                     ? <PanelBottom size={14} aria-hidden />
@@ -679,7 +714,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                 </button>
                 <button
                   onClick={closeDetail}
-                  className="text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40"
+                  className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40"
                   aria-label={t('httpHistory.closeDetail')}
                 >
                   <X size={14} />

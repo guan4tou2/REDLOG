@@ -92,7 +92,7 @@ test('five workspaces remain usable across native size, zoom and language change
       await expect(page.locator('tbody tr[role="option"]')).not.toHaveCount(1)
       await httpSearch.fill('layout-flow')
       await expect(page.locator('tbody tr[role="option"]')).toHaveCount(1)
-      await expect(page.getByTestId('http-completeness')).toContainText(strings['httpHistory.complete'])
+      await expect(page.getByTestId('http-completeness')).toContainText(strings['list.allLoaded'])
       await page.locator('tr', { hasText: '/layout-flow' }).first().click()
       await expect(page.getByTestId('http-detail-panel')).toBeVisible()
       await page.getByTestId('http-section-response').locator('pre').first().evaluate(el => { el.scrollTop = 60 })
@@ -105,6 +105,13 @@ test('five workspaces remain usable across native size, zoom and language change
         expect(await page.getByTestId('http-section-response').locator('pre').first().evaluate(el => el.scrollTop)).toBeCloseTo(60, 0)
         await page.getByTestId('http-detail-layout-toggle').scrollIntoViewIfNeeded()
         await expect(page.getByTestId('http-detail-layout-toggle')).toBeInViewport()
+        const hit = await page.getByTestId('http-detail-layout-toggle').evaluate(el => {
+          const area = getComputedStyle(el, '::after')
+          const zoom = Number(getComputedStyle(document.body).zoom)
+          return { width: parseFloat(area.width) * zoom, height: parseFloat(area.height) * zoom }
+        })
+        expect(hit.width).toBeGreaterThanOrEqual(24)
+        expect(hit.height).toBeGreaterThanOrEqual(24)
         await noOverflow(page, '[data-testid="http-workspace"]')
         expect(await page.evaluate(() => [localStorage.getItem('redlog-timeline-detail-layout'), localStorage.getItem('redlog-http-detail-w'), localStorage.getItem('redlog-http-detail-h')])).toEqual(['right', '460', '180'])
       })
@@ -153,7 +160,8 @@ test('five workspaces remain usable across native size, zoom and language change
         const position = await list.evaluate(el => el.scrollTop)
         expect(position).toBeGreaterThan(0)
         await row.click()
-        await page.getByTestId('bookmarks-back').click()
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('bookmarks-back')).toBeHidden()
         await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(position, 0)
         await row.click()
         await expect(note).toHaveValue('unsaved layout draft')
@@ -174,8 +182,9 @@ test('five workspaces remain usable across native size, zoom and language change
       await expect(page.getByTestId('screenshot-grid').locator('[role="button"]')).toHaveCount(8)
       await matrixFor('screenshots', async () => {
         const grid = page.getByTestId('screenshot-grid')
-        await page.getByTestId('screenshot-reveal').first().scrollIntoViewIfNeeded()
-        await expect(page.getByTestId('screenshot-reveal').first()).toBeInViewport()
+        // A card is one click target; its actions are in the preview.
+        await grid.getByTestId('screenshot-time').first().scrollIntoViewIfNeeded()
+        await expect(grid.getByTestId('screenshot-time').first()).toBeInViewport()
         await noOverflow(page, '[data-testid="screenshot-grid"]')
         const columns = await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
         const width = await grid.evaluate(el => el.clientWidth)
@@ -193,6 +202,18 @@ test('five workspaces remain usable across native size, zoom and language change
       await expect(previewImage).toHaveAttribute('src', previewSource!)
       await page.getByTestId('screenshot-lightbox').getByRole('button', { name: strings['common.close'], exact: true }).click()
       await expect(page.getByTestId('screenshot-lightbox')).toHaveCount(0)
+
+      await fit(800, 600, 2)
+      await page.getByRole('button', { name: strings['app.mark'], exact: true }).click()
+      // The mark action is one row in the page, not a dialog: its input and
+      // the options control stay on screen, and Escape closes it.
+      const marker = page.getByTestId('mark-line')
+      await expect(marker.getByPlaceholder(strings['marker.placeholder'])).toBeInViewport()
+      await expect(marker.getByRole('button', { name: strings['marker.options'], exact: true })).toBeInViewport()
+      await marker.getByRole('button', { name: strings['marker.options'], exact: true }).click()
+      await expect(marker.getByRole('checkbox')).toBeInViewport()
+      await marker.getByPlaceholder(strings['marker.placeholder']).press('Escape')
+      await expect(marker).toBeHidden()
 
       await fit(1280, 800, 1)
       await page.getByTitle(strings['app.closeProject'], { exact: true }).click()

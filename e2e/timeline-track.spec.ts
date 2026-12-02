@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, makeTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, openSwimLanes } from './helpers'
+import { launchWithTempHome, makeTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, openSwimLanes, setTimelineMode, timelineMode, resetTimelineZoom } from './helpers'
 
 // The timeline's own journeys share ONE Electron launch (each used to start the
 // app for itself, which was most of this suite's wall-clock). Each describe
@@ -197,8 +197,7 @@ test.describe.serial('timeline-geometry: timeline geometry + startup gates', () 
     // Visual evidence: reset the zoom (100% is the whole domain since
     // 2026-11-08) and both scroll axes so the real events at the left edge and
     // the far-future marker at the right are on screen at once.
-    const reset = page.getByTestId('timeline-zoom-reset')
-    if (await reset.isEnabled()) await reset.click()
+    await resetTimelineZoom(page)
     await page.evaluate(() => {
       const outer = document.querySelector('[data-testid="timeline-lane-scroll"]') as HTMLElement
       const scroll = document.querySelector('div.cursor-grab') as HTMLElement
@@ -261,6 +260,9 @@ test.describe.serial('timeline-encoding: timeline visual encoding', () => {
     await post('marker', { title: 'info mark', severity: 'info', atTimestamp: now - 40 * 60_000 })
     await post('marker', { title: 'important mark', severity: 'important', atTimestamp: now - 25 * 60_000 })
     await post('marker', { title: 'CRITICAL mark', severity: 'critical', atTimestamp: now - 10 * 60_000 })
+    // A mark written now has no severity key at all. The three above are rows
+    // written before that, which still read as they did.
+    await post('marker', { title: 'plain mark', atTimestamp: now - 55 * 60_000 })
     // Placed in time like the markers above it, and for the same reason: left
     // at receipt time it shares a 14px cluster bucket with the project's own
     // genesis rows and renders as a counted node instead of its own dot.
@@ -307,6 +309,14 @@ test.describe.serial('timeline-encoding: timeline visual encoding', () => {
     // inventing another colour.
     expect(critical!.filled, 'critical is hollow').toBe(false)
     expect(critical!.width, 'critical is the largest').toBeGreaterThan(important!.width)
+
+    // A mark with no severity key is the plain dot, and its title has no prefix.
+    const plain = all.find((x) => /plain mark/.test(x.title))
+    expect(plain, 'a mark with no severity should render').toBeTruthy()
+    expect(plain!.radius, 'no severity is a plain circle').toBe('50%')
+    expect(plain!.filled).toBe(true)
+    expect(plain!.width).toBe(9)
+    expect(plain!.title).not.toMatch(/INFO:/)
   })
 
   test('the tooltip names the emphasis, so shape is not the only channel', async () => {
@@ -516,19 +526,35 @@ test.describe.serial('timeline-standard-mode: timeline standard / swim-lane mode
       fetch(`${base}/api/events/seed`, { method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
         body: JSON.stringify({ agent_type, data }) })
-    await post('shell', { subtype: 'command_end', command: 'whoami', exit_code: 0 })
+    // S3: exercise a real paired command in standard mode. It moves onto
+    // its terminal row; the same unkeyed seed previously stayed an event dot.
+    const command = { command: 'whoami', command_id: 'mode-whoami', terminalId: 'mode-terminal', shell: 'zsh' }
+    await post('shell', { ...command, subtype: 'command_start', source_timestamp: Date.now() - 180_000 })
+    await post('shell', { ...command, subtype: 'command_end', exit_code: 0, source_timestamp: Date.now() - 120_000 })
     await post('marker', { title: 'mode-note', severity: 'info' })
     await page.waitForTimeout(600)
     await openView(page, 'timeline')
-    await page.getByTestId('timeline-mode-standard').waitFor({ state: 'visible', timeout: 10_000 })
+    await page.getByTestId('timeline-more-menu').waitFor({ state: 'visible', timeout: 10_000 })
   })
 
-  test('opens in standard mode: one track of every event, no swim-lane rows', async () => {
-    await expect(page.getByTestId('timeline-mode-standard')).toHaveAttribute('aria-pressed', 'true')
+  test('opens in standard mode: paired command on its terminal row, other events on the event row', async () => {
+    expect(await timelineMode(page)).toBe('standard')
     await expect(page.getByTestId('timeline-standard-track')).toBeVisible()
     await expect(page.locator('[data-testid^="timeline-band-"]')).toHaveCount(0)
-    // The shell command AND the Evidence marker share the one track.
-    expect(await page.locator('[data-timeline-event]').count()).toBeGreaterThanOrEqual(2)
+    // Command and marker each remain reachable. The paired command is one
+    // terminal mark, with no duplicate event-row dot; project-open rows and
+    // the marker can still share a counted event-row mark.
+    const interval = page.locator('[data-timeline-interval][aria-label*="whoami"]')
+    await expect(interval).toHaveCount(1)
+    await expect(interval.locator('[data-timeline-mark]')).toHaveCount(1)
+    // Output texture moved with the paired command from its event dot to its end mark.
+    await expect(interval.locator('[data-interval-io]')).toHaveCount(1)
+    await expect(page.locator('[data-timeline-event]:not([data-timeline-interval])[aria-label*="whoami"]')).toHaveCount(0)
+    await expect(page.locator('[data-track-key="terminal:mode-terminal"]')).toBeVisible()
+    const named = (await page.locator('[data-timeline-event]').evaluateAll(
+      (els) => els.map((el) => el.getAttribute('aria-label') ?? ''))).join(' | ')
+    expect(named, named).toMatch(/Shell|whoami/)
+    expect(named, named).toMatch(/Marker|mode-note/)
     await expect(page.getByRole('button', { name: /whoami/ }).first()).toBeVisible()
   })
 
@@ -536,8 +562,7 @@ test.describe.serial('timeline-standard-mode: timeline standard / swim-lane mode
   // scroll to. Centred end labels hung past the track and made it scroll a few
   // pixels, clipped as ":12" and "03:". Widths are CSS px on both sides.
   test('at 100% the track does not scroll, and the end labels sit inside it', async () => {
-    const reset = page.getByTestId('timeline-zoom-reset')
-    if (await reset.isEnabled()) await reset.click()
+    await resetTimelineZoom(page)
     await expect(page.getByTestId('timeline-zoom-level')).toHaveText('100%')
     await expect.poll(() => page.evaluate(() => {
       const s = document.querySelector('div.cursor-grab') as HTMLElement
@@ -574,26 +599,22 @@ test.describe.serial('timeline-standard-mode: timeline standard / swim-lane mode
     await expect(page.getByTestId('timeline-follow-badge')).toContainText(/Live|即時/)
   })
 
-  test('the toolbar Activity link opens the activity log and returns to the selected event', async () => {
-    await selectWhoami()
-    await page.getByTestId('timeline-open-activity').click()
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
-    await page.getByTestId('activity-return').getByRole('button').click()
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-    await expect(page.getByTestId('timeline-detail-panel')).toContainText('whoami')
+  // 2026-11-14: the toolbar's 活動紀錄 link was removed (the sidebar has it).
+  test('the toolbar has no Activity link', async () => {
+    await expect(page.getByTestId('timeline-open-activity')).toHaveCount(0)
   })
 
   test('switching to swim lanes keeps the selection and the zoom', async () => {
-    // The Activity-link test before this one comes back with whoami still
-    // selected, and a click on the selected event deselects it. Select only if
-    // nothing is open, so this test owns its precondition.
+    // An earlier test can leave whoami selected, and a click on the selected
+    // event deselects it. Select only if nothing is open, so this test owns
+    // its precondition.
     if (!(await page.getByTestId('timeline-detail-panel').isVisible())) {
       await page.getByRole('button', { name: /whoami/ }).first().click()
     }
     await expect(page.getByTestId('timeline-detail-panel')).toContainText('whoami')
     await page.getByRole('button', { name: /Zoom in/ }).click()
     const zoom = await page.getByTestId('timeline-zoom-level').textContent()
-    await page.getByTestId('timeline-mode-lanes').click()
+    await setTimelineMode(page, 'lanes')
     await expect(page.getByTestId('timeline-standard-track')).toHaveCount(0)
     await expect(page.locator('[data-testid^="timeline-band-"]').first()).toBeVisible()
     await expect(page.getByTestId('timeline-detail-panel')).toBeVisible()
@@ -604,27 +625,29 @@ test.describe.serial('timeline-standard-mode: timeline standard / swim-lane mode
   test('swim lanes show their own header and hide the bottom list; the header folds back', async () => {
     // Lanes mode (user decision 2026-11-08): the list is hidden, as in the
     // Stitch prototype. The selection still opens in the detail pane.
-    await expect(page.getByTestId('timeline-mode-lanes')).toHaveAttribute('aria-pressed', 'true')
+    expect(await timelineMode(page)).toBe('lanes')
     const header = page.getByTestId('timeline-lanes-header')
     await expect(header).toBeVisible()
     await expect(page.getByTestId('timeline-lanes-active')).toContainText(/\d+/)
     await expect(page.getByTestId('timeline-log-resize')).toHaveCount(0)
     await expect(page.getByTestId('timeline-detail-panel')).toBeVisible()
     await page.getByTestId('timeline-lanes-collapse').click()
-    await expect(page.getByTestId('timeline-mode-standard')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByTestId('timeline-lanes-header')).toHaveCount(0)
-    await expect(page.getByTestId('rail-count')).toBeVisible()
+    expect(await timelineMode(page)).toBe('standard')
+    // The list is back: its cards, not a count (the toolbar's count is the
+    // page's one count since 2026-11-14).
+    await expect(page.getByTestId('rail-card').first()).toBeVisible()
     // The next test reads the choice back, so leave lanes selected.
-    await page.getByTestId('timeline-mode-lanes').click()
+    await setTimelineMode(page, 'lanes')
   })
 
   test('the choice is remembered for the project', async () => {
-    await expect(page.getByTestId('timeline-mode-lanes')).toHaveAttribute('aria-pressed', 'true')
+    expect(await timelineMode(page)).toBe('lanes')
     await openView(page, 'dashboard')
     await openView(page, 'timeline')
-    await expect(page.getByTestId('timeline-mode-lanes')).toHaveAttribute('aria-pressed', 'true')
+    expect(await timelineMode(page)).toBe('lanes')
     await expect(page.getByTestId('timeline-standard-track')).toHaveCount(0)
-    await page.getByTestId('timeline-mode-standard').click()
+    await setTimelineMode(page, 'standard')
     await expect(page.getByTestId('timeline-standard-track')).toBeVisible()
   })
 })
@@ -711,12 +734,13 @@ test.describe.serial('timeline-detail-header: timeline detail header', () => {
 
 
   test('keeps the step and export controls on screen while the pane scrolls', async () => {
-    // A click selects and shows the bottom bar, with the step controls; the
-    // body (and its pinned header) opens on a double-click.
+    // A click selects and shows the bottom bar, with its one primary action
+    // (閱讀; stepping is the arrow keys now); the body (and its pinned
+    // header) opens on a double-click.
     await page.locator('[data-timeline-event][aria-label*="header pin event"]').first().click()
     await expect(page.getByTestId('timeline-detail-panel')).toBeVisible()
     await expect(page.getByTestId('timeline-detail-body')).toHaveCount(0)
-    await expect(page.getByTestId('detail-step-prev')).toBeVisible()
+    await expect(page.getByTestId('detail-toggle-body')).toBeVisible()
     await page.locator('[data-timeline-event][aria-label*="header pin event"]').first().dblclick()
     const panel = page.getByTestId('timeline-detail-body')
     await expect(panel).toBeVisible()
@@ -811,6 +835,149 @@ test.describe.serial('timeline-virtualisation', () => {
   })
 })
 
+// Dense, evenly spaced traffic: 300 flows in 50 minutes. Buckets were 14px
+// apart and every counted badge 16–24px wide, so each covered half of the next
+// — "10" read as "1" and the click went to the neighbour. A badge must now sit
+// clear of its neighbours, and its number must fit inside it.
+//
+// One unit family only: `offsetLeft` / `offsetWidth` (CSS px). The mark is the
+// button's first child and the button is its offsetParent, so its left on the
+// track is the sum of the two offsets. Never a bounding rect: body is zoomed.
+interface MarkBox { top: number; left: number; right: number; textLeft: number; textRight: number; hitLeft: number; hitRight: number; count: number; text: string; scroll: number; client: number; textW: number }
+const markBoxes = (p: Page): Promise<MarkBox[]> => p.evaluate(() =>
+  Array.from(document.querySelectorAll('[data-timeline-event]')).map((el) => {
+    const btn = el as HTMLElement
+    const mark = btn.querySelector('[data-timeline-mark]') as HTMLElement
+    const text = mark.textContent ?? ''
+    const span = mark.firstElementChild as HTMLElement | null
+    const n = /(\d+)/.exec(btn.hasAttribute('data-timeline-interval') ? text : btn.getAttribute('aria-label') ?? '')
+    // The number's own box, in the same offset family: its offsetParent is
+    // the button (positioned) unless the browser makes the mark one.
+    const track = document.querySelector('[data-testid="timeline-standard-track"]')
+      ?? document.querySelector('div.cursor-grab')?.firstElementChild
+    const position = (node: HTMLElement): { left: number; top: number } => {
+      let left = 0, top = 0
+      for (let own: HTMLElement | null = node; own && own !== track; own = own.offsetParent as HTMLElement | null) {
+        left += own.offsetLeft; top += own.offsetTop
+      }
+      return { left, top }
+    }
+    const markLeft = position(mark).left
+    const textLeft = span ? position(span).left : 0
+    return {
+      top: position(mark).top,
+      left: markLeft,
+      right: markLeft + mark.offsetWidth,
+      textLeft,
+      textRight: textLeft + (span?.offsetWidth ?? 0),
+      hitLeft: position(btn).left,
+      hitRight: position(btn).left + btn.offsetWidth,
+      // A lone dot has no number; its accessible name starts with a time.
+      count: text ? Number(n?.[1] ?? NaN) : 1,
+      text,
+      scroll: mark.scrollWidth,
+      client: mark.clientWidth,
+      textW: span?.offsetWidth ?? 0
+    }
+  }))
+
+/** Problems with the marks on screen: overlaps per lane, and counts that do not fit. */
+function spacingProblems(marks: MarkBox[]): string[] {
+  const bad: string[] = []
+  const lanes = new Map<number, MarkBox[]>()
+  for (const m of marks) lanes.set(m.top, [...(lanes.get(m.top) ?? []), m])
+  // DOM order is draw order within a lane. Two badges keep clear of each other.
+  // A dot may overlap a badge's padding but never its number. Two lone dots
+  // may touch or overlap, as they always could, and only have to stay in time
+  // order. offset* round to whole pixels, so touching boxes may read 1px over.
+  for (const lane of lanes.values()) {
+    for (let i = 1; i < lane.length; i++) {
+      const prev = lane[i - 1]
+      const next = lane[i]
+      const badges = (prev.text ? 1 : 0) + (next.text ? 1 : 0)
+      if (badges === 2 && next.left < prev.right) bad.push(`badges overlap at ${prev.left}..${prev.right} / ${next.left}..${next.right}`)
+      if (badges === 1) {
+        const [badge, dot] = prev.text ? [prev, next] : [next, prev]
+        if (Math.min(badge.textRight, dot.right) - Math.max(badge.textLeft, dot.left) > 1) {
+          bad.push(`dot ${dot.left}..${dot.right} covers the number ${badge.textLeft}..${badge.textRight}`)
+        }
+      }
+      if (badges === 0 && !(next.left > prev.left)) bad.push(`dots out of order at ${prev.left} / ${next.left}`)
+      if (badges > 0 && Math.min(prev.hitRight, next.hitRight) - Math.max(prev.hitLeft, next.hitLeft) > 1) {
+        bad.push(`hit areas overlap at ${prev.hitLeft}..${prev.hitRight} / ${next.hitLeft}..${next.hitRight}`)
+      }
+    }
+  }
+  for (const m of marks) {
+    if (m.text && m.text !== String(m.count)) bad.push(`badge at ${m.left} says "${m.text}" for ${m.count} events`)
+    if (m.scroll > m.client || m.textW > m.client) bad.push(`"${m.text}" at ${m.left} clipped: ${m.textW}/${m.scroll} in ${m.client}`)
+  }
+  return bad
+}
+
+test.describe.serial('timeline-cluster-spacing: dense marks do not overlap', () => {
+  test.beforeAll(async () => {
+    test.setTimeout(180_000)
+    await resetShared()
+    await openTestProject(page, 'cluster-spacing')
+    await page.waitForTimeout(1000)
+    const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf-8').trim()}`
+    const token = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf-8').trim()
+    const now = Date.now()
+    for (let i = 0; i < 300; i++) {
+      const r = await fetch(`${base}/api/events/seed`, { method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ agent_type: 'scanner', data: {
+          subtype: 'http_response', flow_id: `cs${i}`, method: 'GET', url: `https://app.example/p/${i}`,
+          status: 200, content_length: 120, duration_ms: 30, source_timestamp: now - (300 - i) * 10_000
+        } }) })
+      expect(r.ok, `seed ${i}: ${r.status}`).toBe(true)
+    }
+    await openView(page, 'timeline')
+    await page.getByTestId('timeline-more-menu').waitFor({ state: 'visible', timeout: 10_000 })
+    if (await timelineMode(page) !== 'standard') await setTimelineMode(page, 'standard')
+  })
+
+  for (const [w, h] of [[1400, 900], [800, 500]] as const) {
+    test(`standard track at ${w}x${h}: marks sit apart and every count fits`, async () => {
+      try {
+        await resizeMainWindow(app, w, h)
+        await resetTimelineZoom(page)
+        await page.waitForTimeout(800)
+        await expect.poll(async () => (await markBoxes(page)).length).toBeGreaterThan(1)
+        const marks = await markBoxes(page)
+        console.log(`[DBG] ${w}x${h}: ${marks.length} marks, ${marks.reduce((a, m) => a + m.count, 0)} events`)
+        expect(marks.some((m) => m.count > 1), 'dense data should still cluster').toBe(true)
+        expect(spacingProblems(marks)).toEqual([])
+        // Zoomed in, the clusters split and re-merge: the rule still holds.
+        await page.getByRole('button', { name: /Zoom in|放大/ }).click()
+        await page.waitForTimeout(600)
+        expect(spacingProblems(await markBoxes(page))).toEqual([])
+      } catch (e) {
+        console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
+        throw e
+      }
+    })
+  }
+
+  test('swim lanes at 1400x900: marks in each lane sit apart', async () => {
+    try {
+      await resizeMainWindow(app, 1400, 900)
+      await setTimelineMode(page, 'lanes')
+      await resetTimelineZoom(page)
+      await page.waitForTimeout(800)
+      const marks = await markBoxes(page)
+      expect(marks.length).toBeGreaterThan(1)
+      expect(spacingProblems(marks)).toEqual([])
+    } catch (e) {
+      console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
+      throw e
+    } finally {
+      await setTimelineMode(page, 'standard')
+    }
+  })
+})
+
 // Stitch 05 重點視窗: the viewport frame on the density strip is a handle. Its
 // body pans the track; a grip resizes it and the zoom follows on release.
 // Positions come from boundingBox(), which is in the same space page.mouse
@@ -842,9 +1009,13 @@ test.describe.serial('timeline-focus-window: minimap focus window', () => {
     await expect(page.getByTestId('minimap-window')).toBeVisible()
   })
 
-  test('the strip is titled and says what span it covers', async () => {
-    await expect(page.getByText(/^Event density/)).toBeVisible()
-    await expect(page.getByTestId('minimap-span')).toHaveText(/\d{2}:\d{2}:\d{2} - \d{2}:\d{2}:\d{2}/)
+  // 2026-11-14: the caption row above the strip is gone — the span is on the
+  // ruler and in the range control — and the strip itself is unchanged.
+  test('the strip has no caption row; the ruler says the span', async () => {
+    await expect(page.getByTestId('minimap-span')).toHaveCount(0)
+    await expect(page.getByText(/^Event density/)).toHaveCount(0)
+    await expect(page.getByTestId('timeline-minimap')).toBeVisible()
+    await expect(page.getByTestId('timeline-axis-label').first()).toHaveText(/\d{2}:\d{2}/)
   })
 
   test('dragging the window body pans the track', async () => {

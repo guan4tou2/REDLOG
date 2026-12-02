@@ -1,13 +1,10 @@
 import { useEffect, useRef } from 'react'
-import { Button } from '../Button'
-import { FieldGroup, Field, ListField, type ConfigState } from './SettingsShared'
+import { FieldGroup, NumberField, ListField, type ConfigState } from './SettingsShared'
 import CapturePackGroup, { PackMember } from './CapturePackGroup'
-import AgentsPanel from './AgentsPanel'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
 import { SourceLastSeen } from './SourceLastSeen'
-import { CheckRow } from './CheckRow'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
-import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
+import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 
 /** Which health row speaks for a pack member. The health ids are the source
  *  names the capture runtime uses; the pack member ids are the config keys. */
@@ -17,27 +14,16 @@ const MEMBER_HEALTH_ID: Record<string, string> = {
   connectionMonitor: 'connection-monitor'
 }
 
-/** The page's four groups, in page order (#557). The landmark's name is not a
- *  setting; it is held in a constant so the search index does not list it. */
-const JUMP_NAV = 'settings.captureJump'
-const JUMPS = [
-  { id: 'agents', label: 'settings.agents' },
-  { id: 'screenshot', label: 'settings.screenshotGroup' },
-  { id: 'hostMonitors', label: 'settings.packHostMonitors' },
-  { id: 'external', label: 'settings.externalCapture' }
-] as const
-
 export default function CaptureControlPage({
-  config, setConfig, t, onOpenPlugins, onOpenIntegration, focusSource, onFocusHandled
+  config, setConfig, t, onOpenPlugins, focusSource, onFocusHandled
 }: {
   config: ConfigState
   setConfig: (c: ConfigState) => void
   t: (key: string, vars?: Record<string, string | number>) => string
   onOpenPlugins?: () => void
-  /** Spec 066: open the Plugins page on one integration's detail. */
-  onOpenIntegration?: (pluginId: string) => void
-  /** The capture health id of the row to land on (#590): `agent-<kind>`,
-   *  `screenshot`, a host-monitor member or an external hook. */
+  /** The capture health id of the row to land on (#590): `screenshot`, a
+   *  host-monitor member or an external hook. An AI tool's row is on its own
+   *  page, and Settings sends a link to one there. */
   focusSource?: string | null
   onFocusHandled?: () => void
 }): JSX.Element {
@@ -48,16 +34,21 @@ export default function CaptureControlPage({
   const { health } = useCaptureHealth(5_000, captureSignature)
   const healthOf = (id: string): CaptureSourceInfo | undefined =>
     health?.sources.find(s => s.id === id)
-  // Agent rows land themselves (AgentsPanel). Every other row is found by its
-  // `data-source-id`; the pack and the external list read their state before
-  // they draw, so the row may not exist yet.
-  const agentKind = focusSource?.startsWith('agent-') ? focusSource.slice('agent-'.length) : null
+  // A row is found by its `data-source-id`; the pack and the external list
+  // read their state before they draw, so the row may not exist yet.
+  // The hold outlives the request: reporting the landing clears `focusSource`,
+  // and the groups above the row may still be on their way.
+  const endHold = useRef<(() => void) | null>(null)
+  useEffect(() => () => endHold.current?.(), [])
   useEffect(() => {
-    if (!focusSource || agentKind) return
+    if (!focusSource) return
     const land = (): boolean => {
       const row = document.querySelector<HTMLElement>(`[data-source-id="${focusSource}"]`)
       if (!row) return false
-      landOnSourceRow(row); onFocusHandled?.()
+      landOnSourceRow(row)
+      endHold.current?.()
+      endHold.current = holdSourceRow(row, document.querySelector<HTMLElement>('[data-testid="settings-content"]') ?? document.body)
+      onFocusHandled?.()
       return true
     }
     if (land()) return
@@ -68,105 +59,15 @@ export default function CaptureControlPage({
     return () => { observer.disconnect(); clearTimeout(giveUp) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusSource])
-  // #557: four groups on one page. A jump per group, in page order; the labels
-  // are the group titles, so the buttons need no copy of their own.
-  const groups = useRef<Record<string, HTMLElement | null>>({})
-  const group = (id: string) => (el: HTMLElement | null): void => { groups.current[id] = el }
   return (
     <>
-      <nav aria-label={t(JUMP_NAV)} className="flex flex-wrap gap-1.5">
-        {JUMPS.map(({ id, label }) => (
-          <Button key={id} size="compact" level="quiet" data-testid={`capture-jump-${id}`}
-            onClick={() => groups.current[id]?.scrollIntoView?.({ block: 'start' })}>{t(label)}</Button>
-        ))}
-      </nav>
-      {/* Spec 049: the four-bullet "what every project records" list is gone.
-          It had no control, no state and no link, and it held the first screen
-          of this page. The same four sources are rows in the Dashboard's
-          capture inventory, where they carry whether they are actually feeding
-          the record — which is what an operator came here to find out. */}
-      {/* Optional AI integrations are installed per tool and authorized per project. */}
-      <div ref={group('agents')} className="scroll-mt-4">
-        <AgentsPanel config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenIntegration} focusAgentKind={agentKind} onFocusHandled={onFocusHandled} />
-      </div>
-
-      <div ref={group('screenshot')} data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
-      <FieldGroup title={t('settings.screenshotGroup')}>
-        <div className="flex items-center gap-2 flex-wrap">
-          {[
-            { v: 0, k: 'settings.screenshot.interval.off' },
-            { v: 30, k: 'settings.screenshot.interval.30s' },
-            { v: 60, k: 'settings.screenshot.interval.60s' },
-            { v: 300, k: 'settings.screenshot.interval.5m' }
-          ].map((opt) => (
-            <button
-              key={opt.v}
-              aria-pressed={(config.screenshot?.intervalSec ?? 0) === opt.v}
-              onClick={() => setConfig({ ...config, screenshot: { ...config.screenshot, intervalSec: opt.v } })}
-              className={`px-3 py-1 text-xs rounded ${
-                (config.screenshot?.intervalSec ?? 0) === opt.v
-                  ? 'bg-redlog-elevated text-redlog-text border border-redlog-border'
-                  : 'bg-redlog-elevated text-redlog-text-dim hover:bg-redlog-elevated-hover'
-              }`}
-            >{t(opt.k)}</button>
-          ))}
-        </div>
-
-        {/* The screenshot source is a source like the others: when it last
-            delivered a frame is a fact about the record, not about the
-            switch. */}
-        <SourceLastSeen
-          source={healthOf('screenshot')}
-          active={(config.screenshot?.intervalSec ?? 0) > 0 || config.screenshot?.captureOnCommand === true}
-          t={t}
-        />
-
-        <CheckRow
-          align="start"
-          checked={config.screenshot?.captureOnCommand ?? false}
-          onChange={(on) => setConfig({ ...config, screenshot: { ...config.screenshot, captureOnCommand: on } })}
-          label={t('settings.screenshot.onCommand')}
-        />
-        <details>
-          <summary className="min-h-8 content-center cursor-pointer text-xs text-redlog-text-dim">{t('settings.screenshot.options')}</summary>
-          <div className="space-y-2 pt-2">
-        <Field
-          label={t('settings.jpegQuality')}
-          value={String(config.screenshot?.quality ?? 85)}
-          onChange={(v) => setConfig({ ...config, screenshot: { ...config.screenshot, quality: Math.min(100, Math.max(1, parseInt(v) || 85)) } })}
-          type="number"
-        />
-
-        <label className="text-xs text-redlog-text-dim mt-3 block">{t('settings.screenshot.diffLabel')}</label>
-        <div className="flex items-center gap-2 flex-wrap">
-          {[
-            { v: 0, k: 'settings.screenshot.diff.off' },
-            { v: 5, k: 'settings.screenshot.diff.standard' },
-            { v: 12, k: 'settings.screenshot.diff.major' }
-          ].map((opt) => (
-            <button
-              key={opt.v}
-              aria-pressed={(config.screenshot?.diffThreshold ?? 5) === opt.v}
-              onClick={() => setConfig({ ...config, screenshot: { ...config.screenshot, diffThreshold: opt.v } })}
-              className={`px-3 py-1 text-xs rounded ${
-                (config.screenshot?.diffThreshold ?? 5) === opt.v
-                  ? 'bg-redlog-elevated text-redlog-text border border-redlog-border'
-                  : 'bg-redlog-elevated text-redlog-text-dim hover:bg-redlog-elevated-hover'
-              }`}
-            >{t(opt.k)}</button>
-          ))}
-        </div>
-        <p className="text-xs text-redlog-text-faint mt-2">{t('settings.screenshot.diffHint')}</p>
-
-
-
-
-          </div>
-        </details>
-      </FieldGroup>
-      </div>
-
-      <div ref={group('hostMonitors')} className="scroll-mt-4">
+      {/* What is left once the shell, HTTP and the AI tools have pages of
+          their own: sources that are off unless asked for. Most to least
+          likely to be turned on. The host monitors are one switch for this
+          project; the tools the operator starts by hand are commands to run
+          on this machine; screenshot quality is a value set once, so it is
+          last. The AI tools led this page and were most of its length, under
+          a name ("other capture sources") that did not say they were here. */}
       <CapturePackGroup
         pack="hostMonitors" title={t('settings.packHostMonitors')} hint={t('settings.packHostMonitorsHint')}
         config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins}
@@ -189,12 +90,10 @@ export default function CaptureControlPage({
             onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, ignorePatterns: items } })}
             placeholder={t('settings.fileWatcherIgnorePlaceholder')}
           />
-          <p className="text-xs text-redlog-text-faint">{t('settings.fileWatcherIgnoreHint')}</p>
         </PackMember>
 
         <PackMember
           member="processMonitor" sourceId={MEMBER_HEALTH_ID.processMonitor} title={t('settings.processMonitorGroup')}
-          hint={t('settings.processMonitorEnableHint')}
           health={healthOf(MEMBER_HEALTH_ID.processMonitor)} packOn={config.packs?.hostMonitors === true}
           config={config} setConfig={setConfig} t={t}
         >
@@ -216,20 +115,35 @@ export default function CaptureControlPage({
           config={config} setConfig={setConfig} t={t}
         />
       </CapturePackGroup>
-      </div>
 
 
-      {/* Last, and the one block on this page that is not per project: what
+      {/* The one block on this page that is not per project: what
           the operator wires up on the machine itself. It sits here rather
           than on the Plugins page because the question it answers -- "is
           anything actually recording" -- is this page's question, and because
           what ships with RedLog is not a plugin. */}
-      <div ref={group('external')} className="scroll-mt-4 empty:hidden">
+      <div className="empty:hidden">
         <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
 
-
-
+      <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
+      <FieldGroup title={t('settings.screenshotGroup')}>
+        {/* Ruling 7 (2026-11-12): no timed capture and no capture when a
+            command ends. Screenshots are taken when the operator asks; the
+            quality below is the one setting those use. Nothing is supposed to
+            be arriving on its own, so "nothing received yet" is not said. */}
+        <SourceLastSeen source={healthOf('screenshot')} active={false} t={t} />
+        <NumberField
+          label={t('settings.jpegQuality')}
+          value={config.screenshot?.quality ?? 85}
+          min={1}
+          max={100}
+          onCommit={(n) => setConfig({ ...config, screenshot: { ...config.screenshot, quality: n } })}
+          invalid={t('settings.numberInvalidRange', { min: 1, max: 100 })}
+          pending={t('settings.numberPending')}
+        />
+      </FieldGroup>
+      </div>
     </>
   )
 }

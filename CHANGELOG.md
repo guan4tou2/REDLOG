@@ -5,6 +5,75 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- A new mark carries a title and notes only, on every way of making one: the
+  main window, the HUD, `POST /api/marker` and `redlog-cli mark`. The last two
+  now refuse `severity` and `category` (400, and exit 1 for `--severity` and
+  `--category`). Marks already written keep their severity and category,
+  read as before, and a mark with neither reads as its title alone. A mark's
+  severity can no longer be amended; amendments that changed it are still
+  folded and listed. The transcript's pick buttons, "picked only" and
+  multi-step "copy as Markdown" are removed; copying one step stays
+  (rulings 4 and 5, 2026-11-12; severity amendment, 2026-12-01).
+- Timed screenshots and the screenshot taken when a command ends are removed
+  (ruling 7, 2026-11-12). A project that had an interval set stops producing
+  frames after the upgrade; its `screenshot.intervalSec`, `diffThreshold` and
+  `captureOnCommand` stay in `config.yaml`, unread. Screenshots already
+  recorded are unaffected, and screenshots taken from the shortcut, a marker
+  or `POST /api/screenshot` work as before (#819).
+- The update check at launch is removed: updates are checked only when "Check
+  for updates" is pressed in About. The launch-check switch is gone with it
+  (#819).
+- Air-gap (`network.offline`) switched on while a project is open now stops
+  the NTP queries and the update check at once; before, both kept going until
+  the project was reopened. Switched off again, NTP and anchoring resume as
+  they do at open.
+- A `~/.bashrc` that still holds the block the bash install wrote before
+  2026-09-22 made every new shell print "No such file or directory" and record
+  nothing, and nothing in the app could see the line. Settings ▸ Commands &
+  terminal now names the file and line on the Bash row and removes the block
+  on request; installing or removing the bash hook takes it out as well. Only
+  a line under RedLog's own marker comment is touched, and the old file is not
+  loaded or migrated (#879).
+- After an upgrade that changes the search index's format, the first search
+  no longer stops the app while every saved body is read again (35.7 s on a
+  3,183-body project). The index is rebuilt in the background from the moment
+  the project opens, in short slices; commands and traffic keep being
+  recorded, and a search made meanwhile answers from what is indexed so far
+  and says how many saved items are done. One saved body is still indexed in
+  one piece, so a single very large one can hold the app for as long as it
+  takes to read (#881).
+
+## v0.19.0 — 2026-11-17
+
+Release. Everything merged since v0.18.6 (#490–#804). The full Chinese notes
+are in `docs/RELEASE-v0.19.0.md`; the main lines are:
+
+- Interface rebuilt on the final Stitch designs (Spec 069): project picker,
+  dashboard, activity log and Reader, timeline (standard / swim-lane modes,
+  toolbar, density waveform with a draggable focus window, card rail, bottom
+  detail bar, click to select and double-click to open), evidence, terminal,
+  targets and scope, single-column settings and plugin management, sidebar.
+  Claims the data cannot support were replaced rather than copied (#579–#654,
+  #768–#774, #785).
+- Search and reading: recordings and AI transcripts are searched by default, a
+  multi-word search matches across one exchange, "events around this one", a
+  loot hit read in place, and the Reader says what happened to a command's
+  output (#682, #705, #718, #784, #788, #790).
+- Export and evidence: bundles are sealed and their attachments checked
+  against the chain (bundle v4; an older verifier rejects a v4 bundle, the new
+  one still verifies v3), scope masking covers params, headers, cookies, URL
+  queries and derived rows, the whole project is the default, and the heavy
+  work runs in the export worker (#683, #711, #775, #778, #783).
+- Capture and provenance: every new row records how it arrived and how it got
+  its target; same-millisecond events keep their recorded order; the shell
+  hooks install where the shell reads and print nothing at shell init (#708,
+  #717, #765, #773, #795–#803).
+- Durability and safety: the project writer runs `synchronous=FULL`, an
+  unreadable `config.yaml` stops the open instead of being replaced by
+  defaults, saves are atomic, and an exported profile carries only the scope
+  (an old-shape profile with `network:` is refused) (#721, #725, #751).
+- Platform: Electron 45, xterm 6 (#675, #714).
+
 - Removed `redlog-share-worker/`. Nothing in the app called it, and the
   Settings ▸ Cloud share page the README pointed to no longer exists.
 - Removed the bundled `transparent-proxy` plugin, which rewrote this host's
@@ -83,8 +152,9 @@ for full commit body + generated notes.
   list keeps one line per anomaly; the detail reads five axes — trust, install,
   project, health and what took effect — so a loaded plugin is never shown in a
   single "OK" colour. "No contributions reported yet" is stated as such, never
-  as all-accepted. Wide windows show list and detail side by side; narrow
-  windows swap the list for the detail and offer a back entry (Spec 065).
+  as all-accepted. One column at every width: opening a plugin replaces the
+  list with its detail, and a back entry returns to the list (Spec 065; single
+  column since Spec 069 T019).
 
 ## v0.18.6 — 2026-11-01
 

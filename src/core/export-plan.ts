@@ -1,4 +1,5 @@
 import { capturedContentIsPartial } from './content-contract'
+import { APP_INFERRED_SOURCE } from './interrupted-commands'
 import { classifyScope } from './scope-evaluator'
 import type { ActivitySnapshot } from './activity-contract'
 import { parseQuery } from './query/contract'
@@ -12,6 +13,8 @@ import { isOutOfScope, type ScopeForSanitize } from './scope-sanitize'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
 import { isAttachmentId, storedArtifactOf, type ExportAttachment } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
+import { compareCodeUnits } from './code-unit-order'
+import type { ScopeInForce } from './config'
 
 /**
  * A point-in-time snapshot of both DB tiers' max rowid.
@@ -69,6 +72,10 @@ export interface ExportCounts {
   excludedPersonal: number
   outOfScopeHttpFlows?: number
   maskedOutOfScope: number
+  /** Events with no target whose content the mask replaced: a scope with
+   *  targets was set and masking was on. Absent when zero. */
+  maskedUnclassified?: number
+  /** Events whose data was changed for delivery, by any redaction. */
   sanitized: number
   attachmentsIncluded: number
   attachmentsMissing: number
@@ -102,33 +109,55 @@ export interface ExportAttachmentCounts {
   excludedByOperator: number
 }
 
+/** One measurement over a sequence of Events, fed an Event at a time. The
+ *  export plan reads a project's snapshot from the database, which is the
+ *  expensive part, so every figure it reports is a fold that rides along one
+ *  walk instead of a function that walks the whole project for itself. */
+export interface EventFold<T> {
+  add(event: RedLogEvent): void
+  done(): T
+}
+
+/** Run one fold over Events already in hand. */
+export function foldEvents<T>(fold: EventFold<T>, events: Iterable<RedLogEvent>): T {
+  for (const event of events) fold.add(event)
+  return fold.done()
+}
+
 /** Events whose captured output or body was cut short. The Event is still
  *  exported; the reader needs to know the text they see is not all of it. */
-export function countTruncatedOutputs(events: Iterable<RedLogEvent>): number {
+export function truncatedOutputsFold(): EventFold<number> {
   let count = 0
-  for (const event of events) if (capturedContentIsPartial(event.data)) count++
-  return count
+  return {
+    add: event => { if (capturedContentIsPartial(event.data)) count++ },
+    done: () => count
+  }
 }
 
 /** Terminal recordings among these Events that the app never closed, and the
  *  commands they left running: recovered after a crash, so cut off rather than
- *  finished (#290). */
-export function countInterrupted(events: Iterable<RedLogEvent>): { recordings: number; commands: number } {
+ *  finished (#290). A hooked terminal's command that the app closed because its
+ *  shell was gone counts too (#857). */
+export function interruptedFold(): EventFold<{ recordings: number; commands: number }> {
   let recordings = 0, commands = 0
-  for (const e of events) {
-    if (e.agentType !== 'shell') continue
-    if (e.data.subtype === 'session_end' && e.data.recovered === true) recordings++
-    else if (e.data.subtype === 'command_boundary' && e.data.reason === 'recovered-orphan') commands++
+  return {
+    add: e => {
+      if (e.agentType !== 'shell') return
+      if (e.data.subtype === 'session_end' && e.data.recovered === true) recordings++
+      else if (e.data.subtype === 'command_boundary' && (e.data.reason === 'recovered-orphan' || e.data.source === APP_INFERRED_SOURCE)) commands++
+    },
+    done: () => ({ recordings, commands })
   }
-  return { recordings, commands }
 }
 
 /** Recording pauses among these Events. Counts what the export carries: a
  *  selection that filters system Events out will not show its pauses. */
-export function countPauseWindows(events: Iterable<RedLogEvent>): number {
+export function pauseWindowsFold(): EventFold<number> {
   let count = 0
-  for (const event of events) if (event.agentType === 'system' && event.data.subtype === 'recording_paused') count++
-  return count
+  return {
+    add: event => { if (event.agentType === 'system' && event.data.subtype === 'recording_paused') count++ },
+    done: () => count
+  }
 }
 
 /** `reason` of a `capture_gap` that names none: the AI-source pause gap. */
@@ -145,48 +174,68 @@ const UNSPECIFIED_GAP_REASON = 'unspecified'
  *  A gap the receiver's spool drain marked `intentional` — what it did not
  *  write because it was observed while recording was paused, or came from a
  *  terminal that was not recording — is not a loss and is not counted here.
- *  Only the receiver's own rows (`system`, `source: hook-spool`) are believed
- *  on that: a producer's gap saying `intentional` still counts. */
-export function countCaptureGaps(events: Iterable<RedLogEvent>): CaptureGapCount[] {
+ *  Only the receiver's own rows (`system` with `source: hook-spool`, or with
+ *  `source: api` — the API's refusals while paused, ingest/nesting-ceiling.ts;
+ *  a producer may write no `system` row but a heartbeat,
+ *  external-event-policy.ts) are believed on that: a producer's gap saying
+ *  `intentional` still counts. */
+export function captureGapsFold(): EventFold<CaptureGapCount[]> {
   const byReason = new Map<string, CaptureGapCount>()
-  for (const e of events) {
-    if ((e.agentType !== 'scanner' && e.agentType !== 'system') || e.data.subtype !== 'capture_gap') continue
-    if (e.agentType === 'system' && e.data.source === 'hook-spool' && e.data.intentional === true) continue
-    const reason = typeof e.data.reason === 'string' && e.data.reason ? e.data.reason : UNSPECIFIED_GAP_REASON
-    const row = byReason.get(reason) ?? { reason, gaps: 0, skippedUnits: 0, unknownAmount: 0 }
-    const units = e.data.skipped_units
-    const delivered = reason !== 'delivery-unconfirmed' && e.data.capture_delivery !== 'unknown'
-    row.gaps++
-    if (delivered && typeof units === 'number' && Number.isFinite(units) && units >= 0) row.skippedUnits += units
-    else row.unknownAmount++
-    byReason.set(reason, row)
+  return {
+    add: e => {
+      if ((e.agentType !== 'scanner' && e.agentType !== 'system') || e.data.subtype !== 'capture_gap') return
+      if (e.agentType === 'system' && (e.data.source === 'hook-spool' || e.data.source === 'api') && e.data.intentional === true) return
+      const reason = typeof e.data.reason === 'string' && e.data.reason ? e.data.reason : UNSPECIFIED_GAP_REASON
+      const row = byReason.get(reason) ?? { reason, gaps: 0, skippedUnits: 0, unknownAmount: 0 }
+      const units = e.data.skipped_units
+      const delivered = reason !== 'delivery-unconfirmed' && e.data.capture_delivery !== 'unknown'
+      row.gaps++
+      if (delivered && typeof units === 'number' && Number.isFinite(units) && units >= 0) row.skippedUnits += units
+      else row.unknownAmount++
+      byReason.set(reason, row)
+    },
+    done: () => [...byReason.values()].sort((a, b) => compareCodeUnits(a.reason, b.reason))
   }
-  return [...byReason.values()].sort((a, b) => (a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0))
 }
 
 /** Flows among these Events that have SSE chunks or WebSocket messages and
  *  neither a request nor a response — what a HAR holds in `partialFlows`. */
-export function countPartialHttpFlows(events: Iterable<RedLogEvent>): number {
-  return partialHttpFlowSegments(events).size
+export function partialHttpFlowsFold(): EventFold<number> {
+  const segments = partialHttpFlowSegmentsFold()
+  return { add: segments.add, done: () => segments.done().size }
 }
 
-function partialHttpFlowSegments(events: Iterable<RedLogEvent>, selectedIds: ReadonlySet<string> = new Set(), excluded: (event: RedLogEvent) => boolean = () => false) {
-  const segmented = new Map<string, { first: { timestamp: number; targetId: string | null }; url?: string; selected: boolean; allExcluded: boolean }>()
+/** Exchanges among these Events: flows with a request or a response, a HAR
+ *  entry each. Rows, chunks and stream-only flows are not exchanges. */
+export function httpExchangesFold(): EventFold<number> {
   const exchanged = new Set<string>()
-  for (const event of events) {
-    const flowId = event.data.flow_id
-    if (typeof flowId !== 'string' || !flowId) continue
-    if (event.data.subtype === 'http_response_chunk' || event.data.subtype === 'ws_message') {
-      const row = segmented.get(flowId) ?? { first: { timestamp: event.timestamp, targetId: event.targetId }, selected: false, allExcluded: true }
-      if (event.timestamp < row.first.timestamp) row.first = { timestamp: event.timestamp, targetId: event.targetId }
-      if (row.url === undefined && typeof event.data.url === 'string') row.url = event.data.url
-      row.selected ||= selectedIds.has(event.id)
-      row.allExcluded &&= excluded(event)
-      segmented.set(flowId, row)
-    } else if (event.data.subtype === 'http_request_start' || event.data.subtype === 'http_response') exchanged.add(flowId)
+  const segments = partialHttpFlowSegmentsFold(undefined, undefined, exchanged)
+  return { add: segments.add, done: () => exchanged.size }
+}
+
+type PartialFlowSegments = Map<string, { first: { timestamp: number; targetId: string | null }; url?: string; selected: boolean; allExcluded: boolean }>
+
+function partialHttpFlowSegmentsFold(selectedIds: ReadonlySet<string> = new Set(), excluded: (event: RedLogEvent) => boolean = () => false,
+  exchanged = new Set<string>()): EventFold<PartialFlowSegments> {
+  const segmented: PartialFlowSegments = new Map()
+  return {
+    add: event => {
+      const flowId = event.data.flow_id
+      if (typeof flowId !== 'string' || !flowId) return
+      if (event.data.subtype === 'http_response_chunk' || event.data.subtype === 'ws_message') {
+        const row = segmented.get(flowId) ?? { first: { timestamp: event.timestamp, targetId: event.targetId }, selected: false, allExcluded: true }
+        if (event.timestamp < row.first.timestamp) row.first = { timestamp: event.timestamp, targetId: event.targetId }
+        if (row.url === undefined && typeof event.data.url === 'string') row.url = event.data.url
+        row.selected ||= selectedIds.has(event.id)
+        row.allExcluded &&= excluded(event)
+        segmented.set(flowId, row)
+      } else if (event.data.subtype === 'http_request_start' || event.data.subtype === 'http_response') exchanged.add(flowId)
+    },
+    done: () => {
+      for (const flowId of exchanged) segmented.delete(flowId)
+      return segmented
+    }
   }
-  for (const flowId of exchanged) segmented.delete(flowId)
-  return segmented
 }
 
 /** Stream-only flows a HAR of the HTTP view leaves out. That view is built
@@ -203,7 +252,7 @@ export function countPartialHttpFlowsOutside(
 ): number {
   if (bounds.http?.method || bounds.http?.statusPrefix) return 0
   let outside = 0
-  for (const segments of partialHttpFlowSegments(snapshotEvents, selectedIds, excluded).values()) {
+  for (const segments of foldEvents(partialHttpFlowSegmentsFold(selectedIds, excluded), snapshotEvents).values()) {
     if (segments.selected || segments.allExcluded) continue
     const first = segments.first
     if (bounds.since != null && first.timestamp < bounds.since) continue
@@ -220,18 +269,20 @@ export function countPartialHttpFlowsOutside(
   return outside
 }
 
-export function countReferencedAttachments(events: Iterable<RedLogEvent>): number {
+export function referencedAttachmentsFold(): EventFold<number> {
   const references = new Set<string>()
-  for (const event of events) {
-    if (event.agentType === 'screenshot' && typeof event.data.filename === 'string') references.add(`screenshot:${event.data.filename}`)
-    for (const key of BODY_REF_FIELDS) {
-      const ref = event.data[key]
-      if (ref && typeof ref === 'object' && typeof (ref as { sha256?: unknown }).sha256 === 'string') {
-        references.add(`body:${(ref as { sha256: string }).sha256}`)
+  return {
+    add: event => {
+      if (event.agentType === 'screenshot' && typeof event.data.filename === 'string') references.add(`screenshot:${event.data.filename}`)
+      for (const key of BODY_REF_FIELDS) {
+        const ref = event.data[key]
+        if (ref && typeof ref === 'object' && typeof (ref as { sha256?: unknown }).sha256 === 'string') {
+          references.add(`body:${(ref as { sha256: string }).sha256}`)
+        }
       }
-    }
+    },
+    done: () => references.size
   }
-  return references.size
 }
 
 /** Resolve the bundle's filesystem attachments from the already-approved,
@@ -255,7 +306,7 @@ export function referencedArtifacts(
 export function countExportAttachments(
   projectDir: string,
   events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string> } = {}
+  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; personalScreenshots?: ReadonlySet<string> } = {}
 ): ExportAttachmentCounts {
   const referencedScreenshots = new Set<string>()
   const bodyHashes = new Set<string>()
@@ -272,7 +323,8 @@ export function countExportAttachments(
   for (const event of events) {
     if (event.agentType === 'screenshot') {
       const filename = typeof event.data.filename === 'string' ? event.data.filename : null
-      if (filename && !(options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope))) {
+      if (filename && !options.personalScreenshots?.has(filename)
+        && !(options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope))) {
         referencedScreenshots.add(filename)
       }
     }
@@ -293,6 +345,7 @@ export function countExportAttachments(
   }
   if (fs.existsSync(screenshotsDir)) {
     for (const filename of fs.readdirSync(screenshotsDir)) {
+      if (options.personalScreenshots?.has(filename)) continue
       if (!referencedScreenshots.has(filename) && fs.statSync(path.join(screenshotsDir, filename)).isFile()) {
         if (dropped(`screenshots/${filename}`)) continue
         included++
@@ -333,7 +386,7 @@ export interface ExportScopeSnapshot {
   sourceHash?: string
 }
 
-export interface ExportPlan {
+export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileState'> {
   id: string
   projectId: string
   createdAt: number
@@ -402,7 +455,9 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   return Object.freeze({
     format: request.format,
     subset: Object.freeze({ ...subset }),
-    maskOutOfScope: request.maskOutOfScope !== false,
+    // A format that always masks says so in its plan, so the digest, the
+    // validation and the delivered manifest describe the masked bytes it writes.
+    maskOutOfScope: capabilitiesFor(request.format).scopeMasking === 'always' || request.maskOutOfScope !== false,
     scopeOnly: request.scopeOnly === true,
     scrubPii: request.scrubPii === true,
     excludeAttachments: Object.freeze([...new Set((request.excludeAttachments ?? []).filter(isAttachmentId))].sort()),
@@ -410,7 +465,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   })
 }
 
-interface CreateExportPlanInput {
+interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileState'> {
   projectId: string
   request: NormalizedExportRequest
   snapshot: ExportSnapshot
@@ -439,6 +494,7 @@ export function createExportPlan(
     projectId: input.projectId,
     request: input.request,
     snapshot: input.snapshot,
+    scopeFileState: input.scopeFileState,
     scopeSnapshot,
     counts: input.counts,
     selectedEventIds,
@@ -453,6 +509,8 @@ export function createExportPlan(
     expiresAt: createdAt + (options.ttlMs ?? 15 * 60_000),
     request: input.request,
     snapshot: Object.freeze({ ...input.snapshot }),
+    scopeFile: input.scopeFile,
+    scopeFileState: input.scopeFileState,
     scopeSnapshot: Object.freeze({
       ...scopeSnapshot,
       targets: Object.freeze(scopeSnapshot.targets) as unknown as string[],
@@ -489,15 +547,24 @@ export function planSelectsAny(plan: Pick<ExportPlan, 'selectedEventIds'>, ids: 
   return false
 }
 
-/** The JSON-array digest without materializing the array or its serialized text. */
-export function fingerprintSequence(values: Iterable<unknown>): { digest: string; count: number } {
+/** The JSON-array digest without materializing the array or its serialized
+ *  text, fed a value at a time. */
+export function sequenceFingerprint(): { add(value: unknown): void; done(): { digest: string; count: number } } {
   const hash = createHash('sha256').update('[')
   let count = 0
-  for (const value of values) {
-    if (count++) hash.update(',')
-    hash.update(JSON.stringify(value) ?? 'null')
+  return {
+    add: value => {
+      if (count++) hash.update(',')
+      hash.update(JSON.stringify(value) ?? 'null')
+    },
+    done: () => ({ digest: hash.update(']').digest('hex'), count })
   }
-  return { digest: hash.update(']').digest('hex'), count }
+}
+
+export function fingerprintSequence(values: Iterable<unknown>): { digest: string; count: number } {
+  const fingerprint = sequenceFingerprint()
+  for (const value of values) fingerprint.add(value)
+  return fingerprint.done()
 }
 
 export function fingerprintValue(value: unknown): string {
@@ -555,17 +622,19 @@ export function takeExportSnapshot(): ExportSnapshot {
 }
 
 /** Count exchanges, not request+response rows, against the frozen policy. */
-export function countOutOfScopeHttpFlows(events: Iterable<RedLogEvent>, scope: { targets: string[]; excludeTargets: string[] }): number {
+export function outOfScopeHttpFlowsFold(scope: { targets: string[]; excludeTargets: string[] }): EventFold<number> {
   const flows = new Set<string>()
-  for (const event of events) {
-    const d = event.data
-    if (!['http_request_start', 'http_response', 'http_response_chunk'].includes(String(d.subtype)) || typeof d.flow_id !== 'string' || typeof d.url !== 'string') continue
-    try {
-      const url = new URL(d.url)
-      if (!['http:', 'https:'].includes(url.protocol)) continue
-      const state = classifyScope(url.hostname, scope).status
-      if (state === 'out-of-scope' || state === 'excluded') flows.add(d.flow_id)
-    } catch { /* malformed target is unknown, not outside scope */ }
+  return {
+    add: event => {
+      const d = event.data
+      if (!['http_request_start', 'http_response', 'http_response_chunk'].includes(String(d.subtype)) || typeof d.flow_id !== 'string' || typeof d.url !== 'string') return
+      try {
+        const url = new URL(d.url)
+        if (!['http:', 'https:'].includes(url.protocol)) return
+        const state = classifyScope(url.hostname, scope).status
+        if (state === 'out-of-scope' || state === 'excluded') flows.add(d.flow_id)
+      } catch { /* malformed target is unknown, not outside scope */ }
+    },
+    done: () => flows.size
   }
-  return flows.size
 }

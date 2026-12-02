@@ -2,7 +2,7 @@
 //
 // One Escape closes one layer. Every dialog below listened for Escape on the
 // window, and so did the Timeline inspector behind them, so one press with the
-// Export dialog (or a confirm, or the marker dialog) open over an open
+// Export dialog (or a confirm, or the mark row) open over an open
 // inspector closed both. The replay drawer closed on any Escape anywhere.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,7 @@ function plan(request: ExportRequest): ResolvedExportPlan {
   return {
     id: 'p', fingerprint: 'p', expiresAt: Date.now() + 60_000,
     request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1 },
     counts: { examined: 1, included: 1, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }
@@ -90,30 +91,31 @@ describe('one Escape closes one layer', () => {
     await waitFor(() => expect(body()).toBeNull())
   })
 
-  it('the marker dialog over the inspector, with and without a draft', async () => {
+  it('the mark row over the inspector, with a draft and without', async () => {
     const onClose = vi.fn()
     const ui = await inspectorOpen(<EventMarker onClose={onClose} />)
-    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true))
-    // Escape is pressed with focus on one of the dialog's buttons, not in its
+    const row = (): HTMLElement => screen.getByTestId('mark-line')
+    await waitFor(() => expect(row().contains(document.activeElement)).toBe(true))
+    // Escape is pressed with focus on one of the row's buttons, not in its
     // title field: the Timeline ignores every key typed into a field, so an
     // Escape from there never reached it and this case passed with both
     // layers removed.
     const onButton = (): void => {
-      const button = screen.getByRole('dialog').querySelector('button')!
+      const button = row().querySelector('button')!
       act(() => { button.focus() })
       expect(document.activeElement).toBe(button)
       esc()
     }
-    // A typed draft is kept — and that Escape must not fall through to the inspector either.
-    fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: 'draft' } })
-    onButton()
-    expect(onClose).not.toHaveBeenCalled()
-    expect(body()).not.toBeNull()
-    fireEvent.change(screen.getByRole('dialog').querySelector('input')!, { target: { value: '' } })
+    // A typed draft is kept by the owner, and that Escape must not fall through to the inspector.
+    fireEvent.change(row().querySelector('input')!, { target: { value: 'draft' } })
     onButton()
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(body()).not.toBeNull()
-    // The dialog's owner unmounts it; the next Escape is the inspector's.
+    fireEvent.change(row().querySelector('input')!, { target: { value: '' } })
+    onButton()
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(body()).not.toBeNull()
+    // The row's owner unmounts it; the next Escape is the inspector's.
     ui.rerender(<I18nProvider><FilterProvider><TimelinePanel /></FilterProvider></I18nProvider>)
     esc()
     await waitFor(() => expect(body()).toBeNull())

@@ -6,6 +6,14 @@
 **Input**: #225. An operator writing up an engagement had no way to mark the
 steps that mattered, or to copy one with enough context to cite it.
 
+> **Superseded picks (2026-11-12 ruling 4, carried out 2026-12-01):** the pick
+> buttons, "picked only" and the multi-step "copy as Markdown" are removed, so
+> User Story 1 and FR-001 no longer describe the product. The transcript no
+> longer shows a badge for a step an old pick mark cites; a pick written
+> before is an ordinary mark with a category and is read as one. User Story 2
+> (copy one step), FR-002 and FR-003 stand, except that a single step is the
+> only copy and nothing clips its output.
+
 > Written after the change merged. The behaviour, tests and code already existed; the RED record below re-ran this feature's tests against the commit before it on 2026-09-30.
 
 ## User Scenarios & Testing

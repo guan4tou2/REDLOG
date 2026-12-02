@@ -4,12 +4,11 @@
 // Seventy-eight files used to guard their imports like this:
 //
 //   try { db = await import('../src/core/db/index'); … ; available = true }
-//   catch { /* better-sqlite3 not built for this Node ABI */ }
+//   catch { /* assume the native binding could not load */ }
 //   describe.skipIf(!available)(…)
 //
-// The catch cannot tell "the native module was built for Electron" (fine on a
-// laptop after electron-rebuild) from "a src module threw while loading" (the
-// missing-import ReferenceError CLAUDE.md describes). Both turned the whole
+// A broken native install and an exception while loading a src module
+// (the missing-import ReferenceError CLAUDE.md describes) both turned the whole
 // file grey, and the run stayed green. Now the file asks for the capability,
 // the probe tests that capability and nothing else, and the import of the code
 // under test sits outside any try:
@@ -49,13 +48,15 @@ export type Capability =
   | 'bash'
   | 'zsh'
   | 'pwsh'
+  | 'python'
   | 'python-cryptography'
   | 'pty'
   | 'listen'
+  | 'electron-runtime'
 
 export const CAPABILITIES: readonly Capability[] = [
   'better-sqlite3', 'built-renderer', 'built-main', 'posix-shell', 'bash', 'zsh', 'pwsh',
-  'python-cryptography', 'pty', 'listen'
+  'python', 'python-cryptography', 'pty', 'listen', 'electron-runtime'
 ]
 
 export type Expectation = 'required' | 'absent' | 'unknown'
@@ -91,6 +92,20 @@ function nodeChild(script: string): { ok: boolean; out: string } {
 
 const NATIVE_ABSENT = /NODE_MODULE_VERSION|Could not locate the bindings file|Module did not self-register|was compiled against a different Node\.js version|not a valid Win32 application|invalid ELF header|mach-o|wrong architecture/i
 
+function probeBuildArtifacts(artifacts: string[]): Probe {
+  const missing = artifacts.filter((file) => !fs.existsSync(path.join(ROOT, file)))
+  return missing.length
+    ? { ok: false, detail: `${missing.join(', ')} missing; run \`npm run build\`` }
+    : { ok: true, detail: artifacts.join(', ') }
+}
+
+// The artifacts pretest prepares. Bundle integrity additionally needs the app entry.
+const UNIT_BUILD_ARTIFACTS = ['out/optional-ai', 'out/main/export-worker.js']
+
+export function probeUnitBuild(): Probe {
+  return probeBuildArtifacts(UNIT_BUILD_ARTIFACTS)
+}
+
 const PROBES: Record<Capability, () => Probe> = {
   'better-sqlite3': () => {
     try {
@@ -100,7 +115,7 @@ const PROBES: Record<Capability, () => Probe> = {
     } catch (e) {
       const err = e as NodeJS.ErrnoException
       if (err.code === 'ERR_DLOPEN_FAILED' || NATIVE_ABSENT.test(err.message)) {
-        return { ok: false, detail: `native binding not built for this Node (${err.message.split('\n')[0]}); \`npm test\` rebuilds it` }
+        return { ok: false, detail: `could not load the native binding (${err.message.split('\n')[0]}); check the runtime Node-API version, then run \`npm install\`` }
       }
       throw e
     }
@@ -110,9 +125,7 @@ const PROBES: Record<Capability, () => Probe> = {
       .filter((p) => !fs.existsSync(path.join(ROOT, p)))
     return missing.length ? { ok: false, detail: `${missing.join(', ')} missing; run \`npm run build\`` } : { ok: true, detail: 'out/renderer' }
   },
-  'built-main': () => fs.existsSync(path.join(ROOT, 'out/main/index.js'))
-    ? { ok: true, detail: 'out/main/index.js' }
-    : { ok: false, detail: 'out/main/index.js missing; run `npm run build`' },
+  'built-main': () => probeBuildArtifacts(['out/main/index.js', ...UNIT_BUILD_ARTIFACTS]),
   'posix-shell': () => {
     if (process.platform === 'win32') return { ok: false, detail: 'win32' }
     const r = run('/bin/sh', ['-c', 'exit 0'])
@@ -121,9 +134,16 @@ const PROBES: Record<Capability, () => Probe> = {
   bash: () => { const r = run('bash', ['-c', 'echo "$BASH_VERSION"']); return { ok: r.ok && r.out !== '', detail: r.out } },
   zsh: () => { const r = run('zsh', ['-c', 'echo "$ZSH_VERSION"']); return { ok: r.ok && r.out !== '', detail: r.out } },
   pwsh: () => { const r = run('pwsh', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()']); return { ok: r.ok, detail: r.out } },
+  python: () => {
+    for (const py of ['python3', 'python']) {
+      const r = run(py, ['--version'])
+      if (r.ok) return { ok: true, detail: `${py}: ${r.out}` }
+    }
+    return { ok: false, detail: 'no python3 or python on PATH' }
+  },
   'python-cryptography': () => {
     for (const py of ['python3', 'python']) {
-      const r = run(py, ['-c', 'import cryptography; print(cryptography.__version__)'])
+      const r = run(py, ['-I', '-c', 'import cryptography; print(cryptography.__version__)'])
       if (r.ok) return { ok: true, detail: `${py}: cryptography ${r.out}` }
     }
     return { ok: false, detail: 'no python3/python that imports cryptography' }
@@ -141,6 +161,16 @@ const PROBES: Record<Capability, () => Probe> = {
       "s.listen(0, '127.0.0.1', () => s.close(() => process.exit(0)))"
     )
     return { ok: r.ok, detail: r.ok ? '127.0.0.1:0' : r.out }
+  },
+  // The Electron binary npm installed, run as plain Node (no window): the
+  // runtime the app ships, for behaviour that differs from the Node running
+  // Vitest (its ICU, its TextDecoder).
+  'electron-runtime': () => {
+    let bin: unknown
+    try { bin = nodeRequire('electron') } catch (e) { return { ok: false, detail: `electron not installed (${(e as Error).message.split('\n')[0]})` } }
+    if (typeof bin !== 'string' || !fs.existsSync(bin)) return { ok: false, detail: 'electron binary not downloaded' }
+    const r = spawnSync(bin, ['-e', 'process.stdout.write(process.versions.electron)'], { encoding: 'utf8', timeout: 30_000, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+    return r.status === 0 && r.stdout ? { ok: true, detail: `electron ${r.stdout}` } : { ok: false, detail: `${bin} did not run as Node: ${r.error?.message ?? r.stderr?.split('\n')[0] ?? `exit ${r.status}`}` }
   }
 }
 

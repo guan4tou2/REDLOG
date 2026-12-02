@@ -1,5 +1,6 @@
+import { isPersonalDomain } from './scope-evaluator'
 import { getSanitizedFields } from './sanitize'
-import { scopeMaskReplacements, isOutOfScope, isUnclassifiedScope, isPersonalDomain, type ScopeForSanitize } from './scope-sanitize'
+import { scopeMaskReplacements, isOutOfScope, isUnclassifiedScope, type ScopeForSanitize } from './scope-sanitize'
 import type { RedLogEvent } from './db/events'
 import { withoutRowId } from './db/event-types'
 
@@ -39,9 +40,8 @@ export const BODY_REF_FOR: Record<string, string> = {
 
 /** The body-store pointers an out-of-scope or unclassified event must not carry
  *  out, whether or not it has a preview to mask beside them (#489). A large
- *  binary body is stored as `response_body_ref` alone: nothing in
- *  SCOPE_SANITIZED_FIELDS is present, `scopeMaskReplacements` masks nothing,
- *  and a ref left in place is how a consumer that follows it (HAR's
+ *  binary body is stored as `response_body_ref` alone: there is no body
+ *  field for `scopeMaskReplacements` to mask, and a ref left in place is how a consumer that follows it (HAR's
  *  readBody) fetches the whole out-of-scope body. Returns the ref keys present
  *  on `data`; empty when the event is in scope. */
 export function scopeBodyRefsToDrop(
@@ -51,6 +51,17 @@ export function scopeBodyRefsToDrop(
 ): string[] {
   if (!isOutOfScope(targetId, scope) && !isUnclassifiedScope(targetId, scope)) return []
   return [...new Set(Object.values(BODY_REF_FOR))].filter((ref) => ref in data)
+}
+
+/** Whether scope masking rewrites anything on this event: a masked field, or a
+ *  body-store pointer it drops. False for an in-scope event, and for an
+ *  out-of-scope or unclassified one that carries nothing to mask. */
+export function scopeMaskChanges(
+  data: Record<string, unknown>,
+  targetId: string | null | undefined,
+  scope: ScopeForSanitize | undefined
+): boolean {
+  return scopeMaskReplacements(data, targetId, scope) !== null || scopeBodyRefsToDrop(data, targetId, scope).length > 0
 }
 
 export interface RedactExportOpts {
@@ -70,8 +81,8 @@ export function redactEventForExport(e: RedLogEvent, scopeOrOpts?: ScopeForSanit
 
   if (doNotExportIds?.has(e.id)) return null
 
-  // Personal/local traffic: always dropped — these rows should never leave
-  // the local machine regardless of export mode (merge or delivery).
+  // Drop targets classified as personal/local by the supplied policy.
+  // Project scope inclusion takes precedence over personal/local rules.
   if (isPersonalDomain(e.targetId, scope)) return null
 
   const maskedFields: string[] = []

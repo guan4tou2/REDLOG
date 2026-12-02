@@ -5,10 +5,12 @@ import { removeHookWithUndo } from '../../lib/hookRemoval'
 import { RecordTerminalFlow } from '../RecordTerminalFlow'
 import { RuntimePreparation } from '../CapturePreparation'
 import { shellNameForHook } from '../../lib/terminalActivation'
+import { shellAdapterFilename } from '../../../../core/shell-flavour'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
 import { useReadState } from '../../lib/readState'
 import { SetupAndTeardown } from './ManualStepList'
 import { Button } from '../Button'
+import { toast } from '../Toast'
 import { ToolProfileCards, type ToolPolicyView } from './ToolProfileCards'
 
 // Built-in hooks describe themselves in English in hooks-manager (main
@@ -47,6 +49,30 @@ function TerminalModeNote({ policy, t }: {
   )
 }
 
+/** A shell the built-in terminal lists, as `terminal.shells()` returns it.
+ *  The IPC sends the whole ShellOption from core/shell-catalog.ts, `command`
+ *  included; the renderer's declared type keeps only what the picker draws. */
+interface ListedShell {
+  id: string
+  label: string
+  flavour: 'powershell' | 'posix' | 'none'
+  command?: string
+}
+
+/** The operator's own shell, when RedLog has no hook file for it, labelled as
+ *  the picker labels it; else null. Only the login shell (`$SHELL`, the
+ *  catalogue's `default` entry) is judged: the list also holds every shell
+ *  installed on the machine, and `/bin/sh` is on all of them, so naming those
+ *  would put the line on every page. `shellAdapterFilename` is the rule the
+ *  built-in terminal uses to decide whether to source a hook, so a shell named
+ *  here really does record nothing. The executable decides rather than
+ *  `flavour`: the catalogue calls `sh` POSIX, but no sh adapter ships. */
+function unhookedLoginShell(shells: readonly ListedShell[]): string | null {
+  const own = shells.find((shell) => shell.id === 'default')
+  if (!own || shellAdapterFilename(own.command ?? own.label) !== null) return null
+  return own.label
+}
+
 export default function HooksPanel({ hooks, setHooks, t }: {
   hooks: HookInfo[]
   setHooks: (h: HookInfo[] | ((prev: HookInfo[]) => HookInfo[])) => void
@@ -66,6 +92,13 @@ export default function HooksPanel({ hooks, setHooks, t }: {
     const api = window.redlog.hooks
     return await api.terminalPolicy?.() ?? null
   })
+  // The picker's own list, not a new probe: its `default` entry is the login
+  // shell ($SHELL).
+  const shells = useReadState(async (): Promise<ListedShell[]> => {
+    const found = await window.redlog?.terminal?.shells?.()
+    return Array.isArray(found) ? found : []
+  })
+  const unhooked = unhookedLoginShell(shells.state.value ?? [])
   useRevalidateOnFocus(() => { read.retry(); policy.retry() })
 
   const selectApp = async (value: string): Promise<void> => {
@@ -91,6 +124,22 @@ export default function HooksPanel({ hooks, setHooks, t }: {
     removeHookWithUndo(hook.id, t, { hide: show(false), restore: show(true), refresh: read.retry })
   }
 
+  // #879. At once, with no undo window: that is for switching a working
+  // source off by mistake, and this line names a file RedLog stopped shipping.
+  const removeRetired = async (hook: HookInfo): Promise<void> => {
+    const failed = (detail?: string): void => toast(t('settings.hookRetiredRemoveFailed'), {
+      type: 'error', why: t('settings.hookFailedWhy'), detail
+    })
+    try {
+      const r = await window.redlog.hooks.removeRetiredLines(hook.id)
+      if (!r.success) failed(r.message)
+    } catch (e) {
+      failed(e instanceof Error ? e.message : String(e))
+    } finally {
+      read.retry()
+    }
+  }
+
   const platform = (window as { redlog?: { platform?: string } }).redlog?.platform
   const builtinHooks = hooks.filter((hook) => hook.builtin && hook.id !== 'mitmproxy')
   const otherHooks = builtinHooks.filter((hook) => isForeignShellHook(hook, platform))
@@ -99,6 +148,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
   // A function that returns JSX, called below — not a component, so nothing
   // remounts. The same row serves the main list and the "other platforms" group.
   const renderRow = (hook: HookInfo): JSX.Element => {
+      const name = hook.id === 'shell-bash' && platform === 'win32' ? t('settings.hookName.gitBash') : hook.name
       const isManual = hook.installMethod === 'manual' && !hook.stepsAreOptional
       const hasSteps = !!hook.manualSteps?.length
       const isOpen = expanded === hook.id
@@ -106,7 +156,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
         <div
           key={hook.id}
           className={`flex min-w-0 flex-col rounded border ${
-            hook.available ? 'border-redlog-border bg-redlog-surface/50'
+            hook.available || hook.retiredLines?.length ? 'border-redlog-border bg-redlog-surface/50'
               : isManual ? 'border-redlog-border bg-redlog-surface/30 opacity-75'
               : 'border-redlog-border bg-redlog-surface/20 opacity-50'
           }`}
@@ -114,7 +164,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
           <div className="flex flex-wrap items-center gap-gap p-3">
             <div className="min-w-0 flex-1 basis-48">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-redlog-text">{hook.name}</span>
+                <span className="text-sm font-medium text-redlog-text">{name}</span>
                 {hook.installed && (
                   <span className="text-xs bg-green-900/50 text-green-400 px-1.5 py-0.5 rounded">
                     {t('settings.shellInstalled')}
@@ -159,10 +209,24 @@ export default function HooksPanel({ hooks, setHooks, t }: {
             )}
             </div>
           </div>
+          {!!hook.retiredLines?.length && (
+            <div data-testid={`hook-retired-${hook.id}`} className="flex flex-wrap items-center gap-2 px-3 pb-3">
+              <div role="status" className="min-w-0 flex-1 basis-48 text-xs text-amber-400">
+                {hook.retiredLines.map((ref) => (
+                  <p key={`${ref.file}:${ref.line}`} className="break-all">
+                    {t('settings.hookRetiredLine', { file: ref.file, line: ref.line })}
+                  </p>
+                ))}
+              </div>
+              <Button size="compact" onClick={() => { void removeRetired(hook) }}>
+                {t('settings.hookRetiredRemove')}
+              </Button>
+            </div>
+          )}
           {connecting === hook.id && !preparing && (
             <div id={`hook-connection-${hook.id}`} className="min-w-0 px-3 pb-3">
               <RecordTerminalFlow key={connecting}
-                target={{ kind: 'host', hookId: connecting, label: hook.name }}
+                target={{ kind: 'host', hookId: connecting, label: name }}
                 onInstalled={read.retry} onPrepare={() => setPreparing('commands')} />
             </div>
           )}
@@ -230,6 +294,12 @@ export default function HooksPanel({ hooks, setHooks, t }: {
         <div className="space-y-3">
           {mainHooks.map((hook) => renderRow(hook))}
         </div>
+        <p className="text-xs text-redlog-text-dim mt-3 break-words">{t('settings.hookTokenStaysHere')}</p>
+        {unhooked && (
+          <p data-testid="hook-shell-unhooked" className="text-xs text-redlog-text-dim mt-2 break-words">
+            {t('settings.hookShellUnsupported', { shell: unhooked })}
+          </p>
+        )}
         {otherHooks.length > 0 && (
           <details data-testid="hooks-other-platforms" className="mt-3">
             <summary className="text-xs text-redlog-text-faint cursor-pointer">

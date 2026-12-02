@@ -71,7 +71,7 @@ test.describe.serial('project-flow: project flow', () => {
       ['3', 'timeline'],
       ['4', 'http_history'],
       ['5', 'targets'],
-      ['6', 'screenshots'],
+      ['6', 'evidence'],
       ['7', 'terminal'],
       ['1', 'dashboard'],
       ['9', 'settings']
@@ -118,7 +118,7 @@ test.describe.serial('view-reachability', () => {
   // control exists and that pressing it lands there. A view that can only be
   // reached by typing its name is not reachable.
   test('the seven daily workspaces each have a sidebar control', async () => {
-    for (const view of ['dashboard', 'search', 'timeline', 'http_history', 'targets', 'screenshots', 'terminal']) {
+    for (const view of ['dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal']) {
       const button = page.locator(`nav [data-view-btn="${view}"]`).first()
       await expect(button, `${view} has no sidebar row`).toBeVisible()
       await button.click()
@@ -135,11 +135,13 @@ test.describe.serial('view-reachability', () => {
     await expect(viewRoot()).toHaveAttribute('data-view', 'timeline')
   })
 
-  test('the activity page names itself, its time zone and offers a source filter', async () => {
+  test('the activity page names itself, offers source kinds, and the status bar names the time zone', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await expect(page.getByTestId('activity-title')).toHaveText('Activity')
-    await expect(page.getByTestId('activity-zone')).toContainText(/Time zone: (UTC|local \(UTC[+-]\d)/)
-    await expect(page.getByTestId('activity-source')).toHaveValue('')
+    // 2026-11-18: the zone left the page header for the status bar (wide only).
+    await expect(page.getByTestId('statusbar-zone')).toHaveText(/^(UTC|local \(UTC[+-]\d)/)
+    await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['Commands', 'AI', 'Files', 'Markers'])
+    await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveCount(0)
     // The collapsed "more filters" entrance is the existing shared FilterBar.
     await expect(page.getByRole('button', { name: /Filters?/ }).first()).toHaveAttribute('aria-expanded', 'false')
   })
@@ -174,8 +176,16 @@ test.describe.serial('view-reachability', () => {
   })
 
   test('evidence shares a heading and counted tabs, and each page opens with its own controls', async () => {
-    await page.locator('nav [data-view-btn="screenshots"]').first().click()
+    await page.locator('nav [data-view-btn="evidence"]').first().click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     const header = page.getByTestId('evidence-header')
+    // Verification first (three standing rows), then the count line and the export block.
+    await expect(page.getByTestId('evidence-standing')).toBeVisible()
+    await expect(page.getByTestId('evidence-count-link')).toBeVisible()
+    await expect(page.getByTestId('evidence-export-button')).toBeVisible()
+    await page.locator('[data-view-btn="screenshots"][role="tab"]').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
+    await expect(page.getByTestId('evidence-standing')).toHaveCount(0)
     await expect(header.getByRole('heading', { level: 1 })).toHaveText('Evidence')
     // Screenshots and bookmarks are counted over the project; loot has no second number.
     await expect(page.getByTestId('tab-count-screenshots')).toBeVisible()
@@ -184,7 +194,7 @@ test.describe.serial('view-reachability', () => {
     await page.locator('[data-view-btn="loot"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'loot')
     await expect(header).toBeVisible()
-    await expect(page.getByTestId('loot-disclaimer')).toContainText('does not mean the credential works')
+    await expect(page.getByTestId('loot-disclaimer')).toContainText('does not mean a credential is valid')
     await page.locator('[data-view-btn="bookmarks"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'bookmarks')
     await expect(header).toBeVisible()
@@ -192,17 +202,12 @@ test.describe.serial('view-reachability', () => {
     await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
   })
 
-  test('the terminal names itself, explains its two capture tracks, and shows the active pane\'s state line', async () => {
+  test('the terminal opens on its tab strip, with no page header or status row, and the tab carries the pane\'s state', async () => {
     await page.locator('nav [data-view-btn="terminal"]').first().click()
-    await expect(page.getByTestId('terminal-header').getByRole('heading', { level: 1 })).toHaveText('Terminal')
-    await expect(page.getByTestId('terminal-session-meta')).toBeVisible()
-    await expect(page.getByTestId('terminal-meta-screen')).toBeVisible()
-    await page.getByTestId('terminal-about-open').click()
-    const about = page.getByTestId('terminal-about')
-    await expect(about).toContainText('Screen recording (.cast)')
-    await expect(about).toContainText('Command events (shell hook)')
-    await page.keyboard.press('Escape')
-    await expect(about).toHaveCount(0)
+    await expect(page.getByTestId('terminal-tabs')).toBeVisible()
+    await expect(page.getByTestId('terminal-header')).toHaveCount(0)
+    await expect(page.getByTestId('terminal-session-meta')).toHaveCount(0)
+    await expect(page.getByTestId('terminal-tab-state').first()).toBeVisible()
   })
 
   test('the dashboard names itself, keeps shortcuts folded, and shows relay nodes only as a read of its own', async () => {
@@ -227,7 +232,10 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('ip-status-card')).toBeVisible()
     await expect(page.getByTestId('ip-status-card')).not.toContainText('→')
     // Layout blocks from the Stitch draft: the record summary's breakdown and the project summary's scope row.
-    await expect(page.getByTestId('dashboard-freshness-note')).toBeVisible()
+    await expect(page.getByTestId('dashboard-freshness-note')).toHaveCount(0)
+    // The age cell is where freshness is stated now. It is empty until its source
+    // has reported, and an empty cell has no box, so this asserts it is there.
+    await expect(page.getByTestId('capture-core-commands-age')).toHaveCount(1)
     await expect(page.getByTestId('dashboard-record-total')).toBeVisible()
     await expect(page.getByTestId('dashboard-record-summary')).toContainText('Local-only events (outside the hash chain)')
     await expect(page.getByTestId('dashboard-scope-state')).toHaveText('Not set')
@@ -532,7 +540,7 @@ test.describe('project-rename', () => {
       await expect(titleBar).toContainText('rename-before')
       expect(await page.evaluate(() => window.redlog.project.active())).toMatchObject({ id: project.id, name: 'rename-before' })
 
-      const marker = (title: string) => page.evaluate((t) => window.redlog.marker.create({ title: t, notes: '', severity: 'info', category: 'custom' }), title)
+      const marker = (title: string) => page.evaluate((t) => window.redlog.marker.create({ title: t, notes: '' }), title)
       const before = await marker('before rename')
       expect(before?.engagementId).toBe(project.id)
 
@@ -654,7 +662,8 @@ test.describe('uiux-convergence (terminal font shortcuts)', () => {
     await terminal.focus()
     await page.keyboard.press(`${mod}+=`)
     await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('redlog-terminal-fontsize')))).toBe(14)
-    await page.getByRole('button', { name: 'Search buffer', exact: true }).click()
+    // Find is a shortcut, not a button on the strip.
+    await page.keyboard.press(`${mod}+f`)
     await page.getByPlaceholder('Search terminal buffer… Enter = next, Shift+Enter = previous', { exact: true }).focus()
     await page.keyboard.press(`${mod}+-`)
     expect(await page.evaluate(() => Number(localStorage.getItem('redlog-terminal-fontsize')))).toBe(14)

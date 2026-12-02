@@ -76,6 +76,20 @@ function digestEvents(outDir: string): Array<{ count: number; sha256: string }> 
     .filter(d => d.subtype === 'logged_tier_digest')
 }
 const python = ['python3', 'python'].find(bin => spawnSync(bin, ['--version']).status === 0)
+/** Spec 071 review A: the stamps of the digest and the seal this export wrote
+ *  (the last of each in its events.jsonl), as stored. Both are written in main
+ *  — the digest by exportBundle or export-direct-bundle, the seal by
+ *  writeExportSeal, on the worker path from the worker's message — and both
+ *  are rows the API request caused, so they carry its door. */
+function exportStamps(outDir: string): Array<Record<string, unknown>> {
+  const rows = lines(path.join(outDir, 'events.jsonl'))
+  const last = (subtype: string) => rows.filter(r => JSON.parse(r.data as string).subtype === subtype).at(-1)!
+  return ['logged_tier_digest', 'export_sealed'].map(subtype => {
+    const stored = getDB().prepare('SELECT data FROM events WHERE id=?').get(last(subtype).id) as { data: string }
+    return { subtype, ...(JSON.parse(stored.data) as { _ingest: Record<string, unknown> })._ingest }
+  })
+}
+const API_DOOR = { door: 'legacy-api', producer: 'legacy', auth: 'bearer' }
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-apibundle-db-'))
@@ -104,6 +118,8 @@ describe('POST /api/export/bundle', () => {
     expect(bundleExport.exportBundle).toHaveBeenCalledTimes(1)
     expect(events.loggedTierDigest).toHaveBeenCalledTimes(1)
     expect(digestEvents(r.json().outDir as string)).toHaveLength(1)
+    expect(exportStamps(r.json().outDir as string)).toEqual([
+      expect.objectContaining({ subtype: 'logged_tier_digest', ...API_DOOR }), expect.objectContaining({ subtype: 'export_sealed', ...API_DOOR })])
   })
 
   it('with an exporter, scans in the worker, inserts the digest here, and stays inside both boundaries', async () => {
@@ -158,6 +174,8 @@ describe('POST /api/export/bundle', () => {
     expect(manifest.chainHead.eventCount).toBe(ids.length - 1)
     expect(manifest.tiers.logged).toBe(before.logged)
     expect(manifest.evidence.kind).toBe('complete-chain')
+    expect(exportStamps(outDir)).toEqual([
+      expect.objectContaining({ subtype: 'logged_tier_digest', ...API_DOOR }), expect.objectContaining({ subtype: 'export_sealed', ...API_DOOR })])
 
     if (python) {
       const v = spawnSync(python, [path.resolve('tools/redlog-verify.py'), '--hash-only', outDir], { encoding: 'utf8' })
@@ -192,6 +210,35 @@ describe('POST /api/export/bundle', () => {
       const manifest = r.json().manifest as { tiers: { loggedDigest: unknown } }
       expect(digestEvents(r.json().outDir as string).at(-1)).toMatchObject(manifest.tiers.loggedDigest as object)
     }
+  }, 60_000)
+
+  it('drops personal flows from HAR and worker bundles unless they are in scope', async () => {
+    const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
+    const personal = 'personal.export.test', work = 'work.export.test'
+    saveConfig(dir, { ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, targets: [work], personalDomains: ['*.export.test'] } })
+    try {
+      const ids = new Map<string, string>()
+      for (const targetId of [personal, work]) {
+        const row = events.insertEvent('scanner', {
+          subtype: 'http_request_start', flow_id: targetId, method: 'GET', url: `https://${targetId}/request`
+        }, { targetId, engagementId: 'eng', operatorId: 'op-primary' })
+        expect(row).not.toBeNull()
+        ids.set(targetId, row!.id)
+      }
+      api.configureApi({ engagementId: 'eng', operatorId: 'op-primary', bundleExporter: createDirectBundleExporter(runExportTask, project) })
+      const har = await call('GET', '/api/export/har')
+      expect(har.status).toBe(200)
+      const { log } = har.json() as { log: { entries: Array<{ _redlog: { flowId: string } }> } }
+      expect(log.entries.map(entry => entry._redlog.flowId)).toEqual([work])
+
+      const bundle = await call('POST', '/api/export/bundle')
+      expect(bundle.status).toBe(201)
+      const { outDir, manifest } = bundle.json() as { outDir: string; manifest: { personalDropped: number; evidence: { kind: string } } }
+      const exported = lines(path.join(outDir, 'events_logged.jsonl')).map(row => row.id)
+      expect(exported).not.toContain(ids.get(personal))
+      expect(exported).toContain(ids.get(work))
+      expect(manifest).toMatchObject({ personalDropped: 1, evidence: { kind: 'projection' } })
+    } finally { fs.rmSync(path.join(dir, 'config.yaml'), { force: true }) }
   }, 60_000)
 
   it('a failing stage answers the generic 500, with the stack only in console.error', async () => {

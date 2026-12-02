@@ -115,18 +115,24 @@ test.describe.serial('personal-traffic-visibility: personal traffic visibility',
 
   test('hides personal targets by default and reveals them with one filter control', async () => {
     await page.getByTestId('search-input').fill('traffic-canary')
-    await expect(page.getByText('→ 10.10.10.5')).toBeVisible()
-    await expect(page.getByText('→ 127.0.0.1')).toHaveCount(0)
+    // The raw-event row's target column, by its whole text: each marker's
+    // title holds the address too ("traffic-canary 10.10.10.5"), which is not
+    // the column. Within the rows (role option): the other reading stays
+    // mounted behind this one and has a target column of its own.
+    const target = (address: string) => page.getByRole('option').getByText(address, { exact: true })
+    await expect(target('10.10.10.5')).toBeVisible()
+    await expect(target('127.0.0.1')).toHaveCount(0)
 
     const visibility = page.getByRole('button', { name: 'Non-work hidden' })
     await expect(visibility).toBeVisible()
     await visibility.click()
 
-    await expect(page.getByText('→ 127.0.0.1')).toBeVisible()
+    await expect(target('127.0.0.1')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Non-work visible' })).toBeVisible()
     await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+k`)
     await page.getByRole('dialog').getByRole('combobox').fill('Loot')
-    await page.getByRole('option').filter({ hasText: 'Loot' }).click()
+    // By id: a query also lists settings rows whose text contains "Loot".
+    await page.locator('[data-command-id="nav:loot"]').click()
     await expect(page.locator('[data-view="loot"]')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Non-work visible' })).toBeVisible()
     await page.getByRole('button', { name: 'Non-work visible' }).click()
@@ -191,7 +197,7 @@ test.describe('transcript-view', () => {
     await resizeMainWindow(app, 1500, 1000)
     await openView(page, 'transcript')
     await page.waitForTimeout(1500)
-    await expect(page.getByTestId('transcript-completeness')).toContainText('Loaded set complete')
+    await expect(page.getByTestId('transcript-completeness')).toContainText('All loaded')
 
     // The shared input/output reader contains Shell and HTTP; AI has its own tab.
     const io = page.locator('#reading-panel-io')
@@ -412,7 +418,7 @@ test.describe('activity-return-state', () => {
 
     await openView(page, 'search')
     await page.getByTestId('search-input').fill('marker')
-    await page.getByTestId('activity-source').selectOption('shell')
+    await page.getByTestId('activity-source').getByRole('button', { name: 'Commands' }).click()
     await page.getByTestId('activity-row').nth(3).click()
     await page.getByTestId('activity-read').first().click()
     await expect(page.getByTestId('activity-reader')).toBeVisible()
@@ -430,15 +436,19 @@ test.describe('activity-return-state', () => {
 
     await page.getByTestId('reader-locate').click()
     await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-    await expect(page.getByTestId('timeline-detail-panel')).toHaveCount(1)
+    await expect(page.getByTestId('timeline-detail-body')).toBeVisible()
     const selected = await page.evaluate(() => localStorage.getItem('redlog-timeline-focus-event'))
     expect(selected, 'the timeline selected a concrete event').toBeTruthy()
+    // The visited Reader stays mounted under [hidden]; it must not own Escape.
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('timeline-detail-body')).toHaveCount(0)
+    await expect(page.getByTestId('timeline-detail-panel')).toBeVisible()
 
     await page.getByRole('button', { name: /^← / }).click()
     await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
     await expect(page.getByTestId('activity-reader')).toBeVisible()
     await expect(page.getByTestId('search-input')).toHaveValue('marker')
-    await expect(page.getByTestId('activity-source')).toHaveValue('shell')
+    await expect(page.getByTestId('activity-source').getByRole('button', { name: 'Commands' })).toHaveAttribute('aria-pressed', 'true')
     await expect(find).toHaveValue('marker-tail-find')
     await expect(output).toHaveText(readingWindow!)
     expect(Math.abs(await output.evaluate(el => el.scrollTop) - readingPosition)).toBeLessThan(4)
@@ -464,7 +474,8 @@ test.describe('activity-return-state', () => {
     await page.getByTestId('activity-row').first().click()
     await page.getByTestId('activity-read').first().click()
     await page.getByTestId('reader-locate').click()
-    await expect(page.getByTestId('timeline-detail-panel')).toHaveCount(1)
+    // Arriving opens the body, and the summary bar is not drawn beside it.
+    await expect(page.getByTestId('timeline-detail-body')).toHaveCount(1)
 
     await page.evaluate(async () => {
       const bridge = (window as unknown as { redlog: { project: { create: (n: string) => Promise<{ id: string }>; open: (id: string) => Promise<unknown> } } }).redlog
@@ -515,7 +526,8 @@ test.describe('activity-return-state', () => {
 
       await page.getByTestId('activity-return').getByRole('button').click()
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-      await expect(page.getByTestId('timeline-detail-panel')).toContainText('roundtrip-3')
+      // Arriving opens the body, and the summary bar is not drawn beside it.
+      await expect(page.getByTestId('timeline-detail-headline')).toContainText('roundtrip-3')
       expect(await page.evaluate(() => localStorage.getItem('redlog-timeline-focus-event'))).toBe(selected)
       await expect(page.getByTestId('activity-return')).toHaveCount(0)
     } catch (e) {
@@ -547,6 +559,9 @@ test.describe('filtered-export', () => {
      const win=await app.browserWindow(page); await win.evaluate(w=>w.setSize(800,850))
      const exportLabel=locale==='en'?'Export':'匯出'
      await page.getByLabel(exportLabel,{exact:true}).click()
+     const range = page.getByLabel(locale === 'en' ? 'Export range' : '匯出範圍', { exact: true })
+     await expect(range).toHaveValue('all')
+     await range.selectOption('current')
      await expect(page.getByTestId('export-preview-subset')).toContainText('needle')
      // Search has a 100-row page. Export must include all 106 matches without
      // requiring Load more, and switching format must retain that query.
@@ -578,10 +593,12 @@ test.describe('filtered-export', () => {
      // A legitimate empty selection still previews; it cannot be confirmed.
      await page.getByTestId('search-input').fill('never-recorded-token')
      await page.getByLabel(exportLabel,{exact:true}).click()
+     await range.selectOption('current')
      await expect(page.getByTestId('export-confirm')).toBeDisabled()
      await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
      await page.getByTestId('search-input').fill('session:')
      await page.getByLabel(exportLabel,{exact:true}).click()
+     await range.selectOption('current')
      await expect(page.getByText('Invalid export query',{exact:false})).toBeVisible()
    })
   }
@@ -622,7 +639,13 @@ test.describe('uiux-convergence (HTTP scope, violation details)', () => {
     const posted = await fetch(`${base}/api/events/seed`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ agent_type: 'shell', data: { subtype: 'command_start', detectedTarget: 'outside.test', command } }) })
     expect(posted.ok).toBe(true)
     await openView(page, 'scope')
-    await page.getByTestId('scope-judged-live').first().click()
+    const observation = page.getByTestId('scope-judged-live').first()
+    await observation.click()
+    await expect(observation).toHaveAttribute('aria-expanded', 'true')
+    await observation.press('Enter')
+    await expect(observation).toHaveAttribute('aria-expanded', 'false')
+    await observation.press('Enter')
+    await expect(observation).toHaveAttribute('aria-expanded', 'true')
     const detail = page.getByTestId('scope-observation-detail')
     await expect(detail.locator('pre')).toHaveText(command)
     // Stitch 02: reason and rule are separate cells.
@@ -720,7 +743,8 @@ test.describe('ai-transcript-journey', () => {
       // Show that turn on the Timeline, then come back.
       await panel.getByTestId('transcript-open-timeline').first().click()
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
-      await expect(page.getByTestId('timeline-detail-panel')).toContainText('kerberoast')
+      // Arriving opens the body, and the summary bar is not drawn beside it.
+      await expect(page.getByTestId('timeline-detail-headline')).toContainText('kerberoast')
       await page.getByTestId('timeline-return').getByRole('button').click()
 
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')

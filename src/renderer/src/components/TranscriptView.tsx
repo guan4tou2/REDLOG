@@ -1,5 +1,6 @@
-import { capturedContentIsPartial, commandOutputState, responseBodyState, type CommandOutputState } from '../../../core/content-contract'
-import { commandOutputOf, OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
+import { streamedCommandId, mergedOutput, capturedContentIsPartial, commandOutputState, responseBodyState, type CommandOutputState } from '../../../core/content-contract'
+import { SCROLL_GUTTER } from '../lib/pageLayout'
+import { commandReaderProps, OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 
 /** Output notes whose wording is shared with the Timeline, not transcript-only. */
 const SHARED_OUTPUT_NOTES: ReadonlySet<string | undefined> = new Set(['empty', 'redirected', 'interactive', 'incomplete', 'unknown'])
@@ -7,7 +8,7 @@ import { operationPairKey } from '../../../core/operation-pair-key'
 import { compareEventOrder } from '../../../core/event-order'
 import { buildToolPairIndex } from '../lib/toolPairing'
 import type { ToolPairKey } from '../../../core/db/events'
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import { useI18n } from '../i18n/I18nContext'
 import { toast } from './Toast'
@@ -17,12 +18,14 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft } from 'lucide-react'
+import { AlignLeft, ArrowUpRight } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
-import { blockToMarkdown, blocksToMarkdown } from '../lib/transcriptSnippet'
-import { summarizeLateOutput, type LateOutputSummary } from '../lib/lateOutput'
-import { pickedSteps, PICK_CATEGORIES, type PickCategory } from '../lib/transcriptPicks'
+import { narrowsEvents } from '../lib/filterNarrowing'
+import { isAgentEvent } from '../lib/timelineEvents'
+import { blockToMarkdown } from '../lib/transcriptSnippet'
+import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
+import { exitSignalHint } from '../lib/commandStatus'
 import { EventContentReader } from './EventContentReader'
 
 /**
@@ -103,11 +106,15 @@ interface Block {
   /** what came back, when we have it */
   output?: string
   outputBytes?: number
+  stream?: LateOutputSummary
+  inlinePrefix?: string
   /** why there is no output, when there isn't one */
   outputNote?: string
   meta?: string
   /** a finished command's exit code, when known */
   exitCode?: number | null
+  /** the shell the command ran in, as recorded; absent when the row has none */
+  shell?: string
   events: Ev[]
 }
 
@@ -203,8 +210,10 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       const io = d.io as { len?: number; unbracketed?: boolean } | undefined
       // A background job's later output is part of this command. Nothing is
       // said about it while it is whole; only a still-open or lossy one is.
-      const lateSum = (d.late_output === true || d.output_streamed === true) && typeof d.command_id === 'string' ? late[d.command_id] : undefined
-      const inlineOut = [d.stdout, d.stderr, d.output_preview, lateSum?.stdout, lateSum?.stderr].filter((x) => typeof x === 'string').join('')
+      const streamId = streamedCommandId(d)
+      const lateSum = streamId ? late[streamId] : undefined
+      const inlinePrefix = [d.stdout, d.stderr, d.output_preview].filter(x => typeof x === 'string').join('')
+      const inlineOut = lateSum ? inlinePrefix + lateSum.stdout + lateSum.stderr : inlinePrefix
       const lateNote = lateSum?.state === 'preview' ? ` · ${t('timeline.detail.outputPreview')}`
         : lateSum?.state === 'running' ? ` · ${t('transcript.metaLateRunning')}`
         : lateSum?.state === 'incomplete' ? ` · ${t('transcript.metaLateIncomplete')}` : ''
@@ -237,9 +246,11 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       out.push({
         id: e.id, ts: e.timestamp, kind: 'shell', actor: actorOf(e),
         input: `$ ${String(d.command ?? '')}`,
-        output, outputBytes, outputNote,
-        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${lateNote}`,
+        output, outputBytes, outputNote, stream: lateSum,
+        inlinePrefix,
+        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${mergedOutput(d) ? ` · ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
         exitCode: exit,
+        shell: typeof d.shell === 'string' ? d.shell : undefined,
         events: [e]
       })
       continue
@@ -397,12 +408,6 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
   return out
 }
 
-function pickBadges(b: Block, picks: Map<string, Set<PickCategory>>): PickCategory[] {
-  const out = new Set<PickCategory>()
-  for (const e of b.events) for (const c of picks.get(e.id) ?? []) out.add(c)
-  return PICK_CATEGORIES.filter((c) => out.has(c))
-}
-
 function safeJson(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'string') return v
@@ -417,9 +422,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   sessionExport?: Extract<ExportRequest['subset'],{kind:'session'}>
 }): JSX.Element {
   const { t } = useI18n()
-  const { filter: sharedFilter } = useSharedFilter()
+  const { filter: sharedFilter, clearAll: clearSharedConditions } = useSharedFilter()
   const unsupportedExport = useMemo<ExportRequest>(() => ({ format: 'json', subset: { kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter) } }), [sharedFilter])
-  // Blocks, pair completion and picked steps are not a raw event predicate.
+  // Blocks and pair completion are not a raw event predicate.
   useContributeExport(active ? sessionExport ? {label:t('activity.export.session'),request:{format:'json',subset:sessionExport}} : { label: t('export.current'), request: unsupportedExport, disabledReason: t('export.transcriptLimit') } : null)
   const [events, setEvents] = useState<Ev[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -432,8 +437,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const [loadError, setLoadError] = useState<string | null>(null)
   const [bucketPages, setBucketPages] = useState<Record<string, BucketPageState>>({})
   const [toolSession, setToolSession] = useState<ToolSessionInfo | null>(null)
-  const [pickedOnly, setPickedOnly] = useState(false)
-  const [picking, setPicking] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const loadSeqRef = useRef(0)
   // Where the operator is reading. Rows arriving above that point must not
@@ -617,12 +620,14 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const [lateOutput, setLateOutput] = useState<Record<string, LateOutputSummary>>({})
   useEffect(() => {
     const ids = events
-      .filter((e) => e.agentType === 'shell' && e.data?.subtype === 'command_end' && (e.data?.late_output === true || e.data?.output_streamed === true) && typeof e.data?.command_id === 'string')
-      .map((e) => e.data?.command_id as string)
+      .flatMap(e => {
+        const id = e.agentType === 'shell' && e.data?.subtype === 'command_end' && streamedCommandId(e.data)
+        return id ? [id] : []
+      })
     if (ids.length === 0) { setLateOutput((cur) => (Object.keys(cur).length === 0 ? cur : {})); return }
     let live = true
-    void Promise.all(ids.map((id) => window.redlog.events.commandOutput(id)
-      .then((rows) => [id, summarizeLateOutput(rows.items, rows.hasMore)] as const)
+    void Promise.all([...new Set(ids)].map((id) => readCommandStream(id)
+      .then(output => [id, output] as const)
       .catch(() => null)))
       .then((pairs) => {
         if (live) setLateOutput(Object.fromEntries(pairs.filter((p): p is readonly [string, LateOutputSummary] => p !== null)))
@@ -633,17 +638,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const blocks = useMemo(() => buildBlocks(events, names, t, lateOutput), [events, names, t, lateOutput])
   const hasMore = Object.values(bucketPages).some((page) => page.hasMore)
 
-  // #225: steps the operator picked — markers citing the events of a block.
-  const picks = useMemo(() => pickedSteps(events), [events])
-
   const shown = useMemo(
     // Text is matched by the store now. Filtering again over the rendered
     // block would drop a row whose match lies in a field the block does not
     // show, making the answer depend on the presentation. Kind stays local and
     // is labelled as such.
-    () => blocks.filter((b) => (!kinds.size || kinds.has(b.kind))
-      && (!pickedOnly || b.events.some((e) => picks.has(e.id)))),
-    [blocks, kinds, pickedOnly, picks]
+    () => blocks.filter((b) => !kinds.size || kinds.has(b.kind)),
+    [blocks, kinds]
   )
 
   // Blocks are built oldest first (a tool result pairs with the call before it).
@@ -656,7 +657,15 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     try { localStorage.setItem('redlog.transcript.order', v ? 'oldest' : 'newest') } catch { /* order is a convenience only */ }
     return !v
   })
-  // Render order only: the Markdown copy and everything else stay oldest first.
+  // An empty page owes that to the conditions when any narrows it: the shared
+  // bar's, a kind chip, or a typed query. Only the first two, and the Transcript's own query box, can be cleared
+  // from here; a query handed in by the workspace is cleared in its own bar.
+  const narrowedByBar = narrowsEvents(toEventFilter(sharedFilter))
+  const clearable = narrowedByBar || kinds.size > 0 || (externalQuery === undefined && query !== '')
+  const narrowedHere = clearable || activeQuery.trim() !== ''
+  const clearConditions = (): void => { clearSharedConditions(); setKinds(new Set()); setQuery('') }
+
+  // Render order only: everything else stays oldest first.
   const displayed = useMemo(() => (newestFirst ? [...shown].reverse() : shown), [shown, newestFirst])
 
   const recordPosition = useCallback((): void => {
@@ -716,28 +725,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     </div>
   )
 
-  // Picking a step records a marker that cites it. The step's own events are
-  // never edited, and the pick is append-only like any marker.
-  const pickStep = useCallback(async (b: Block, category: PickCategory) => {
-    setPicking(null)
-    const first = b.input.split('\n')[0].slice(0, 80)
-    try {
-      const ev = await window.redlog.marker.create({
-        title: `${t(`marker.category.${category}`)}: ${first}`,
-        severity: 'info',
-        category,
-        atTimestamp: b.ts,
-        causes: b.events.map((e) => e.id),
-        ...(b.events[0]?.targetId ? { targetId: b.events[0].targetId } : {})
-      })
-      if (!ev) throw new Error('no-active-project')
-      toast(t('transcript.picked', { kind: t(`marker.category.${category}`) }), 'success')
-      void refreshHead()
-    } catch (err) {
-      toast(t('transcript.pickFailed'), { type: 'error', detail: err instanceof Error ? err.message : String(err) })
-    }
-  }, [refreshHead, t])
-
   const copyStep = useCallback(async (b: Block) => {
     if (await writeClipboard(blockToMarkdown(b, t))) toast(t('transcript.stepCopied'), 'success')
     else toast(t('transcript.copyFailed'), { type: 'error', why: t('transcript.copyFailedWhy') })
@@ -748,29 +735,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     if (next.has(k)) next.delete(k); else next.add(k)
     return next
   })
-
-  // Deliberately NOT folded into the shell's export control (§10). That menu
-  // writes files; this writes the clipboard, and the two want different
-  // afterwards — a file dialog versus paste straight into the report you are
-  // already writing. Collapsing it would have made the count tidier and the
-  // action worse.
-  const copyAsMarkdown = useCallback(async () => {
-    // The one report-adjacent thing RedLog can offer without becoming a
-    // reporting tool: a verbatim transcript, not an assessment.
-    const text = blocksToMarkdown(shown, t, {
-      clipAt: MAX_INLINE,
-      partialNote: hasMore ? t('transcript.partialMarkdown') : undefined,
-      selection: pickedOnly ? t('transcript.selectionPicked') : undefined
-    })
-    if (await writeClipboard(text)) {
-      toast(t('transcript.copied'), 'success')
-    } else {
-      toast(t('transcript.copyFailed'), {
-        type: 'error',
-        why: t('transcript.copyFailedWhy')
-      })
-    }
-  }, [hasMore, pickedOnly, shown, t])
 
   // What loads older rows (and says it could not) sits where they would appear:
   // below the list when newest is on top, above it when oldest is.
@@ -797,21 +761,21 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border/60 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border-subtle shrink-0">
         {!reading && <h1 className="text-sm font-semibold text-redlog-text">{t('transcript.title')}</h1>}
         <span className="text-xs text-redlog-text-faint font-mono">{t('transcript.count', { n: shown.length })}</span>
         {!loading && (!loadError || events.length > 0) && (
           <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-amber-400' : 'text-emerald-500'}`}>
             {t(backendQuery
               ? (hasMore ? 'transcript.querySubset' : 'transcript.queryComplete')
-              : (hasMore ? 'transcript.recentSubset' : 'transcript.complete'))}
+              : (hasMore ? 'transcript.recentSubset' : 'list.allLoaded'))}
           </span>
         )}
         {externalQuery === undefined && <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('transcript.filter')}
-          className="min-w-[min(12rem,100%)] flex-1 max-w-md bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text placeholder-redlog-text-faint focus:outline-none focus:border-redlog-border"
+          className={`min-w-[min(12rem,100%)] flex-1 max-w-md bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text placeholder-redlog-text-faint focus:border-redlog-border ${FIELD_FOCUS_RING}`}
         />}
         {(!reading || (parse?.ok && parse.parsed.conditions.length > 0)) && <QueryReadout outcome={parse?.ok ? parse : null} testId="transcript-query" unparsableTitle={t('transcript.queryUnparsable')} />}
         {!reading && <div className="flex gap-1">
@@ -832,29 +796,15 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         </div>}
         <Button size="compact" level="quiet"
           type="button"
-          data-testid="transcript-picked-only"
-          aria-pressed={pickedOnly}
-          onClick={() => setPickedOnly((v) => !v)}
-          title={t('transcript.pickedOnlyHint')}
-        >
-          {t('transcript.pickedOnly', { n: picks.size ? new Set(blocks.filter((b) => b.events.some((e) => picks.has(e.id))).map((b) => b.id)).size : 0 })}
-        </Button>
-        <Button size="compact" level="quiet"
-          type="button"
           data-testid="transcript-order"
           onClick={toggleOrder}
           title={t('transcript.orderHint')}
         >
           {newestFirst ? t('transcript.orderNewest') : t('transcript.orderOldest')}
         </Button>
-        <Button size="compact" level="quiet"
-          onClick={() => void copyAsMarkdown()}
-        >
-          {t('transcript.copyMd')}
-        </Button>
       </div>
 
-      <div ref={bodyRef} onScroll={recordPosition} data-testid="transcript-body" className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] px-4 py-3 space-y-2">
+      <div ref={bodyRef} onScroll={recordPosition} data-testid="transcript-body" className={`relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] ${SCROLL_GUTTER} px-4 py-3 space-y-2`}>
         {/* Unparsable is its own state. It is not a failure — nothing was
             asked — and it is emphatically not an empty result, which would
             invite reading a typo as proof the evidence is absent. */}
@@ -895,6 +845,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 })}
               />
             )
+            : narrowedHere
+            ? (
+              <p data-testid="transcript-empty-filtered" role="status" className="text-sm text-redlog-text-faint">
+                {t('search.noEventsFiltered')}
+                {clearable && <Button size="compact" level="quiet" data-testid="transcript-clear-conditions" className="ml-2" onClick={clearConditions}>{t('filter.clearAll')}</Button>}
+              </p>
+            )
             : (
               <EmptyState
                 icon={AlignLeft}
@@ -907,11 +864,12 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         {newestFirst && unseenButton}
         {displayed.map((b) => {
           const revealed = expanded.has(b.id)
-          const hasOutput = !!b.output || !!b.outputNote
+          const outputUnavailable = b.kind === 'shell' && !b.output && (b.outputNote === 'interactive' || b.outputNote === 'uncaptured')
+          const hasOutput = !outputUnavailable && (!!b.output || !!b.outputNote)
           const big = (b.output?.length ?? 0) > MAX_INLINE
-          const body = revealed ? (big ? b.output?.slice(0, MAX_INLINE) : b.output) : undefined
           const fullyExpanded = expanded.has(`${b.id}:full`)
-          const displayBody = fullyExpanded && b.output ? b.output : body
+          const markedOutput = revealed && b.stream ? commandStreamText(b.stream, t('content.outputGap'), b.inlinePrefix) : b.output
+          const displayBody = revealed ? (big && !fullyExpanded ? markedOutput?.slice(0, MAX_INLINE) : markedOutput) : undefined
           const savedSource = [...b.events].reverse().find(event => typeof event.engagementId === 'string' && event.engagementId)
           const readerOpen = expanded.has(`${b.id}:reader`)
           const literal = backendQuery?.text ?? ''
@@ -966,6 +924,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 {b.meta && (
                   <span
                     data-testid="transcript-meta"
+                    title={exitSignalHint(b.exitCode, t, b.shell)}
                     className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-amber-400' : 'text-redlog-text-faint'}`}
                   >{b.meta}</span>
                 )}
@@ -988,37 +947,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     {revealed ? '▼' : '▶'}{b.outputBytes ? ` ${fmtBytes(b.outputBytes)}` : ''}
                   </button>
                 )}
-                {pickBadges(b, picks).map((c) => (
-                  <span key={c} data-testid="transcript-pick-badge" className={`text-xs font-mono shrink-0 ${c === 'failed_attempt' ? 'text-amber-400' : 'text-red-400'}`}>
-                    ⚑ {t(`marker.category.${c}`)}
-                  </span>
-                ))}
-                {b.kind !== 'marker' && (
-                  picking === b.id
-                    ? PICK_CATEGORIES.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        data-testid={`transcript-pick-${c}`}
-                        onClick={() => void pickStep(b, c)}
-                        className="text-xs px-1.5 rounded border border-redlog-border text-redlog-text-dim hover:text-redlog-text shrink-0"
-                      >
-                        {t(`marker.category.${c}`)}
-                      </button>
-                    ))
-                    : (
-                      <button
-                        type="button"
-                        data-testid="transcript-pick"
-                        onClick={() => setPicking(b.id)}
-                        className="text-xs text-redlog-text-faint hover:text-red-400 font-mono shrink-0"
-                        title={t('transcript.pick')}
-                        aria-label={t('transcript.pick')}
-                      >
-                        ⚑
-                      </button>
-                    )
-                )}
                 <button
                   type="button"
                   data-testid="transcript-copy-step"
@@ -1035,8 +963,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     onClick={() => onOpenInTimeline(b.id, b.ts)}
                     className="text-xs text-redlog-text-faint hover:text-cyan-400 font-mono shrink-0"
                     title={t('transcript.openInTimeline')}
+                    aria-label={t('transcript.openInTimeline')}
                   >
-                    ↗
+                    <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden />
                   </button>
                 )}
               </div>
@@ -1061,6 +990,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
               {!revealed && !b.output && b.outputNote === 'recorded' && (
                 <p className="mx-2.5 mb-2 text-xs text-redlog-text-dim">{t('transcript.note.recorded', { size: fmtBytes(b.outputBytes ?? 0) })}</p>
               )}
+              {revealed && !readerOpen && !!b.stream?.lostBytes && (
+                <p className="mx-2.5 mb-2 text-xs text-redlog-warn">{t('timeline.detail.lateLost', { bytes: `${b.stream.lostBytes.toLocaleString()} B` })}</p>
+              )}
               {revealed && !readerOpen && displayBody && (
                 <pre className="mx-2.5 mb-2 px-2 py-1.5 bg-redlog-surface/60 rounded border border-redlog-border/60 text-xs text-redlog-text-dim font-mono whitespace-pre-wrap break-all max-h-96 overflow-y-auto">
                   {displayBody}
@@ -1074,7 +1006,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   )}
                 </pre>
               )}
-              {revealed && !b.output && b.outputNote && (
+              {(revealed || outputUnavailable) && !b.output && b.outputNote && (
                 <p className={`mx-2.5 mb-2 px-2 py-1 text-xs font-mono rounded border ${
                   b.outputNote === 'recorded'
                     ? 'text-emerald-400/80 border-emerald-600/30 bg-emerald-900/10'
@@ -1087,7 +1019,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   {b.outputNote === 'pending' ? '⏳ ' : ''}{t(SHARED_OUTPUT_NOTES.has(b.outputNote) ? OUTPUT_NOTE_KEY[b.outputNote as CommandOutputState]! : `transcript.note.${b.outputNote}`, { size: fmtBytes(b.outputBytes ?? 0) })}
                 </p>
               )}
-              {savedSource && (big || b.outputNote === 'recorded' || reading) && <div className="px-2.5 pb-2 min-w-0">
+              {savedSource && !outputUnavailable && (big || b.outputNote === 'recorded' || reading) && <div className="px-2.5 pb-2 min-w-0">
                 <Button size="compact" level="quiet" aria-expanded={readerOpen}
                   onClick={() => setExpanded(prev => {
                     const next = new Set(prev)
@@ -1095,7 +1027,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     return next
                   })}>{t('content.savedContent')}</Button>
                 <div hidden={!readerOpen}>
-                  {readerOpen && <EventContentReader active={active} projectId={savedSource.engagementId!} eventId={savedSource.id} outputState={commandOutputOf(savedSource)} />}
+                  {readerOpen && <EventContentReader active={active} projectId={savedSource.engagementId!} eventId={savedSource.id} agentSource={isAgentEvent(savedSource)} {...commandReaderProps(savedSource)} />}
                 </div>
               </div>}
             </div>

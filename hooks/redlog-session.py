@@ -403,7 +403,7 @@ def main():
         if args.best_effort:
             return run_unrecorded(command)
         return 1
-    print('[redlog] session recording; merged output only, exit shell to finish', file=sys.stderr)
+    print('[redlog] recording the whole session as one entry, not one per command typed inside; exit the shell to finish', file=sys.stderr)
     try:
         code = run(command, recorder)
     except KeyboardInterrupt:

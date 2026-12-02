@@ -61,8 +61,12 @@ command.
 
 1. **Given** an enrolled machine and a newly opened terminal, **When** the
    operator runs a command that writes to stdout and stderr, **Then** the
-   timeline shows one command record carrying both streams, the exit code, the
-   working directory, the start time and the duration.
+   timeline shows one command record carrying the terminal's output as one
+   merged stream, in the order the terminal showed it, the exit code, the
+   working directory, the start time and the duration. #849: the merged stream
+   is in `stdout` and the row carries `stdout_stderr: "merged"` and no `stderr`
+   fields. Rows recorded before that carry two streams, `stdout` and `stderr`,
+   and are read as they were.
 2. **Given** an enrolled machine, **When** the operator runs a command with no
    prefix and no wrapper, **Then** the record is indistinguishable in
    completeness from one produced by `redlog-session`.
@@ -265,9 +269,15 @@ stopped; restart RedLog and confirm recording resumes without re-enrolling.
   MUST be told what it costs when they move one into **PTY-captured** (loss of
   local suspension).
 - **FR-029**: The recorder MUST stand down and run the command untouched when
-  it cannot record faithfully — recording off, the command in a pipeline, its
-  input or output redirected, or a required runtime missing — rather than
+  it cannot record faithfully — recording off, a native or PTY program
+  anywhere on a line that would be relayed, its input or output redirected,
+  or a required runtime missing — rather than
   changing what the command does.
+
+  2026-12-01 (#850): The relay checks every simple command on the line and
+  every stage of each pipeline, including `|&`. Whole-line redirection still
+  takes precedence, and a compound line without a pipeline keeps the first
+  command's class if it was already native or PTY.
 
 **Scope of delivery**
 
@@ -340,8 +350,9 @@ stopped; restart RedLog and confirm recording resumes without re-enrolling.
 - RedLog is running on the same machine and reachable on its local API port,
   the way `hooks/shell-common.sh` already assumes, including its spool for
   back-pressure.
-- The operator has a project open; a terminal with no project to record into
-  says so rather than queueing indefinitely.
+- Bash and Zsh start the output relay only when a project identity exists.
+  Without one, commands that would use the relay keep their terminal output,
+  and an undeliverable event is dropped with a notice.
 - `tlogger-v2` is a reference for the experience and for the limits it already
   found. It is not a dependency, and none of its code or its in-band text
   format is carried into RedLog.
@@ -381,8 +392,8 @@ what this spec therefore does not have to rediscover:
 - REPLs are classified by invocation, and the classification has to survive
   `sudo` / `env` / `proxychains`.
 - The relay must keep stdin and job control on the original terminal, keep
-  colour on screen while storing cleaned text, and stand down for pipelines and
-  redirections.
+  colour on screen while storing cleaned text, and stand down for redirections
+  or a native or PTY program anywhere on a line it would relay.
 - Background output arrives wherever it arrives; its position in the file is
   not its position in time.
 - A hand-written `precmd()` that prints can land inside the previous command's

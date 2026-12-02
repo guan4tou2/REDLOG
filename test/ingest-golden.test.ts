@@ -27,10 +27,24 @@ vi.mock('../src/core/signing', async (actual) => {
 })
 
 // Recorded from the write path before statement caching and the skipped FTS
-// delete (2026-11-11).
+// delete (2026-11-11). Re-recorded 2026-11-13 for Spec 071 T021: every new
+// row now carries the receiver's stamp `data._ingest` (FR-005), which is
+// inside the chained hash, and its event_id takes one randomUUID per row, so
+// the ids that follow shift too. The evidence content of new rows changed.
+// Re-recorded 2026-11-14 for Spec 071 T025: a row with a terminal carries it
+// as `_ingest.terminal` (FR-011). With that one key held back the previous
+// digest comes out unchanged, so nothing else moved.
+// Re-recorded 2026-11-15 for the contentless body index (decision 2026-11-14
+// §6): the index no longer gives a document's text back, so each document's
+// words are hashed instead. Hashed that way, the index the previous layout
+// built (stored text, same rowids) gives this same digest, so only what is
+// hashed moved, not what is stored.
+// Re-recorded 2026-11-15 for Spec 071 `_ingest.target_via`: every new row says
+// how it got its target. With that one key held back the previous digest comes
+// out unchanged, so no target_id column and nothing else moved.
 const GOLDEN = {
-  rows: '9127c95d6823d84a492a2fa941b5bf54f5c015e928f904e0d6e6153c4f12fc2b',
-  head: '0714ce444f301ef44b0d7d83ce599ca0762fc06245034971082f77e8e40af63c'
+  rows: '8cbd25c98f0b9f01d5645de40b43f4d5d0b1440cf0f88351d1c35122a97b3abc',
+  head: '23a44a1e7f5055765e1401d32db9ffb60063a2060f78f0102d9ed16ae5307714'
 }
 
 let dir: string
@@ -84,7 +98,11 @@ describe('ingest write path, byte for byte', () => {
     expect(counted.fts).toBeGreaterThanOrEqual(counted.refs)
     // The index's own verification columns (inode/mtime signatures) differ per run.
     for (const row of index.prepare('SELECT event_id,sha256,file,size,encoding,status,indexed_bytes,reason,kind,available_bytes FROM body_event_refs ORDER BY event_id,sha256').all()) h.update(JSON.stringify(row) + '\n')
-    for (const row of index.prepare('SELECT event_id,sha256,content FROM body_fts ORDER BY event_id,sha256,rowid').all()) h.update(JSON.stringify(row) + '\n')
+    // A document's ref is its rowid / refSpan. The index keeps a document's
+    // words, not its text (a contentless table), so its words are hashed.
+    const span = bodyIndex._documentLayout().refSpan, { documentTerms } = await import('./helpers/body-index-layout')
+    const documents = index.prepare(`SELECT r.event_id,r.sha256,f.rowid AS id FROM body_fts f JOIN body_event_refs r ON r.ref=f.rowid/${span} ORDER BY r.event_id,r.sha256,f.rowid`).all() as Array<{ event_id: string; sha256: string; id: number }>
+    for (const { id, ...row } of documents) h.update(JSON.stringify({ ...row, terms: documentTerms(index, id).join(' ') }) + '\n')
     index.close()
     h.update(results.join(','))
     const head = (db.getDB().prepare('SELECT hash FROM events ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { hash: string }).hash

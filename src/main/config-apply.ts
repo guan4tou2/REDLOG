@@ -30,6 +30,14 @@ import type { VpnAdapter } from '../core/config'
 
 type Opts = Record<string, unknown>
 
+export function airgapEvent(enabled: boolean): { subtype: 'opsec_airgap'; enabled: boolean; description: string } {
+  return {
+    subtype: 'opsec_airgap',
+    enabled,
+    description: enabled ? 'Air-gap ON — no outbound anchoring / NTP / update / IP lookup' : 'Air-gap OFF'
+  }
+}
+
 /** The subsystems, as main/index.ts binds them. Names follow the call they
  *  stand for, so the golden list in the test reads like the old code. */
 export interface ConfigApplyDeps {
@@ -41,6 +49,12 @@ export interface ConfigApplyDeps {
   screenshotConfigure(opts: Opts): void
   alertResetOnProjectSwitch(): void
   alertConfigure(config: RedLogConfig, identity: ProjectContext, scopeTargets: string[]): void
+  /** Air-gap's own senders. Open sets them in main/index.ts; a save, here. */
+  setUpdaterAirgap(on: boolean): void
+  recordAirgap(data: ReturnType<typeof airgapEvent>, identity: ProjectContext): void
+  /** The anchoring and NTP loops, as project open starts and close stops them. */
+  startOutboundLoops(): void
+  stopOutboundLoops(): void
   lootConfigure(opts: Opts): void
   configureCaptureHealth(config: Record<string, unknown>): void
   configureRedaction(redaction: RedLogConfig['redaction']): void
@@ -103,6 +117,8 @@ interface StepContext {
   identity: ProjectContext
   next: ConfigApplyInput
   diskPrev: RedLogConfig | null
+  /** What was in force for this project before this run; null after open. */
+  applied: RedLogConfig | null
   /** Shared by the steps of one run: the audit row's id for the recompute,
    *  and the plugin list, read once like applyCapturePacks read it. */
   configChangedId: string | null
@@ -124,10 +140,7 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
     case 'screenshot':
       deps.screenshotConfigure({
         ...(open ? { identity: ctx.identity } : {}),
-        quality: cfg.screenshot.quality,
-        intervalSec: cfg.screenshot.intervalSec ?? 0,
-        diffThreshold: cfg.screenshot.diffThreshold ?? 5,
-        captureOnCommand: cfg.screenshot.captureOnCommand ?? false
+        quality: cfg.screenshot.quality
       })
       return
     case 'alertRuntime':
@@ -136,6 +149,16 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
       if (open) deps.alertResetOnProjectSwitch()
       deps.alertConfigure(cfg, ctx.identity, [...ctx.next.scopeInForce])
       return
+    case 'airgap': {
+      // A save that plans every step may leave the setting unchanged.
+      // Restarting the loops in that case would send early.
+      const on = cfg.network?.offline === true
+      if (ctx.applied && (ctx.applied.network?.offline === true) === on) return
+      if (on) { deps.stopOutboundLoops(); deps.setUpdaterAirgap(true) } else { deps.setUpdaterAirgap(false); deps.startOutboundLoops() }
+      deps.recordAirgap(airgapEvent(on), ctx.identity)
+      deps.broadcastIPStatus()
+      return
+    }
     case 'lootDetector':
       deps.lootConfigure({ ...(open ? { identity: ctx.identity } : {}), disabledRules: cfg.loot?.disabledRules ?? [] })
       return
@@ -151,8 +174,8 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
     case 'terminal':
       deps.configureTerminal({ identity: ctx.identity, maxCastBytes: cfg.terminal?.maxCastBytes })
       return
-    case 'ingestActiveTarget':
-      deps.configureIngest({ ...(open ? deps.ingestCollaborators() : {}), activeTarget: cfg.engagement.activeTarget ?? null })
+    case 'ingestCollaborators':
+      if (open) deps.configureIngest(deps.ingestCollaborators())
       return
     case 'audit':
       if (ctx.diskPrev) ctx.configChangedId = deps.logConfigDiff(ctx.diskPrev, cfg)
@@ -295,7 +318,7 @@ export function createConfigApplier(deps: ConfigApplyDeps): ConfigApplier {
     const plan = open ? planConfigApply(null, next, 'open') : planFor(reasons, prev, next)
     const ctx: StepContext = {
       reason: open ? 'open' : (reasons.has('save') ? 'save' : [...reasons][0]),
-      identity, next, diskPrev: diskPrev ?? prev?.config ?? null, configChangedId: null, plugins: null
+      identity, next, diskPrev: diskPrev ?? prev?.config ?? null, applied: prev?.config ?? null, configChangedId: null, plugins: null
     }
     running = true
     try {

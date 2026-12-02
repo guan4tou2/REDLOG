@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { Button } from './Button'
+import { PROSE_WIDTH } from '../lib/pageLayout'
 
 // The empty state, in three parts (docs/UIUX-STANDARD.md §5.4).
 //
@@ -23,8 +24,9 @@ export interface EmptyStateProps {
   title: string
   /** Why there is nothing right now. The specific cause, not "it is empty". */
   reason: string
-  /** The one next step. Omitted only when there genuinely isn't one. */
-  action?: { label: string; onClick: () => void }
+  /** The one next step. Omitted only when there genuinely isn't one.
+   *  `secondary` when the page around it already has its primary (§4). */
+  action?: { label: string; onClick: () => void; level?: 'primary' | 'secondary' }
   /** A second, quieter route — usually "turn on the thing that fills this". */
   secondary?: { label: string; onClick: () => void }
 }
@@ -39,7 +41,7 @@ export function EmptyState({
           rather than the size a list row would use — 19px/15px, not 15px/13px.
           Sized down, it reads as a caption for content that is not there. */}
       <h2 className="text-lg font-semibold text-redlog-text text-balance">{title}</h2>
-      <p className="text-sm text-redlog-text-dim max-w-[46ch] leading-relaxed text-pretty">
+      <p className={`text-sm text-redlog-text-dim leading-relaxed text-pretty ${PROSE_WIDTH}`}>
         {reason}
       </p>
       {(action || secondary) && (
@@ -48,7 +50,7 @@ export function EmptyState({
               one by definition. It used to copy the level's styles by hand,
               which is how a design system drifts. */}
           {action && (
-            <Button level="primary" onClick={action.onClick}>
+            <Button level={action.level ?? 'primary'} onClick={action.onClick}>
               {action.label}
             </Button>
           )}

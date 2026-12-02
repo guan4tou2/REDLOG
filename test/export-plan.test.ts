@@ -5,7 +5,8 @@ import path from 'path'
 import {
   ExportPlanRegistry,
   countExportAttachments,
-  countReferencedAttachments,
+  foldEvents,
+  referencedAttachmentsFold,
   createExportPlan,
   normalizeExportRequest,
   type ExportCounts,
@@ -41,8 +42,18 @@ describe('ExportPlan domain contract', () => {
   })
 
   it('declares format capability gaps instead of implying protections', () => {
-    expect(capabilitiesFor('bundle')).toMatchObject({ attachments: true, snapshot: true, scopeMasking: true })
-    expect(capabilitiesFor('har')).toMatchObject({ attachments: false, snapshot: true, scopeMasking: false })
+    expect(capabilitiesFor('bundle')).toMatchObject({ attachments: true, snapshot: true, scopeMasking: 'optional' })
+    expect(capabilitiesFor('har')).toMatchObject({ attachments: false, snapshot: true, scopeMasking: 'always' })
+  })
+
+  it('masks a format whose masking is always on even when the request turns it off; an optional format keeps the choice', () => {
+    expect(normalizeExportRequest({ format: 'har', maskOutOfScope: false }).maskOutOfScope).toBe(true)
+    expect(normalizeExportRequest({ format: 'har' }).maskOutOfScope).toBe(true)
+    for (const format of ['json', 'ndjson', 'bundle', 'timeline'] as const) {
+      expect(capabilitiesFor(format).scopeMasking).toBe('optional')
+      expect(normalizeExportRequest({ format, maskOutOfScope: false }).maskOutOfScope).toBe(false)
+      expect(normalizeExportRequest({ format, maskOutOfScope: true }).maskOutOfScope).toBe(true)
+    }
   })
 
   it('creates a frozen plan with a deterministic evidence fingerprint', () => {
@@ -50,6 +61,7 @@ describe('ExportPlan domain contract', () => {
       projectId: 'eng-1',
       request: normalizeExportRequest({ format: 'json', scrubPii: true }),
       snapshot,
+      scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: ['example.test'], excludeTargets: [], personalDomains: [] },
       counts,
       selectedEventIds: ['b', 'a']
@@ -71,6 +83,7 @@ describe('ExportPlan domain contract', () => {
       projectId: 'eng-1',
       request: normalizeExportRequest({ format: 'ndjson' }),
       snapshot,
+      scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
       counts,
       selectedEventIds: ['a']
@@ -103,7 +116,7 @@ describe('ExportPlan domain contract', () => {
       { ...base, id: 'http', agentType: 'scanner', data: { request_body_ref: { sha256: 'body-ok' }, response_body_ref: { sha256: 'body-missing' } } }
     ]
     expect(countExportAttachments(dir, events)).toEqual({ included: 4, missing: 2, unattributed: 2, excludedByOperator: 0 })
-    expect(countReferencedAttachments(events)).toBe(4)
+    expect(foldEvents(referencedAttachmentsFold(), events)).toBe(4)
     // #222: a file the operator left out is counted as such, not as included.
     expect(countExportAttachments(dir, events, { exclude: new Set(['casts/session.cast', 'screenshots/seen.png']) }))
       .toEqual({ included: 2, missing: 2, unattributed: 1, excludedByOperator: 2 })

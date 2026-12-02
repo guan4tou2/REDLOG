@@ -10,7 +10,7 @@ import { join } from 'node:path'
 export interface RedLogBridge {
   project: {
     active: () => Promise<{ id: string; name: string } | null>
-    create: (name: string) => Promise<{ id: string; name: string }>
+    create: (name: string, initial?: Record<string, unknown>) => Promise<{ id: string; name: string }>
     open: (id: string) => Promise<{ id: string; name: string } | null>
     list: () => Promise<Array<{ id: string; name: string; lastOpened: number }>>
   }
@@ -107,13 +107,16 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
  */
 export async function openTestProject(
   page: Page,
-  name = 'e2e-test'
+  name = 'e2e-test',
+  /** Config the project is created with, e.g. a scope. A project has none by
+   *  default, and with no scope nothing is judged against one. */
+  initial?: Record<string, unknown>
 ): Promise<{ id: string; name: string }> {
-  const project = await page.evaluate(async (n) => {
-    const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n)
+  const project = await page.evaluate(async ([n, cfg]) => {
+    const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n, cfg)
     await (window as unknown as { redlog: RedLogBridge }).redlog.project.open(created.id)
     return { id: created.id, name: created.name }
-  }, name)
+  }, [name, initial] as const)
   // App.tsx only reads project.active() once on mount; a reload lets that
   // effect see the now-active project and swap ProjectPicker out for the
   // main shell without needing to click through the picker UI.
@@ -141,9 +144,11 @@ export async function openTestProject(
 export async function openView(page: Page, view: string): Promise<void> {
   const direct=page.locator(`[data-view-btn="${view}"]`).first()
   if(await direct.count())await direct.click()
-  else if(['scope','loot','bookmarks'].includes(view)){
-    await page.locator(`[data-view-btn="${view==='scope'?'targets':'screenshots'}"]`).first().click()
-    await page.locator(`[data-view-btn="${view}"]`).click()
+  else if(['scope','screenshots','loot','bookmarks'].includes(view)){
+    // The sidebar row is the page that holds them (Targets, Evidence); the
+    // view itself is a tab on that page's header.
+    await page.locator(`nav [data-view-btn="${view==='scope'?'targets':'evidence'}"]`).first().click()
+    await page.locator(`[data-view-btn="${view}"][role="tab"]`).click()
   }else{
     // The global palette deliberately yields to text editing. Move focus to
     // the current navigation control rather than changing that product rule.
@@ -160,10 +165,47 @@ export async function openView(page: Page, view: string): Promise<void> {
  *  on the swim-lane track ask for it by name rather than relying on a default. */
 export async function openSwimLanes(page: Page): Promise<void> {
   await openView(page, 'timeline')
-  const lanes = page.getByTestId('timeline-mode-lanes')
-  await lanes.waitFor({ state: 'visible', timeout: 10_000 })
-  if ((await lanes.getAttribute('aria-pressed')) !== 'true') await lanes.click()
+  if (await timelineMode(page) !== 'lanes') await setTimelineMode(page, 'lanes')
   await page.getByTestId('timeline-lane-scroll').waitFor({ state: 'visible', timeout: 10_000 })
+}
+
+/** Opens the Timeline's 更多 menu, unless it is open already. The mode, 搜尋區間,
+ *  重設全貌 and the shortcut list live there (2026-11-14). */
+export async function openTimelineMore(page: Page): Promise<void> {
+  const panel = page.getByTestId('timeline-more-panel')
+  if (await panel.isVisible()) return
+  await page.getByTestId('timeline-more-menu').click()
+  await panel.waitFor({ state: 'visible', timeout: 10_000 })
+}
+
+/** Closes 更多 if it is open (Escape hands focus back to its button). */
+export async function closeTimelineMore(page: Page): Promise<void> {
+  if (await page.getByTestId('timeline-more-panel').isVisible()) await page.keyboard.press('Escape')
+  await page.getByTestId('timeline-more-panel').waitFor({ state: 'detached', timeout: 10_000 })
+}
+
+/** The Timeline's reading, read from 更多 (which is left closed). */
+export async function timelineMode(page: Page): Promise<'standard' | 'lanes'> {
+  await page.getByTestId('timeline-more-menu').waitFor({ state: 'visible', timeout: 10_000 })
+  await openTimelineMore(page)
+  const lanes = await page.getByTestId('timeline-mode-lanes').getAttribute('aria-checked')
+  await closeTimelineMore(page)
+  return lanes === 'true' ? 'lanes' : 'standard'
+}
+
+/** Chooses a reading in 更多; choosing closes the menu. */
+export async function setTimelineMode(page: Page, mode: 'standard' | 'lanes'): Promise<void> {
+  await openTimelineMore(page)
+  await page.getByTestId(`timeline-mode-${mode}`).click()
+  await page.getByTestId('timeline-more-panel').waitFor({ state: 'detached', timeout: 10_000 })
+}
+
+/** Resets the zoom through 更多 when it is not already at 100%. */
+export async function resetTimelineZoom(page: Page): Promise<void> {
+  await openTimelineMore(page)
+  const reset = page.getByTestId('timeline-zoom-reset')
+  if (await reset.isEnabled()) await reset.click()
+  else await closeTimelineMore(page)
 }
 
 export async function openCaptureProof(page: Page): Promise<void> {
@@ -194,22 +236,23 @@ export async function openSettingsPage(page: Page, id: string): Promise<void> {
   // One column (#590): the list of pages, or a page with a way back to it.
   const content = page.getByTestId('settings-content')
   await expect(content).toBeVisible()
-  if ((await content.getAttribute('data-page')) !== 'home') await page.getByTestId('settings-back').click()
+  // A plugin detail sits one level below its page, so back may take two steps.
+  for (let i = 0; i < 3 && (await content.getAttribute('data-page')) !== 'home'; i++) await page.getByTestId('settings-back').click()
   await page.locator(`[data-settings-page="${id}"]`).click()
   await expect(content).toHaveAttribute('data-page', id)
 }
 
 /**
  * Spec 066: official AI integrations are installed, updated and removed on the
- * Plugins page only. These walk that path and come back to Capture sources,
- * where the per-project settings still live.
+ * Plugins page only. These walk that path and come back to the AI agent
+ * capture page, where the per-project settings live.
  */
 export async function installOfficialAgentOnPlugins(page: Page, kind: string): Promise<void> {
   await openSettingsPage(page, 'plugins')
   await page.getByTestId(`plugin-details-official-ai-${kind}`).click()
   await page.getByTestId(`plugin-install-official-ai-${kind}`).click()
   await expect(page.getByTestId(`plugin-uninstall-official-ai-${kind}`)).toBeVisible()
-  await openSettingsPage(page, 'captureControl')
+  await openSettingsPage(page, 'agents')
 }
 
 export async function removeOfficialAgentOnPlugins(page: Page, kind: string): Promise<void> {
@@ -222,7 +265,7 @@ export async function removeOfficialAgentOnPlugins(page: Page, kind: string): Pr
   await expect(removal).toContainText('Records already captured are kept.')
   await removal.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByTestId(`plugin-install-official-ai-${kind}`)).toBeVisible()
-  await openSettingsPage(page, 'captureControl')
+  await openSettingsPage(page, 'agents')
 }
 
 /**

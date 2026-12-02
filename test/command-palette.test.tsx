@@ -8,6 +8,9 @@ import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-libra
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { CommandPalette } from '../src/renderer/src/components/CommandPalette'
 import { toast, toastUndo } from '../src/renderer/src/components/Toast'
+import { isSettingControlKey, looksLikeLabel, paletteSettingsHits } from '../src/renderer/src/lib/paletteSettings'
+import { searchSettings } from '../src/renderer/src/lib/settingsSearch'
+import en from '../src/renderer/src/i18n/en.json'
 
 vi.mock('../src/renderer/src/components/Toast', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/renderer/src/components/Toast')>()),
@@ -42,6 +45,10 @@ beforeEach(() => {
   bridge.project.list.mockResolvedValue([])
   bridge.project.active.mockResolvedValue(null)
   bridge.project.open.mockResolvedValue(null)
+  // clearAllMocks keeps queued once-implementations: a test that fails before
+  // its search runs would hand its answer to the next test.
+  bridge.events.runQuery.mockReset()
+  bridge.events.runQuery.mockImplementation(async () => ({ items: [], hasMore: false, nextCursor: null }))
 })
 afterEach(() => {
   cleanup()
@@ -54,8 +61,10 @@ afterEach(() => {
 function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
   onNavigate: ReturnType<typeof vi.fn>
   onClose: ReturnType<typeof vi.fn>
+  onJump: ReturnType<typeof vi.fn>
 } {
   const onNavigate = vi.fn()
+  const onJump = vi.fn()
   const onClose = vi.fn()
   render(
     <I18nProvider>
@@ -63,13 +72,14 @@ function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
         open
         onClose={onClose}
         onNavigate={onNavigate}
+        onJump={onJump}
         onOpenEvent={vi.fn()}
         recording
         {...props}
       />
     </I18nProvider>
   )
-  return { onNavigate, onClose }
+  return { onNavigate, onClose, onJump }
 }
 
 const type = (value: string): void => {
@@ -146,19 +156,58 @@ describe('command palette', () => {
     expect(await screen.findByTestId('palette-search-subset')).toBeTruthy()
   })
 
-  it('navigates and closes on Enter', async () => {
-    const { onNavigate, onClose } = open()
+  // With nothing typed the menu leads with actions, so Enter runs the first one;
+  // a page is one query away. That first one must be harmless: ⌘K then Enter
+  // once paused capture (owner, 2026-11-19).
+  it('runs the highlighted row and closes on Enter, and that row does not pause capture', async () => {
+    const { onNavigate, onClose } = open({ recording: true })
     await screen.findAllByRole('option')
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
-    expect(onNavigate).toHaveBeenCalledOnce()
+    await waitFor(() => expect(bridge.screenshot.capture).toHaveBeenCalledOnce())
+    expect(bridge.recording.toggle).not.toHaveBeenCalled()
+    expect(onNavigate).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it.each([[true, /pause recording/i], [false, /resume recording/i]])('lists the recording entry after the screenshot and artifact actions, still with its chord (recording=%s)', async (recording, name) => {
+    open({ recording })
+    const rows = await screen.findAllByRole('option')
+    const at = (re: RegExp): number => rows.findIndex((r) => re.test(r.textContent ?? ''))
+    expect(at(/capture now/i)).toBeGreaterThanOrEqual(0)
+    expect(at(/add evidence file/i)).toBeGreaterThanOrEqual(0)
+    expect(at(name)).toBeGreaterThan(at(/capture now/i))
+    expect(at(name)).toBeGreaterThan(at(/add evidence file/i))
+    expect(rows[0]?.textContent).not.toMatch(name)
+    expect(rows[at(name)]?.textContent).toMatch(/(?:⌘|Ctrl\+)\./)
+    cleanup()
+    open({ recording })
+    type('recording')
+    expect((await screen.findAllByRole('option'))[0]?.textContent).toMatch(name)
+  })
+
+  it('navigates to a page picked by name', async () => {
+    const { onNavigate, onClose } = open()
+    type('bookmarks')
+    await screen.findAllByRole('option')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('bookmarks')
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('still reaches the Screens view by name now that the sidebar row opens the Evidence page', async () => {
+    const { onNavigate } = open()
+    type('screens')
+    await screen.findAllByRole('option')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    expect(onNavigate).toHaveBeenCalledWith('screenshots')
   })
 
   it('filters as you type and reports an honest miss', async () => {
     open()
     type('zzzznotathing')
     await waitFor(() => expect(screen.queryAllByRole('option')).toHaveLength(0))
-    expect(screen.getByText(/zzzznotathing/)).toBeTruthy()
+    // Said once the event search has answered for this query, not before.
+    expect(await screen.findByText(/zzzznotathing/)).toBeTruthy()
   })
 
   it('waits before hitting the database, and not at all for one character', async () => {
@@ -202,6 +251,64 @@ describe('command palette', () => {
     // "No matches for admin" would be a claim about the engagement the palette
     // could not make — the query never answered.
     expect(screen.queryByText(/no matches/i)).toBeNull()
+  })
+
+  // The event search waits 140 ms and then waits on the store. Until it has
+  // answered for this query, an empty list is not "nothing matches".
+  it('does not say nothing matches before the event search has answered', async () => {
+    let answer: (v: unknown) => void = () => {}
+    bridge.events.runQuery.mockImplementationOnce(() => new Promise((r) => { answer = r }) as never)
+    vi.useFakeTimers()
+    open()
+    type('zzzznotathing')
+    await act(async () => { vi.advanceTimersByTime(50) })
+    expect(screen.queryByText(/Nothing matches/), 'inside the debounce').toBeNull()
+    await act(async () => { vi.advanceTimersByTime(200) })
+    expect(bridge.events.runQuery).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/Nothing matches/), 'while the store has not answered').toBeNull()
+    await act(async () => { answer({ items: [], hasMore: false, nextCursor: null }) })
+    vi.useRealTimers()
+    expect(screen.getByText(/Nothing matches/)).toBeTruthy()
+  })
+
+  it('lists only events found for the current query', async () => {
+    bridge.events.runQuery.mockResolvedValueOnce({
+      items: [{ id: 'e1', timestamp: 1, agentType: 'shell', data: { command: 'nmap -sV' } }],
+      hasMore: true, nextCursor: 'more'
+    } as never)
+    let answer: (v: unknown) => void = () => {}
+    bridge.events.runQuery.mockImplementationOnce(() => new Promise((r) => { answer = r }) as never)
+    vi.useFakeTimers()
+    open()
+    type('nmap')
+    await act(async () => { vi.advanceTimersByTime(200) })
+    expect(screen.getByText('nmap -sV')).toBeTruthy()
+    type('gobuster')
+    expect(screen.queryByText('nmap -sV'), 'the last query’s events under the new one').toBeNull()
+    expect(screen.queryByTestId('palette-search-subset'), 'the last query’s subset notice').toBeNull()
+    await act(async () => { vi.advanceTimersByTime(200) })
+    await act(async () => { answer({ items: [{ id: 'e2', timestamp: 2, agentType: 'shell', data: { command: 'gobuster dir' } }], hasMore: false, nextCursor: null }) })
+    vi.useRealTimers()
+    expect(screen.getByText('gobuster dir')).toBeTruthy()
+    expect(screen.queryByText('nmap -sV')).toBeNull()
+  })
+
+  it('drops an answer that arrives after a newer query was sent', async () => {
+    const answers: Array<(v: unknown) => void> = []
+    bridge.events.runQuery.mockImplementation(() => new Promise((r) => { answers.push(r) }) as never)
+    vi.useFakeTimers()
+    open()
+    type('nmap')
+    await act(async () => { vi.advanceTimersByTime(200) })
+    type('gobuster')
+    await act(async () => { vi.advanceTimersByTime(200) })
+    expect(answers).toHaveLength(2)
+    await act(async () => { answers[1]({ items: [{ id: 'e2', timestamp: 2, agentType: 'shell', data: { command: 'gobuster dir' } }], hasMore: false, nextCursor: null }) })
+    await act(async () => { answers[0]({ items: [{ id: 'e1', timestamp: 1, agentType: 'shell', data: { command: 'nmap -sV' } }], hasMore: true, nextCursor: 'more' }) })
+    vi.useRealTimers()
+    expect(screen.queryByText('nmap -sV'), 'the older answer replaced the newer one').toBeNull()
+    expect(screen.queryByTestId('palette-search-subset')).toBeNull()
+    expect(screen.getByText('gobuster dir')).toBeTruthy()
   })
 
   it('does not run a half-typed condition, and says why', async () => {
@@ -294,4 +401,142 @@ describe('operator search', () => {
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+})
+
+const kinds = (): string[] => screen.queryAllByRole('option').map((o) => o.getAttribute('data-kind') ?? '')
+const t = (k: string): string => (en as Record<string, string>)[k] ?? k
+
+// A result is one line: where | what | key. Section headings and per-row icons
+// went; the "where" is a quiet column on the row itself.
+describe('one line per result', () => {
+  it('has no section headings and no per-row icon', async () => {
+    bridge.project.list.mockResolvedValue([{ id: 'b', name: 'project-b', lastOpened: Date.now() }])
+    open()
+    const options = await screen.findAllByRole('option')
+    expect(screen.getByRole('listbox').querySelectorAll('svg'), 'icons inside the list').toHaveLength(0)
+    // Every row names its kind in its own line.
+    for (const o of options) expect(o.querySelector('[data-testid="palette-where"]')?.textContent, o.textContent ?? '').toBeTruthy()
+    expect(screen.queryByText('Go to')).toBeNull()
+  })
+
+  it('never lists a kind twice, whatever the scores', async () => {
+    bridge.project.list.mockResolvedValue([{ id: 'b', name: 'timeline project', lastOpened: Date.now() }])
+    bridge.events.distinctHosts.mockResolvedValue([{ host: 'time.example.com', count: 3 }] as never)
+    open()
+    // "time" is a substring of a page, an action's neighbour, a project and a host,
+    // each at a different position so score order alone would interleave them.
+    type('time')
+    await screen.findByText(/time\.example|example\.com/)
+    const seen = kinds()
+    expect(new Set(seen).size, `kind order was ${seen.join(',')}`).toBe(seen.filter((k, i) => i === 0 || k !== seen[i - 1]).length)
+    expect(seen.length).toBeGreaterThan(2)
+    expect(seen.every(Boolean), 'every row names its kind').toBe(true)
+  })
+
+  it('marks the matched part of the name with a <mark>', async () => {
+    open()
+    type('mark')
+    await screen.findAllByRole('option')
+    const option = document.querySelector('[data-command-id="nav:bookmarks"]') as HTMLElement
+    expect(option.querySelector('mark')?.textContent.toLowerCase()).toBe('mark')
+  })
+
+  it('shows actions and recent projects before pages on an empty query', async () => {
+    bridge.project.list.mockResolvedValue([{ id: 'b', name: 'project-b', lastOpened: Date.now() }])
+    open()
+    await screen.findByText('project-b')
+    const seen = kinds().filter((k, i, a) => i === 0 || k !== a[i - 1])
+    expect(seen).toEqual(['action', 'project', 'nav', 'operator'])
+  })
+
+  it('dates a project last opened days ago, not by a clock time', async () => {
+    bridge.project.list.mockResolvedValue([{ id: 'b', name: 'project-b', lastOpened: Date.now() - 3 * 86_400_000 }])
+    open()
+    const row = (await screen.findByText('project-b')).closest('[role="option"]') as HTMLElement
+    expect(row.querySelector('.font-mono')?.textContent).toBe('3d ago')
+  })
+
+  it('draws a flat panel: no backdrop blur and no drop shadow', async () => {
+    open()
+    const panel = screen.getByRole('dialog')
+    expect(panel.className).not.toMatch(/shadow/)
+    expect(panel.parentElement?.className).not.toMatch(/backdrop-blur/)
+  })
+})
+
+describe('settings in the palette', () => {
+  const hit = searchSettings('proxy', t, 1)[0]
+
+  it('finds a setting by its text and opens its page', async () => {
+    expect(hit, 'fixture: some setting text contains "proxy"').toBeTruthy()
+    const { onNavigate, onJump } = open()
+    type('proxy')
+    const rows = (await screen.findAllByRole('option')).filter((o) => o.getAttribute('data-kind') === 'setting')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0].querySelector('[data-testid="palette-where"]')?.textContent).toBe('Setting')
+    fireEvent.click(rows[0])
+    // A setting found by its text is a link into the page on screen: the way back is kept.
+    expect(onJump).toHaveBeenCalledWith(expect.stringMatching(/^settings\/[A-Za-z]+/))
+    expect(onNavigate).not.toHaveBeenCalled()
+  })
+
+  it('does not search settings for one character', async () => {
+    open()
+    type('p')
+    await screen.findAllByRole('option')
+    expect(kinds()).not.toContain('setting')
+  })
+
+  it('caps the settings rows and says when there are more', async () => {
+    const q = ['capture', 'settings', 'proxy', 'event', 'the', 'port', 'ip', 'on'].find((w) => paletteSettingsHits(w, t, undefined, 8).hasMore)
+    expect(q, 'fixture: a query with more than 8 setting matches').toBeTruthy()
+    open()
+    type(q!)
+    expect(await screen.findByTestId('palette-settings-subset')).toBeTruthy()
+    expect(kinds().filter((k) => k === 'setting')).toHaveLength(8)
+  })
+})
+
+describe('settings rows are things to set', () => {
+  it('lists the loot settings group, not its load-failure message or hint', async () => {
+    open()
+    type('loot')
+    await screen.findAllByRole('option')
+    const labels = screen.getAllByRole('option')
+      .filter((o) => o.getAttribute('data-kind') === 'setting')
+      .map((o) => o.querySelector('[title]')?.getAttribute('title'))
+    expect(labels).toContain(t('settings.lootGroup'))
+    expect(labels).not.toContain(t('settings.lootRulesFailed'))
+    expect(labels).not.toContain(t('settings.lootHint'))
+  })
+
+  it('tells controls from messages by key', () => {
+    for (const k of ['settings.lootRulesFailed', 'settings.lootHint', 'settings.lootRuleStopped', 'settings.lootBuiltin']) expect(isSettingControlKey(k), k).toBe(false)
+    for (const k of ['settings.lootGroup', 'httpCapture.caReady']) expect(isSettingControlKey(k), k).toBe(true)
+  })
+
+  it('lists a label, not a sentence that happens to contain the word', () => {
+    expect(looksLikeLabel('AI agent capture')).toBe(true)
+    expect(looksLikeLabel('Only web-traffic capture needs this. You can record commands without it.')).toBe(false)
+    expect(looksLikeLabel('截圖品質')).toBe(true)
+    expect(looksLikeLabel('只有網路流量擷取需要這個。沒有它也能記錄指令。')).toBe(false)
+    const { hits } = paletteSettingsHits('capture', t, undefined, 50)
+    expect(hits.length).toBeGreaterThan(0)
+    for (const h of hits) expect(looksLikeLabel(h.text), h.key).toBe(true)
+  })
+
+  it('renders every setting hit it counted, however late the word sits in the label', async () => {
+    const q = ['capture', 'settings', 'proxy', 'event', 'port'].find((w) => paletteSettingsHits(w, t, undefined, 8).hits.length > 0)!
+    const { hits } = paletteSettingsHits(q, t, undefined, 8)
+    open()
+    type(q)
+    await screen.findAllByRole('option')
+    expect(kinds().filter((k) => k === 'setting')).toHaveLength(hits.length)
+  })
+})
+
+it('5: offers neither pause nor resume while the recording state is unknown', async () => {
+  open({ recording: null })
+  await screen.findAllByRole('option')
+  expect(screen.queryByText(/pause recording|resume recording/i)).toBeNull()
 })

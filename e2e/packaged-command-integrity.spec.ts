@@ -41,7 +41,10 @@ test('installed Zsh preserves all 100 commands, output and failure boundaries in
       expect(ends[0].data).toMatchObject({ shell: 'zsh', source: 'auto-relay', exit_code: n % 10 === 9 ? 3 : 0, stdout: expect.stringContaining(`output-${n}`) })
       if (n % 10 === 9 || n % 10 === 7) {
         expect(result.steps[n].output).toContain(`error-${n}`)
-        expect(ends[0].data.stderr).toContain(`error-${n}`)
+        // One merged stream since #849: the error text is in `stdout`, marked.
+        expect(ends[0].data.stdout).toContain(`error-${n}`)
+        expect(ends[0].data.stdout_stderr).toBe('merged')
+        expect(ends[0].data).not.toHaveProperty('stderr')
       }
     }
     console.log('100-command installed recording evidence:', {

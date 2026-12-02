@@ -38,7 +38,7 @@ for (const precreated of [false, true]) test(`installed Claude Code preserves pr
     if (precreated) mkdirSync(join(tmpHome, '.claude', 'projects'), { recursive: true })
     const project = await openTestProject(page, 'Real-Claude-Code-serializer')
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en')); await page.reload()
-    await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
+    await openView(page, 'settings'); await openSettingsPage(page, 'agents')
     await installOfficialAgentOnPlugins(page, 'claude-code')
     await app.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }) }, work)
     await page.getByTestId('agent-add-path-claude-code').click(); await page.getByTestId('agent-enabled-claude-code').check()

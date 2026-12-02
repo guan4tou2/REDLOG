@@ -44,7 +44,8 @@ async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, pla
 // `selectedEventIds` and the digests stay behind; the renderer confirms by
 // planId and never needs them.
 function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
-  'id' | 'fingerprint' | 'expiresAt' | 'request' | 'snapshot' | 'capabilities' | 'counts' | 'scopeSnapshot' | 'attachments'> {
+  'id' | 'fingerprint' | 'expiresAt' | 'request' | 'snapshot' | 'capabilities' | 'counts' | 'scopeSnapshot'
+  | 'scopeFile' | 'scopeFileState' | 'attachments'> {
   return {
     attachments: plan.attachments,
     id: plan.id,
@@ -54,7 +55,9 @@ function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
     snapshot: plan.snapshot,
     capabilities: plan.capabilities,
     counts: plan.counts,
-    scopeSnapshot: plan.scopeSnapshot
+    scopeSnapshot: plan.scopeSnapshot,
+    scopeFile: plan.scopeFile,
+    scopeFileState: plan.scopeFileState
   }
 }
 
@@ -208,7 +211,7 @@ export function registerDataExportIpc(
         }, null, 2), { flag: 'wx', mode: 0o600 })
       }
       if (!artifactPath) return { ok: false as const, error: 'export-artifact-missing' }
-      const delivery: ExportDelivery = { artifactPath, format: plan.request.format, completedAt: Date.now(), availability: 'available' }
+      const delivery: ExportDelivery = { artifactPath, format: plan.request.format, completedAt: Date.now(), counts: plan.counts, availability: 'available' }
       const warnings: string[] = []
       try { recentExports.remember(project.id, getProjectPath(project), delivery) }
       catch { warnings.push('recent-export-not-saved') }

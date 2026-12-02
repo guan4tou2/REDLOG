@@ -1,13 +1,15 @@
+import { isPersonalDomain } from './scope-evaluator'
 import type { ProjectMeta } from './project-manager'
 import { loadConfig, snapshotScope } from './config'
+import { exportScopePolicy } from './export-config'
 import { getDoNotExportIds } from './db/do-not-export'
-import { isOutOfScope, isPersonalDomain } from './scope-sanitize'
-import { redactEventForExport, type RedactExportOpts } from './redact-export'
+import { isOutOfScope, isUnclassifiedScope } from './scope-sanitize'
+import { redactEventForExport, scopeMaskChanges, type RedactExportOpts } from './redact-export'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
 import { capabilitiesFor } from './export-capabilities'
-import { listExportAttachments, exportAttachmentDigest, withFrozenSizes } from './export-attachments'
-import { countExportAttachments, countReferencedAttachments, countTruncatedOutputs, countPauseWindows,
-  countCaptureGaps, countInterrupted, countPartialHttpFlows, countPartialHttpFlowsOutside, countOutOfScopeHttpFlows,
+import { listExportAttachments, exportAttachmentDigest, personalScreenshotNames, withFrozenSizes } from './export-attachments'
+import { countExportAttachments, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
+  captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, outOfScopeHttpFlowsFold, sequenceFingerprint,
   createExportPlan, fingerprintValue, fingerprintSequence, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
 export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest): ExportPlan {
@@ -21,11 +23,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   }
   const cfg = loadConfig(project.path)
   const scopeSnap = snapshotScope(cfg)
-  const scope = {
-    targets: scopeSnap.targets,
-    excludeTargets: scopeSnap.excludeTargets,
-    personalDomains: scopeSnap.personalDomains
-  }
+  const scope = exportScopePolicy(scopeSnap)
   const doNotExportIds = getDoNotExportIds()
   const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
   const bounded = operation !== null
@@ -39,9 +37,27 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   let excludedDoNotExport = 0
   let excludedPersonal = 0
   let maskedOutOfScope = 0
+  let maskedUnclassified = 0
   let sanitized = 0
   const selectedEventIds: string[] = []
+  const selectedIdSet = new Set<string>()
   let examined = 0
+  // Everything the plan says about the selected Events is measured here, on the
+  // Events as they will be exported, in the one walk that selects them. This
+  // used to be eight walks of the whole snapshot, one per figure and one more
+  // for the digest, each re-reading and re-redacting every Event. Nothing is
+  // retained but the counters and the digest state; Events are not collected.
+  const outOfScopeHttpFlows = outOfScopeHttpFlowsFold(scope)
+  const referencedAttachments = capabilities.attachments ? null : referencedAttachmentsFold()
+  const truncatedOutputs = truncatedOutputsFold()
+  const pauseWindows = pauseWindowsFold()
+  const captureGaps = captureGapsFold()
+  const interrupted = interruptedFold()
+  const partialHttpFlows = request.format === 'har' ? partialHttpFlowsFold() : null
+  const evidence = sequenceFingerprint()
+  const httpView = request.subset.kind === 'selection' && request.subset.projection === 'http'
+  // Exchanges, not rows, for the HTTP view's plan and for HAR from any selection.
+  const exchanges = httpView || request.format === 'har' ? httpExchangesFold() : null
   for (const event of events) {
     examined++
     if (doNotExportIds.has(event.id)) { excludedDoNotExport++; continue }
@@ -49,10 +65,26 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     const redacted = redactEventForExport(event, rOpts)
     if (!redacted) continue
     selectedEventIds.push(event.id)
+    selectedIdSet.add(event.id)
     if (request.maskOutOfScope && isOutOfScope(event.targetId, scope)) maskedOutOfScope++
+    // A row with no target is masked like an out-of-scope one when the scope
+    // has targets. Counted only when the mask changed it: a targetless row with
+    // nothing maskable is delivered as recorded.
+    if (request.maskOutOfScope && isUnclassifiedScope(event.targetId, scope) && scopeMaskChanges(event.data, event.targetId, scope)) maskedUnclassified++
     if (redacted.data !== event.data) sanitized++
+    outOfScopeHttpFlows.add(redacted)
+    referencedAttachments?.add(redacted)
+    truncatedOutputs.add(redacted)
+    pauseWindows.add(redacted)
+    captureGaps.add(redacted)
+    interrupted.add(redacted)
+    partialHttpFlows?.add(redacted)
+    exchanges?.add(redacted)
+    evidence.add(redacted)
   }
-  const selectedIdSet = new Set(selectedEventIds)
+  // The bundle's attachment listing still reads the selected Events more than
+  // once (it resolves casts from one pass before attributing them in another),
+  // so only the bundle keeps this re-walk.
   const selectedEvents: Iterable<import('./db/events').RedLogEvent> = { *[Symbol.iterator]() {
     for (const event of iterateSnapshotEvents(snapshot)) {
       if (!selectedIdSet.has(event.id)) continue
@@ -61,9 +93,14 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     }
   } }
   const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
-  const exclude = new Set(request.excludeAttachments)
+  const attachmentOptions = {
+    scope, maskOutOfScope: request.maskOutOfScope, exclude: new Set(request.excludeAttachments),
+    personalScreenshots: request.format === 'bundle'
+      ? personalScreenshotNames(iterateSnapshotEvents(snapshot, { agentType: 'screenshot' }), scope)
+      : undefined
+  }
   const attachments = request.format === 'bundle'
-    ? listExportAttachments(project.path, selectedEvents, { scope, maskOutOfScope: request.maskOutOfScope, exclude,
+    ? listExportAttachments(project.path, selectedEvents, { ...attachmentOptions,
       bounded, include:new Set(request.includeAttachments), context: bounded ? context : undefined })
     : []
   const attachmentCounts = bounded ? {
@@ -72,39 +109,42 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     unattributed:attachments.filter(a=>a.status==='included' && a.attribution==='unattributed').length,
     excludedByOperator:attachments.filter(a=>a.status==='excluded-by-operator').length
   } : request.format === 'bundle'
-    ? countExportAttachments(project.path, selectedEvents, { scope, maskOutOfScope: request.maskOutOfScope, exclude })
+    ? countExportAttachments(project.path, selectedEvents, attachmentOptions)
     : { included:0, missing:0, unattributed:0, excludedByOperator:0 }
   const plan = createExportPlan({
     projectId: project.id,
     request,
     snapshot,
+    scopeFile: scopeSnap.scopeFile,
+    scopeFileState: scopeSnap.scopeFileState,
     scopeSnapshot: {
-      targets: scopeSnap.targets,
-      excludeTargets: scopeSnap.excludeTargets,
-      personalDomains: scopeSnap.personalDomains,
+      ...scope,
       ...(scopeSnap.scopeFileSha256 ? { sourceHash: scopeSnap.scopeFileSha256 } : {})
     },
     counts: {
-      ...(request.subset.kind === 'selection' && request.subset.projection === 'http' ? { exchanges: new Set(Array.from(selectedEvents, event => event.data.flow_id)).size } : {}),
+      ...(exchanges ? { exchanges: exchanges.done() } : {}),
       examined,
       included: selectedEventIds.length,
       excludedDoNotExport,
       excludedPersonal,
-      outOfScopeHttpFlows: countOutOfScopeHttpFlows(selectedEvents, scope),
+      outOfScopeHttpFlows: outOfScopeHttpFlows.done(),
       maskedOutOfScope,
+      // Present only when non-zero, so a plan with nothing unclassified keeps
+      // the counts, fingerprint and manifest it had before this was counted.
+      ...(maskedUnclassified > 0 ? { maskedUnclassified } : {}),
       sanitized,
       attachmentsIncluded: attachmentCounts.included,
       attachmentsMissing: attachmentCounts.missing,
       attachmentsUnattributed: attachmentCounts.unattributed,
       attachmentsExcludedByOperator: attachmentCounts.excludedByOperator,
-      unsupported: capabilities.attachments ? 0 : countReferencedAttachments(selectedEvents),
-      truncatedOutputs: countTruncatedOutputs(selectedEvents),
-      pauseWindows: countPauseWindows(selectedEvents),
-      captureGaps: countCaptureGaps(selectedEvents),
-      ...(({ recordings, commands }) => ({ interruptedRecordings: recordings, interruptedCommands: commands }))(countInterrupted(selectedEvents)),
+      unsupported: referencedAttachments ? referencedAttachments.done() : 0,
+      truncatedOutputs: truncatedOutputs.done(),
+      pauseWindows: pauseWindows.done(),
+      captureGaps: captureGaps.done(),
+      ...(({ recordings, commands }) => ({ interruptedRecordings: recordings, interruptedCommands: commands }))(interrupted.done()),
       ...(request.format === 'har' ? {
-        partialHttpFlows: countPartialHttpFlows(selectedEvents),
-        ...(request.subset.kind === 'selection' && request.subset.projection === 'http' ? {
+        partialHttpFlows: partialHttpFlows!.done(),
+        ...(request.subset.kind === 'selection' && httpView ? {
           partialHttpFlowsOutside: countPartialHttpFlowsOutside(
             iterateSnapshotEvents(snapshot, { agentType: 'scanner', tier: 'logged' }), selectedIdSet,
             { ...request.subset.filter, http: request.subset.http },
@@ -114,7 +154,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     },
     attachments,
     selectedEventIds,
-    selectedEvidenceDigest: fingerprintSequence(selectedEvents).digest,
+    selectedEvidenceDigest: evidence.done().digest,
     attachmentDigest: request.format === 'bundle' ? exportAttachmentDigest(project.path, attachments) : '',
     policyFingerprint: fingerprintValue(cfg)
   })
@@ -140,9 +180,13 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
   if (fingerprintValue(loadConfig(project.path)) !== plan.policyFingerprint) return refused('policy-changed', 'config')
   if (plan.request.format === 'bundle') {
     const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
-    const currentFiles = listExportAttachments(project.path, approvedNow, {
+    const attachmentOptions = {
       scope: plan.scopeSnapshot, maskOutOfScope: plan.request.maskOutOfScope,
-      exclude: new Set(plan.request.excludeAttachments), bounded, include:new Set(plan.request.includeAttachments),
+      exclude: new Set(plan.request.excludeAttachments),
+      personalScreenshots: personalScreenshotNames(iterateSnapshotEvents(plan.snapshot, { agentType: 'screenshot' }), plan.scopeSnapshot)
+    }
+    const currentFiles = listExportAttachments(project.path, approvedNow, {
+      ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments),
       context:bounded ? { [Symbol.iterator]: () => iterateSnapshotEvents(plan.snapshot) } : undefined
     }).filter(a=>!bounded || plan.attachments.some(approved=>approved.id===a.id))
     if (exportAttachmentDigest(project.path, withFrozenSizes(currentFiles, plan.attachments)) !== plan.attachmentDigest) {
@@ -153,11 +197,7 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
       missing:currentFiles.filter(a=>a.status==='missing').length,
       unattributed:currentFiles.filter(a=>a.status==='included' && a.attribution==='unattributed').length,
       excludedByOperator:currentFiles.filter(a=>a.status==='excluded-by-operator').length
-    } : countExportAttachments(project.path, approvedNow, {
-      scope: plan.scopeSnapshot,
-      maskOutOfScope: plan.request.maskOutOfScope,
-      exclude: new Set(plan.request.excludeAttachments)
-    })
+    } : countExportAttachments(project.path, approvedNow, attachmentOptions)
     if (attachments.included !== plan.counts.attachmentsIncluded || attachments.missing !== plan.counts.attachmentsMissing || attachments.unattributed !== plan.counts.attachmentsUnattributed || attachments.excludedByOperator !== plan.counts.attachmentsExcludedByOperator) {
       return refused('source-unavailable', 'attachment-count')
     }

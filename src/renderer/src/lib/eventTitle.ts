@@ -5,7 +5,7 @@
 
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import en from '../i18n/en.json'
-import { AMENDABLE_FIELDS } from './markerFold'
+import { AMENDMENT_READ_FIELDS, markerHeadline } from './markerFold'
 import { firstStringArg } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
 import { safeDisplay } from './evidenceText'
@@ -34,6 +34,36 @@ export const englishTitle: Translate = (key, vars) => {
   return vars ? tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => String(vars[k] ?? `{{${k}}}`)) : tpl
 }
 
+const FILE_ACTION_KEY: Readonly<Record<string, string>> = {
+  upload: 'eventTitle.fileUpload',
+  download: 'eventTitle.fileDownload',
+  file_created: 'eventTitle.fileCreated',
+  file_deleted: 'eventTitle.fileDeleted',
+  file_modified: 'eventTitle.fileModified'
+}
+
+/** A screenshot trigger id (manual, periodic…) in words; an id this build has
+ *  no word for is shown as stored. */
+export function screenshotTriggerLabel(trigger: string, t: Translate): string {
+  const key = `screenshots.trigger.${trigger}`
+  const label = t(key)
+  return label === key ? trigger : label
+}
+
+/** A detected type by name; a type this build has no name for keeps its stored
+ *  one rather than a made-up word. */
+export function lootTypeLabel(type: string, t: Translate): string {
+  const key = `loot.type.${type}`
+  const named = t(key)
+  return named === key ? type.replace(/_/g, ' ') : named
+}
+
+export function lootConfidenceLabel(confidence: string, t: Translate): string {
+  const key = `loot.confidence.${confidence}`
+  const named = t(key)
+  return named === key ? confidence : named
+}
+
 /**
  * One line per event, for the lane label, the event list and the first-run
  * strip. Commands, URLs, hostnames and hashes are shown as captured; the
@@ -58,7 +88,8 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       // or `exit_code`; `?` says so rather than throwing or printing "undefined".
       if (d.subtype === 'command_start') return `$ ${String(d.command ?? '?').slice(0, 100)}`
       if (d.subtype === 'command_end') return `$ ${String(d.command ?? '?').slice(0, 80)} → exit ${String(d.exit_code ?? '?')}`
-      if (d.subtype === 'command' && d.command) return `$ ${(d.command as string).slice(0, 100)}`
+      // A row with no subtype and a command is the oldest shape of a command row.
+      if ((!d.subtype || d.subtype === 'command') && typeof d.command === 'string' && d.command) return `$ ${d.command.slice(0, 100)}`
       if (d.subtype === 'session_output') return `PTY #${String(d.sequence ?? '')}: ${String(d.stdout ?? '').slice(0, 100)}`
       if (d.subtype === 'session_start') return t('eventTitle.terminalOpened')
       // Every reason (recovered-orphan, pane-closed, shell-exited,
@@ -174,7 +205,9 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       }
     }
     case 'screenshot':
-      return t('eventTitle.screenshot', { trigger: String(d.trigger ?? '') })
+      return d.trigger
+        ? t('eventTitle.screenshot', { trigger: screenshotTriggerLabel(String(d.trigger), t) })
+        : t('eventTitle.screenshotUntitled')
     case 'file_transfer': {
       // A file the operator added is evidence they will want to find by name,
       // not one more transfer line: name, size and the start of its hash.
@@ -188,10 +221,13 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
         })
         return d.duplicate ? `${title} ${t('eventTitle.artifactAgain')}` : title
       }
-      const label = d.subtype || d.direction || 'transfer'
+      const label = String(d.subtype || d.direction || 'transfer')
       const target = d.path || d.filename || d.localPath || d.remotePath || ''
       const size = d.size != null ? ` (${d.size}B)` : d.bytes ? ` (${d.bytes}B)` : ''
-      return `${label}: ${target}${size}`.trim()
+      // The five actions RedLog itself records are named in words. Any other
+      // keeps its stored name: a made-up word would hide what the producer sent.
+      const key = FILE_ACTION_KEY[label]
+      return (key ? t(key, { detail: `${target}${size}` }) : `${label}: ${target}${size}`).trim()
     }
     case 'credential_use': {
       const who = d.user_context || d.scheme || ''
@@ -207,20 +243,21 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       return t('eventTitle.cleanup', { tool: String(d.tool ?? ''), rest: `${d.subtype || ''}${d.target ? ` → ${d.target}` : ''}` }).trim()
     case 'marker': {
       if (d.subtype === 'amended') {
-        return AMENDABLE_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
+        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
       }
-      return `${(d.severity as string || 'info').toUpperCase()}: ${d.title}`
+      return markerHeadline(d.severity, d.title)
     }
     case 'loot': {
-      const m = (d.matches as Array<{ type: string; confidence: string }>)?.[0]
-      return m
-        ? t('eventTitle.lootMatch', { type: m.type.replace(/_/g, ' '), confidence: m.confidence })
+      // The first match, or the row itself when the type and confidence are on it.
+      const m = (d.matches as Array<{ type: string; confidence: string }> | undefined)?.[0] ?? d
+      return typeof m.type === 'string' && typeof m.confidence === 'string'
+        ? t('eventTitle.lootMatch', { type: lootTypeLabel(m.type, t), confidence: lootConfidenceLabel(m.confidence, t) })
         : t('eventTitle.lootCount', { count: Number(d.count ?? 0) })
     }
     case 'agent': {
       const sub = String(d.subtype ?? '')
       const raw = String(
-        d.preview ?? d.full ?? d.output ?? d.textContent ?? ''
+        d.preview ?? d.full ?? d.output ?? d.textContent ?? d.text ?? ''
       ).replace(/\s+/g, ' ').trim()
       const cap = 100
       const body = raw.length > cap ? raw.slice(0, cap) + '…' : raw
@@ -276,7 +313,15 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'connection_capture_started') return t('eventTitle.connectionCaptureOn')
       if (d.subtype === 'capture_gap' && d.reason === 'gap-unsaved') return t('eventTitle.gapUnsaved', { count: String(d.skipped_units ?? '?') })
       // An AI transcript's pause gap (tailer-host.ts reportGap): no reason, an agent.
-      if (d.subtype === 'capture_gap' && typeof d.agent === 'string') return t('eventTitle.gapAiPaused', { agent: d.agent, count: String(d.skipped_units ?? '?') })
+      if (d.subtype === 'capture_gap' && typeof d.agent === 'string') {
+        if (typeof d.skipped_units === 'number' && d.skipped_units > 0) {
+          return t('eventTitle.gapAiPaused', { agent: d.agent, count: d.skipped_units })
+        }
+        if (typeof d.skipped_bytes === 'number' && d.skipped_bytes > 0) {
+          return t('eventTitle.gapAiPausedBytes', { agent: d.agent, count: d.skipped_bytes })
+        }
+        return t('eventTitle.gapAiPausedUnknown', { agent: d.agent })
+      }
       // Facts about the record itself: something in it was rewritten or removed.
       if (d.subtype === 'sanitized') return t('eventTitle.sanitized', { count: Array.isArray(d.source_events) ? d.source_events.length : '?' })
       if (d.subtype === 'retention_pruned_logged') return t('eventTitle.retentionPruned', { count: String(d.count ?? '?') })

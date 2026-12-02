@@ -52,12 +52,32 @@ const LEVEL: Record<ButtonLevel, string> = {
  *  in it was written where it was used: a 24px export trigger beside a 26px
  *  browser toggle beside two icon buttons of a third height. */
 export const TITLEBAR_CONTROL =
-  'inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-md border text-xs font-medium ' +
+  'inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded border text-xs font-medium ' +
   'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ' +
   'focus-visible:ring-offset-redlog-bg disabled:opacity-50'
 
+/** What can be clicked, for a control drawn at 24px or a little over.
+ *
+ *  The app renders at `body { zoom: 0.9 }`, so 24 CSS px is 21.6 on screen,
+ *  under the 24 a pointer target should have (WCAG 2.5.8). This extends the
+ *  clickable area 2px on every side (28 CSS px, 25.2 on screen) and moves
+ *  nothing: the control is drawn where and as it was. The timeline's marks
+ *  (MARK_HIT_PX) and the 20px bordered buttons (`after:-inset-1`) did the same
+ *  by hand; the icon buttons, the status bar and the filter chips did not. */
+export const HIT_AREA = 'relative after:absolute after:-inset-0.5'
+/** The same for a control drawn at 20px. */
+export const HIT_AREA_20 = 'relative after:absolute after:-inset-1'
+
+/** Keyboard focus on a text field, select or textarea: the button's ring,
+ *  outside the border (§25.4), in the accent. A border colour alone is not a
+ *  focus indicator anyone can find on a dark field. */
+export const FIELD_FOCUS_RING =
+  'focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent/40'
+
 /** Same box, sized for a single icon. */
 export const TITLEBAR_ICON = TITLEBAR_CONTROL.replace('px-2.5', 'w-7 px-0')
+
+export const SELECTED_CHIP = 'bg-redlog-elevated border-redlog-border text-redlog-text focus-visible:ring-redlog-accent/40'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   level?: ButtonLevel

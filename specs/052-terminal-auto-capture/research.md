@@ -54,6 +54,14 @@ terminal, so job control, Ctrl-C/Ctrl-Z and the `nc` upgrade are untouched —
 that is the part of D1 that mattered for FR-006, and it is unchanged. Two ptys,
 not one, so stdout and stderr stay separable (FR-005).
 
+**Amended (#849, owner 2026-12-01)**: one pty, not two. Two kernel queues keep
+no record of which fd wrote first, so the relay could print `a c b` for
+`echo a; echo b >&2; echo c`. One pty keeps the terminal's own order. The cost
+is that stdout and stderr are no longer separable for an auto-captured command:
+its record carries one merged stream in `stdout`, marked `stdout_stderr:
+"merged"`, with no `stderr` fields. Rows recorded before this carry two streams
+and are read as they were. `redlog-run` keeps two pipes and its real split.
+
 Consequences, each of which is asserted by a test:
 
 - The slave's `OPOST` is cleared, so the bytes the relay sees are the bytes the

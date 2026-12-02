@@ -23,6 +23,8 @@
 | O8 | 外掛宣告、但不在核心表內的 subtype 一律進 logged 層；只有核心的表能把一種事件升為 chained | K |
 | O9 | 第三方來源只能手動設定；官方 AI adapter 從 app bundle 在行程內執行，不用 token；同意以專案為單位 | G、I |
 
+> **修訂（2026-11-13，Phase 3 審查 G；依 Spec 077 R8）**：O3 管的是**既有**列與既有 bundle，維持不變。但它不保證 071 之前的 verifier 能驗 071 之後的 bundle：封印列也帶 `_ingest`，而舊 verifier 的封印鍵白名單沒有它，會回報 `UNSUPPORTED … the seal was not checked`（`redlog-verify.py` 結束碼 2，app 判定 `malformed`）。依 Spec 077 R8（未發行、不需要相容），接受這個不相容：不引入雜湊或封印版本、封印列不免蓋章、verifier 不留特例。見 plan D1 的同日修訂。
+
 > **Superseded（2026-11-13，修訂 A4）**：O9 的「同意以專案為單位」改為：AI adapter 的啟用與同意是機器層；**哪個工作階段記到哪個專案**仍是逐專案的選擇，且可重新綁定（Spec 073 F 段修訂、Spec 076 FR-045–046）。O9 的其餘部分不變。
 | O10 | 每個有 adapter 的本機 shell 都裝 hook；hook 啟動時經本契約送出 hello，作為「此 shell 有被記錄」的證據；shell 初始化時 hook 不輸出任何文字；專案被切換的終端機進入暫停，綁定的專案重新開啟時恢復，並寫入 `capture_resumed`；A 的指令絕不記到 B | A、H、J、K |
 | O11 | 沒有可擷取目標的列帶 `target_via`（目標如何決定），並承接同一終端機最後擷取到的目標，不承接全域的目前目標 | A |
@@ -34,9 +36,11 @@
 | O17 | （原 Q5）外掛 Source 停用後才送達的積壓一律拒收，計為有意（`credential-revoked`） | E、G |
 | O18 | 因果歸屬不用猜的：指令 id 由環境變數 `REDLOG_COMMAND_ID` 帶給子行程，並在 proxy 位址的 userinfo 帶標記，兩者都做、userinfo 先上；都取不到時不寫 `_causes`（[擷取種類盤點](../../docs/records/2026-11-12/root-cause/10-capture-kinds-and-presentation.md) 問題 4；proxy userinfo 的可行性尚未實測） | 待併入 A、I 與 tasks |
 
+> **Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：O11 的後半（承接同一終端機最後擷取到的目標）取消，沒有 `terminal-last` 值，也沒有 `terminal_targets` 表；前半（不承接全域的目前目標）不變。沒有主機的列 `target_id` 為空、`target_via` 為 `none`（FR-010）。
+
 > 本檔與 plan、tasks 中仍寫作「開放問題 Q1–Q5」之處，分別對應 O13–O17，已決定。O18 是起草後才做的決定，FR 與 tasks 尚未為它展開，動工前需補上（Spec 074 Phase 5 的 `cause_counts` 依賴它，見 [specs/README.md](../README.md)「071–075 的跨規格順序」）。新的未決事項見文末「開放問題（需要擁有者）」。
 >
-> **2026-11-12 跨規格對帳（071–075）**：本規格依同批起草的 072–075 做了下列增補，均為新增、不改既有列的形狀：`_ingest.rules`／`rules_partial`（FR-005、FR-006，Spec 075 的 Processor 規則紀錄）；`/api/whoami` 回傳呼叫者來源的狀態（FR-07B，Spec 075）；`CommitReceipt`（FR-096，Spec 074）；`terminal_targets` 的回填歸屬（FR-010，Spec 074）；種類的 tier 改由 Spec 072 的登記表回答（FR-113）；每個來源在本專案的第一次與最近一次接受（FR-056，Spec 075）。另依 Phase 1 實作（#716）更正三處事實：直接呼叫 `insertEvent(` 為 31 處；`PRAGMA synchronous` 實為 NORMAL（其後依 Q6 改為 FULL）；relay 不重試 5xx。
+> **2026-11-12 跨規格對帳（071–075）**：本規格依同批起草的 072–075 做了下列增補，均為新增、不改既有列的形狀：`_ingest.rules`／`rules_partial`（FR-005、FR-006，Spec 075 的 Processor 規則紀錄）；`/api/whoami` 回傳呼叫者來源的狀態（FR-07B，Spec 075）；`CommitReceipt`（FR-096，Spec 074）；`terminal_targets` 的回填歸屬（FR-010，Spec 074；2026-11-15 起此表不存在，見 FR-010 的修訂註記）；種類的 tier 改由 Spec 072 的登記表回答（FR-113）；每個來源在本專案的第一次與最近一次接受（FR-056，Spec 075）。另依 Phase 1 實作（#716）更正三處事實：直接呼叫 `insertEvent(` 為 31 處；`PRAGMA synchronous` 實為 NORMAL（其後依 Q6 改為 FULL）；relay 不重試 5xx。
 
 ### 修訂（2026-11-13）
 
@@ -51,6 +55,7 @@
 | A5 | **暫停規則正在實作分支上改寫**：FR-080–084 與 US2 依 DECISIONS §6 改為「即時入口依收到時間判斷、暫停中即拒收；暫存檔恢復後只採信通過驗證的來源時間與已記錄的暫停區間」。本修訂**不動**這些條文，只加指標 | DECISIONS §6 | US2、H 段的指標 |
 | A6 | **第一次綁定的提示與 `redlog private`** 是來源端行為，進共用向量 | DECISIONS §5 #1；Spec 076 FR-043、FR-044 | L 段 FR-086、FR-087 |
 | A7 | 擴充功能（Spec 076）的 `plugin:<id>` 憑證可另帶受 manifest `reads` 限定的 `read` 能力，供 L0 讀取 API（`/api/v1/*`）；Exporter 不寫事件，送出紀錄由核心以行程內入口寫入 | Spec 076 FR-062、FR-091 | FR-070 的指標 |
+| A8 | **operator 只在機器層**（DECISIONS §9 對 Spec 073 Q4 的答覆）：FR-009 的「本專案已知的操作者」只由機器層 operator 曾經生效的值構成；沒有專案層的 operator 來源 | Spec 073 修訂 B7、FR-01D | B 段 FR-009 的註記 |
 
 > **指標（2026-11-13）**：[Spec 077](../077-personal-content-and-delivery/spec.md) 依賴本規格：操作者憑證的能力 `append(delivery_mark)`、有意遺失原因 `ignored-rule` 與 `shell-history-rule`、`target_via`（FR-010）作為「確定的目標」的依據；077 也記錄了擁有者對 `redlog private`（FR-086、FR-087）與遠端 hook（FR-130–134）的新裁定，條文的修改不在 077 內。
 
@@ -90,7 +95,7 @@
 **Acceptance Scenarios**：
 
 1. **Given** 一筆已寫入的事件，**When** 同一個 `event_id` 經任一入口再送 1000 次，**Then** 只有 1 列，每次回執都是 `duplicate` 並帶原列 id。
-2. **Given** 終端機 T 在 10:00 擷取到目標 10.0.0.5，操作者 10:05 把全域目前目標改成 10.0.0.9，**When** T 在 10:03 觀察到、10:30 才送達一筆沒有可擷取目標的事件，**Then** 該列 `target_id = 10.0.0.5`，`_ingest.target_via = "terminal-last"`。
+2. **Given** 指令 `nmap -sV 10.0.0.5` 在 10:00 起跑，操作者 10:05 把全域目前目標改成 10.0.0.9，**When** 該指令的背景輸出在 10:30 才送達，**Then** 該列 `target_id = 10.0.0.5`，`_ingest.target_via = "command"`；同一終端機上沒有主機的本機指令（`ls`）送達時 `target_id` 為空，`target_via = "none"`。
 3. **Given** 項目在專案 A 開著時被觀察，送達時開的是 B，**When** 送達，**Then** B 沒有任何列；項目留在 A 的交接目錄，A 開啟後寫入 A。
 4. **Given** 來源在 `data` 中自填 `_ingest` 與 `_clock_anomaly`，**When** 寫入，**Then** 列上的 `_ingest` 是接收端蓋的，來源自填的值不在列上，`_ingest.stripped` 記下被移除的鍵名。
 5. **Given** 同樣內容分別經 API、交接檔、行程內送入（不同 `event_id`），**Then** 三列除 `_ingest.door`／`auth`／`credential` 與收到時間外完全相同。
@@ -240,25 +245,29 @@
   | `target_via` | 目標如何決定（FR-010） |
   | `claimed` | 來源自述、未被採信為身分的值：`producer`（`name@version`）、`operator` |
   | `stripped` | 被移除的保留鍵名；沒有時省略 |
+  | `collapsed` | 因巢狀過深而換成包裝物件 `{"_collapsed": <JSON 文字>}` 的容器數（整數，FR-097）；沒有時省略 |
   | `rules` | 寫入路徑上、結果被寫進本列的使用者 Processor 規則集（Spec 075 FR-059）：字串陣列，每項 `<pluginId>#<內容雜湊前 12 碼>`，依字典序；沒有使用者規則參與時省略 |
   | `rules_partial` | `true` 表示本列的使用者推導因每事件時限而未完成（Spec 075 FR-059）；完成時省略 |
 
   來源送來的 `_ingest`、`_raw`、`_clock_anomaly`、`_source_time_rejected` 一律移除。`_causes` 是唯一可由來源寫入的底線鍵（Domain Invariant 6）。
 - **FR-006** `_ingest` 只含字串、整數、布林、null 與字串陣列，使兩個 verifier 的序列化逐位元組一致。一般項目序列化後不超過 512 bytes，含 `rules` 的列也一樣：`rules` 是有界形式，不帶外掛版本，至多 3 項、每項至多 45 bytes（`pluginId` 截至 32 字元）；超過 3 個外掛參與時，保留字典序前 2 項，第 3 項寫 `+<其餘數目>`。外掛版本與完整規則內容由內容雜湊在外掛詳情中對照（Spec 075 FR-059）。
+  > **註記（2026-11-14，FR-097）**：`collapsed` 是整數，在本條的型別限制內；只在大於 0 時出現，佔 `,"collapsed":<n>` 共 13 bytes 加上數字的位數。被包起來的最小容器是 `[[]]`（第 64 層、含一個容器），在送來的 JSON 中佔 4 bytes，與相鄰的容器之間再加一個逗號，所以 `collapsed` 不超過送來文字長度的 1/5。API 的請求本體上限是 20 MiB（`api-server.ts` `MAX_REQUEST_BYTES`），至多約 419 萬個（7 位數，`collapsed` 共 20 bytes）；交接目錄與行程內的寫入沒有大小上限，位數隨之增加（1 GiB 的交接檔至多 9 位數，22 bytes）。FR-006 的 512 bytes（依 Q7 為預算）在最壞的 `rules` 加上 `collapsed: 9,999,999`（比 20 MiB 本體所能有的多一位數）時仍成立：`test/ingest-stamp.test.ts` 的 512 bytes 測試就以這個值計算。
 - **FR-007** 新列的 engagement 一律等於開著的專案 DB 所綁定的 engagement。任何入口都不再寫 `'default'`。沒有綁定的 DB 時不寫入，回 `retry`／`no-project`。
+  > **修訂註記（2026-11-15，T021）**：(1) 綁定的 engagement 是專案自己的 id。`config.yaml` 不存在、沒有 `engagement.id`、為空字串或為共用的 `default`（2026-09-06 以前建立的專案，或曾在沒有設定檔時開啟而寫回 `default` 的專案）時，`readConfig`／`loadConfig` 以專案目錄名（即專案 id）作為 engagement（`src/core/config.ts` `withProjectEngagement`），開啟時的綁定與每個自行讀設定的 IPC 處理器因此一致。對明示的 `default` 改用專案 id 是擁有者 2026-11-15 的決定；代價：以 `engagement_id` 過濾的讀取面（Activity、來源 session 選單、Activity Around、內容讀取、操作匯出）看不到這些專案的舊 `default` 列。舊列不改寫：位元組與雜湊不變，鏈照樣驗證，bundle 照樣帶出（`test/engagement-is-the-project.test.ts`）。(2) 交接檔的 `_identity.engagementId` 為 `default` 時無法判定屬於哪個專案，不再依它歸屬，進隔離區 `no-project`。(3) 「沒有綁定的 DB 時不寫入」只對 app 內成立：唯一的正式開啟（`src/main/index.ts` `startProject`）在同一個同步區塊內 `initDB` 後 `bindDBEngagement`，匯出 worker 的 `openFrozenProjectDB` 開啟時即綁定；未綁定的 DB 只出現在測試與工具中，此時沿用呼叫端給的 engagement（呼叫端也沒給時拋 `no-project`）。改成一律拋錯要改約 115 個測試檔而不影響任何正式路徑，不在本規格（`test/ingest-stamp.test.ts`）。
 - **FR-008** `observed.project` 與開著的專案不同時，不寫入，回 `retry`／`foreign-project`，項目留給它自己的專案（Spec 002 FR-001）。沒有 `observed.project` 的交接項目進隔離區（`no-project`，承接 Spec 002 FR-006 的語意）。專案已不在本機專案清單中的交接項目進隔離區（`unknown-project`）。
 - **FR-009** 列的操作者是觀察當下的操作者。`observed.operator` 是本專案已知且未撤銷的操作者時採用；否則採機器層級設定中的目前操作者（O12），來源的值記在 `_ingest.claimed.operator`。
+  > **修訂註記（2026-11-13，修訂 A8）**：專案不可以覆寫 operator（Spec 073 FR-01D）。`observed.operator` 是觀察當下的機器層 operator（交接目錄延遲送達時，送達時的值可能已改）；「本專案已知」的集合只由機器層 operator 曾在本專案生效的值構成。專案 `config.yaml` 中的 `operator` 不是任何一步的來源。
 - **FR-010** 目標依以下順序決定，結果寫在 `target_id`，方法寫在 `_ingest.target_via`：
   1. `explicit`：項目明示的目標；
+     `operator-selected`：不屬於任何終端機的 app 內操作，由 app 在操作當下明確帶入所選目標（O16）：標記對話框與 HUD 建的標記、手動截圖、加入的檔案（`artifact_added`）；
   2. `extracted`：從內容擷取（既有的 target extractor）；
-  3. `command`：背景輸出承接它所屬指令的目標；
-  4. `terminal-last`：同一終端機在觀察時間以前、最後一筆 `explicit` 或 `extracted` 列的目標；
-  5. `none`。
+  3. `command`：背景輸出承接它所屬指令的目標；指令沒有目標時，輸出是 `none`；
+  4. `none`：沒有主機的列不承接任何目標，`target_id` 為空。自動截圖（定時、指令結束時、`POST /api/screenshot`）與沒帶目標的 `/api/marker` 標記也是 `none`。
 
-  全部由持久化資料決定。不論是否重啟、經哪個入口、何時送達，結果相同。全域目前目標不再自動套用到任何列（O11；不屬於任何終端機的 app 內操作見 O16）。
-
-  `terminal-last` 讀專案資料庫中的 `terminal_targets` 表。這張表歸本規格：由寫入路徑在同一個 commit 交易內同步寫入。它同時是 Spec 074 可重建的投影：含 071 之前事件的專案需要回填，回填由 074 的 `heavy` 執行緒計算、由主行程的寫入者以小交易寫入（074 FR-032、plan D5）。**回填完成之前**（含 074 尚未落地、回填從未開始的期間），該專案的新列不套用第 4 步：沒有 `explicit`、`extracted`、`command` 可用的列寫 `target_via: "none"`。列永不改寫，所以這些列的 `none` 是永久的；這是重啟等價（SC-003）唯一的例外，只發生在含 071 之前事件的專案。沒有 071 之前事件的專案不需要回填，第 4 步一開始就適用。
+  `_ingest.target_via` 只有這五個值。不承接同一終端機上一次擷取到的目標，全域目前目標也不自動套用到任何列（O11；app 內操作見 O16）。決定只看項目本身，以及 `command` 所讀的、該指令已存的 `command_start`／`command_end` 列（`db/stored-links.ts`）；不論是否重啟、經哪個入口、何時送達，結果相同。
+  > **修訂註記（2026-11-15，DECISIONS 2026-11-15 §7）**：擁有者選了「改成只認連線」：沒有主機的列不承接目標。因此 `terminal-last` 這個值與 `terminal_targets` 表都不做；§5 第 1 項（該表不回填）不再有對象。哪些列算「自帶主機」（指令文字擷取得到主機、來源明示目標、這類指令的輸出）是實作者的解讀，不是擁有者的話（記錄中分開列出）。自動截圖與沒帶目標的 `/api/marker` 標記記 `none`，是 DECISIONS §6 第 4、5 項，仍然成立。設了範圍目標的專案，沒有目標的列在匯出的範圍遮蔽下屬於無法判定，輸出預設被遮蔽；擁有者知道這個結果並接受（DECISIONS §8）。
 - **FR-011** 新列的終端機身分只有一個正規值 `_ingest.terminal`：取 `observed.terminal`；舊入口依序取 `data.terminalId`、`data.terminal_id`。核心中需要新列終端機身分的地方一律讀這個值。
+  > **實作註記（2026-11-14，T025）**：這個值是送出者自己給的值的正規形式，不是接收端判定的；讀者不得把它當成「這一列出自哪個終端機」的證明。正規形式：存入的形式（JSON 字串的 UTF-8）在 128 bytes 以內原樣保留；超過時為在字元邊界切下的前綴、`#`、整個 id 的 UTF-8 位元組 sha256 的前 16 個 hex，總長在 128 bytes 內，不同的 id 不會合併。
 - **FR-012** 接收端認定的來源只由憑證（或行程內呼叫者）決定。`producer.name`／`version` 只記錄、不用於信任。對帶 `_ingest` 的列，凡依「是否為內建終端機」做的存取或信任判斷（例如 `/api/terminal/replay` 讀取 cast），一律以 `_ingest.producer` 為準。純顯示用途不在本規格。
 - **FR-013** 交接用的 identity 檔（`~/.redlog/active-identity.json`）以原子方式寫入，讀者不會讀到半寫的內容；欄位只增不改。
 
@@ -434,12 +443,32 @@
 
 - **FR-090** 每一列事件不論來源，都依序經過同一組階段：認證 → 驗證 → 蓋章 → 去重 → 結算執行期配對 → 政策（種類、暫停、未記錄的終端機、plumbing、同意、專案）→ 推導 → commit → 回執 → commit 後的工作。各入口只在「認證」不同。
 - **FR-091** 結果會寫進該列並被雜湊的推導（`_causes`、目標、標籤、cast 區段、loot 命中加入遮罩 denylist、遮罩 span、sidecar 參照）在 commit 前同步完成；本規格不把它們延後（02 §3）。commit 之後才做的：publish、HTTP body 索引連結、scope 派送、companion 列（以 `derived` 再走一次入口）、存活狀態更新。
-- **FR-092** 目前直接呼叫 `insertEvent` 的 31 處（Phase 1 量得，#716；系統生命週期、保留期稽核、錨定、匯出摘要、scope 重算、loot、alert、markers、plugins）改走入口，以 `system`／`derived` 身分略過「推導」，但不略過蓋章、政策、去重與 commit。之後新增的行程內寫入（Spec 072 的 `system.project_closed`、Spec 073 的 `session_start` 與當機補寫）同樣走入口。
-- **FR-093** 入口等價：同一份內容不論經哪個入口進來，寫出的列除 `_ingest.door`／`auth`／`credential` 與收到時間外相同。
+- **FR-092** 目前直接呼叫 `insertEvent` 的 30 處（Phase 1 量得 31，#716；#734 之後為 30；系統生命週期、保留期稽核、錨定、匯出摘要、scope 重算、loot、alert、markers、plugins）改走入口，以 `system`／`derived` 身分略過「推導」，但不略過蓋章、政策、去重與 commit。之後新增的行程內寫入（Spec 072 的 `system.project_closed`、Spec 073 的 `session_start` 與當機補寫）同樣走入口。
+- **FR-093** 入口等價：同一份內容不論經哪個入口進來，寫出的列除 `_ingest.door`／`auth`／`credential`、`_ingest.producer` 與收到時間外相同。例外 `_ingest.producer` 由入口與憑證決定（FR-012、FR-071 依賴它），各入口寫成相同會毀掉依它做的判斷；測試把它列為明示的例外並斷言各入口的值。`source`、`mapper` 兩欄新列不再寫（NULL；欄位與舊列不動），交接列的 data 不再帶 `recovered_from_spool`（時間軸徽章讀 `_ingest.door`）。
 - **FR-094** 正式程式碼中，commit 階段之外出現 DB 寫入原語的呼叫時，gate 失敗。基準值只能下降，最後為 0。
 - **FR-095** commit 原語不得靜默回報「什麼都沒寫」：它要嘛寫入，要嘛丟出錯誤。入口把錯誤對應為 `retry`，並記入 capture 狀態。
 - **FR-096** commit 階段在每次 commit 之後，於行程內回傳 `CommitReceipt = {seq, chainedMaxRowId, loggedMaxRowId}`（Spec 074 FR-020）：`seq` 是每次開啟從 1 起算、每次 commit 加一的記憶體內整數，一個交易只有一個；兩個 rowid 是該 commit 後兩層的最大 rowid。它只是回傳值與 commit 後工作的輸入，**不寫入任何列或表**，不進 `_ingest`、不進雜湊。commit 後的工作把它交給 Spec 074 的讀取服務（`notifyCommit`）與變更主題分類（`topicsForCommit`）。
-
+  > **修訂註記（2026-11-15，DECISIONS 2026-11-15 §9）**：本條的實作延到 Spec 074（074 T023），與它的第一個讀者一起落地；071 T038 不產生 `CommitReceipt`。條文內容不變。
+- **FR-097**（2026-11-14，DECISIONS 2026-11-14 §1、§2）寫入端限制 `data` 的巢狀深度。
+  - **擁有者的話**（只有這三處；本條其餘各點是實作者的解讀，擁有者可以推翻）：
+    - 對「過深的 `data` 怎麼處理」：「寫入端限制深度」（§1）。
+    - 對「API 是否仍以深度拒絕事件」：「收下並摺疊」（§2）。
+    - 被問到「事件 API 超過十萬層就拒絕並記缺口，可以嗎？」，回答「可以」（§2 後續）。
+  - **實作者的解讀**：
+    - **無損且可自行還原**：不遺失任何內容，存入的列不需要任何外部資訊就能還原。
+    - **上限** `MAX_DATA_DEPTH = 64`。**計算方式**：`data` 本身為第 1 層，直接位於其中的陣列或物件為第 2 層，依此類推；純量（含字串）不增加層數。對 JSON 能表達的值（`JSON.parse` 的結果，也就是任何外部入口能送的一切），存入的 `data` 不超過 64 層。
+    - **不在此保證內的值**（只可能來自行程內）：規則走的是值本身，不是 `toJSON` 的結果。第 64 層的 Buffer 在此是葉容器，存入時成為 `{"type":"Buffer","data":[…]}`（第 65 層）；`toJSON` 回傳深層值時，以該值的深度存入；被包起來的容器以其 `toJSON` 寫出，與 `JSON.stringify` 相同；`toJSON` 無止盡地產生新的巢狀（`toJSON() { return { self: this } }`）時，在一百萬層拋 `RangeError`，不無限制地成長。這些情形的位元組都與 `JSON.stringify` 相同。
+    - **規則**：第 63 層以內的容器原樣保留。第 64 層的容器只有在「不含任何容器」且「不是標記形狀」時保留；其他第 64 層的容器在原位置換成包裝物件 `{"_collapsed": "<該容器的 JSON 文字>"}`，文字與 `JSON.stringify` 在該位置寫出的逐位元組相同（`toJSON` 收到它所在的鍵）。**標記形狀**＝唯一的自有可列舉鍵是 `_collapsed`、值是字串的物件。來源自己送的、位於第 64 層的標記形狀物件也會被包起來，所以存入之後，第 64 層的每一個標記形狀物件都是寫入端做的，沒有例外。
+    - **還原**（`restoreDataDepth`，`src/core/ingest/depth.ts`）：只看存入的 `data`：第 64 層的每一個標記形狀物件，以 `JSON.parse` 其字串的結果取代。**比 64 層淺的標記形狀物件是來源自己的**，原樣保留；第 64 層以下不看（寫入端不會存）。字串不是 JSON 的包裝物件不是寫入端做的（列在存入之後被改過，鏈會指出），原樣保留、不拋錯。還原的結果與原值作為 JSON 相同（`JSON.stringify` 相同）。
+    - 寫出容器文字不以遞迴進行，一百萬層以內任何深度都不會使寫入端堆疊溢位；含循環參照的值（只可能來自行程內）照 `JSON.stringify` 拋錯。
+    - **蓋章**：`_ingest.collapsed` 記下包裝物件的數目（FR-005）。它在 `_ingest` 內，`_ingest` 在每個入口都整個由接收端重建（FR-005），來源無法設定。
+    - **套用點**：每一列都經過的寫入原語 `insertEvent` 的兩個層各自在加上 `_ingest` 的那一步套用：在雜湊輸入建立之前、對將要存入的同一個值；chained 層在 `_clock_anomaly`、`_source_time_rejected` 加入之後（後者的 `value` 是來源的值）。**每個入口都適用，包括 API**：`POST /api/events`（與共用同一個 handler 的 `/api/events/seed`）在十萬層以內不以深度拒絕請求本體，過深的項目被收下、由寫入端折疊；其他 JSON 路由維持解析前 64 層的 400（它們遞迴走自己的本體，也不是證據擷取）；請求本體的 20 MiB 上限不變。Phase 5 的 `/api/ingest` 同樣只以十萬層的上限拒絕。
+    - **界限之前不遞迴**：從讀入本體到 `insertEvent` 的界限之間，把來源欄位變成文字、鍵或數字的每一處都經過 `src/core/ingest/field-text.ts`：字串是自己，數字、布林、bigint 是 `String` 的結果（與先前逐位元組相同），其他（物件、陣列、null）視為沒有這個欄位。`agent_type` 不是字串時，API 回 400、交接檔進隔離區（`malformed`）。本體的位元組不是字串的 HTTP 本體不移入 sidecar，原樣留在列上並受界限。寫入成功之後的步驟（終端機狀態、發佈、因果、scope、loot）各自隔離：任何一步失敗都記錄並繼續，已寫入的列仍以成功回覆（API 201），不會讓來源重送；這類失敗記為 capture health 的 pipeline 警告，不改變判定（不是「寫入失敗」）。
+    - **上限之外**：事件 API 的部分是擁有者 2026-11-14 回答「可以」的範圍（被問的是「事件 API 超過十萬層就拒絕並記缺口」）：整個請求本體巢狀超過 `EVENT_NESTING_CEILING = 100,000` 層（根為第 1 層）時在解析之前拒絕，回 `413` 與 `reason: "nested-too-deep"`，並寫 `system`／`capture_gap`（欄位、合併與暫停時的規則見 plan D13）。**以下是實作者的延伸，擁有者沒有被問到**：交接檔套用同一個上限，不解析、移入隔離區（`nested-too-deep`），沿用一次排空每個原因一列的缺口列。恰好 100,000 層照常收下並摺疊。被拒的本體沒有解析，所以缺口列只說它巢狀過深、沒有解析，不說它是不是合法的 JSON。
+    - **全文搜尋**：包裝物件的字串是一個 `json_tree` 葉值，內容是 JSON 文字，所以其中的字與鍵名可以找到，**但緊接在以字母結尾的跳脫序列（`\n`、`\t`、`\r`、`\b`、`\f`、`\uXXXX`）之後的字找不到**（`line1\nword` 被切成 `line1` 與 `nword`）。不為此改 FTS trigger：在文字上再跑 `json_tree` 會碰到 SQLite 自己的深度上限而拒收整列。
+    - **結構化讀者**（閱讀器的 JSON 檢視）在第 64 層看到的是一個只有 `_collapsed` 鍵、值為 JSON 文字的物件，而不是原本的容器；要呈現原內容，先以 `restoreDataDepth` 還原（目前沒有讀者這樣做，見 plan D13）。bundle 的 README 說明 `_ingest` 與包裝物件。
+    - **放大**：一個包裝物件在存入的 `data` 中比原容器多 17 bytes 以上。最小的被包容器是 `[[]]`（第 64 層、含一個容器），在請求本體中佔 5 bytes（含逗號），存成 `{"_collapsed":"[[]]"}` 加逗號 22 bytes，約 4.4 倍。這是已知限制，記在 plan D13。
+    - 在上限內、且第 64 層沒有標記形狀物件的列，與先前逐位元組相同；不改寫、不遷移已寫入的列；兩個 verifier 不變。
 #### J. 用戶端規格與一致性（US7）
 
 - **FR-100** 只有一份有版本的用戶端規格（契約 1），放在 `docs/domain/`。每個來源在 `producer.version` 中宣告它實作的契約版本。
@@ -465,6 +494,7 @@
 
 - **FR-086** 外部 shell 第一次綁定到某個專案時（FR-085 的 pin 成立、第一個項目被接受後），hook 在**下一個 prompt 之前**於 stderr 印恰好一行：專案名稱與 `redlog private`。每個 shell instance 每個專案至多一次；shell 初始化期間仍為 0 位元組（O10）；stderr 不是終端機時不印。共用向量加「第一次綁定恰好一行、之後 0 行」。
 - **FR-087** `redlog private`：(a) 從未綁定的 instance：之後不送 `hello`、不送任何項目、不寫交接檔、不累計 `discarded`（私人 pane 的活動量本身就是私人資訊）；(b) 已綁定的 instance：送一列 `capture_stopped{reason:"private"}`（既有的 subtype），之後同 (a)。`redlog start` 撤銷它；從未綁定者的 `start` 視同第一次綁定（FR-086 再印一次）。終端機狀態檔的停止原因增加 `private`（Spec 073 FR-041 的封閉清單加一項，永久直到 `start`）。共用向量涵蓋 (a)(b)。
+  > **指標（2026-11-13 深夜，DECISIONS §12）**：擁有者取消私人終端機：只有一套錄製流程，不想被記錄用暫停（FR-080–FR-084）。本條（與 FR-086 提示中的 `redlog private`）不再實作；[Spec 077](../077-personal-content-and-delivery/spec.md) 修訂 S3。077 也不再需要 FR-050 的 `ignored-rule`、`shell-history-rule`（077 修訂 S6，擁有者確認）。077 FR-110 的「擷取路徑」在本規格的單一入口落地時改指向它，其名稱 ratchet 的基準一併移過去。
 - **FR-088** 每個 shell 的 `hello`、`command_start`、`command_end` 在 `data.term` 帶 hook 能知道的終端機事實：`user`（`$USER`／`$env:USERNAME`）、`tty`（`tty` 的結果，例如 `/dev/pts/3`）、`pane`（多工器提供的識別，依序取 `$TMUX_PANE`、`$WEZTERM_PANE`、`$KITTY_WINDOW_ID`、`$ZELLIJ_PANE_ID`；都沒有則省略）、`shell`（名稱與主版本）、`host`（只有在 shell 知道自己在遠端時：遠端 hook 一律帶 `hostname`；本機 hook 不帶，本機主機名已在列的 `hostname`）。這些是**來源自述的內容**，不是身分：在 `data` 內（受雜湊涵蓋），不進 `_ingest`；接收端只做長度上限（每項 64 位元組）與控制字元移除。FR-103 的行程數限制適用：取得這些值不得多啟動行程（`tty` 在 shell 啟動時讀一次並快取）。
 
 #### M. 出口（修訂 A1，2026-11-13）
@@ -552,6 +582,9 @@ O13–O17（原 Q1–Q5）已決定。以下是 2026-11-12 Phase 1 實作後新�
 | # | 問題 | 建議 |
 |---|---|---|
 | Q6 | `PRAGMA synchronous` 實為 NORMAL（見 Assumptions），`accepted` 之後來源會刪掉交接檔，所以斷電或作業系統當掉時，最近幾筆已回 `accepted` 的事件可能既不在資料庫、也不在交接目錄。要在寫入連線設 `synchronous = FULL`，還是在契約中寫明「`accepted` 對行程當掉耐久、對斷電不耐久」？ | 設 FULL（只在寫入連線）。先以 T061 的 perf lane 量測每次 commit 的額外成本，再決定；量測前不改。若不改，FR-032、FR-062 與 `docs/domain/SPEC-ingestion-contract.md` 要明寫斷電的界線 |
+| Q7（新，2026-11-13） | FR-006 的「一般項目序列化後不超過 512 bytes」在每個欄位都取上限時無法成立。實測（JSON.stringify 的 UTF-8 位元組數）：`v`、`door:"legacy-handoff"`、`auth:"in-process"`、`event_id` 取 FR-002 的上限 128 字元、`seq` 取 2^53−1、`stripped` 列滿四個保留鍵、`rules` 三項各 45 bytes、`rules_partial:true`，再加 `producer`、`credential`、`instance` 三個**空字串**，已是 506 bytes；再加 `claimed`（實作把兩個值各截到 32 字元）約 +100，FR-121 的出口三鍵約 +60。T020 因此只測「典型項目 ≤ 320 bytes（SC-009）」與「典型項目＋最壞的 `rules` ≤ 512 bytes」。512 是硬上限、還是典型項目的預算？ | 改寫為**預算**：典型項目 ≤ 320、典型項目加最壞 `rules` ≤ 512；對來源提供的欄位另定個別上限（`event_id` 128、`instance` 128、`claimed` 每值 32、`producer`／`credential` 由接收端產生），不設整體硬上限——硬上限只能靠截斷身分欄位達成，而身分欄位不該被截斷 |
+| Q8（新，2026-11-13） | FR-006 規定 `_ingest` 只含字串、整數、布林、null 與字串陣列，但 FR-005 的 `claimed` 是巢狀物件 `{producer, operator}`（plan 的資料形狀亦同）。目前實作允許 `claimed` 這一個物件、其值只能是字串，T020 以此斷言。哪一條要改？ | 改 FR-006：允許「值皆為字串的單層物件」，並只限 `claimed`。理由：兩個 verifier 對這種形狀的序列化逐位元組一致（`canonicalStringify` 排序鍵；共用向量已涵蓋）。另一個選項是把 `claimed` 攤平成 `claimed_producer`／`claimed_operator`；那要同時改 FR-005、plan 的資料形狀、T020 與共用向量 |
+| Q9（2026-11-14，**已決定**：擁有者「收下並摺疊」，見 FR-097） | FR-097 讓寫入端以折疊保存過深的 `data`，但 `POST /api/events` 在解析前以 400 拒絕巢狀超過 64 層的請求本體（`api-request.ts` `MAX_JSON_DEPTH`，即 `data` 超過 63 層；9aa28ed3 因為遮罩與 ingest 的走訪會遞迴而加上，是 `readJsonObject` 對所有 JSON 路由共用的閘門，並有「10,000 層在每條路由都回 400」的測試）。查得的事實：400 在伺服器端無聲（沒有 log、沒有 capture-health 註記、沒有缺口列；`api-server.ts:224-225`）。各來源收到 400 時：`mitmproxy-addon.py:548-553,660` 不寫交接檔也不記錄，而它是唯一會送出由目標或測試者決定的巢狀 JSON 的來源（`params.body_json` 在第 3 層，所以超過 61 層的請求本體被拒，那筆 HTTP 觀察無聲遺失）；`shell-common.sh:837-880` 對任何非 2xx 寫交接檔，經交接目錄以折疊形式保存；`pcap-agent.py:117-128` 寫交接檔；`c2-tailers/follow.js:65` 丟棄並在 stderr 印一行；`pcap-capture.js` 丟棄；`redlog-relay.py:333-341` 丟棄並計入位元組數。另有既存問題：mitm addon 的 `json.loads` 在 Python 3.9 約 1,000 層時拋 `RecursionError`，`_extract_params` 的 `except (JSONDecodeError, ValueError)` 接不到（未對 mitmproxy 內附的 Python 驗證）。考慮的做法：收下並摺疊；維持 400 並寫一列缺口。 | 已依擁有者決定實作：事件路由不以深度拒絕，其他路由維持；其後擁有者同意事件超過十萬層時拒絕並記缺口（FR-097「上限之外」） |
 
 ## Domain References
 

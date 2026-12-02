@@ -1,3 +1,4 @@
+import { FIELD_FOCUS_RING } from '../Button'
 import { useId, useState } from 'react'
 import { SectionLabel } from '../SectionLabel'
 import { useI18n } from '../../i18n'
@@ -13,9 +14,9 @@ export const isWindows = (window as { redlog?: { platform?: string } }).redlog?.
 export interface ConfigState {
   engagement: { id: string }
   operator: { id: string; name: string }
-  network: { whitelist: string[]; blacklist: string[]; checkInterval: number; providers?: string[]; confirmations?: number; ipMode?: 'dns' | 'http' | 'auto'; showWifiName?: boolean; vpnAdapters?: Array<{ name: string; pattern: string; enabled: boolean }> }
+  network: { whitelist: string[]; blacklist: string[]; checkInterval: number; providers?: string[]; confirmations?: number; ipMode?: 'dns' | 'http' | 'auto'; offline?: boolean; showWifiName?: boolean; vpnAdapters?: Array<{ name: string; pattern: string; enabled: boolean }> }
   scope: { warnOnViolation?: boolean; targets: string[]; excludeTargets: string[]; scopeFile: string; personalDomains?: string[] }
-  screenshot: { quality: number; intervalSec?: number; diffThreshold?: number; captureOnCommand?: boolean }
+  screenshot: { quality: number }
   fileWatcher?: { watchPaths?: string[]; ignorePatterns?: string[] }
   processMonitor?: { pollMs?: number; ignoreCommands?: string[] }
   connectionMonitor?: { pollMs?: number }
@@ -83,6 +84,8 @@ export interface HookInfo {
    *  by nothing — including the mitmproxy CA removal, which is the longest
    *  lived thing RedLog can leave on a machine. */
   removalSteps?: ManualStep[]
+  /** Where this shell's rc files load a hook file RedLog no longer ships. */
+  retiredLines?: Array<{ file: string; line: number }>
   /** Shipped with RedLog, rather than contributed by an installed plugin. */
   builtin?: boolean
   /** Contributed by a plugin that has been switched off. Still listed: these
@@ -142,14 +145,66 @@ export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text'
         // `cursor-not-allowed` on a read-only field was wrong twice over: it is
         // not disabled, and copying the value is the first thing anyone does
         // with it -- a bug report starts there.
-        className={`${type === 'number' ? 'w-32 max-w-full' : 'w-full'} bg-redlog-surface border border-redlog-border rounded px-2 py-1.5 text-xs font-mono focus:outline-none ${readOnly ? 'text-redlog-text-dim select-text cursor-text' : 'text-redlog-text focus:border-red-500'}`}
+        className={`${type === 'number' ? 'w-32 max-w-full' : 'w-full'} bg-redlog-surface border border-redlog-border rounded px-2 py-1.5 text-xs font-mono ${readOnly ? 'text-redlog-text-dim select-text cursor-text' : 'text-redlog-text focus:border-red-500'} ${FIELD_FOCUS_RING}`}
       />
       {error && <p id={errorId} role="alert" className="text-xs text-red-400 mt-1">{error}</p>}
     </div>
   )
 }
 
-export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange }: {
+/** A whole-number field that commits when it is left or Enter is pressed, never
+ *  per keystroke. While it is being edited it shows exactly what was typed --
+ *  including nothing -- because a field that snaps to a default the moment it is
+ *  emptied cannot be retyped. An entry that is not a whole number in range is
+ *  not committed: the field says what is allowed and the last committed value
+ *  stays in use. `pending` is shown while the typed text differs from it. */
+export function NumberField({ label, value, min, max, onCommit, invalid, pending, resetKey }: {
+  label: string; value: number; min: number; max?: number
+  onCommit: (n: number) => void
+  invalid: string
+  pending?: string
+  resetKey?: string
+}): JSX.Element {
+  const [draft, setDraft] = useState(String(value))
+  const [error, setError] = useState<string | null>(null)
+  // The committed value changing under the field (a reload, another window)
+  // replaces the draft -- decided while rendering, not in an effect. An effect
+  // runs after the paint, so a keystroke that arrived first was put back to the
+  // saved value by it: React flushes a pending effect at the start of the next
+  // render, after the keystroke's own update was already queued.
+  const [shown, setShown] = useState({ value, resetKey })
+  if (shown.value !== value || shown.resetKey !== resetKey) {
+    setShown({ value, resetKey })
+    setDraft(String(value))
+    setError(null)
+  }
+  const commit = (): void => {
+    const n = Number(draft)
+    if (!/^\d+$/.test(draft) || !Number.isInteger(n) || n < min || (max !== undefined && n > max)) {
+      setError(invalid)
+      return
+    }
+    setError(null)
+    setDraft(String(n))
+    if (n !== value) onCommit(n)
+  }
+  return (
+    <>
+      <Field
+        label={label}
+        value={draft}
+        onChange={(v) => { setDraft(v); setError(null) }}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
+        error={error}
+        type="number"
+      />
+      {pending && draft !== String(value) && !error && <p role="status" className="text-xs text-amber-400">{pending}</p>}
+    </>
+  )
+}
+
+export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange, proseReportedByOwner }: {
   label: string; items: string[]; onChange: (items: string[]) => void; placeholder: string
   /** Spec 037 FR: a field that takes pasted scope splits the text on newline,
    *  comma or space, validates each entry against the scope evaluator, and
@@ -163,13 +218,17 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
    *  typed and never added is not dropped on the floor. */
   draft?: string
   onDraftChange?: (draft: string) => void
-  parse?: (text: string) => { valid: string[]; invalid: string[] }
+  /** The owner is reporting the lines left in the box in a line of its own
+   *  (the create card, once it has refused), so the field hides its notice for them. */
+  proseReportedByOwner?: boolean
+  parse?: (text: string) => { valid: string[]; invalid: string[]; prose?: string[] }
 }): JSX.Element {
   const { t } = useI18n()
   const [localInput, setLocalInput] = useState(initialDraft)
   const input = draft ?? localInput
   const setInput = (v: string): void => { if (onDraftChange) onDraftChange(v); else setLocalInput(v) }
   const [rejected, setRejected] = useState<string[]>([])
+  const [proseCount, setProseCount] = useState(0)
   const id = useId()
   const rejectedId = `${id}-rejected`
   const draftId = `${id}-draft`
@@ -177,7 +236,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
   // -- not of what is still sitting in the box. A draft is only saved once it
   // is added, so say so while there is one. Not stacked on the rejection
   // message, which already says the same about the entries it names.
-  const hasDraft = input.trim() !== '' && rejected.length === 0
+  const hasDraft = input.trim() !== '' && rejected.length === 0 && proseCount === 0
   const describedBy = [rejected.length > 0 ? rejectedId : null, hasDraft ? draftId : null]
     .filter((v): v is string => v !== null).join(' ') || undefined
 
@@ -191,13 +250,15 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       }
       return
     }
-    const { valid, invalid } = parse(trimmed)
+    const { valid, invalid, prose = [] } = parse(trimmed)
     const added = valid.filter((entry) => !items.includes(entry))
     if (added.length > 0) onChange([...items, ...added])
     setRejected(invalid)
+    setProseCount(prose.length)
     // Leave the rejects in the box, and only the rejects: the operator fixes
-    // them where they typed them instead of retyping the whole paste.
-    setInput(invalid.join(' '))
+    // them where they typed them instead of retyping the whole paste. Lines
+    // that read as text stay too, one per line, as they were written.
+    setInput([...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n'))
   }
 
   return (
@@ -215,10 +276,10 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
             aria-describedby={describedBy}
             rows={2}
             value={input}
-            onChange={(e) => { setInput(e.target.value); setRejected([]) }}
+            onChange={(e) => { setInput(e.target.value); setRejected([]); setProseCount(0) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposing(e)) { e.preventDefault(); addItem() } }}
             placeholder={placeholder}
-            className="flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono resize-y focus:outline-none focus:border-red-500"
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono resize-y focus:border-red-500 ${FIELD_FOCUS_RING}`}
           />
         ) : (
           <input
@@ -229,7 +290,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
             onChange={(e) => { setInput(e.target.value); setRejected([]) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) addItem() }}
             placeholder={placeholder}
-            className="flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500"
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`}
           />
         )}
         <IconButton label={t('common.addItem')} onClick={addItem} className="px-2 py-1 bg-redlog-elevated text-redlog-text-dim text-xs hover:bg-redlog-elevated-hover">+</IconButton>
@@ -237,6 +298,11 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       {rejected.length > 0 && (
         <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="text-xs text-redlog-warn mb-1 font-mono">
           {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+        </p>
+      )}
+      {proseCount > 0 && !proseReportedByOwner && (
+        <p data-testid="list-field-prose" role="status" className="text-xs text-redlog-warn mb-1">
+          {t('settings.scopeProse', { count: proseCount })}
         </p>
       )}
       {hasDraft && (

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { BookmarksView } from '../src/renderer/src/components/BookmarksView'
+import { listRow } from '../src/renderer/src/lib/listRow'
 import { formatDateTime } from '../src/renderer/src/lib/time'
 
 // The bookmark detail pane against a stubbed bridge. A bookmark made while the
@@ -122,9 +123,63 @@ it('is one column at any width: search is there from the first bookmark, the lis
   expect(screen.getByText('first line')).toBeTruthy()
   expect(screen.queryByText('second line')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Back to bookmarks' })).toBeNull()
+  const row = screen.getByRole('option', { name: /Current mark/ })
+  expect(Array.from(row.classList)).toEqual(expect.arrayContaining(`${listRow.rule} ${listRow.hover}`.split(' ')))
   fireEvent.click(screen.getByText('Current mark'))
   expect(screen.getByRole('button', { name: 'Back to bookmarks' })).toBeTruthy()
   expect(screen.getByRole('listbox', { hidden: true }).closest('[hidden]')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Back to bookmarks' }))
   expect(screen.getByRole('listbox')).toBeTruthy()
+})
+
+it('11: Escape returns from details and yields to a visible modal', async () => {
+  await openMark('Current mark')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit', exact: true }))
+  const note = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note (optional)' })
+  note.focus()
+  fireEvent.change(note, { target: { value: 'unsaved draft' } })
+  fireEvent.click(screen.getByTestId('bookmarks-back'))
+  const row = screen.getByRole('option', { name: /Current mark/ })
+  expect(document.activeElement).toBe(row)
+  fireEvent.click(row)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByTestId('bookmarks-back')).toBeNull()
+  expect(document.activeElement).toBe(row)
+
+  fireEvent.click(row)
+  const reopenedNote = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note (optional)' })
+  expect(reopenedNote.value).toBe('unsaved draft')
+  reopenedNote.focus()
+  expect(document.activeElement).toBe(reopenedNote)
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true')
+  document.body.appendChild(dialog)
+  try {
+    fireEvent.keyDown(reopenedNote, { key: 'Escape' })
+    expect(screen.getByTestId('bookmarks-back')).toBeTruthy()
+  } finally { dialog.remove() }
+  fireEvent.keyDown(reopenedNote, { key: 'Escape', isComposing: true })
+  expect(screen.getByTestId('bookmarks-back')).toBeTruthy()
+  fireEvent.keyDown(reopenedNote, { key: 'Escape' })
+  expect(screen.queryByTestId('bookmarks-back')).toBeNull()
+  fireEvent.click(row)
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note (optional)' }).value).toBe('unsaved draft')
+})
+
+// A page kept hidden behind the Timeline (lib/keptOrigin.ts) is told it is not
+// active: it takes no Escape, and its open detail waits for the way back.
+it('takes no Escape while it is not the active page, and keeps its detail open', async () => {
+  const view = (active: boolean): JSX.Element => <I18nProvider><BookmarksView active={active} /></I18nProvider>
+  const { rerender } = render(view(true))
+  fireEvent.click(await screen.findByText('Current mark'))
+  rerender(view(false))
+  const hidden = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { window.dispatchEvent(hidden) })
+  expect(hidden.defaultPrevented).toBe(false)
+  expect(screen.getByTestId('bookmarks-back')).toBeTruthy()
+  rerender(view(true))
+  const shown = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { window.dispatchEvent(shown) })
+  expect(shown.defaultPrevented).toBe(true)
+  expect(screen.queryByTestId('bookmarks-back')).toBeNull()
 })

@@ -1,8 +1,12 @@
+import { bodyTargetId } from './ingest/body-target'
+import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
+import { jsonDepthExceeds } from './api-request'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { retryBusy } from './private-fs'
 import { sourceTimeRejection } from './db/event-write'
+import { SHARED_DEFAULT_ENGAGEMENT } from './config'
 
 // Replaying ~/.redlog/pending, one file at a time, for the open project.
 //
@@ -36,10 +40,12 @@ export interface SpoolReplayEvent {
   data: Record<string, unknown>
   engagementId: string
   operatorId: string
+  /** The body's own target, read as the API reads it (ingest/body-target.ts). */
+  targetId?: string
 }
 
 /** Why a file was set aside or dropped (Spec 071 FR-050 / FR-066). */
-export type QuarantineReason = 'malformed' | 'kind-not-allowed' | 'no-project' | 'legacy-bad' | 'failed' | 'pause-end-unknown'
+export type QuarantineReason = 'malformed' | 'kind-not-allowed' | 'no-project' | 'legacy-bad' | 'failed' | 'pause-end-unknown' | 'nested-too-deep'
 
 /** What became of one replayed event, as the emitter reports it.
  *
@@ -168,7 +174,7 @@ const INTENTIONAL_REASONS = new Set(['paused', 'terminal-not-recording'])
 /** Kept in quarantine once counted. `pause-end-unknown` among them: observed
  *  after a pause whose end the record does not show, so not written to the
  *  record, but kept, and counted as a loss rather than as a pause. */
-const QUARANTINE_REASONS = new Set<string>(['malformed', 'kind-not-allowed', 'no-project', 'legacy-bad', 'failed', 'pause-end-unknown'])
+const QUARANTINE_REASONS = new Set<string>(['malformed', 'kind-not-allowed', 'no-project', 'legacy-bad', 'failed', 'pause-end-unknown', NESTED_TOO_DEEP])
 
 function countedOf(options: SpoolReplayOptions): (name: string) => boolean {
   const countedAs = options.countedAs
@@ -397,10 +403,20 @@ export function clearUnattributedSpool(directory: string, upTo: number): ClearUn
   return result
 }
 
+/** An engagement a handoff file can be attributed by. The shared `default`
+ *  is not one: every project without an id of its own was `default` until
+ *  Spec 071 FR-007, so a file that names it says only that it was written
+ *  before that change, by one of them — which one, nothing records. */
+function attributable(engagementId: unknown): string | null {
+  return typeof engagementId === 'string' && engagementId && engagementId !== SHARED_DEFAULT_ENGAGEMENT ? engagementId : null
+}
+
+const namesSharedDefault = (payload: unknown): boolean =>
+  (payload as { _identity?: { engagementId?: unknown } } | null)?._identity?.engagementId === SHARED_DEFAULT_ENGAGEMENT
+
 /** The project a payload names, complete or not. */
 function namedEngagement(payload: unknown): string | null {
-  const engagementId = (payload as { _identity?: { engagementId?: unknown } } | null)?._identity?.engagementId
-  return typeof engagementId === 'string' && engagementId ? engagementId : null
+  return attributable((payload as { _identity?: { engagementId?: unknown } } | null)?._identity?.engagementId)
 }
 
 /** The project a file that does not parse still names in its text — a
@@ -409,14 +425,14 @@ function namedEngagement(payload: unknown): string | null {
 function engagementInText(text: string): string | null {
   const m = /"engagementId"\s*:\s*"((?:[^"\\]|\\.){1,256})"/.exec(text)
   if (!m) return null
-  try { return JSON.parse(`"${m[1]}"`) as string } catch { return null }
+  try { return attributable(JSON.parse(`"${m[1]}"`)) } catch { return null }
 }
 
 function identityOf(payload: unknown): { engagementId: string; operatorId: string } | null {
   const identity = (payload as { _identity?: { engagementId?: unknown; operatorId?: unknown } } | null)?._identity
-  if (typeof identity?.engagementId !== 'string' || !identity.engagementId ||
-      typeof identity.operatorId !== 'string' || !identity.operatorId) return null
-  return { engagementId: identity.engagementId, operatorId: identity.operatorId }
+  const engagementId = attributable(identity?.engagementId)
+  if (!engagementId || typeof identity?.operatorId !== 'string' || !identity.operatorId) return null
+  return { engagementId, operatorId: identity.operatorId }
 }
 
 /** A producer's time on the payload, if it passes the rule the row's
@@ -588,7 +604,16 @@ export function replaySpoolDirectory(
       retryLater(file, name, (held?.attempts ?? 0) + 1)
       continue
     }
-    let payload: { agent_type?: unknown; data?: unknown }
+    // Past the doors' ceiling a file is not parsed: set aside and counted, as
+    // the API refuses the same body (FR-097; ingest/nesting-ceiling.ts). Whose
+    // it is comes from the identity the hook wrote, read from the text.
+    if (jsonDepthExceeds(text, EVENT_NESTING_CEILING)) {
+      const named = engagementInText(text)
+      if (named && named !== active.engagementId) { result.deferred++; defer(name); continue }
+      setAside(file, name, stat.size, NESTED_TOO_DEEP, `nested more than ${EVENT_NESTING_CEILING} levels deep; not parsed`, named ? 'this' : 'unknown', clock())
+      continue
+    }
+    let payload: { agent_type?: unknown; data?: unknown; target_id?: unknown; targetId?: unknown }
     try {
       payload = JSON.parse(text) as typeof payload
     } catch (e) {
@@ -620,7 +645,9 @@ export function replaySpoolDirectory(
     if (!identity) {
       const dir = quarantineDirFor(directory, 'no-project')
       const moved = ledger.reserve(dir, stat.size) &&
-        moveIntoQuarantine(file, dir, name, 'no-project', 'no engagement identity: no project was open when it was written', clock())
+        moveIntoQuarantine(file, dir, name, 'no-project', namesSharedDefault(payload)
+          ? 'written under the shared engagement `default`, before projects had their own: which project is not recorded'
+          : 'no engagement identity: no project was open when it was written', clock())
       if (!moved) { try { fs.renameSync(file, `${file}${LEGACY_UNATTRIBUTED_SUFFIX}`) } catch { /* left for the next pass */ } }
       result.unattributed++
       result.outcomes[name] = 'quarantined'
@@ -648,12 +675,10 @@ export function replaySpoolDirectory(
     try {
       outcome = emit({
         agentType,
-        data: {
-          ...data,
-          recovered_from_spool: true
-        },
+        data,
         engagementId: identity.engagementId,
-        operatorId: identity.operatorId
+        operatorId: identity.operatorId,
+        targetId: bodyTargetId(payload)
       })
     } catch (e) {
       outcome = { outcome: 'failed', detail: (e as Error).message }

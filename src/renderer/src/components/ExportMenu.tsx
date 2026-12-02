@@ -6,11 +6,11 @@ import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
-import { useViewExport } from '../lib/exportScope'
+import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
-import { selectionConditions, subsetSummary } from '../lib/exportSubsetText'
+import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
 
 export interface ExportMenuProps {
   totalCount?: number
@@ -24,18 +24,36 @@ function planScopeSet(plan: { scopeSnapshot?: { targets?: string[]; excludeTarge
   return (plan.scopeSnapshot?.targets ?? []).length > 0 || (plan.scopeSnapshot?.excludeTargets ?? []).length > 0
 }
 
+/** What masking does to command output for this plan (scope-sanitize.ts):
+ *  out-of-scope targets lose their output; with scope targets, so does a
+ *  command that names no target; command text is never masked. Nothing is
+ *  said when masking is off or no scope is set: the Policy row already says
+ *  so, and the copy rules do not describe the off state (§25.5.2). */
+function commandsNote(plan: Pick<ResolvedExportPlan, 'request' | 'scopeSnapshot'>, t: (key: string) => string): string | null {
+  if (!plan.request.maskOutOfScope || !planScopeSet(plan)) return null
+  return (plan.scopeSnapshot?.targets ?? []).length > 0 ? t('export.commandsMasked') : t('export.commandsMaskedExcludedOnly')
+}
+
 /** What the preview says about scope, in the two places it is easy to assume
- *  wrongly: an empty scope is not "everything verified in scope", and the web
- *  scope does not select commands. Module scope on purpose — declared inside
- *  ExportMenu it would remount on every render. */
-function ScopeNotes({ scopeSet, onSetScope, t }: {
+ *  wrongly: an empty scope is not "everything verified in scope", and what the
+ *  scope does to commands. HAR carries no commands, so it has no note about
+ *  them. Module scope on purpose — declared inside ExportMenu it would remount
+ *  on every render. */
+function ScopeNotes({ scopeSet, failedScopeFile, commandsNote, onSetScope, t }: {
   scopeSet: boolean
+  failedScopeFile: string | null
+  commandsNote: string | null
   onSetScope?: () => void
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
   return (
     <div className="px-3 pt-2 space-y-1 text-xs">
-      {!scopeSet && (
+      {failedScopeFile && (
+        <p data-testid="export-scope-file-unknown" className="break-words text-redlog-warn">
+          {t('export.scopeFileUnknown', { path: failedScopeFile })}
+        </p>
+      )}
+      {!scopeSet && !failedScopeFile && (
         <div data-testid="export-scope-unset" className="text-amber-400 space-y-1">
           <p>{t('export.scopeUnset')}</p>
           {onSetScope && (
@@ -45,7 +63,7 @@ function ScopeNotes({ scopeSet, onSetScope, t }: {
           )}
         </div>
       )}
-      <p data-testid="export-commands-note" className="text-redlog-text-faint">{t('export.commandsNotScoped')}</p>
+      {commandsNote && <p data-testid="export-commands-note" className="text-redlog-text-faint">{commandsNote}</p>}
     </div>
   )
 }
@@ -211,7 +229,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       const saved = localStorage.getItem(FORMAT_KEY)
       if (saved === 'json' || saved === 'ndjson' || saved === 'bundle') format = saved
     } catch { /* remembering a format is optional */ }
-    return { format, range: 'current' as 'current' | 'all', scrubPii: false, maskScope: true, excludeAttachments: [] as string[], includeAttachments: [] as string[] }
+    return { format, range: 'all', scrubPii: false, maskScope: true, excludeAttachments: [] as string[], includeAttachments: [] as string[] }
   })
   // Freeze the declarative selection, never the currently loaded row ids.
   // Live view changes behind the dialog must not change what is reviewed.
@@ -219,7 +237,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const [destDir, setDestDir] = useState<string | null>(null)
   const [defaultDir, setDefaultDir] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
-  const [completion, setCompletion] = useState<ExportDelivery | null>(null)
+  const [receipt, setReceipt] = useState<{ delivery: ExportDelivery; kind: 'completed' | 'recent' } | null>(null)
+  const completion = receipt?.delivery
   const [recent, setRecent] = useState<ExportDelivery | null>(null)
   const [recentError, setRecentError] = useState(false)
   const [recentLoading, setRecentLoading] = useState(false)
@@ -269,8 +288,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     ...selection.current?.request,
     format: next.format,
     subset: next.range === 'all' ? { kind: 'all' } : selection.current!.subset,
-    scrubPii: next.scrubPii,
-    maskOutOfScope: capabilitiesFor(next.format).scopeMasking && next.maskScope,
+    // A format that cannot scrub has no control for it; the plan's Policy row
+    // then says nothing was scrubbed rather than the request being refused.
+    scrubPii: next.scrubPii && capabilitiesFor(next.format).piiScrubbing,
+    maskOutOfScope: capabilitiesFor(next.format).scopeMasking === 'always' || next.maskScope,
     excludeAttachments: next.excludeAttachments,
     includeAttachments: next.includeAttachments
   })
@@ -315,16 +336,27 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     const format = viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
       ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' ? 'bundle' : draft.format
     setDestDir(null)
-    setCompletion(null)
+    setReceipt(null)
     setRevealError(false)
     setResultWarning(false)
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: 'current', excludeAttachments: [], includeAttachments: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], scrubPii: false })
   }
 
+  // The Evidence page's Export button asks for this dialog by event, so the
+  // dialog and the call that writes the file stay in this one component.
+  const openRequest = useRef(openDialog)
+  openRequest.current = openDialog
+  const openState = useRef({ open, busy })
+  openState.current = { open, busy }
+  useEffect(() => {
+    const onRequest = (): void => { if (!openState.current.open && !openState.current.busy) openRequest.current() }
+    window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
+    return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
+  }, [])
+
   const changeFormat = (format: ExportFormat): void => {
-    if (draft.scrubPii && !capabilitiesFor(format).piiScrubbing) return
     if (format === 'json' || format === 'ndjson' || format === 'bundle') {
       try { localStorage.setItem(FORMAT_KEY, format) } catch { /* convenience only */ }
     }
@@ -358,7 +390,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const closeAll = (): void => {
     attachmentFocus.current = null
     ++recentSequence.current
-    setCompletion(null)
+    setReceipt(null)
     ++previewSequence.current
     setPending(null)
     setResolvedPlan(null)
@@ -396,10 +428,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       setResolvedPlan(null)
       ++recentSequence.current
       setRecentLoading(false)
-      setCompletion(result.delivery)
-      setRecent(result.delivery)
+      const delivery = { ...result.delivery, counts: result.counts }
+      setReceipt({ delivery, kind: 'completed' })
+      setRecent(delivery)
       setRevealError(false)
       setResultWarning(result.warnings.includes('recent-export-not-saved'))
+      window.dispatchEvent(new Event(EXPORT_DONE_EVENT))
     } catch (e) {
       if (!live.current) return
       // Stay open with the preview. A plan is single-use, so resolve it again
@@ -430,8 +464,15 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const formats: ExportFormat[] = ['bundle']
   const viewFormat = selection.current?.request?.format
   if (viewFormat === 'har') formats.push(viewFormat)
-  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  // HAR is planned for any selection (the exchanges among it) or the whole
+  // project; an activity or a session it cannot carry. The Timeline format is
+  // the visible slice, so it stays with the Timeline.
+  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
+  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat !== 'har' && !operation ? ['har' as const] : []), ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
   const capability = capabilitiesFor(draft.format)
+  const failedScopeFile = resolvedPlan?.scopeFileState === 'unreadable' || resolvedPlan?.scopeFileState === 'invalid'
+    ? resolvedPlan.scopeFile
+    : null
 
   return (
     <div className="relative">
@@ -463,8 +504,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[91] w-[min(560px,92vw)] max-h-[82vh] flex flex-col overflow-hidden whitespace-normal break-words bg-redlog-surface border border-redlog-border rounded-xl shadow-2xl"
           >
             <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-redlog-border">
-              <h2 className="text-sm text-redlog-text">{t(completion ? 'export.completedTitle' : 'export.title')}</h2>
-              {!completion && recent && <Button size="compact" level="quiet" data-testid="export-recent" disabled={busy || recentLoading || recentError} onClick={() => { setCompletion(recent); setRevealError(false); setResultWarning(false) }}>{t('export.recent')}</Button>}
+              <h2 className="text-sm text-redlog-text">{t(receipt?.kind === 'completed' ? 'export.completedTitle' : receipt ? 'export.recent' : 'export.title')}</h2>
+              {!completion && recent && <Button size="compact" level="quiet" data-testid="export-recent" disabled={busy || recentLoading || recentError} onClick={() => { setReceipt({ delivery: recent, kind: 'recent' }); setRevealError(false); setResultWarning(false) }}>{t('export.recent')}</Button>}
               <button type="button" onClick={closeAll} disabled={busy} aria-label={t('common.close')} className="p-1 text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><X size={16} /></button>
             </div>
             <div className="min-h-0 overflow-y-auto">
@@ -472,6 +513,15 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
               <div data-testid="export-completed" className="p-3 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-3 text-redlog-text-dim"><span>{completion.format.toUpperCase()}</span><time>{formatDateTime(completion.completedAt, { seconds: true })}</time></div>
                 <code className="block break-all text-redlog-text">{completion.artifactPath}</code>
+                {completion.counts && <div data-testid="export-completed-counts">
+                  <PreviewRow label={t('export.preview.included')} value={completion.counts.included} />
+                  <PreviewRow label={t('export.preview.dropped')} value={completion.counts.excludedDoNotExport} warn />
+                  <PreviewRow label={t('export.preview.personalDropped')} value={completion.counts.excludedPersonal} warn />
+                  <PreviewRow label={t('export.preview.outOfScope')} value={completion.counts.maskedOutOfScope} warn />
+                  <PreviewRow label={t('export.preview.unclassified')} value={completion.counts.maskedUnclassified ?? 0} warn />
+                  {completion.counts.exchanges !== undefined && <div className="px-3">{t('export.exchanges', { count: completion.counts.exchanges })}</div>}
+                  {(completion.counts.attachmentsIncluded ?? 0) > 0 && <PreviewRow label={t('export.preview.attachments')} value={completion.counts.attachmentsIncluded} />}
+                </div>}
                 {completion.availability !== 'available' && <p role="alert" className="text-amber-400">{t(completion.availability === 'missing' ? 'export.artifactMissing' : 'export.artifactUnavailable')}</p>}
                 {resultWarning && <p role="alert" className="text-amber-400">{t('export.recentNotSaved')}</p>}
                 {revealError && <p role="alert" data-testid="export-reveal-error" className="text-red-400">{t('artifacts.revealFailed')}</p>}
@@ -489,7 +539,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.currentFormat')}
                 <select aria-label={t('export.currentFormat')} value={formats.includes(draft.format) ? draft.format : 'other'} disabled={busy} onChange={e => changeFormat(e.target.value === 'other' ? 'json' : e.target.value as ExportFormat)} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                  {formats.map(format => <option key={format} value={format} disabled={draft.scrubPii && !capabilitiesFor(format).piiScrubbing}>{format === 'bundle' ? t('export.bundle') : format.toUpperCase()}</option>)}
+                  {formats.map(format => <option key={format} value={format}>{format === 'bundle' ? t('export.bundle') : format.toUpperCase()}</option>)}
                   <option value="other">{t('export.otherFormats')}</option>
                 </select>
               </label>
@@ -500,13 +550,17 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                 {otherFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
               </select>
             </label>}
-            <p data-testid="export-range-current" className="px-3 pb-1 text-xs text-redlog-text-dim">{draft.range === 'current' ? t('export.range.current', { summary: subsetSummary(selection.current!.subset, t) }) : t('export.range.allHint')}</p>
+            {/* What "current" covers is said once, in the preview's Selection
+                row. This line is only for leaving a filter the operator set. */}
+            {draft.range === 'all' && subsetNarrows(selection.current!.subset)
+              && <p data-testid="export-range-current" className="px-3 pb-1 text-xs text-redlog-text-dim">{t('export.range.allHint')}</p>}
             <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t(`export.formatHelp.${draft.format}`)}</p>
             {totalCount === 0 && <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t('export.empty')}</p>}
-            <Toggle on={draft.scrubPii} setOn={scrubPii => updateDraft({ ...draft, scrubPii })} label={t('export.scrubPii')} disabled={busy || !capability.piiScrubbing} />
-            {!capability.piiScrubbing && <p className="px-3 text-xs text-redlog-text-faint">{t('export.cannotScrub')}</p>}
-            <Toggle on={capability.scopeMasking && draft.maskScope} setOn={maskScope => updateDraft({ ...draft, maskScope })} label={draft.maskScope ? t('export.maskScope') : t('export.maskScopeOff')} warn={!draft.maskScope} disabled={busy || !capability.scopeMasking} />
-            {!capability.scopeMasking && <p className="px-3 text-xs text-redlog-text-faint">{t('export.cannotMask')}</p>}
+            {capability.piiScrubbing && <Toggle on={draft.scrubPii} setOn={scrubPii => updateDraft({ ...draft, scrubPii })} label={t('export.scrubPii')} disabled={busy} />}
+            {/* A format that always masks has no toggle; the preview's Policy
+                row says whether anything is masked. */}
+            {capability.scopeMasking === 'optional'
+              && <Toggle on={draft.maskScope} setOn={maskScope => updateDraft({ ...draft, maskScope })} label={draft.maskScope ? t('export.maskScope') : t('export.maskScopeOff')} warn={!draft.maskScope} disabled={busy} />}
             <div className="border-t border-redlog-border mt-2 pt-2" aria-busy={previewLoading}>
                 {previewLoading ? (
                   <p role="status" className="px-3 py-3 text-xs text-redlog-text-faint text-center">{t('export.preview.loading')}</p>
@@ -550,7 +604,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                             {[
                               !resolvedPlan.request.maskOutOfScope
                                 ? t('export.preview.policyNoMask')
-                                : planScopeSet(resolvedPlan) ? t('export.preview.policyMask') : t('export.preview.policyNoScope'),
+                                : planScopeSet(resolvedPlan) ? t('export.preview.policyMask')
+                                  : t(failedScopeFile ? 'export.preview.policyNothingMasked' : 'export.preview.policyNoScope'),
                               ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
                               ...(resolvedPlan.request.scrubPii ? [t('export.preview.policyScrubPii')] : [])
                             ].join(' · ')}
@@ -560,7 +615,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                           <span className="text-redlog-text-dim shrink-0">{t('export.preview.scope')}</span>
                           <span data-testid="export-preview-scope" className="text-right text-redlog-text">
                             {(resolvedPlan.scopeSnapshot?.targets ?? []).length === 0
-                              ? t('export.preview.scopeNone')
+                              ? t(failedScopeFile ? 'project.scope.unknown' : 'export.preview.scopeNone')
                               : resolvedPlan.scopeSnapshot.targets.join(', ')}
                           </span>
                         </div>
@@ -593,6 +648,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         was hardcoded 0 - both are gone rather than guessed. */}
                     <ScopeNotes
                       scopeSet={planScopeSet(resolvedPlan)}
+                      failedScopeFile={failedScopeFile}
+                      commandsNote={resolvedPlan.request.format === 'har' ? null : commandsNote(resolvedPlan, t)}
                       onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
                       t={t}
                     />
@@ -601,6 +658,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                     <PreviewRow label={t('export.preview.total')} value={resolvedPlan.counts.examined} />
                     {(resolvedPlan.counts.outOfScopeHttpFlows ?? 0) > 0 && <PreviewRow label={t('export.preview.outOfScopeHttp')} value={resolvedPlan.counts.outOfScopeHttpFlows!} warn />}
                     {planScopeSet(resolvedPlan) && <PreviewRow label={t('export.preview.outOfScope')} value={resolvedPlan.counts.maskedOutOfScope} warn />}
+                    <PreviewRow label={t('export.preview.unclassified')} value={resolvedPlan.counts.maskedUnclassified ?? 0} warn />
                     <PreviewRow label={t('export.preview.dropped')} value={resolvedPlan.counts.excludedDoNotExport} warn />
                     <PreviewRow label={t('export.preview.personalDropped')} value={resolvedPlan.counts.excludedPersonal} warn />
                     <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.sanitized} />

@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, openSwimLanes, REPO_ROOT } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, openSwimLanes, setTimelineMode, timelineMode, REPO_ROOT } from './helpers'
 
 // What the timeline shows about events and their relationships, from a seeded
 // project. One Electron launch for the file; each describe keeps its old spec's
@@ -147,7 +147,9 @@ test.describe.serial('target-focus: target focus on the timeline', () => {
     // the documented target → timeline route).
     await page.keyboard.press('ArrowDown')
     // Land on the 10.10.11.24 row deterministically by clicking it.
-    await page.getByText('10.10.11.24', { exact: false }).first().click()
+    // Scoped to the Targets page: the Timeline stays mounted after the first
+    // test, hidden, and its rail text matches too (text locators ignore `hidden`).
+    await page.locator('[data-origin="targets"]').getByText('10.10.11.24', { exact: false }).first().click()
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
     await expect(page.locator('[data-testid="view-root"][data-view="timeline"]')).toBeVisible()
   }
@@ -286,6 +288,12 @@ test.describe.serial('attribution-blind-copy: attribution-blind copy names this 
       const t = strings(locale)
       await showTimelineIn(locale)
 
+      // 2026-11-14: a compact status in the toolbar; 詳情 opens the full line.
+      const status = page.getByTestId('timeline-attribution-status')
+      await expect(status).toBeVisible()
+      await expect(status).toHaveAttribute('role', 'status')
+      await expect(status).toContainText(t['timeline.attribution.status'])
+      await page.getByTestId('timeline-attribution-details').click()
       const line = page.getByTestId('log-attribution-blind')
       await expect(line).toBeVisible()
       // The shared half: traffic arrived and the join answered nothing. It
@@ -305,6 +313,10 @@ test.describe.serial('attribution-blind-copy: attribution-blind copy names this 
       if (locale === 'zh-TW') {
         await expect(line).not.toContainText(strings('en')[PLATFORM_KEYS[hostPlatform]])
       }
+      // Escape closes the details and hands focus back to 詳情.
+      await page.keyboard.press('Escape')
+      await expect(line).toHaveCount(0)
+      await expect(page.getByTestId('timeline-attribution-details')).toBeFocused()
     })
   }
 })
@@ -367,9 +379,7 @@ const selectMarker = async (titleText: string): Promise<void> => {
 // they read the Timeline in standard mode.
 const openStandard = async (): Promise<void> => {
   await openView(page, 'timeline')
-  const standard = page.getByTestId('timeline-mode-standard')
-  await standard.waitFor({ state: 'visible', timeout: 10_000 })
-  if ((await standard.getAttribute('aria-pressed')) !== 'true') await standard.click()
+  if (await timelineMode(page) !== 'standard') await setTimelineMode(page, 'standard')
   await page.getByTestId('timeline-standard-track').waitFor({ state: 'visible', timeout: 10_000 })
 }
 
@@ -426,18 +436,16 @@ test.describe.serial('marker-amend: amending a marker', () => {
     await expect(page.locator('[data-testid="marker-amend-count"]').first()).toContainText('1')
   })
 
-  test('a second correction raises the severity and the dot follows it', async () => {
+  test('a second correction changes the notes, and severity is not offered', async () => {
     await page.click('[data-testid="marker-amend"]')
-    await page.click('[data-testid="marker-amend-severity-critical"]')
+    // Title and notes only: severity stopped being amendable on 2026-12-01.
+    expect(await page.locator('[data-testid^="marker-amend-severity-"]').count()).toBe(0)
+    await page.fill('[data-testid="marker-amend-notes"]', 'second pass')
     await page.press('[data-testid="marker-amend-notes"]', 'Meta+Enter')
     await page.waitForTimeout(1200)
 
     await expect(page.locator('[data-testid="marker-amend-count"]').first()).toContainText('2')
-    const filled = await page.evaluate(() => {
-      const el = document.querySelector('[data-timeline-event][title*="amended title"]')?.firstElementChild
-      return el ? getComputedStyle(el as HTMLElement).backgroundColor !== 'rgba(0, 0, 0, 0)' : null
-    })
-    expect(filled, 'critical draws as an outline').toBe(false)
+    expect(await page.locator('[data-testid="marker-history-row"]').count()).toBe(2)
   })
 
   test('searching the old title still finds the finding, reading as it does now', async () => {
@@ -472,7 +480,7 @@ test.describe.serial('marker-amend: amending a marker', () => {
       const r = (window as unknown as { redlog: AmendBridge }).redlog
       await r.recording.toggle()
       await r.marker.create({
-        title: 'written while paused', notes: '', severity: 'info', category: 'custom',
+        title: 'written while paused', notes: '',
         atTimestamp: Date.now() - 5 * 60_000
       })
     })
@@ -503,14 +511,15 @@ test.describe.serial('active-target-context: active target context', () => {
   // engagement, and Settings and the Targets page both already owned it. The
   // capability did not go with it: Targets ▸ "Work on this" sets it, and it
   // is read back through the bridge. So the semantics this spec exists for —
-  // persists per project, applies only as a fallback — are driven through
-  // the bridge rather than through a control that no longer exists.
+  // persists per project, and an in-app action (a marker) takes it while a
+  // row written by a tool does not — are driven through the bridge rather
+  // than through a control that no longer exists.
   const activeTarget = (): Promise<string | null> =>
     page.evaluate(() => (window as unknown as { redlog: RedLogAPI }).redlog.targetContext.get())
   const setActiveTarget = (t: string): Promise<unknown> =>
     page.evaluate((v) => (window as unknown as { redlog: RedLogAPI }).redlog.targetContext.set(v), t)
 
-  test('persists per project and applies only as a fallback', async () => {
+  test('persists per project; an in-app marker takes it, a host-less command does not', async () => {
     await setActiveTarget('10.10.11.24')
     await expect.poll(activeTarget).toBe('10.10.11.24')
 
@@ -519,7 +528,7 @@ test.describe.serial('active-target-context: active target context', () => {
       const marker = await bridge.marker.create({ title: 'active target marker' })
       const system = await bridge.events.query({ agentType: 'system', limit: 20, tier: 'all' })
       const changed = system.find((event) => event.data.subtype === 'active_target_changed')
-      return { markerTarget: marker?.targetId, changeTarget: changed?.data.active_target }
+      return { markerTarget: marker?.targetId, markerVia: (marker?.data._ingest as { target_via?: string } | undefined)?.target_via, changeTarget: changed?.data.active_target }
     })
     const post = async (data: Record<string, unknown>, targetId?: string): Promise<RedLogEvent> => {
       const response = await fetch(`${apiBase}/api/events/seed`, {
@@ -529,7 +538,8 @@ test.describe.serial('active-target-context: active target context', () => {
       })
       return await response.json() as RedLogEvent
     }
-    const fallback = await post({ subtype: 'command_start', command: 'id' })
+    // Nothing hands a host-less command the selected target: it has none.
+    const hostless = await post({ subtype: 'command_start', command: 'id' })
     const observed = await post({ subtype: 'command_start', command: 'curl http://10.10.11.99/' })
     const projectResult = await page.evaluate(async () => {
       const bridge = (window as unknown as { redlog: RedLogAPI }).redlog
@@ -542,8 +552,9 @@ test.describe.serial('active-target-context: active target context', () => {
     })
 
     expect(initialEvidence.markerTarget).toBe('10.10.11.24')
+    expect(initialEvidence.markerVia).toBe('operator-selected')
     expect(initialEvidence.changeTarget).toBe('10.10.11.24')
-    expect(fallback.targetId).toBe('10.10.11.24')
+    expect(hostless.targetId ?? null).toBeNull()
     expect(observed.targetId).toBe('10.10.11.99')
     expect(projectResult.inB).toBeNull()
     expect(projectResult.restoredA).toBe('10.10.11.24')

@@ -92,6 +92,10 @@ jobs:
         # install scripts, and `npm test` and electron-builder run on top of them.
         run: npm install --no-audit --no-fund
 
+      - name: Install cryptography (verifier signature checks)
+        # As in ci.yml, exercise both the native and built-in signature verifiers.
+        run: python -m pip install --quiet cryptography
+
       - name: Run tests (Node ABI)
         run: npm test
 
@@ -191,7 +195,7 @@ jobs:
         # Third party, and it holds contents: write: pinned to a commit, not a
         # moving tag. v2 and v2.6.2 resolve to this same commit; Dependabot
         # (github-actions) keeps the pin and the comment current.
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}

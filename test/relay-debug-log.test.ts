@@ -37,7 +37,7 @@ describe.skipIf(process.platform === 'win32')('relay debug log', () => {
         '--drain-timeout', '0', '--exit-code', '3', '--duration-sec', '0', '--cwd', '/tmp', '--command-id', 'cid', '--command-line', 'secret-command'], { REDLOG_SESSION_TRACE: log })
       expect(r.status).toBe(0)
       const trace = fs.readFileSync(log, 'utf8')
-      expect(trace).toMatch(/relay finish exit=3 completeness=truncated disposition=captured stdout_bytes=0 stderr_bytes=0 drained=False limit_hit=drain-timeout/)
+      expect(trace).toMatch(/relay finish exit=3 completeness=truncated disposition=captured stdout_bytes=0 drained=False limit_hit=drain-timeout/)
       expect(trace).not.toContain('secret-command')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })

@@ -18,58 +18,72 @@ Reads `manifest.json`, `events.jsonl`, `events_logged.jsonl` and
      events.jsonl entry). A version 4 bundle without its seal FAILS. Earlier
      versions predate seals; they are reported "not sealed" and otherwise
      verify as they always did.
+  5. Receiver provenance, counted and reported, never part of the verdict or
+     the exit code: a row is proven when it and the system.session_start of
+     its session carry the receiver's `_ingest` stamp under checked hashes,
+     self-described otherwise, and cannot be determined when the bundle holds
+     no session_start of its session. A row of events_logged.jsonl is never
+     proven: that tier is not hashed row by row.
 
 The rules are those of src/core/evidence-rules.ts and src/core/bundle-verify.ts
 in the RedLog source; test/evidence-vectors.test.ts runs both over the same
 tampered bundles and requires the same verdict.
 
-Ed25519 checks require the optional `cryptography` module. Hashes alone prove
-only that a bundle is self-consistent: anyone holding it can rewrite events,
-re-hash them and strip the signatures. So once a bundle shows signing was in
-use (any event carries a signature, or any operator in operators.json has a
-signerPubKey), every event must be signed and every signature checkable;
-otherwise verification FAILS. A bundle with no signatures at all gets a
-distinct "NOT AUTHENTICATED" verdict. File checksums are not authenticated
-source identities.
-Exit code 0 = declared verification scope passed; inspect the report's limits.
-Exit code 1 = integrity or signature verification failed (this includes an
-              unsigned event, or a signature that could not be checked, in a
-              bundle where signing was in use, and a logged tier that differs
-              from its recorded digest).
-Exit code 2 = bundle malformed / files missing / usage error, or a bundle this
-              verifier does not understand (a newer version, an unknown
-              manifest field or seal version in a version 4 bundle). Nothing
-              is reported as verified in that case.
+Ed25519 uses cryptography when available and a built-in verifier otherwise.
+Hashes alone establish self-consistency. When signing was in use (an event has
+a signature or an operator has a signerPubKey), every eligible row must be
+signed and every signature checkable.
+
+Exit code 0 = declared verification scope passed. Inspect the report's limits.
+Exit code 1 = checked and failed: broken chain, digest mismatch, invalid
+              signature, missing signer key, missing or malformed evidence,
+              or an unsigned event where signing was in use.
+Exit code 2 = malformed bundle metadata, or cannot check: unusable
+              environment, file read error, unsupported format, or usage error.
 Exit code 3 = hash chain consistent but NOT AUTHENTICATED (nothing signed).
-              Pass --hash-only to accept that and exit 0, with the same verdict.
-              --hash-only also downgrades "unsigned events" and "signature
-              cannot be checked" to that verdict; a signature that fails to
-              verify, a broken chain or a file mismatch still exit 1.
-Exit code 4 = an attachment differs from the sha256 its event recorded at
-              capture, or is referenced and absent although the manifest
-              lists it, or (version 4) is referenced, absent and not declared
-              omitted by the export.
-Exit code 5 = the bundle differs from what its export sealed, or a version 4
-              bundle carries no seal (or --require-seal on an unsealed bundle).
-When several apply: 2, then 1, then 4, then 5, then 3.
---hash-only never accepts 4 or 5.
+Exit code 4 = attachment differs from its capture digest or is absent despite
+              being listed or (v4) required by the export's omissions policy.
+Exit code 5 = differs from the export seal, or missing a required seal.
+
+When several reportable outcomes apply: 1, then 4, then 5, then 2, then 3.
+--hash-only accepts exit 3 and relaxes unsigned rows and missing signer keys.
+It still checks signatures with an available key and does not relax other errors.
 The SHA-256 fingerprint of each signer public key is printed so it can be
 compared out of band; OpenTimestamps receipts are not verified here.
 
-No third-party dependencies required for SHA-256 verification.
+No third-party dependencies required for hash or signature verification.
 Python 3.8+.
 """
-from __future__ import annotations
-
-import argparse
-import hashlib
-import json
-import os
 import sys
-import tempfile
-import zipfile
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+
+# sys is built in. Startup may already have loaded trusted modules into
+# sys.modules, including os through site. Remove the path CPython prepends
+# for a direct script before resolving any further imports.
+if __name__ == "__main__" and sys.path and not (sys.flags.isolated or getattr(sys.flags, "safe_path", False)):
+    _script_import_dir = sys.path[0]
+    sys.path[:] = [entry for entry in sys.path if entry != _script_import_dir]
+
+try:
+    import os
+    if __name__ == "__main__":
+        _script_import_dir = os.path.dirname(os.path.realpath(__file__))
+        sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != _script_import_dir]
+    import argparse
+    import base64
+    import hashlib
+    import json
+    import stat
+    import tempfile
+    import time
+    import zipfile
+    from functools import lru_cache
+    from pathlib import Path
+    from typing import Any, Dict, List, Optional, Tuple
+except Exception as exc:
+    if __name__ != "__main__":
+        raise
+    print(f"CANNOT CHECK: required Python module unavailable: {exc}", file=sys.stderr)
+    sys.exit(2)
 
 
 _EXTENDED = "\\\\?\\"  # the four characters \\?\
@@ -91,13 +105,74 @@ def _extended_length(path: str, windows: bool = os.name == "nt") -> str:
 # ---------------------------------------------------------------------------
 # canonicalStringify — byte-for-byte port of src/core/db/events.ts
 # ---------------------------------------------------------------------------
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _json_loads(text: str) -> Any:
+    """json.loads as JSON.parse reads it: NaN, Infinity and -Infinity are not
+    JSON, and JSON.parse refuses them. Python accepts them by default, so a
+    `NaN` written over a value would parse here and nowhere else."""
+    return json.loads(text, parse_constant=_reject_constant)
+
+
+_MAX_SAFE_INTEGER = 2 ** 53
+
+
+def _js_number(v: Any) -> str:
+    """JSON.stringify of a number, as the JS writer and JSON.parse see it.
+
+    JSON.parse reads every number as an IEEE double, and Number::toString
+    (ECMA-262 §6.1.6.1.20) prints its shortest round-trip digits in plain
+    notation from 1e-7 up to 1e21 and in exponent notation (`1e-7`, `1e+21`,
+    no exponent padding) outside it. Python's repr has the same digits but
+    switches to exponents below 1e-4 and pads them (`1e-05`), and keeps
+    integers exact where a double cannot: `0.00001` and an integer literal past
+    2^53 hashed differently here than in the writer."""
+    if isinstance(v, int):
+        if -_MAX_SAFE_INTEGER <= v <= _MAX_SAFE_INTEGER:
+            return str(v)
+        try:
+            v = float(v)
+        except OverflowError:
+            return "null"
+    if v != v or v in (float("inf"), float("-inf")):
+        return "null"  # JSON.stringify(NaN / Infinity)
+    if v == 0:
+        return "0"  # -0 too
+    sign = "-" if v < 0 else ""
+    # repr gives the shortest digits that round-trip, as Number::toString does.
+    mantissa, _, exp = repr(abs(v)).partition("e")
+    whole, _, frac = mantissa.partition(".")
+    raw = whole + frac
+    digits = raw.lstrip("0")
+    # ECMA-262's k and n: digits s of length k, value = s × 10^(n−k), so n is
+    # how many digits stand before the decimal point.
+    n = len(whole) + (int(exp) if exp else 0) - (len(raw) - len(digits))
+    digits = digits.rstrip("0")
+    k = len(digits)
+    if k <= n <= 21:
+        return sign + digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return sign + digits[:n] + "." + digits[n:]
+    if -6 < n <= 0:
+        return sign + "0." + "0" * (-n) + digits
+    e = n - 1
+    exp_text = ("+" if e >= 0 else "-") + str(abs(e))
+    return sign + digits[0] + ("." + digits[1:] if k > 1 else "") + "e" + exp_text
+
+
 def _js_encode_scalar(v: Any) -> str:
     """Match JSON.stringify(v) for scalars (null / bool / number / string).
 
-    Python's json.dumps with ensure_ascii=False + default separators produces
-    the same output for these types (booleans lowercased, null lowercased,
-    numbers via repr, strings JSON-escaped with the mandatory set).
+    Booleans and null come out of json.dumps the same as in JS; numbers go
+    through _js_number. Strings: json.dumps with ensure_ascii=False escapes
+    the same set JSON.stringify does (`"`, `\\`, \\b \\f \\n \\r \\t, other
+    controls below U+0020 as lowercase \\u00xx) and leaves `/`, U+007F and
+    U+2028/U+2029 alone, as JSON.stringify does.
     """
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return _js_number(v)
     out = json.dumps(v, ensure_ascii=False, separators=(",", ":"))
     if isinstance(v, str):
         # JSON.stringify escapes a lone surrogate as \udXXX (a pair arrives
@@ -107,17 +182,36 @@ def _js_encode_scalar(v: Any) -> str:
     return out
 
 
+def _signer_order(item: Tuple[Any, str]) -> bytes:
+    """Report order of (operator_id, fingerprint): code units of the id. An
+    operator_id is whatever the row says, so it need not be a string."""
+    return _utf16_order(str(item[0]))
+
+
+def _utf16_order(key: str) -> bytes:
+    """A key's sort position in the writer: Array.prototype.sort compares
+    UTF-16 code units. Python's sorted() compares code points, which puts a
+    key outside the BMP (two code units starting 0xD8–0xDB) after one in
+    U+E000–U+FFFF, where the writer puts it before. Big-endian code units
+    compare bytewise in code-unit order; surrogatepass keeps a lone
+    surrogate (\\udXXX in the JSON) as the one code unit it is in JS."""
+    return key.encode("utf-16-be", "surrogatepass")
+
+
 def canonical_stringify(v: Any) -> str:
     """Port of canonicalStringify from src/core/db/events.ts.
 
     Rules:
       - null / non-object / non-array → JSON.stringify(v)
       - array → '[' + items.map(canonicalStringify).join(',') + ']'
-      - object → keys sorted, values with `undefined` dropped, joined as
-        `"key":value` with commas.
+      - object → keys sorted by UTF-16 code units (Array.prototype.sort),
+        values with `undefined` dropped, joined as `"key":value` with commas.
+        A key is escaped as JSON.stringify escapes any string.
 
     Python note: parsed-JSON dicts never contain `undefined`; the drop-
     undefined rule is a no-op here. `null` is a real value and is kept.
+    test/fixtures/canonical-vectors.json holds the cases where the two
+    languages differ by default; both verifiers are run over it.
     """
     if v is None or isinstance(v, bool) or isinstance(v, (int, float, str)):
         return _js_encode_scalar(v)
@@ -125,41 +219,213 @@ def canonical_stringify(v: Any) -> str:
         return "[" + ",".join(canonical_stringify(x) for x in v) + "]"
     if isinstance(v, dict):
         parts = []
-        for k in sorted(v.keys()):
-            parts.append(json.dumps(k, ensure_ascii=False) + ":" + canonical_stringify(v[k]))
+        for k in sorted(v.keys(), key=_utf16_order):
+            parts.append(_js_encode_scalar(k) + ":" + canonical_stringify(v[k]))
         return "{" + ",".join(parts) + "}"
     # Anything else (bytes, custom classes) — fall back to json.dumps.
     return _js_encode_scalar(v)
 
 
 # ---------------------------------------------------------------------------
-# Ed25519 signature verification — optional
+# Ed25519 signature verification (RFC 8032, PureEdDSA)
 # ---------------------------------------------------------------------------
+_ED_P = 2**255 - 19
+_ED_L = 2**252 + 27742317777372353535851937790883648493
+_ED_D = -121665 * pow(121666, -1, _ED_P) % _ED_P
+_ED_SQRT_MINUS_ONE = pow(2, (_ED_P - 1) // 4, _ED_P)
+EdPoint = Tuple[int, int, int, int]
+_ED_IDENTITY: EdPoint = (0, 1, 1, 0)
+
+
+class CannotCheck(Exception):
+    """The verifier could not complete a check."""
+
+
+def _ed_decode(encoded: bytes) -> Optional[EdPoint]:
+    if len(encoded) != 32:
+        return None
+    bits = int.from_bytes(encoded, "little")
+    sign = bits >> 255
+    y = bits & (2**255 - 1)
+    if y >= _ED_P:
+        return None
+    # RFC 8032 §5.1.3: recover x as a square root of u/v.
+    u = (y * y - 1) % _ED_P
+    v = (_ED_D * y * y + 1) % _ED_P
+    x = u * pow(v, 3, _ED_P) * pow(u * pow(v, 7, _ED_P), (_ED_P - 5) // 8, _ED_P) % _ED_P
+    if (v * x * x - u) % _ED_P:
+        x = x * _ED_SQRT_MINUS_ONE % _ED_P
+        if (v * x * x - u) % _ED_P:
+            return None
+    if x == 0 and sign:
+        return None
+    if x % 2 != sign:
+        x = _ED_P - x
+    return x, y, 1, x * y % _ED_P
+
+
+def _ed_add(a: EdPoint, b: EdPoint) -> EdPoint:
+    # Extended coordinates (X, Y, Z, T), with x = X/Z and y = Y/Z.
+    # The complete addition formula (§5.1.4) also handles doubling.
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    p = _ED_P
+    aa = (y1 - x1) * (y2 - x2) % p
+    bb = (y1 + x1) * (y2 + x2) % p
+    cc = 2 * _ED_D * t1 * t2 % p
+    dd = 2 * z1 * z2 % p
+    e, f, g, h = bb - aa, dd - cc, dd + cc, bb + aa
+    return e * f % p, g * h % p, f * g % p, e * h % p
+
+
+def _ed_double(point: EdPoint) -> EdPoint:
+    x, y, z, _ = point
+    p = _ED_P
+    a, b, c = x * x % p, y * y % p, 2 * z * z % p
+    e = (x + y) ** 2 % p - a - b
+    g = b - a
+    f, h = g - c, -a - b
+    return e * f % p, g * h % p, f * g % p, e * h % p
+
+
+def _ed_equal(a: EdPoint, b: EdPoint) -> bool:
+    return (a[0] * b[2] - b[0] * a[2]) % _ED_P == 0 and (a[1] * b[2] - b[1] * a[2]) % _ED_P == 0
+
+
+def _ed_negate(point: EdPoint) -> EdPoint:
+    x, y, z, t = point
+    return -x, y, z, -t
+
+
+def _ed_window(point: EdPoint) -> Tuple[EdPoint, ...]:
+    # Odd multiples 1, 3, ..., 15 for the signed width-five digits.
+    twice = _ed_double(point)
+    window = [point]
+    for _ in range(7):
+        window.append(_ed_add(window[-1], twice))
+    return tuple(window)
+
+
+def _ed_digits(scalar: int) -> List[int]:
+    digits = []
+    while scalar:
+        digit = 0
+        if scalar & 1:
+            digit = (scalar + 16) % 32 - 16
+            scalar -= digit
+        digits.append(digit)
+        scalar >>= 1
+    return digits
+
+
+def _ed_verify(public_key: bytes, window: Tuple[EdPoint, ...], msg: bytes, sig: bytes, scalar: int) -> bool:
+    r = _ed_decode(sig[:32])
+    if r is None:
+        return False
+    challenge = int.from_bytes(hashlib.sha512(sig[:32] + public_key + msg).digest(), "little") % _ED_L
+    # RFC 8032 §5.1.7 permits [S]B - [k]A = R. Use this cofactorless
+    # equation to match OpenSSL's verification instead of multiplying by 8.
+    # Straus: share the doublings across the two signed digit streams.
+    base_digits, key_digits = _ed_digits(scalar), _ed_digits(challenge)
+    width = max(len(base_digits), len(key_digits))
+    base_digits.extend([0] * (width - len(base_digits)))
+    key_digits.extend([0] * (width - len(key_digits)))
+    result = _ED_IDENTITY
+    for base_digit, key_digit in zip(reversed(base_digits), reversed(key_digits)):
+        result = _ed_double(result)
+        if base_digit:
+            point = _ED_BASE_WINDOW[abs(base_digit) // 2]
+            result = _ed_add(result, point if base_digit > 0 else _ed_negate(point))
+        if key_digit:
+            point = window[abs(key_digit) // 2]
+            result = _ed_add(result, point if key_digit > 0 else _ed_negate(point))
+    return _ed_equal(result, r)
+
+
+_ED_BASE = _ed_decode(bytes.fromhex("58" + "66" * 31))
+assert _ED_BASE is not None
+_ED_BASE_WINDOW = _ed_window(_ED_BASE)
+
+
 def _load_ed25519_verifier():
-    """Return a verify(pub_b64, msg_bytes, sig_bytes) -> bool callable, or None."""
+    """Return the signature checker and a callable giving its backend."""
+    native = None
+    native_used = False
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         from cryptography.exceptions import InvalidSignature
-    except Exception:
-        return None
 
-    import base64
+        # RFC 8032 §7.1 TEST 1. Import alone does not establish that the
+        # installed provider can construct a key and verify a signature.
+        probe = Ed25519PublicKey.from_public_bytes(bytes.fromhex(
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"))
+        probe_signature = bytes.fromhex(
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        probe.verify(probe_signature, b"")
+        try:
+            probe.verify(bytes([probe_signature[0] ^ 1]) + probe_signature[1:], b"")
+        except InvalidSignature:
+            native = Ed25519PublicKey.from_public_bytes
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        # A broken extension can raise a PyO3 panic (a BaseException).
+        pass
+
+    @lru_cache(maxsize=128)
+    def decode_key(pub_b64: str):
+        raw = base64.b64decode(pub_b64, validate=True)
+        point = _ed_decode(raw)
+        # Apply the same canonical encoding and small-order key checks to
+        # both backends. A small-order key cannot authenticate an operator.
+        if point is None or _ed_equal(_ed_double(_ed_double(_ed_double(point))), _ED_IDENTITY):
+            return None
+        return raw, point
+
+    @lru_cache(maxsize=128)
+    def key_window(point: EdPoint) -> Tuple[EdPoint, ...]:
+        return _ed_window(_ed_negate(point))
+
+    @lru_cache(maxsize=128)
+    def native_key(raw: bytes):
+        return native(raw)
 
     def verify(pub_b64: str, msg: bytes, sig: bytes) -> bool:
+        nonlocal native, native_used
+        if len(sig) != 64 or not isinstance(pub_b64, str):
+            return False
+        scalar = int.from_bytes(sig[32:], "little")
+        if scalar >= _ED_L:
+            return False
         try:
-            raw = base64.b64decode(pub_b64)
-            if len(raw) != 32 or len(sig) != 64:
-                return False
-            key = Ed25519PublicKey.from_public_bytes(raw)
+            decoded = decode_key(pub_b64)
+        except ValueError:
+            return False
+        if decoded is None:
+            return False
+        raw, point = decoded
+        if native is not None:
             try:
-                key.verify(sig, msg)
-                return True
+                native_key(raw).verify(sig, msg)
             except InvalidSignature:
                 return False
-        except Exception:
-            return False
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                native = None
+            else:
+                native_used = True
+                return True
+        return _ed_verify(raw, key_window(point), msg, sig, scalar)
 
-    return verify
+    def backend() -> str:
+        if native is not None:
+            return "cryptography"
+        builtin = "built-in verifier (cryptography unavailable)"
+        return f"cryptography and {builtin}" if native_used else builtin
+
+    return verify, backend
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +439,7 @@ def _parsed_data(row: Dict[str, Any]) -> Any:
     data_field = row.get("data")
     if isinstance(data_field, str):
         try:
-            return json.loads(data_field)
+            return _json_loads(data_field)
         except Exception:
             return data_field
     return data_field
@@ -216,7 +482,16 @@ V4_MANIFEST_KEYS = {
     "sanitized", "sanitizedOutOfScope", "personalDropped", "doNotExportDropped", "exportPlan", "tiers", "attachments",
     "attachmentScopePolicy", "eventSourceBreakdown", "rawAgentTranscripts", "files", "seal", "omittedAttachments",
 }
-SEAL_DATA_KEYS = {"subtype", "sealVersion", "exportId", "bundleVersion", "manifestSha256", "events", "description"}
+# The seal's own fields, plus the two receiver keys a seal row can carry. They
+# are not seal fields and nothing in the seal check reads them; refusing them
+# refused every seal written with them.
+#   - `_ingest`: the receiver stamps every new row (Spec 071 FR-005).
+#   - `_clock_anomaly`: added to any chained row written while the clock is off.
+# No other: `_raw` comes only with an envelope's raw bytes and
+# `_source_time_rejected` only with a producer-supplied time, and the seal has
+# neither. Same set as src/core/bundle-verify.ts.
+SEAL_DATA_KEYS = {"subtype", "sealVersion", "exportId", "bundleVersion", "manifestSha256", "events", "description",
+                  "_ingest", "_clock_anomaly"}
 SEAL_EVENTS_KEYS = {"count", "bytes", "sha256", "headHash"}
 
 
@@ -240,13 +515,65 @@ def _is_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _casts_are_the_terminals(data: Dict[str, Any]) -> bool:
+    """Spec 071 FR-012: a session_end names the built-in terminal's cast
+    digests only when RedLog wrote it (`_ingest.producer` is in-process). A
+    row written before the stamp existed has none and is read as before. The
+    app's evidence-rules.ts castsAreTheTerminals is the same rule."""
+    if "_ingest" not in data:
+        return True
+    stamp = data["_ingest"]
+    return isinstance(stamp, dict) and stamp.get("producer") == "in-process"
+
+
+def _has_stamp(data: Any) -> bool:
+    """The receiver's stamp: an object under `_ingest`."""
+    return isinstance(data, dict) and isinstance(data.get("_ingest"), dict)
+
+
+def receiver_provenance(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, int]]:
+    """Spec 071 FR-022-024, the rule of evidence-rules.ts receiverProvenance.
+
+    A row is proven when it carries `_ingest` and every system session_start
+    of its session_id carries it too, each under a checked hash; otherwise
+    self-described; with no session_start of its session in the bundle,
+    cannot be determined. A logged row is never proven: its stamp has no
+    per-row tamper protection. Each row: tier, hash_checked, session_id,
+    agent_type, data (parsed)."""
+    starts: Dict[str, bool] = {}
+    for r in rows:
+        d = r["data"]
+        sid = r["session_id"]
+        if (r["tier"] != "chained" or r["agent_type"] != "system" or not isinstance(sid, str)
+                or not isinstance(d, dict) or d.get("subtype") != "session_start"):
+            continue
+        starts[sid] = starts.get(sid, True) and bool(r["hash_checked"]) and _has_stamp(d)
+    chained = {"proven": 0, "selfDescribed": 0, "undetermined": 0}
+    logged = {"selfDescribed": 0, "stamped": 0, "undetermined": 0}
+    for r in rows:
+        sid = r["session_id"]
+        start = starts.get(sid) if isinstance(sid, str) else None
+        tier = logged if r["tier"] == "logged" else chained
+        if start is None:
+            tier["undetermined"] += 1
+        elif r["tier"] == "logged":
+            logged["selfDescribed"] += 1
+            if _has_stamp(r["data"]):
+                logged["stamped"] += 1
+        elif start and r["hash_checked"] and _has_stamp(r["data"]):
+            chained["proven"] += 1
+        else:
+            chained["selfDescribed"] += 1
+    return {"chained": chained, "logged": logged}
+
+
 def attachment_refs(agent_type: str, data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The attachment digests an event recorded when it was captured."""
     out: List[Dict[str, Any]] = []
     subtype = data.get("subtype")
     if agent_type == "screenshot" and _plain_name(data.get("filename")) and _hex64(data.get("sha256")):
         out.append({"path": "screenshots/" + data["filename"], "sha256": data["sha256"], "bytes": _size(data.get("size")), "prefix": False})
-    if agent_type == "shell" and subtype == "session_end":
+    if agent_type == "shell" and subtype == "session_end" and _casts_are_the_terminals(data):
         segments = data.get("castSegments") if isinstance(data.get("castSegments"), list) else []
         if segments:
             for s in segments:
@@ -287,21 +614,20 @@ def sealed_manifest_digest(manifest: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # Bundle walker
 # ---------------------------------------------------------------------------
-def _load_operators(bundle_dir: Path) -> Dict[str, Optional[str]]:
-    """Return {operator_id: signerPubKey|None}. Missing file → empty dict."""
-    p = bundle_dir / "operators.json"
-    if not p.exists():
-        return {}
+def _load_operators(path: Path) -> Dict[str, Optional[str]]:
+    """Return {operator_id: signerPubKey|None} from a regular file."""
     try:
-        rows = json.loads(p.read_text(encoding="utf-8"))
-        return {row["id"]: row.get("signerPubKey") for row in rows if "id" in row}
-    except Exception:
-        return {}
+        rows = _json_loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"malformed: {exc}") from exc
+    if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                                         for row in rows):
+        raise ValueError("must contain operator objects with string IDs")
+    return {row["id"]: row.get("signerPubKey") for row in rows}
 
 
 def _pubkey_fingerprint(pub_b64: str) -> str:
     """SHA-256 of the raw public key bytes, for out-of-band comparison."""
-    import base64
     try:
         raw = base64.b64decode(pub_b64)
     except Exception:
@@ -309,25 +635,35 @@ def _pubkey_fingerprint(pub_b64: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _iter_lines(path: Path):
-    """(lineno, byte offset, row) for each non-blank line."""
+def _iter_lines(path: Path, malformed, unreadable):
+    """Yield (line number, byte offset, row), or None for a malformed row."""
     offset = 0
-    with path.open("rb") as fh:
-        for lineno, raw in enumerate(fh, start=1):
-            start = offset
-            offset += len(raw)
-            line = raw.decode("utf-8").strip()
-            if not line:
-                continue
-            try:
-                yield lineno, start, json.loads(line)
-            except json.JSONDecodeError as e:
-                raise SystemExit(f"malformed {path.name} at line {lineno}: {e}")
+    try:
+        with path.open("rb") as fh:
+            for lineno, raw in enumerate(fh, start=1):
+                start = offset
+                offset += len(raw)
+                try:
+                    line = raw.decode("utf-8").strip()
+                    if not line:
+                        continue
+                    row = _json_loads(line)
+                    if not isinstance(row, dict):
+                        raise ValueError("expected an object")
+                except (ValueError, RecursionError) as exc:
+                    malformed(f"malformed {path.name} at line {lineno}: {exc}")
+                    row = None
+                yield lineno, start, row
+    except OSError as exc:
+        unreadable(f"{path.name}: {exc}")
 
 
-def _iter_events(events_path: Path):
-    for lineno, _offset, row in _iter_lines(events_path):
-        yield lineno, row
+def _file_mode(path: Path) -> int:
+    """Distinguish an absent path from a path we could not inspect."""
+    try:
+        return path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
 
 
 def _hash_file(path: Path, limit: Optional[int] = None) -> Tuple[str, int]:
@@ -347,68 +683,169 @@ def _hash_file(path: Path, limit: Optional[int] = None) -> Tuple[str, int]:
 
 
 def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = False,
-                  require_seal: bool = False) -> int:
+                  require_seal: bool = False, unreadable_members=None) -> int:
     manifest_path = bundle_dir / "manifest.json"
     events_path = bundle_dir / "events.jsonl"
 
-    if not manifest_path.exists():
-        print(f"ERROR: manifest.json missing from {bundle_dir}", file=sys.stderr)
-        return 2
-    if not events_path.exists():
-        print(f"ERROR: events.jsonl missing from {bundle_dir}", file=sys.stderr)
-        return 2
+    failures: List[str] = []
+    malformed: List[str] = []
+    unavailable: List[str] = []
+    seal_failures: List[str] = []
+    attachment_failures: List[str] = []
+    unreadable_members = unreadable_members or {}
+    unavailable.extend(unreadable_members.values())
 
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(manifest, dict):
-            raise ValueError("not an object")
-    except Exception as e:
-        print(f"ERROR: manifest.json unreadable: {e}", file=sys.stderr)
-        return 2
+    def read_path(path, read, *args, missing=None, regular=True):
+        if path in unreadable_members:
+            return None
+        try:
+            if regular and not stat.S_ISREG(_file_mode(path)):
+                return missing
+            return read(path, *args)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return missing
+        except OSError as exc:
+            unavailable.append(f"{path.name}: {exc}")
+        except (ValueError, RecursionError) as exc:
+            failures.append(f"{path.name}: {exc}")
+        return None
+
+    def no_manifest_verdict(reason, prefix="CANNOT CHECK"):
+        # A format we do not understand cannot define chain or seal rules.
+        # Its manifest checksum and explicit file digests are independent.
+        for rel in files_bad:
+            failures.append(f"manifest file sha256 differs: {rel}")
+        for rel in files_missing:
+            failures.append(f"manifest file missing: {rel}")
+        if failures:
+            prefix = "VERIFICATION FAILED"
+        print(f"{prefix}: {failures[0] if failures else reason}", file=sys.stderr)
+        for line in failures[1:]:
+            print(f"FAILED: {line}", file=sys.stderr)
+        if failures:
+            print(f"Bundle format unavailable: {reason}", file=sys.stderr)
+        return 1 if failures else 2
 
     checksum_path = bundle_dir / "manifest.sha256"
-    try:
-        declared = checksum_path.read_text(encoding="utf-8").split()[0]
-        if declared != hashlib.sha256(manifest_path.read_bytes()).hexdigest():
-            print("ERROR: manifest checksum mismatch", file=sys.stderr)
-            return 1
-    except (OSError, IndexError):
-        print("ERROR: manifest checksum missing or malformed", file=sys.stderr)
-        return 1
+    checksum = read_path(checksum_path, Path.read_bytes, missing=b"")
+    declared = checksum.split(maxsplit=1) if checksum is not None else None
+    checksum_state = "unavailable"
+    if declared is not None and (not declared or not _hex64(declared[0].decode("ascii", "replace"))):
+        failures.append("manifest checksum missing or malformed")
+        checksum_state = "MISMATCH"
 
-    # -- Version: refuse what this verifier does not understand -------------
+    manifest_bytes = read_path(manifest_path, Path.read_bytes, missing=())
+    files_bad: List[str] = []
+    files_missing: List[str] = []
+    if manifest_bytes is None or manifest_bytes == ():
+        # A directory with neither manifest nor checksum has no recognizable
+        # bundle format. If only the manifest is unreadable, keep checksum failures.
+        if manifest_bytes == () and checksum == b"":
+            failures.clear()
+        if manifest_bytes == ():
+            return no_manifest_verdict("manifest.json missing", "MALFORMED BUNDLE")
+        return no_manifest_verdict(unavailable[-1])
+    if checksum_state != "MISMATCH" and declared:
+        if declared[0] == hashlib.sha256(manifest_bytes).hexdigest().encode("ascii"):
+            checksum_state = "matches (not an authenticated source identity)"
+        else:
+            print("VERIFICATION FAILED: manifest checksum mismatch", file=sys.stderr)
+            return 1
+
+    try:
+        manifest = _json_loads(manifest_bytes.decode("utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("not an object")
+    except (ValueError, RecursionError) as exc:
+        return no_manifest_verdict(f"manifest.json malformed: {exc}", "MALFORMED BUNDLE")
+
+    # File digests can be checked even if another input is unreadable.
+    file_entries = manifest.get("files")
+    if file_entries is None:
+        file_entries = []
+    if not isinstance(file_entries, list):
+        malformed.append("manifest files must be a list")
+        file_entries = []
+    entries = []
+    for entry in file_entries:
+        if not isinstance(entry, dict) or any(entry.get(k) is not None and not isinstance(entry[k], str)
+                                              for k in ("path", "sha256")):
+            malformed.append("manifest file entries must have string paths and digests")
+        else:
+            entries.append(entry)
+    file_entries = entries
+    files_checked = 0
+    files_unreadable = set()
+    listed = set()
+    actual: Dict[str, str] = {}
+    # Signing wrappers and the manifest itself are not chain evidence.
+    SELF = {"manifest.json", "manifest.sha256", "manifest.hmac", "redlog-verify.py", "verify.sh", "verify.cmd"}
+    for entry in file_entries:
+        rel, want = entry.get("path"), entry.get("sha256")
+        if isinstance(rel, str):
+            listed.add(rel)
+        if not rel or not want or rel in SELF:
+            continue
+        result = read_path(bundle_dir / rel, _hash_file, missing=())
+        if result is None:
+            files_unreadable.add(rel)
+        elif not result:
+            files_missing.append(rel)
+        else:
+            got, _n = result
+            actual[rel] = got
+            files_checked += 1
+            if got != want:
+                files_bad.append(rel)
+
     bundle_version = manifest.get("bundleVersion")
     if not _is_int(bundle_version):
-        print("ERROR: bundleVersion missing or not an integer", file=sys.stderr)
-        return 2
+        return no_manifest_verdict("bundleVersion missing or not an integer", "MALFORMED BUNDLE")
     if bundle_version > BUNDLE_VERSION:
-        print(f"UNSUPPORTED: bundle version {bundle_version} is newer than this verifier "
-              f"understands (up to {BUNDLE_VERSION}); nothing was verified", file=sys.stderr)
-        return 2
+        return no_manifest_verdict(f"unsupported bundle version {bundle_version} (supports up to {BUNDLE_VERSION})")
     v4 = bundle_version >= 4
-    seal_id: Optional[str] = None
     if v4:
-        unknown = sorted(k for k in manifest if k not in V4_MANIFEST_KEYS)
-        if unknown:
-            print(f"UNSUPPORTED: manifest field(s) this verifier does not understand: "
-                  f"{', '.join(unknown)}; nothing was verified", file=sys.stderr)
-            return 2
+        paths = [e.get("path") for e in file_entries]
+        if (any(not isinstance(e.get("path"), str) or not isinstance(e.get("sha256"), str)
+                or not _is_int(e.get("bytes")) for e in file_entries)
+                or len(set(paths)) != len(paths)):
+            malformed.append("v4 manifest file list is malformed (each path once, with sha256 and bytes)")
+    file_entries_valid = not malformed
+    seal_id: Optional[str] = None
+    seal_block_valid = True
+    omissions_valid = True
+    om = []
+    unknown_manifest_keys = []
+    if v4:
+        unknown_manifest_keys = sorted((k for k in manifest if k not in V4_MANIFEST_KEYS), key=_utf16_order)
+        if unknown_manifest_keys:
+            unavailable.append(f"unsupported manifest field(s): {', '.join(unknown_manifest_keys)}")
         seal_block = manifest.get("seal")
         if not isinstance(seal_block, dict) or not (isinstance(seal_block.get("exportId"), str) or seal_block.get("exportId", 0) is None):
-            print("ERROR: v4 manifest has no valid seal block", file=sys.stderr)
-            return 2
-        seal_id = seal_block.get("exportId")
+            malformed.append("v4 manifest has no valid seal block")
+            seal_block_valid = False
+        else:
+            seal_id = seal_block.get("exportId")
         om = manifest.get("omittedAttachments")
         if not isinstance(om, list) or any(not isinstance(o, dict) or not isinstance(o.get("path"), str)
                                            or not isinstance(o.get("reason"), str) for o in om):
-            print("ERROR: v4 manifest has no valid omittedAttachments list", file=sys.stderr)
-            return 2
+            malformed.append("v4 manifest has no valid omittedAttachments list")
+            omissions_valid = False
+            om = []
 
+    for field in ("evidence", "tiers", "chainHead"):
+        # HEAD treated an empty evidence list as empty metadata. The seal
+        # still checks the original manifest, including that declaration.
+        if field == "evidence" and manifest.get(field) == []:
+            continue
+        if manifest.get(field) is not None and not isinstance(manifest[field], dict):
+            failures.append(f"manifest field {field} must be an object")
+            return no_manifest_verdict("invalid manifest shape")
     evidence = manifest.get("evidence") or {}
     kind = evidence.get("kind", "complete-chain")
     if kind not in ("complete-chain", "projection"):
-        print("ERROR: unknown evidence kind", file=sys.stderr)
-        return 1
+        failures.append("unknown evidence kind")
+        return no_manifest_verdict("unsupported evidence kind")
     projection = kind == "projection"
     transformed_list = evidence.get("transformedEventIds", [])
     if (not isinstance(transformed_list, list)
@@ -425,6 +862,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         return 1
     seal_count = 1 if v4 and seal_id else 0
     source_chain = evidence.get("sourceChain") or {"eventCount": 0}
+    if not isinstance(source_chain, dict):
+        print("VERIFICATION FAILED: manifest evidence.sourceChain must be an object", file=sys.stderr)
+        return 1
     if projection and (type(source_chain.get("eventCount")) is not int
                        or source_chain["eventCount"] < tiers["chained"] - seal_count):
         print("ERROR: invalid projection source boundary", file=sys.stderr)
@@ -434,33 +874,52 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # -- Locate this export's seal: the last row, naming the manifest's id --
     seal_offset: Optional[int] = None
     seal_row: Optional[Dict[str, Any]] = None
-    last: Optional[Tuple[int, Dict[str, Any]]] = None
-    for _lineno, offset, row in _iter_lines(events_path):
-        last = (offset, row)
-    if v4 and seal_id and last is not None:
+    last: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
+    total = 0
+    operators = read_path(bundle_dir / "operators.json", _load_operators)
+    signed_no_operators = 0
+    events_mode = read_path(events_path, _file_mode, regular=False, missing=0)
+    unavailable_before = len(unavailable)
+    malformed_events = []
+    if not stat.S_ISREG(events_mode or 0):
+        events_readable = False
+        if events_mode is not None and "events.jsonl" not in files_missing:
+            malformed.append("events.jsonl missing")
+    else:
+        for _lineno, offset, row in _iter_lines(events_path, malformed_events.append, unavailable.append):
+            last = (offset, row)
+            total += 1
+            if operators is None and row is not None and row.get("signature"):
+                signed_no_operators += 1
+        events_readable = len(unavailable) == unavailable_before
+    if v4 and (seal_id or not seal_block_valid) and last is not None and last[1] is not None:
         d = _parsed_data(last[1])
         if (last[1].get("agent_type") == "system" and isinstance(d, dict)
-                and d.get("subtype") == SEAL_SUBTYPE and d.get("exportId") == seal_id):
+                and d.get("subtype") == SEAL_SUBTYPE
+                and (not seal_block_valid or d.get("exportId") == seal_id)):
+            # With a malformed seal declaration we can still check the final
+            # row's hash and signature without assuming that it links directly.
             seal_offset, seal_row = last
 
-    operators = _load_operators(bundle_dir)
-    ed_verify = _load_ed25519_verifier()
-    if ed_verify is None:
-        print(
-            "NOTE: cryptography module not installed — signature verification "
-            "will be skipped. Hash chain will still be validated. To enable "
-            "signature checks, rerun as: uv run --with cryptography "
-            "redlog-verify.py <bundle>",
-            file=sys.stderr,
-        )
+    def print_unchecked_signatures(stream):
+        if signed_no_operators:
+            print(f"Signatures unchecked: {signed_no_operators} (operators.json missing, unreadable or malformed)",
+                  file=stream)
+
+    def report_failure(message):
+        print(message, file=sys.stderr)
+        print_unchecked_signatures(sys.stderr)
+        return 1
+
+    ed_verify, signature_backend = _load_ed25519_verifier()
+    next_progress = time.monotonic() + 1
+    seal_signature_ok = False
 
     walked = 0
     expected_prev: Optional[str] = None
     signed_ok = 0
     signed_no_pubkey = 0
-    signed_skipped_no_dep = 0
     unsigned = 0
-    bad_sig_at: Optional[str] = None
     any_signature = False
     first_unsigned: Optional[str] = None
     signers: Dict[str, str] = {}
@@ -470,13 +929,22 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     unverified_rows: List[Tuple[Dict[str, Any], Any]] = []
     bundle_engagement = manifest.get("engagementId")
 
-    for lineno, offset, row in _iter_lines(events_path):
+    def ignore_line_problem(_message):
+        # Already collected by the scan for the seal.
+        pass
+
+    previous_row_readable = True
+    chain_lines = _iter_lines(events_path, ignore_line_problem, unavailable.append) if total else ()
+    unavailable_before = len(unavailable)
+    for _lineno, offset, row in chain_lines:
         walked += 1
+        if row is None:
+            previous_row_readable = False
+            continue
         rid = row.get("id")
 
         if not isinstance(rid, str) or rid in seen_ids:
-            print(f"ERROR: missing or duplicate event identity: {rid}", file=sys.stderr)
-            return 1
+            return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
         seen_ids.add(rid)
         is_seal = seal_offset is not None and offset == seal_offset
         if is_seal:
@@ -485,19 +953,15 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # between the export boundary and the seal are not in the bundle. What
         # it follows is checked against its own `events` commitment instead.
         row_prev = row.get("prev_hash")
-        if not projection and not is_seal and row_prev != expected_prev:
-            print(
+        if not projection and not is_seal and previous_row_readable and row_prev != expected_prev:
+            return report_failure(
                 f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
-                f"(expected {expected_prev!r}, got {row_prev!r})",
-                file=sys.stderr,
-            )
-            return 1
+                f"(expected {expected_prev!r}, got {row_prev!r})")
 
+        previous_row_readable = True
         stored_hash = row.get("hash")
-        if not stored_hash:
-            print(f"CHAIN BROKEN at event {rid}: row has no stored hash",
-                  file=sys.stderr)
-            return 1
+        if not isinstance(stored_hash, str) or not stored_hash:
+            return report_failure(f"CHAIN BROKEN at event {rid}: row has no stored hash")
 
         if row.get("signature"):
             any_signature = True
@@ -519,42 +983,35 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         if matched_label is None:
             tried = ", ".join(f"{a[0]}={a[1][:8]}" for a in attempts)
-            print(
+            return report_failure(
                 f"CHAIN BROKEN at event {rid}: hash mismatch "
-                f"(tried {tried}; stored {stored_hash[:16]}...)",
-                file=sys.stderr,
-            )
-            return 1
+                f"(tried {tried}; stored {stored_hash[:16]}...)")
 
         # Signature verification uses the same canonical payload.
         sig_b64 = row.get("signature")
         if sig_b64:
-            if ed_verify is None:
-                signed_skipped_no_dep += 1
-            else:
-                op_id = row.get("operator_id", "")
-                pub_b64 = operators.get(op_id)
-                if not pub_b64:
+            op_id = row.get("operator_id", "")
+            pub_b64 = operators.get(op_id) if operators is not None and isinstance(op_id, str) else None
+            if not pub_b64:
+                if operators is not None:
                     signed_no_pubkey += 1
-                else:
-                    import base64
-                    try:
-                        sig_bytes = base64.b64decode(sig_b64)
-                    except Exception:
-                        sig_bytes = b""
-                    canonical = canonical_strings.get(matched_label, "")
-                    msg = canonical.encode("utf-8")
-                    if ed_verify(pub_b64, msg, sig_bytes):
-                        signed_ok += 1
-                        signers[op_id] = _pubkey_fingerprint(pub_b64)
-                    else:
-                        bad_sig_at = rid
-                        print(
-                            f"SIGNATURE INVALID at event {rid} "
-                            f"(operator={op_id})",
-                            file=sys.stderr,
-                        )
-                        return 1
+            else:
+                try:
+                    sig_bytes = base64.b64decode(sig_b64, validate=True)
+                except (ValueError, TypeError):
+                    sig_bytes = b""
+                msg = canonical_strings[matched_label].encode("utf-8")
+                if not ed_verify(pub_b64, msg, sig_bytes):
+                    return report_failure(f"SIGNATURE INVALID at event {rid} (operator={op_id})")
+                signed_ok += 1
+                if is_seal:
+                    seal_signature_ok = True
+                if op_id not in signers:
+                    signers[op_id] = _pubkey_fingerprint(pub_b64)
+                now = time.monotonic()
+                if now >= next_progress and "built-in verifier" in signature_backend():
+                    print(f"Checking signatures: {walked} / {total} rows", file=sys.stderr, flush=True)
+                    next_progress = now + 1
         else:
             unsigned += 1
             if first_unsigned is None:
@@ -570,23 +1027,25 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # The delivered chain the manifest's chainHead describes: everything
     # before this export's seal. chainHead is `sha256(lastHash || count)`
     # (see chainHeadHash in src/core/chain-anchor.ts).
+    events_readable = events_readable and walked == total and len(unavailable) == unavailable_before
+    if malformed_events:
+        return report_failure(f"VERIFICATION FAILED: {malformed_events[0]}")
     before_seal = walked - 1 if seal_row is not None else walked
     head_last = hash_before_seal if seal_row is not None else last_hash
     head_ok: Optional[bool] = None
     manifest_head = manifest.get("chainHead") or {}
     manifest_head_hash = manifest_head.get("hash")
-    if not projection and head_last and manifest_head_hash:
+    head_checkable = events_readable and not projection and (seal_block_valid or seal_row is not None)
+    if head_checkable and head_last and manifest_head_hash:
         recomputed = hashlib.sha256(
             head_last.encode("utf-8") + str(before_seal).encode("utf-8")
         ).hexdigest()
         head_ok = recomputed == manifest_head_hash
 
-    if tiers.get("chained") is not None and tiers["chained"] != walked:
-        print("ERROR: chained row count differs from manifest", file=sys.stderr)
-        return 1
-    if not projection and manifest_head.get("eventCount") is not None and manifest_head["eventCount"] != before_seal:
-        print("CHAIN BROKEN: chain-head event count differs from delivered chain", file=sys.stderr)
-        return 1
+    if events_readable and tiers.get("chained") is not None and tiers["chained"] != walked:
+        return report_failure("ERROR: chained row count differs from manifest")
+    if head_checkable and manifest_head.get("eventCount") is not None and manifest_head["eventCount"] != before_seal:
+        return report_failure("CHAIN BROKEN: chain-head event count differs from delivered chain")
 
     # `events_logged.jsonl` is supporting evidence: it is not hash-chained,
     # signed, or anchored. Its rows are counted, compared with the digest the
@@ -594,85 +1053,44 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     logged_path = bundle_dir / "events_logged.jsonl"
     logged_rows: Optional[int] = None
     logged_list: List[Tuple[Dict[str, Any], Any]] = []
-    if logged_path.exists():
-        try:
-            logged_rows = 0
-            for lineno, row in _iter_events(logged_path):
-                rid = row.get("id")
-                if not isinstance(rid, str) or rid in seen_ids:
-                    print(f"ERROR: missing or duplicate event identity: {rid}", file=sys.stderr)
-                    return 1
-                seen_ids.add(rid)
-                logged_list.append((row, _parsed_data(row)))
-                logged_rows += 1
-        except Exception as exc:
-            print(f"ERROR: logged evidence unreadable: {exc}", file=sys.stderr)
-            return 1
-    if projection and (logged_rows or 0) != tiers["logged"]:
-        print("ERROR: logged row count differs from manifest", file=sys.stderr)
-        return 1
-    if not transformed.issubset(seen_ids):
-        print("ERROR: transformed event identity is not delivered", file=sys.stderr)
-        return 1
+    logged_mode = read_path(logged_path, _file_mode, regular=False, missing=0)
+    unavailable_before = len(unavailable)
+    malformed_logged = []
+    logged_present = stat.S_ISREG(logged_mode or 0)
+    if logged_present:
+        logged_rows = 0
+        for _lineno, _offset, row in _iter_lines(logged_path, malformed_logged.append, unavailable.append):
+            if row is None:
+                continue
+            rid = row.get("id")
+            if not isinstance(rid, str) or rid in seen_ids:
+                return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
+            seen_ids.add(rid)
+            logged_list.append((row, _parsed_data(row)))
+            logged_rows += 1
+    if malformed_logged:
+        return report_failure(f"VERIFICATION FAILED: {malformed_logged[0]}")
+    logged_readable = logged_mode is not None and len(unavailable) == unavailable_before
+    if projection and logged_readable and (logged_rows or 0) != tiers["logged"]:
+        return report_failure("ERROR: logged row count differs from manifest")
+    if events_readable and logged_readable and not transformed.issubset(seen_ids):
+        return report_failure("ERROR: transformed event identity is not delivered")
 
-    # ---------------------------------------------------------------------
-    # Manifest file digests. `manifest["files"]` lists every artefact the
-    # bundle ships with a sha256. Re-hash each listed file. For attachments
-    # this is not the evidence check — the manifest is recomputable — that
-    # comes below, against the digests the capturing events recorded.
-    # ---------------------------------------------------------------------
-    file_entries = manifest.get("files") or []
-    if projection:
+    if projection and file_entries_valid:
         covered = {entry.get("path") for entry in file_entries if entry.get("sha256")}
-        required = {"events.jsonl"} | ({"events_logged.jsonl"} if logged_path.exists() else set())
+        required = {"events.jsonl"} | ({"events_logged.jsonl"} if logged_present else set())
         if not required.issubset(covered):
-            print("ERROR: projection event files are not covered by manifest digests", file=sys.stderr)
-            return 1
-    if v4:
-        paths = [e.get("path") if isinstance(e, dict) else None for e in file_entries]
-        if (not isinstance(file_entries, list)
-                or any(not isinstance(e, dict) or not isinstance(e.get("path"), str)
-                       or not isinstance(e.get("sha256"), str) or not _is_int(e.get("bytes")) for e in file_entries)
-                or len(set(paths)) != len(paths)):
-            print("ERROR: v4 manifest file list is malformed (each path once, with sha256 and bytes)", file=sys.stderr)
-            return 2
-    files_checked = 0
-    files_bad: List[str] = []
-    files_missing: List[str] = []
-    listed = set()
-    actual: Dict[str, str] = {}
-    # `manifest.json` cannot list its own digest (it would change the file),
-    # and the two verifier scripts / manifest.sha256 / manifest.hmac are
-    # signing wrappers around the manifest, not chain evidence — skip those.
-    SELF = {"manifest.json", "manifest.sha256", "manifest.hmac", "redlog-verify.py", "verify.sh", "verify.cmd"}
-    for entry in file_entries:
-        rel = entry.get("path")
-        want = entry.get("sha256")
-        if isinstance(rel, str):
-            listed.add(rel)
-        if not rel or not want or rel in SELF:
-            continue
-        target_file = bundle_dir / rel
-        if not target_file.exists():
-            files_missing.append(rel)
-            continue
-        got, _n = _hash_file(target_file)
-        actual[rel] = got
-        files_checked += 1
-        if got != want:
-            files_bad.append(rel)
-
-    failures: List[str] = []
-    seal_failures: List[str] = []
-    attachment_failures: List[str] = []
+            return report_failure("ERROR: projection event files are not covered by manifest digests")
 
     # ---------------------------------------------------------------------
     # Seal (bundle version 4)
     # ---------------------------------------------------------------------
-    seal_state = "not-sealed"
-    if v4 and seal_id:
+    seal_state = "not-sealed" if seal_block_valid else "unchecked"
+    if v4 and (seal_id or seal_row is not None):
+        seal_state = "unchecked"
         if seal_row is None:
-            seal_failures.append(f"the manifest names seal {seal_id}, but the last row of events.jsonl is not it")
+            if events_readable:
+                seal_failures.append(f"the manifest names seal {seal_id}, but the last row of events.jsonl is not it")
         else:
             d = _parsed_data(seal_row)
             ev = d.get("events") if isinstance(d.get("events"), dict) else {}
@@ -680,20 +1098,25 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             unknown_ev = [k for k in ev if k not in SEAL_EVENTS_KEYS]
             if d.get("sealVersion") != SEAL_VERSION or unknown or unknown_ev:
                 extra = f" with field(s) {', '.join(unknown + unknown_ev)}" if unknown or unknown_ev else ""
-                print(f"UNSUPPORTED: seal version {d.get('sealVersion')}{extra} is not one this verifier "
-                      f"understands; the seal was not checked", file=sys.stderr)
-                return 2
-            if seal_row.get("id") in transformed:
-                seal_failures.append("the seal row is declared transformed")
-            if d.get("bundleVersion") != bundle_version:
-                seal_failures.append("bundle version differs from the sealed one")
-            if d.get("manifestSha256") != sealed_manifest_digest(manifest):
-                seal_failures.append("manifest differs from the one the export sealed")
-            prefix_sha, _n = _hash_file(events_path, seal_offset)
-            if (ev.get("count") != before_seal or ev.get("bytes") != seal_offset
-                    or ev.get("sha256") != prefix_sha or ev.get("headHash") != head_last):
-                seal_failures.append("events.jsonl rows before the seal differ from the ones it sealed")
-        seal_state = "mismatch" if seal_failures else "sealed"
+                unavailable.append(f"unsupported seal version {d.get('sealVersion')}{extra}")
+            else:
+                if seal_row.get("id") in transformed:
+                    seal_failures.append("the seal row is declared transformed")
+                if d.get("bundleVersion") != bundle_version:
+                    seal_failures.append("bundle version differs from the sealed one")
+                manifest_checkable = not (unknown_manifest_keys or malformed)
+                if manifest_checkable and d.get("manifestSha256") != sealed_manifest_digest(manifest):
+                    seal_failures.append("manifest differs from the one the export sealed")
+                prefix = read_path(events_path, _hash_file, seal_offset)
+                if prefix is not None:
+                    prefix_sha, _n = prefix
+                    if (ev.get("bytes") != seal_offset or ev.get("sha256") != prefix_sha
+                            or (events_readable and (ev.get("count") != before_seal or ev.get("headHash") != head_last))):
+                        seal_failures.append("events.jsonl rows before the seal differ from the ones it sealed")
+                    elif events_readable and manifest_checkable:
+                        seal_state = "sealed" if seal_signature_ok else "consistent"
+        if seal_failures:
+            seal_state = "mismatch"
     seal_ok = seal_state == "sealed"
 
     # ---------------------------------------------------------------------
@@ -702,7 +1125,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # bundle shows signing was in use, a missing or uncheckable signature is
     # therefore a failure, not a counter.
     # ---------------------------------------------------------------------
-    signing_declared = any(bool(v) for v in operators.values())
+    signing_declared = any(bool(v) for v in (operators or {}).values())
     signing_in_use = any_signature or signing_declared
     auth_failures: List[str] = []
     if signing_in_use:
@@ -712,23 +1135,22 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 f"{unsigned} event(s) carry no signature although signing was in use "
                 f"({why}); first: {first_unsigned}. This is not a bad signature: "
                 f"--hash-only reports the chain without authentication")
-        if signed_no_pubkey:
-            auth_failures.append(
-                f"{signed_no_pubkey} signed event(s) cannot be checked: their operator has "
-                f"no signerPubKey in operators.json")
-        if signed_skipped_no_dep:
-            auth_failures.append(
-                f"{signed_skipped_no_dep} signed event(s) cannot be checked: the "
-                f"`cryptography` module is not installed")
+    unchecked = []
+    if signed_no_operators:
+        unchecked.append(f"{signed_no_operators} signed event(s) cannot be checked without operators.json")
+    if signed_no_pubkey:
+        unchecked.append(f"{signed_no_pubkey} signed event(s) cannot be checked: their operator has "
+                         f"no signerPubKey in operators.json")
     unauthenticated = not signing_in_use
-    if hash_only and auth_failures:
-        # Explicitly accepted: the chain is reported, nothing is authenticated.
-        # A signature that FAILED to verify never reaches here (exit 1 above).
+    if hash_only and (auth_failures or unchecked):
+        # A signature that failed still exits 1 at the row.
         unauthenticated = True
-        auth_failures_shown = [f"NOT AUTHENTICATED (--hash-only): {m}" for m in auth_failures]
-        auth_failures = []
+        auth_failures_shown = [f"NOT AUTHENTICATED (--hash-only): {m}" for m in auth_failures + unchecked]
+        auth_failures.clear()
+        unchecked.clear()
     else:
         auth_failures_shown = [f"AUTHENTICATION FAILED: {m}" for m in auth_failures]
+        auth_failures_shown += [f"AUTHENTICATION FAILED: {m}" for m in unchecked]
 
     if seal_state == "not-sealed":
         # Every bundle of version 4 or later is written with a seal, so one
@@ -745,7 +1167,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     logged_digest_state = "n/a"
     declared_digest = tiers.get("loggedDigest")
     if isinstance(declared_digest, dict) and _is_int(declared_digest.get("count")) and isinstance(declared_digest.get("sha256"), str):
-        if (logged_rows is not None and logged_rows == declared_digest["count"]
+        if (logged_readable and logged_rows is not None and logged_rows == declared_digest["count"]
                 and not any(r.get("id") in transformed for r, _d in logged_list)):
             h = hashlib.sha256()
             for r, _d in logged_list:
@@ -778,22 +1200,24 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     add_refs(unverified_rows, False)
     add_refs(logged_list, False)
     declared_omissions: Dict[str, str] = {}
-    if v4:
-        for o in manifest["omittedAttachments"]:
-            declared_omissions[o["path"]] = o["reason"]
+    for o in om:
+        declared_omissions[o["path"]] = o["reason"]
     bound: List[str] = []
     bound_unverified: List[str] = []
     mismatched: List[str] = []
     omitted_declared: List[Tuple[str, str]] = []
     missing_undeclared: List[str] = []
     file_mismatch_paths = set()
-    for rel in sorted(refs_by_path):
+    for rel in sorted(refs_by_path, key=_utf16_order):
         refs = refs_by_path[rel]
         target_file = bundle_dir / rel
-        if not target_file.is_file():
+        mode = read_path(target_file, _file_mode, regular=False, missing=0)
+        if mode is None or rel in files_unreadable:
+            continue
+        if not stat.S_ISREG(mode):
             if rel in declared_omissions:
                 omitted_declared.append((rel, declared_omissions[rel]))
-            else:
+            elif rel in listed or omissions_valid:
                 missing_undeclared.append(rel)
                 # Listed by the manifest and gone is removal after export in
                 # any version. Unlisted and undeclared is only knowable from
@@ -806,29 +1230,42 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if rel in listed:
                     file_mismatch_paths.add(rel)
             continue
-        ok = True
+        wrong = False
+        unreadable = False
         for ref in refs:
             if ref["prefix"]:
-                got, n = _hash_file(target_file, ref["bytes"] or 0)
+                result = read_path(target_file, _hash_file, ref["bytes"] or 0)
+                if result is None:
+                    unreadable = True
+                    continue
+                got, n = result
                 if n != ref["bytes"]:
                     got = ""
             else:
-                got = actual.get(rel) or _hash_file(target_file)[0]
+                got = actual.get(rel)
+                if got is None:
+                    result = read_path(target_file, _hash_file)
+                    if result is None:
+                        unreadable = True
+                        continue
+                    got = result[0]
             if got != ref["sha256"]:
-                ok = False
-        if not ok:
+                wrong = True
+        if wrong:
             mismatched.append(rel)
             file_mismatch_paths.add(rel)
+        elif unreadable:
+            continue
         elif any(ref["verified"] for ref in refs):
             bound.append(rel)
         else:
             bound_unverified.append(rel)
-    unbound = sorted(rel for rel in listed if rel.startswith(ATTACHMENT_DIRS) and rel not in refs_by_path)
+    unbound = sorted((rel for rel in listed if rel.startswith(ATTACHMENT_DIRS) and rel not in refs_by_path), key=_utf16_order)
     unlisted: List[str] = []
     for d in ATTACHMENT_DIRS:
         p = bundle_dir / d
-        if p.is_dir():
-            for name in sorted(os.listdir(p)):
+        if stat.S_ISDIR(read_path(p, _file_mode, regular=False) or 0):
+            for name in sorted(read_path(p, os.listdir, regular=False) or (), key=_utf16_order):
                 rel = d + name
                 if rel not in listed and rel not in refs_by_path:
                     unlisted.append(rel)
@@ -836,11 +1273,23 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         attachment_failures.insert(0, f"ATTACHMENT MISMATCH: {rel} differs from the sha256 its event recorded")
     files_bad_other = [r for r in files_bad if r not in file_mismatch_paths]
     files_missing_other = [r for r in files_missing if r not in file_mismatch_paths]
-    files_ok = not files_bad_other and not files_missing_other
 
     # ---------------------------------------------------------------------
     # Report
     # ---------------------------------------------------------------------
+    integrity_failed = head_ok is False or bool(files_bad_other or files_missing_other
+                                               or auth_failures or unchecked or failures)
+    if integrity_failed:
+        print("VERIFICATION FAILED: bundle integrity or authentication check failed")
+    elif attachment_failures:
+        print("VERIFICATION FAILED: attachment check failed")
+    elif seal_failures:
+        print("VERIFICATION FAILED: export seal check failed")
+    elif malformed:
+        print(f"MALFORMED BUNDLE: {malformed[0]}")
+    elif unavailable:
+        print(f"CANNOT CHECK: {unavailable[0]}")
+    print_unchecked_signatures(sys.stdout)
     print("")
     print("RedLog bundle verification report")
     print("=" * 40)
@@ -848,14 +1297,18 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     print(f"Bundle version   : {bundle_version}")
     print(f"Engagement ID    : {bundle_engagement}")
     print(f"Events walked    : {walked}")
-    print("Manifest checksum: matches (not an authenticated source identity)")
+    print(f"Manifest checksum: {checksum_state}")
     if projection:
         print("Evidence         : Projection (delivered subset)")
         print("Source chain     : NOT VERIFIED (omitted/transformed source records)")
         print(f"Omitted chained  : {source_chain['eventCount'] - before_seal}")
         print(f"Transformed rows : {len(transformed)} (source payload/signature not verified)")
         print("Projection limits: policy/transformation metadata is exporter-declared")
-    elif auth_failures:
+    elif not events_readable:
+        print("Chain            : check incomplete")
+    elif signed_no_operators:
+        print("Chain            : authentication check incomplete")
+    elif auth_failures or unchecked:
         print("Chain            : hashes consistent, but AUTHENTICATION FAILED (see below)")
     elif unauthenticated:
         print("Chain            : hash chain consistent, NOT AUTHENTICATED")
@@ -865,29 +1318,33 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"Chain-head match : yes (recomputed matches manifest.chainHead)")
     elif head_ok is False:
         print(f"Chain-head match : NO — manifest.chainHead does not match recomputed head")
+    elif not seal_block_valid or not events_readable:
+        print("Chain-head match : NOT VERIFIED")
     elif projection:
         print("Chain-head match : n/a (source boundary, not delivered subset)")
     else:
         print(f"Chain-head match : n/a (manifest has no chainHead)")
-    if seal_state == "sealed":
+    if seal_state in ("sealed", "consistent"):
         follows = "directly" if seal_row.get("prev_hash") == head_last else (
             "after rows recorded past the export boundary, which are not in this bundle")
-        print(f"Seal             : SEALED (export {seal_id}; it follows the delivered chain {follows})")
-        print("                   rows before it and the manifest are as exported")
+        seal_status = "SEALED" if seal_ok else "CONSISTENT, SIGNATURE NOT VERIFIED"
+        print(f"Seal             : {seal_status} (export {seal_id}; it follows the delivered chain {follows})")
+        if seal_ok:
+            print("                   rows before it and the manifest are as exported")
+    elif seal_state == "unchecked":
+        print("Seal             : NOT VERIFIED")
     elif seal_state == "mismatch" or (v4 and seal_failures):
         print("Seal             : FAILED (see below)")
     else:
         print(f"Seal             : NOT SEALED (bundle version {bundle_version} predates export seals)")
-    if ed_verify is None:
-        print(f"Signatures       : SKIPPED (install `cryptography` to verify)")
-        print(f"  events skipped : {signed_skipped_no_dep}")
-    else:
-        print(f"Signatures       : {signed_ok} verified")
-        if signed_no_pubkey:
-            print(f"  no pubkey       : {signed_no_pubkey} (operator missing signerPubKey)")
+    print(f"Signatures       : {signed_ok} verified")
+    if signed_ok:
+        print(f"Signature check  : {signature_backend()}")
+    if signed_no_pubkey:
+        print(f"  no pubkey       : {signed_no_pubkey} (operator missing signerPubKey)")
     if unsigned:
         print(f"Unsigned events  : {unsigned}")
-    for op_id, fp in sorted(signers.items()):
+    for op_id, fp in sorted(signers.items(), key=_signer_order):
         print(f"Signer           : {op_id}  sha256:{fp}")
     if signers:
         print("  compare these fingerprints with the operator out of band;")
@@ -898,12 +1355,34 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print("Authentication   : NONE — the events cannot be tied to a signer.")
         print("                   Anyone holding this bundle could have rewritten its events")
         print("                   and re-hashed them; the hashes cannot tell.")
-    if bad_sig_at:
-        print(f"BAD SIGNATURE    : {bad_sig_at}")
     if logged_rows is not None:
         print(f"Logged tier      : {logged_rows} rows present in events_logged.jsonl")
         print(f"                   (not chained or signed; digest {logged_digest_state}"
               + ("; bytes sealed by the export)" if seal_ok else ")"))
+
+    if not (unavailable or malformed):
+        # Receiver provenance (FR-022-024): counted, never part of the verdict.
+        prov = receiver_provenance(
+            [{"tier": "chained", "hash_checked": True, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
+             for r, d in verified_rows]
+            + [{"tier": "chained", "hash_checked": False, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
+               for r, d in unverified_rows]
+            + [{"tier": "logged", "hash_checked": False, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
+               for r, d in logged_list])
+        pc, pl = prov["chained"], prov["logged"]
+        print(f"Receiver stamp   : events.jsonl: {pc['proven']} proven, {pc['selfDescribed']} self-described, "
+              f"{pc['undetermined']} cannot be determined")
+        if logged_rows is not None:
+            print(f"                   events_logged.jsonl: {pl['selfDescribed']} self-described"
+                  + (f" ({pl['stamped']} stamped, not protected row by row)" if pl["stamped"] else "")
+                  + f", {pl['undetermined']} cannot be determined")
+        print("                   proven: the row and its session's session_start both carry _ingest, under checked hashes")
+        if pc["selfDescribed"] or pl["selfDescribed"]:
+            print("                   self-described: no stamp, a session_start without one, or a row not hashed one by one")
+        if pc["undetermined"] or pl["undetermined"]:
+            print("                   cannot be determined: the bundle holds no session_start of that session"
+                  " (an export of selected rows can leave it out)")
+        print("                   these counts do not change the verdict or the exit code")
 
     def show(label: str, items: List[str]) -> None:
         for rel in items[:20]:
@@ -932,22 +1411,27 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"                   {len(unlisted)} present but in no manifest entry and no event (ignored)")
 
     if file_entries:
-        if files_ok:
-            print(f"Manifest files   : {files_checked} verified (sha256 matches)")
-        else:
-            print(f"Manifest files   : MISMATCH")
+        if files_bad_other or files_missing_other:
+            print("Manifest files   : MISMATCH")
             for rel in files_missing_other:
                 print(f"  missing         : {rel}")
             for rel in files_bad_other:
                 print(f"  sha256 differs  : {rel}")
+        else:
+            print(f"Manifest files   : {files_checked} verified (sha256 matches)")
     for line in failures:
         print(f"FAILED           : {line}")
+    for line in malformed:
+        print(f"Malformed bundle : {line}")
     for line in attachment_failures:
         print(line)
     for line in seal_failures:
         print(f"SEAL MISMATCH: {line}")
 
-    if head_ok is False or not files_ok or auth_failures or failures:
+    for line in dict.fromkeys(unavailable):
+        print(f"Check unavailable: {line}")
+
+    if integrity_failed:
         return 1
     if attachment_failures:
         print("Exit 4: an attachment does not match the evidence recorded for it.")
@@ -955,6 +1439,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     if seal_failures:
         print("Exit 5: the bundle is not what its export sealed.")
         return 5
+    if unavailable or malformed:
+        return 2
     if unauthenticated and not hash_only:
         print("Exit 3: not authenticated. Re-run with --hash-only to accept a hash-chain-only check.")
         return 3
@@ -964,7 +1450,24 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+def _console_cannot_fail() -> None:
+    """The report quotes what the bundle says: operator ids, file names, the
+    bundle's own path. A console whose code page lacks one of those
+    characters (cp1252, cp950, cp932 on Windows) raised UnicodeEncodeError
+    mid-report, a traceback instead of a verdict on an intact bundle. Keep
+    each stream's own encoding, so a cp950 console still shows Chinese, and
+    write only what it cannot show as a backslash escape."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="backslashreplace")
+            except Exception:
+                pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    _console_cannot_fail()
     p = argparse.ArgumentParser(
         prog="redlog-verify",
         description="Verify a RedLog evidence bundle (hash chain + optional Ed25519 signatures).",
@@ -980,37 +1483,64 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--hash-only", action="store_true",
                    help="Report the hash chain without authentication: exit 0 with "
                         "the 'NOT AUTHENTICATED' verdict instead of exit 3 (no "
-                        "signatures) or 1 (unsigned/uncheckable events). A signature "
+                        "signatures) or an unsigned row or missing signer key. A signature "
                         "that fails to verify is still a failure")
     p.add_argument("--require-seal", action="store_true",
                    help="Fail (exit 5) a bundle that carries no export seal, including "
                         "one of a version that predates seals")
     args = p.parse_args(argv)
 
-    target = Path(_extended_length(str(Path(args.bundle).resolve())))
-    if not target.exists():
-        print(f"ERROR: {target} does not exist", file=sys.stderr)
-        return 2
+    try:
+        target = Path(_extended_length(str(Path(args.bundle).resolve())))
+        mode = _file_mode(target)
+        if stat.S_ISREG(mode) and target.suffix.lower() == ".zip":
+            # Unzip to a temp dir so we can walk the manifest + events.
+            with tempfile.TemporaryDirectory(prefix="redlog-verify-") as tmp:
+                try:
+                    zf = zipfile.ZipFile(target, "r")
+                except zipfile.BadZipFile as exc:
+                    raise CannotCheck(f"cannot read ZIP: {exc}") from exc
+                root = Path(tmp)
+                unreadable_members = {}
+                with zf:
+                    for member in zf.infolist():
+                        # zipfile extracts Unix special files as plain bytes.
+                        # Their archive metadata, not the extraction, defines their kind.
+                        if not member.is_dir():
+                            file_type = stat.S_IFMT(member.external_attr >> 16) if member.create_system == 3 else 0
+                            if (file_type and file_type != stat.S_IFREG) or member.external_attr & 0x10:
+                                continue
+                        try:
+                            zf.extract(member, root)
+                        except (zipfile.BadZipFile, EOFError) as exc:
+                            print(f"VERIFICATION FAILED: damaged ZIP member: {exc}", file=sys.stderr)
+                            return 1
+                        except (OSError, RuntimeError, NotImplementedError) as exc:
+                            # RedLog exports archive paths relative to the root.
+                            parts = [part for part in member.filename.split("/") if part not in ("", ".", "..")]
+                            if parts:
+                                unreadable_members[root.joinpath(*parts)] = f"ZIP member {member.filename}: {exc}"
+                entries = set(root.iterdir())
+                entries.update(root / path.relative_to(root).parts[0]
+                               for path in unreadable_members if root in path.parents)
+                if len(entries) == 1:
+                    entry = entries.pop()
+                    if entry.is_dir():
+                        root = entry
+                return verify_bundle(root, verbose=args.verbose, hash_only=args.hash_only,
+                                     require_seal=args.require_seal, unreadable_members=unreadable_members)
 
-    if target.is_file() and target.suffix.lower() == ".zip":
-        # Unzip to a temp dir so we can walk the manifest + events.
-        with tempfile.TemporaryDirectory(prefix="redlog-verify-") as tmp:
-            with zipfile.ZipFile(target, "r") as zf:
-                zf.extractall(tmp)
-            # The bundle may be nested inside a single top-level dir.
-            entries = list(Path(tmp).iterdir())
-            root = Path(tmp)
-            if len(entries) == 1 and entries[0].is_dir():
-                root = entries[0]
-            return verify_bundle(root, verbose=args.verbose, hash_only=args.hash_only,
+        if stat.S_ISDIR(mode):
+            return verify_bundle(target, verbose=args.verbose, hash_only=args.hash_only,
                                  require_seal=args.require_seal)
 
-    if target.is_dir():
-        return verify_bundle(target, verbose=args.verbose, hash_only=args.hash_only,
-                             require_seal=args.require_seal)
-
-    print(f"ERROR: {target} is neither a directory nor a .zip", file=sys.stderr)
-    return 2
+        raise CannotCheck(f"{target} is neither a readable directory nor a .zip")
+    except (RecursionError, UnicodeError) as exc:
+        print(f"VERIFICATION FAILED: malformed evidence: {exc}", file=sys.stderr)
+        return 1
+    except (CannotCheck, OSError) as exc:
+        print(f"CANNOT CHECK: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

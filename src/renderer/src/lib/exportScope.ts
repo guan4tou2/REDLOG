@@ -12,6 +12,13 @@ import { useSyncExternalStore } from 'react'
 // alone knows — how to serialise its current subset — and the menu stays the
 // single place the verb appears.
 
+/** Window events between the Evidence page and the title bar's export control.
+ *  The page asks the control to open its dialog; the control says when a file
+ *  was written, so the page's "last export" line is read again. The dialog and
+ *  the file-writing call stay in ExportMenu. */
+export const OPEN_EXPORT_EVENT = 'redlog:open-export'
+export const EXPORT_DONE_EVENT = 'redlog:export-done'
+
 export interface ViewExport {
   /** What the operator will recognise this subset as, in the menu. */
   disabledReason?: string

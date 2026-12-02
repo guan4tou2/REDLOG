@@ -37,6 +37,71 @@ describe('parseScopeInput', () => {
   })
 
   it('returns nothing for empty input', () => {
-    expect(parseScopeInput('  \n , ')).toEqual({ valid: [], invalid: [] })
+    expect(parseScopeInput('  \n , ')).toEqual({ valid: [], invalid: [], prose: [] })
+  })
+  describe('prose lines', () => {
+    it('keeps dot-less host names and two-word lines as hosts', () => {
+      expect(parseScopeInput('dc01').valid).toEqual(['dc01'])
+      expect(parseScopeInput('fileserver').valid).toEqual(['fileserver'])
+      const two = parseScopeInput('alpha beta')
+      expect(two.valid).toEqual(['alpha', 'beta'])
+      expect(two.prose).toEqual([])
+      expect(parseScopeInput('10.0.0.0/8, web01 dc01').valid).toEqual(['10.0.0.0/8', 'web01', 'dc01'])
+    })
+
+    it('contributes nothing from a sentence, even the CIDR and host inside it', () => {
+      const line = 'Targets from the client: 10.0.0.0/8 and web01'
+      expect(parseScopeInput(line)).toEqual({ valid: [], invalid: [], prose: [line] })
+    })
+
+    it('treats three plain words on one line as prose', () => {
+      expect(parseScopeInput('alpha beta gamma')).toEqual({ valid: [], invalid: [], prose: ['alpha beta gamma'] })
+    })
+
+    it('ignores one trailing : . ; ! or ? when counting words', () => {
+      expect(parseScopeInput('one two three.').prose).toEqual(['one two three.'])
+      expect(parseScopeInput('one, two; three?').prose).toEqual(['one, two; three?'])
+      expect(parseScopeInput('hello there you!').prose).toEqual(['hello there you!'])
+      // two trailing marks: the token is no longer purely alphabetic
+      expect(parseScopeInput('one two three..').prose).toEqual([])
+    })
+
+    it('returns a prose line between two good lines verbatim and keeps the order of valid', () => {
+      const r = parseScopeInput('10.0.0.0/8\nPlease scan these hosts today\nweb01')
+      expect(r.valid).toEqual(['10.0.0.0/8', 'web01'])
+      expect(r.prose).toEqual(['Please scan these hosts today'])
+    })
+
+    it('splits lines on CRLF and returns the prose without the carriage return', () => {
+      const r = parseScopeInput('10.0.0.0/8\nTargets from the client\nweb01\n')
+      expect(r.valid).toEqual(['10.0.0.0/8', 'web01'])
+      expect(r.prose).toEqual(['Targets from the client'])
+    })
+
+    it('counts single letters as words', () => {
+      expect(parseScopeInput('a b c').prose).toEqual(['a b c'])
+    })
+
+    it('does not treat hyphenated, dotted, numbered or underscored tokens as words', () => {
+      const r = parseScopeInput('web-01 db-02 app-03')
+      expect(r.valid).toEqual(['web-01', 'db-02', 'app-03'])
+      expect(r.prose).toEqual([])
+      expect(parseScopeInput('a.b c.d e.f').prose).toEqual([])
+      expect(parseScopeInput('web01 dc01 fileserver').prose).toEqual([])
+      expect(parseScopeInput('one_a two_b three_c').prose).toEqual([])
+    })
+
+    it('treats capitals the same way', () => {
+      expect(parseScopeInput('HOST ONE TWO').prose).toEqual(['HOST ONE TWO'])
+    })
+
+    it('reports an empty paste as empty', () => {
+      expect(parseScopeInput('')).toEqual({ valid: [], invalid: [], prose: [] })
+    })
+
+    it('does not let a prose line take part in de-duplication', () => {
+      const r = parseScopeInput('web01\nsee the web01 and dc01\nweb01 dc01')
+      expect(r.valid).toEqual(['web01', 'dc01'])
+    })
   })
 })

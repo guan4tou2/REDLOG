@@ -8,12 +8,47 @@ import { signEvent } from '../signing'
 import { storeRaw, type RawRef } from '../raw-store'
 import type { RedLogEvent, EnvelopeInput, StoredEnvelope } from './event-types'
 import { ENVELOPE_SCHEMA_VERSION } from './event-types'
+import { currentEntrance, engagementForWrite, ingestStamp, stripReserved, type IngestEntrance, type TargetVia } from '../ingest/stamp'
+import { rowTerminal, terminalIdentity } from '../ingest/terminal'
+import { boundDataDepth } from '../ingest/depth'
+import { fieldText } from '../ingest/field-text'
+
+interface InsertOpts {
+  engagementId?: string
+  operatorId?: string
+  targetId?: string
+  /** How `targetId` was decided (Spec 071 `_ingest.target_via`). Absent: a
+   *  target the caller passed is `explicit`, no target is `none`. Only the
+   *  in-process door may write `operator-selected`: from another door it is
+   *  recorded as `explicit`. */
+  targetVia?: TargetVia
+  bypassPause?: boolean
+  envelope?: EnvelopeInput
+  occurredAt?: number
+  /** Who wrote the row, as the door that received it decided (Spec 071
+   *  FR-005). Absent: the entrance of the writer's caller (withEntrance), else
+   *  RedLog's own code, in-process. */
+  entrance?: IngestEntrance
+  /** Receiver-owned keys the door already removed from the producer's data. */
+  stripped?: readonly string[]
+}
+
+/** The `target_via` a row is stamped with: what the caller said, held to what
+ *  the row and its door allow. */
+function targetViaOf(opts: InsertOpts, entrance: IngestEntrance): TargetVia {
+  // An empty string is no target: stored as NULL, stamped `none`.
+  if (!opts.targetId) return 'none'
+  const via = opts.targetVia
+  if (via === undefined || via === 'none') return 'explicit'
+  if (via === 'operator-selected' && entrance.door !== 'in-process') return 'explicit'
+  return via
+}
 
 /** Store the raw bytes (if any) and fold their digest into `data` so the hash
  *  covers them. Returns the column values for the envelope. Pure except for
  *  the raw-store write. */
 function prepareEnvelope(data: Record<string, unknown>, env: EnvelopeInput | undefined): StoredEnvelope {
-  if (!env) return { rawRef: null, mapper: null, source: null, tsSource: null, schemaVersion: ENVELOPE_SCHEMA_VERSION }
+  if (!env) return { rawRef: null, tsSource: null, schemaVersion: ENVELOPE_SCHEMA_VERSION }
   let rawRef: RawRef | null = null
   if (env.raw !== undefined) {
     rawRef = storeRaw(env.raw, { encoding: env.rawEncoding })
@@ -22,8 +57,6 @@ function prepareEnvelope(data: Record<string, unknown>, env: EnvelopeInput | und
   }
   return {
     rawRef,
-    mapper: env.mapper ?? null,
-    source: env.source ?? null,
     tsSource: env.tsSource ?? null,
     schemaVersion: env.schemaVersion ?? ENVELOPE_SCHEMA_VERSION
   }
@@ -83,10 +116,10 @@ const LOGGED_TIER: ReadonlySet<string> = new Set([
 
 // Design doc §4.1 hedged a `system.ip_verdict` special case that would route
 // heartbeat "unchanged" ticks to the logged tier. That branch is DEAD in
-// practice: `IPPolicy.evaluate` at src/core/alert/policies.ts:143 dedups
+// practice: `IPPolicy.evaluate` (src/core/alert/policies.ts) dedups
 // unchanged verdicts and returns `[]`, so no `ip_verdict` event with
 // `ip_verdict_kind === 'unchanged'` is ever emitted — the surface only
-// writes real state changes. Every emitted ip_verdict is chain-worthy;
+// writes real state changes (a new value, or a stale or settling run starting). Every emitted ip_verdict is chain-worthy;
 // the default fallback below routes it correctly. If a future policy
 // starts emitting explicit heartbeat ticks, re-add the special case
 // alongside the emitter change and cover it with an end-to-end test.
@@ -449,7 +482,7 @@ function prepared(db: ReturnType<typeof getDB>, sql: string): Database.Statement
 export function insertEvent(
   agentType: string,
   data: Record<string, unknown>,
-  opts?: { engagementId?: string; operatorId?: string; targetId?: string; bypassPause?: boolean; envelope?: EnvelopeInput; occurredAt?: number }
+  opts?: InsertOpts
 ): RedLogEvent | null {
   // Pause enforcement stays at the front door for BOTH tiers. See the
   // block comment below (previously the head of this function) for why
@@ -461,30 +494,34 @@ export function insertEvent(
   // one database and is now writing to the next. Refused for both tiers, and
   // loudly — not through noteDbError, which would turn the open project's
   // verdict dark when its own log is fine. Only an explicit id is judged: an
-  // omitted one is stored as `default`, as before, which names no owner rather
-  // than a foreign one.
+  // omitted one becomes the open database's (engagementForWrite, in each arm
+  // below), so it cannot name a foreign owner.
   const bound = dbEngagement()
   if (bound !== null && opts?.engagementId !== undefined && opts.engagementId !== bound) {
     console.error(`[db] refused a ${agentType} row for engagement ${opts.engagementId}: the open database belongs to ${bound}`)
     return null
   }
 
+  // Spec 071 FR-005, FR-007. The row is built from a copy of the caller's data
+  // with the receiver-owned keys taken out, so a caller's `_ingest`, `_raw`,
+  // `_clock_anomaly` or `_source_time_rejected` can never stand in for the
+  // receiver's; the arms below put back the ones the receiver writes. The
+  // engagement is the open database's, never `default` (each arm resolves it,
+  // after its operator check, with engagementForWrite).
+  const clean = { ...data }
+  const removed = stripReserved(clean)
+  const resolved: InsertOpts = { ...opts, stripped: [...(opts?.stripped ?? []), ...removed] }
+
   // v0.13.0: two-tier dispatch. The chained arm is the ENTIRE historical
   // body of insertEvent (hash + Ed25519 sign + INSERT into `events`). The
   // logged arm skips the chain machinery entirely and lands in
   // `events_logged`. See docs/design/DESIGN-two-tier-chain.md §4.
-  const tier = classifyTier(agentType, data)
-  if (tier === 'logged') return insertLoggedEvent(agentType, data, opts)
-  return insertChainedEvent(agentType, data, opts)
+  const tier = classifyTier(agentType, clean)
+  if (tier === 'logged') return insertLoggedEvent(agentType, clean, resolved)
+  return insertChainedEvent(agentType, clean, resolved)
 }
 
-/** The terminal id the dedup window keys on. Every shell hook sends
- *  `terminalId` (#685); `terminal_id` is read only as a fallback for rows and
- *  producers that predate that. */
-function dedupTerminalId(d: Record<string, unknown>): string {
-  const v = d.terminalId ?? d.terminal_id
-  return v != null ? String(v) : ''
-}
+
 
 /** The historical chained path — hash-linked + Ed25519-signed, lands in
  *  `events`. See the block comment before insertEvent for the pause
@@ -493,7 +530,7 @@ function dedupTerminalId(d: Record<string, unknown>): string {
 function insertChainedEvent(
   agentType: string,
   data: Record<string, unknown>,
-  opts?: { engagementId?: string; operatorId?: string; targetId?: string; bypassPause?: boolean; envelope?: EnvelopeInput; occurredAt?: number }
+  opts?: InsertOpts
 ): RedLogEvent | null {
   // v0.9.5: pause means "do not record", not "do not display". Before this the
   // gate lived only on eventBus.publish(), so a paused RedLog still wrote every
@@ -520,7 +557,8 @@ function insertChainedEvent(
   const db = getDB()
   const now = Date.now()
 
-  if ((agentType === 'shell' || agentType === 'agent') && data.command) {
+  // A `command` that is not a scalar is no command to match on (field-text.ts).
+  if ((agentType === 'shell' || agentType === 'agent') && data.command && fieldText(data.command) !== undefined) {
     // Dedup real duplicates (same subtype + same command within 2s) — but *never*
     // collapse a command_start/command_end pair into one. The previous
     // implementation `LIKE '%"command":"..."%'` matched on the raw JSON blob
@@ -535,10 +573,12 @@ function insertChainedEvent(
     // (command, pid) match across types within 2s, whichever fires second is
     // dropped. Kept subtype-sensitive so a `command_end` from either source can
     // still land after a `command_start`.
-    const cmd = String(data.command)
-    const subtype = data.subtype != null ? String(data.subtype) : ''
-    const terminalId = dedupTerminalId(data)
-    const pid = data.pid != null ? String(data.pid) : ''
+    const cmd = fieldText(data.command) ?? ''
+    const subtype = fieldText(data.subtype) ?? ''
+    // FR-011: the new row's terminal is the one its stamp will carry, and a
+    // stored row's is its stamp's (ingest/terminal.ts terminalIdentity / rowTerminal).
+    const terminalId = terminalIdentity(data) ?? ''
+    const pid = fieldText(data.pid) ?? ''
     const twoSecondsAgo = now - 2000
     const candidates = prepared(db,
       `SELECT id, agent_type, data FROM events WHERE agent_type IN ('shell','agent') AND timestamp >= ? ORDER BY timestamp DESC LIMIT 20`
@@ -546,10 +586,10 @@ function insertChainedEvent(
     for (const row of candidates) {
       let d: Record<string, unknown> = {}
       try { d = JSON.parse(row.data) } catch { continue }
-      const rowSubtype = d.subtype != null ? String(d.subtype) : ''
-      const rowCmd = d.command != null ? String(d.command) : ''
-      const rowTerminalId = dedupTerminalId(d)
-      const rowPid = d.pid != null ? String(d.pid) : ''
+      const rowSubtype = fieldText(d.subtype) ?? ''
+      const rowCmd = fieldText(d.command) ?? ''
+      const rowTerminalId = rowTerminal(d) ?? ''
+      const rowPid = fieldText(d.pid) ?? ''
       if (rowSubtype !== subtype) continue
       if (rowCmd !== cmd) continue
       if (row.agent_type === agentType) {
@@ -580,6 +620,7 @@ function insertChainedEvent(
     throw new Error(`insertEvent: operatorId is required (agent_type=${agentType}). ` +
       `Every event must resolve to a known operator — see docs/operators.md.`)
   }
+  const engagementId = engagementForWrite(opts.engagementId)
   const hostname = os.hostname()
   const paddedMono = padMonoNs(monotonicNs())
 
@@ -603,17 +644,24 @@ function insertChainedEvent(
   let dataForChain: Record<string, unknown> = data
   if (anomaly) dataForChain = { ...dataForChain, _clock_anomaly: anomaly }
   if (sourceTimeRejected) dataForChain = { ...dataForChain, _source_time_rejected: sourceTimeRejected }
+  // FR-097: what is hashed and what is stored is bounded in depth — after the
+  // receiver's own keys, since `_source_time_rejected.value` is the producer's.
+  const bounded = boundDataDepth(dataForChain)
+  // Last of the receiver's keys, and like them before the hash (FR-020).
+  const entranceOf = opts?.entrance ?? currentEntrance()
+  dataForChain = { ...bounded.data, _ingest: ingestStamp(entranceOf, { tier: 'chained', now, targetVia: targetViaOf(opts, entranceOf), stripped: opts?.stripped, collapsed: bounded.collapsed, terminal: terminalIdentity(data) }) }
 
   const event: RedLogEvent = {
     id: crypto.randomUUID(),
     timestamp: occurredAt,
-    engagementId: opts?.engagementId ?? 'default',
+    // The open database's (engagementForWrite); never `default`.
+    engagementId,
     sessionId,
     operatorId: opts.operatorId,
     agentType,
     hostname,
     sourceIP: null,
-    targetId: opts?.targetId ?? null,
+    targetId: opts?.targetId || null,
     data: dataForChain,
     prevHash,
     createdAt: now,
@@ -646,16 +694,15 @@ function insertChainedEvent(
     // `rowId` is assigned only after the hash and signature above were taken,
     // so it is never part of them (see RedLogEvent.rowId).
     event.rowId = Number(prepared(db, `
-      INSERT INTO events (id, timestamp, engagement_id, session_id, operator_id, agent_type, subtype, hostname, source_ip, target_id, data, hash, prev_hash, created_at, monotonic_ns, ntp_offset_ms, signature, raw_ref, mapper, schema_version, ts_source, source, transcript_uuid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (id, timestamp, engagement_id, session_id, operator_id, agent_type, subtype, hostname, source_ip, target_id, data, hash, prev_hash, created_at, monotonic_ns, ntp_offset_ms, signature, raw_ref, schema_version, ts_source, transcript_uuid)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       event.id, event.timestamp, event.engagementId, event.sessionId,
       event.operatorId, event.agentType, subtypeCol, event.hostname, event.sourceIP,
       event.targetId, JSON.stringify(event.data), event.hash, event.prevHash, event.createdAt,
       event.monotonicNs, event.ntpOffsetMs, event.signature,
       env.rawRef ? JSON.stringify(env.rawRef) : null,
-      env.mapper ? JSON.stringify(env.mapper) : null,
-      env.schemaVersion, env.tsSource, env.source, transcriptUuid
+      env.schemaVersion, env.tsSource, transcriptUuid
     ).lastInsertRowid)
   } catch (e) {
     // v0.6.95 P0-4b: any INSERT failure invalidates the cached prev-hash —
@@ -703,12 +750,13 @@ function insertChainedEvent(
 function insertLoggedEvent(
   agentType: string,
   data: Record<string, unknown>,
-  opts?: { engagementId?: string; operatorId?: string; targetId?: string; bypassPause?: boolean; envelope?: EnvelopeInput; occurredAt?: number }
+  opts?: InsertOpts
 ): RedLogEvent | null {
   if (!opts?.operatorId) {
     throw new Error(`insertEvent (logged): operatorId is required (agent_type=${agentType}). ` +
       `Every event must resolve to a known operator — see docs/operators.md.`)
   }
+  const engagementId = engagementForWrite(opts.engagementId)
   const db = getDB()
   const now = Date.now()
   const env = prepareEnvelope(data, opts.envelope)
@@ -718,17 +766,23 @@ function insertLoggedEvent(
   // already does with provenance it cannot attest.
   const { occurredAt, sourceCandidate } = resolveOccurredAt(data, opts.envelope, opts.occurredAt, now)
   if (sourceCandidate !== null) env.tsSource = sourceCandidate
+  // FR-097, as in the chained arm: the digest over this tier (FR-024) and the
+  // search index read the stored value, so it is bounded the same way.
+  const bounded = boundDataDepth(data)
   const event: RedLogEvent = {
     id: crypto.randomUUID(),
     timestamp: occurredAt,
-    engagementId: opts.engagementId ?? 'default',
+    // The open database's (engagementForWrite); never `default`.
+    engagementId,
     sessionId,
     operatorId: opts.operatorId,
     agentType,
     hostname: os.hostname(),
     sourceIP: null,
-    targetId: opts.targetId ?? null,
-    data,
+    targetId: opts.targetId || null,
+    // Stamped like a chained row (FR-005). Not hashed here: this tier has no
+    // per-row hash, and the export's logged digest covers it (FR-024).
+    data: { ...bounded.data, _ingest: ingestStamp(opts.entrance ?? currentEntrance(), { tier: 'logged', now, targetVia: targetViaOf(opts, opts.entrance ?? currentEntrance()), stripped: opts.stripped, collapsed: bounded.collapsed, terminal: terminalIdentity(data) }) },
     createdAt: now,
     // Deliberately absent — see the block above.
     hash: undefined,
@@ -744,15 +798,14 @@ function insertLoggedEvent(
     event.rowId = Number(prepared(db, `
       INSERT INTO events_logged
         (id, timestamp, engagement_id, session_id, operator_id, agent_type, subtype,
-         hostname, source_ip, target_id, data, created_at, raw_ref, mapper, schema_version, ts_source, source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         hostname, source_ip, target_id, data, created_at, raw_ref, schema_version, ts_source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       event.id, event.timestamp, event.engagementId, event.sessionId,
       event.operatorId, event.agentType, subtypeCol, event.hostname, event.sourceIP,
       event.targetId, JSON.stringify(event.data), event.createdAt,
       env.rawRef ? JSON.stringify(env.rawRef) : null,
-      env.mapper ? JSON.stringify(env.mapper) : null,
-      env.schemaVersion, env.tsSource, env.source
+      env.schemaVersion, env.tsSource
     ).lastInsertRowid)
   } catch (e) {
     // Thrown, like a chained insert. Returning null read as "deliberately not

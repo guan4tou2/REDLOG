@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3'
 import { BODY_SOURCE_PREDICATE } from '../content-contract'
+import { FTS_TOKENIZE } from '../query/fts-match'
 import path from 'path'
 import fs from 'fs'
 import { mkdirPrivate, ensurePrivateFile, restrictFile } from '../private-fs'
@@ -199,8 +200,9 @@ function applySchema(): void {
       ntp_offset_ms INTEGER,
       signature TEXT,
       -- Envelope (docs/DESIGN-plugin-kernel.md §3-4). raw_ref points at the
-      -- verbatim producer bytes in <project>/raw/; mapper names the
-      -- (id,version) that derived data; source is the producer id.
+      -- verbatim producer bytes in <project>/raw/. mapper and source are no
+      -- longer written (NULL on rows from Spec 071 T036 on; older rows keep
+      -- theirs): outside the hash, not exported, read by nothing.
       raw_ref TEXT,
       mapper TEXT,
       schema_version INTEGER,
@@ -381,7 +383,13 @@ function applySchema(): void {
   `)
 
   for (const table of ['events', 'events_logged']) {
-    db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_content_refs ON ${table}(id) WHERE ${BODY_SOURCE_PREDICATE}`)
+    // The predicate is the index: a project whose index was built from an
+    // older predicate gets it rebuilt, since the body index reads it with
+    // INDEXED BY and a query cannot use a partial index its WHERE does not imply.
+    const name = `idx_${table}_content_refs`
+    const built = (db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name=?").get(name) as { sql: string } | undefined)?.sql
+    if (built !== undefined && !built.endsWith(`WHERE ${BODY_SOURCE_PREDICATE}`)) db.exec(`DROP INDEX ${name}`)
+    db.exec(`CREATE INDEX IF NOT EXISTS ${name} ON ${table}(id) WHERE ${BODY_SOURCE_PREDICATE}`)
   }
 
   // The Capture Health probes (src/core/capture-health.ts, newestEvent). Each
@@ -400,6 +408,21 @@ function applySchema(): void {
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_source_ts ON events(source, timestamp DESC)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_logged_source_ts ON events_logged(source, timestamp DESC)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_transcript_uuid ON events(agent_type, transcript_uuid) WHERE transcript_uuid IS NOT NULL')
+  // A command's rows by the id the shell hook minted for it (Spec 071 SC-003):
+  // what a command_end or a late chunk finds its command by, and a resent
+  // chunk its earlier copy by, when memory has lost them (db/stored-links.ts).
+  // Shell rows are all chained, so `events` only. The second index holds only
+  // final chunks. Built inside this open's transaction, on the main thread,
+  // the first time a project opens (nothing here builds an index later):
+  // measured on a bare table of 60% shell rows, 1M rows took 1.1 s +
+  // 0.45 s (100k: 85 + 42 ms); the review measured 3.8 s at 1M for the earlier
+  // two-column form on fuller rows. About 2 µs more per shell insert.
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_shell_command
+    ON events(json_extract(data, '$.command_id'), subtype, json_extract(data, '$.seq'))
+    WHERE agent_type = 'shell' AND json_extract(data, '$.command_id') IS NOT NULL`)
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_shell_command_final
+    ON events(json_extract(data, '$.command_id'))
+    WHERE agent_type = 'shell' AND subtype = 'command_output' AND json_type(data, '$.final') = 'true'`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_events_logged_http_flow
     ON events_logged(json_extract(data, '$.flow_id'), timestamp DESC)
     WHERE agent_type = 'scanner' AND subtype IN ('http_request_start', 'http_response')`)
@@ -439,8 +462,27 @@ function applySchema(): void {
   // Index decoded values, not JSON serialization: `\\nword` otherwise
   // becomes the FTS token "nword". Only rowids are read from these contentless
   // indexes; the original evidence remains in the event tables, once.
+  //
+  // Spec 071 FR-025: the receiver's stamp `data._ingest` is left out, key and
+  // values — every new row carries one, so `door` or `in-process` would
+  // otherwise find every row. json_tree spells the key `$."_ingest"` (it
+  // quotes a key that starts with `_`); the unquoted form is matched too, in
+  // case a SQLite build spells it that way. `substr` rather than LIKE: `_` is
+  // a LIKE wildcard. Only the top-level key is the stamp; `_ingest` deeper in
+  // a producer's payload is content.
   {
     const decoded = (data: string): string => `(SELECT group_concat(
+      CASE WHEN typeof(key) = 'text' THEN key || ' ' ELSE '' END ||
+      CASE type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+        WHEN 'null' THEN 'null' ELSE COALESCE(CAST(atom AS TEXT), '') END, ' ')
+      FROM json_tree(${data})
+      WHERE fullkey NOT IN ('$."_ingest"', '$._ingest')
+        AND substr(fullkey, 1, 12) NOT IN ('$."_ingest".', '$."_ingest"[')
+        AND substr(fullkey, 1, 10) NOT IN ('$._ingest.', '$._ingest['))`
+    // The insert trigger every project had before T033. It indexed `_ingest`,
+    // but no row written before T033 has a receiver stamp, so what it indexed
+    // is what the trigger above would have: swapping it needs no rebuild.
+    const preT033Decoded = (data: string): string => `(SELECT group_concat(
       CASE WHEN typeof(key) = 'text' THEN key || ' ' ELSE '' END ||
       CASE type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
         WHEN 'null' THEN 'null' ELSE COALESCE(CAST(atom AS TEXT), '') END, ' ')
@@ -450,16 +492,19 @@ function applySchema(): void {
         const fts = `${table}_fts`
         const ftsSql = `CREATE VIRTUAL TABLE ${fts} USING fts5(
           data, target_id, agent_type, content='', contentless_delete=1,
-          tokenize='unicode61 remove_diacritics 2', prefix='2 3')`
-        const insertSql = `CREATE TRIGGER ${fts}_ai AFTER INSERT ON ${table} BEGIN
+          tokenize='${FTS_TOKENIZE}', prefix='2 3')`
+        const insertTrigger = (text: (data: string) => string): string => `CREATE TRIGGER ${fts}_ai AFTER INSERT ON ${table} BEGIN
           INSERT INTO ${fts}(rowid, data, target_id, agent_type)
-          VALUES (new.rowid, ${decoded('new.data')}, new.target_id, new.agent_type);
+          VALUES (new.rowid, ${text('new.data')}, new.target_id, new.agent_type);
         END`
+        const insertSql = insertTrigger(decoded)
         const definition = db!.prepare('SELECT sql FROM sqlite_master WHERE name = ?')
         // A changed derived definition is rebuilt atomically. An ordinary
-        // reopen must not rescan a large project or touch its evidence.
+        // reopen must not rescan a large project or touch its evidence. The
+        // pre-T033 insert trigger is replaced without a rebuild (see above).
+        const storedInsert = (definition.get(`${fts}_ai`) as { sql: string } | undefined)?.sql
         const rebuild = (definition.get(fts) as { sql: string } | undefined)?.sql !== ftsSql
-          || (definition.get(`${fts}_ai`) as { sql: string } | undefined)?.sql !== insertSql
+          || (storedInsert !== insertSql && storedInsert !== insertTrigger(preT033Decoded))
         // Only the logged tier cleans its index on DELETE; the chained tier is
         // append-only, so `events_fts_ad` must not exist at all.
         const deleteSql = table === 'events_logged'
@@ -467,7 +512,7 @@ function applySchema(): void {
           DELETE FROM ${fts} WHERE rowid = old.rowid;
         END`
           : null
-        const triggersCurrent = !rebuild
+        const triggersCurrent = !rebuild && storedInsert === insertSql
           && (definition.get(`${fts}_ad`) as { sql: string } | undefined)?.sql === (deleteSql ?? undefined)
         // A current definition is not dropped and recreated: that was a write
         // on every open of an unchanged project.
@@ -525,6 +570,14 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
   currentProjectDir = projectDir
   boundEngagement = engagementId
   generation++
+}
+
+/** How an export worker opens the project: read-only, inside one read
+ *  transaction it holds for the whole export, so every read sees the same
+ *  rows (export-worker.ts). The caller ends it with `ROLLBACK`. */
+export function openFrozenProjectDB(projectDir: string, engagementId: string): void {
+  openReadonlyProjectDB(projectDir, engagementId)
+  getDB().exec('BEGIN')
 }
 
 export function getDB(): Database.Database {

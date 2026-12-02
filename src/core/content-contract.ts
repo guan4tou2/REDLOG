@@ -14,6 +14,8 @@ export interface ContentDescriptor {
   bytes: number
   format: 'utf8' | 'json' | 'binary'
   capture: 'partial' | 'unknown'
+  /** The field holds one merged terminal stream (`mergedOutput`), not fd 1 alone. */
+  merged?: true
 }
 /** Reader presentation is independent of event kind and pagination. */
 export type ContentState = 'available' | 'empty' | 'not-captured' | 'unreadable' | 'truncated'
@@ -47,6 +49,8 @@ export interface ContentWindow {
 }
 export interface ContentFindCursor extends ContentCursor {
   query: string
+  /** Where the scan resumes, at most 11 bytes before `offset` (content-find.ts). */
+  from: number
 }
 export interface ContentFindRequest {
   ref: ContentRef
@@ -54,6 +58,7 @@ export interface ContentFindRequest {
   cursor?: ContentFindCursor
 }
 export interface ContentFindResult {
+  /** The saved bytes the match covers: an escaped run is longer than the needle. */
   match: {
     offset: number
     bytes: number
@@ -89,6 +94,15 @@ export const BODY_REF_FIELDS = [
   'stdout_ref', 'stderr_ref', 'output_body_ref'
 ] as const
 
+/** A shell command row whose `stdout` holds the terminal's merged stream (fd 1
+ *  and fd 2 on one pty), marked by the producer as `stdout_stderr: "merged"`.
+ *  Such a row carries no `stderr` fields. A row without the marker is read as
+ *  before: `stdout` is fd 1 and `stderr`, when present, is fd 2. Readers ask
+ *  this function; none compares the string itself. */
+export function mergedOutput(data: Record<string, unknown> | undefined): boolean {
+  return data?.stdout_stderr === 'merged'
+}
+
 /** Capture loss is independent of how many bytes a reader has paged in. */
 export function capturedContentIsPartial(data: Record<string, unknown>): boolean {
   if ((typeof data.stream_not_queued_bytes === 'number' && data.stream_not_queued_bytes > 0) || data.stream_state === 'interrupted') return true
@@ -112,10 +126,19 @@ export function bodyTruncation(
   return { saved, total: typeof inline.size === 'number' && inline.size > saved ? inline.size : null }
 }
 
-/** Shared partial-index predicate: evidence rows without saved content stay off reader scans. */
+/** Network payload bodies (inline `<field>` or `<field>_ref`) whose text the
+ *  body index also indexes with JSON `\uXXXX` escapes decoded
+ *  (src/core/json-escape-text.ts). Command output and saved files are not
+ *  among them. */
+export const ESCAPE_DECODED_BODY_FIELDS = ['request_body', 'response_body', 'ws_body', 'tcp_body'] as const
+
+/** Shared partial-index predicate: evidence rows without saved content stay off reader scans.
+ *  An inline text body that may hold a `\u` escape is in it too: the body
+ *  index keeps that body's decoded text, which the events index cannot. */
 export const BODY_SOURCE_PREDICATE = `CASE WHEN json_valid(data) THEN (${[
   ...BODY_REF_FIELDS.map(field => `json_extract(data,'$.${field}.sha256') IS NOT NULL`),
   ...BODY_REF_FIELDS.filter(field => field.endsWith('_body_ref')).map(field => `json_extract(data,'$.${field.slice(0, -4)}.encoding')='base64'`),
+  ...ESCAPE_DECODED_BODY_FIELDS.map(field => `instr(json_extract(data,'$.${field}.data'),'\\u')>0`),
   "(agent_type='file_transfer' AND subtype='artifact_added')",
   "(agent_type='agent' AND subtype IN ('transcript_snapshot','transcript_capture_started'))"
 ].join(' OR ')}) ELSE 0 END`
@@ -146,6 +169,14 @@ export const BODY_SOURCE_PREDICATE = `CASE WHEN json_valid(data) THEN (${[
 export type CommandOutputState = 'inline' | 'saved' | 'recorded' | 'empty' | 'unbracketed' | 'not-captured'
   | 'redirected' | 'interactive' | 'incomplete' | 'unknown'
 
+/** Identifies output stored on follow-up rows. Inline output can coexist with it. */
+export function streamedCommandId(data: Record<string, unknown>): string | undefined {
+  if ((data.output_streamed === true || data.late_output === true) && typeof data.command_id === 'string' && data.command_id) {
+    return data.command_id
+  }
+  return undefined
+}
+
 export function commandOutputState(data: Record<string, unknown>, hasInlineText = false): CommandOutputState {
   const inline = (text: unknown, bytes: unknown, truncated: unknown): boolean =>
     typeof text === 'string' && (text.length > 0 || Number(bytes) > 0 || truncated === true)
@@ -153,7 +184,7 @@ export function commandOutputState(data: Record<string, unknown>, hasInlineText 
     || inline(data.stderr, data.stderr_bytes, data.stderr_truncated)
     // PowerShell transcript rows carry their output here (powershell-transcript.ts).
     || (typeof data.output_preview === 'string' && data.output_preview.length > 0)) return 'inline'
-  if (data.stdout_ref || data.stderr_ref) return 'saved'
+  if (data.stdout_ref || data.stderr_ref || streamedCommandId(data)) return 'saved'
   const io = data.io as { len?: unknown; unbracketed?: unknown } | undefined
   if (typeof io?.len === 'number' && !io.unbracketed) return io.len > 0 ? 'recorded' : 'empty'
   if (data.source === 'builtin-terminal') return 'unbracketed'

@@ -27,13 +27,16 @@ const OUT = join(process.cwd(), 'test-results', 'visual')
 
 const PAGES = [
   'dashboard', 'search', 'timeline', 'terminal', 'targets', 'scope',
-  'screenshots', 'loot', 'bookmarks', 'http_history', 'settings'
+  'evidence', 'screenshots', 'loot', 'bookmarks', 'http_history', 'settings'
 ] as const
 
 const VARIANTS: Array<{ name: string; size: [number, number]; zoom: number }> = [
   { name: 'desktop', size: [1440, 900], zoom: 1 },
   { name: 'large-text', size: [1440, 900], zoom: 1.25 },
-  { name: 'narrow', size: [800, 900], zoom: 1.25 }
+  { name: 'narrow', size: [800, 900], zoom: 1.25 },
+  // The smallest window the app allows (windows.ts minWidth/minHeight). The
+  // other variants are all 900 tall, so nothing else shows a short window.
+  { name: 'min-window', size: [800, 500], zoom: 1 }
 ]
 
 let app: ElectronApplication
@@ -189,10 +192,9 @@ test.describe.serial('visual-reference', () => {
           await expect(page.locator(`[data-testid="view-root"][data-view="${view}"]`)).toBeVisible()
           if (view === 'dashboard') {
             await expect(page.getByTestId('first-run-strip')).toHaveCount(0)
-            const width = await page.getByTestId('dashboard-header').evaluate(el => (el.parentElement as HTMLElement).offsetWidth)
-            expect(width).toBeLessThanOrEqual(980)
           }
-          if (view === 'settings' && await page.getByTestId('settings-content').getAttribute('data-page') !== 'home') {
+          // A plugin detail is one level below its page: back until home.
+          while (view === 'settings' && await page.getByTestId('settings-content').getAttribute('data-page') !== 'home') {
             await page.getByTestId('settings-back').click()
           }
           // Lazy panes show a quiet loading line first; let them settle.
@@ -212,24 +214,14 @@ test.describe.serial('visual-reference', () => {
             await expect(captureCard).toHaveCSS('border-radius', '8px')
             await expect(captureCard).toHaveCSS('background-color', 'rgb(26, 26, 29)')
             await capture(join(dir, '14-plugin-detail.png'))
-            await page.locator('[data-testid^="plugin-back-"]').click()
+            // The one back control: to the plugin list, then to Settings.
+            await page.getByTestId('settings-back').click()
             await page.getByTestId('settings-back').click()
           }
           if (view === 'terminal') {
-            await expect(page.getByTestId('terminal-header').locator('..')).toHaveCSS('background-color', 'rgb(18, 18, 20)')
-            await page.getByTestId('terminal-about-open').click()
-            const dialog = page.getByTestId('terminal-about')
-            await expect(dialog).toHaveCSS('border-radius', '12px')
-            await expectHairline(dialog)
-            await expect(dialog).toHaveCSS('background-color', 'rgb(26, 26, 29)')
-            const fits = await dialog.evaluate(el => {
-              const box = el.getBoundingClientRect()
-              return box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight
-            })
-            expect(fits, 'terminal dialog stays inside the window at larger text').toBe(true)
-            await capture(join(dir, '12-terminal-dialog.png'))
-            await page.keyboard.press('Escape')
-            await expect(dialog).toHaveCount(0)
+            // No page header and no capture dialog: the tab strip is the first row.
+            await expect(page.getByTestId('terminal-tabs').locator('..')).toHaveCSS('background-color', 'rgb(18, 18, 20)')
+            await expect(page.getByTestId('terminal-header')).toHaveCount(0)
           }
         }
       } catch (e) {

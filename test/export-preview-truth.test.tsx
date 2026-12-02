@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import type { ExportDelivery } from '../src/core/export-delivery'
 
 // The preview reshaped the resolved plan into an `ExportPreview` whose
 // `hasScope` was always false, `screenshotEvents` always 0 and `snapshot` all
@@ -17,8 +18,10 @@ const plan = (over: Partial<ResolvedExportPlan> = {}): ResolvedExportPlan => ({
   fingerprint: '1234567890abcdef',
   expiresAt: Date.now() + 10_000,
   snapshot: { chainedMaxRowId: 9, loggedMaxRowId: 4, takenAt: 1_700_000_000_000 },
+  scopeFile: null,
+  scopeFileState: 'none',
   scopeSnapshot: SCOPE,
-  capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: true, attachments: false },
+  capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
   request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false },
   counts: {
     examined: 120, included: 100, excludedDoNotExport: 5, excludedPersonal: 7,
@@ -28,11 +31,12 @@ const plan = (over: Partial<ResolvedExportPlan> = {}): ResolvedExportPlan => ({
   ...over
 })
 
-function install(p: ResolvedExportPlan): void {
+function install(p: ResolvedExportPlan, recent: ExportDelivery | null = null): void {
+  const counts = { ...p.counts, included: 96, excludedPersonal: 11, maskedOutOfScope: 3 }
   ;(window as unknown as { redlog: unknown }).redlog = {
-    data: { recentExport: vi.fn(async () => ({ ok: true, delivery: null })),
+    data: { recentExport: vi.fn(async () => ({ ok: true, delivery: recent })),
       resolveExportPlan: vi.fn(async () => ({ ok: true as const, plan: p })),
-      executeExportPlan: vi.fn(async () => ({ ok: true as const, planId: p.id, fingerprint: 'x', artifactPath: '/tmp/x', counts: p.counts, warnings: [], delivery: { artifactPath: '/tmp/x', format: 'json', completedAt: 1700000000000, availability: 'available' } }))
+      executeExportPlan: vi.fn(async () => ({ ok: true as const, planId: p.id, fingerprint: 'x', artifactPath: '/tmp/x', counts, warnings: [], delivery: { artifactPath: '/tmp/x', format: 'json', completedAt: 1700000000000, availability: 'available' } }))
     },
     config: { get: async () => ({}) }
   }
@@ -53,6 +57,29 @@ describe('the export preview shows only what the plan measured', () => {
     await waitFor(() => expect(screen.getByTestId('export-preview-scope')).toBeTruthy())
   }
 
+  it('shows the executed counts when export completes', async () => {
+    await draw(plan())
+    expect(screen.getByRole('dialog').textContent).toMatch(/Included\s*100/)
+    fireEvent.click(screen.getByTestId('export-confirm'))
+    const completion = await screen.findByTestId('export-completed')
+    expect(screen.getByRole('heading', { name: 'Export complete' })).toBeTruthy()
+    expect(completion.textContent).toMatch(/Included\s*96/)
+    expect(completion.textContent).toMatch(/Dropped \(personal\/local\)\s*11/)
+    expect(completion.textContent).toMatch(/Out of scope \(masked\)\s*3/)
+  })
+
+  it('titles a persisted receipt Last export even when it carries counts', async () => {
+    install(plan(), {
+      artifactPath: '/tmp/older-export.json', format: 'json', completedAt: 1700000000000,
+      availability: 'available', counts: plan().counts
+    })
+    render(<I18nProvider><ExportMenu totalCount={120} /></I18nProvider>)
+    openJson()
+    fireEvent.click(await screen.findByTestId('export-recent'))
+    expect(screen.getByRole('heading', { name: 'Last export' })).toBeTruthy()
+    expect(screen.getByTestId('export-completed-counts').textContent).toMatch(/Included\s*100/)
+  })
+
   it('names the real scope rather than claiming there is none', async () => {
     await draw(plan())
     const scope = screen.getByTestId('export-preview-scope').textContent ?? ''
@@ -63,6 +90,21 @@ describe('the export preview shows only what the plan measured', () => {
   it('says scope is not set when it genuinely is not', async () => {
     await draw(plan({ scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
     expect(screen.getByTestId('export-preview-scope').textContent).toMatch(/not set/i)
+  })
+
+  it.each(['unreadable', 'invalid', 'none', 'ok'] as const)('reports the scope file failure only when its state is %s', async scopeFileState => {
+    const scopeFile = scopeFileState === 'none' ? null : '/project/scope.json'
+    await draw(plan({ scopeFile, scopeFileState, scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
+
+    const warning = screen.queryByTestId('export-scope-file-unknown')
+    if (scopeFileState === 'unreadable' || scopeFileState === 'invalid') {
+      expect(warning?.textContent).toBe('Could not read the scope file /project/scope.json. The full scope is unknown.')
+      expect(screen.queryByTestId('export-scope-unset')).toBeNull()
+      expect(screen.getByTestId('export-preview-scope').textContent).toBe('Scope unknown')
+      expect(screen.getByTestId('export-preview-policy').textContent).toBe('nothing masked by scope')
+    } else {
+      expect(warning).toBeNull()
+    }
   })
 
   it('warns that web traffic is unfiltered when no scope is set, and still lets the export go ahead', async () => {
@@ -96,9 +138,62 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.queryByTestId('export-scope-unset')).toBeNull()
   })
 
-  it('always says commands are not filtered by the web scope', async () => {
+  // The note used to say commands and their output were not filtered by web
+  // scope, while the export replaced the output of every command that was out
+  // of scope or named no target. It now says what each state does.
+  describe('the commands note says what this export does to command output', () => {
+    const note = (): string => screen.getByTestId('export-commands-note').textContent ?? ''
+    const noScope = { targets: [], excludeTargets: [], personalDomains: [] }
+
+    it('masking on with scope targets: text kept, output of out-of-scope or targetless commands replaced', async () => {
+      await draw(plan())
+      expect(note()).toBe('Command text is kept; output is replaced with a marker when the target is out of scope or not detected.')
+    })
+
+    it('masking on with exclusions only: only an excluded target loses its output', async () => {
+      await draw(plan({ scopeSnapshot: { targets: [], excludeTargets: ['login.corp.local'], personalDomains: [] } }))
+      expect(note()).toBe('Command text is kept; output is replaced with a marker when the target is excluded.')
+    })
+
+    it('masking off, or no scope: no note — the Policy row says it, and the off state is not described', async () => {
+      await draw(plan({ request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: false, scopeOnly: false, scrubPii: false } }))
+      expect(screen.queryByTestId('export-commands-note')).toBeNull()
+      cleanup()
+      await draw(plan({ scopeSnapshot: noScope }))
+      expect(screen.queryByTestId('export-commands-note')).toBeNull()
+    })
+
+    it('is not shown for HAR, which carries no commands', async () => {
+      await draw(plan({
+        capabilities: { snapshot: true, boundedSubset: true, scopeMasking: 'always', piiScrubbing: false, attachments: false },
+        request: { format: 'har', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false }
+      }))
+      expect(screen.queryByTestId('export-commands-note')).toBeNull()
+    })
+
+    it('the old sentence is gone in every state', async () => {
+      for (const p of [plan(), plan({ scopeSnapshot: noScope }),
+        plan({ request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: false, scopeOnly: false, scrubPii: false } })]) {
+        await draw(p)
+        expect(screen.getByRole('dialog').textContent).not.toMatch(/not filtered by web scope/)
+        cleanup()
+      }
+    })
+  })
+
+  it('counts events with no target whose content was masked, and only when there are any', async () => {
+    await draw(plan({ counts: { ...plan().counts, maskedUnclassified: 3 } }))
+    expect(screen.getByRole('dialog').textContent).toMatch(/No target \(content masked\)\s*3/)
+    cleanup()
     await draw(plan())
-    expect(screen.getByTestId('export-commands-note').textContent).toMatch(/Commands and their output are not filtered by web scope/)
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/No target/)
+  })
+
+  it('labels the sanitized count as events changed, not fields', async () => {
+    await draw(plan())
+    const panel = screen.getByRole('dialog').textContent ?? ''
+    expect(panel).toMatch(/Events with content changed\s*2/)
+    expect(panel).not.toMatch(/Fields redacted/)
   })
 
   it('shows no invented in-scope or screenshot counts', async () => {
@@ -143,7 +238,7 @@ describe('the export preview shows only what the plan measured', () => {
 
   it('reports missing and unattributed attachments for a format that carries them', async () => {
     await draw(plan({
-      capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: false, attachments: true },
+      capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: false, attachments: true },
       counts: { ...plan().counts, attachmentsIncluded: 4, attachmentsMissing: 2, attachmentsUnattributed: 1 }
     }))
     expect(screen.queryByTestId('export-preview-no-attachments')).toBeNull()

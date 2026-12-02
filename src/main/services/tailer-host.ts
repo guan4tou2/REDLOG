@@ -53,9 +53,11 @@ import { eventBus } from '../../core/event-bus'
 import { getProjectDir, getDB } from '../../core/db/index'
 import { noteDbError, noteCaptureError, clearCaptureError } from '../../core/capture-health'
 import { redactSecrets, outputIfPathHiddenByCommand } from '../../core/secret-redaction'
+import { jsonStringify } from '../../core/ingest/depth'
 import { isInsideDir } from '../../core/paths'
-import { restrictToOwner } from '../../core/fs-acl'
+import { identity, restrictToOwner } from '../../core/fs-acl'
 import type { ProjectIdentity } from '../../core/project-runtime'
+import { compareCodeUnits } from '../../core/code-unit-order'
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -325,29 +327,29 @@ function sessionKey(agentKind: string, sessionId: string): string {
   return `${agentKind}:${sessionId}`
 }
 
-/** Written once the sidecar directory is owner-only on Windows. */
+/** Records the grant and the directory it was applied to on Windows. */
 const SIDECAR_ACL_MARKER = '.owner-only'
 
 /** Sidecars are raw, unredacted conversations. The 0o700/0o600 modes mean
- *  nothing on NTFS, so there the directory takes the same icacls restriction
- *  as the keys directory. Throws when it cannot be applied: the caller must
- *  not save raw content it cannot protect.
+ *  nothing on NTFS, so there the directory gets an inheritable owner grant.
+ *  Throws when restriction fails so the caller can keep raw content off disk.
  *
  *  Files already in the directory are restricted first. Restricting a
  *  directory strips the inherited entries from its children, and a file that
  *  has nothing explicit is left with an empty ACL, unreadable by its owner.
- *  Files created afterwards take the process's default ACL, not the project
- *  directory's. The marker keeps this to one pass per directory, since each
- *  icacls call costs about 50 ms. */
+ *  New files inherit the owner grant from this directory. The marker lets
+ *  us skip the pass only for the current grant and a known directory identity. */
 function secureSidecarDir(dir: string): void {
   if (process.platform !== 'win32') return
   const marker = path.join(dir, SIDECAR_ACL_MARKER)
-  if (fs.existsSync(marker)) return
+  const id = identity(dir)
+  const stamp = id === null ? '' : `inheritable:${id}`
+  if (stamp && fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === stamp) return
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isFile()) restrictToOwner(path.join(dir, entry.name))
   }
-  restrictToOwner(dir)
-  fs.writeFileSync(marker, '')
+  restrictToOwner(dir, 'inheritable')
+  fs.writeFileSync(marker, stamp)
 }
 
 let resumeBoundary = 0
@@ -402,56 +404,8 @@ function coalescedCatchUp(agentKind: string, sid: string): void {
   }, COALESCE_MS))
 }
 
-// ─── Session ID registry (Hybrid D Phase 1) ────────────────────────────────
-//
-// When the registry is empty (no skill / MCP call has registered a session),
-// ALL sessions pass until a session is explicitly selected. Once any session registers, ONLY
-// registered session IDs are captured. This gives the operator session-level
-// precision while keeping automatic discovery useful by default.
-//
-// #686: the selection belongs to the engagement it was made in, so it is kept
-// per engagement id and read against `cfg.identity`. `stopHost()` does not
-// touch it: `configureHost()` stops the host whenever the AI sources, the hook
-// exclusions or the plugins change (main/config-apply.ts; other settings no
-// longer reach it), and the selection has to survive those. Project close/switch clears
-// it explicitly (`clearSessionRegistry`, from `stopAgentTailer`). Memory only:
-// a relaunch, or closing and reopening the project, starts with no selection.
-
-const sessionRegistryByEngagement = new Map<string, Set<string>>()
-
-function currentSessionRegistry(): Set<string> | undefined {
-  const engagementId = cfg.identity?.engagementId
-  return engagementId ? sessionRegistryByEngagement.get(engagementId) : undefined
-}
-
-/** Ignored with no engagement identity: a selection made outside a project
- *  would otherwise apply to whichever project opens next. */
-export function registerSessionId(sessionId: string): void {
-  const engagementId = cfg.identity?.engagementId
-  if (!engagementId) return
-  let registry = sessionRegistryByEngagement.get(engagementId)
-  if (!registry) sessionRegistryByEngagement.set(engagementId, registry = new Set())
-  registry.add(sessionId)
-}
-
-export function isSessionRegistered(sessionId: string): boolean {
-  const registry = currentSessionRegistry()
-  return !registry || registry.size === 0 || registry.has(sessionId)
-}
-
-export function getRegisteredSessions(): string[] {
-  return [...(currentSessionRegistry() ?? [])]
-}
-
-/** Drops the selection of `engagementId` (default: the current one). */
-export function clearSessionRegistry(engagementId: string | undefined = cfg.identity?.engagementId): void {
-  if (engagementId) sessionRegistryByEngagement.delete(engagementId)
-}
-
 export interface AgentSessionInfo { agentKind: string; sessionId: string; cwd?: string; recording: boolean }
 export function listAgentSessions(): AgentSessionInfo[] {
-  // A session already tailing when another one is selected stays in `sessions`
-  // but its turns are dropped, so it is not recording.
   const result = [...sessions.values()].map(s => ({ agentKind: s.agentKind, sessionId: s.sessionId, cwd: s.transcriptCwd, recording: cfg.enabled && !eventBus.paused && sessionAllowed(s.agentKind, s.sessionId) })) as AgentSessionInfo[]
   for (const [agentKind, ids] of Object.entries(cfg.excludedSessionsByAgent ?? {})) for (const sessionId of ids) {
     if (!result.some(s => s.agentKind === agentKind && s.sessionId === sessionId)) result.push({ agentKind, sessionId, recording: false })
@@ -459,7 +413,7 @@ export function listAgentSessions(): AgentSessionInfo[] {
   return result
 }
 function sessionAllowed(kind: string, id: string): boolean {
-  return isSessionRegistered(id) && !cfg.excludedSessionsByAgent?.[kind]?.includes(id)
+  return !cfg.excludedSessionsByAgent?.[kind]?.includes(id)
 }
 function activationFor(kind: string, id: string): number | undefined {
   return Math.max(cfg.sessionStartsByAgent?.[kind]?.[id] ?? 0, cfg.activationStarts?.[kind] ?? 0) || undefined
@@ -565,18 +519,56 @@ export function cwdPassesGate(cwd: string, excludedPaths?: string[], watchPaths?
 // ─── Redaction + cache helpers ──────────────────────────────────────────────
 
 /** Deep-walk any JSON-shaped value; redact every string leaf via
- *  `redactSecrets`. Cycle-safe. */
+ *  `redactSecrets`. Cycle-safe: an object met a second time — a cycle, or the
+ *  same object shared twice — is written `'[cyclic]'`.
+ *
+ *  Iterative (Spec 071 FR-097): a tool input nested thousands of levels used
+ *  to overflow the stack here (at 1,563 levels of arrays), which lost the
+ *  tool call and stalled the session behind it. The walk is the recursive one
+ *  it replaced, step for step — the same pre-order, `Object.entries` taken when
+ *  an object is reached, holes kept, and `out[k] =` assignment (so an own
+ *  `__proto__` key sets the copy's prototype, as it did) —
+ *  test/tailer-redact-iterative.test.ts compares the two. */
 export function deepRedactStrings(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string') return redactSecrets(value)
   if (value === null || typeof value !== 'object') return value
   if (seen.has(value as object)) return '[cyclic]'
-  seen.add(value as object)
-  if (Array.isArray(value)) return value.map((v) => deepRedactStrings(v, seen))
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = deepRedactStrings(v, seen)
+  interface Frame { out: Record<string, unknown> | unknown[]; src: object; entries: Array<[string, unknown]> | null; i: number }
+  const stack: Frame[] = []
+  const open = (src: object): Record<string, unknown> | unknown[] => {
+    seen.add(src)
+    if (Array.isArray(src)) {
+      const out = new Array<unknown>(src.length)
+      stack.push({ out, src, entries: null, i: 0 })
+      return out
+    }
+    const out: Record<string, unknown> = {}
+    stack.push({ out, src, entries: Object.entries(src as Record<string, unknown>), i: 0 })
+    return out
   }
-  return out
+  const root = open(value as object)
+  while (stack.length > 0) {
+    const f = stack[stack.length - 1]
+    let key: string | number
+    let child: unknown
+    if (f.entries) {
+      if (f.i >= f.entries.length) { stack.pop(); continue }
+      ;[key, child] = f.entries[f.i++]
+    } else {
+      const src = f.src as unknown[]
+      if (f.i >= src.length) { stack.pop(); continue }
+      key = f.i++
+      if (!(key in src)) continue // a hole, as Array.prototype.map leaves it
+      child = src[key]
+    }
+    let next: unknown
+    if (typeof child === 'string') next = redactSecrets(child)
+    else if (child === null || typeof child !== 'object') next = child
+    else if (seen.has(child as object)) next = '[cyclic]'
+    else next = open(child as object)
+    ;(f.out as Record<string | number, unknown>)[key] = next
+  }
+  return root
 }
 
 // v0.12.2: per-tool "which top-level fields need scanning" allowlist. Before
@@ -790,10 +782,21 @@ function emitTurn(t: ParsedTurn, ctx: EmitContext): void {
       // known-freetext field set (Bash → command only). Unknown tools
       // fall back to the full-tree walk.
       const redInput = redactToolInput(t.toolName, t.toolInput)
-      const inputJson = JSON.stringify(redInput)
-      if (Buffer.byteLength(inputJson, 'utf-8') > MAX_FULL_BYTES) {
+      // jsonStringify, not JSON.stringify: same text, and no recursion for an
+      // input nested deeper than the stack (Spec 071 FR-097).
+      // An input past jsonText's million levels has no text to measure: it is
+      // over the size cap anyway (two bytes a level), and is stored as the cap
+      // stores it, keys only, saying why. Thrown, it stopped the session: the
+      // chunk was retried and every later turn went unrecorded.
+      let inputJson: string | null
+      try { inputJson = jsonStringify(redInput) ?? '' } catch (e) {
+        if (!(e instanceof RangeError)) throw e
+        inputJson = null
+      }
+      if (inputJson === null || Buffer.byteLength(inputJson, 'utf-8') > MAX_FULL_BYTES) {
         data.tool_input_truncated = true
-        data.tool_input_length = inputJson.length
+        if (inputJson === null) data.tool_input_too_deep = true
+        else data.tool_input_length = inputJson.length
         data.tool_input = { _truncated: true, keys: Object.keys(redInput) }
       } else {
         data.tool_input = redInput
@@ -1045,7 +1048,7 @@ function catchUpPerMessageDir(s: SessionState): void {
   try {
     const units = fs.readdirSync(s.sourcePath).filter(name => name.endsWith('.json')).map(name => ({ name, full: path.join(s.sourcePath, name) }))
       .map(p => ({ ...p, stat: fs.statSync(p.full) })).filter(p => p.stat.isFile() && p.stat.mtimeMs >= (activationFor(s.agentKind, s.sessionId) ?? 0))
-      .sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs || a.name.localeCompare(b.name))
+      .sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs || compareCodeUnits(a.name, b.name))
     for (const p of units) {
       if (s.redlogIdByUuid.get(p.name) === '__paused__') continue
       if (eventBus.paused || s.checkpointPaused || (resumeBoundary > 0 && p.stat.mtimeMs < resumeBoundary + 1)) {

@@ -1,5 +1,5 @@
-// #225: a step picked in the transcript is a marker that cites the step's
-// events and carries its target. The cited events are not touched.
+// #225: a mark that cites a step carries the step's events and target. The
+// cited events are not touched. A new mark carries no severity and no category.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
@@ -25,7 +25,7 @@ describe('marker:create with causes', () => {
     initDB(dir)
     _resetIngest()
     handlers = new Map()
-    const ctx = { getActiveProject: () => ({ id: 'eng-1', name: 'T', path: dir, createdAt: 1, lastOpened: 1 }) } as unknown as IpcContext
+    const ctx = { getSelectedTarget: () => null, getActiveProject: () => ({ id: 'eng-1', name: 'T', path: dir, createdAt: 1, lastOpened: 1 }) } as unknown as IpcContext
     registerMarkersIpc({ handle: (n: string, fn: Handler) => handlers.set(n, fn) } as never, ctx, {} as never)
   })
   afterEach(() => {
@@ -37,11 +37,10 @@ describe('marker:create with causes', () => {
     const step = insertEvent('shell', { subtype: 'command_end', command: 'whoami', stdout: 'root' }, { engagementId: 'eng-1', operatorId: 'op-1', targetId: '10.0.0.5' })!
     const before = JSON.stringify(queryEventById(step.id))
     const marker = handlers.get('marker:create')!({}, {
-      title: 'Key step: whoami', category: 'key_step', atTimestamp: step.timestamp,
+      title: 'Key step: whoami', atTimestamp: step.timestamp,
       causes: [step.id, 42, step.id], targetId: '10.0.0.5'
     }) as { id: string; targetId: string | null; data: Record<string, unknown> }
     expect(marker.data._causes).toEqual([step.id])
-    expect(marker.data.category).toBe('key_step')
     expect(marker.targetId).toBe('10.0.0.5')
     expect(JSON.stringify(queryEventById(step.id))).toBe(before)
   })
@@ -49,6 +48,18 @@ describe('marker:create with causes', () => {
   it('creates a plain marker unchanged when no causes are given', () => {
     const marker = handlers.get('marker:create')!({}, { title: 'note' }) as { data: Record<string, unknown> }
     expect(marker.data._causes).toBeUndefined()
+  })
+
+  it('writes a row with neither severity nor category, and ignores both when a caller sends them', () => {
+    const create = handlers.get('marker:create')!
+    for (const input of [{ title: 'plain' }, { title: 'sent', severity: 'critical', category: 'key_step' }]) {
+      const marker = create({}, input) as { id: string; data: Record<string, unknown> }
+      const stored = queryEventById(marker.id)!.data
+      expect(Object.keys(marker.data)).not.toContain('severity')
+      expect(Object.keys(marker.data)).not.toContain('category')
+      expect(Object.keys(stored)).not.toContain('severity')
+      expect(Object.keys(stored)).not.toContain('category')
+    }
   })
   it('verifies fragment ownership and digest before writing a marker, retaining only canonical metadata',()=>{
     const step=insertEvent('shell',{subtype:'command_end',stdout:'safe snippet'},{engagementId:'eng-1',operatorId:'op-1'})!

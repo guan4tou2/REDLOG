@@ -71,7 +71,12 @@ export interface IPPolicyConfig {
 export class IPPolicy implements Policy {
   readonly name = 'ip'
   private cfg: IPPolicyConfig = { safeIps: [], exposedIps: [] }
-  private lastEmitted: IPVerdictKind | null = null  // dedup — only emit when changed
+  // Dedup state — what the last judged reading said. `lastEmitted` is the base
+  // value; the two flags are the modifiers that were on, so a stale or settling
+  // run is written when it starts and not on every tick it continues.
+  private lastEmitted: IPVerdictKind | null = null
+  private lastStale = false
+  private lastSettling = false
 
   configure(next: Partial<IPPolicyConfig>): void {
     if (next.safeIps) this.cfg.safeIps = next.safeIps
@@ -80,21 +85,34 @@ export class IPPolicy implements Policy {
     // even if the address happens to land the same verdict, so operators
     // see the effect of their config edit.
     this.lastEmitted = null
+    this.lastStale = false
+    this.lastSettling = false
   }
 
   evaluate(signal: Signal): Verdict[] {
     if (signal.kind !== 'ip_change') return []
     const verdict = this.classify(signal)
-    // Dedup: don't emit if the verdict value + modifiers haven't changed.
-    // Note: modifiers (settling/stale/listConflict) live on the verdict
-    // but not in the dedup key — a modifier-only change (e.g. settling
-    // → false) is not a state change worth chain-logging.
-    if (verdict.value === this.lastEmitted && !verdict.settling && !verdict.stale) return []
+    // Dedup: emit when the value changes, or when stale / settling turns ON.
+    // A run that stays stale or settling is one state and is written once. A
+    // modifier turning OFF with the same value is not a state change worth
+    // chain-logging, but it is forgotten here, so the next episode emits again.
+    const stale = verdict.stale === true
+    const settling = verdict.settling === true
+    const changed = verdict.value !== this.lastEmitted
+      || (stale && !this.lastStale)
+      || (settling && !this.lastSettling)
+    this.lastStale = stale
+    this.lastSettling = settling
+    if (!changed) return []
     this.lastEmitted = verdict.value
     return [{ kind: 'ip', ...verdict }]
   }
 
-  reset(): void { this.lastEmitted = null }
+  reset(): void {
+    this.lastEmitted = null
+    this.lastStale = false
+    this.lastSettling = false
+  }
 
   private classify(s: IPChangeSignal): IPVerdict {
     const ip = s.external
@@ -168,8 +186,9 @@ export class IPPolicy implements Policy {
 export interface ScopePolicyConfig {
   targets: string[]         // include list (globs / CIDRs / hosts)
   excludeTargets: string[]  // explicit deny — always the strongest rung
-  /** Which distances trigger a verdict emit. `in_scope` is always emitted
-   *  (adherence report needs the positive proof). The rest opt-in per
+  /** Which distances trigger a verdict emit. A judged `in_scope` is always
+   *  emitted (adherence report needs the positive proof); with no scope set
+   *  there is nothing to judge and nothing is emitted. The rest opt-in per
    *  operator preference (ea G-C1 — the surface layer's alertFloor). */
   alertFloor: ScopeDistance[]
 }
@@ -256,7 +275,13 @@ export class ScopePolicy implements Policy {
   evaluate(signal: Signal): Verdict[] {
     if (signal.kind !== 'target_hit') return []
     const verdict = this.classify(signal)
-    // in_scope always emits so AdherenceCounter can tally. Non-in-scope
+    // No boundary to judge against: "in scope" here is the classifier's
+    // default, not a finding, and writing it down would put one row with no
+    // basis next to every request and command. In a real project with no
+    // scope set that was 6,688 of 9,822 chained events (#883). An exclusion
+    // still judges, so an excluded hit in an exclude-only project is emitted.
+    if (verdict.distance === 'in_scope' && verdict.authority === 'unknown') return []
+    // A judged in_scope always emits so AdherenceCounter can tally. Non-in-scope
     // emits only if included in alertFloor.
     if (verdict.distance !== 'in_scope' && !isReportable(verdict.distance, this.cfg.alertFloor)) return []
     return [{ kind: 'scope', signal, ...verdict }]
