@@ -439,8 +439,9 @@ installable capture hook), are governed by a content-hash-pinned consent record
    automatically revoked and the plugin shows **CODE CHANGED** until you
    review again. A manifest that asks for more capabilities at the same hash
    shows **NEEDS CONSENT**.
-5. **Revoke trust** at any time; the isolated process is killed and its
-   contributions are removed.
+5. **Revoke trust** at any time; RedLog reloads its plugins and the plugin's
+   contributions are removed. Nothing is killed: there is no isolated process
+   (see above).
 
 This means: shipping new code, or a manifest asking for more power, can never
 silently gain execution — a human re-approves every material change.
@@ -495,6 +496,7 @@ RedLog's extension points, and their tier:
 **Design principle:** anything that can be expressed as **data** (patterns,
 rules, metadata) or as an **out-of-process script** stays 🟢 and needs no trust,
 because it can't touch the evidence chain. Anything that must **run code inside
-RedLog** is 🔴, isolated, capability-scoped, and human-approved — because in an
-audit tool, executing untrusted code against the record is the exact risk the
-tool exists to prevent.
+RedLog** is 🔴: it runs in the main process with no isolation, so it is accepted
+from bundled plugins only, pinned to a content hash, and inert until a human
+approves it — because in an audit tool, executing untrusted code against the
+record is the exact risk the tool exists to prevent.
