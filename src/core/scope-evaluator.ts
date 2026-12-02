@@ -91,11 +91,16 @@ function normalizePattern(raw: string): string {
   return s
 }
 
-export function matchPattern(subject: string, pattern: string): boolean {
-  const s = normalizeSubject(subject)
-  const p = normalizePattern(pattern)
-  if (!s || !p) return false
+/** Whether a NORMALISED host is the loopback interface, and nothing else: not
+ *  the rest of 127.0.0.0/8, not 0.0.0.0, not `foo.localhost`. The IPv6
+ *  spelling is decided by value, so `::1` and `0:0:0:0:0:0:0:1` are the same
+ *  host. */
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || ipv6ToBigInt(host) === 1n
+}
 
+/** The ordinary rules, over a subject and pattern already normalised. */
+function matchOrdinaryHost(s: string, p: string): boolean {
   // Wildcard *.domain
   if (p.startsWith('*.')) {
     const bare = p.slice(2)
@@ -129,6 +134,24 @@ export function matchPattern(subject: string, pattern: string): boolean {
 
   // Exact match (case already normalized)
   return s === p
+}
+
+export function matchPattern(subject: string, pattern: string): boolean {
+  const s = normalizeSubject(subject)
+  const p = normalizePattern(pattern)
+  if (!s || !p) return false
+
+  if (!isLoopbackHost(s)) return matchOrdinaryHost(s, p)
+
+  // One machine, three names. A loopback subject is judged as whichever name
+  // the pattern actually denotes, by the ordinary rules — so a CIDR containing
+  // 127.0.0.1 or ::1 covers `localhost` too. Any other spelling of the IPv6
+  // loopback is the same member, and an exact pattern naming it still matches
+  // by text, as every exact IPv6 pattern does here.
+  if (matchOrdinaryHost('127.0.0.1', p) || matchOrdinaryHost('localhost', p) || matchOrdinaryHost('::1', p)) {
+    return true
+  }
+  return !p.includes('/') && ipv6ToBigInt(p) === 1n
 }
 
 // ─── Adjacency ──────────────────────────────────────────────────────────────
