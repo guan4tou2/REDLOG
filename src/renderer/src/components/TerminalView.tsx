@@ -13,6 +13,7 @@ import { usePersistentState } from '../lib/usePersistentState'
 import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
+import { confirmGraded } from './ConfirmDialog'
 import { isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 
@@ -36,6 +37,10 @@ interface Tab {
   /** The directory as the shell reported it; `cwd` is only its last segment. */
   cwdFull?: string
   lastExit?: number
+  /** The command running in this shell right now, as the hook reported it, or
+   *  undefined when none is known to be. Cleared by command_end, by
+   *  command_boundary and when the shell exits. */
+  running?: string
   /** The shell this pane runs when it takes no hook (its commands are not
    *  recorded), else null. Undefined until the pane has been spawned. */
   unhooked?: string | null
@@ -89,6 +94,15 @@ function disposePaneRuntime(id: string): void {
 }
 
 let tabCounter = 0
+
+// What a shell event does to "a command is running in this tab".
+const RUN_EFFECT = new Map<string, 'start' | 'stop'>([['command_start', 'start'], ['command_end', 'stop'], ['command_boundary', 'stop']])
+
+// A command for a dialog line: whitespace collapsed, cut at 80 characters.
+function oneLine(command: string): string {
+  const flat = command.replace(/\s+/g, ' ').trim()
+  return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat
+}
 
 const FONT_SIZE_KEY = 'redlog-terminal-fontsize'
 const SHELL_KEY = 'redlog-terminal-shell'
@@ -202,13 +216,29 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // Until the shell reports its name: the one the picker chose, else "Shell".
   const fallbackName = (tab: Tab): string => shells.find((s) => s.id === tab.shellId)?.label ?? t('terminal.shell')
 
+  // A tab with a command running asks before it closes; a second close while
+  // that question is open is ignored rather than asked again.
+  const confirming = useRef(false)
+
   const closeTab = useCallback(async (id: string) => {
-    // Terminal panes host live PTY sessions (with shell hook capturing every
-    // command), so closing one kills a child process and loses interactive
-    // state. That used to raise a confirm dialog on every close (audit P1
-    // #17), which is the wrong grade for it: §5.5 puts a dialog on the
-    // irreversible and this is not — the tab reopens in the same cwd. Close
-    // it, say so, and offer the way back for eight seconds.
+    // Closing a pane kills its PTY. An idle shell is not worth a dialog (audit
+    // P1 #17, §5.5): the tab reopens in the same cwd, so it closes, says so and
+    // offers the way back for eight seconds. A command that is still running
+    // is different — a killed scan does not come back — so only then does the
+    // operator confirm (D13, #870). Without a hook, or while recording is
+    // paused (a pause forgets what was running: main drops the end event),
+    // no command is known and the tab closes at once.
+    const running = tabs.find((t) => t.id === id)
+    if (running?.alive && running.running !== undefined) {
+      if (confirming.current) return
+      confirming.current = true
+      const ok = await confirmGraded({
+        title: t('terminal.closeRunningTitle'),
+        message: t('terminal.closeRunningBody', { command: oneLine(running.running) }),
+        confirmLabel: t('terminal.closeRunningConfirm')
+      }).finally(() => { confirming.current = false })
+      if (!ok) return
+    }
     const tab = tabs.find((t) => t.id === id)
     disposePaneRuntime(id)
     window.redlog.terminal.kill(id)
@@ -272,19 +302,29 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // is at most one per prompt.
   useEffect(() => {
     return window.redlog.events.onNewBatch((events) => {
-      const updates = events.flatMap((evt) => {
+      const shell = events.flatMap((evt) => {
         if (evt.agentType !== 'shell') return []
-        const d = evt.data as { subtype?: string; source?: string; terminalId?: string; cwd?: string; exit_code?: number }
-        return d.source === 'builtin-terminal' && d.subtype === 'command_end' && d.terminalId ? [d] : []
+        const d = evt.data as { subtype?: string; source?: string; terminalId?: string; cwd?: string; exit_code?: number; command?: string }
+        return d.source === 'builtin-terminal' && d.terminalId ? [d] : []
       })
-      if (!updates.length) return
+      const updates = shell.filter((d) => d.subtype === 'command_end')
+      // Whether a command is running: the last start / end / boundary for a
+      // terminal in this batch decides, in batch order.
+      const runState = shell.filter((d) => RUN_EFFECT.has(d.subtype ?? ''))
+      if (!updates.length && !runState.length) return
       setTabs((prev) => prev.map((tab) => {
         const d = updates.slice().reverse().find((update) => update.terminalId === tab.id)
+        const last = runState.slice().reverse().find((update) => update.terminalId === tab.id)
+        // Nothing is known while recording is paused (main drops the shell
+        // events then), and a start with no text has nothing to name.
+        const started = last && RUN_EFFECT.get(last.subtype ?? '') === 'start' && !tab.castPaused ? String(last.command ?? '').trim() : ''
+        const running = last ? (started || undefined) : tab.running
+        if (!d && running === tab.running) return tab
         return d
         // Split on either separator so a Windows `C:\Users\foo\proj` doesn't
         // render as one giant tab label. Audit P1-3 (WINDOWS_COMPAT_AUDIT.md).
-        ? { ...tab, cwd: d.cwd?.split(/[\\/]/).pop() || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
-        : tab
+        ? { ...tab, running, cwd: d.cwd?.split(/[\\/]/).pop() || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
+        : { ...tab, running }
       }))
     })
   }, [])
@@ -525,8 +565,8 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               shellId={tab.shellId}
               ended={tab.alive ? undefined : endedRecording(tab.castHistory ?? {})}
               onPid={(pid, shellLabel) => setTabs((prev) => prev.map((t) => t.id === tab.id ? withShell({ ...t, pid }, shellLabel, prev) : t))}
-              onCastState={(state) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, castRecording: state.recording, castTruncated: state.castTruncated, castPaused: state.paused, recordingReason: state.recordingReason, recordingError: state.recordingError, castHistory: recordCastState(tab.id, state) } : t))}
-              onExit={() => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, alive: false } : t))}
+              onCastState={(state) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, castRecording: state.recording, castTruncated: state.castTruncated, castPaused: state.paused, ...(state.paused ? { running: undefined } : {}), recordingReason: state.recordingReason, recordingError: state.recordingError, castHistory: recordCastState(tab.id, state) } : t))}
+              onExit={() => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, alive: false, running: undefined } : t))}
               onUnhooked={(shell) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, unhooked: shell } : t))}
               onSearchAddon={(addon) => { paneSearchRefs.current.set(tab.id, addon) }}
             />
