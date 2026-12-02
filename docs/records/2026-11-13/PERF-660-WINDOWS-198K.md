@@ -92,4 +92,6 @@
 
 量測腳本在 [`../2026-11-01/perf-audit-2026-11/`](../2026-11-01/perf-audit-2026-11/)：`measure-app.mjs create|project|export`、`seed-project.ts`、本次新增的 `bench-export-plan.ts`（預覽階段）與 `bench-snapshot-pages.ts`（逐頁成本）。
 
+**2026-12-02 補記：準備重跑。** `main@67878112` 合併進本分支之後，腳本改了三處才能在現在的版本上執行：`run.mjs` 改用 repo 建置用的 Vite 打包（原本 import 的 `esbuild` 已不在相依套件裡）；`seed-project.ts` 改成現在的 ingest 呼叫；`measure-app.mjs` 的專案列改回單擊（`dfeea6e5` 之後單擊就開啟）。重跑步驟在 [RERUN-198K.md](../2026-11-01/perf-audit-2026-11/RERUN-198K.md)。**新數字尚未取得**；上面各節仍然是 `72796837` 的數字，下面這一段說的也是當時的修改。
+
 本次對 `measure-app.mjs` 的修改：專案列要雙擊才會開啟（原本單擊，已過期）；`export` 新增主程序最長停頓、視窗最長 frame 間隔、成品 sha256／NDJSON 行數，以及選用的程序樹記憶體取樣（`PERF_TREE=1`；預設關閉，因為取樣本身會拖慢匯出）。

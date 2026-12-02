@@ -125,10 +125,13 @@ async function openView(page, view) {
   await page.waitForSelector(`[data-testid="view-root"][data-view="${view}"]`, { timeout: 60_000 })
 }
 
-// A row is selected by one click and opened by a double click (or Enter), since
-// the picker stopped opening on a single click.
+// One click on a row opens it, since dfeea6e5 (2026-11-18) put the open back on
+// the row's onClick (ProjectPicker.tsx:230). Never a double click here: the row
+// has no onDoubleClick, so the second click is a second call of that handler.
+// Today the picker's openPending guard (ProjectPicker.tsx:110) swallows it after
+// one extra state update; the script does not lean on that.
 async function openProjectRow(page, name) {
-  await page.locator('[data-testid="project-row"]', { hasText: name }).first().dblclick()
+  await page.locator('[data-testid="project-row"]', { hasText: name }).first().click()
 }
 
 async function waitPicker(page) {
