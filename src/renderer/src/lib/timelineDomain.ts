@@ -210,8 +210,11 @@ export function axisLabel(ts: number, i: number, ticks: number[], span: number):
 
 export function ioMark(e: RedLogEvent): { io: IoMark; fail: boolean } {
   if (e.agentType !== 'shell' || e.data?.subtype !== 'command_end') return { io: null, fail: false }
-  // 129–159 is the shell's 128 + N, not a failure (lib/commandStatus).
-  const fail = isFailedExit(Number(e.data?.exit_code ?? 0))
+  // 129–159 is the shell's 128 + N, not a failure (lib/commandStatus). The
+  // recorded value goes in as it is: `isFailedExit` answers for a number and
+  // for nothing else, so a row whose `exit_code` is not one is not a failure
+  // here either — the same answer every other surface gives it.
+  const fail = isFailedExit(e.data?.exit_code)
   // The reader's answer, so the notch and the detail never disagree: no notch
   // only for a command the producer says printed nothing.
   const state = commandOutputState(e.data as Record<string, unknown>)

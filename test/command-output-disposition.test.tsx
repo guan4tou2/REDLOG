@@ -76,6 +76,16 @@ describe('the track marks uncaptured output apart from no output', () => {
     for (const code of [1, 128, 160]) expect(ioMark(end(code)).fail, String(code)).toBe(true)
     expect(ioMark(end(130)).fail).toBe(false)
   })
+  // 2026-12-02: the mark reads the recorded value through the shared contract
+  // and does not convert it, so a row whose exit code is not a number is not a
+  // failure here either — the same answer every other surface gives it.
+  it('does not convert a non-numeric exit code into a failure', () => {
+    expect(ioMark(ev({ ...base, exit_code: '1' })).fail).toBe(false)
+    expect(ioMark(ev({ ...base, exit_code: 1 })).fail).toBe(true)
+    expect(ioMark(ev({ ...base, exit_code: 130 })).fail).toBe(false)
+    const { exit_code: _omitted, ...noCode } = base
+    expect(ioMark(ev(noCode)).fail).toBe(false)
+  })
 })
 
 describe('the swim-lane dot says the shell convention for a signal exit', () => {
