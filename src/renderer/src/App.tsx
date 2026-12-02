@@ -56,7 +56,7 @@ import { QUICK_SHOT_ACCELERATOR, formatAccelerator } from './lib/shortcuts'
 import { Camera, FilePlus } from 'lucide-react'
 import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
-import { currentTrail, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
+import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
 import { ReturnTrail } from './components/ReturnTrail'
 
 // Extracted components
@@ -168,8 +168,9 @@ export default function App(): JSX.Element {
     return window.redlog.app.onUpdateOutcomeReady(say)
   }, [])
 
-  // Every link, the palette, the sidebar and the status bar go through here,
-  // so a target that names a Settings page opens that page.
+  // Every page move — the sidebar, ⌘-number, the palette's pages — goes through
+  // here, so a target that names a Settings page opens that page. It ends the
+  // way back; a link inside a page goes through `jump` below instead.
   const [readingRequest, setReadingRequest] = useState<{ mode: 'io' | 'ai'; at: number } | null>(null)
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
@@ -197,6 +198,28 @@ export default function App(): JSX.Element {
   const openInTimelineRef = useRef(openInTimeline)
   useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
   const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
+
+  // A link inside the page on screen to another page (Targets → Activity, a
+  // page's link to a Settings page, the status bar): the way back is kept, as
+  // for the jumps to the Timeline, and so is the page it was made from.
+  const jump = useCallback((target: string): void => {
+    const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
+    const destination = next === 'transcript' ? 'search' : next
+    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
+    if (destination === view) return
+    const base = currentTrail(trail, view)
+    const nextTrail = trailTo(trail, view, destination)
+    setTrail(nextTrail)
+    // Continuing a trail keeps its origin; a new one keeps this page.
+    if (base.length > 0 && nextTrail[0] === base[0]) setKept((k) => (k && nextTrail[0] === k.view ? k : null))
+    else setKept(keepOnJump(view, projectId, originRoots.current[view]))
+    setFocusEvent(null)
+    setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
+    setView(destination as View)
+  }, [view, trail, projectId])
+  // The Dashboard mixes page moves with links to Settings: only the links keep
+  // the way back.
+  const link = useCallback((target: string): void => (parseTarget(target).settingsPage ? jump(target) : navigate(target)), [jump, navigate])
 
   // Stitch 05: from an event on the Timeline to the activity that holds it.
   // The Activity workspace already answers `event:<id>` (the condition
@@ -261,9 +284,7 @@ export default function App(): JSX.Element {
   // Cmd+[ / Alt+Left goes back, as in a browser: only while there is somewhere
   // to go back to, and never while the operator is typing.
   useEffect(() => {
-    // From the Timeline to its Activity and back is the one route that lands on
-    // the Activity page; every other back lands on the Timeline.
-    if (!backFrom || (view !== 'timeline' && !(view === 'search' && backFrom === 'timeline'))) return
+    if (!backFrom) return
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
       if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
@@ -330,7 +351,7 @@ export default function App(): JSX.Element {
   // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
-  useAppShortcuts(project, view, navigate, setPaletteOpen, t)
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump)
 
   if (restoring) {
     return (
@@ -447,10 +468,10 @@ export default function App(): JSX.Element {
             {/* §10: one export control, in the shell rather than six places.
                 Its scope is an option, not a location. */}
             <ControlBoundary name={t('export.title')}>
-              <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={() => navigate(settingsTarget('scope'))} />
+              <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={() => jump(settingsTarget('scope'))} />
             </ControlBoundary>
             <ControlBoundary name={t('browser.launch')}>
-              <LaunchBrowserButton onNavigate={navigate} />
+              <LaunchBrowserButton onNavigate={link} />
             </ControlBoundary>
             {/* The evidence verbs sit together (UI/UX audit F8): screenshot and
                 add-file used to be reachable only from ⌘K. */}
@@ -501,15 +522,14 @@ export default function App(): JSX.Element {
 
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
-          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => navigate(settingsTarget('scope'))} />}
+          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
           {(view==='evidence'||view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
           {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={navigate} firstRun={firstRunActive} projectName={project.name} />}
+            {view === 'dashboard' && <DashboardView onNavigate={link} firstRun={firstRunActive} projectName={project.name} />}
             {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
-            {view === 'search' && backFrom === 'timeline' && <ReturnTrail testId="activity-return" steps={steps} onGoTo={goTo} />}
-            {view === 'timeline' && backFrom && <ReturnTrail testId="timeline-return" steps={steps} onGoTo={goTo} />}
+            {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
@@ -520,11 +540,11 @@ export default function App(): JSX.Element {
               The arrival counter: a jump in from another page opens a new Timeline
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
-          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
+          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
           {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimelineNow} />}
           {origin('screenshots', <ScreenshotsView />)}
-          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} />)}
-          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => navigate(settingsTarget('scope', { candidate }))} />)}
+          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
+          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}
           {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
           {origin('bookmarks', <BookmarksView active={view === 'bookmarks'} onOpenInTimeline={(ts) => openInTimeline('', ts)} />)}
           </div>
@@ -539,6 +559,7 @@ export default function App(): JSX.Element {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onNavigate={navigate}
+        onJump={jump}
         onOpenEvent={openInTimelineNow}
         recording={recordingOn}
         onProjectClosed={() => setProject(null)}

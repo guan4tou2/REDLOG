@@ -93,12 +93,12 @@ describe('the capture issue the status bar raises', () => {
   it('names the failing source\'s settings row, and the bar\'s counter goes there', async () => {
     installBridge([ready('terminal'), failed('screenshot')])
     const heard = vi.fn()
-    const listen = (e: Event): void => heard((e as CustomEvent<string>).detail)
+    const listen = (e: Event): void => heard((e as CustomEvent<{ target: string; jump: boolean }>).detail)
     window.addEventListener('redlog:navigate', listen)
     render(<I18nProvider><StatusBar /></I18nProvider>)
     await waitFor(() => expect(snapshotIssues().find((i) => i.id === 'capture')?.view).toBe('settings/captureControl?source=screenshot'))
     fireEvent.click(await screen.findByTestId('status-bar-attention'))
-    expect(heard).toHaveBeenCalledWith('settings/captureControl?source=screenshot')
+    expect(heard).toHaveBeenCalledWith({ target: 'settings/captureControl?source=screenshot', jump: true })
     window.removeEventListener('redlog:navigate', listen)
   })
 

@@ -9,7 +9,7 @@ import { useAppCounts } from '../lib/useAppCounts'
 import { integrityFault } from '../lib/integrityPulse'
 import { scopeIssue } from '../lib/scopeIssue'
 import { captureIssueView, dashboardCaptureFailure } from '../lib/captureIssue'
-import { settingsTarget } from '../lib/navigation'
+import { settingsTarget, requestJump } from '../lib/navigation'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
@@ -315,7 +315,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
       {attention.length > 0 && (
         <button
           data-testid="status-bar-attention"
-          onClick={() => { const v = attention[0]?.view; if (v) window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: v })) }}
+          onClick={() => { const v = attention[0]?.view; if (v) requestJump(v) }}
           title={attention.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
           className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-danger hover:bg-redlog-danger/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-danger/40"
         >
@@ -326,7 +326,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
       {pending.length > 0 && (
         <button
           data-testid="status-bar-pending"
-          onClick={() => { const v = pending[0]?.view; if (v) window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: v })) }}
+          onClick={() => { const v = pending[0]?.view; if (v) requestJump(v) }}
           title={pending.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
           className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40"
         >
@@ -455,7 +455,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         type="button"
         data-testid="status-bar-scope"
         // Observations open the tab that lists them; every other state, the rules.
-        onClick={() => window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: scopeObservations > 0 ? 'scope' : settingsTarget('scope') }))}
+        onClick={() => requestJump(scopeObservations > 0 ? 'scope' : settingsTarget('scope'))}
         title={t(scopeObservations > 0 ? 'targetsScope.scopeTab' : 'statusBar.scopeOpen')}
         aria-label={t(scopeObservations > 0 ? 'targetsScope.scopeTab' : 'statusBar.scopeOpen')}
         // min-w/min-h: at 800×600/150% the bar squeezes labels away and this

@@ -61,8 +61,10 @@ afterEach(() => {
 function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
   onNavigate: ReturnType<typeof vi.fn>
   onClose: ReturnType<typeof vi.fn>
+  onJump: ReturnType<typeof vi.fn>
 } {
   const onNavigate = vi.fn()
+  const onJump = vi.fn()
   const onClose = vi.fn()
   render(
     <I18nProvider>
@@ -70,13 +72,14 @@ function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
         open
         onClose={onClose}
         onNavigate={onNavigate}
+        onJump={onJump}
         onOpenEvent={vi.fn()}
         recording
         {...props}
       />
     </I18nProvider>
   )
-  return { onNavigate, onClose }
+  return { onNavigate, onClose, onJump }
 }
 
 const type = (value: string): void => {
@@ -466,13 +469,15 @@ describe('settings in the palette', () => {
 
   it('finds a setting by its text and opens its page', async () => {
     expect(hit, 'fixture: some setting text contains "proxy"').toBeTruthy()
-    const { onNavigate } = open()
+    const { onNavigate, onJump } = open()
     type('proxy')
     const rows = (await screen.findAllByRole('option')).filter((o) => o.getAttribute('data-kind') === 'setting')
     expect(rows.length).toBeGreaterThan(0)
     expect(rows[0].querySelector('[data-testid="palette-where"]')?.textContent).toBe('Setting')
     fireEvent.click(rows[0])
-    expect(onNavigate).toHaveBeenCalledWith(expect.stringMatching(/^settings\/[A-Za-z]+/))
+    // A setting found by its text is a link into the page on screen: the way back is kept.
+    expect(onJump).toHaveBeenCalledWith(expect.stringMatching(/^settings\/[A-Za-z]+/))
+    expect(onNavigate).not.toHaveBeenCalled()
   })
 
   it('does not search settings for one character', async () => {
