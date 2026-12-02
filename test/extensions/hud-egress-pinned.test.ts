@@ -3,7 +3,7 @@
 //
 // The path is IPSignalProducer (reads the address, keeps the state the HUD and
 // the status bar show) -> AlertBus -> IPPolicy (classifies, and decides whether
-// a verdict is new: policies.ts `evaluate`, the dedup at lines 85-94) ->
+// a verdict is new: policies.ts `evaluate`, the dedup there) ->
 // ChainEmitter (writes `system.ip_verdict`). Spec 076 does not change any of
 // it, but it moves the sources that feed the base layer, and an operator whose
 // HUD turned stale or stopped writing verdicts would find out in the field.
@@ -22,9 +22,9 @@
 //   settling        a different address has been seen but not yet confirmed 3
 //                   times; the verdict stays on the old address
 // And the timing of the write, which is the part that surprises: a verdict is
-// written when its value changes, AND on every tick while it is stale or
-// settling, because evaluate() does not dedup those. A HUD left unplugged for an
-// hour therefore writes one `ip_verdict` row per interval. Pinned as it is.
+// written when its value changes, AND once when a stale or settling episode
+// starts. Ticks that repeat the same state write nothing, so a HUD left
+// unplugged for an hour writes one `ip_verdict` row, not one per interval (#869).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ writes: [] as Array<{ agentType: string; data: Record<string, unknown> }> }))
@@ -127,7 +127,7 @@ describe('IPSignalProducer state words and ip_verdict writes (Spec 076 T004)', (
     expect(written()).toEqual([])
   })
 
-  it('a failed read: stale, the address and its read time stay, and a verdict is written on EVERY stale tick', async () => {
+  it('a failed read: stale, the address and its read time stay, and a verdict is written on the first stale tick only', async () => {
     answers = [{ ip: SAFE }, 'fail']
     const p = build()
     await begin(p)
@@ -137,12 +137,9 @@ describe('IPSignalProducer state words and ip_verdict writes (Spec 076 T004)', (
     expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true }])
     await tick()
     await tick()
-    // Not deduped: stale verdicts are written each tick. externalReadAt did not move.
+    // Deduped: the stale state is already written. externalReadAt did not move.
     expect(snapshot(p)).toMatchObject({ readAtS: 0, stale: true })
-    expect(written()).toEqual([
-      { subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true },
-      { subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true }
-    ])
+    expect(written()).toEqual([])
   })
 
   it('recovery on the same address: stale clears, read time moves, the verdict comes back once', async () => {
@@ -158,7 +155,7 @@ describe('IPSignalProducer state words and ip_verdict writes (Spec 076 T004)', (
     expect(written()).toEqual([])
   })
 
-  it('a new address: settling for two reads (old address kept, read time frozen, a verdict each tick), promoted on the third', async () => {
+  it('a new address: settling for two reads (old address kept, read time frozen, a verdict on the first), promoted on the third', async () => {
     answers = [{ ip: SAFE }, { ip: EXPOSED }]
     const p = build()
     await begin(p)
@@ -168,14 +165,14 @@ describe('IPSignalProducer state words and ip_verdict writes (Spec 076 T004)', (
     expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'safe', authority: 'fact', severity: 'clean', settling: true }])
     await tick()
     expect(snapshot(p)).toMatchObject({ external: SAFE, readAtS: 0, settling: true })
-    expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'safe', authority: 'fact', severity: 'clean', settling: true }])
+    expect(written()).toEqual([])
     await tick()
     // Promoted: the new address is stable, read now (30 s), and it is exposed.
     expect(snapshot(p)).toEqual({ external: EXPOSED, readAtS: 30, stale: false, settling: false, error: null })
     expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'exposed', authority: 'fact', severity: 'critical' }])
   })
 
-  it('the old address returning mid-settle drops the candidate: settling clears, no verdict beyond the settling ones', async () => {
+  it('the old address returning mid-settle drops the candidate: settling clears, no verdict beyond the first settling one', async () => {
     answers = [{ ip: SAFE }, { ip: EXPOSED }, { ip: SAFE }]
     const p = build()
     await begin(p)
@@ -198,14 +195,25 @@ describe('IPSignalProducer state words and ip_verdict writes (Spec 076 T004)', (
     expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true }])
   })
 
-  it('offline (air-gap): never reads, stale from the first tick, externalReadAt stays 0, a verdict each tick', async () => {
+  it('offline (air-gap): never reads, stale from the first tick, externalReadAt stays 0, one verdict in all', async () => {
     const p = build()
     p.configure({ offline: true })
     await begin(p)
     expect(snapshot(p)).toEqual({ external: null, readAtS: 0, stale: true, settling: false, error: 'offline (air-gap)' })
     expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true }])
     await tick()
-    expect(written()).toHaveLength(1)
+    await tick()
+    expect(written()).toEqual([])
+  })
+
+  it('30 failed reads in a row write exactly one ip_verdict row', async () => {
+    answers = [{ ip: SAFE }, 'fail']
+    const p = build()
+    await begin(p)
+    written()
+    for (let i = 0; i < 30; i++) await tick()
+    expect(snapshot(p)).toMatchObject({ stale: true })
+    expect(written()).toEqual([{ subtype: 'ip_verdict', kind: 'unknown', authority: 'unknown', severity: 'notice', stale: true }])
   })
 
   it('the write happens inside the tick that read it: no verdict is pending after a tick completes', async () => {

@@ -116,10 +116,10 @@ const LOGGED_TIER: ReadonlySet<string> = new Set([
 
 // Design doc §4.1 hedged a `system.ip_verdict` special case that would route
 // heartbeat "unchanged" ticks to the logged tier. That branch is DEAD in
-// practice: `IPPolicy.evaluate` at src/core/alert/policies.ts:143 dedups
+// practice: `IPPolicy.evaluate` (src/core/alert/policies.ts) dedups
 // unchanged verdicts and returns `[]`, so no `ip_verdict` event with
 // `ip_verdict_kind === 'unchanged'` is ever emitted — the surface only
-// writes real state changes. Every emitted ip_verdict is chain-worthy;
+// writes real state changes (a new value, or a stale or settling run starting). Every emitted ip_verdict is chain-worthy;
 // the default fallback below routes it correctly. If a future policy
 // starts emitting explicit heartbeat ticks, re-add the special case
 // alongside the emitter change and cover it with an end-to-end test.

@@ -71,7 +71,12 @@ export interface IPPolicyConfig {
 export class IPPolicy implements Policy {
   readonly name = 'ip'
   private cfg: IPPolicyConfig = { safeIps: [], exposedIps: [] }
-  private lastEmitted: IPVerdictKind | null = null  // dedup — only emit when changed
+  // Dedup state — what the last judged reading said. `lastEmitted` is the base
+  // value; the two flags are the modifiers that were on, so a stale or settling
+  // run is written when it starts and not on every tick it continues.
+  private lastEmitted: IPVerdictKind | null = null
+  private lastStale = false
+  private lastSettling = false
 
   configure(next: Partial<IPPolicyConfig>): void {
     if (next.safeIps) this.cfg.safeIps = next.safeIps
@@ -80,21 +85,34 @@ export class IPPolicy implements Policy {
     // even if the address happens to land the same verdict, so operators
     // see the effect of their config edit.
     this.lastEmitted = null
+    this.lastStale = false
+    this.lastSettling = false
   }
 
   evaluate(signal: Signal): Verdict[] {
     if (signal.kind !== 'ip_change') return []
     const verdict = this.classify(signal)
-    // Dedup: don't emit if the verdict value + modifiers haven't changed.
-    // Note: modifiers (settling/stale/listConflict) live on the verdict
-    // but not in the dedup key — a modifier-only change (e.g. settling
-    // → false) is not a state change worth chain-logging.
-    if (verdict.value === this.lastEmitted && !verdict.settling && !verdict.stale) return []
+    // Dedup: emit when the value changes, or when stale / settling turns ON.
+    // A run that stays stale or settling is one state and is written once. A
+    // modifier turning OFF with the same value is not a state change worth
+    // chain-logging, but it is forgotten here, so the next episode emits again.
+    const stale = verdict.stale === true
+    const settling = verdict.settling === true
+    const changed = verdict.value !== this.lastEmitted
+      || (stale && !this.lastStale)
+      || (settling && !this.lastSettling)
+    this.lastStale = stale
+    this.lastSettling = settling
+    if (!changed) return []
     this.lastEmitted = verdict.value
     return [{ kind: 'ip', ...verdict }]
   }
 
-  reset(): void { this.lastEmitted = null }
+  reset(): void {
+    this.lastEmitted = null
+    this.lastStale = false
+    this.lastSettling = false
+  }
 
   private classify(s: IPChangeSignal): IPVerdict {
     const ip = s.external

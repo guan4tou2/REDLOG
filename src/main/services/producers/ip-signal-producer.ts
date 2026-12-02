@@ -295,8 +295,9 @@ export class IPSignalProducer {
         }
       }
     }
-    // Emit every tick — IPPolicy dedups verdicts, so an unchanged address
-    // costs one bus.dispatch + one policy no-op. The per-tick emit is
+    // Dispatch every tick — IPPolicy dedups verdicts (a stale or settling run
+    // is written once, when it starts), so an unchanged state costs one
+    // bus.dispatch + one policy no-op. The per-tick dispatch is
     // what lets the StatusBar/HUD refresh `lastCheck`/`link` without a
     // separate polling loop.
     this.dispatch()
