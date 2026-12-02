@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CommandEndDetail, AgentTurnDetail } from '../src/renderer/src/components/TimelineEventDetails'
 import { HttpDetail } from '../src/renderer/src/components/HttpDetail'
 import { ActivityReader } from '../src/renderer/src/components/ActivityReader'
@@ -86,4 +86,47 @@ it('shows the saved chunks in a streamed command reader', async () => {
   expect(await screen.findByText(/first saved chunk.*next saved chunk/s)).toBeTruthy()
   expect(commandOutputState(commandData)).toBe('saved')
   expect(screen.queryByText('content.status.not-captured')).toBeNull()
+})
+
+// A tool result in the Timeline's AI detail is the agent's own report; the
+// Reader's field picker says so (content.field.output_agent), not "output".
+it('labels the saved output of an AI tool result in the Timeline as the agent\'s report', async () => {
+  ;(window as any).redlog = {
+    content: { list: vi.fn().mockResolvedValue({ ok: true, value: [{ field: 'output', status: 'available', bytes: 4, format: 'utf8', capture: 'unknown',
+      ref: { projectId: 'p', eventId: 'e', field: 'output', version: 'v' } }] }),
+      read: vi.fn().mockResolvedValue({ ok: true, value: { offset: 0, end: 4, total: 4, text: 'done', format: 'utf8', hasMore: false, nextCursor: null } }) },
+    events: {}
+  }
+  render(<AgentTurnDetail projectId="p" eventId="e" data={{ subtype: 'tool_result' }} reader={{ mode: 'inline', setMode: vi.fn() }} />)
+  const picker = await screen.findByRole('combobox')
+  expect(picker.textContent).toContain('content.field.output_agent')
+})
+
+// The anchor stores no agent type, so a marked fragment finds out at render time
+// from the anchored event. A failed lookup must not stop the evidence opening.
+it('labels a marked fragment as the agent\'s report only when its event is an agent\'s', async () => {
+  const { ContentAnchorView } = await import('../src/renderer/src/components/ContentAnchorView')
+  const anchor = { v: 1, coordinate: 'utf8-bytes', sha256: 'h', start: 0, end: 4,
+    ref: { projectId: 'p', eventId: 'e', field: 'output', version: 'v' } } as any
+  const field = { field: 'output', status: 'available', bytes: 4, format: 'utf8', capture: 'unknown', ref: anchor.ref }
+  const lookups: Array<[string, () => Promise<unknown>]> = [
+    ['agent', async () => [{ id: 'e', agentType: 'agent' }]],
+    ['shell', async () => [{ id: 'e', agentType: 'shell' }]],
+    ['none', async () => []],
+    ['rejects', async () => { throw new Error('offline') }]
+  ]
+  for (const [name, getById] of lookups) {
+    ;(window as any).redlog = {
+      content: { resolveAnchor: vi.fn().mockResolvedValue({ ok: true, value: { text: 'done' } }),
+        list: vi.fn().mockResolvedValue({ ok: true, value: [field] }),
+        read: vi.fn().mockResolvedValue({ ok: true, value: { offset: 0, end: 4, total: 4, text: 'done', format: 'utf8', hasMore: false, nextCursor: null } }) },
+      events: { getById: vi.fn(getById) }
+    }
+    render(<ContentAnchorView anchor={anchor} />)
+    fireEvent.click(screen.getByText('content.openFragment'))
+    const picker = await screen.findByRole('combobox')
+    expect(picker.textContent, name).toBe(name === 'agent' ? 'content.field.output_agent' : 'content.field.output')
+    expect((window as any).redlog.events.getById).toHaveBeenCalledWith(['e'])
+    cleanup()
+  }
 })

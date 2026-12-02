@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
+import { ROW_GRID } from '../src/renderer/src/components/ActivityRow'
 
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, unknown>) => v ? `${k} ${JSON.stringify(v)}` : k }) }))
 vi.mock('../src/renderer/src/components/CopyButton', () => ({ CopyButton: ({ text }: { text: string }) => <button>{text}</button> }))
@@ -206,4 +207,19 @@ it('keeps the result on one line, with the full state as its title and accessibl
   expect(cell.getAttribute('title')).toBe('activity.result.ended')
   expect(cell.querySelector('[aria-hidden="true"]')?.textContent).toBe('activity.result.endedShort')
   expect(cell.querySelector('.sr-only')?.textContent).toBe('activity.result.ended')
+})
+
+// "Claude Code" was cut to "Claude C…" in a 72px column. jsdom has no layout, so
+// this pins the template the list row and the Reader's copy of it share, and the
+// last column's width in both of its forms; that the name fits is not shown here.
+it('gives the source column room for "Claude Code" in the one grid every row shares', async () => {
+  mount([summary('a', { kind: 'tool', toolAction: 'bash', provider: 'claude-code' })])
+  const row = await screen.findByTestId('activity-row')
+  const source = screen.getByTestId('activity-row-source')
+  expect(source.textContent).toBe('Claude Code')
+  expect(source.getAttribute('title')).toBe('Claude Code')
+  expect(row.className).toContain(ROW_GRID)
+  const [narrow, wide] = ROW_GRID.split(' @min-[720px]:')
+  expect(narrow).toMatch(/_96px\]$/)
+  expect(wide).toMatch(/_96px\]$/)
 })
