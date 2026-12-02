@@ -11,6 +11,7 @@ import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import en from '../src/renderer/src/i18n/en.json'
 import { installTimelineBridge, makeEvent, page, type TimelineBridge } from './helpers/timeline-bridge'
+import type { RedLogEvent } from '../src/core/db/event-types'
 
 // Spec 078 S1: in the standard mode, one row per terminal under the event
 // row, holding the label and each command's line. S1 is deliberately
@@ -349,9 +350,15 @@ describe('S2 mark rendering', () => {
     cmd('s', T0, 'command_start', 'ta', 'c1', 'cat\n  config.php\u202e'),
     ...open ? [] : [cmd('e', T0 + 42 * S, 'command_end', 'ta', 'c1', 'cat\n  config.php\u202e', { exit_code: exitCode, ...extra })]
   ])
-  function draw(set: ReturnType<typeof setFor>, trackW = 1000, scale = 1, overlays: Pick<TimelineCommandTracksProps, 'badgesById'> = {}) {
+  function draw(set: ReturnType<typeof setFor>, trackW = 1000, scale = 1, overlays: Pick<TimelineCommandTracksProps, 'badgesById'> = {}, rows?: RedLogEvent[]) {
     const marks = layoutIntervalMarks({ set, rowOf: new Map([['terminal:ta', 1]]), toX: (ts) => 100 + (ts - T0) / 1000 * scale, trackW, laneH: 44, clusterPx: 14, endsMayBeMissing: false })
-    return render(<I18nProvider><TimelineCommandTracks set={set} marks={marks} order={['terminal:ta']} rows={{ first: 0, last: 3 }} laneH={44} trackW={trackW} scrollLeft={0} builtinLabel={(id) => id} {...overlays} /></I18nProvider>)
+    // The io ring and the signal hint both read the command's own end row, so a
+    // test that has the real rows hands them over. Otherwise a synthetic pair
+    // stands in, carrying `zsh`, which the existing SIGINT case relies on.
+    const eventsById = rows
+      ? new Map(rows.map((e) => [e.id, e]))
+      : new Map(set.intervals.flatMap((iv) => iv.memberIds).map((id) => [id, set.intervals[0].endId === id ? cmd(id, T0 + 42 * S, 'command_end', 'ta', 'c1', 'x', { exit_code: set.intervals[0].exitCode }) : cmd(id, T0, 'command_start', 'ta', 'c1', 'x')]))
+    return render(<I18nProvider><TimelineCommandTracks set={set} marks={marks} order={['terminal:ta']} rows={{ first: 0, last: 3 }} laneH={44} trackW={trackW} scrollLeft={0} builtinLabel={(id) => id} eventsById={eventsById} {...overlays} /></I18nProvider>)
   }
   it('success uses a filled bar, failure a cross with exit code, no result a hollow bar, open no end', () => {
     for (const [code, open, shape] of [[0, false, 'filled-bar'], [2, false, 'cross'], [null, false, 'hollow-bar'], [null, true, null]] as const) {
@@ -360,6 +367,67 @@ describe('S2 mark rendering', () => {
       if (code === 2) expect(r.container.querySelector('[data-testid="timeline-exit-code"]')?.textContent).toBe('2')
       r.unmount()
     }
+  })
+  // 2026-12-02: a signal-range exit is not drawn as a failure. It takes the
+  // filled bar a success gets, still prints its code, and says the shell
+  // convention in the title — only for a shell RedLog knows.
+  it('draws a signal-range exit as a success shape with its code and the convention in the title', () => {
+    const r = draw(setFor(130))
+    expect(r.container.querySelector('[data-end-shape]')?.getAttribute('data-end-shape')).toBe('filled-bar')
+    expect(r.container.querySelector('[data-testid="timeline-exit-code"]')?.textContent).toBe('130')
+    const title = r.container.querySelector('[data-testid="timeline-interval-mark"]')?.getAttribute('title') ?? ''
+    expect(title).toContain('SIGINT')
+    expect(title).not.toContain('exit != 0')
+    expect(r.container.querySelector('[data-interval-io] .border-redlog-warn'), 'no failure ring').toBeNull()
+    r.unmount()
+  })
+  it('rings a failure in amber, not danger red', () => {
+    const r = draw(setFor(2))
+    expect(r.container.querySelector('[data-interval-io] .border-redlog-warn'), 'the ring is amber').not.toBeNull()
+    expect(r.container.querySelectorAll('.border-redlog-danger'), 'nothing is danger red').toHaveLength(0)
+    r.unmount()
+  })
+  // 2026-12-02: a track is one terminal id, and a nested shell inherits it, so
+  // one track can hold zsh and later PowerShell. The hint must come from the
+  // command's own end row, not from the track's earliest one.
+  it('takes the hint from the command\'s own end row, not the track\'s first', () => {
+    const rows = [
+      cmd('z1s', T0, 'command_start', 'ta', 'c1', 'id', { shell: 'zsh' }),
+      cmd('z1e', T0 + 2 * S, 'command_end', 'ta', 'c1', 'id', { shell: 'zsh', exit_code: 0 }),
+      cmd('p1s', T0 + 400 * S, 'command_start', 'ta', 'c2', 'Get-Item .', { shell: 'powershell' }),
+      cmd('p1e', T0 + 402 * S, 'command_end', 'ta', 'c2', 'Get-Item .', { shell: 'powershell', exit_code: 130 })
+    ]
+    const r = draw(buildCommandIntervals(rows), 1000, 1, {}, rows)
+    const titles = [...r.container.querySelectorAll('[data-testid="timeline-interval-mark"]')].map((m) => m.getAttribute('title') ?? '')
+    const ps = titles.find((x) => x.includes('exit 130')) ?? ''
+    expect(ps, 'the PowerShell command is its own mark').toContain('exit 130')
+    expect(ps).not.toContain('SIGINT')
+    r.unmount()
+  })
+  it('gives a zsh command its hint even when the track began in PowerShell', () => {
+    const rows = [
+      cmd('p1s', T0, 'command_start', 'ta', 'c1', 'Get-Item .', { shell: 'powershell' }),
+      cmd('p1e', T0 + 2 * S, 'command_end', 'ta', 'c1', 'Get-Item .', { shell: 'powershell', exit_code: 0 }),
+      cmd('z1s', T0 + 400 * S, 'command_start', 'ta', 'c2', 'sleep 9', { shell: 'zsh' }),
+      cmd('z1e', T0 + 402 * S, 'command_end', 'ta', 'c2', 'sleep 9', { shell: 'zsh', exit_code: 130 })
+    ]
+    const r = draw(buildCommandIntervals(rows), 1000, 1, {}, rows)
+    const titles = [...r.container.querySelectorAll('[data-testid="timeline-interval-mark"]')].map((m) => m.getAttribute('title') ?? '')
+    const zsh = titles.find((x) => x.includes('exit 130')) ?? ''
+    expect(zsh, 'the zsh command is its own mark').toContain('exit 130')
+    expect(zsh).toContain('SIGINT')
+    r.unmount()
+  })
+  it('says nothing about a signal for a shell it does not know', () => {
+    const rows = [
+      cmd('s', T0, 'command_start', 'ta', 'c1', 'cat config.php', { shell: 'powershell' }),
+      cmd('e', T0 + 42 * S, 'command_end', 'ta', 'c1', 'cat config.php', { shell: 'powershell', exit_code: 130 })
+    ]
+    const r = draw(buildCommandIntervals(rows), 1000, 1, {}, rows)
+    const title = r.container.querySelector('[data-testid="timeline-interval-mark"]')?.getAttribute('title') ?? ''
+    expect(title).toContain('exit 130')
+    expect(title).not.toContain('SIGINT')
+    r.unmount()
   })
   it('omits a failure exit code when fewer than 20px remain but keeps it in the title', () => {
     const r = draw(setFor(2), 160)

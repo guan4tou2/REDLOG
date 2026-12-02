@@ -1,8 +1,9 @@
 import { MARK_HIT_PX } from './timelineGeometry'
+import { isSignalExit } from './commandStatus'
 import type { TimelineInterval, TimelineIntervalSet } from './timelineIntervals'
 
 export type IntervalStartCap = 'mark' | 'unloaded'
-export type IntervalEndCap = 'ok' | 'failed' | 'no-result' | 'open' | 'open-stub'
+export type IntervalEndCap = 'ok' | 'signal' | 'failed' | 'no-result' | 'open' | 'open-stub'
 
 export interface IntervalMark {
   key: string
@@ -20,7 +21,7 @@ export interface IntervalMark {
   /** span／point 為 1 段；cluster 為 n 段，依起點排序。 */
   intervals: readonly TimelineInterval[]
   startCap: IntervalStartCap
-  /** cluster 取成員中最需要注意的：failed > open > no-result > ok。 */
+  /** cluster 取成員中最需要注意的：failed > open > no-result > ok；signal 與 ok 同級，不單獨引起注意。 */
   endCap: IntervalEndCap
   failed: number
   open: number
@@ -53,12 +54,14 @@ export const COUNT_OVER_DOT_PX = 12
 
 // The set is plain data; neither layout nor viewport filtering reads events.
 interface WorkingMark { mark: IntervalMark; unionEnd: number }
-const rank: Record<IntervalEndCap, number> = { ok: 0, 'no-result': 1, open: 2, 'open-stub': 2, failed: 3 }
+const rank: Record<IntervalEndCap, number> = { ok: 0, signal: 0, 'no-result': 1, open: 2, 'open-stub': 2, failed: 3 }
 
 function capOf(iv: TimelineInterval, missing: boolean): IntervalEndCap {
   if (iv.endBasis === 'open') return missing ? 'open-stub' : 'open'
   if (iv.endBasis === 'superseded' || iv.exitCode === null) return 'no-result'
-  return iv.exitCode === 0 ? 'ok' : 'failed'
+  if (iv.exitCode === 0) return 'ok'
+  // 129–159 是 shell 慣例的 128 + N，不畫成失敗（lib/commandStatus）。
+  return isSignalExit(iv.exitCode) ? 'signal' : 'failed'
 }
 
 function merge(target: WorkingMark, other: WorkingMark): void {

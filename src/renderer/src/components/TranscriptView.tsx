@@ -113,6 +113,8 @@ interface Block {
   meta?: string
   /** a finished command's exit code, when known */
   exitCode?: number | null
+  /** the shell the command ran in, as recorded; absent when the row has none */
+  shell?: string
   events: Ev[]
 }
 
@@ -248,6 +250,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
         inlinePrefix,
         meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${mergedOutput(d) ? ` · ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
         exitCode: exit,
+        shell: typeof d.shell === 'string' ? d.shell : undefined,
         events: [e]
       })
       continue
@@ -921,7 +924,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 {b.meta && (
                   <span
                     data-testid="transcript-meta"
-                    title={exitSignalHint(b.exitCode, t)}
+                    title={exitSignalHint(b.exitCode, t, b.shell)}
                     className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-amber-400' : 'text-redlog-text-faint'}`}
                   >{b.meta}</span>
                 )}

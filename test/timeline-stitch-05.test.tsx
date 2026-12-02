@@ -64,6 +64,19 @@ describe('card rail', () => {
     expect(results[0].textContent).toContain('1.5s')
   })
 
+  // 2026-12-02: a signal-range code says the shell convention on its first meta
+  // span, for a shell RedLog knows; any other shell says nothing.
+  it('titles a signal-range exit with the convention, and only for bash or zsh', () => {
+    for (const [shell, hint] of [['zsh', true], ['powershell', false], [undefined, false]] as const) {
+      drawLog([ev('a', 'shell', { subtype: 'command_end', command: 'sleep 9', exit_code: 130, shell })])
+      const first = screen.getAllByTestId('rail-card-meta')[0].querySelector('span')
+      const title = first?.getAttribute('title') ?? null
+      if (hint) expect(title, String(shell)).toMatch(/^activity\.result\.signalNamed/)
+      else expect(title, String(shell)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('draws the events in the order given (oldest first) and carries no roving tab stop', () => {
     drawLog([shell('first', 1_000), shell('second', 2_000)])
     const cards = screen.getAllByTestId('rail-card')

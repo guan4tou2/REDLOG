@@ -65,7 +65,7 @@ import {
   LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS, COUNT_BADGE,
   type PluginEventType, type DotShape, IO_MARK_COLOR,
   displayTs, toLane, binarySearchInsert,
-  axisLabel, ioMark, dotShape, shapeTitle, ioTitle,
+  axisLabel, ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
   subagentIndentPx, SESSION_BAND_LABEL_COLOR
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
@@ -2838,7 +2838,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                         transition: 'opacity 120ms ease'
                       }}
                       title={single
-                        ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}`
+                        ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
                         : `${c.events.length} ${t('timeline.title')} · ${formatTime(c.events[0].timestamp, { seconds: true })} · ${typeName}`}
                       onMouseEnter={() => { if (single) hoveredEventRef.current = evt }}
                       onMouseLeave={() => { if (single && hoveredEventRef.current === evt) hoveredEventRef.current = null }}
@@ -2901,7 +2901,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                               <span
                                 style={{
                                   position: 'absolute', width: dot + 5, height: dot + 5,
-                                  borderRadius: '50%', border: '1.5px solid #ef4444',
+                                  borderRadius: '50%', border: '1.5px solid var(--color-redlog-warn)',
                                   pointerEvents: 'none'
                                 }}
                               />

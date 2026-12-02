@@ -3,6 +3,7 @@ import { shortCwd, type TimelineInterval, type TimelineIntervalSet, type Timelin
 import { TRACK_LINE_Y, OPEN_STUB_PX, type IntervalMark } from '../../lib/timelineIntervalLayout'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import { ioMark, ioTitle, IO_MARK_COLOR, type EventBadge } from '../../lib/timelineDomain'
+import { exitSignalHint } from '../../lib/commandStatus'
 import { safeDisplay } from '../../lib/evidenceText'
 import { formatDateTime, formatElapsedMs, useDisplayZone } from '../../lib/time'
 import { useI18n } from '../../i18n'
@@ -41,7 +42,7 @@ export interface TimelineCommandTracksProps {
 }
 
 type Translate = ReturnType<typeof useI18n>['t']
-function intervalTitle(iv: TimelineInterval, label: string, t: Translate): string {
+function intervalTitle(iv: TimelineInterval, label: string, t: Translate, shell: unknown): string {
   const start = iv.startTs === null ? t('timeline.command.startUnloaded') : formatDateTime(iv.startTs, { seconds: true })
   const end = iv.endTs === null ? t('timeline.command.unfinished') : formatDateTime(iv.endTs, { seconds: true })
   const duration = iv.startTs !== null && iv.endTs !== null ? formatElapsedMs(iv.endTs - iv.startTs)
@@ -50,7 +51,13 @@ function intervalTitle(iv: TimelineInterval, label: string, t: Translate): strin
   const state = iv.endBasis === 'open' ? t('timeline.command.unfinished')
     : iv.endBasis === 'superseded' ? t('eventTitle.commandInterrupted')
       : iv.exitCode === null ? t('activity.result.ended') : t('transcript.metaExit', { code: iv.exitCode })
-  return [`${start}–${end}`, label, safeDisplay(iv.command), duration, state,
+  // A signal-range code says the shell convention beside it, for a shell RedLog
+  // knows. The shell is the command's own end row: one track is one terminal id,
+  // and a nested shell inherits it, so a track can hold zsh and later PowerShell.
+  // `filter(Boolean)` drops the undefined for every other shell, and for an end
+  // row that is not loaded.
+  const signal = iv.endBasis === 'observed' && iv.exitCode !== null ? exitSignalHint(iv.exitCode, t, shell) : undefined
+  return [`${start}–${end}`, label, safeDisplay(iv.command), duration, state, signal,
     iv.reversed ? t('timeline.command.reversed') : ''].filter(Boolean).join(' · ')
 }
 
@@ -63,6 +70,8 @@ function EndShape({ mark, x, y }: { mark: IntervalMark; x: number; y: number }):
   )
   const hollow = mark.endCap === 'no-result'
   const circle = hollow && mark.kind === 'point'
+  // `signal` falls through to the filled bar on purpose: 129–159 is not a
+  // failure, so it ends the way a success does (owner, 2026-12-02).
   return <span
     data-end-shape={circle ? 'hollow-circle' : hollow ? 'hollow-bar' : 'filled-bar'}
     className={`absolute border-2 border-redlog-text ${hollow ? 'bg-redlog-bg' : 'bg-redlog-text'} ${circle ? 'rounded-full' : ''}`}
@@ -131,7 +140,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
               // was recovered. Preserve original order within each severity.
               const badge = badges.find(b => b.key === 'verify-broken') ?? badges.find(b => b.key === 'clock') ?? badges[0]
               const io = !cluster && endRows[0] ? ioMark(endRows[0]) : null
-              const lines = mark.intervals.slice(0, 10).map(member => intervalTitle(member, full, t))
+              const lines = mark.intervals.slice(0, 10).map(member => intervalTitle(member, full, t, member.endId ? eventsById?.get(member.endId)?.data?.shell : undefined))
               if (mark.intervals.length > 10) lines.push(t('timeline.clusterMoreItems', { count: mark.intervals.length - 10 }))
               const title = lines.join('\n')
                 + (badgeTitle ? '\n' + badgeTitle : '')
@@ -178,13 +187,13 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
                   {(!cluster || mark.failed > 0) && <EndShape mark={mark} x={cluster ? mark.x0 + 13 : endX} y={TRACK_LINE_Y} />}
                   {/* A badge sits at the end's upper right (endX+4..+16); the
                       exit code moves clear of it rather than under it. */}
-                  {!cluster && mark.endCap === 'failed' && freeAfter(positions, endX, trackW) >= (badge ? 32 : 20) && (
+                  {!cluster && (mark.endCap === 'failed' || mark.endCap === 'signal') && freeAfter(positions, endX, trackW) >= (badge ? 32 : 20) && (
                     <span data-testid="timeline-exit-code" className="absolute font-mono text-xs leading-none text-redlog-text"
                       style={{ left: endX + (badge ? 20 : 8), top: TRACK_LINE_Y - 5 }}>{iv.exitCode}</span>
                   )}
                   {io && (io.io || io.fail) && <span data-interval-io title={ioTitle(io, t).replace(/^ · /, '')}
                     className="absolute pointer-events-none" style={{ left: endX - 4, top: TRACK_LINE_Y - 4, width: 8, height: 8 }}>
-                    {io.fail && <span className="absolute rounded-full border border-redlog-danger" style={{ left: -2.5, top: -2.5, width: 13, height: 13, borderWidth: 1.5 }} />}
+                    {io.fail && <span className="absolute rounded-full border border-redlog-warn" style={{ left: -2.5, top: -2.5, width: 13, height: 13, borderWidth: 1.5 }} />}
                     {io.io && <span className="absolute rounded-full" style={{ right: -1, bottom: -1, width: 3, height: 3, background: IO_MARK_COLOR[io.io] }} />}
                   </span>}
                   {badge && <span data-interval-badge title={badgeTitle}
