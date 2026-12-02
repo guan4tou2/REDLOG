@@ -677,9 +677,53 @@ _redlog_record_untraced_line() {
     "{\"exit_code\":$exit_code,\"duration_sec\":0,\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"not-captured\"}"
 }
 
+# bash 3.2 can leave its DEBUG trap switched off for the rest of the shell
+# (#942). It acts on an interrupt at the next place it checks for one, and one
+# of those places is the very end of running a trap's string, after that
+# string's own level has been counted back down (builtins/evalstring.c:
+# `interrupt_state && parse_and_execute_level == 0`). `throw_to_top_level`
+# cleans up after a trap only while that level is above zero (sig.c), so from
+# there the trap stays marked as running, and bash does not start a trap that
+# is already running. A Ctrl-C at a loop the shell itself runs lands there
+# often enough (3 of 20, measured in a bare bash 3.2.57 with a trap of this
+# shape). The interrupted line is recorded; every line after it reaches the
+# record only through `_redlog_record_untraced_line`, as `not-captured`, with
+# no output, until the terminal is closed.
+#
+# `trap - DEBUG`, setting the trap again and an error inside `eval` do not
+# clear the mark (measured). A sourced file that ends in `return` does:
+# `source` cleans up the string parser itself for that case
+# (builtins/evalfile.c), and that cleanup is the one that also clears a trap
+# left running. No process is started, and with no trap stuck the line typed
+# next finds nothing changed. An operator's `set -x` or `set -T` shows this
+# line as it shows the rest of the function. The here-string is a temporary
+# file per prompt.
+#
+# `builtin`, as for `history` above: an operator's own function named `source`
+# would be called in its place at every prompt, and one that does not reach
+# the builtin leaves the trap dead (measured).
+#
+# `|| :` for an operator's `set -e`, under which a line that fails ends the
+# shell: this line fails when the here-string's temporary file cannot be
+# made. Measured with another redirection that fails: the shell ends without
+# `|| :` and stays with it. It does not cover a `/dev/stdin` that cannot be
+# opened; for that bash 3.2 ends a `set -e` shell from inside `source`,
+# whatever follows on the line (measured with a file that does not exist).
+#
+# Called only on bash 3.2, the one version this was measured on.
+_redlog_revive_debug_trap() {
+  builtin source /dev/stdin 2>/dev/null <<<'return 0' || :
+  return 0
+}
+
 _redlog_prompt_command() {
   local exit_code=$?
   _REDLOG_TRAP_ARMED=
+  # First, before anything below can run a trap of the operator's: the cleanup
+  # finds the stuck trap through bash's note of the last trap it started, and
+  # an ERR trap that runs to its end erases that note (measured: after one,
+  # this no longer revives the DEBUG trap).
+  [[ -z "$_REDLOG_BASH32" ]] || _redlog_revive_debug_trap
   [[ -z "${_REDLOG_EXEC_PENDING:-}" ]] || unset _REDLOG_EXEC_PENDING
   # Once per shell, at the first prompt it can: see `_redlog_report_tools`, which
   # sets the flag when a report starts. Until then (RedLog down, or this shell

@@ -386,18 +386,54 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
       // What it printed before the Ctrl-C was held by a relay that was still there.
       expect(String(interrupted!.data.stdout)).toContain('loop-2-started')
       const after = ends.find((e) => e.data.command === 'echo after-interrupt')
-      // #942: this has failed three times on macOS with the body missing and
-      // nothing else known about the row. Say everything the collector got
-      // for the two lines, so the next time it happens names its cause: a
-      // `not-captured` end with a `native` start is a relay that was not
-      // started, an empty `stdout` is one that was and saw nothing.
-      const said = JSON.stringify(collector.events
-        .filter((e) => /loop-|after-interrupt/.test(String(e.data.command ?? '')) || e.data.subtype === 'command_boundary')
+      // #942. Everything the collector got for the lines named, so a failure
+      // here says which kind it is: a `not-captured` end with a `native` start
+      // is a line the DEBUG trap never saw (`_redlog_record_untraced_line`
+      // wrote both rows at the prompt), an empty `stdout` is a relay that was
+      // started and saw nothing.
+      const saidFor = (lines: RegExp): string => JSON.stringify(collector.events
+        .filter((e) => lines.test(String(e.data.command ?? '')) || e.data.subtype === 'command_boundary')
         .map((e) => {
           const { stdout, ...rest } = e.data as Record<string, unknown>
           return { ...rest, ...(stdout === undefined ? {} : { stdout: String(stdout).slice(0, 80) }) }
         }))
+      const said = saidFor(/loop-|after-interrupt/)
       expect(after?.data, said).toMatchObject({ stdout: 'after-interrupt\n', exit_code: 0 })
+
+      // The same interrupt, put where it does the damage. The Ctrl-C above
+      // lands at a random point of the loop; bash 3.2 loses its DEBUG trap
+      // only when it lands while the trap's own string is finishing (3 of 20
+      // in a bare bash 3.2.57), which is why this case failed about one run in
+      // ten and only on macOS. Here the trap sends the signal itself, as its
+      // last act before bash checks for one: the trap is the hook's own
+      // chained form (`_redlog_trap_plan`), with a stand-in for the other
+      // tool's trap in front, and the stand-in is switched on by the line it
+      // interrupts, so that it fires at the prompt's top level and not inside
+      // the prompt command. On bash 3.2 without `_redlog_revive_debug_trap`
+      // the line after it is `not-captured`, every time.
+      const cutLine = 'REDLOG_942=redlog_942; :'
+      const tail = await runZsh(target, {
+        shellKind: 'bash',
+        rc: `source ${hookPath(target, 'shell-bash-hook.sh')}`,
+        commands: [
+          'redlog_942() { REDLOG_942=; kill -INT $$; }',
+          'trap $\'$REDLOG_942\\n_redlog_debug_trap "$?" "$_"\' DEBUG',
+          cutLine,
+          'echo after-trap-interrupt'
+        ],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(tail.ok, tail.error).toBe(true)
+      const saidTail = saidFor(/REDLOG_942|after-trap-interrupt/)
+      const tailEnds = collector.events.filter((e) => e.data.subtype === 'command_end')
+      // The stand-in did interrupt its line; if it had not, the next
+      // assertion would pass without the fix.
+      const cut = tailEnds.find((e) => e.data.command === cutLine)
+      expect(cut, saidTail).toBeTruthy()
+      expect(cut!.data.exit_code, saidTail).not.toBe(0)
+      const afterTail = tailEnds.find((e) => e.data.command === 'echo after-trap-interrupt')
+      expect(afterTail?.data, saidTail).toMatchObject({ stdout: 'after-trap-interrupt\n', exit_code: 0 })
     } finally {
       await collector.close()
     }
