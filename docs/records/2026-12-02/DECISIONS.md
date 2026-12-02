@@ -197,4 +197,10 @@
 
 > perch還能選roost吧
 
-可以。互動選單的「Roost」一組就是 Standard、Standard 1M、Pro、Pro 1M 四個，也就是 `perch run --model` 的那四個名稱；DeepSeek V4.1 Flash 在另一組「Models」。協調者把儲存的模型從 `deepseek-flash-starter` 改回 Standard，否則之後每個新的 `perch` 工作階段第一句就會碰到額度訊息。
+可以。互動選單的「Roost」一組是 Standard、Standard 1M、Pro、Pro 1M 四個，也就是 `perch run --model` 的那四個名稱；DeepSeek V4.1 Flash 在另一組「Models」。協調者把儲存的模型從 `deepseek-flash-starter` 改回 Standard，否則之後每個新的 `perch` 工作階段第一句就會碰到額度訊息。
+
+協調者回答時還說「Roost 不是自動選模型，只有 Pro 1M 是」，並替四個等級各列了一個「實際模型」。擁有者問：
+
+> roost不是自動選模型嗎
+
+是。那一句是錯的。`perch` 自己的說明文字（它每次回覆附帶的內容快照裡）寫：Roost 是 Perch 自己的模型層，替每個工作挑一個模型；四個名稱是等級（Standard 與 Pro 是 200K 上下文，兩個 1M 是 1M 上下文），等級後面用哪個模型由 Roost 逐次決定。上面寫的「`pro` 當時是 GLM-5.1」只是那一次被選到的模型，不是固定對應；`standard` 那一次是 Qwen3.6-35B-A3B。同一段文字寫 Pro 方案是「Roost 合理使用範圍內不限量，另有每月 75,000 PT 給手動指定模型」；75,000 這個數字與額度訊息相同，所以擁有者的方案極可能是 Pro，用完的只是手動指定的那一份。
