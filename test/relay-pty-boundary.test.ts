@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+
+// The relay is started the way the adapters start it: its stdout is the shell's
+// stdout and `--err-fd 3` is the shell's stderr, and since #849 it serves ONE
+// pty for both and only when those two are the same file. Here they are one
+// file we read back: the terminal.
+const terminal = (dir: string): { file: string; fd: number } => {
+  const file = path.join(dir, 'terminal.out')
+  return { file, fd: fs.openSync(file, 'w') }
+}
+const stdioOf = (fd: number): Array<'ignore' | 'pipe' | number> => ['ignore', fd, 'pipe', fd]
+const shown = (file: string): string => fs.readFileSync(file, 'utf8')
+const partOf = (dir: string, name: string): unknown => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
 
 describe.skipIf(process.platform === 'win32')('automatic relay PTY completion boundary', () => {
   it('rechecks queued bytes after completion arrives during an empty readiness poll', async () => {
@@ -28,12 +40,11 @@ def select(*args):
 relay.select.select = select
 sys.exit(relay.pty_pipe(sys.argv[1:]))
 `
-    const child = spawn('python3', ['-c', wrapper, '--dir', dir, '--err-fd', '3'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+    const tty = terminal(dir)
+    const child = spawn('python3', ['-c', wrapper, '--dir', dir, '--err-fd', '3'], { stdio: stdioOf(tty.fd) })
     const finished = new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    let stdout = '', stderr = '', diagnostic = ''
-    child.stdout.on('data', b => { stdout += b })
-    child.stderr.on('data', b => { diagnostic += b })
-    child.stdio[3]?.on('data', b => { stderr += b })
+    let diagnostic = ''
+    child.stderr?.on('data', b => { diagnostic += b })
     const writers: number[] = []
     try {
       await expect.poll(() => fs.existsSync(path.join(dir, 'pts'))).toBe(true)
@@ -47,11 +58,12 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
       for (const fd of writers.splice(0)) fs.closeSync(fd)
       fs.writeFileSync(path.join(dir, 'closed'), '')
       expect(await finished).toBe(0)
-      expect(stdout).toBe('after-poll-out\n')
-      expect(stderr).toBe('after-poll-err\n')
-      expect(JSON.parse(fs.readFileSync(path.join(dir, 'stdout.json'), 'utf8'))).toMatchObject({ text: 'after-poll-out\n', bytes: 15 })
-      expect(JSON.parse(fs.readFileSync(path.join(dir, 'stderr.json'), 'utf8'))).toMatchObject({ text: 'after-poll-err\n', bytes: 15 })
+      // One stream: both writes arrive, in order, and are kept as one part.
+      expect(shown(tty.file)).toBe('after-poll-out\nafter-poll-err\n')
+      expect(partOf(dir, 'stdout.json')).toMatchObject({ stream: 'merged', text: 'after-poll-out\nafter-poll-err\n', bytes: 30 })
+      expect(fs.existsSync(path.join(dir, 'stderr.json'))).toBe(false)
     } finally {
+      fs.closeSync(tty.fd)
       for (const fd of writers) fs.closeSync(fd)
       child.kill('SIGKILL')
       await finished
@@ -61,11 +73,9 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
 
   it('drains a command that closes both writers before the relay receives its handover', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-fast-close-'))
-    const child = spawn('python3', ['hooks/redlog-relay.py', 'pty', '--dir', dir, '--err-fd', '3'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+    const tty = terminal(dir)
+    const child = spawn('python3', ['hooks/redlog-relay.py', 'pty', '--dir', dir, '--err-fd', '3'], { stdio: stdioOf(tty.fd) })
     const finished = new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    let stdout = '', stderr = ''
-    child.stdout.on('data', b => { stdout += b })
-    child.stdio[3]?.on('data', b => { stderr += b })
     const writers: number[] = []
     try {
       await expect.poll(() => fs.existsSync(path.join(dir, 'pts'))).toBe(true)
@@ -79,11 +89,11 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
       fs.writeFileSync(path.join(dir, 'closed'), '')
       fs.writeFileSync(path.join(dir, 'opened'), '')
       expect(await finished).toBe(0)
-      expect(stdout).toBe('fast-output\n')
-      expect(stderr).toBe('fast-error\n')
-      expect(JSON.parse(fs.readFileSync(path.join(dir, 'stdout.json'), 'utf8'))).toMatchObject({ text: 'fast-output\n', bytes: 12, truncated: false })
-      expect(JSON.parse(fs.readFileSync(path.join(dir, 'stderr.json'), 'utf8'))).toMatchObject({ text: 'fast-error\n', bytes: 11, truncated: false })
+      expect(shown(tty.file)).toBe('fast-output\nfast-error\n')
+      expect(partOf(dir, 'stdout.json')).toMatchObject({ stream: 'merged', text: 'fast-output\nfast-error\n', bytes: 23, truncated: false })
+      expect(fs.existsSync(path.join(dir, 'stderr.json'))).toBe(false)
     } finally {
+      fs.closeSync(tty.fd)
       for (const fd of writers) fs.closeSync(fd)
       child.kill('SIGKILL')
       await finished
@@ -93,17 +103,16 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
 
   it('finishes at EOF after an incomplete work directory is removed, without recreating it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-abandon-'))
-    const child = spawn('python3', ['hooks/redlog-relay.py', 'pty', '--dir', dir, '--err-fd', '3'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+    const tty = terminal(dir)
+    const child = spawn('python3', ['hooks/redlog-relay.py', 'pty', '--dir', dir, '--err-fd', '3'], { stdio: stdioOf(tty.fd) })
     const finished = new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    let output = ''
-    child.stdout.on('data', b => { output += b })
     const writers: number[] = []
     try {
       await expect.poll(() => fs.existsSync(path.join(dir, 'pts'))).toBe(true)
       for (const name of fs.readFileSync(path.join(dir, 'pts'), 'utf8').split('\n')) writers.push(fs.openSync(name, 'w'))
       fs.writeFileSync(path.join(dir, 'opened'), '')
       fs.writeSync(writers[0], 'ready\n')
-      await expect.poll(() => output).toContain('ready')
+      await expect.poll(() => shown(tty.file)).toContain('ready')
       // Omit the completion marker, like a failed drain; the owner is still
       // alive. Removing the work directory must release the background PTYs.
       for (const fd of writers.splice(0)) fs.closeSync(fd)
@@ -111,6 +120,7 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
       expect(await finished).toBe(0)
       expect(fs.existsSync(dir)).toBe(false)
     } finally {
+      fs.closeSync(tty.fd)
       for (const fd of writers) fs.closeSync(fd)
       child.kill('SIGKILL')
       await finished
@@ -118,7 +128,7 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
     }
   })
 
-  it.each(['eof', 'eio'] as const)('keeps both writable streams after a transient %s before shell completion', async (fault) => {
+  it.each(['eof', 'eio'] as const)('keeps the one writable stream after a transient %s before shell completion', async (fault) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-boundary-'))
     const wrapper = `
 import errno, importlib.util, sys
@@ -137,12 +147,11 @@ def pump(self):
 relay.Stream.pump = pump
 sys.exit(relay.pty_pipe(sys.argv[1:]))
 `
-    const child = spawn('python3', ['-c', wrapper, '--dir', dir, '--err-fd', '3', '--max-bytes', '4096'], { stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+    const tty = terminal(dir)
+    const child = spawn('python3', ['-c', wrapper, '--dir', dir, '--err-fd', '3', '--max-bytes', '4096'], { stdio: stdioOf(tty.fd) })
     const finished = new Promise<number | null>((resolve, reject) => { child.once('error', reject); child.once('close', resolve) })
-    let diagnostic = '', stdout = '', stderr = ''
-    child.stderr.on('data', b => { diagnostic += b })
-    child.stdout.on('data', b => { stdout += b })
-    child.stdio[3]?.on('data', b => { stderr += b })
+    let diagnostic = ''
+    child.stderr?.on('data', b => { diagnostic += b })
     const writers: number[] = []
     try {
       await expect.poll(() => fs.existsSync(path.join(dir, 'pts'))).toBe(true)
@@ -161,18 +170,59 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
       for (const fd of writers.splice(0)) fs.closeSync(fd)
       fs.writeFileSync(path.join(dir, 'closed'), '')
       expect(await finished).toBe(0)
-      expect(stdout).toContain('initial-out')
-      expect(stdout).toContain('later-out')
-      expect(stderr).toContain('initial-err')
-      expect(stderr).toContain('later-err')
-      const out = JSON.parse(fs.readFileSync(path.join(dir, 'stdout.json'), 'utf8'))
-      const err = JSON.parse(fs.readFileSync(path.join(dir, 'stderr.json'), 'utf8'))
-      expect(out).toMatchObject({ text: 'initial-out\nlater-out\n', bytes: Buffer.byteLength(stdout), truncated: false })
-      expect(err).toMatchObject({ text: 'initial-err\nlater-err\n', bytes: Buffer.byteLength(stderr), truncated: false })
+      const all = 'initial-out\ninitial-err\nlater-out\nlater-err\n'
+      expect(shown(tty.file)).toBe(all)
+      expect(partOf(dir, 'stdout.json')).toMatchObject({ stream: 'merged', text: all, bytes: Buffer.byteLength(all), truncated: false })
     } finally {
+      fs.closeSync(tty.fd)
       for (const fd of writers) fs.closeSync(fd)
       child.kill('SIGKILL')
       await finished
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // Neither of these opens a pty: the first is refused before one is made, the
+  // second only reads a part file.
+  it('serves no pty when the shell\'s stdout and stderr are different files, and says so in `pts`', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-refuse-'))
+    try {
+      const out = fs.openSync(path.join(dir, 'out.log'), 'w')
+      const err = fs.openSync(path.join(dir, 'err.log'), 'w')
+      const r = spawnSync('python3', ['hooks/redlog-relay.py', 'pty', '--dir', dir, '--err-fd', '3'], { stdio: ['ignore', out, 'pipe', err], timeout: 10_000 })
+      fs.closeSync(out); fs.closeSync(err)
+      expect(r.status).toBe(1)
+      // The adapters read two lines and need both; a file with one line is
+      // their "the relay did not come up", and the command runs on the
+      // shell's own descriptors. No slave path is offered.
+      const lines = fs.readFileSync(path.join(dir, 'pts'), 'utf8').split('\n')
+      expect(lines).toEqual(['refused'])
+      expect(fs.existsSync(path.join(dir, 'opened'))).toBe(false)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('finish builds a merged row from the one part and does not wait for a stderr part', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-finish-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'stdout.json'), JSON.stringify({
+        stream: 'merged', text: 'a\nb\nc\n', bytes: 6, truncated: false, streamed: false, observed_at: 1700000000000, cap: 102400
+      }))
+      const started = Date.now()
+      // The adapters still pass `--stderr-part`; the file is never written.
+      const r = spawnSync('python3', ['hooks/redlog-relay.py', 'finish', '--stdout-part', path.join(dir, 'stdout.json'),
+        '--stderr-part', path.join(dir, 'stderr.json'), '--drain-timeout', '8', '--exit-code', '0', '--duration-sec', '0',
+        '--cwd', '/tmp', '--command-id', 'cid', '--command-line', 'echo a; echo b >&2; echo c'], { encoding: 'utf8', timeout: 20_000 })
+      expect(r.status).toBe(0)
+      expect(Date.now() - started, 'finish sat in the drain timeout').toBeLessThan(4000)
+      const row = JSON.parse(r.stdout) as Record<string, unknown>
+      expect(row).toMatchObject({
+        stdout: 'a\nb\nc\n', stdout_bytes: 6, stdout_truncated: false, stdout_stderr: 'merged',
+        completeness: 'complete', output_disposition: 'captured', limit_hit: null, output_started_at: 1700000000000
+      })
+      expect(Object.keys(row).filter((k) => k.startsWith('stderr'))).toEqual([])
+    } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })

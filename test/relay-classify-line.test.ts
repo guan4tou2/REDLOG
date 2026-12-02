@@ -105,6 +105,13 @@ describe('relay classification of a command line', () => {
     ["su alice -c 'echo x'", 'relayed'],
     ['env VAR=1 bash', 'native'],
     ['exec bash', 'native'],
+    // An `exec` with no command re-points the shell's own descriptors: the
+    // adapter must not save and restore them around it.
+    ['exec 2>>err.log', 'native'],
+    ['exec 2>&1', 'native'],
+    ['exec 3<&0', 'native'],
+    ['exec 2>>"a b.log" 4<in', 'native'],
+    ['echo before; exec 2>>err.log', 'native'],
     ["exec bash -c 'echo x'", 'relayed']
   ])('%j → %s', (line, expected) => {
     const words = line.trim().split(/\s+/)
