@@ -5,6 +5,7 @@ import { removeHookWithUndo } from '../../lib/hookRemoval'
 import { RecordTerminalFlow } from '../RecordTerminalFlow'
 import { RuntimePreparation } from '../CapturePreparation'
 import { shellNameForHook } from '../../lib/terminalActivation'
+import { shellAdapterFilename } from '../../../../core/shell-flavour'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
 import { useReadState } from '../../lib/readState'
 import { SetupAndTeardown } from './ManualStepList'
@@ -48,6 +49,30 @@ function TerminalModeNote({ policy, t }: {
   )
 }
 
+/** A shell the built-in terminal lists, as `terminal.shells()` returns it.
+ *  The IPC sends the whole ShellOption from core/shell-catalog.ts, `command`
+ *  included; the renderer's declared type keeps only what the picker draws. */
+interface ListedShell {
+  id: string
+  label: string
+  flavour: 'powershell' | 'posix' | 'none'
+  command?: string
+}
+
+/** The operator's own shell, when RedLog has no hook file for it, labelled as
+ *  the picker labels it; else null. Only the login shell (`$SHELL`, the
+ *  catalogue's `default` entry) is judged: the list also holds every shell
+ *  installed on the machine, and `/bin/sh` is on all of them, so naming those
+ *  would put the line on every page. `shellAdapterFilename` is the rule the
+ *  built-in terminal uses to decide whether to source a hook, so a shell named
+ *  here really does record nothing. The executable decides rather than
+ *  `flavour`: the catalogue calls `sh` POSIX, but no sh adapter ships. */
+function unhookedLoginShell(shells: readonly ListedShell[]): string | null {
+  const own = shells.find((shell) => shell.id === 'default')
+  if (!own || shellAdapterFilename(own.command ?? own.label) !== null) return null
+  return own.label
+}
+
 export default function HooksPanel({ hooks, setHooks, t }: {
   hooks: HookInfo[]
   setHooks: (h: HookInfo[] | ((prev: HookInfo[]) => HookInfo[])) => void
@@ -67,6 +92,13 @@ export default function HooksPanel({ hooks, setHooks, t }: {
     const api = window.redlog.hooks
     return await api.terminalPolicy?.() ?? null
   })
+  // The picker's own list, not a new probe: its `default` entry is the login
+  // shell ($SHELL).
+  const shells = useReadState(async (): Promise<ListedShell[]> => {
+    const found = await window.redlog?.terminal?.shells?.()
+    return Array.isArray(found) ? found : []
+  })
+  const unhooked = unhookedLoginShell(shells.state.value ?? [])
   useRevalidateOnFocus(() => { read.retry(); policy.retry() })
 
   const selectApp = async (value: string): Promise<void> => {
@@ -262,6 +294,12 @@ export default function HooksPanel({ hooks, setHooks, t }: {
         <div className="space-y-3">
           {mainHooks.map((hook) => renderRow(hook))}
         </div>
+        <p className="text-xs text-redlog-text-dim mt-3 break-words">{t('settings.hookTokenStaysHere')}</p>
+        {unhooked && (
+          <p data-testid="hook-shell-unhooked" className="text-xs text-redlog-text-dim mt-2 break-words">
+            {t('settings.hookShellUnsupported', { shell: unhooked })}
+          </p>
+        )}
         {otherHooks.length > 0 && (
           <details data-testid="hooks-other-platforms" className="mt-3">
             <summary className="text-xs text-redlog-text-faint cursor-pointer">

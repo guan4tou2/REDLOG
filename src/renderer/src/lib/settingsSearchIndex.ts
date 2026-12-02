@@ -26,6 +26,8 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.terminalApp',
     'settings.terminalApp.all',
     'firstRun.record.detectFailed',
+    'settings.hookTokenStaysHere',
+    'settings.hookShellUnsupported',
     'settings.otherPlatforms',
     'toolCard.source.profile',
     'toolCard.source.profileOther',

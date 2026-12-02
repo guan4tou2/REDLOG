@@ -767,6 +767,8 @@
   "settings.hookHideSetup": "隱藏步驟",
   "settings.hookCopy": "複製",
   "settings.hookManualNote": "RedLog 必須開啟中 —— 這些 hook 只在 app 執行時才會記錄。",
+  "settings.hookTokenStaysHere": "API token 能匯出、清理與切換紀錄。只留在這台機器，不要複製到 VPS 或跳板機。",
+  "settings.hookShellUnsupported": "{{shell}} 沒有 RedLog hook：在裡面輸入的指令不會被記錄。",
   "common.cancel": "取消",
   "plugins.builtin.builtin-tools": "從指令認出目標主機（nmap、curl 等），事件才標得出打的是誰。",
   "settings.externalDesc.c2-tailers": "跟著 C2 框架的 log（Sliver 等），把 beacon 上線、任務結果與跳板寫進時間軸。",
