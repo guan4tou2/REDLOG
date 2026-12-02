@@ -36,34 +36,39 @@ RedLog captures **nothing** until a source is wired up. Being open is not enough
 
 | Source | Covers | How | Only while RedLog open? |
 |---|---|---|---|
-| **Agent transcript tailer** *(optional)* | New supported Claude Code or Codex transcript content: user/assistant messages and tool calls/results. Thinking is optional and only when present in the source. | Settings ▸ AI agent capture: install one integration, add allowed working directories, then enable it for this project. Each tool is uninstalled by default. | Yes |
-| **Shell hook** | Every command in *your own* terminal (nmap, ffuf, nuclei…): command, exit code, duration, cwd; ordinary Bash/Zsh commands also have bounded output, with native/interactive exceptions | Dashboard **Capture Health ▸ Install shell hook** (or Settings ▸ Commands & terminal), then open a new terminal | Yes — it no-ops when RedLog is closed |
+| **Agent transcript tailer** *(optional)* | New supported Claude Code or Codex transcript content: user/assistant messages and tool calls/results. Thinking is optional and only when present in the source. | Install one integration from Settings ▸ Plugins (the **Install on the Plugins page** button on its row in Settings ▸ AI agent capture opens it), then on Settings ▸ AI agent capture add allowed working directories and enable it for this project. Each tool is uninstalled by default. | Yes |
+| **Shell hook** | Every command in *your own* terminal (nmap, ffuf, nuclei…): command, exit code, duration, cwd; ordinary Bash/Zsh commands also have bounded output, with native/interactive exceptions | Dashboard **Capture Health ▸ Install shell hook** (or Settings ▸ Commands & terminal), then open a new terminal | Yes — with RedLog closed it saves nothing (see below) |
 | **mitmproxy (HTTP)** | HTTP/S traffic (the main source for web bounties) | `mitmdump -s /path/to/redlog/hooks/mitmproxy-addon.py` and route your browser through it (or use the one-click Proxied Browser) | Yes |
 | **mitmproxy (DNS)** | DNS queries + responses; useful when target resolution matters (subdomain takeover, DoH bypass checks) | `mitmdump --mode dns@5353 -s /path/to/redlog/hooks/mitmproxy-addon.py` — point the target at 127.0.0.1:5353. Root required for port 53. | Yes |
 | **RedLog terminal** | Commands run inside RedLog's own terminal pane, **with output** (asciinema `.cast`) | Built in, always on | — |
 | **Browser console (CDP)** | `console.error`/`warn`/`log` + uncaught exceptions from every open tab | Enabled automatically once you launch Chrome through the Proxied Browser (uses port 9222 by default) | Yes |
-| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Part of the **Host monitors** capture pack (Settings ▸ Packs, screenshots & retention), off by default; add absolute paths. | Yes |
-| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Part of the **Host monitors** capture pack (Settings ▸ Packs, screenshots & retention), off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
+| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default; add absolute paths. | Yes |
+| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
 
 **Three things that trip people up:**
 
 1. **Check output separately from command metadata.** Ordinary Bash/Zsh output is bounded; native exceptions and PowerShell need their applicable output source. See [What records output](#what-records-output).
 2. **AI capture needs installation AND project permission.** An empty working-directory list records nothing. Existing sessions start at the end observed on connection; history is not silently imported.
-3. **Hooks only record while RedLog is running with a project open.** They read `~/.redlog/api-port`/`api-token`, which exist only while the app is up — so nothing is logged when you're off the clock (by design), and nothing is logged if you forgot to open the project.
+3. **Hooks only record while RedLog is running with a project open.** They read `~/.redlog/api-port` and `api-token`; RedLog leaves both in place when it quits. With RedLog closed or no project open, a command is not recorded: `~/.redlog/active-identity.json` exists only while a project is open, and without it the hook saves nothing and prints a `[redlog] …` notice once per shell. If RedLog was killed or crashed with a project open, that file stays and the hook keeps each command's text, not its output, in `~/.redlog/pending` for replay (up to 5000 files). Nothing is logged if you forgot to open the project.
 
 **Verify capture is live:** run a command in your terminal, then check the Dashboard's Capture Health card (or `redlog-cli status` → `capture`) — the shell hook source should flip to *active*.
 
 ### AI project working directories
 
-Each tool has an independent capture integration. In **Settings ▸ AI agent capture**:
+Each tool has an independent capture integration.
 
-1. Install the capture integration for the desired tool. This does not install the AI tool or contact a model.
+1. Install the capture integration for the desired tool on **Settings ▸ Plugins** (the **Install on the Plugins page** button on the tool's row in **Settings ▸ AI agent capture** opens it). This does not install the AI tool or contact a model.
+
+Then, in **Settings ▸ AI agent capture**:
+
 2. Add the engagement's working directories with the folder picker.
 3. Explicitly enable recording for this project. Adding/removing directories disables capture until enabled again.
 
 Session metadata is inspected first to determine cwd. Only sessions whose source supplies an allowed cwd are read for capture. Missing cwd, other working directories and uninstalled/disabled sources are refused. A `.redlog-app-root` marker and shared `excludedPaths` remain exclusions; they never grant access. There is no global watch-path API that can grant AI capture permission.
 
 Enabling begins a new capture boundary. Existing JSONL sessions start at their end when connected; subsequent bytes are preserved in the project sidecar. Files created after activation can be read from their start. Disabling stops primary and auxiliary watchers. Uninstalling removes only managed integration files and preserves recorded evidence. Reinstalling requires explicit project activation again; saved permissions are bound to the former installation.
+
+**Verify AI capture is recording:** in a working directory that is added and enabled for the tool, send the agent a message. Then open **Activity**, choose **AI conversations**, and look for that message's text. A time under **Last received** on **Settings ▸ AI agent capture** is not the check: the `transcript_capture_started` marker, which RedLog writes when it starts following a conversation, sets it before any message is recorded.
 
 Source locations supported by the current adapters:
 
@@ -101,7 +106,7 @@ the ones the engagement uses; neither silently enables the other.
 
 The optional transcript integrations capture newly written supported messages and tool calls/results from Claude Code and Codex. Only source-provided content is available; thinking blocks require a separate opt-in. They are not a substitute for shell output capture.
 
-**Setup:** Install a per-tool integration in Settings ▸ AI agent capture, select allowed working directories, then explicitly enable it for the project. No shell wrapper is required.
+**Setup:** Install a per-tool integration from Settings ▸ Plugins, select allowed working directories in Settings ▸ AI agent capture, then explicitly enable it there for the project. No shell wrapper is required.
 
 **What it captures:**
 
