@@ -25,8 +25,10 @@ import { runZsh, startCollector, hookPath, type ShellTarget, type ZshReport } fr
 // The same keystrokes in a bare shell did none of that. Nothing else in the
 // suite could have said so — every assertion was about what was recorded, and
 // the record was fine. Those three are now EQUAL assertions: the relay gives
-// the command a pseudo-terminal for each of the two streams instead
-// (hooks/redlog-relay.py `pty`), and what is stored is the cleaned text.
+// the command a pseudo-terminal instead (hooks/redlog-relay.py `pty`), and
+// what is stored is the cleaned text. One pseudo-terminal for stdout AND stderr
+// since #849: two of them kept each stream in order and nothing kept them in
+// order against each other, so `echo a; echo b >&2; echo c` showed `a c b`.
 
 const target: ShellTarget = { prefix: [], toShellPath: (p) => p, label: 'local bash' }
 const listen = requires('listen')
@@ -58,6 +60,36 @@ const RC = [
   `cat > $HOME/winsz.py <<'EOF'`,
   `import os; print(os.get_terminal_size().columns)`,
   `EOF`,
+  ''
+].join('\n')
+// #849: the order stdout and stderr reach the screen. The line writes a, b and
+// c, then `gate849` opens a FIFO the relay is waiting on, so the relay does not
+// look at its descriptors until all three are written: the one moment at which
+// a relay that reads stdout before stderr gets it wrong, made certain by an
+// event in the shell and not by a sleep. Bare, `gate849` does nothing.
+// `python3` is wrapped only for the relay's `pty` call; the wrapper holds that
+// process's first select() and then runs the shipped relay unchanged.
+const ORDER_LINE = 'echo a; echo b >&2; echo c; gate849'
+const orderRc = (adapter: boolean): string => [
+  `gate849() { [ -n "$REDLOG_849_GATE" ] && printf 1 > "$REDLOG_849_GATE"; return 0; }`,
+  ...(adapter ? [
+    `export REDLOG_849_GATE=$HOME/gate849`,
+    `mkfifo "$REDLOG_849_GATE"`,
+    `cat > $HOME/gate-select.py <<'EOF'`,
+    `import os, runpy, select, sys`,
+    `gate = os.environ["REDLOG_849_GATE"]`,
+    `original = select.select`,
+    `def first_select(*args):`,
+    `    select.select = original`,
+    `    with open(gate, "rb", buffering=0) as fifo:`,
+    `        assert fifo.read(1) == b"1"`,
+    `    return original(*args)`,
+    `select.select = first_select`,
+    `sys.argv = sys.argv[1:]`,
+    `runpy.run_path(sys.argv[0], run_name="__main__")`,
+    `EOF`,
+    `python3() { if [ "$2" = pty ]; then command python3 "$HOME/gate-select.py" "$@"; else command python3 "$@"; fi; }`
+  ] : []),
   ''
 ].join('\n')
 const DIR_COLOUR = process.platform === 'darwin' ? '\u001b[34m' : '\u001b[01;34m'
@@ -146,6 +178,8 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
     out.plainAdapted = await run(adapterRc(), PLAIN, true)
     out.pagerBare = await run(RC, PAGER_BARE, false)
     out.pagerAdapted = await run(adapterRc(), PAGER_ADAPTED, true)
+    out.orderBare = await run(orderRc(false) + RC, [ORDER_LINE], false)
+    out.orderAdapted = await run(orderRc(true) + adapterRc(), [ORDER_LINE], true)
     out.signalBare = await run(RC, SIGNALS, false)
     out.signalAdapted = await run(adapterRc(), SIGNALS, true)
   }, 900_000)
@@ -222,9 +256,20 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
       expect(text(a, 12)).toBe(text(b, 12))
       expect(text(a, 13)).toBe(text(b, 13))
     })
+
+    it('stdout and stderr reach the screen in the order they were written (#849)', () => {
+      const letters = (r: ZshReport): string[] => text(r, 0).split('\n').map((l) => l.trim()).filter((l) => /^[abc]$/.test(l))
+      for (const r of [out.orderBare, out.orderAdapted]) expect(r.ok, r.error).toBe(true)
+      expect(letters(out.orderBare), 'the bare shell is the oracle').toEqual(['a', 'b', 'c'])
+      expect(letters(out.orderAdapted), JSON.stringify(out.orderAdapted.steps)).toEqual(['a', 'b', 'c'])
+      // The record holds the same order, not a first stream and then a second.
+      const start = collector.events.find((e) => e.data.subtype === 'command_start' && e.data.command === ORDER_LINE)
+      const end = collector.events.find((e) => e.data.subtype === 'command_end' && e.data.command_id === start?.data.command_id)
+      expect(end?.data, 'no command_end for the ordering line').toMatchObject({ stdout: 'a\nb\nc\n', stdout_stderr: 'merged' })
+    })
   })
 
-  describe('RECORD — what is stored is readable and still tells the streams apart', () => {
+  describe('RECORD — what is stored is readable, and says that stdout and stderr are one stream', () => {
     const endOf = (needle: string): Record<string, unknown> => {
       const start = collector.events.find((e) => e.data.subtype === 'command_start'
         && String(e.data.command ?? '') === needle)
@@ -243,12 +288,16 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
       expect(end).toMatchObject({ completeness: 'complete', output_disposition: 'captured' })
     })
 
-    it('keeps stdout and stderr apart — a terminal for each, not one terminal for both', () => {
-      // FR-005. One pty would be the terminal's own merge, and a record that
-      // claimed to have separated what it merged would be a lie.
+    it('stores stdout and stderr as one stream, marked, with no stderr keys', () => {
+      // #849. One terminal for both, so the record cannot tell them apart and
+      // says so: the text is in `stdout`, `stdout_stderr` says it is merged,
+      // and there is no `stderr` key at all (an empty one would claim that
+      // stderr printed nothing).
       const end = endOf(PLAIN[14])
-      expect(String(end.stdout)).toBe('out\n')
-      expect(String(end.stderr)).toBe('err\n')
+      expect(String(end.stdout)).toBe('out\nerr\n')
+      expect(end.stdout_stderr).toBe('merged')
+      expect(end.stdout_bytes).toBe(8)
+      expect(Object.keys(end).filter((k) => k.startsWith('stderr'))).toEqual([])
     })
 
     it('stores the line a progress bar ended on, not every redraw of it', () => {

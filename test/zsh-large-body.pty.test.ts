@@ -112,8 +112,13 @@ describeShell(`a command with a large body (${target?.label ?? 'no zsh reachable
     it('records a command that fills both streams', () => {
       const end = spooled('sh $HOME/b-both.sh')
       expect(end, 'command_end was never spooled').toBeTruthy()
-      expect(end!.stdout_tail).toContain('out14999')
-      expect(end!.stderr_tail).toContain('err14999')
+      // One stream since #849: out and err alternate in it, in the order the
+      // script wrote them, and the record says it is merged. Its last 16
+      // characters are the end of out14999 and all of err14999.
+      expect(end!.stdout_bytes).toBe(247_780)
+      expect(end!.stdout_tail).toMatch(/14999\nerr14999\n$/)
+      expect(end!.stdout_stderr).toBe('merged')
+      expect(end!.stderr_keys).toEqual([])
     })
 
     it('records a multi-megabyte output', () => {
@@ -150,17 +155,19 @@ describeShell(`a command with a large body (${target?.label ?? 'no zsh reachable
     })
 
     // What reached RedLog plus what the relay says it dropped is what the
-    // command wrote. On 2026-12-01 this Mac sent 172,840 of the 228,894 bytes
+    // command wrote. `b-both` writes 123,890 bytes to each of stdout and
+    // stderr: one merged stream of 247,780 since #849. On 2026-12-01 this Mac sent 172,840 of the 228,894 bytes
     // and counted 56,054 dropped; that some are dropped at all is a defect of
     // its own and is not what this holds.
     it.each([
-      ['sh $HOME/b-230k.sh', 228_894, 0],
-      ['sh $HOME/b-both.sh', 123_890, 123_890],
-      ['sh $HOME/b-4m.sh', 4_088_895, 0]
-    ])('%s: the counts, the exit code, and every byte accounted for', (command, stdoutBytes, stderrBytes) => {
+      ['sh $HOME/b-230k.sh', 228_894],
+      ['sh $HOME/b-both.sh', 247_780],
+      ['sh $HOME/b-4m.sh', 4_088_895]
+    ])('%s: the counts, the exit code, and every byte accounted for', (command, stdoutBytes) => {
       const end = endOf(collector.events, command)
       expect(end, 'command_end never arrived').toBeTruthy()
-      expect(end).toMatchObject({ exit_code: 0, stdout_bytes: stdoutBytes, stderr_bytes: stderrBytes, output_streamed: true })
+      expect(end).toMatchObject({ exit_code: 0, stdout_bytes: stdoutBytes, stdout_stderr: 'merged', output_streamed: true })
+      expect(Object.keys(end!).filter((k) => k.startsWith('stderr'))).toEqual([])
       // The body is not in command_end, and command_end does not claim it is.
       expect(end!.stdout).toBeUndefined()
       expect(end!.completeness).toBe('partial')
@@ -169,7 +176,13 @@ describeShell(`a command with a large body (${target?.label ?? 'no zsh reachable
       const final = outputs.find((o) => o.final === true)
       expect(final, 'no final output record').toBeTruthy()
       const sent = outputs.reduce((n, o) => n + (o.final === true ? 0 : Number(o.bytes ?? 0)), 0)
-      expect(sent + Number(final!.dropped_bytes) + Number(final!.over_cap_bytes)).toBe(stdoutBytes + stderrBytes)
+      expect(sent + Number(final!.dropped_bytes) + Number(final!.over_cap_bytes)).toBe(stdoutBytes)
+      // Every chunk, the final one included, says what it is.
+      for (const o of outputs) {
+        expect(o.stdout_stderr, JSON.stringify(o).slice(0, 200)).toBe('merged')
+        expect(o.stream).toBe('merged')
+        expect(Object.keys(o).filter((k) => k.startsWith('stderr'))).toEqual([])
+      }
       // A record that dropped bytes says so.
       expect(final!.truncated).toBe(Number(final!.dropped_bytes) + Number(final!.over_cap_bytes) > 0)
     })

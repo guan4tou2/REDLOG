@@ -793,3 +793,26 @@ nestedPty('recovers when a theme replaces precmd_functions', async () => {
   expect(events.find(row => row.command === commands[3] && row.subtype === 'command_end')?.stdout)
     .toBe('theme-ran\ntheme-ran\ntheme-ran\n')
 }, 60_000)
+
+// #849: one pty serves a shell whose stdout and stderr are the same terminal.
+// When the operator has pointed one of them elsewhere, merging would bring it
+// back onto the screen and into the record, so the relay declines the command:
+// it runs on the shell's own descriptors, and the record says the capture did
+// not happen (`not-captured`), not that it was a decision (`interactive`).
+nestedPty('leaves a command alone when the shell\'s stderr is not its terminal, and says not-captured (#849)', async () => {
+  const line = 'echo out-x; echo err-x >&2'
+  const run = await runHookedShell(target!, 'zsh', [
+    { line: 'exec 2>>"$HOME/err.log"', promptLevel: 1 },
+    { line, promptLevel: 1 },
+    { line: 'exec 2>&1', promptLevel: 1 },
+    { line: 'cat "$HOME/err.log"', promptLevel: 1 }
+  ])
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+  const shown = run.steps[1].output.split(/\r?\n/)
+  expect(shown).toContain('out-x')
+  expect(shown, 'stderr came back onto the screen').not.toContain('err-x')
+  expect(run.steps[3].output.split(/\r?\n/), 'stderr did not reach the file it was sent to').toContain('err-x')
+  const end = run.spooledEvents!.find(row => row.command === line && row.subtype === 'command_end')!
+  expect(end).toMatchObject({ completeness: 'metadata-only', output_disposition: 'not-captured' })
+  expect(end).not.toHaveProperty('stdout')
+}, 60_000)

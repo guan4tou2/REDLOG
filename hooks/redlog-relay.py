@@ -17,9 +17,9 @@ Four modes, two callers:
 
     redlog-relay.py classify -- COMMAND [ARG...]        -> relayed|pty|native
     redlog-relay.py pty --dir DIR --err-fd N [--max-bytes N]
-    redlog-relay.py finish --stdout-part A --stderr-part B [...]   -> JSON
+    redlog-relay.py finish --stdout-part A [--stderr-part B] [...]   -> JSON
 
-        The zsh adapter: it diverts the SHELL's stdout and stderr in `preexec`
+        The shell adapters: they divert the SHELL's stdout and stderr in `preexec`
         and restores them in `precmd`, so the command itself is never launched
         by anything here and keeps its terminal, stdin and job control. What
         it is handed in place of the terminal is a pseudo-terminal, not a pipe
@@ -65,7 +65,8 @@ import time
 import queue
 import threading
 
-DEFAULT_MAX_BYTES = 102400  # 100 KB per stream, as redlog-run has always used
+DEFAULT_MAX_BYTES = 102400  # 100 KB per stream, as redlog-run has always used; the
+# automatic path has ONE stream (stdout and stderr merged), so 100 KB in total
 
 _TRACE_MAX_BYTES = 2 * 1024 * 1024
 
@@ -207,9 +208,13 @@ class LateOutput:
         self.over_cap = 0
         self.dropped = 0
         self.truncated = False
-        self.bufs = {"stdout": bytearray(), "stderr": bytearray()}
-        self.since = {"stdout": 0.0, "stderr": 0.0}
-        self.source_since = {"stdout": 0, "stderr": 0}
+        # The automatic path holds one pty for both descriptors, so it has one
+        # buffer, "merged"; `redlog-run` has two pipes and keeps two.
+        self.merged = bool(opts.get("merged"))
+        self.names = ("merged",) if self.merged else ("stdout", "stderr")
+        self.bufs = {name: bytearray() for name in self.names}
+        self.since = dict.fromkeys(self.names, 0.0)
+        self.source_since = dict.fromkeys(self.names, 0)
         self.pending = []
         self.client = self._client(opts)
         trace("late-start", "client=%s" % ("yes" if self.client else "no"))
@@ -233,7 +238,7 @@ class LateOutput:
     def feed(self, stream_name, chunk):
         if not terminal_app_allowed():
             self.dropped += len(chunk) + sum(len(b) for b in self.bufs.values())
-            self.bufs = {"stdout": bytearray(), "stderr": bytearray()}
+            self.bufs = {name: bytearray() for name in self.names}
             self.pending.clear()
             return
         buf = self.bufs[stream_name]
@@ -274,13 +279,18 @@ class LateOutput:
             self.since[name] = time.time()
             self.kept_bytes += len(raw)
             self.seq += 1
-            self.pending.append(self._payload({
+            chunk = {
                 "seq": self.seq, "stream": name, "bytes": len(raw),
                 "source_timestamp": self.source_since[name],
                 "output_body": {"data": base64.b64encode(raw).decode("ascii"), "encoding": "base64", "size": len(raw), "sha256": ""},
-                name: clean(raw.decode("utf-8", errors="replace")),
+                # Merged text rides in `stdout`, marked, with no `stderr` key
+                # at all: an empty one would say stderr printed nothing.
+                "stdout" if self.merged else name: clean(raw.decode("utf-8", errors="replace")),
                 "final": False,
-            }))
+            }
+            if self.merged:
+                chunk["stdout_stderr"] = "merged"
+            self.pending.append(self._payload(chunk))
             self.retry()
             if not whole and len(buf) < min(self.FLUSH_BYTES, self.cap):
                 return
@@ -344,7 +354,7 @@ class LateOutput:
             return "failed"
 
     def finish(self):
-        for name in ("stdout", "stderr"):
+        for name in self.names:
             self.flush(name, whole=True)
         # Settle data before constructing the summary: retries can still be
         # refused or dropped, and a summary frozen earlier would undercount it.
@@ -359,11 +369,14 @@ class LateOutput:
         self.pending.clear()
         self.observed = int(time.time() * 1000)
         self.seq += 1
-        self.pending.append(self._payload({
-            "seq": self.seq, "stream": "both", "final": True, "bytes": 0,
+        last = {
+            "seq": self.seq, "stream": "merged" if self.merged else "both", "final": True, "bytes": 0,
             "late_bytes": self.kept_bytes, "truncated": self.truncated or self.dropped > 0,
             "over_cap_bytes": self.over_cap, "dropped_bytes": self.dropped,
-        }))
+        }
+        if self.merged:
+            last["stdout_stderr"] = "merged"
+        self.pending.append(self._payload(last))
         self.retry()
         trace("late-end", "kept=%d dropped=%d over_cap=%d truncated=%s unsent=%d" % (
             self.kept_bytes, self.dropped, self.over_cap, self.truncated, unsent))
@@ -690,6 +703,36 @@ def normalise(opts):
 # component that owns the bytes has drained, not by a `precmd` racing it.
 
 
+def same_file(fd_a, fd_b):
+    """Are two descriptors the same terminal or file? A pty is one device node
+    however it was opened, so the shell's fd 1 and fd 2 on one terminal compare
+    equal; a pipe and a log file, or two pipes, do not."""
+    import stat
+    try:
+        a, b = os.fstat(fd_a), os.fstat(fd_b)
+    except OSError:
+        return False
+    if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
+        return True
+    return stat.S_ISCHR(a.st_mode) and stat.S_ISCHR(b.st_mode) and a.st_rdev == b.st_rdev
+
+
+def notify_shell(opts):
+    # A shell that cannot wait without starting a process (bash 3.2: `read -t`
+    # takes whole seconds, and a `sleep` is a foreground job that Ctrl-C lands
+    # on) opens a FIFO read-write, and is woken by one byte here. Best effort:
+    # a shell that gave up has closed it, and polling `pts` still works.
+    if opts["notify"]:
+        try:
+            fd = os.open(opts["notify"], os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                os.write(fd, b"1\n")
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+
 def window_size(path="/dev/tty"):
     """The real terminal's size as the 8 bytes TIOCSWINSZ takes, or None."""
     # Imported here, not at the top: `classify` and `finish` run wherever
@@ -710,8 +753,9 @@ def window_size(path="/dev/tty"):
 
 def pty_pipe(argv):
     """Pass the command's stdout and stderr through to the real terminal, keep
-    a bounded copy of each, and report at EOF — through a pseudo-terminal per
-    stream, which is what the command is given instead of a pipe.
+    a bounded copy, and report at EOF — through ONE pseudo-terminal that both
+    descriptors are pointed at, which is what the command is given instead of
+    a pipe.
 
     A pipe tells the command that nobody is watching: `isatty` is false, `ls`
     prints one name a line and no colour, `git` drops its colour, Python's
@@ -722,9 +766,24 @@ def pty_pipe(argv):
     stderr are given one. Its stdin stays the real terminal, so job control and
     Ctrl-C and Ctrl-Z go where they always went.
 
-    Two of them, not one, so stdout and stderr stay separable. A single pty
-    would be the terminal's own merge and a record that claimed otherwise
-    (FR-005).
+    One, not two (#849). With a pty per descriptor the kernel kept each queue
+    in order but nothing kept the two in order against each other, and the read
+    loop took stdout first: `echo a; echo b >&2; echo c` showed `a c b`. One
+    pty is the terminal's own merge, which is what the operator's terminal
+    does anyway, so the order on screen is the order written. The cost is
+    honest and recorded: the two can no longer be told apart, so the row says
+    `stdout_stderr: "merged"` and has no stderr keys at all.
+
+    The adapters read TWO lines from `pts` and point fd 1 at the first and fd 2
+    at the second; an open shell keeps the adapter it loaded. Both lines are
+    the same slave path here, so that adapter, unchanged, makes fd 1 and fd 2
+    one device.
+
+    That is only faithful when the shell's own fd 1 and fd 2 are one file (the
+    terminal). Started with them as `--err-fd` and fd 1, the relay compares the
+    two; if they differ (`exec 2>>log`, stdout a pipe) it makes no pty and
+    writes `pts` with one line, which both adapters read as "the relay did not
+    come up", and the command runs on the shell's own descriptors.
 
     The hand-over: this process makes the pair and says where the slave side
     is; the shell opens it and says so. Keep our slave copies until the shell
@@ -755,26 +814,38 @@ def pty_pipe(argv):
     os.closerange(4, 4096)
     opts = normalise(parse(argv)[0])
     directory = opts["dir"]
-    err_sink = os.fdopen(int(opts["err_fd"]), "wb", buffering=0)
+    err_fd = int(opts["err_fd"])
+    same_output = same_file(1, err_fd)
+    if err_fd > 2:
+        try:
+            os.close(err_fd)
+        except OSError:
+            pass
+    if not same_output:
+        # One line, so `pts` is not empty (the adapters wait for that) and
+        # the second line they require is missing.
+        write_text(os.path.join(directory, "pts"), "refused")
+        notify_shell(opts)
+        trace("pty-refused", "stdout and stderr are not one file")
+        return 1
+    opts["merged"] = True
 
-    legs = []
-    names = []
-    for stream_name, sink in (("stdout", sys.stdout.buffer), ("stderr", err_sink)):
-        master, slave = os.openpty()
-        # Bytes go through unchanged. The slave would otherwise turn every \n
-        # into \r\n on its way to the master, and the real terminal does the
-        # same again on the way out — the record would hold bytes the command
-        # never wrote.
-        attrs = termios.tcgetattr(slave)
-        attrs[1] &= ~termios.OPOST
-        termios.tcsetattr(slave, termios.TCSANOW, attrs)
-        legs.append({
-            "name": stream_name,
-            "master": master,
-            "slave": slave,
-            "stream": Stream(os.fdopen(master, "rb", buffering=0, closefd=False), sink, opts["max_bytes"]),
-        })
-        names.append(os.ttyname(slave))
+    master, slave = os.openpty()
+    # Bytes go through unchanged. The slave would otherwise turn every \n
+    # into \r\n on its way to the master, and the real terminal does the
+    # same again on the way out — the record would hold bytes the command
+    # never wrote.
+    attrs = termios.tcgetattr(slave)
+    attrs[1] &= ~termios.OPOST
+    termios.tcsetattr(slave, termios.TCSANOW, attrs)
+    # "merged" is the stream's name; its part file is `stdout.json`.
+    legs = [{
+        "name": "merged",
+        "master": master,
+        "slave": slave,
+        "stream": Stream(os.fdopen(master, "rb", buffering=0, closefd=False), sys.stdout.buffer, opts["max_bytes"]),
+    }]
+    names = [os.ttyname(slave)] * 2
 
     capture = ForegroundOutput(opts, {leg["name"]: leg["stream"] for leg in legs})
 
@@ -790,19 +861,7 @@ def pty_pipe(argv):
 
     sync_size()
     write_text(os.path.join(directory, "pts"), "\n".join(names))
-    # A shell that cannot wait without starting a process (bash 3.2: `read -t`
-    # takes whole seconds, and a `sleep` is a foreground job that Ctrl-C lands
-    # on) opens a FIFO read-write, and is woken by one byte here. Best effort:
-    # a shell that gave up has closed it, and polling `pts` still works.
-    if opts["notify"]:
-        try:
-            fd = os.open(opts["notify"], os.O_WRONLY | os.O_NONBLOCK)
-            try:
-                os.write(fd, b"1\n")
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
+    notify_shell(opts)
 
     # The shell is slow to say it has opened them, or has died; either way
     # this must not wait for ever.
@@ -868,7 +927,7 @@ def pty_pipe(argv):
                 # A leg whose record was already written as a snapshot is not
                 # written again: what came after went out as chunks.
                 if leg["stream"].late is None and os.path.isdir(directory):
-                    write_json(os.path.join(directory, leg["name"] + ".json"), {
+                    write_json(os.path.join(directory, "stdout.json"), {
                         "stream": leg["name"],
                         "text": leg["stream"].text(),
                         "bytes": leg["stream"].total,
@@ -910,7 +969,7 @@ def pty_pipe(argv):
             late = capture if capture.active else LateOutput(opts)
             for leg in legs:
                 stream = leg["stream"]
-                write_json(os.path.join(directory, leg["name"] + ".json"), {
+                write_json(os.path.join(directory, "stdout.json"), {
                     "stream": leg["name"],
                     "text": stream.text(),
                     "bytes": stream.total,
@@ -966,28 +1025,28 @@ def clean(text):
 
 
 def finish(argv):
-    """Merge the two halves into one command_end body, on stdout.
+    """Build the command_end body from the one part file, on stdout.
 
     The shell has already restored its descriptors, which is what gives the
-    relay its EOF. It writes each part file whole and renames it into place, so a part that is here is complete; one that is
-    missing after the deadline is reported as missing rather than as empty.
+    relay its EOF. The relay writes the part whole and renames it into place, so
+    a part that is here is complete; one that is missing after the deadline is
+    reported as missing rather than as empty.
+
+    There is ONE part, `stdout.json`, holding the merged terminal output (#849).
+    The adapters still pass `--stderr-part`; nothing is waited for there, or a
+    run would sit in the drain timeout for a file that is never written. The
+    row says `stdout_stderr: "merged"` and has no stderr keys.
     """
     opts = normalise(parse(argv)[0])
-    parts = {}
-    for name, path in (("stdout", opts["stdout_part"]), ("stderr", opts["stderr_part"])):
-        parts[name] = await_part(path, float(opts["drain_timeout"])) if path else None
+    part = await_part(opts["stdout_part"], float(opts["drain_timeout"])) if opts["stdout_part"] else None
 
     cut = []
-    drained = True
-    for name in ("stdout", "stderr"):
-        part = parts[name]
-        if part is None:
-            drained = False
-        elif part.get("truncated"):
-            cut.append("%s:%d" % (name, part.get("cap", 0)))
+    drained = part is not None
+    if part is not None and part.get("truncated"):
+        cut.append("stdout:%d" % part.get("cap", 0))
 
-    stdout_bytes = (parts["stdout"] or {}).get("bytes", 0)
-    background = any(p and p.get("background") for p in parts.values())
+    stdout_bytes = (part or {}).get("bytes", 0)
+    background = bool(part and part.get("background"))
     if looks_redirected(opts["command_line"]) and stdout_bytes == 0:
         # `nmap -oN scan.txt` with an empty body and `completeness: complete`
         # reads as a scan that printed nothing, and a reader believes it. The
@@ -1013,31 +1072,28 @@ def finish(argv):
         "exit_code": int_or(opts["exit_code"], 0),
         "duration_sec": int_or(opts["duration_sec"], 0),
         "cwd": wire_text(opts["cwd"]),
-        "stdout": clean((parts["stdout"] or {}).get("text", "")),
-        "stderr": clean((parts["stderr"] or {}).get("text", "")),
-        "stdout_bytes": (parts["stdout"] or {}).get("bytes", 0),
-        "stderr_bytes": (parts["stderr"] or {}).get("bytes", 0),
-        "stdout_truncated": bool((parts["stdout"] or {}).get("truncated")),
-        "stderr_truncated": bool((parts["stderr"] or {}).get("truncated")),
+        "stdout": clean((part or {}).get("text", "")),
+        "stdout_bytes": (part or {}).get("bytes", 0),
+        "stdout_truncated": bool((part or {}).get("truncated")),
+        "stdout_stderr": "merged",
         "captured_by": opts["captured_by"],
         "command_id": opts["command_id"],
         "completeness": completeness,
         "output_disposition": disposition,
         "limit_hit": ",".join(cut) if cut else None,
     }
-    seen = [p["observed_at"] for p in parts.values() if p and isinstance(p.get("observed_at"), int)]
-    if seen:
-        event["output_started_at"] = min(seen)
-    if any(p and p.get("streamed") for p in parts.values()):
+    if part and isinstance(part.get("observed_at"), int):
+        event["output_started_at"] = part["observed_at"]
+    if part and part.get("streamed"):
         event["output_streamed"] = True
         event["completeness"] = "partial"
-        event.pop("stdout", None); event.pop("stderr", None)
+        event.pop("stdout", None)
     if background:
         event["late_output"] = True
     if opts["source"]:
         event["source"] = opts["source"]
-    trace("finish", "exit=%s completeness=%s disposition=%s stdout_bytes=%d stderr_bytes=%d drained=%s limit_hit=%s" % (
-        event["exit_code"], completeness, disposition, event["stdout_bytes"], event["stderr_bytes"],
+    trace("finish", "exit=%s completeness=%s disposition=%s stdout_bytes=%d drained=%s limit_hit=%s" % (
+        event["exit_code"], completeness, disposition, event["stdout_bytes"],
         drained, event["limit_hit"] or "-"))
     sys.stdout.write(json.dumps(event))
     return 0
@@ -1612,6 +1668,13 @@ def interactive_shell(stage, words, policy):
 EXEC_LOGIN_SHELL = re.compile(r'^(exec[ \t]+)(\$SHELL|"\$SHELL")(?=\s|$)')
 
 
+# `exec` followed by redirections and nothing else. A numbered descriptor, or
+# zsh's `{name}` form, may lead each one.
+EXEC_REDIRECTS_ONLY = re.compile(
+    r"^\s*exec(?:\s+(?:[0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?(?:<<<|<<-?|<&|<>|<|>>|>&|>\||>)\s*" + SHELL_WORD + r")+\s*$"
+)
+
+
 def classify_line(line, command, policy, login_shell=None):
     """The shapes the relay has to decline, decided from the whole line.
 
@@ -1638,6 +1701,13 @@ def classify_line(line, command, policy, login_shell=None):
     if looks_redirected(line):
         return "redirected"
     commands = split_command_line(line)
+    # `exec 2>>log`, `exec 3<&0`: an `exec` with no command re-points the
+    # shell's OWN descriptors, for good. Relayed, the adapter saved the old
+    # ones before the line and put them back after it, so the operator's
+    # redirection was undone at the next prompt and said nothing: stderr sent
+    # to a log kept arriving on the screen. Nothing is held across such a line.
+    if any(EXEC_REDIRECTS_ONLY.match(stage) for stages in commands for stage in stages):
+        return "native"
     has_pipeline = any(len(stages) > 1 for stages in commands)
     if len(commands) == 1 and not has_pipeline:
         stage = commands[0][0]

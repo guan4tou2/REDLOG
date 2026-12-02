@@ -457,6 +457,7 @@ _redlog_preexec() {
   _REDLOG_CMD_CLASS=""
   _REDLOG_CMD_CAPTURE=""
   _REDLOG_RELAY_DIR=""
+  _REDLOG_DIVERT_FAILED=""
 
   # The operator said stop. Nothing below runs: no command_start, no relay, no
   # command_end — not a row marked "not captured", because they did not ask for
@@ -511,6 +512,10 @@ _redlog_preexec() {
     else
       rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
       _REDLOG_RELAY_DIR=""
+      # Said at the end as `not-captured`: the relay was meant to run and did
+      # not (it also declines a shell whose stdout and stderr are different
+      # files, #849), which is a failure, where `native` is a decision.
+      _REDLOG_DIVERT_FAILED=1
       _REDLOG_CMD_CLASS="native"
     fi
   fi
@@ -590,7 +595,7 @@ _redlog_send_command_end() {
     # every broken capture look deliberate.
     local disposition="not-captured"
     case "$_REDLOG_CMD_CLASS" in
-      native|pty) disposition="interactive" ;;
+      native|pty) [[ -n "$_REDLOG_DIVERT_FAILED" ]] || disposition="interactive" ;;
       # The operator pointed stdout somewhere else before the command ran, so
       # no relay was started. Same record as when one ran and saw no bytes
       # (FR-008), without two processes watching an empty descriptor.

@@ -80,17 +80,19 @@ describeShell(`auto capture in an enrolled bash (${target.label})`, () => {
     expect(next?.data.stdout, 'the relay changed the previous status').toContain('status=3')
   })
 
-  it('keeps stdout and stderr apart', () => {
+  it('records stdout and stderr as one marked stream, in the order written (#849)', () => {
     const end = events(collector.events, 'command_end', 'to-stderr')[0]
-    expect(end?.data.stdout).toContain('to-stdout')
-    expect(String(end?.data.stdout)).not.toContain('to-stderr')
-    expect(end?.data.stderr).toContain('to-stderr')
+    expect(end?.data.stdout).toBe('to-stdout\nto-stderr\n')
+    expect(end?.data.stdout_stderr).toBe('merged')
+    expect(Object.keys(end?.data ?? {}).filter((k) => k.startsWith('stderr'))).toEqual([])
   })
 
   it('records the output of a command that failed, with its status', () => {
     const end = events(collector.events, 'command_end', 'ls /nonexistent-redlog-dir')[0]
     expect(end?.data.exit_code).not.toBe(0)
-    expect(String(end?.data.stderr)).toMatch(/nonexistent-redlog-dir/)
+    // The diagnostic is in the merged stream: there is no stderr field.
+    expect(String(end?.data.stdout)).toMatch(/nonexistent-redlog-dir/)
+    expect(end?.data.stdout_stderr).toBe('merged')
   })
 
   it('records the last stage of a pipeline and still shows it', () => {
@@ -400,6 +402,29 @@ nestedPty.each([
 ] as const)('keeps three nested shells usable, with separate records (%s → %s → %s)', async (a, b, c) => {
   await expectNestedShells(target!, [a, b, c])
 }, 110_000)
+// #849: one pty serves a shell whose stdout and stderr are the same terminal.
+// When the operator has pointed one of them elsewhere, merging would send it
+// to the wrong place and into the record, so the relay declines the command:
+// it runs on the shell's own descriptors, and the record says `not-captured`.
+// Bash draws its prompt on stderr, so here it is stdout that is sent away.
+nestedPty('leaves a command alone when the shell\'s stdout is not its terminal, and says not-captured (#849)', async () => {
+  const line = 'echo out-x; echo err-x >&2'
+  const run = await runHookedShell(target, 'bash', [
+    { line: 'exec 3>&1 >>"$HOME/out.log"', promptLevel: 1 },
+    { line, promptLevel: 1 },
+    { line: 'exec >&3 3>&-', promptLevel: 1 },
+    { line: 'cat "$HOME/out.log"', promptLevel: 1 }
+  ])
+  expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+  const shown = run.steps[1].output.split(/\r?\n/)
+  expect(shown).toContain('err-x')
+  expect(shown, 'stdout came back onto the screen').not.toContain('out-x')
+  expect(run.steps[3].output.split(/\r?\n/), 'stdout did not reach the file it was sent to').toContain('out-x')
+  const end = run.spooledEvents!.find(row => row.command === line && row.subtype === 'command_end')!
+  expect(end).toMatchObject({ completeness: 'metadata-only', output_disposition: 'not-captured' })
+  expect(end).not.toHaveProperty('stdout')
+}, 60_000)
+
 // These checks compare shell behaviour on every Bash. Where the system
 // interpreter is 3.2, pin it explicitly even if PATH prefers a newer one.
 const systemBash32 = process.platform !== 'win32'

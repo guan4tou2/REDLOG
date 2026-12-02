@@ -386,13 +386,13 @@ export const SPOOLED_ENDS_RC = [
   `        continue`,
   `    if d.get('subtype') != 'command_end':`,
   `        continue`,
-  `    out, err = d.get('stdout'), d.get('stderr')`,
+  `    out = d.get('stdout')`,
   `    print('SPOOLED-END ' + json.dumps({`,
   `        'command': d.get('command'), 'exit_code': d.get('exit_code'),`,
-  `        'stdout_bytes': d.get('stdout_bytes'), 'stderr_bytes': d.get('stderr_bytes'),`,
+  `        'stdout_bytes': d.get('stdout_bytes'), 'stdout_stderr': d.get('stdout_stderr'),`,
+  `        'stderr_keys': sorted(k for k in d if k.startswith('stderr')),`,
   `        'stdout_chars': len(out) if isinstance(out, str) else None,`,
   `        'stdout_tail': out[-16:] if isinstance(out, str) else None,`,
-  `        'stderr_tail': err[-16:] if isinstance(err, str) else None,`,
   `        'completeness': d.get('completeness'), 'stdout_truncated': d.get('stdout_truncated'),`,
   `        'limit_hit': d.get('limit_hit'), 'captured_by': d.get('captured_by')}))`,
   `EOF`,
@@ -406,11 +406,13 @@ export interface SpooledEnd {
   command: string
   exit_code: number | null
   stdout_bytes: number | null
-  stderr_bytes: number | null
+  /** `merged` on every row the automatic relay writes (#849). */
+  stdout_stderr: string | null
+  /** Every key of the row that starts with `stderr`: none, on a merged row. */
+  stderr_keys: string[]
   /** Length of the stored `stdout` text; null when the event has none. */
   stdout_chars: number | null
   stdout_tail: string | null
-  stderr_tail: string | null
   completeness: string | null
   stdout_truncated: boolean | null
   limit_hit: string | null
