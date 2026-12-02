@@ -86,7 +86,16 @@ const forShell = (kind: 'bash' | 'zsh', target: ShellTarget | null): void => {
       expect(foreground?.data).toMatchObject({ output_streamed: true, stdout_truncated: false })
       const rows = collector.events.filter(e => e.data.subtype === 'command_output' && e.data.command_id === foreground!.data.command_id)
       expect(rows.filter(e => e.data.final)).toHaveLength(1)
-      expect(rows.filter(e => !e.data.final).map(e => e.data.stdout ?? '').join('')).toBe('foreground-start-' + 'x'.repeat(20000) + 'foreground-end')
+      // The whole of what the command wrote, once and in order. Not the whole
+      // stream: stdout and stderr are one terminal now (#849), and when the
+      // background job above ends while this command is running, the shell's
+      // own notice of it (bash writes "[1]+ Done …" to stderr) follows in the
+      // same stream. With two ptys that notice sat in `stderr`, out of sight
+      // of this assertion; on a slow machine it now arrives after the text.
+      const text = rows.filter(e => !e.data.final).map(e => e.data.stdout ?? '').join('')
+      expect(text.startsWith('foreground-start-' + 'x'.repeat(20000) + 'foreground-end'), text.slice(-200)).toBe(true)
+      expect(text.split('foreground-start-'), 'the prefix was sent twice').toHaveLength(2)
+      expect(text.split('foreground-end'), 'the end was sent twice').toHaveLength(2)
       expect(rows.every(e => e.data.streamed === true && e.data.late === false)).toBe(true)
       expect(rows.every(e => e.data.stdout_stderr === 'merged' && e.data.stream === 'merged')).toBe(true)
     })
