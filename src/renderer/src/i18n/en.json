@@ -767,6 +767,8 @@
   "settings.hookHideSetup": "Hide steps",
   "settings.hookCopy": "Copy",
   "settings.hookManualNote": "RedLog must be running — these hooks only record while the app is open.",
+  "settings.hookTokenStaysHere": "The API token can export, sanitize and switch recording. Keep it on this machine: do not copy it to a VPS or jump host.",
+  "settings.hookShellUnsupported": "{{shell}} has no RedLog hook: commands typed in it are not recorded.",
   "common.cancel": "Cancel",
   "plugins.builtin.builtin-tools": "Works out which host a command was aimed at (nmap, curl, …) so events carry a target.",
   "settings.externalDesc.c2-tailers": "Follows a C2 framework log (Sliver, …) and lands beacon check-ins, task results and pivots on the timeline.",
