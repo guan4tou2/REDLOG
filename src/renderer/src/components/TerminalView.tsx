@@ -403,7 +403,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             <span data-testid="terminal-tab-name" title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))} className={`truncate max-w-[100px] ${tab.alive ? '' : 'italic text-redlog-text-faint'}`}>{tabName(tab, tabs, fallbackName(tab))}</span>
             {tab.alive && tab.lastExit !== undefined && tab.lastExit !== 0 && (
               <span
-                className="text-xs font-mono text-red-400 bg-red-500/10 px-1 rounded"
+                className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
               ><X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />{tab.lastExit}</span>
             )}
