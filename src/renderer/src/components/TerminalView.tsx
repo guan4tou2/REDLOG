@@ -98,6 +98,9 @@ function disposePaneRuntime(id: string): void {
 }
 
 let tabCounter = 0
+// The tab the operator was last in, kept across the unmount a page change
+// causes, so coming back selects it rather than the first live shell.
+let lastActiveTabId: string | null = null
 
 // What a shell event does to "a command is running in this tab".
 const RUN_EFFECT = new Map<string, 'start' | 'stop'>([['command_start', 'start'], ['command_end', 'stop'], ['command_boundary', 'stop']])
@@ -298,12 +301,16 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
           castRecording: s.recording, castTruncated: s.castTruncated, castPaused: s.paused,
           recordingReason: s.recordingReason, recordingError: s.recordingError, castHistory: recordCastState(s.id, s)
         })))
-        setActiveTab(live[0].id)
+        setActiveTab(lastActiveTabId && live.some((s) => s.id === lastActiveTabId) ? lastActiveTabId : live[0].id)
         tabCounter = Math.max(tabCounter, live.length)
       })
       .catch(() => addTab())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Remember the tab the operator is in. A mount starts with none, and that
+  // must not erase what the last mount left behind.
+  useEffect(() => { if (activeTab) lastActiveTabId = activeTab }, [activeTab])
 
   // Ask the main process which shells this machine has. Cached there, so
   // reopening the view is free; the first call on Windows enumerates WSL.
