@@ -81,7 +81,7 @@ describe('US1: the first line is the completeness, in the source\'s words', () =
   })
 
   // 2. not captured
-  it.fails('metadata-only / not-captured: the first line is 未擷取 (today: 未捕獲輸出 — 只記錄了指令本身)', () => {
+  it('metadata-only / not-captured: the first line is 未擷取 (未擷取輸出 — 只記錄了指令本身)', () => {
     expect(read(rowData('shell:command_end#relay-not-captured'))).toMatch(/^未擷取/)
   })
 
@@ -96,7 +96,7 @@ describe('US1: the first line is the completeness, in the source\'s words', () =
   })
 
   // 5. unknown
-  it.fails('a legacy command_end: the first line is 未知 (today: 未捕獲輸出 — the reader guesses "not captured")', () => {
+  it.fails('a legacy command_end: the first line is 未知 (today: 未擷取輸出 — the reader guesses "not captured")', () => {
     expect(read(rowData('shell:command_end#legacy-no-fields'))).toMatch(/^未知/)
   })
 
