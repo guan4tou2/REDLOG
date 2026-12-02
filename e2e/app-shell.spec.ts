@@ -232,7 +232,10 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('ip-status-card')).toBeVisible()
     await expect(page.getByTestId('ip-status-card')).not.toContainText('→')
     // Layout blocks from the Stitch draft: the record summary's breakdown and the project summary's scope row.
-    await expect(page.getByTestId('dashboard-freshness-note')).toBeVisible()
+    await expect(page.getByTestId('dashboard-freshness-note')).toHaveCount(0)
+    // The age cell is where freshness is stated now. It is empty until its source
+    // has reported, and an empty cell has no box, so this asserts it is there.
+    await expect(page.getByTestId('capture-core-commands-age')).toHaveCount(1)
     await expect(page.getByTestId('dashboard-record-total')).toBeVisible()
     await expect(page.getByTestId('dashboard-record-summary')).toContainText('Local-only events (outside the hash chain)')
     await expect(page.getByTestId('dashboard-scope-state')).toHaveText('Not set')
