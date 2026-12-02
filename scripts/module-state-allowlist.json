@@ -1286,6 +1286,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/main/terminal-manager.ts#RECORDED_EFFECT": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/main/terminal-manager.ts#sessions": {
       "class": "app",
       "reason": "Live terminal sessions of the app; they outlive a project switch."
