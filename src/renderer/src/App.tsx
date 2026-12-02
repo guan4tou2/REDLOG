@@ -39,6 +39,7 @@ const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then
 import { useI18n } from './i18n'
 import type { SidebarViewId } from './lib/sidebarOrder'
 import { parseTarget, settingsTarget } from './lib/navigation'
+import { useDisplayZone } from './lib/time'
 import { noteOpenProject } from './lib/verifyResultCache'
 import { TargetsScopeHeader } from './components/TargetsScopeHeader'
 import { EvidenceHeader } from './components/EvidenceHeader'
@@ -118,6 +119,17 @@ export default function App(): JSX.Element {
   useEffect(()=>{
     setWorkspaceProject(previous=>view==='search' ? project?.id??null : previous===project?.id ? previous : null)
   },[view,project?.id])
+  // The Timeline, once visited in a project, stays mounted and hidden: coming
+  // back is the same rows, scroll, zoom, filter and selection, with no reload.
+  // A jump into it from another page (below) opens a new one, as it always did.
+  const [timelineProject,setTimelineProject]=useState<string|null>(null)
+  useEffect(()=>{
+    setTimelineProject(previous=>view==='timeline' ? project?.id??null : previous===project?.id ? previous : null)
+  },[view,project?.id])
+  const [timelineArrival,setTimelineArrival]=useState(0)
+  // Settings is where the zone is chosen; the Timeline prints its times when it
+  // renders, so a zone changed while it was hidden opens it again.
+  const displayZone=useDisplayZone()
   useEffect(()=>{
     const open=(event:Event):void=>{setContentAnchor((event as CustomEvent<ContentAnchor>).detail);setShowMarker(true)}
     window.addEventListener('redlog:mark-content',open)
@@ -173,6 +185,7 @@ export default function App(): JSX.Element {
     setTrail(trailToTimeline(view))
     setKept(keepOnJump(view, projectId, originRoots.current[view]))
     setFocusEvent({ id, ts })
+    if (view !== 'timeline') setTimelineArrival((n) => n + 1)
     setView('timeline')
   }, [view, projectId])
 
@@ -183,8 +196,8 @@ export default function App(): JSX.Element {
   // event opens on arrival and the operator's own query comes back when they
   // leave it (RecordingWorkspace), so the id travels with the text.
   const [activityQuery, setActivityQuery] = useState<{ text: string; at: number; eventId: string } | null>(null)
-  // Stitch 06: the way back is part of the route. The Timeline is not kept
-  // mounted, so "back" re-focuses the event the operator left from.
+  // Stitch 06: the way back is part of the route: "back" re-focuses the event
+  // the operator left from.
   const [timelineReturn, setTimelineReturn] = useState<{ id: string; ts: number } | null>(null)
   // The trail goes on to Activity, and the page it started from stays kept.
   const stepToActivity = useCallback((): void => {
@@ -205,9 +218,11 @@ export default function App(): JSX.Element {
   const openTimeline = useCallback((): void => {
     setTrail(trailToTimeline(view))
     setKept(keepOnJump(view, projectId, originRoots.current[view]))
-    setFocusEvent(null)
+    // Names no event, so it is a way back: a Timeline already open for this
+    // project is shown as it is (a focus change would send it to "now").
+    if (timelineProject !== projectId) setFocusEvent(null)
     setView('timeline')
-  }, [view, projectId])
+  }, [view, projectId, timelineProject])
 
   // Back to step `index` of the trail; the steps after it are dropped. Arriving
   // at the origin ends the trail, and the kept page is shown again as it was.
@@ -338,8 +353,8 @@ export default function App(): JSX.Element {
   // hidden behind the trail, so the switch is not a remount. It has its own
   // boundary: a throw while it is hidden must not take the page on screen with
   // it. A hidden page still takes live batches — for one trail, that is the price.
-  const origin = (id: View, page: JSX.Element): JSX.Element | null => (view === id || keep === id)
-    ? <div key={project.id} ref={(el) => { originRoots.current[id] = el }} data-origin={id} hidden={view !== id} inert={view !== id} className="h-full min-h-0">
+  const origin = (id: View, page: JSX.Element, mounted = false): JSX.Element | null => (view === id || keep === id || mounted)
+    ? <div key={`${id}:${project.id}`} ref={(el) => { originRoots.current[id] = el }} data-origin={id} hidden={view !== id} inert={view !== id} className="h-full min-h-0">
         <ErrorBoundary label={id} projectName={project.name} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
       </div>
     : null
@@ -484,16 +499,18 @@ export default function App(): JSX.Element {
           <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
             {view === 'dashboard' && <DashboardView onNavigate={navigate} firstRun={firstRunActive} projectName={project.name} />}
             {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
-            {/* key on project.id: a project switch (e.g. project:open) must
-                remount TimelinePanel — otherwise eventsMapRef keeps the prior
-                project's rows and the initial useEffect doesn't re-fire.
-                Latent today (no in-app switcher yet); guards the flow when one lands. */}
             {view === 'search' && backFrom === 'timeline' && <ReturnTrail testId="activity-return" steps={steps} onGoTo={goTo} />}
             {view === 'timeline' && backFrom && <ReturnTrail testId="timeline-return" steps={steps} onGoTo={goTo} />}
-            {view === 'timeline' && <TimelinePanel key={project?.id ?? 'no-project'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />}
             {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
+          {/* key on project.id: a project switch (e.g. project:open) must
+              remount TimelinePanel — otherwise eventsMapRef keeps the prior
+              project's rows and the initial useEffect doesn't re-fire.
+              Latent today (no in-app switcher yet); guards the flow when one lands.
+              The arrival counter: a jump in from another page opens a new Timeline
+              on what it names. The display zone: see above. */}
+          {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => navigate(settingsTarget('browser'))} /></Suspense>)}
           {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimeline} />}
           {origin('screenshots', <ScreenshotsView />)}

@@ -137,6 +137,11 @@ interface TimelinePanelProps {
   onSelectEvent?: (anchor: MarkEventAnchor | null) => void
   onOpenInActivity?: (eventId: string, ts: number) => void
   tierChip?: boolean
+  /** False while the Timeline is kept mounted behind another page. It then
+   *  takes no key, offers no export scope, shows no open layer, reads no
+   *  layout, runs no clock and only queues live rows (as HttpHistoryPanel's
+   *  `active` is). */
+  active?: boolean
 }
 
 type SharedFilterSlice = Pick<ReturnType<typeof useSharedFilter>, 'filter' | 'personalDomains' | 'scopePolicyKey' | 'setTimeRange' | 'clearAll'>
@@ -157,14 +162,14 @@ export default function TimelinePanel(props: TimelinePanelProps = {}): JSX.Eleme
   const shared = useMemo<SharedFilterSlice>(() => ({ filter, personalDomains, scopePolicyKey, setTimeRange, clearAll }), [filter, personalDomains, scopePolicyKey, setTimeRange, clearAll])
   return (
     <TimelinePanelView
-      focusEventId={props.focusEventId} focusTs={props.focusTs} tierChip={props.tierChip}
+      focusEventId={props.focusEventId} focusTs={props.focusTs} tierChip={props.tierChip} active={props.active}
       onDropMarker={onDropMarker} onSelectEvent={onSelectEvent} onOpenInActivity={onOpenInActivity}
       shared={shared}
     />
   )
 }
 
-const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onSelectEvent, onOpenInActivity, tierChip = true, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
+const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onSelectEvent, onOpenInActivity, tierChip = true, active = true, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
   // Spec 038: the shared filter is applied where the events are stored, for
   // every page, count and live row. Nothing below filters on it again.
   const { filter: sharedFilter, personalDomains, scopePolicyKey, setTimeRange: setSharedTimeRange, clearAll: clearSharedFilter } = shared
@@ -320,7 +325,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // the bottom, as HTTP History's does, and the stored choice comes back when
   // the pane is wide again.
   const [preferredLayout, setPreferredLayout] = useState<DetailLayout>(storedDetailLayout)
-  const [splitRef, splitWidth] = useContainerWidth<HTMLDivElement>()
+  const [splitRef, splitWidth] = useContainerWidth<HTMLDivElement>(active)
   const compactSplit = splitWidth !== null && splitWidth < 960
   const layout: DetailLayout = compactSplit ? 'bottom' : preferredLayout
   const bottomDetailOpen = layout === 'bottom' && detailOpen && selectedEvent !== null
@@ -514,20 +519,21 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   )
 
   // The display zone is not a Timeline setting (spec 038): it is chosen in
-  // Settings ▸ General and `lib/time`'s formatters print in it. This view is
-  // unmounted while Settings is open, so it prints the new zone on return.
+  // Settings ▸ General and `lib/time`'s formatters print in it. App keys this
+  // view on the zone, so a change made while it is hidden opens it again.
 
   // ⌘F focuses the in-page filter (§5.7, §10). `/` still does too — it is the
   // chord this view taught first and there is no reason to take it away — but
   // ⌘F is the one an operator arrives already knowing.
   useEffect(() => {
+    if (!active) return
     const onFind = (): void => {
       searchInputRef.current?.focus()
       searchInputRef.current?.select()
     }
     window.addEventListener('redlog:find-in-page', onFind)
     return () => window.removeEventListener('redlog:find-in-page', onFind)
-  }, [])
+  }, [active])
 
   // ⌘K → an operator → filter this view to what that person did. The palette
   // cannot reach into the Timeline's filter state, so it asks by event. The
@@ -650,6 +656,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const sortedRef = useRef<RedLogEvent[]>([])
   const { didPan, handleMouseDown } = useTimelinePan(scrollRef, () => setCluster(null))
   const didScrollToNow = useRef(false)
+  const placeOnReady = useRef(false)
+  // For the async loops below, which outlive the render that started them.
+  const activeNow = useRef(active)
+  activeNow.current = active
   const { t } = useI18n()
 
   const laneLabels = useMemo(
@@ -665,7 +675,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   useLayoutEffect(() => {
     const header = detailHeaderRef.current
     const split = detailPanelRef.current?.parentElement
-    if (!bottomDetailOpen || !header || !split) return
+    if (!active || !bottomDetailOpen || !header || !split) return
 
     // The sticky header can wrap. Reserve its actual height so the lanes
     // start scrolling before the inspector's controls would be clipped.
@@ -681,10 +691,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       observer.disconnect()
       split.style.removeProperty('--timeline-detail-header-height')
     }
-  }, [bottomDetailOpen, trackMounted])
+  }, [active, bottomDetailOpen, trackMounted])
 
   useEffect(() => {
-    if (!trackMounted || !containerRef.current) return
+    if (!active || !trackMounted || !containerRef.current) return
     const ro = new ResizeObserver(([entry]) => {
       setContainerH(entry.contentRect.height)
       setContainerW(entry.contentRect.width)
@@ -699,7 +709,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     const so = scroller ? new ResizeObserver(() => setScrollerW(scroller.clientWidth)) : null
     if (scroller && so) so.observe(scroller)
     return () => { ro.disconnect(); so?.disconnect() }
-  }, [trackMounted])
+  }, [active, trackMounted])
 
   // A lane with no events is dead vertical space — most engagements only ever
   // touch three or four of them. Keep the filter chip so the operator can see
@@ -808,7 +818,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       .catch(() => { if (gen === generationRef.current) setLiveError({ ids: [] }) })
   }
 
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
     reset: gen => {
       eventsMapRef.current = new Map()
       sortedRef.current = []
@@ -827,15 +837,23 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       publishNowRef.current = false
       setEvents([...sortedRef.current])
     },
-    ready: checkSelection
-  })
+    ready: gen => {
+      // The new scroller starts at the left edge: place it again, by the usual
+      // rule, once the page has landed (not before: the old scroller is still
+      // mounted while the reload starts).
+      if (placeOnReady.current) { placeOnReady.current = false; didScrollToNow.current = false }
+      checkSelection(gen)
+    },
+    shown: () => { placeOnReady.current = true }
+  }, active)
 
   // A publish renders synchronously, rows and total together, so the pacer
   // can time it and it costs one render.
   const publishLive = useTimelineLive(eventFilterRef, generationRef, eventsMapRef, sortedRef, {
     publish: setEvents, count: admitCount, commit: (updates) => flushSync(updates),
-    failed: batch => setLiveError(batch ? { ids: batch } : null)
-  })
+    failed: batch => setLiveError(batch ? { ids: batch } : null),
+    overflowed: markStale
+  }, active)
   const admitLiveRef = publishLive.admit
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {
@@ -1185,6 +1203,35 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       if (evt) { setSelectedEvent(evt); setDetailOpen(true) } else setRestoreFocusId(id)
     } catch { /* ignore */ }
   }, [loading, events, focusEventId, focusTs, selectedEvent])
+  // Back from another page, which may have changed the selected event: the
+  // Activity Reader writes the same id (Spec 069 FR-006). An explicit focus
+  // still wins, as it does on mount.
+  const wasActiveRef = useRef(active)
+  useEffect(() => {
+    const returning = active && !wasActiveRef.current
+    wasActiveRef.current = active
+    if (!returning || focusEventId || focusTs) return
+    const id = readSelectedEventId()
+    if (!id || id === selectedRef.current?.id) return
+    const evt = eventsMapRef.current.get(id)
+    if (evt) { setSelectedEvent(evt); setDetailOpen(true) } else setRestoreFocusId(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active])
+  // The vertical offsets of the lane stack and the card rail. A hidden box
+  // reads 0 and drops what is written, so they are taken from scroll events
+  // while it is on screen and written back on return (same place as the
+  // horizontal restore; the track's own scroller is that one's).
+  const verticalOffsets = useRef(new Map<HTMLElement, number>())
+  const verticalWasActive = useRef(active)
+  useLayoutEffect(() => {
+    const returning = active && !verticalWasActive.current
+    verticalWasActive.current = active
+    if (!returning) return
+    for (const [el, top] of verticalOffsets.current) {
+      if (el.isConnected) el.scrollTop = top
+      else verticalOffsets.current.delete(el)
+    }
+  }, [active])
 
   // Collapse events that fall within ~14px of each other on the same lane into a
   // single clickable marker (with a count) so dense bursts stay legible. Zooming
@@ -1245,7 +1292,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [axisH, laneH, visibleRows.length])
   // Invariant: rowView describes the actually mounted scroller, never its
   // predecessor. Read after every layout, including spinner remounts and row changes.
-  useLayoutEffect(() => { if (laneScrollRef.current) readRowView(laneScrollRef.current) })
+  useLayoutEffect(() => { if (active && laneScrollRef.current) readRowView(laneScrollRef.current) })
 
   // Only terminal ends and recording pauses make a band; the domain moves on
   // every flush, so the bands are re-placed from those few rows.
@@ -1295,7 +1342,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // and covers the gap between a scroll event and this state landing.
   const { view, atRightEdge, updateView, afterLayout, pendingView, pendingCenterTs, pendingZoomAnchor } = useTimelineViewport(
     scrollRef, { width: TRACK_W, start: timeStart, end: timeEnd, map: timeMap },
-    { hasMore, loading, loadMore }, { enabled: followMode, revision: events }
+    { hasMore, loading, loadMore }, { enabled: followMode, revision: events }, active
   )
   const visibleClusters = useMemo(
     () => filterVisibleClusters(clusters, TRACK_W, view.left, view.width),
@@ -1487,7 +1534,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return { format: 'timeline', subset: { kind: 'selection', projection: 'events', excludeHousekeeping: true,
       filter: { ...eventFilter, since: Math.max(since, eventFilter.since ?? since), before: Math.min(before, eventFilter.before ?? before) } } }
   }, [eventFilter, fromX, view.left, view.width, TRACK_W])
-  useContributeExport({ label: t('timeline.exportSlice'), request: sliceExportRequest })
+  useContributeExport(active ? { label: t('timeline.exportSlice'), request: sliceExportRequest } : null)
 
   useEffect(() => {
     const el = scrollRef.current
@@ -1532,7 +1579,9 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // to Timeline) would silently short-circuit (audit finding P0 #7).
   // The lane track is a fresh element each time the swim lanes are shown, so
   // it starts unscrolled and needs placing again.
-  useEffect(() => { didScrollToNow.current = false }, [focusEventId, focusTs, timelineMode])
+  // Not while hidden: a sidebar move clears the focus on its way out, and the
+  // panel must not take that for a new arrival and centre on "now" on return.
+  useEffect(() => { if (active) didScrollToNow.current = false }, [focusEventId, focusTs, timelineMode])
 
   // Jumping from Search, Loot or Targets hands over an event to open. Opening
   // it is not a property of the lane track: the standard mode draws none, so
@@ -1549,7 +1598,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [loading, wantedFocusId, rawEvents, events, timelineMode, intervalSet])
 
   useEffect(() => {
-    if (loading || didScrollToNow.current) return
+    if (!active || loading || didScrollToNow.current) return
     const el = scrollRef.current
     if (!el || el.clientWidth === 0) return
     // Centre a focused event; otherwise land on the present, latest activity in view.
@@ -1563,7 +1612,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       el.scrollLeft = Math.max(0, Math.min(toX(Date.now()) - el.clientWidth + 80, TRACK_W - el.clientWidth))
     }
     didScrollToNow.current = true
-  }, [loading, toX, TRACK_W, focusEventId, focusTs, rawEvents, events, timelineMode, intervalSet])
+  }, [active, loading, toX, TRACK_W, focusEventId, focusTs, rawEvents, events, timelineMode, intervalSet])
 
   // After a cursor-anchored zoom re-renders with the new TRACK_W, restore the
   // scroll so the timestamp that was under the pointer stays under the pointer.
@@ -1578,6 +1627,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const terminalRows = timelineMode === 'standard' && trackOrder.length > 0
   const [hScrollbarH, setHScrollbarH] = useState(0)
   useLayoutEffect(() => {
+    if (!active) return
     const el = scrollRef.current
     const h = terminalRows && el ? Math.max(0, el.offsetHeight - el.clientHeight) : 0
     if (h !== hScrollbarH) setHScrollbarH(h)
@@ -1625,6 +1675,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Anchor priority for `f`: the selected event, else the last-hovered dot.
   const hoveredEventRef = useRef<RedLogEvent | null>(null)
   useEffect(() => {
+    if (!active) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && escapeBelongsAbove(e)) return
       const el = e.target as HTMLElement | null
@@ -1759,7 +1810,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [selectedEvent, detailOpen, showHelp, focusAnchorId, events, listHiddenLanes, pluginTypes, toX, TRACK_W, visibleRows, rowKeyOf, onOpenInActivity, timelineMode, standardTrack, intervalSet, rowOf, axisH, laneH, updateView])
+  }, [selectedEvent, detailOpen, showHelp, focusAnchorId, events, listHiddenLanes, pluginTypes, toX, TRACK_W, visibleRows, rowKeyOf, onOpenInActivity, timelineMode, standardTrack, intervalSet, rowOf, axisH, laneH, updateView, active])
 
   // Helper: scroll the track so the given event is centred in the viewport.
   // Used by the cause/effect chips (feature 1) and any other jump-to-event
@@ -1856,13 +1907,15 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (known) { setSelectedEvent(known); setDetailOpen(true); scrollToEvent(known); return }
     try {
       const [fetched] = (await window.redlog.events.getById([eventId])) ?? []
-      if (!fetched) return
+      // Hidden meanwhile: the page now shown owns the selected event.
+      if (!fetched || !activeNow.current) return
       // A referenced row the shared filter excludes (an amended marker older
       // than the time range, say) opens in the detail panel but is never
       // drawn: the track holds admitted rows only (spec 038 FR-004).
       const admitted = await window.redlog.events.matchIds({
         ids: [fetched.id], filter: eventFilterRef.current, excludeHousekeeping: true
       })
+      if (!activeNow.current) return
       setSelectedEvent(fetched)
       setDetailOpen(true)
       if (!admitted.includes(fetched.id)) { setOutsideFilter(true); return }
@@ -1911,6 +1964,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       const admitted = await window.redlog.events.matchIds({ ids: [eventId], filter, excludeHousekeeping: true })
       if (!admitted.includes(eventId)) { setLoadBack(null); if (!quiet) setOutsideFilter(true); return }
       while (!eventsMapRef.current.has(eventId) && pageCursorRef.current) {
+        if (loadBackCancelRef.current) { drawLoaded(); return }
         const from = pageCursorRef.current
         const page = await window.redlog.events.queryPage({ ...filter, excludeHousekeeping: true, limit: 1000, cursor: from })
         if (loadBackCancelRef.current) { drawLoaded(); return }
@@ -1943,6 +1997,18 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [loadBack?.state])
+  // Going to another page stops a load-back the way Escape does: its pages
+  // would land under a hidden panel and its last step selects an event, which
+  // is the one thing the page now shown may be choosing itself.
+  useEffect(() => {
+    if (active || loadBack?.state !== 'loading') return
+    loadBackCancelRef.current = true
+    setLoadBack({ state: 'cancelled' })
+  }, [active, loadBack?.state])
+  // The cluster popover is placed from the lanes' box, which is 0x0 under
+  // `hidden`: it is closed rather than kept for a return that would draw it
+  // at the wrong place.
+  useEffect(() => { if (!active) setCluster(null) }, [active])
 
   // "Open in Timeline" from Search, Loot or the Transcript names an event;
   // one older than the drawn range is loaded back to rather than missed.
@@ -2020,6 +2086,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       attributionBlind={attributionBlind}
       pausedMs={pausedMs}
       lanes={populatedLanes}
+      active={active}
       followBadge={
         <FollowBadge
           latestTs={events.at(-1)?.timestamp ?? null}
@@ -2027,6 +2094,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           onPause={() => setFollowMode(false)}
           onResume={() => resumeFollow()}
           t={t}
+          running={active}
         />
       }
       moreItems={
@@ -2082,7 +2150,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (events.length === 0 && activeConditions.length > 0) {
     return (
       <div className="flex flex-col h-full">
-        <TimelineHelpModal open={showHelp} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
+        <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
         {toolbar}
         <div className="flex-1 flex items-center justify-center">
           <div data-testid="timeline-empty-filtered" className="flex flex-col items-center gap-2 text-center px-8">
@@ -2111,13 +2179,20 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }
 
   return (
-    <div className="flex flex-col h-full relative">
+    <div
+      className="flex flex-col h-full relative"
+      onScrollCapture={(e) => {
+        const el = e.target as HTMLElement
+        if (active && el !== scrollRef.current && el.scrollTop > 0) verticalOffsets.current.set(el, el.scrollTop)
+        else if (active && el !== scrollRef.current) verticalOffsets.current.delete(el)
+      }}
+    >
       {/* v0.6.89.5 feature 5: broken-chain top banner. Sticks above the header
           so it can't be missed. Dismiss hides for the current mount only —
           the module cache still holds the result, so re-opening Timeline (or
           another verify producing the same brokenAt) brings it back. */}
       <BrokenChainBanner result={verifyResult} dismissed={verifyDismissed} onDismiss={() => setVerifyDismissed(true)} t={t} />
-      <TimelineHelpModal open={showHelp} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
+      <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
       {/* v0.6.89.5 feature 2: focus-chain badge (top-right). Only rendered
           while focus mode is active. Anchored on the wrapper so it floats
           above the minimap without shifting layout. */}
@@ -2637,7 +2712,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                     </div>
                   ))}
                 {/* Current time line */}
-                <NowLine timeStart={timeStart} timeEnd={timeEnd} toX={toX} height={totalH} />
+                <NowLine timeStart={timeStart} timeEnd={timeEnd} toX={toX} height={totalH} running={active} />
                 {/* v0.6.89.5 feature 5: red-tinted band behind every event
                     that landed AFTER the broken-chain event. Rendered before
                     the dots so it sits underneath but above the lane
@@ -2892,7 +2967,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             and nothing under it. Positioned from the lanes' on-screen box, so
             it follows a horizontal scroll (which re-renders through
             `updateView`). */}
-        {cluster && (() => {
+        {cluster && active && (() => {
           // Popover width + cap: cluster popovers used to render EVERY event
           // in a burst (audit P2 — a 3000-event mitmproxy scan filled the
           // list with 3000 <button>s). Cap at 50 with a "+N more" footer;
@@ -3001,7 +3076,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           onOpen={openEventBody}
           t={t}
         />
-        {selectedEvent && !detailOpen && (
+        {selectedEvent && !detailOpen && active && (
           <TimelineDetailBar
             event={selectedEvent}
             pluginTypes={pluginTypes}
@@ -3017,7 +3092,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       {/* Enhanced detail panel — height is drag-resizable; the handle at the
           top edge sets height in px (persisted to localStorage). Falling back
           to the CSS `max-h-[45vh]` when the operator hasn't dragged. */}
-      {selectedEvent && detailOpen && (
+      {selectedEvent && detailOpen && active && (
         <>
           {/* 4px hit strip on the edge the pane grows from. */}
           <div

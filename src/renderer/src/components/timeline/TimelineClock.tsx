@@ -4,30 +4,36 @@
 // re-rendered all of it (every dot, card and strip) once a second to move one
 // label and one line.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatFreshness } from '../../lib/time'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
-function useSecondClock(): number {
+/** Ticks once a second while `running`; a Timeline kept mounted behind another
+ *  page stops it and takes the time again when it is shown. */
+function useSecondClock(running: boolean): number {
   const [now, setNow] = useState(() => Date.now())
+  const stopped = useRef(false)
   useEffect(() => {
+    if (!running) { stopped.current = true; return }
+    if (stopped.current) { stopped.current = false; setNow(Date.now()) }
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
-  }, [])
+  }, [running])
   return now
 }
 
 /** LIVE while following at the right edge; otherwise how far behind the
  *  newest loaded row the operator is, and a click takes follow back. */
-export function FollowBadge({ latestTs, isLive, onPause, onResume, t }: {
+export function FollowBadge({ latestTs, isLive, onPause, onResume, t, running = true }: {
   latestTs: number | null
   isLive: boolean
   onPause: () => void
   onResume: () => void
   t: Translate
+  running?: boolean
 }): JSX.Element {
-  const now = useSecondClock()
+  const now = useSecondClock(running)
   const age = !isLive && latestTs !== null ? formatFreshness(latestTs, t, now) : ''
   return (
     <button
@@ -49,13 +55,14 @@ export function FollowBadge({ latestTs, isLive, onPause, onResume, t }: {
 }
 
 /** The current-time line, while the present is inside the drawn domain. */
-export function NowLine({ timeStart, timeEnd, toX, height }: {
+export function NowLine({ timeStart, timeEnd, toX, height, running = true }: {
   timeStart: number
   timeEnd: number
   toX: (ts: number) => number
   height: number
+  running?: boolean
 }): JSX.Element | null {
-  const now = useSecondClock()
+  const now = useSecondClock(running)
   if (now < timeStart || now > timeEnd) return null
   return <div className="absolute top-0 w-px bg-red-500/70" style={{ left: toX(now), height }} />
 }

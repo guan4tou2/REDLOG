@@ -147,7 +147,9 @@ test.describe.serial('target-focus: target focus on the timeline', () => {
     // the documented target → timeline route).
     await page.keyboard.press('ArrowDown')
     // Land on the 10.10.11.24 row deterministically by clicking it.
-    await page.getByText('10.10.11.24', { exact: false }).first().click()
+    // Scoped to the Targets page: the Timeline stays mounted after the first
+    // test, hidden, and its rail text matches too (text locators ignore `hidden`).
+    await page.locator('[data-origin="targets"]').getByText('10.10.11.24', { exact: false }).first().click()
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
     await expect(page.locator('[data-testid="view-root"][data-view="timeline"]')).toBeVisible()
   }

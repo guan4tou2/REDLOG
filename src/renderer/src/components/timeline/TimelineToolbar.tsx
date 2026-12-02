@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useState, type ReactNode, type RefObject } from 'react'
 import { Button } from '../Button'
 import { TimeRangeFields } from '../TimeRangeFields'
 import { HighlightInput } from './TimelineStatusStrips'
@@ -48,7 +48,7 @@ export function TimelineToolbar({
   zoom, onZoomOut, onZoomIn, onResetZoom,
   mode, onModeChange,
   filterQuery, onFilterQueryChange, searchInputRef,
-  onHelp, attributionBlind, pausedMs, lanes, moreItems, followBadge
+  onHelp, attributionBlind, pausedMs, lanes, moreItems, followBadge, active = true
 }: {
   t: Translate
   timeRange: TimeRange | null
@@ -81,10 +81,14 @@ export function TimelineToolbar({
   /** The panel's own view toggles, drawn inside 更多. */
   moreItems: ReactNode
   followBadge: ReactNode
+  /** False while the Timeline is kept mounted behind another page: what is
+   *  open (the menu and the two popovers) is closed, and comes back closed. */
+  active?: boolean
 }): JSX.Element {
   const [customOpen, setCustomOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  useEffect(() => { if (!active) setMoreOpen(false) }, [active])
   const since = timeRange?.since
   const isLastHour = since != null && timeRange?.before == null
     && Date.now() - since < HOUR * 1.1 && Date.now() - since > HOUR * 0.5
@@ -192,8 +196,8 @@ export function TimelineToolbar({
               {t('timeline.pausedTotal', { minutes: pausedMs < 60_000 ? '<1' : Math.round(pausedMs / 60_000) })}
             </span>
           )}
-          <AttributionStatus blind={attributionBlind} t={t} />
-          <TypeLegend lanes={lanes} t={t} buttonClassName={ghost} />
+          <AttributionStatus key={`attribution:${active}`} blind={attributionBlind} t={t} />
+          <TypeLegend key={`legend:${active}`} lanes={lanes} t={t} buttonClassName={ghost} />
           {followBadge}
           <div
             className="relative shrink-0"
