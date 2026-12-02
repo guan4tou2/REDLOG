@@ -15,6 +15,15 @@
 // the hook's own (`auto-relay`) and from the built-in terminal's own recording.
 // It carries no exit code. A `command_end` that arrives
 // later is stored like any other and wins in every reader.
+//
+// One more moment the app decides, from its own action and not from a pid: the
+// operator switches to another project (or closes this one). The shell is alive,
+// but its `command_end` will be sent to whatever project is open then, so in the
+// project being left the command would stay "started, never ended" for ever. The
+// same row is written, with `reason: 'project-switched'` (the reason the
+// built-in terminal gives for its own commands at that moment), while that
+// project's database is still open. Quitting the app writes nothing: the next
+// open of the project decides by the pid, as above.
 
 import fs from 'fs'
 import path from 'path'
@@ -39,6 +48,11 @@ export interface ExternalCommandWatch {
   /** Close every watched command whose shell is gone and whose result is not
    *  waiting in the spool. Returns how many boundaries it wrote. */
   sweep(): number
+  /** The operator is leaving this project (switching to another, or closing
+   *  it): close every command still held open, shell alive or not, with
+   *  `reason: 'project-switched'`. Call it while the project's database is
+   *  open, and not when the app quits. Returns how many boundaries it wrote. */
+  closeForProjectSwitch(): number
   stop(): void
 }
 
@@ -105,12 +119,14 @@ function alreadyClosed(commandId: string): boolean {
 }
 
 /** Close one external command's interval. The only writer of this row. */
-function closeExternalCommand(command: OpenCommand, identity: ExternalCommandWatchOptions['identity']): RedLogEvent | null {
+function closeExternalCommand(
+  command: OpenCommand, identity: ExternalCommandWatchOptions['identity'], reason: 'shell-exited' | 'project-switched'
+): RedLogEvent | null {
   if (alreadyClosed(command.commandId)) return null
   return ingestEvent('shell', {
     subtype: 'command_boundary', source: APP_INFERRED_SOURCE,
     ...(command.terminalId ? { terminalId: command.terminalId } : {}),
-    command_id: command.commandId, reason: 'shell-exited', _causes: [command.startId]
+    command_id: command.commandId, reason, _causes: [command.startId]
   }, { engagementId: identity.engagementId, operatorId: identity.operatorId, bypassPause: true })
 }
 
@@ -188,9 +204,19 @@ export function watchExternalCommands(options: ExternalCommandWatchOptions): Ext
         if (isAlive(command.pid)) continue
         if (spoolNames(options.spoolDirectory, command.commandId)) continue
         try {
-          if (closeExternalCommand(command, options.identity)) written++
+          if (closeExternalCommand(command, options.identity, 'shell-exited')) written++
           open.delete(command.commandId)
         } catch { /* kept: the next sweep tries again */ }
+      }
+      return written
+    },
+    closeForProjectSwitch() {
+      let written = 0
+      for (const command of [...open.values()]) {
+        try {
+          if (closeExternalCommand(command, options.identity, 'project-switched')) written++
+          open.delete(command.commandId)
+        } catch { /* the project is closing; the next open decides by the pid */ }
       }
       return written
     },

@@ -44,6 +44,23 @@ describe('ProjectRuntime', () => {
     expect(runtime.current()).toBeNull()
   })
 
+  it('tells a cleanup whether the open it belongs to was ever active', () => {
+    const runtime = new ProjectRuntime()
+    const seen: boolean[] = []
+    const failed = runtime.begin(A, IDS)
+    runtime.onStop(failed, () => seen.push(runtime.wasActivated(failed)))
+    expect(runtime.wasActivated(failed)).toBe(false)
+    runtime.close()
+    const opened = runtime.begin(A, IDS)
+    runtime.onStop(opened, () => seen.push(runtime.wasActivated(opened), runtime.isCurrent(opened), runtime.wasActivated(failed)))
+    runtime.activate(opened)
+    runtime.close()
+    // The rollback of a failed open: no. A close of an open project: yes, although
+    // the open is no longer current by then. An earlier open: no.
+    expect(seen).toEqual([false, true, false, false])
+    expect(runtime.wasActivated(opened)).toBe(false)
+  })
+
   it('runs every cleanup, newest first, and rethrows the first failure', () => {
     const runtime = new ProjectRuntime()
     const ctx = runtime.begin(A, IDS)

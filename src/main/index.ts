@@ -967,7 +967,21 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     // end: one gap row per reason per drain.
     let spoolSession: SpoolDrainSession | null = null
     const externalCommands = watchExternalCommands({ identity: opening, spoolDirectory: pendingSpoolDirectory(homedir()) })
-    projectRuntime.onStop(opening, () => externalCommands.stop())
+    // Runs inside projectRuntime.close(), the first step of stopProject: the
+    // database and the identity are still this project's. A quit is not a
+    // switch: will-quit has already run killAllTerminals, and forceQuit is set
+    // by before-quit. Nothing is written then; the next open decides by the pid.
+    // The rollback of an open that failed is not a switch either: the operator
+    // was never in this project, so its record is left as it was found.
+    projectRuntime.onStop(opening, () => {
+      try {
+        if (!forceQuit && projectRuntime.wasActivated(opening)) {
+          const n = externalCommands.closeForProjectSwitch()
+          if (n > 0) console.log(`[terminal] closed ${n} command(s) left running by the project switch`)
+        }
+      } catch (e) { console.error('[terminal] project-switch boundary failed:', e) }
+      externalCommands.stop()
+    })
     const drainSpool = (limit = Number.POSITIVE_INFINITY, after = ''): string | null => {
       if (!projectRuntime.isCurrent(opening)) return null
       if (after === '') {
