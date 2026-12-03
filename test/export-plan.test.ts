@@ -13,6 +13,7 @@ import {
   type ExportSnapshot
 } from '../src/core/export-plan'
 import { capabilitiesFor } from '../src/core/export-capabilities'
+import { withheldAttachments } from '../src/core/export-attachments'
 
 const snapshot: ExportSnapshot = { chainedMaxRowId: 12, loggedMaxRowId: 7, takenAt: 1000 }
 const counts: ExportCounts = {
@@ -120,6 +121,29 @@ describe('ExportPlan domain contract', () => {
     // #222: a file the operator left out is counted as such, not as included.
     expect(countExportAttachments(dir, events, { exclude: new Set(['casts/session.cast', 'screenshots/seen.png']) }))
       .toEqual({ included: 2, missing: 2, unattributed: 1, excludedByOperator: 2 })
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Spec 077 FR-046: a recording that holds a withheld row is not counted as
+  // included or unattributed, and a withheld screenshot is not counted at all.
+  it('counts neither a recording that holds a withheld row nor a withheld screenshot', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-plan-withheld-'))
+    fs.mkdirSync(path.join(dir, 'screenshots'))
+    fs.mkdirSync(path.join(dir, 'casts'))
+    fs.writeFileSync(path.join(dir, 'screenshots', 'seen.png'), 'image')
+    fs.writeFileSync(path.join(dir, 'screenshots', 'marked.png'), 'image')
+    fs.writeFileSync(path.join(dir, 'casts', 'held.cast'), 'cast')
+    fs.writeFileSync(path.join(dir, 'casts', 'clean.cast'), 'cast')
+    const base = { timestamp: 1, engagementId: 'e', sessionId: 's', operatorId: 'o', hostname: '', sourceIP: null, targetId: 'example.test', hash: null, prevHash: null, signature: null, createdAt: 1 }
+    const events = [
+      { ...base, id: 'shot-ok', agentType: 'screenshot', data: { filename: 'seen.png' } },
+      { ...base, id: 'shot-marked', agentType: 'screenshot', data: { filename: 'marked.png' } },
+      { ...base, id: 'session', agentType: 'shell', data: { subtype: 'session_end', terminalId: 't1', castPath: 'casts/held.cast' } },
+      { ...base, id: 'marked', agentType: 'shell', data: { subtype: 'command_end', terminalId: 't1', command_id: 'c1' } }
+    ]
+    const withheld = withheldAttachments(() => events as never, { doNotExportIds: new Set(['shot-marked', 'marked']) })
+    expect(countExportAttachments(dir, events, { withheld }))
+      .toEqual({ included: 2, missing: 0, unattributed: 1, excludedByOperator: 0 })
     fs.rmSync(dir, { recursive: true, force: true })
   })
 })

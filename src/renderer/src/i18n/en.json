@@ -1669,6 +1669,7 @@
   "export.attachments.status.excluded-by-operator": "left out",
   "export.attachments.status.excluded-out-of-scope": "out of scope — dropped",
   "export.attachments.status.missing": "file missing",
+  "export.attachments.status.contains-withheld": "holds {{count}} event(s) excluded from export",
   "firstRun.record.detailsShow": "Interactive session recording",
   "firstRun.record.detailsHide": "Hide session recording",
   "firstRun.record.outputCheck": "Check that output is kept — run this in that terminal:",

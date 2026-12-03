@@ -75,7 +75,14 @@ const ROOT = path.join(__dirname, '..', '..')
 // predicates. The stream search branch runs only for queries that can return shell rows.
 // Raw Activity results now use the shared eventTitle.
 // 2026-12-01: deleting lib/transcriptPicks.ts removed one agent_type and one subtype comparison: 276 -> 275, 310 -> 309.
-const AGENT_BASELINE = 275
+// 2026-12-03, Spec 040 FR-006: withheldAttachments (export-attachments.ts) tells
+//   a withheld screenshot row from a withheld command that carries a `filename`
+//   by `agentType === 'screenshot'`: agent +1. Without it a marked command hid
+//   the screenshot of that name. It is the comparison listExportAttachments
+//   makes in the same file; sharing one predicate would take the word out of
+//   that function, where golden table #25 reads it, and there is no registry
+//   yet to ask.
+const AGENT_BASELINE = 276
 const SUBTYPE_BASELINE = 309
 const TABLE_BASELINE = 31
 

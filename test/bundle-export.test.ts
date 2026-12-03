@@ -32,9 +32,8 @@ try {
 
 const describeDB = dbAvailable ? describe : describe.skip
 let dir: string
-const ins = (type: string, data: Record<string, unknown>): void => {
-  insertEventRaw(type, data, { engagementId: 'eng', operatorId: 'op' })
-}
+const ins = (type: string, data: Record<string, unknown>, opts: { targetId?: string } = {}): ReturnType<typeof insertEventRaw> =>
+  insertEventRaw(type, data, { engagementId: 'eng', operatorId: 'op', ...opts })
 const seedFile = (sub: string, name: string, body: string): string => {
   const d = path.join(dir, sub)
   fs.mkdirSync(d, { recursive: true })
@@ -98,6 +97,29 @@ describeDB('evidence bundle export', () => {
     }
   })
 
+  // Spec 077 FR-046: a screenshot whose own row is withheld does not travel.
+  // `excludedOutOfScope` counts what scope policy leaves out — a personal
+  // domain — and not the operator's own mark, which is a different reason, so
+  // the count separates the two verdicts. Neither file is declared in
+  // `omittedAttachments`: that list says a *delivered* row refers to a file the
+  // bundle does not carry, and a withheld row is not delivered. The same rule
+  // already governs an HTTP body whose only ref was on a withheld row.
+  it('leaves out a marked screenshot and a personal-domain one, counting only the scope verdict', () => {
+    seedFile('screenshots', 'marked.jpg', 'marked')
+    seedFile('screenshots', 'personal.jpg', 'personal')
+    const marked = ins('screenshot', { subtype: 'screenshot', filename: 'marked.jpg' }, { targetId: 'client.example' })
+    ins('screenshot', { subtype: 'screenshot', filename: 'personal.jpg' }, { targetId: '127.0.0.1' })
+    toggleDoNotExport(marked!.id)
+    const { outDir, manifest } = exportBundle('eng', {
+      scope: { targets: ['client.example'], excludeTargets: [], personalDomains: ['127.0.0.0/8'] }
+    })
+    expect(fs.existsSync(path.join(outDir, 'screenshots', 'marked.jpg'))).toBe(false)
+    expect(fs.existsSync(path.join(outDir, 'screenshots', 'personal.jpg'))).toBe(false)
+    expect(manifest.files.some((f) => f.path.startsWith('screenshots/'))).toBe(false)
+    expect(manifest.omittedAttachments).toEqual([])
+    expect(manifest.attachmentScopePolicy!.screenshots.excludedOutOfScope).toBe(1)
+  })
+
   // APFS, ext4 and NTFS list a directory in different orders, and `files` is
   // in the sealed manifest. The listing is code-unit order whatever the
   // filesystem says: here it says the reverse.
@@ -106,6 +128,10 @@ describeDB('evidence bundle export', () => {
     for (const n of names) seedFile('screenshots', n, n)
     for (const n of ['Z.cast', 'a.cast', 'b.cast']) seedFile('casts', n, '{"version":2}\n')
     for (const n of ['ff.body', '0a.body', 'Ab.body']) seedFile('http-bodies', n, n)
+    // Each body is referenced by a delivered row: a body no row refs is not the
+    // bundle's to carry (Spec 077 FR-046), and this test is about the order the
+    // files are listed in, not about which ones travel.
+    for (const hash of ['ff', '0a', 'Ab']) ins('scanner', { subtype: 'http_response', flow_id: `f-${hash}`, response_body_ref: { sha256: hash, file: `${hash}.body`, size: 2 } })
     const prefixed = (files: Array<{ path: string }>, d: string): string[] =>
       files.map((f) => f.path).filter((p) => p.startsWith(`${d}/`))
     const want = {

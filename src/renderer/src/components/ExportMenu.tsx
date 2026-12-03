@@ -120,7 +120,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
             where,
             ...(a.source ? [a.source] : []),
             fmtBytes(a.bytes),
-            ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`)] : [])
+            ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`, { count: a.withheldRows ?? 0 })] : [])
           ].join(' · ')
           return (
             <li key={a.id} data-testid={`export-attachment-${a.id}`} data-status={a.status} className="flex items-start gap-2 min-h-8 py-1">
