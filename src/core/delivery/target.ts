@@ -71,11 +71,17 @@ function fromFields(row: TargetRow): Determination {
   return { kind: 'target', target, basis: via as TargetBasis }
 }
 
+/** Whether the pipeline made this row from another one (FR-022 item 5): the
+ *  `derived` producer, which `ingest.ts` stamps on every companion. */
+export function isDerivedRow(row: TargetRow): boolean {
+  const stamp = row.data._ingest
+  if (stamp === null || typeof stamp !== 'object' || Array.isArray(stamp)) return false
+  return (stamp as Record<string, unknown>).producer === DERIVED_PRODUCER
+}
+
 /** The row a derived row was made from, when the caller can supply it. */
 function sourceRow(row: TargetRow, sourceOf?: SourceLookup): TargetRow | undefined {
-  const stamp = row.data._ingest
-  if (stamp === null || typeof stamp !== 'object' || Array.isArray(stamp)) return undefined
-  if ((stamp as Record<string, unknown>).producer !== DERIVED_PRODUCER) return undefined
+  if (!isDerivedRow(row)) return undefined
   const causes = row.data._causes
   if (!Array.isArray(causes) || typeof causes[0] !== 'string') return undefined
   return sourceOf?.(causes[0])

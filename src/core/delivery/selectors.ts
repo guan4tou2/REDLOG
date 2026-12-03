@@ -209,8 +209,9 @@ export function parseMark(data: unknown, order: number): ParsedMark {
 /** A marker or a `system:*` row: the two kinds only an id selector may cover.
  *  Spec 072's `KindFamily` replaces this; until that registry exists, these two
  *  comparisons are the rule, and this is the only place in this file that asks
- *  what kind a row is. */
-function isMarkerOrSystem(row: SelectorRow): boolean {
+ *  what kind a row is. `state.ts` asks it too — of a derived row's source, and
+ *  of a row a mark with no readable selector may cover — so it is exported. */
+export function isMarkerOrSystem(row: SelectorRow): boolean {
   return row.agentType === 'marker' || row.agentType === 'system'
 }
 
