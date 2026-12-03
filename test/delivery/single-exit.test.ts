@@ -65,7 +65,7 @@
 //                               write route; capture was added with this test
 //                               and FR-113 item 2 was amended in the same
 //                               change. operator is for IPC channels, which
-//                               this file does not table yet.)
+//                               Part 3 tables.)
 //   no-event-content:<reason>   returns no stored event content. The reason is
 //                               required and specific.
 //
@@ -101,10 +101,6 @@
 //   - The CLI is followed through `request(` and `requestRaw(`, which take the
 //     same two arguments. A subcommand that reached the API another way would
 //     not be seen.
-//   - IPC channels are NOT covered yet. T021 also lists every `ipcMain.handle`
-//     that returns event content (166 `ipcMain.handle` calls today; FR-113 names
-//     two of them, data:resolveExportPlan and data:executeExportPlan, as
-//     deliver). They are the next slice.
 //   - `require()` of a computed path is not seen, and a name reached through a
 //     namespace import is seen only because the module itself is one of the
 //     ten.
@@ -113,7 +109,82 @@
 //     (`cast_fts`, `body_fts`, `body_x_fts`) and `sanitized_events` hold
 //     event content too. `src/core/cast-index.ts` reads the first of the
 //     search tables and is not a reader here. Those are held at the door
-//     only, by Part 2.
+//     only, by Parts 2 and 3.
+//
+// PART 3 — every IPC channel, labelled (FR-113 item 2).
+//
+// The renderer's door. Every `ipcMain.handle('<channel>'` in src/**/*.ts is
+// extracted from the text and must be in `CHANNELS` with a label, in the same
+// three shapes Part 2 uses plus `operator`:
+//
+//   deliver                     what the handler produces leaves the app (an
+//                               export file and its preview). FR-113 names both:
+//                               data:resolveExportPlan and
+//                               data:executeExportPlan. Must go through
+//                               deliver().
+//   operator                    the response carries stored event content: a
+//                               field of a row, a body, a cast, a screenshot, a
+//                               list of values taken from rows, or the
+//                               operator's own note on a row. FR-113's label
+//                               for a read that serves a screen of this app.
+//   capture                     the channel exists to put a row into the
+//                               record. Its response carries only what this
+//                               request created. A settings or state change that
+//                               makes the app log a system:* row is not a
+//                               capture entry; it is no-event-content.
+//   no-event-content:<reason>   the response is ids, counts, booleans,
+//                               timestamps, paths, config, or the result of
+//                               opening a dialog or the file manager. The reason
+//                               is required and specific.
+//
+// `operator` and `deliver` are not the same door and the difference is the
+// point of the table: `operator` is a read for a screen on this machine, and
+// `deliver` is a read whose answer leaves it. A channel that serves both is
+// `deliver` — the stricter label wins, exactly as in Part 1's roles.
+//
+// Both directions fail: an unhandled channel with no entry ("label it"), and an
+// entry for a channel no longer handled ("stale: delete it"). A channel
+// labelled `deliver` whose block does not call `deliver()` fails unless it is in
+// `NOT_YET_THROUGH_DELIVER_IPC`.
+//
+// The cross-check runs the other way round from a list of what is dangerous: any
+// read primitive a block names needs a stated reason. A channel labelled
+// `no-event-content` or `capture` whose block names one must be in
+// `IPC_READS_WITHOUT_CONTENT` with what it reads and why the response holds no
+// content; the same for a route, in `ROUTE_READS_WITHOUT_CONTENT`. A new
+// primitive is therefore caught by default instead of by someone remembering to
+// add it to a list. What it sees: a primitive named in the block. What it does
+// not see: a read one call deeper, inside a helper the block calls.
+//
+// What it cannot see:
+//
+//   - A channel's block is text, so a helper the block calls is not followed.
+//     `events:query` names `queryEvents` directly and is caught; a channel that
+//     called a wrapper would show "(none)" and be labelled by reading the code.
+//     The label is a reading; the extraction only guarantees that no channel is
+//     missing from the table.
+//   - Only `ipcMain.handle` is tabled. The 15 `ipcMain.on` / `ipcMain.once`
+//     registrations (terminal:write/resize/kill/ack, the overlay's
+//     autosize/moveToCorner/hide/toggle/mouseEnter/mouseLeave/quickMark/
+//     releaseFocus/setPassThrough, app:setQuitText/setTrayText) are one-way
+//     messages with no response, so they cannot hand evidence to a caller. If
+//     one of them ever grows a response it becomes a `handle` and this table
+//     picks it up. The 17 `ipcRenderer.send` calls in src/preload are the
+//     other end of those listeners.
+//   - Pushes from main to a window are not tabled either, and unlike the
+//     listeners they do carry event content: `events:new-batch` sends new rows
+//     and `terminal:data:<id>` sends terminal output. The app has two
+//     BrowserWindows (src/main/windows.ts) and no BrowserView, WebContentsView
+//     or webview, and every one of the 7 `webContents.send` sites sends to the
+//     main window or the overlay window: the operator's own screens, never a
+//     plugin or extension host. `SEND_SITES` holds that count per file, so a
+//     new site fails until someone has read where it sends. A push through a
+//     renamed handle (`const c = win.webContents; c.send(…)`) is not seen.
+//   - A channel registered outside src/ (there are none today) is not seen: the
+//     scan is over src/**/*.ts.
+//   - The label says what the handler returns, not what the renderer does with
+//     it. A channel labelled `operator` whose payload the renderer then writes
+//     to a file is an exit this test cannot see.
 import { describe, expect, it } from 'vitest'
 import fs from 'fs'
 import path from 'path'
@@ -812,6 +883,17 @@ const NOT_YET_THROUGH_DELIVER = [
   'GET /api/scope'
 ]
 
+/** A route labelled `no-event-content` or `capture` whose block names a read
+ *  primitive, with what it reads and why the response still holds no content.
+ *  The check is the other way round from a list of what is dangerous: every
+ *  primitive a block names needs a reason here, so a new primitive is caught by
+ *  default. An entry is stale when its block names no primitive, when the route
+ *  is `operator` or `deliver`, or when the route is gone. */
+const ROUTE_READS_WITHOUT_CONTENT: Record<string, string> = {
+  'GET /api/events/count': 'reads the event tables (getEventCount); the response is a number',
+  'GET /api/status': 'reads the event tables (getEventCount); the response is a count, no rows'
+}
+
 describe('the exit table (Spec 077 FR-113 items 1-2, T021): every API route is listed and labelled', () => {
   const { routes, readLines } = extractRoutes()
 
@@ -884,6 +966,47 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every API route is l
       .map((k) => `${k}: delete it from NOT_YET_THROUGH_DELIVER — it is no longer a deliver route`)
     expect([...notThrough, ...nowThrough, ...gone], [...notThrough, ...nowThrough, ...gone].join('\n')).toEqual([])
   })
+
+  it('a no-event-content or capture route that names a read primitive states why its response holds none', () => {
+    const blocks = routeBlocks(routes)
+    const localNames = localReadNames(API_SERVER)
+    const problems: string[] = []
+    for (const [key, label] of Object.entries(ROUTES)) {
+      if (label !== 'capture' && !label.startsWith('no-event-content:')) continue
+      const refs = primitivesIn(blocks.get(key) ?? '', localNames)
+      if (refs.length === 0 || ROUTE_READS_WITHOUT_CONTENT[key]) continue
+      problems.push(
+        `${key}: labelled ${label}, but its block names ${refs.join(', ')}. `
+          + 'Label it operator or deliver, or add it to ROUTE_READS_WITHOUT_CONTENT with what it reads and why the response holds no content.'
+      )
+    }
+    for (const [key, why] of Object.entries(ROUTE_READS_WITHOUT_CONTENT)) {
+      const label = ROUTES[key]
+      if (!label) {
+        problems.push(`${key}: stale entry in ROUTE_READS_WITHOUT_CONTENT — no such route in ROUTES`)
+        continue
+      }
+      if (label === 'operator' || label === 'deliver') {
+        problems.push(`${key}: stale entry in ROUTE_READS_WITHOUT_CONTENT — it is labelled ${label}, which may read the stores; delete the entry`)
+        continue
+      }
+      const refs = primitivesIn(blocks.get(key) ?? '', localNames)
+      if (refs.length === 0) {
+        problems.push(`${key}: stale entry in ROUTE_READS_WITHOUT_CONTENT — its block names no read primitive, so there is nothing to explain`)
+        continue
+      }
+      if (!why.trim()) {
+        problems.push(`${key}: the ROUTE_READS_WITHOUT_CONTENT entry says nothing`)
+        continue
+      }
+      const unexplained = refs.filter((n) => !new RegExp(`\\b${n}\\b`).test(why))
+      if (unexplained.length > 0) {
+        problems.push(`${key}: its ROUTE_READS_WITHOUT_CONTENT entry does not name ${unexplained.join(', ')}, which its block reads. Say what it reads and why the response holds no content.`)
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([])
+  })
+
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1036,5 +1159,445 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand
       }
     }
     expect(problems, problems.join('\n')).toEqual([])
+  })
+
+
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Part 3 — every IPC channel
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The IPC label set. `operator` is FR-113's label for a read that serves a
+ *  screen of this app, not a caller off it. */
+type IpcLabel = Label | 'operator'
+
+function isIpcLabel(v: string): v is IpcLabel {
+  return v === 'operator' || isLabel(v)
+}
+
+interface Channel {
+  /** `ipcMain.handle('<channel>'` — the key of CHANNELS. */
+  name: string
+  /** The file that registers it, repo-relative. */
+  file: string
+  /** 1-based line of the `ipcMain.handle` call. */
+  line: number
+  /** From that line to the line before the next registration in the same file. */
+  block: string
+}
+
+/** Every `ipcMain.handle('<channel>'` in any .ts file under src/, in file then
+ *  line order.
+ *
+ * The channel must be a string literal. A computed channel name would be a
+ * registration this table could not key, so it fails rather than being skipped:
+ * the count of `ipcMain.handle(` calls in the text is compared with the number
+ * of channels extracted, and a difference means one was not read. */
+function extractChannels(): { channels: Channel[]; calls: number } {
+  const files = glob.sync('src/**/*.ts', { cwd: ROOT, absolute: false, ignore: ['**/*.d.ts'] }).sort()
+  const channels: Channel[] = []
+  let calls = 0
+  for (const file of files) {
+    const lines = stripComments(read(file)).split('\n')
+    const starts: number[] = []
+    lines.forEach((line, idx) => {
+      for (const _ of line.matchAll(/\bipcMain\.handle\(/g)) {
+        calls += 1
+        starts.push(idx)
+      }
+    })
+    starts.forEach((start, i) => {
+      const next = starts[i + 1] ?? lines.length
+      const text = lines.slice(start, next).join('\n')
+      const name = text.match(/\bipcMain\.handle\(\s*'([^']+)'/)?.[1]
+      if (!name) {
+        throw new Error(
+          `${file}:${start + 1}: ipcMain.handle with a channel that is not a string literal. `
+            + 'This table keys on the literal, so a computed name cannot be labelled; '
+            + 'write the channel as a literal or extend extractChannels.'
+        )
+      }
+      channels.push({ name, file, line: start + 1, block: text })
+    })
+  }
+  return { channels, calls }
+}
+
+/** The channels a block names a read primitive in. A helper the block calls is
+ *  not followed — that is the blind spot the header names. */
+function channelPrimitives(ch: Channel): string[] {
+  return primitivesIn(ch.block, localReadNames(ch.file))
+}
+
+/** Every IPC channel, with its label. Grouped by label, each group sorted by
+ *  channel name, because the label is what a reader is looking for. */
+const CHANNELS: Record<string, IpcLabel> = {
+  // ── deliver: what the handler produces leaves the app (an export file and
+  //    its preview). FR-113 names both. ────────────────────────────────────
+  'data:executeExportPlan': 'deliver',
+  'data:resolveExportPlan': 'deliver',
+
+  // ── capture: the channel exists to put a row into the record. A settings or
+  //    state change that makes the app log a system:* row is not one of these;
+  //    it is no-event-content, below. ──────────────────────────────────────
+  'artifacts:add': 'capture',
+  'artifacts:addDropped': 'capture',
+  'marker:amend': 'capture',
+  'marker:create': 'capture',
+  'overlay:addMarker': 'capture',
+  'screenshot:capture': 'capture',
+
+  // ── operator: the response carries stored event content — a field of a row,
+  //    a body, a cast, a list of values taken from rows, or the operator's own
+  //    note on a row. FR-113's label for a read that serves a screen of this
+  //    app. Three are here for a reason their name does not give:
+  //    scope:getLastRecompute returns the target names the last recompute
+  //    newly flagged and cleared; terminal:list returns the command text
+  //    running in each pane; events:setNote returns the note it stored. ─────
+  'casts:readRange': 'operator',
+  'casts:search': 'operator',
+  'content:anchor': 'operator',
+  'content:copySaved': 'operator',
+  'content:find': 'operator',
+  'content:list': 'operator',
+  'content:read': 'operator',
+  'content:resolveAnchor': 'operator',
+  'content:save': 'operator',
+  'events:activityMembers': 'operator',
+  'events:activityPage': 'operator',
+  'events:aggregateTargets': 'operator',
+  'events:causalChain': 'operator',
+  'events:commandEnds': 'operator',
+  'events:commandOutput': 'operator',
+  'events:distinctHosts': 'operator',
+  'events:getById': 'operator',
+  'events:getNote': 'operator',
+  'events:query': 'operator',
+  'events:queryByFlowId': 'operator',
+  'events:queryHttpFlowPage': 'operator',
+  'events:queryPage': 'operator',
+  'events:queryScreenshotPage': 'operator',
+  'events:runQuery': 'operator',
+  'events:setNote': 'operator',
+  'events:sourceSessions': 'operator',
+  'events:toolCounterparts': 'operator',
+  'httpBody:read': 'operator',
+  'marker:amendments': 'operator',
+  'pivots:getActive': 'operator',
+  'scope:getLastRecompute': 'operator',
+  'scope:getObservations': 'operator',
+  'terminal:list': 'operator',
+  'terminal:replay': 'operator',
+  'terminal:replayAtTime': 'operator',
+  'terminal:replaySession': 'operator',
+
+  // ── no-event-content: the response is ids, counts, booleans, timestamps,
+  //    paths, config, or the result of opening a dialog or the file manager.
+  //    A channel here that names a read primitive needs an entry in
+  //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
+  'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
+  'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
+  'app:cancelUpdate': 'no-event-content:cancels an update download; the response is a boolean',
+  'app:checkForUpdates': 'no-event-content:checks for an app update; the response is its state',
+  'app:installUpdate': 'no-event-content:installs a downloaded update; the response is its state',
+  'app:openExternal': 'no-event-content:opens a URL in the default browser; the response is whether it opened',
+  'app:takeUpdateOutcome': 'no-event-content:the last update outcome, no rows',
+  'app:updateStatus': 'no-event-content:the app update\'s state, no rows',
+  'artifacts:reveal': 'no-event-content:opens the file manager on an evidence file; the response is a boolean',
+  'bookmarks:create': 'no-event-content:writes a bookmark row; the response is the bookmark it created',
+  'bookmarks:delete': 'no-event-content:deletes a bookmark row; the response is a boolean',
+  'bookmarks:get': 'no-event-content:one bookmark from the operator\'s bookmark table, not an event row',
+  'bookmarks:list': 'no-event-content:the operator\'s bookmark table, not event rows',
+  'bookmarks:update': 'no-event-content:updates a bookmark row; the response is the updated bookmark',
+  'browser:detect': 'no-event-content:the detected browser\'s name, or null',
+  'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
+  'browser:status': 'no-event-content:a boolean: whether the capture browser is running',
+  'browser:stop': 'no-event-content:stops the capture browser; the response is whether it stopped',
+  'capture:clearUnattributedSpool': 'no-event-content:deletes the set-aside spool files the operator chose; the response is removed and failed counts',
+  'capture:health': 'no-event-content:capture verdicts per source and DB error counts, no rows',
+  'capture:openPrerequisiteFix': 'no-event-content:opens a macOS settings URL; the response is whether it opened',
+  'casts:status': 'no-event-content:cast index counts — total, indexed, pending, no rows',
+  'cdp:getTab': 'no-event-content:the active browser tab\'s title and URL, no rows',
+  'cdp:setPort': 'no-event-content:sets the CDP port; the response is a boolean',
+  'chain:anchorNow': 'no-event-content:writes an anchor row for the chain head; the response is the anchor, or a skip when offline',
+  'chain:anchors': 'no-event-content:anchor records, not event rows',
+  'chain:length': 'no-event-content:chain length, no rows',
+  'chain:upgrade': 'no-event-content:upgrades pending anchors; the response is the upgraded anchor records',
+  'chain:verify': 'no-event-content:a verification verdict: walked count, head hash, broken id and clock anomalies, no rows',
+  'clipboard:readText': 'no-event-content:the system clipboard, not the record',
+  'clipboard:writeText': 'no-event-content:writes the clipboard; the response is a boolean',
+  'config:exportProfile': 'no-event-content:the project profile — scope, hooks and settings — never event rows (FR-113 names the profile export here)',
+  'config:get': 'no-event-content:the loaded config, not the record',
+  'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
+  'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',
+  'config:save': 'no-event-content:writes the whole config and logs a system:config_changed row; the response is the save result',
+  'data:exportDestination': 'no-event-content:the default export folder path',
+  'data:pickExportDir': 'no-event-content:a folder chosen in a dialog',
+  'data:recentExport': 'no-event-content:the last export\'s receipt — artifact path, format, time, counts and availability, no rows',
+  'data:revealExport': 'no-event-content:opens the file manager on an export artifact; the response is a boolean',
+  'debug:reveal': 'no-event-content:reveals the debug log in the file manager',
+  'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
+  'debug:status': 'no-event-content:whether debug logging is on and where its file is',
+  'events:annotatedIds': 'no-event-content:the ids of rows that carry a note, no rows',
+  'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
+  'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
+  'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
+  'events:count': 'no-event-content:a count only (countEvents), no rows',
+  'events:distinctAgentTypes': 'no-event-content:the distinct agent_type values — the names of source kinds such as shell and http, a vocabulary and not text from a row',
+  'events:getCount': 'no-event-content:a count only (getEventCount), no rows',
+  'events:isDoNotExport': 'no-event-content:a boolean: whether a row is marked do-not-export',
+  'events:matchIds': 'no-event-content:the ids that match a query, no rows',
+  'events:span': 'no-event-content:the first and last timestamp of a match (spanEvents), no rows',
+  'events:streamCompletion': 'no-event-content:stream-completion counts for a flow — saved, observed, missing — no rows',
+  'events:toggleDoNotExport': 'no-event-content:marks or unmarks a row in the do_not_export side table; the response is a boolean',
+  'hookConfig:get': 'no-event-content:the shell hook config — excluded paths, no rows',
+  'hookConfig:pickPath': 'no-event-content:a folder chosen in a dialog',
+  'hookConfig:save': 'no-event-content:writes the hook config; the response is a boolean',
+  'hooks:detect': 'no-event-content:which shell hooks are installed, no rows',
+  'hooks:install': 'no-event-content:installs a shell hook and logs a system:config_changed row; the response is the install result',
+  'hooks:removeRetiredLines': 'no-event-content:removes retired lines from a shell hook and logs a system:config_changed row; the response is the changed lines',
+  'hooks:setTerminalApp': 'no-event-content:writes the terminal-app preference file; the response is the value written',
+  'hooks:terminalPolicy': 'no-event-content:the terminal mode, app and class policy, no rows',
+  'hooks:uninstall': 'no-event-content:removes a shell hook and logs a system:config_changed row; the response is the uninstall result',
+  'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
+  'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
+  'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
+  'httpCapture:verifyInBrowser': 'no-event-content:opens a verification URL; the response is whether a tab opened',
+  'hudPrefs:get': 'no-event-content:the HUD\'s display preferences, no rows',
+  'hudPrefs:set': 'no-event-content:writes the HUD preferences; the response is the new values',
+  'ip:getStatus': 'no-event-content:the current external IP and its last check, no rows',
+  'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
+  'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
+  'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operators:list': 'no-event-content:the operator table, not event rows',
+  'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
+  'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',
+  'overlay:isVisible': 'no-event-content:a boolean: whether the overlay window is visible',
+  'plugins:eventTypes': 'no-event-content:the event type registry, no rows',
+  'plugins:grant': 'no-event-content:grants plugin trust and logs a system row; the response is the plugin list',
+  'plugins:installOfficialAgent': 'no-event-content:installs an official AI integration, and logs a system row when it re-enables one; the response is the install result',
+  'plugins:list': 'no-event-content:plugin manifests and trust state, no rows',
+  'plugins:officialAgents': 'no-event-content:the official AI integrations and whether each is installed, no rows',
+  'plugins:openFolder': 'no-event-content:opens the plugins folder; the response is its path',
+  'plugins:reload': 'no-event-content:reloads plugins; the response is the plugin list',
+  'plugins:revoke': 'no-event-content:revokes plugin trust and logs a system row; the response is the plugin list',
+  'plugins:setEnabled': 'no-event-content:enables or disables a plugin and logs a system row; the response is the plugin list',
+  'plugins:testSample': 'no-event-content:runs the loot rules over text the caller supplies; the response is the matches',
+  'plugins:uninstallOfficialAgent': 'no-event-content:removes an official AI integration; the response is the uninstall result',
+  'project:active': 'no-event-content:the open project\'s id, name and creation time',
+  'project:close': 'no-event-content:closes the open project; the response is a boolean',
+  'project:create': 'no-event-content:creates a project directory and its config; the response is the project',
+  'project:delete': 'no-event-content:deletes a project; the response is the delete result',
+  'project:list': 'no-event-content:the project list — ids, names and paths, no rows',
+  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project',
+  'project:rename': 'no-event-content:renames a project; the response is the renamed project',
+  'project:root': 'no-event-content:the projects directory path',
+  'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
+  'recording:get': 'no-event-content:a boolean: whether recording is paused',
+  'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
+  'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
+  'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
+  'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',
+  'scope:addTarget': 'no-event-content:adds a target to the config\'s scope and logs a system:config_changed row; the response is a boolean',
+  'scope:fileInForce': 'no-event-content:the scope file\'s path and entries, no rows',
+  'scope:getObservationCount': 'no-event-content:a count of scope observations, no rows',
+  'scope:isConfigured': 'no-event-content:a boolean: whether a scope is set',
+  'scope:policy': 'no-event-content:the scope target and exclude lists from the config, no rows',
+  'screenshot:deleteFile': 'no-event-content:deletes a screenshot file and logs a system:screenshot_deleted row with its pre-delete hash; the response is ok or an error',
+  'targetContext:get': 'no-event-content:the operator\'s selected target from the open project, no rows',
+  'targetContext:set': 'no-event-content:writes the active target and logs a system:active_target_changed row; the response is ok and the target',
+  'terminal:shells': 'no-event-content:the shells installed on this machine, no rows',
+  'terminal:spawn': 'no-event-content:starts a shell; the response is its pid and shell name',
+  'tools:detection': 'no-event-content:which tools are installed, no rows',
+  'tools:rescan': 'no-event-content:re-detects installed tools; the response is the same snapshot',
+  'ui:contextMenu': 'no-event-content:builds and shows a context menu, no rows',
+  'visibility:signals': 'no-event-content:booleans and counts about whether anything was captured, no rows',
+  'wsl:getNetworkMode': 'no-event-content:the WSL network mode, no rows',
+  'wsl:installHook': 'no-event-content:installs a WSL shell hook; the response is its result',
+  'wsl:listDistros': 'no-event-content:the WSL distributions on this machine, no rows',
+  'wsl:runDiagnostics': 'no-event-content:WSL diagnostics — paths and versions, no rows',
+  'wsl:uninstallHook': 'no-event-content:removes a WSL shell hook; the response is its result',
+}
+
+/** The `deliver` channels that do not call `deliver()` yet. A recorded set: it
+ *  may only shrink, and an entry whose block now calls `deliver()` fails. */
+const NOT_YET_THROUGH_DELIVER_IPC = [
+  'data:resolveExportPlan',
+  'data:executeExportPlan'
+]
+
+/** A channel labelled `no-event-content` or `capture` whose block names a read
+ *  primitive, with what it reads and why the response still holds no content.
+ *  The check is the other way round from a list of what is dangerous: every
+ *  primitive a block names needs a reason here, so a new primitive is caught by
+ *  default instead of by someone remembering to add it to a list. An entry is
+ *  stale when its block names no primitive, when the channel is `operator` or
+ *  `deliver`, or when the channel is gone. */
+const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
+  // A count, a boolean, an id list or a span taken from the stores.
+  'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
+  'events:count': 'reads the event tables (countEvents); the response is a number',
+  'events:distinctAgentTypes': 'reads the event tables (distinctAgentTypes); the response is the distinct agent_type values, the names of source kinds and not text from a row',
+  'events:getCount': 'reads the event tables (getEventCount); the response is a number',
+  'events:isDoNotExport': 'reads the do_not_export table (isDoNotExport); the response is a boolean',
+  'events:matchIds': 'reads the event tables (matchEventIds); the response is the ids that match a query, no rows',
+  'events:span': 'reads the event tables (spanEvents); the response is the first and last timestamp of a match, no rows',
+  'events:streamCompletion': 'reads the stream segments (queryStreamSegments); the response is saved, observed and missing counts for a flow, no rows',
+  'loot:countIsPartial': 'reads the loot count (lootCountIsPartial); the response is a boolean, whether the count was truncated',
+  'loot:getCount': 'reads the loot table (getLootCount); the response is a count of matches, no rows',
+
+  // A write whose response is only what the write produced.
+  'events:toggleDoNotExport': 'reads the do_not_export table (toggleDoNotExport); the response is a boolean',
+
+  // The row it just created, read back to stamp the target on it.
+  'marker:create': 'reads the cited row (queryEventById) to take its target; the response is the marker row it created'
+}
+
+/** The number of `deliver` channels. Compared with `toBe`, so it cannot be
+ *  lowered by relabelling a channel without the relabelling showing up in the
+ *  diff of this file — the same ratchet as EXIT_BASELINE in Part 1. */
+const IPC_DELIVER_BASELINE = 2
+
+/** Where main pushes to a window, as `file → number of webContents.send
+ *  sites`. Pushes are not tabled and they carry event content, so the claim
+ *  that every receiver is one of the app's own two windows is held here. */
+const SEND_SITES: Record<string, number> = {
+  'src/main/index.ts': 1,
+  'src/main/ipc/overlay.ts': 4,
+  'src/main/terminal-manager.ts': 1,
+  'src/main/tray.ts': 1
+}
+
+describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is listed and labelled', () => {
+  const { channels, calls } = extractChannels()
+
+  it('the extraction reads every ipcMain.handle call, so a rewritten registration cannot vanish', () => {
+    // A channel registered with a computed name throws inside extractChannels;
+    // this catches the other shape of the same failure, a call the scan missed
+    // entirely.
+    expect(channels.length, `${channels.length} channels extracted from ${calls} ipcMain.handle calls`).toBe(calls)
+    expect(channels.length, 'no IPC channels found in src/; the extraction is broken').toBeGreaterThanOrEqual(150)
+    // FR-113 names two channels by hand. Both must be found, which is what
+    // proves the scan reaches src/main/ipc/ and not only src/main/index.ts.
+    for (const name of ['data:resolveExportPlan', 'data:executeExportPlan', 'content:copySaved', 'content:save']) {
+      expect(channels.map((c) => c.name), `${name} was not extracted`).toContain(name)
+    }
+    // Every registration is in a file under src/, which is what the scan covers.
+    for (const ch of channels) expect(ch.file.startsWith('src/'), `${ch.name} is registered outside src/: ${ch.file}`).toBe(true)
+  })
+
+  it('every channel is labelled, and every label still names a channel', () => {
+    const names = channels.map((c) => c.name)
+    const unlisted = sortedUnique(names).filter((n) => CHANNELS[n] === undefined)
+      .map((n) => `${n}: unlisted IPC channel — add it to CHANNELS with a label (deliver, operator, capture, or no-event-content:<reason>)`)
+    const stale = Object.keys(CHANNELS).filter((n) => !names.includes(n))
+      .map((n) => `${n}: stale: delete it — no handler answers this channel any more`)
+    expect([...unlisted, ...stale], [...unlisted, ...stale].join('\n')).toEqual([])
+  })
+
+  it('no channel is registered twice', () => {
+    const seen = new Map<string, Channel>()
+    const twice: string[] = []
+    for (const ch of channels) {
+      const first = seen.get(ch.name)
+      if (first) twice.push(`${ch.name}: registered at ${first.file}:${first.line} and again at ${ch.file}:${ch.line}`)
+      else seen.set(ch.name, ch)
+    }
+    expect(twice, twice.join('\n')).toEqual([])
+  })
+
+  it('every label is one of the four shapes, with a specific reason', () => {
+    const problems = Object.entries(CHANNELS).filter(([, l]) => !isIpcLabel(l)).map(([n, l]) => `${n}: ${JSON.stringify(l)}`)
+    expect(problems, problems.join('\n')).toEqual([])
+  })
+
+  it('a channel labelled deliver calls deliver(), or is recorded as not yet doing so', () => {
+    const byName = new Map(channels.map((c) => [c.name, c]))
+    const deliverNames = Object.keys(CHANNELS).filter((n) => CHANNELS[n] === 'deliver')
+    const callsDeliver = (name: string): boolean => /\bdeliver\s*\(/.test(byName.get(name)?.block ?? '')
+
+    const notThrough = deliverNames
+      .filter((n) => !callsDeliver(n) && !NOT_YET_THROUGH_DELIVER_IPC.includes(n))
+      .map((n) => {
+        const ch = byName.get(n)!
+        const refs = channelPrimitives(ch)
+        return `${n} (${ch.file}:${ch.line}): a deliver channel that does not call deliver() — it must go through src/core/delivery/. `
+          + `Read primitives its block references directly: ${refs.length ? refs.join(', ') : '(none — the read is one call deeper)'}`
+      })
+    const nowThrough = NOT_YET_THROUGH_DELIVER_IPC
+      .filter((n) => callsDeliver(n))
+      .map((n) => `${n}: delete it from NOT_YET_THROUGH_DELIVER_IPC — its block now calls deliver()`)
+    const gone = NOT_YET_THROUGH_DELIVER_IPC
+      .filter((n) => !deliverNames.includes(n))
+      .map((n) => `${n}: delete it from NOT_YET_THROUGH_DELIVER_IPC — it is no longer a deliver channel`)
+    expect([...notThrough, ...nowThrough, ...gone], [...notThrough, ...nowThrough, ...gone].join('\n')).toEqual([])
+  })
+
+  it(`IPC_DELIVER_BASELINE: ${IPC_DELIVER_BASELINE} channels produce something that leaves the app`, () => {
+    const deliverNames = Object.keys(CHANNELS).filter((n) => CHANNELS[n] === 'deliver')
+    expect(deliverNames.sort(), deliverNames.join(', ')).toHaveLength(IPC_DELIVER_BASELINE)
+  })
+
+  it('a no-event-content or capture channel that names a read primitive states why its response holds none', () => {
+    // The mechanical half of the reading, the other way round from a list of
+    // what is dangerous: every primitive a block names needs a reason, so a
+    // primitive nobody thought about is caught instead of passing. It sees a
+    // primitive named in the block; it does not see a read one call deeper.
+    const problems: string[] = []
+    for (const ch of channels) {
+      const label = CHANNELS[ch.name]
+      if (label === undefined || (label !== 'capture' && !label.startsWith('no-event-content:'))) continue
+      const refs = channelPrimitives(ch)
+      if (refs.length === 0 || IPC_READS_WITHOUT_CONTENT[ch.name]) continue
+      problems.push(
+        `${ch.name} (${ch.file}:${ch.line}): labelled ${label}, but its block names ${refs.join(', ')}. `
+          + 'Label it operator or deliver, or add it to IPC_READS_WITHOUT_CONTENT with what it reads and why the response holds no content.'
+      )
+    }
+    // An entry that checks nothing is a reason nobody re-read.
+    const byName = new Map(channels.map((c) => [c.name, c]))
+    for (const [name, why] of Object.entries(IPC_READS_WITHOUT_CONTENT)) {
+      const ch = byName.get(name)
+      if (!ch) {
+        problems.push(`${name}: stale entry in IPC_READS_WITHOUT_CONTENT — no handler answers this channel any more`)
+        continue
+      }
+      const label = CHANNELS[name]
+      if (label === 'operator' || label === 'deliver') {
+        problems.push(`${name}: stale entry in IPC_READS_WITHOUT_CONTENT — it is labelled ${label}, which may read the stores; delete the entry`)
+        continue
+      }
+      const refs = channelPrimitives(ch)
+      if (refs.length === 0) {
+        problems.push(`${name}: stale entry in IPC_READS_WITHOUT_CONTENT — its block names no read primitive, so there is nothing to explain`)
+        continue
+      }
+      if (!why.trim()) {
+        problems.push(`${name}: the IPC_READS_WITHOUT_CONTENT entry says nothing`)
+        continue
+      }
+      // The entry has to name what it reads, or a second primitive added to the
+      // same block would ride on the reason written for the first.
+      const unexplained = refs.filter((n) => !new RegExp(`\\b${n}\\b`).test(why))
+      if (unexplained.length > 0) {
+        problems.push(`${name}: its IPC_READS_WITHOUT_CONTENT entry does not name ${unexplained.join(', ')}, which its block reads. Say what it reads and why the response holds no content.`)
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([])
+  })
+
+
+  it('every webContents.send site is one that was read: it sends to the main window or the overlay', () => {
+    const found: Record<string, number> = {}
+    for (const file of glob.sync('src/**/*.ts', { cwd: ROOT, absolute: false, ignore: ['**/*.d.ts'] }).sort()) {
+      const n = [...stripComments(read(file)).matchAll(/\bwebContents\s*\??\.\s*send\(/g)].length
+      if (n > 0) found[file] = n
+    }
+    expect(
+      found,
+      'a push to a window was added, moved or removed. Read which window receives it and what it carries '
+        + '(a plugin or extension host must never be a receiver), then update SEND_SITES'
+    ).toEqual(SEND_SITES)
   })
 })
