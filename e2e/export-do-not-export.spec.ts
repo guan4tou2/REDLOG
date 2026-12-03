@@ -265,11 +265,21 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
 
       // 4. The delivered rows are the ones the preview promised: the marked
       //    command is absent from events.jsonl, the control is not.
+      //    Each row's `data` is a JSON string, not an object
+      //    (src/core/bundle-export.ts:383-387), so it is parsed here.
       const delivered = readFileSync(join(bundle, 'events.jsonl'), 'utf8')
         .split('\n').filter((line) => line.trim() !== '')
-        .map((line) => JSON.parse(line) as { data?: Record<string, unknown> })
-      expect(delivered.some((row) => row.data?.command === `cat /root/${TOKEN}.txt`)).toBe(false)
-      expect(delivered.some((row) => row.data?.command === 'id')).toBe(true)
+        .map((line) => JSON.parse(line) as { data?: unknown })
+      const commands = delivered.map((row) => {
+        const data = (typeof row.data === 'string' ? JSON.parse(row.data) : row.data) as
+          | Record<string, unknown>
+          | undefined
+        return data?.command
+      })
+      // The control first: it proves the rows are being read at all, so the
+      // absence below cannot pass on an empty list.
+      expect(commands).toContain('id')
+      expect(commands).not.toContain(`cat /root/${TOKEN}.txt`)
     })
   })
 })
