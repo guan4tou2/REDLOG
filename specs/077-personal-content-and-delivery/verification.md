@@ -118,6 +118,106 @@ C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期�
 3. **`ssh -J me@jump.mine admin@10.0.0.9` 被歸到跳板 `jump.mine`。** 抽取器取第一個 `@`。這也是 T061 的。
 4. **三個案例是 `it.fails`，不是略過：** T060 的一案（FR-101 規則 6：只有位址的列對上只有名稱的範圍），T061 的兩案（工作階段輸出、`ssh -J`）。協調者的簡報原本把 T060 那一案寫成另一條規則，寫手換成規則 6，審查時改了標題與註解。`it.fails` 在報告裡算通過，功能做好時會轉成失敗，提醒把它翻過來。
 
+### 切片 3b：T011 的前半（[#1003](https://github.com/guan4tou2/REDLOG/pull/1003)，提交 `fb55b81b`）
+
+`operationKey`（`src/core/activity-projection.ts`）與 `src/core/delivery/selectors.ts` 是新的，還沒有呼叫者。寫手在同一輪交出實作與測試，所以 RED 以突變為準。寫手第一輪執行 M1–M9，審查之後執行 R1–R5；協調者第一輪執行 16 個，審查之後 4 個。每個突變之後還原。
+
+| 編號 | 突變 | 失敗的案例 | 執行者 |
+|---|---|---|---|
+| M1 | 指令的鍵改回 `activityKey` 的 `command` 那一支 | 5 個，含 `gives command_start, command_end and command_output of one command_id one key` 與三個底線案例（`do-not-export.ts` 今天扣得下的） | 寫手 |
+| M2 | `ws_message` 從 HTTP 那一組拿掉 | 3 個，含 `gives every row of one flow one key` | 寫手 |
+| M3 | 工具呼叫的鍵不含 AI 工作階段 | 4 個，含 `keeps the same tool_use_id in another AI session out of the operation` | 寫手 |
+| M4 | 時間界的 `to` 不含端點 | `covers a row exactly at to` | 寫手 |
+| M5 | 時間區間型選擇器只排除標記，涵蓋 `system:*` | 3 個：`terminal`、`producer`、`host` 各一案 | 寫手 |
+| M6 | `parseSelector` 接受不認識的鍵 | 2 個：`refuses a key the shape does not list` 與它在 `command_id` 上的那一案 | 寫手 |
+| M7 | `host` 在時間界內回 `does-not-cover` | `answers cannot-tell for a row inside the bounds` | 寫手 |
+| M8 | `parseMark` 接受 `v: 2` | 2 個：`refuses a version it does not know, and still says which rows it was about` 與 `reports the selector when the envelope is not understood but the selector is` | 寫手 |
+| M9 | `command_id` 選擇器只比對欄位，不問那一列是不是指令的列 | 2 個：`does not cover a non-shell row that carries the same command_id`、`does not cover a command_boundary row of the same command` | 寫手 |
+| C2 | 帶 `command_id` 的 shell 列一律算那一筆指令，不看 subtype | 2 個：`makes a command_boundary row an operation of its own, as it is today`、`does not cover a command_boundary row of the same command` | 協調者 |
+| C3 | `flow_ids` 選擇器不涵蓋標記與 `system:*` | `covers a marker that carries the flow id` | 協調者 |
+| C4 | 時間界的 `from` 不含端點 | `covers a row exactly at from` | 協調者 |
+| C5 | `ai_session` 接受 `to: null` | `refuses an ai_session whose to is null` | 協調者 |
+| C6 | `ids` 回傳呼叫者給的那個陣列 | `returns a fresh object, not the one it was given` | 協調者 |
+| C8 | 註記的版本讀不懂時連選擇器也丟掉 | 2 個：M8 的那兩案 | 協調者 |
+| C10 | HTTP 往返的鍵拿掉 `source` | 6 個：`activityKey is unchanged by this slice` 的六種 HTTP 列 | 協調者 |
+| C12 | `producer` 選擇器讀 `data.producer`，不讀 `_ingest.producer` | `covers a row whose ingest stamp names that producer, inside the bounds` | 協調者 |
+| C11 | `host` 對標記與 `system:*` 也回「無法判斷」 | `host answers does-not-cover rather than cannot-tell` | 協調者 |
+| C15 | `terminal` 接受缺少 `to` | `refuses a terminal with no to` | 協調者 |
+| C16 | 加鹽雜湊接受大寫 | `refuses a hash in upper case` | 協調者 |
+| C18 | 訊息列也沿用 `activityKey` 的鍵 | `gives two messages of one transcript different keys` | 協調者 |
+| C9a | `producer` 選擇器不看時間界 | **沒有案例失敗** | 協調者 |
+| C9b | `ai_session` 選擇器不看時間界 | **沒有案例失敗** | 協調者 |
+| C19 | 指令的鍵把 `command_id` 轉成小寫 | **沒有案例失敗** | 協調者 |
+| C7 | `isPlainObject` 把陣列也當成物件 | 沒有案例失敗。協調者判為等價：陣列沒有 `t` 欄位，過不了任何一個形狀的檢查 | 協調者 |
+| R1–R3 | `producer`、`ai_session`、`host` 各自不看時間界（審查之後） | 各 2 個：`<型別>: a row one millisecond before from answers does-not-cover` 與 `… after to …`；`host` 另加 `answers does-not-cover outside the bounds` | 寫手、協調者 |
+| R4、R5 | 指令的鍵把 `command_id` 轉小寫、去掉前後空白 | `keeps two command ids that differ only in case apart`、`keeps two command ids that differ only by surrounding whitespace apart` | 寫手、協調者 |
+
+協調者的 16 個分兩批執行。第一批（C2、C3、C4、C5、C6、C8、C10、C12）一次套上：15 個案例失敗、134 個通過。第二批（C7、C9a、C9b、C11、C15、C16、C18、C19）一次套上：4 個失敗、145 個通過，其中 4 個突變沒有對應的失敗。審查之後協調者把三個時間界的突變與「去空白再轉小寫」一次套上：9 個失敗、158 個通過。
+
+這一輪量到的四件事：
+
+1. **協調者的突變找到兩個洞。** 時間界的四個邊界案例全部用 `terminal` 選擇器寫，另外三種時間區間型只測「在界內」，所以 C9a、C9b 沒有被發現；id 的大小寫與空白沒有任何案例，所以 C19 沒有被發現。審查之後補上：四種型別乘四個位置的表，以及 `command_id`、`flow_id`、`tool_use_id` 各自「只差大小寫」「只差空白」的案例。
+2. **協調者的簡報錯兩處**，寫手回報、協調者開檔確認。`operationKey` 不能重用 `activityKey` 裡提出來的那個 `shell` 判斷：它還要認得 `activityKey` 配不成對的指令列。`operationKey` 與 `parseSelector` 不需要 allowlist：`selectors.ts` 用到它們。
+3. **審查改的四處**：`Mark` 型別少了 `parseMark` 會回傳的 `note`；`activityKey` 裡一句不成立的註解（說 `operationKey` 重用同一個判斷）；`isMarkerOrSystem` 的說明多寫了沒有依據的「與 `role: annotation`」；檔頭少一句「這條規則比條文窄」。
+4. **讀寫入端得到的事實，記在 spec 修訂 S21**：`hooks/redlog-relay.py` 寫的 `command_output` 只帶 `command_id`，不帶 `shell` 與 `terminalId`；`src/core/interrupted-commands.ts` 寫的 `command_boundary` 帶 `command_id`，不在指令的四個 subtype 裡；shell hook 的 `capture_stopped`、`capture_resumed` 有 `session_id` 欄位，裝的是終端機的 shell 工作階段，不是 AI 的對話。
+
+### 切片 3c：T011 的後半，T003、T023、T024 的格（[#1004](https://github.com/guan4tou2/REDLOG/pull/1004)，提交 `a2354c57`）
+
+`src/core/delivery/state.ts` 是新檔，`resolveMarks` 與 `deliveryOf` 還沒有呼叫者。RED 同樣以突變為準。寫手第一輪執行 M1–M22，審查之後執行 R1–R8；協調者對第一輪的測試執行 13 個（一次一個，各執行一次兩個測試檔），審查之後重跑沒被殺死的 8 個。
+
+寫手的 M1–M22 各有至少一個案例失敗：
+
+| 編號 | 突變 | 失敗的案例（第一個） |
+|---|---|---|
+| M1 | 不檢查已清除 | `cleared beats a deliver mark on the same row` |
+| M2 | `withhold` 只套到選擇器涵蓋的列 | `marking command_end only withholds the whole command` |
+| M3 | 最新一筆是 `clear` 時往回找前一筆 | `a clear on q1 leaves no row excluded` |
+| M4 | `deliver` 套到整筆操作 | `then deliver on A: A is delivered, B is its own scope answer` |
+| M5 | 「最新」看陣列位置，不看 `order` | `order decides, not the array position` |
+| M6 | 讀不懂、但選擇器讀得懂的註記被忽略 | `an unknown mark version whose selector is readable asks about the operations it touches` |
+| M7 | 選擇器讀不懂的註記不碰任何操作 | `a mark whose selector is not understood asks about every command, HTTP, tool and message row` |
+| M8、M9 | 「無法判斷」當成不涵蓋、當成涵蓋 | `a host selector asks about the operations inside its bounds, whatever its decision`（兩個突變同一案） |
+| M10 | 推導列有來源時仍依自己的欄位判 | `a cleared command: the derived row is withheld as cleared` |
+| M11 | 沒有來源的推導列適用「`system:*` 一律交付」 | `a scope verdict row whose source is a system:* row is judged by its own target` |
+| M12 | 來源列再往上追一層 | `two hops: the outer row takes the middle row's own answer, not the command's` |
+| M13 | 範圍外的 `dns` → `withhold` | `an out-of-scope DNS row is asked about` |
+| M14 | 「這次包含範圍外」也交付範圍外的 `dns` | `an out-of-scope dns_query stays asked about when this export includes out-of-scope rows` |
+| M15 | 「這次包含範圍外」也交付無法確認與沒有目標的列 | `including out-of-scope rows does not answer an unconfirmed row` |
+| M16 | 無法確認 → `deliver`／`in-scope` | `no mark and no target: asked about` |
+| M17 | 不補上操作的終端機 | `the terminal of an operation: a terminal selector that contains only an output chunk excludes the command` |
+| M18 | 沒看過的列 → `none` | `effectOn of a row that was not given to resolveMarks is ask` |
+| M19、M21 | 推導列自己的 `deliver` 先於來源的 `withhold`；拿掉來源的 `withhold` 那一步 | `a withheld command takes a derived row that has an earlier deliver mark of its own`（兩個突變同兩案） |
+| M20 | 拿掉標記與 `system:*` 的那一格 | `a marker row with an out-of-scope target is delivered` |
+| M22 | producer 是 `in-process` 的範圍判定列不算推導列 | `a scope verdict row whose source is a system:* row is judged by its own target` |
+
+協調者的 13 個，對第一輪的測試：
+
+| 編號 | 突變 | 第一輪 | 審查之後 |
+|---|---|---|---|
+| C5 | 套不上的註記 → `withhold`，不是 `ask` | `effectOn of a row that was not given to resolveMarks is ask` 失敗 | — |
+| C17 | 「無法判斷的選擇器」每筆操作計一次，不是每筆註記 | `a host selector asks about the operations inside its bounds, whatever its decision` 失敗 | — |
+| C20 | 有來源的推導列不檢查自己已清除 | `the derived row itself cleared: withheld as cleared whatever the command is` 失敗 | — |
+| C23 | 選擇器無法判斷的 `clear` 當成 `clear` | C17 的那一案失敗 | — |
+| C2 | 選擇器讀不懂的註記不取代已經生效的註記 | **沒有案例失敗** | `a null-selector mark at a later order replaces an understood withhold` |
+| C3 | 選擇器讀不懂的註記不論 `order` 一律取代 | **沒有案例失敗** | `a null-selector mark at an earlier order does not replace a later deliver` |
+| C6 | 每一列 `dns` 都待確認，範圍內的也是 | **沒有案例失敗** | `an in-scope DNS row is delivered` |
+| C9 | 推導列自己的「套不上」那一步拿掉 | **沒有案例失敗** | `a mark of an unknown version naming the derived row asks about it, and leaves the command alone` |
+| C11 | 來源是 `system:*` 時照樣承接 | **沒有案例失敗** | `a scope verdict row whose source is a system:* row is judged by its own target` |
+| C14 | 補上的終端機取自全部的列，不是同一筆操作 | **沒有案例失敗** | `the terminal filled in is the row's own operation's, not another command's` |
+| C21 | 範圍判定列不承接來源的 `withhold` | **沒有案例失敗** | `a scope verdict row whose source command is withheld is withheld with it` |
+| C22 | 來源列判定時不理會「這次包含範圍外」 | **沒有案例失敗** | `a derived row of an out-of-scope command is included when this export includes out-of-scope rows` |
+| C15 | 操作的終端機取最晚一列，不是最早一列 | **沒有案例失敗** | 沒有補案例：只有同一筆指令的列對終端機說法不一時才有差別，沒有任何寫入端寫出這種列 |
+
+這一輪量到的五件事：
+
+1. **寫手的 22 個突變全部有案例失敗，協調者的 13 個裡 9 個沒有。** 寫手的突變清單來自簡報，測試也照著那份清單寫；簡報沒有列到的分支沒有案例。八個洞在審查補上，`state.ts` 的程式碼一行沒有改（只改註解）。
+2. **兩個既有的案例，資料讓突變看不出差別。** 「來源是 `system:*` 的判定列依自己的目標」那一案，手建的摘要列帶了一個範圍外的目標，承接它與不承接它答案相同；真的摘要列沒有目標（`scope-recompute-run.ts` 寫入時不給 `targetId`），改成沒有。「重算寫的判定列承接來源」那一案，來源在範圍內，承接的結果與「`system:*` 一律交付」相同；另加一案，來源被扣下。
+3. **情境 7 的資料與標題不符。** 標「另一個 AI 工作階段」的那一列改的是擷取工作階段，`data.session_id` 沒有變。改成兩列各測一件。
+4. **寫手自己回報的一次空突變**：M3 第一次的替換前後文字相同，全部通過；重寫之後 8 個案例失敗。
+5. **走真的 `ingest()` 的那一案**：`ssh -D 1080 admin@10.0.0.5` 的 `command_start`。測試從 SQLite 讀回來斷言：有一列 `_ingest.producer` 是 `derived`、`_causes[0]` 是指令列的 id；指令被扣下時兩列都是 `operator-excluded`，撤回之後兩列都是 `deliver`／`in-scope`。寫手回報那一列是 `pivot`／`socks_up`；subtype 測試沒有斷言。
+
+審查另改四處註解：`scopeState` 說標記與 `system:*` 一律交付是因為 FR-002，條文沒有這個理由；三處說範圍外的 DNS 待確認是因為「它是證據，不是被操作的對象」，條文把這個理由給的是樞紐主機（R17），不是 DNS。
+
 ## GREEN
 
 ### 切片一：T006–T008
@@ -188,6 +288,51 @@ C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期�
 - T004 沒有打勾：巢狀跳板與真實的遠端列還沒有案例。今天沒有任何程式產生 `remote:*` 的 producer，遠端列的案例是手建的。
 - 互動工作階段的輸出列與 `ssh -J` 的歸屬要等 T061；在那之前這兩種列的答案分別是「沒有判定出目標」與「跳板」。
 - `classifyTarget` 只回答「這一列與範圍的關係」。它不決定交付；那是 T011 的 `deliveryOf`，還沒有寫。
+
+### 切片 3b：T011 的前半
+
+合併：[#1003](https://github.com/guan4tou2/REDLOG/pull/1003)，2026-12-04，merge commit `e380a70e`。正式碼多一個檔 `src/core/delivery/selectors.ts`，`src/core/activity-projection.ts` 多一個函式 `operationKey`；都沒有呼叫者。`activityKey` 的輸出沒有變，測試以 23 列的對照表釘住。`AGENT_BASELINE` 276 → 278；`scripts/architecture-allowlist.json` 10 → 12 項。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（493 個原始檔，12 項 allowlist） |
+| `test/delivery/operation-key.test.ts`、`test/delivery/selectors.test.ts` | 57 與 110 個測試通過 |
+| 掃樹測試加 `test/delivery/` 與鄰近的檔（本機，一次執行） | 154 個檔：149 個通過、5 個略過；1965 個測試通過、142 個預期失敗 |
+| CI | 9 個檢查全過，一輪 |
+
+沒有涵蓋的，測試釘住現況、不當成保證：
+
+- `command_boundary` 列自己是一筆操作，不跟著它的指令。
+- 沒有 `agent` 名稱的 AI 列不被 `ai_session` 選擇器涵蓋；帶著相同 `session_id` 字串的 shell 列也不被涵蓋。
+- `host` 選擇器在鹽（plan D30）存在之前一律回「無法判斷」；沒有任何程式寫出這種選擇器。
+- `parseSelector` 不檢查 `ids` 的 5000 上限：那是寫入點的規則（T010 之後）。
+
+### 切片 3c：T011 的後半，T003、T023、T024 的格
+
+合併：[#1004](https://github.com/guan4tou2/REDLOG/pull/1004)，2026-12-04，merge commit `2a4a93f1`。正式碼多一個檔 `src/core/delivery/state.ts`（`resolveMarks`、`deliveryOf`），另外三個檔各多一個匯出（`isMarkerOrSystem`、`isScopeVerdict`、`isDerivedRow`）；都沒有呼叫者。`AGENT_BASELINE` 278 → 279；`scripts/architecture-allowlist.json` 維持 12 項（刪 `classifyTarget`、`compileSelector`，加 `resolveMarks`、`deliveryOf`）。同一個提交寫了 spec 修訂 S22 與開放問題 Q14–Q18。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（494 個原始檔，12 項 allowlist） |
+| `test/delivery/state.test.ts`、`test/delivery/operation-unit.test.ts` | 63 與 43 個案例；其中 4 個是 `it.fails`（T061 的樞紐建立指令） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 145 個檔：140 個通過、5 個略過；1911 個測試通過、146 個預期失敗 |
+| CI | 第一輪 8 個檢查通過，`unit (windows-latest)` 失敗一格；重跑那一個 job 後 9 個全過 |
+
+CI 失敗的那一格與這個變更無關，是兩個測試之間的競態，第一次看到：
+
+- `test/mark-assets.test.ts`「leaves no raster copy of it hiding in the source」從 repo 根往下走，只跳過 `node_modules`、`out`、`dist`、`.git`。
+- Windows 的 CI leg 由 `test/global-setup.ts` 啟動 `test/helpers/stall-canary.mjs`，它每 500 ms 在 `test-results/` 建立並刪除一個 `redlog-stall-*` 資料夾。
+- 走到的那一刻資料夾正好被刪：`ENOENT: scandir …\test-results\redlog-stall-5omLlx`（`mark-assets.test.ts:168`）。
+- 原因是開檔讀到的，沒有重現。修法（跳過清單加 `test-results`）在切片 4a 的 PR，獨立一個提交。
+
+沒有涵蓋的：
+
+- 規則（FR-004 (3a)、(3b)）：T033。`deliveryOf` 在註記與範圍之間留了位置。
+- T003 的規則格與 T024 的 property test 沒有做，兩項都不打勾（T033、T002）。
+- 「`system:delivery_mark`、`system:delivery_rule`、`system:name_resolved` 一律交付」（Edge Cases）沒有做；今天一筆 `ids` 註記扣得下它們。這三種列今天不存在。記在 T013 的註記。
+- 問題組（FR-025）：T031。
+- `system:scope_cleared`、`system:scope_recomputed` 今天是 `deliver`／`in-scope`，測試標「today:」，等 Q17。
+- 協調者的突變裡留下一個沒有被殺死：一筆操作的終端機取最晚一列而不是最早一列。同一筆指令的列彼此終端機不同時才有差，沒有來源這樣寫。
 
 ## Operational Verification
 
