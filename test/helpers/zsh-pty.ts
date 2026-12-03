@@ -26,8 +26,13 @@ import path from 'path'
  *  the whole line, pids and all, not every `bash:` line and not every line that
  *  mentions setpgid.
  *
- *  Where it comes out: `runZsh`, from every step's `output`, through
- *  `withoutBashSetpgidLineInSteps` below — so no test file has to remember it.
+ *  Where it comes out: `runZsh`, from every step's `output` and from the
+ *  `stdout` and `stderr` of every spooled event, through the two functions
+ *  below — so no test file has to remember it. The second place was added
+ *  when the line turned up in a recorded `stdout`: the hook records what the
+ *  terminal was sent, bash's own line included, and a test comparing the
+ *  whole recorded output failed on it. On a real machine the record does
+ *  carry the line; only what the tests compare is changed here.
  *  Two things are left whole on purpose. `raw` is the bytes the terminal was
  *  sent, and `transcript` is what a failure message prints: a reader of a
  *  failing test still sees the line if it was there.
@@ -61,6 +66,28 @@ export function withoutBashSetpgidLine(output: string): string {
  *  keeps the caller's own report type. */
 export function withoutBashSetpgidLineInSteps<T extends { steps: ZshStep[] }>(report: T): T {
   return { ...report, steps: report.steps.map((step) => ({ ...step, output: withoutBashSetpgidLine(step.output) })) }
+}
+
+/** The same removal from what the hook recorded: the `stdout` and `stderr` of
+ *  every spooled event, nothing else.
+ *
+ *  A recorded output is the terminal's bytes for that command, so bash's line
+ *  lands in it the same way it lands in a step's `output`. Every other field
+ *  of an event comes back as it was, and a report with no spool is the same
+ *  report. */
+export function withoutBashSetpgidLineInSpooledEvents<T extends { spooledEvents?: Record<string, unknown>[] }>(report: T): T {
+  if (!report.spooledEvents) return report
+  return {
+    ...report,
+    spooledEvents: report.spooledEvents.map((event) => {
+      const cleaned = { ...event }
+      for (const field of ['stdout', 'stderr']) {
+        const body = cleaned[field]
+        if (typeof body === 'string') cleaned[field] = withoutBashSetpgidLine(body)
+      }
+      return cleaned
+    })
+  }
 }
 
 export interface ZshStep {
@@ -359,7 +386,8 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
       error: `driver exited ${run.status}: ${run.stderr.slice(0, 400)}`
     }
   }
-  return withoutBashSetpgidLineInSteps({ ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs })
+  return withoutBashSetpgidLineInSpooledEvents(
+    withoutBashSetpgidLineInSteps({ ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs }))
 }
 
 export interface ShellRun {
