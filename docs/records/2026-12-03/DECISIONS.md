@@ -889,3 +889,76 @@ e2e 檔由 `perch` 的 Roost 寫（等級 Pro），寫手不能跑 e2e。協調�
 | T024、T033、T039 的修訂註記 | 同一個資料夾的 `tasks.md` |
 
 全部由協調者直接寫。沒有程式，沒有寫手，沒有量測。
+
+## 13. 擁有者說「開始 Phase 1」；Phase 0 的三個 gate 與修訂 S19
+
+### 背景
+
+§12 的最後，協調者向擁有者提出一題：要不要開始規格 077 的 Phase 1。擁有者的回覆（原文）：
+
+> 開始 Phase 1
+
+同一則訊息沒有其他的話。
+
+### 這句話涵蓋什麼（協調者的讀法）
+
+涵蓋：規格 077 `tasks.md` 的 Phase 1（T001–T024），以及憲章要求排在它前面的 Phase 0（T000：Clarify、Checklist、Analyze）。
+
+協調者**不**把下面三件事當成已經涵蓋：
+
+1. **拿掉規格 021 的檢視篩選。** T020 寫「刪除 `scope.personalDomains` 設定鍵與其讀者」。讀者不只在交付這一側：規格 021（Verified）讓時間軸、搜尋、Transcript、HTTP History 與 Loot 預設隱藏對這些網域的列，並有一個篩選控制項可以顯示。2026-11-15 的紀錄把它當成現行功能裁定過行為；沒有找到「刪除它」的裁定。T020 之前單獨問。
+2. **下載 `fast-check`。** T002 的 property test 需要它，它今天不在 `package.json`。下載前單獨問。
+3. **鏈上的新內容。** T010 登記兩種新的事件、T022 讓 seal 多一個欄位並讓非 bundle 格式也寫一列 seal。實作到那一步時逐項對出它的裁定依據，對不出來的先問。
+
+### Phase 0 的結果
+
+三個 gate 都由 Sonnet 子代理照 Spec Kit 的技能執行，讀的是 `0e7c2a02`（修訂 S18）。
+
+| Gate | 結果 |
+|---|---|
+| Analyze | 32 項：1 項 CRITICAL（判斷題）、8 項 HIGH、16 項 MEDIUM、7 項 LOW |
+| Clarify | 5 個候選問題；協調者判斷沒有一個需要擁有者在開始前回答 |
+| Checklist | 38 項，28 項通過，10 項不通過 |
+
+逐項的核對與處置在 [`verification.md`](../../../specs/077-personal-content-and-delivery/verification.md) 的 Gates。子代理的輸出是模型的輸出；進入條文的每一項，協調者開了那一行或讀了相關條文。
+
+HIGH 的 8 項有一個共同的形狀：Phase 1 的任務與 Gate 行要求了後面的 Phase 才做得到的東西（規則的格、樞紐的格、stub 數、CI 的突變步驟、一支沒有任務的 e2e）。照字面，Phase 1 的 Gate 永遠不會綠。修訂 S19 給每個任務寫明 Phase 1 的子集，其餘以 `it.fails` 留在同一個測試裡並標上負責的任務。
+
+另外一項是實作上的洞：T014 在 Phase 1 刪掉今天的兩份遮蔽實作，遮蔽引擎在 Phase 4 才有，中間沒有任何程式把遮蔽過的值寫進輸出。plan D33 補上過渡步驟。
+
+### 協調者在修訂 S19 自己定的（不是裁定；擁有者可以推翻）
+
+1. **「最新一筆註記」以鏈上的位置排序**，不以 `timestamp`。時鐘可以被調，鏈的順序不行。
+2. **勾「這次包含」之後，「範圍外」一列的數字不變。** 那一列數的是範圍外的列有幾筆；勾選改的是它們這一次交不交付，不是它們在不在範圍外。
+3. **匯出的固定順序**：寫出暫存檔並算雜湊 → seal 上鏈 → 搬到目的地。seal 寫不進去就是匯出失敗，不留下檔案。
+4. **`stubIdsSha256` 在 stub 出現之前**，是被扣下的鏈上列 id 依鏈上順序的雜湊。Phase 3 有 stub 之後定義相同。
+5. **Phase 1 到 Phase 4 之間的遮蔽過渡**（plan D33）：`deliver` 帶一個步驟，做今天 `redactEventForExport` 在沒有傳範圍時做的事，T052 刪除。
+6. **CSV 不在 Phase 1。** 今天沒有 CSV 匯出；它隨規格 076 的對齊列在 Phase 8 出現。
+7. **R23、R24 不重編號。** 兩個編號各指兩項裁定（2026-11-13 與 2026-11-14）；不帶日期時指 2026-11-13 的那一對。
+8. **Phase 1 的突變以人工方式執行**，輸出記在 `verification.md`；CI 的突變步驟仍是 T056。
+9. **Analyze 的 F01 不改。** 憲章寫 `spec.md` 不規定實作；規格 077 的條文寫了模組名與檔名，規格 071–076 也是。Phase 1 的 gate 就是對這些名稱定義的。這是已知的偏離，要不要搬到 plan 由擁有者決定。
+10. **Phase 1 分成幾個小 PR**，每個合併後 `main` 都能出貨：守不變量的測試（T006–T008）→ 單一出口的棘輪與出口表（T001、T021）→ 純函式（T003–T005、T009–T012、T023、T024）→ `deliver` 與寫手（T013、T014、T022）→ 計畫與 API（T015、T016）→ 介面（T017、T018、T025）→ 刪除（T020）。T002 排在擁有者同意下載之後；T019 等規格 074。
+
+### 規格裡寫錯、已更正的事實（於 `main@8b9989e9` 量測）
+
+- T006 寫「基準是一項」。實際是兩項：`ingest.ts` 綁定 `scopeSignalFor`，`api-server.ts` 綁定 `snapshotScope`（匯出路由用）。`api-server.ts` 另有一行沒有被使用的 `scopeSignalFor` import。
+- FR-110 寫的 `loadScopeFile` 不存在。`config.ts` 裡讀範圍檔的是 `readScopeFile`。
+- T000 寫的「T075」不存在；名稱解析的任務是 T065，而且它依賴的 Q5 已在 2026-11-13 裁定。
+- `target_via` 今天已經寫在列上（`src/core/ingest/stamp.ts`），全域目前目標的承接也已經不存在（`src/core/ingest.ts:300-305`）；plan「順序」表把前者當成等規格 071 的東西，並為後者安排了過渡。兩者都不需要。
+- 第 4 版的兩個 verifier 對 manifest 與 seal 的欄位各有白名單，名單外的欄位讓整份驗證回 `UNSUPPORTED`。T022 給 seal 加欄位時，兩個名單要在同一個變更加入。
+
+### 今天的 app 沒有變
+
+這一節只有規格與紀錄。第一個切片只加測試，並刪掉 `api-server.ts` 那一行沒有使用的 import；它是另一個 PR。
+
+### 做在哪裡
+
+| 做了什麼 | 在哪裡 |
+|---|---|
+| 修訂 S19：R23／R24 的註記；US3 情境 8、US9；FR-004、FR-008、FR-020、FR-031、FR-040、FR-090、FR-113 的註記；矛盾表新增規格 021 一列；Domain References 兩處更正 | `specs/077-personal-content-and-delivery/spec.md` |
+| D33（遮蔽的過渡）；「Gate 實作」的註記 | 同一個資料夾的 `plan.md` |
+| Phase 0、Phase 1 引言與 T002、T003、T005、T006、T009、T012、T013、T014、T017–T023 的註記；T033 的註記；Gate 行的讀法；新任務 T025 | 同一個資料夾的 `tasks.md` |
+| 三個 gate 的結果與逐項處置 | 同一個資料夾的 `verification.md`（新） |
+| Checklist 的原文 | 同一個資料夾的 `checklists/delivery-phase1.md`（新） |
+
+規格與紀錄由協調者直接寫。三個 gate 由 Sonnet 子代理執行。
