@@ -440,6 +440,8 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 
 **被否決**：(a) 把 `redact-export.ts` 的刪除延到 Phase 4：Phase 1 的單一出口 gate（T001）到不了 0。(b) 把 Phase 4 提前到 Phase 1：遮蔽引擎有自己的 property test 與 verifier 改動，第一個可出貨的點會太遠。
 
+> **修訂註記（2026-12-04，切片 4b；spec 修訂 S24）**：實作與上文有一處不同：第 3 項（`scrubPii`）沒有搬進 `deliver`。它作用在寫出去的文字上（`EventFileWriter.write`），`deliver` 產出的是列，所以它留在寫檔的那一層，由 T014 處理，支援的格式不變。第 1、2 項與拿掉 `rowId` 在 `src/core/delivery/transitional-mask.ts`（`applyReplacements`），只有 `deliver` 呼叫，T052 整個刪除。上文「測試」一段的五種格式案例仍屬 T014；這一片的測試是純函式的案例，加一個與 `redactEventForExport` 逐列比對的案例。
+
 ## 順序（spec R22，擁有者的優先順序）
 
 Spec 071 擷取完整性 → 本規格的交付邊界 → 範圍版本與交付重新判定 → 匯入與匯出的操作體驗。

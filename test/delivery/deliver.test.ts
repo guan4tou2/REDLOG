@@ -107,6 +107,7 @@ interface ReqOptions {
   scope?: ScopePolicy
   includeOutOfScope?: boolean
   cleared?: readonly string[]
+  replacementsOf?: (id: string) => Readonly<Record<string, unknown>>
 }
 
 const request = (o: ReqOptions): DeliveryRequest<DeliverableRow> => ({
@@ -115,7 +116,8 @@ const request = (o: ReqOptions): DeliveryRequest<DeliverableRow> => ({
   marks: o.marks ?? [],
   scope: o.scope ?? SCOPED,
   includeOutOfScope: o.includeOutOfScope ?? false,
-  isCleared: (id) => (o.cleared ?? []).includes(id)
+  isCleared: (id) => (o.cleared ?? []).includes(id),
+  replacementsOf: o.replacementsOf ?? (() => ({}))
 })
 
 const drain = (o: ReqOptions): DeliveryItem<DeliverableRow>[] => [...deliver(request(o))]
@@ -232,6 +234,7 @@ describe('the stream: rows in the order given, one summary at the end', () => {
       delivered: 0,
       withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 },
       includedOutOfScope: 0,
+      redacted: 0,
       tiers: {
         chained: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } },
         logged: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } }
@@ -261,6 +264,58 @@ describe('a delivered row is the object it was given, with the state’s reason'
     const [item] = rowItems(drain({ rows: [r], includeOutOfScope: true }))
     expect(item.row).toBe(r)
     expect(item.reason).toBe('included-this-export')
+  })
+})
+
+describe('a delivered row carries the operator’s sanitized values', () => {
+  it('a replacement is in the yielded row, the input is untouched, and only that row is redacted', () => {
+    const a = deepFreeze(shellRow('a', IN, { command: 'curl http://10.0.0.5/clients/acme.csv' }))
+    const b = deepFreeze(shellRow('b', IN))
+    const items = drain({ rows: [a, b], replacementsOf: (id) => (id === 'a' ? { command: 'curl http://10.0.0.5/clients/[redacted]' } : {}) })
+    const [ra, rb] = rowItems(items)
+    expect(ra.row.data.command).toBe('curl http://10.0.0.5/clients/[redacted]')
+    expect(ra.redacted).toBe(true)
+    expect(a.data.command).toBe('curl http://10.0.0.5/clients/acme.csv')
+    expect(rb.row).toBe(b)
+    expect(rb.redacted).toBe(false)
+    const summary = summaryOf(items)
+    expect(summary.redacted).toBe(1)
+    expect(summary.delivered).toBe(2)
+  })
+
+  it('a rowId is dropped from the yielded row, and that alone is not redacted', () => {
+    const r = deepFreeze({ ...shellRow('a', IN), rowId: 41 })
+    const items = drain({ rows: [r] })
+    const [item] = rowItems(items)
+    expect('rowId' in item.row).toBe(false)
+    expect(item.row.data).toBe(r.data)
+    expect(item.redacted).toBe(false)
+    expect(summaryOf(items).redacted).toBe(0)
+  })
+
+  it('`replacementsOf` is asked once for each delivered row, and for no other', () => {
+    const asked: string[] = []
+    const rows = [
+      shellRow('in1', IN),
+      shellRow('out1', OUTSIDE),
+      shellRow('none1', null),
+      shellRow('log1', OUTSIDE, {}, { tier: 'logged' }),
+      shellRow('ans1', OUTSIDE)
+    ]
+    const items = drain({
+      rows, marks: [ids(1, 'deliver', 'answer', 'ans1')],
+      replacementsOf: (id) => { asked.push(id); return {} }
+    })
+    expect(tags(items)).toEqual(['row:in1', 'stub:out1', 'stub:none1', 'row:ans1', 'summary'])
+    expect(asked).toEqual(['in1', 'ans1'])
+  })
+
+  it('a withheld row with a replacement on file is still a stub of five keys, and is not counted', () => {
+    const r = shellRow('out1', OUTSIDE)
+    const items = drain({ rows: [r], replacementsOf: () => ({ command: 'x' }) })
+    const [stub] = stubs(items)
+    expect(Object.keys(stub).sort()).toEqual(['hash', 'id', 'kind', 'prevHash', 'withheld'])
+    expect(summaryOf(items).redacted).toBe(0)
   })
 })
 
@@ -592,7 +647,8 @@ describe('purity', () => {
       marks: t.marks,
       scope,
       includeOutOfScope: false,
-      isCleared: (id) => t.cleared.includes(id)
+      isCleared: (id) => t.cleared.includes(id),
+      replacementsOf: () => ({})
     }
     const first = [...deliver(req)]
     const second = [...deliver(req)]
