@@ -710,7 +710,9 @@ _redlog_record_untraced_line() {
 # opened; for that bash 3.2 ends a `set -e` shell from inside `source`,
 # whatever follows on the line (measured with a file that does not exist).
 #
-# Called only on bash 3.2, the one version this was measured on.
+# Called only on bash 3.2. bash 4.2 and 4.3 lose the trap the same way and
+# this line clears it there too; 4.4 does not lose it (measured 2026-12-03).
+# The owner ruled to leave the condition at 3.2: docs/records/2026-12-03 §6.
 _redlog_revive_debug_trap() {
   builtin source /dev/stdin 2>/dev/null <<<'return 0' || :
   return 0
