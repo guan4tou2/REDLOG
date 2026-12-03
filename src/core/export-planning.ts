@@ -95,9 +95,9 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
   // The withheld rows come from the whole snapshot, not the selection: a
   // recording explicitly added to a bounded export holds everything typed in
-  // that terminal, including a marked command outside the selection.
+  // that terminal, including a do-not-export command outside the selection.
   const withheld = request.format === 'bundle'
-    ? withheldAttachments(iterateSnapshotEvents(snapshot), { scope, doNotExportIds })
+    ? withheldAttachments((filter) => iterateSnapshotEvents(snapshot, filter), { scope, doNotExportIds })
     : undefined
   const attachmentOptions = {
     scope, maskOutOfScope: request.maskOutOfScope, exclude: new Set(request.excludeAttachments),
@@ -184,7 +184,7 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
   if (fingerprintValue(loadConfig(project.path)) !== plan.policyFingerprint) return refused('policy-changed', 'config')
   if (plan.request.format === 'bundle') {
     const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
-    const withheld = withheldAttachments(iterateSnapshotEvents(plan.snapshot), {
+    const withheld = withheldAttachments((filter) => iterateSnapshotEvents(plan.snapshot, filter), {
       scope: plan.scopeSnapshot, doNotExportIds: getDoNotExportIds()
     })
     // A mark that landed inside a recording the plan approved as `included`

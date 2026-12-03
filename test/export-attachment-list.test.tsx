@@ -109,7 +109,7 @@ it('shows a recording that holds a withheld row unticked, disabled, with the cou
   const checkbox = within(row).getByLabelText('casts/term-1.cast') as HTMLInputElement
   expect(checkbox.checked).toBe(false)
   expect(checkbox.disabled).toBe(true)
-  expect(row.textContent).toContain('holds 2 event(s) this export leaves out')
+  expect(row.textContent).toContain('holds 2 event(s) excluded from export')
 })
 
 it('allows explicitly adding a recording excluded by the bounded-selection policy', async()=>{

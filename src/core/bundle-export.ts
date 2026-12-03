@@ -513,10 +513,13 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // Files with no matching event or no target are included but counted as unattributed.
   // What the rows this export leaves out take with them (Spec 077 FR-046).
   // Asked of every row, not only the delivered ones: a recording is held back
-  // for a command that is not in the bundle at all. `opts.attachments` (the
-  // approved preview) already carries the same verdict as a status; this is
-  // what the direct path has instead.
-  const withheld = withheldAttachments(iterateSnapshotEvents(snap ?? takeExportSnapshot()), {
+  // for a do-not-export command that is not in the bundle at all. Only a mark
+  // does that; a command on a personal domain is left out as a row and its
+  // recording still travels. `opts.attachments` (the approved preview) already
+  // carries the same verdict as a status; this is what the direct path has
+  // instead. The snapshot is taken only if the reader is actually asked for
+  // rows, so a project with no marks and no personal domains pays nothing.
+  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(snap ?? takeExportSnapshot(), filter), {
     scope: opts.scope, doNotExportIds
   })
   const srcShots = path.join(projectDir, 'screenshots')
@@ -540,8 +543,12 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       const s = path.join(srcShots, name)
       if (!fs.statSync(s).isFile()) continue
       if (withheld.screenshots.has(name)) {
-        screenshotsExcluded++
-        omitReason.set(`screenshots/${name}`, withheld.screenshots.get(name) as string)
+        const reason = withheld.screenshots.get(name) as string
+        // `excludedOutOfScope` counts what scope policy leaves out. A
+        // do-not-export screenshot is left out for the operator's mark, not for
+        // scope, so it is omitted with its reason and not counted here.
+        if (reason === 'personal-domain') screenshotsExcluded++
+        omitReason.set(`screenshots/${name}`, reason)
         continue
       }
       if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
@@ -586,13 +593,13 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     fs.mkdirSync(dstCasts, { recursive: true })
     for (const name of fs.readdirSync(srcCasts).sort(compareCodeUnits)) {
       const id = `casts/${name}`
-      // A recording is never trimmed, so one that holds a withheld row does not
-      // travel at all (Spec 077 FR-046). It is declared only when this bundle
-      // would otherwise have carried or listed it: the direct path carries every
-      // cast, and an approved plan lists the ones it approved. A bounded export
-      // of one activity never listed another terminal's recording, so naming it
-      // would tell the recipient it holds something withheld when the export
-      // never went near it. The skip itself is unconditional — a withheld
+      // A recording is never trimmed, so one that holds a do-not-export command
+      // does not travel at all (Spec 077 FR-046). It is declared only when this
+      // bundle would otherwise have carried or listed it: the direct path carries
+      // every cast, and an approved plan lists the ones it approved. A bounded
+      // export of one activity never listed another terminal's recording, so
+      // naming it would tell the recipient it holds something withheld when the
+      // export never went near it. The skip itself is unconditional — a withheld
       // recording never travels — and a cast the plan does not list is left out
       // by `leftOutByOperatorOrPlan` below, as before.
       if (withheldCastCount(withheld, name) > 0) {

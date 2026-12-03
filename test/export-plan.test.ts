@@ -141,7 +141,7 @@ describe('ExportPlan domain contract', () => {
       { ...base, id: 'session', agentType: 'shell', data: { subtype: 'session_end', terminalId: 't1', castPath: 'casts/held.cast' } },
       { ...base, id: 'marked', agentType: 'shell', data: { subtype: 'command_end', terminalId: 't1', command_id: 'c1' } }
     ]
-    const withheld = withheldAttachments(events as never, { doNotExportIds: new Set(['shot-marked', 'marked']) })
+    const withheld = withheldAttachments(() => events as never, { doNotExportIds: new Set(['shot-marked', 'marked']) })
     expect(countExportAttachments(dir, events, { withheld }))
       .toEqual({ included: 2, missing: 0, unattributed: 1, excludedByOperator: 0 })
     fs.rmSync(dir, { recursive: true, force: true })

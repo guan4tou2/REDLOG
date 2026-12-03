@@ -323,6 +323,39 @@ it('declares a recording whose own session row is the marked row', async () =>{
  expect(manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
 })
 
+// The default configuration. `scope.personalDomains` defaults to loopback, so
+// a command such as `curl http://127.0.0.1:8000/admin` sits on a personal
+// domain in every project that never touched the setting. That row is left out
+// of the export, as it always was, and the recording it was typed into still
+// travels: only a do-not-export mark holds a recording back.
+function defaultScopeTerminalFixture(): void {
+ addExportEvent('events','term-session',10,'client.example',{subtype:'session_end',terminalId:'term-one',castPath:'casts/t.cast'})
+ addExportEvent('events','term-client',20,'client.example',{subtype:'command_end',terminalId:'term-one',command_id:'client-command',command:'ls'})
+ addExportEvent('events','term-loopback',30,'127.0.0.1',{subtype:'command_end',terminalId:'term-one',command_id:'loopback-command',command:'curl http://127.0.0.1:8000/admin'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','t.cast'),'{}\n[0,"o","ls"]\n[1,"o","curl http://127.0.0.1:8000/admin"]\n')
+}
+it('carries the recording of a terminal that also ran a command on a personal domain', async () =>{
+ defaultScopeTerminalFixture()
+ // No config.yaml: the default personal-domain list applies.
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/t.cast')).toMatchObject({status:'included'})
+ expect(r.plan.counts.excludedPersonal).toBe(1)
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ expect(fs.existsSync(path.join(out.artifactPath,'casts','t.cast'))).toBe(true)
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments.some((a:any)=>a.path==='casts/t.cast')).toBe(false)
+})
+
+it('counts only the marked command of a terminal that also ran one on a personal domain', async () =>{
+ defaultScopeTerminalFixture()
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-client',Date.now())
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/t.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
+})
+
 // A mark that lands inside an approved recording after the preview is refused
 // for what it is. It used to surface as `attachment-content`, which names the
 // wrong cause.

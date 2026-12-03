@@ -57,8 +57,8 @@ unchanged.
 
 ## Amendment 2026-12-03: an attachment follows its Events
 
-Two owner rulings (`docs/records/2026-12-03/DECISIONS.md` §1, rulings 1 and 3)
-build Spec 077 FR-046 ahead of the rest of that spec.
+Three owner rulings (`docs/records/2026-12-03/DECISIONS.md` §1, rulings 1 and
+3; §7, ruling 8) build Spec 077 FR-046 ahead of the rest of that spec.
 
 An export leaves an Event out when the operator marked it do-not-export or its
 target is a personal domain. Those Events left the bundle's rows and their
@@ -68,24 +68,29 @@ was written without a preview and with scope masking off.
 
 - **FR-006**: An attachment MUST follow the Events an export leaves out, on
   every path that writes a bundle.
-  - A cast that holds a withheld command MUST be left out whole. FR-002 stands:
-    a cast is never trimmed. A recording written as several segment files
-    answers as one recording.
-  - The preview MUST list such a cast as `contains-withheld` with the number of
-    withheld commands, and the operator MUST NOT be able to tick it back in.
-    The way back is at the Event: remove its mark, or the personal-domain
-    pattern. There is no per-export override.
+  - A cast that holds a do-not-export command MUST be left out whole. FR-002
+    stands: a cast is never trimmed. A recording written as several segment
+    files answers as one recording.
+  - A command on a personal domain MUST NOT hold its cast back (ruling 8). Its
+    row is left out and the recording travels, as before this amendment. The
+    default personal domains are loopback, so the other reading would take the
+    whole recording from any terminal that reached a tunnel on `127.0.0.1`.
+  - The preview MUST list a held-back cast as `contains-withheld` with the
+    number of do-not-export commands, and the operator MUST NOT be able to tick
+    it back in. The way back is at the Event: remove its mark. There is no
+    per-export override.
   - The manifest MUST declare such a cast in `omittedAttachments` with the
     reason `contains-withheld` when the bundle would otherwise have carried or
     listed it. A bounded export does not name a recording it never listed.
-  - A screenshot whose own Event is withheld MUST NOT be listed or copied.
+  - A screenshot whose own Event is left out MUST NOT be listed or copied:
+    marked do-not-export (new), or on a personal domain (as before).
   - An HTTP body that no delivered Event references MUST NOT be copied, with or
     without scope masking.
   - Execution MUST refuse, as `policy-changed` / `do-not-export`, a plan whose
-    approved cast came to hold a withheld command after the preview.
+    approved cast came to hold a do-not-export command after the preview.
   - One function, `withheldAttachments`, answers "which files belong to
-    withheld Events" for the listing, the counts, validation and the bundle
-    writer.
+    Events the export leaves out" for the listing, the counts, validation and
+    the bundle writer.
 
 Edge cases:
 
@@ -94,12 +99,24 @@ Edge cases:
 - A command's output rows share its `command_id` and count as one command.
 - A marked command that carries a `filename` is a command, not a screenshot of
   that name.
-- With no marks and no personal domains the Events are not walked at all.
+- A recording that holds one marked command and one personal-domain command
+  counts one.
+- A do-not-export screenshot is left out with that reason. It is not counted
+  under `attachmentScopePolicy.screenshots.excludedOutOfScope`, which keeps
+  counting personal-domain and out-of-scope screenshots as before.
+- Cost. With no marks the Events are not walked: only the screenshot rows are
+  read, as before, and only when a personal domain is configured (the default).
+  With neither, nothing is read. One mark costs one walk of the snapshot per
+  plan.
 
 - **SC-002**: The withheld-attachment rule, the listing status, the counts, the
-  refusal, the bounded and whole-project manifests, and the direct-path body
-  rule are each covered by a test that failed before the change.
+  refusal, the bounded and whole-project manifests, the direct-path body rule
+  and the default-project loopback case are each covered by a test that failed
+  before the change.
 
 Operator-added artifacts already travelled only with a delivered Event and are
 unchanged. Spec 077 FR-046 words the cast rule per segment; this change holds
-back the whole recording, which withholds at least as much.
+back the whole recording, which withholds at least as much. FR-046 says "any
+withheld row"; for today's export ruling 8 reads that as the do-not-export
+mark. Spec 077 deletes `personalDomains` (item 16 of the decisions it makes
+itself), so the difference ends when that spec is built.

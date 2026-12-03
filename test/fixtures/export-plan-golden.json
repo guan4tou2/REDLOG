@@ -768,9 +768,9 @@
    "outOfScopeHttpFlows": 20,
    "maskedOutOfScope": 0,
    "sanitized": 4,
-   "attachmentsIncluded": 7,
+   "attachmentsIncluded": 9,
    "attachmentsMissing": 4,
-   "attachmentsUnattributed": 2,
+   "attachmentsUnattributed": 4,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 28,
@@ -809,8 +809,8 @@
    "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
   },
   "evidence": "f415a97e2154f06eb910c4bacd7f29fdd37d8a3f2fb08b83e40e485931ecdc66",
-  "attachmentDigest": "506612002ad423ef742f04e671d37effd521755a987cb106f00f8e3ee34e75b5",
-  "attachments": "61f538896364e12e8717021825344d855009a1bf50b84b258b89865d7abc17dc"
+  "attachmentDigest": "23cbee8b34b2d4ac9014ab71d28d2cba9550619206c4b1541736044b2c28edc4",
+  "attachments": "658bc215ccdeabd56e1aaacb323716d460563c93ce43165ce205cb4150767e83"
  },
  "bundle-masked": {
   "counts": {
@@ -822,9 +822,9 @@
    "maskedOutOfScope": 93,
    "maskedUnclassified": 19,
    "sanitized": 66,
-   "attachmentsIncluded": 6,
+   "attachmentsIncluded": 8,
    "attachmentsMissing": 2,
-   "attachmentsUnattributed": 3,
+   "attachmentsUnattributed": 5,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 28,
@@ -863,8 +863,8 @@
    "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
   },
   "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
-  "attachmentDigest": "a19c6c06c8fc2348faa1340c1266a08f0e710652754a0380091ecf30f47f6c12",
-  "attachments": "2209c82031379e50957268dc6d20d76d55e8c6aa2c6cf44cb0bc60e22fc50062"
+  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
+  "attachments": "cf985388ba7a71b984dd8a897a8613722848a53575ef700caeee47bac4445316"
  },
  "bundle-exclude": {
   "counts": {
@@ -876,9 +876,9 @@
    "maskedOutOfScope": 93,
    "maskedUnclassified": 19,
    "sanitized": 66,
-   "attachmentsIncluded": 4,
+   "attachmentsIncluded": 5,
    "attachmentsMissing": 2,
-   "attachmentsUnattributed": 2,
+   "attachmentsUnattributed": 3,
    "attachmentsExcludedByOperator": 3,
    "unsupported": 0,
    "truncatedOutputs": 28,
@@ -917,8 +917,8 @@
    "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
   },
   "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
-  "attachmentDigest": "bc4da70806e33976e93389b0cafeb71c3cce0c26382ac4d3ef405ae1b643184d",
-  "attachments": "7f75bbe8948e82471ce5061650812e36b86b7bd90d88151a4dc184181f702dbc"
+  "attachmentDigest": "0b359b1db9f37b564b1873434324745eb7761ccd3ef1e0140460556437e4249c",
+  "attachments": "c60634b34613e5229ede9f612cecdfab6cb3a886fc8a45b53bb65c3f93780f0b"
  },
  "bundle-range": {
   "counts": {
@@ -930,9 +930,9 @@
    "maskedOutOfScope": 91,
    "maskedUnclassified": 19,
    "sanitized": 65,
-   "attachmentsIncluded": 6,
+   "attachmentsIncluded": 8,
    "attachmentsMissing": 1,
-   "attachmentsUnattributed": 3,
+   "attachmentsUnattributed": 5,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 27,
@@ -971,8 +971,8 @@
    "sha": "cf4889053f739e461bdc1471a88c2f4e569d227d00b2280957af9e846c47ae97"
   },
   "evidence": "74dedfd627489db0b9959ed8b6219e47d039394440284bed34ff7cac41568acd",
-  "attachmentDigest": "a19c6c06c8fc2348faa1340c1266a08f0e710652754a0380091ecf30f47f6c12",
-  "attachments": "0bd8fdc509efabdee25ad801f61002d10fd350627e265802896e5cbcead2cc36"
+  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
+  "attachments": "c01cff126c4626dd8a90a63fc18fda145d82e2657bd00e4cbe6b7e051d4c3500"
  },
  "bundle-session": {
   "counts": {
@@ -983,7 +983,7 @@
    "outOfScopeHttpFlows": 0,
    "maskedOutOfScope": 0,
    "sanitized": 0,
-   "attachmentsIncluded": 0,
+   "attachmentsIncluded": 1,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
@@ -999,7 +999,7 @@
    "sha": "ed0a19ebd248838c911fad50223b9ad7ae017378e4aca66609aaef38d07fcd2e"
   },
   "evidence": "a90ee00b57221005be26512196ca993627f0a71ab8b3409b836d9b3839247b10",
-  "attachmentDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "attachments": "262160b4fb451c9ca16ec641c5737fc32f7652d93432e4fe1166316701999d5d"
+  "attachmentDigest": "b9737aa3da1d307a11980057c6b6e84b413998cf72999a5e37ef320b2040421e",
+  "attachments": "10a9845ca7c247b583064a54ee8bf7e1c9edfbc1295fb0403f8f4c7921f8bc94"
  }
 }

@@ -173,18 +173,23 @@ do-not-export or its target is a personal domain. `withheldAttachments` is the
 one answer to which files belong to those Events, on the planned path and on
 the direct path alike:
 
-- a cast that holds a withheld command does not travel at all. It is listed as
-  `contains-withheld` with the number of withheld commands and cannot be
-  selected; the way back is to remove the mark, or the pattern, at the Event. A
+- a cast that holds a do-not-export command does not travel at all. It is
+  listed as `contains-withheld` with the number of do-not-export commands and
+  cannot be selected; the way back is to remove the mark at the Event. A
   recording written as several segment files answers as one;
-- the manifest declares that cast in `omittedAttachments`, reason
+- a command on a personal domain does not hold its cast back: the row is left
+  out and the recording travels. The default personal domains are loopback,
+  and a recording is not lost for a command sent through a local tunnel;
+- the manifest declares a held-back cast in `omittedAttachments`, reason
   `contains-withheld`, when the bundle would otherwise have carried or listed
   it. A bounded export does not name a recording it never listed;
-- a screenshot whose own Event is withheld is not listed or copied;
+- a screenshot whose own Event is left out, for either reason, is not listed
+  or copied. `attachmentScopePolicy.screenshots.excludedOutOfScope` counts the
+  personal-domain and out-of-scope ones, not the do-not-export ones;
 - an HTTP body is copied only when a delivered Event references it, whether or
   not scope masking is on;
 - execution refuses, as `policy-changed` / `do-not-export`, a plan whose
-  approved cast came to hold a withheld command after the preview.
+  approved cast came to hold a do-not-export command after the preview.
 
 Bundle does not support operator-PII scrubbing. Included casts retain the exact
 approved snapshot prefix bytes, including their header, paths and identifiers;

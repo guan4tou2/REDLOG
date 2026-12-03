@@ -5,15 +5,16 @@ for full commit body + generated notes.
 
 ## Unreleased
 
-- An evidence bundle no longer carries the files of the events it leaves out.
-  A terminal recording that holds a command marked do-not-export, or a command
-  on a personal domain, is left out whole: the preview lists it as "holds N
-  event(s) this export leaves out", it cannot be ticked back in, and the
-  manifest names it in `omittedAttachments` with the reason
-  `contains-withheld`. To send that recording, remove the mark from the event
-  first. A screenshot whose own event is left out is not listed or copied, and
-  an HTTP body no delivered event references is not copied, whether or not
-  scope masking is on (rulings 1 and 3, 2026-12-03).
+- An evidence bundle no longer carries the files of the events marked
+  do-not-export. A terminal recording that holds such a command is left out
+  whole: the preview lists it as "holds N event(s) excluded from export", it
+  cannot be ticked back in, and the manifest names it in `omittedAttachments`
+  with the reason `contains-withheld`. To send that recording, remove the mark
+  from the event first. A screenshot whose own event is marked is not listed
+  or copied, and an HTTP body no delivered event references is not copied,
+  whether or not scope masking is on. A command on a personal domain (loopback
+  by default) is unchanged: its row is left out and its recording still
+  travels (rulings 1, 3 and 8, 2026-12-03).
 - A new mark carries a title and notes only, on every way of making one: the
   main window, the HUD, `POST /api/marker` and `redlog-cli mark`. The last two
   now refuse `severity` and `category` (400, and exit 1 for `--severity` and

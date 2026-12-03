@@ -365,8 +365,8 @@ export function countExportAttachments(
     for (const filename of fs.readdirSync(castsDir)) {
       if (fs.statSync(path.join(castsDir, filename)).isFile()) {
         if (dropped(`casts/${filename}`)) continue
-        // A recording that holds a withheld row is neither included nor
-        // unattributed: it does not travel (Spec 077 FR-046).
+        // A recording that holds a do-not-export command is neither included
+        // nor unattributed: it does not travel (Spec 077 FR-046).
         if (withheldCastCount(options.withheld, filename) > 0) continue
         included++
         unattributed++

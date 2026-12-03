@@ -133,9 +133,11 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   const command = (id: string, terminalId: string, extra: Record<string, unknown> = {}): unknown =>
     ev(id, 'shell', '10.0.0.1', { subtype: 'command_end', terminalId, command_id: `cmd-${id}`, ...extra })
   const castRef = (name: string): Record<string, unknown> => ({ io: { stream: 'cast', ref: `/p/casts/${name}`, off: 0, len: 5 } })
-  /** The rows an export leaves out, by the two tests the plan applies. */
+  /** The rows an export leaves out, by the two tests the plan applies. The
+   *  function decides how much of the snapshot to read, so the reader here
+   *  records what it was asked for. */
   const held = (rows: unknown[], marked: string[] = [], scope?: Record<string, unknown>): ReturnType<typeof withheldAttachments> =>
-    withheldAttachments(rows as never, { doNotExportIds: new Set(marked), scope: scope as never })
+    withheldAttachments(() => rows as never, { doNotExportIds: new Set(marked), scope: scope as never })
 
   it('finds a recording by io.ref, and one only by terminalId', () => {
     const rows = [session('s1', 't1', '/p/casts/term-1.cast'), session('s2', 't2', '/p/casts/term-2.cast'),
@@ -167,12 +169,25 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
     expect(held(rows, ['w1', 'w2']).casts.get('term-1.cast')).toBe(2)
   })
 
-  it('holds a recording back for a command on a personal domain', () => {
+  // Only a mark holds a recording back. A command on a personal domain is left
+  // out as a row, and the recording it was typed into still travels — the
+  // default personal-domain list is loopback, so the other rule would cost
+  // every default project its recordings.
+  it('does not hold a recording back for a command on a personal domain', () => {
     const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1')]
     const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
     const personal = [rows[0], { ...(rows[1] as object), targetId: 'personal.test' }]
-    expect(held(personal, [], scope).casts.get('term-1.cast')).toBe(1)
-    expect(held(rows, [], scope).casts.size).toBe(0)
+    expect(held(personal, [], scope).casts.size).toBe(0)
+    // And a mark elsewhere does not turn the personal-domain command into one.
+    const elsewhere = [...personal, command('w2', 't9')]
+    expect(held(elsewhere, ['w2'], scope).casts.size).toBe(0)
+  })
+
+  it('counts only the marked command when one terminal holds a marked and a personal-domain command', () => {
+    const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1'),
+      { ...(command('w2', 't1') as object), targetId: 'personal.test' }]
+    expect(held(rows, ['w1'], scope).casts.get('term-1.cast')).toBe(1)
   })
 
   it('flags every part of a recording whose root holds a withheld row', () => {
@@ -229,18 +244,56 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   })
 
   // The plan resolves again on every checkbox toggle in the preview, and the
-  // bundle writer asks this once per export. With no marks and no personal
-  // domains no row can be withheld, so the walk must not start at all.
-  it('does not walk the snapshot when nothing can be withheld', () => {
-    const walked = (): never => { throw new Error('walked the snapshot') }
-    const rows = { [Symbol.iterator]: walked }
+  // bundle writer asks this once per export. How much of the snapshot that
+  // costs is decided by what can be withheld: nothing at all, the screenshot
+  // rows, or every row.
+  it('reads no more of the snapshot than it can answer from', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1')]
+    const calls: Array<{ agentType: 'screenshot' } | undefined> = []
+    const read = (filter?: { agentType: 'screenshot' }): Iterable<unknown> => { calls.push(filter); return rows }
     const empty = { screenshots: new Map(), casts: new Map() }
-    expect(withheldAttachments(rows as never, { doNotExportIds: new Set() })).toEqual(empty)
-    expect(withheldAttachments(rows as never)).toEqual(empty)
-    expect(withheldAttachments(rows as never, { scope: { targets: [], excludeTargets: [], personalDomains: [] } })).toEqual(empty)
-    // With one mark, or one personal domain, the walk is what answers the question.
-    expect(() => withheldAttachments(rows as never, { doNotExportIds: new Set(['w1']) })).toThrow('walked the snapshot')
-    expect(() => withheldAttachments(rows as never, { scope: { targets: [], excludeTargets: [], personalDomains: ['personal.test'] } })).toThrow('walked the snapshot')
+
+    // Nothing can be withheld: the reader is never called.
+    expect(withheldAttachments(read as never, { doNotExportIds: new Set() })).toEqual(empty)
+    expect(withheldAttachments(read as never)).toEqual(empty)
+    expect(withheldAttachments(read as never, { scope: { targets: [], excludeTargets: [], personalDomains: [] } })).toEqual(empty)
+    expect(calls).toEqual([])
+
+    // Personal domains only: the screenshot rows, once.
+    withheldAttachments(read as never, { scope: { targets: [], excludeTargets: [], personalDomains: ['personal.test'] } })
+    expect(calls).toEqual([{ agentType: 'screenshot' }])
+
+    // A mark: every row, once, unfiltered.
+    calls.length = 0
+    withheldAttachments(read as never, { doNotExportIds: new Set(['w1']) })
+    expect(calls).toEqual([undefined])
+  })
+
+  // A screenshot on a personal domain is the one attachment a personal domain
+  // still withholds: its row is left out, and its file would otherwise travel
+  // with no row to attribute it to.
+  it('withholds a screenshot on a personal domain, reading only the screenshot rows', () => {
+    const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
+    const rows = [ev('shot', 'screenshot', 'personal.test', { filename: 'a.jpg' }),
+      ev('shot-ok', 'screenshot', '10.0.0.1', { filename: 'b.jpg' }),
+      { ...(command('w1', 't1') as object), targetId: 'personal.test' }]
+    const calls: Array<{ agentType: 'screenshot' } | undefined> = []
+    const withheld = withheldAttachments((filter) => { calls.push(filter); return rows as never }, { scope })
+    expect([...withheld.screenshots.entries()]).toEqual([['a.jpg', 'personal-domain']])
+    expect(withheld.casts.size).toBe(0)
+    expect(calls).toEqual([{ agentType: 'screenshot' }])
+  })
+
+  // Both verdicts at once, each on its own row: a marked screenshot and an
+  // unmarked one on a personal domain. Each file is withheld for its own
+  // reason, and the same file name under both reads as the operator's mark.
+  it('withholds a marked screenshot and a personal-domain one, each for its own reason', () => {
+    const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
+    const rows = [ev('shot-marked', 'screenshot', '10.0.0.1', { filename: 'a.jpg' }),
+      ev('shot-personal', 'screenshot', 'personal.test', { filename: 'b.jpg' }),
+      ev('shot-both', 'screenshot', 'personal.test', { filename: 'a.jpg' })]
+    const withheld = held(rows, ['shot-marked', 'shot-both'], scope)
+    expect([...withheld.screenshots.entries()].sort()).toEqual([['a.jpg', 'do-not-export'], ['b.jpg', 'personal-domain']])
   })
 })
 

@@ -33,7 +33,7 @@ export type ExportAttachmentStatus =
   | 'excluded-out-of-scope'
   /** an event refers to it and the file is gone */
   | 'missing'
-  /** a recording that holds a row this export leaves out (Spec 077 FR-046) */
+  /** a recording that holds a do-not-export command (Spec 077 FR-046) */
   | 'contains-withheld'
 
 export type ExportAttachmentAttribution =
@@ -60,9 +60,9 @@ export interface ExportAttachment {
    *  and the bundle copies exactly that prefix, so output written after the
    *  preview neither blocks the export nor leaves with it unseen. */
   frozenBytes?: number
-  /** How many withheld commands this recording holds. Present only when it is
-   *  greater than zero, so a project with nothing withheld lists exactly the
-   *  rows it listed before. */
+  /** How many do-not-export commands this recording holds. Present only when
+   *  it is greater than zero, so a project with nothing marked lists exactly
+   *  the rows it listed before. */
   withheldRows?: number
 }
 
@@ -156,13 +156,20 @@ export interface WithheldRow {
 }
 
 /** What the withheld rows take with them: the screenshots they name, and the
- *  recordings they were typed into. */
+ *  recordings a do-not-export command was typed into. */
 export interface WithheldAttachments {
   /** Screenshot file name → why its row was withheld. */
   screenshots: Map<string, WithheldReason>
-  /** Recording name → how many withheld commands it holds. */
+  /** Recording name → how many do-not-export commands it holds. A command on a
+   *  personal domain is left out as a row and does not appear here: the
+   *  recording it was typed into still travels, as it did before this rule. */
   casts: Map<string, number>
 }
+
+/** Reads the snapshot rows this question needs, and no more. The caller passes
+ *  a reader rather than an iterator, so how much of the snapshot to read is
+ *  decided in one place instead of at every call site. */
+export type WithheldRead = (filter?: { agentType: 'screenshot' }) => Iterable<RedLogEvent>
 
 /** The recording a cast file belongs to. A recording is written as a root file
  *  and then as `.partNNNNNN` segments, and a segment answers for its root: one
@@ -183,9 +190,17 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
 
 /**
  * The one place that answers "which attachments belong to withheld rows"
- * (Spec 077 FR-046). An attachment follows the rows an export leaves out: a
- * screenshot a withheld row names does not travel, and a recording that holds
- * a withheld command does not travel at all — RedLog never trims one.
+ * (Spec 077 FR-046). A screenshot a withheld row names does not travel, and a
+ * recording that holds a **do-not-export** command does not travel at all —
+ * RedLog never trims one.
+ *
+ * Only a mark holds a recording back. A command on a personal domain is left
+ * out as a row, as it always was, and the recording it was typed into still
+ * travels: `scope.personalDomains` defaults to loopback, so one
+ * `curl http://127.0.0.1:8000/admin` would otherwise cost every default project
+ * its recording. `casts` therefore counts do-not-export commands only. The one
+ * thing a personal domain still withholds is a screenshot, whose own row is
+ * left out and whose file would otherwise travel unattributed.
  *
  * A row belongs to a recording the same two ways the listing decides it: its
  * `data.io.ref` names the file, or its `data.terminalId` names a terminal whose
@@ -198,42 +213,68 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
  * share its `command_id` and count once. A row with no `command_id` counts as
  * itself.
  *
- * With no marks and no personal domains, `isPersonalDomain` is false for every
- * row, so no row can be withheld and the walk is not started: the plan resolves
- * again on every checkbox toggle in the preview, and the bundle writer asks
- * once per export.
+ * How much of the snapshot this reads is decided here, from what can be
+ * withheld:
+ *
+ * - nothing — no marks and no personal domains: `read` is never called;
+ * - personal domains only: the screenshot rows, once, because a screenshot is
+ *   the only attachment a personal domain withholds;
+ * - any mark: every row, once, unfiltered.
+ *
+ * The middle case is what the plan's cost depends on. The plan resolves again
+ * on every checkbox toggle in the preview, and the default personal-domain list
+ * is not empty, so a project with no marks must read no more than it did before
+ * this rule: the screenshot rows only.
  */
 export function withheldAttachments(
-  events: Iterable<RedLogEvent>,
+  read: WithheldRead,
   options: { scope?: ScopeForSanitize; doNotExportIds?: ReadonlySet<string> } = {}
 ): WithheldAttachments {
   const screenshots = new Map<string, WithheldReason>()
-  const commands = new Map<string, Set<string>>()
-  if (!options.doNotExportIds?.size && !options.scope?.personalDomains?.length) {
-    return { screenshots, casts: new Map() }
+  const casts = new Map<string, number>()
+  const marks = options.doNotExportIds
+  if (!marks?.size && !options.scope?.personalDomains?.length) return { screenshots, casts }
+
+  // A screenshot row is `agentType === 'screenshot'` with a `filename`, the
+  // same test the listing and the counts apply. A marked command that happens
+  // to carry a filename is a command: it belongs to its recording, and it must
+  // not hide a screenshot of that name. Written once, because the kind ratchet
+  // counts every literal comparison in `src/`.
+  const isScreenshotRow = (row: { agentType: string; data: Record<string, unknown> }): boolean =>
+    row.agentType === 'screenshot' && typeof row.data.filename === 'string'
+
+  // No marks: a personal domain withholds a screenshot and nothing else, so
+  // the screenshot rows answer the whole question.
+  if (!marks?.size) {
+    for (const event of read({ agentType: 'screenshot' })) {
+      if (!isScreenshotRow(event) || !isPersonalDomain(event.targetId, options.scope)) continue
+      screenshots.set(event.data.filename as string, 'personal-domain')
+    }
+    return { screenshots, casts }
   }
+
   const castOfTerminal = new Map<string, string>()
   const withheld: WithheldRow[] = []
-  for (const event of events) {
+  for (const event of read()) {
     const terminal = typeof event.data.terminalId === 'string' ? event.data.terminalId : null
     const castPath = typeof event.data.castPath === 'string' ? event.data.castPath : null
     if (terminal && castPath) castOfTerminal.set(terminal, path.basename(castPath))
-    const reason: WithheldReason | null = options.doNotExportIds?.has(event.id) ? 'do-not-export'
+    const reason: WithheldReason | null = marks.has(event.id) ? 'do-not-export'
       : isPersonalDomain(event.targetId, options.scope) ? 'personal-domain' : null
     if (reason) withheld.push({ id: event.id, agentType: event.agentType, data: event.data, reason })
   }
 
+  const commands = new Map<string, Set<string>>()
   for (const row of withheld) {
-    // A screenshot row is `agentType === 'screenshot'` with a `filename`, the
-    // same test the listing and the counts apply. A marked command that happens
-    // to carry a filename is a command: it belongs to its recording, and it
-    // must not hide a screenshot of that name.
-    if (row.agentType === 'screenshot' && typeof row.data.filename === 'string') {
-      const filename = row.data.filename
+    if (isScreenshotRow(row)) {
+      const filename = row.data.filename as string
       // The operator's own mark outranks a personal-domain verdict on the same file.
       if (row.reason === 'do-not-export' || !screenshots.has(filename)) screenshots.set(filename, row.reason)
       continue
     }
+    // A command on a personal domain is left out as a row and takes nothing
+    // with it: only a mark holds its recording back.
+    if (row.reason !== 'do-not-export') continue
     const io = row.data.io as { ref?: unknown } | undefined
     const terminal = typeof row.data.terminalId === 'string' ? row.data.terminalId : null
     const name = typeof io?.ref === 'string' ? path.basename(io.ref) : terminal ? castOfTerminal.get(terminal) : undefined
@@ -244,7 +285,8 @@ export function withheldAttachments(
     set.add(key)
     commands.set(root, set)
   }
-  return { screenshots, casts: new Map([...commands].map(([name, set]) => [name, set.size])) }
+  for (const [name, set] of commands) casts.set(name, set.size)
+  return { screenshots, casts }
 }
 
 /** Every file the bundle would carry for these (already approved) events. */
