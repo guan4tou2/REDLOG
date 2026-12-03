@@ -138,6 +138,14 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 | S16 | Q11 裁定 (B)（R30）：FR-046 的「任何被扣下的列」改為「任何 `operator-excluded` 的列」；附上的錄影不得被描述成依範圍篩選過 | FR-046；plan D13；tasks T043 |
 | S17 | 不交付的單位是一筆操作（R31–R33）：新增 FR-008；FR-004 加一步；US3 情境 3 改寫，加情境 5–8 | FR-004、FR-008；US3；plan D32；tasks T003、T011、T024 |
 
+### 修訂（2026-12-03 深夜，DECISIONS 2026-12-03 §12；不是裁定）
+
+第二十七份外部文件對 S14–S17 的靜態審查指出四處條文不夠準。沒有新的產品裁定，R28–R33 不變；改的是實作契約與驗收條件。
+
+| # | 改了什麼 | 落點 |
+|---|---|---|
+| S18 | (1) FR-008：相同的是操作層的排除決定，不是每一種交付狀態；註記以一筆操作為單位解析，`clear` 之後舊的 `withhold` 不再生效；`deliver` 不跟著操作擴散。(2) `host` 選擇器的鹽持久保存、不重新產生，讀不到時不得忽略註記。(3) FR-098 的邊界是政策資料，不是字串黑名單。(4) 規則檔與註記沒有共同的交易：固定順序與對帳；批次註記守 5000 的上限。(5) 測試涵蓋晚到的列、缺身分欄位的列、沒有結束的操作 | FR-003、FR-004、FR-008、FR-020、FR-098；US3 情境 8–10；Edge Cases；plan D30–D32；tasks T011、T024、T033、T039 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **交付狀態是投影，決定是註記**：操作者的每一個決定是一列上鏈的 `system:delivery_mark`，從不修改被指到的列；撤回是另一列（plan D1）。
@@ -279,6 +287,12 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 6. **Given** 一條 WebSocket 連線的其中一則 `ws_message` 被選取並按鍵，**Then** 升級請求、回應、這條連線的每一則 `ws_message` 與 `websocket_end` 一併扣下，含之後才送達的訊息；「已排除」增加的數等於這條連線的列數。
 7. **Given** 一列 `tool_call` 被選取並按鍵，**Then** 同一個 AI 工作階段裡同一個 `tool_use_id` 的 `tool_result`、`tool_interrupted` 一併扣下。同一個工作階段的其他列不受影響；另一個工作階段裡 `tool_use_id` 相同的列不受影響；那次工具呼叫引起的 shell 指令列是另一筆操作，不因此扣下。只選 `tool_result` 時結果相同。
 8. **Given** 情境 3、5、6、7 的任何一筆操作已被扣下，**When** 選取這筆操作的任一列再按，**Then** 一列 `decision:"clear"`，整筆操作回到規則與範圍的結果。註記前後，這筆操作的每一列在活動紀錄與閱讀器顯示同一個狀態；不會出現一列「不交付」、同一筆的另一列沒有標示。
+   > **修訂（2026-12-03 深夜，S18）**：撤回之後，每一列**各自**回到規則與範圍的結果，各列可以不同（請求在範圍內、回應待確認）。相同的是「不交付」標示：被扣下的期間每一列都帶，撤回之後每一列都不帶。
+
+（修訂 S18）另加兩個情境，測試 T024：
+
+9. **Given** 一筆操作依序收到落在 A 列的 `withhold`、落在 B 列的 `clear`，**Then** 這筆操作不是 `operator-excluded`，A、B 各自是規則與範圍的結果。**When** 之後重開 app、重建投影、同一筆操作有新的列送達，**Then** 結果不變：第一筆 `withhold` 不再生效。**When** 再對 A 列寫一筆 `deliver`，**Then** A 是 `deliver`，B 仍是規則與範圍的結果，不因為同一筆操作而跟著交付。**When** 最後再對 B 列寫一筆 `withhold`，**Then** 整筆扣下，A 的 `deliver` 不再生效。
+10. **Given** 被扣下的操作還沒有結束（指令沒有結束列、工具呼叫沒有結果、請求沒有回應、WebSocket 還開著），**When** 其餘的列之後才送達，**Then** 它們一送達就是 `withhold`／`operator-excluded`，不需要再按一次，匯出計畫在它們送達前後都不帶出這筆操作的任何一列。**Given** 一列缺少配對要用的身分欄位（HTTP 列沒有 `flow_id`；AI 列沒有 `tool_use_id` 或工作階段），**Then** 它自己是一筆：標記它只扣下它，標記同一次往返的另一列不會扣下它。這是已知的限度（Edge Cases），測試釘住它，不把它寫成保證。
 
 ### User Story 4 — 進入目標的工作階段算是那個目標的（P1）
 
@@ -434,8 +448,11 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - 系統列與標記：預設交付；只有 id 型選擇器能扣下它們；時間區間型選擇器只涵蓋 `commands`、`traffic`、`ai`、`artifacts` 四個家族（072 `KindFamily`）。
 - `system:delivery_mark`、`system:delivery_rule`、`system:name_resolved` 一律交付；它們不複製被扣下的內容，機器層規則只記雜湊。（修訂 S14，R28）排除規則不分層，鏈上只有加鹽的雜湊；`decision:'withhold'` 的 `delivery_mark` 不寫 `selector.query`（FR-003、FR-024）。
 - （修訂 S17，R31）一條開了很久的 WebSocket 連線：標記其中一則訊息會扣下整條連線，可能是幾千列。匯出面的「已排除」照實計數。訊息裡的機密值由遮蔽處理（F 段），不靠「不交付」。
-- （修訂 S17）一筆操作的列分別被不同的註記涵蓋（一列 `withhold`、另一列之後被 `deliver` 的回答涵蓋）：以整筆操作上最新的一筆不是 `clear` 的註記為準（FR-008）。
+- （修訂 S17）一筆操作的列分別被不同的註記涵蓋（一列 `withhold`、另一列之後被 `deliver` 的回答涵蓋）：以涵蓋這筆操作任一列的最新一筆註記為準；`deliver` 只對它涵蓋的列生效（FR-008 修訂 S18 的 (b)）。
 - （修訂 S16，R30）一份錄影裡有範圍外或未回答的指令、沒有 `operator-excluded` 的列：錄影照常交付，那些指令的列是 stub，它們的文字仍在錄影裡。
+- （修訂 S18）`host` 選擇器的鹽讀不到，而鏈上有用它的註記：那些選擇器無法解析，**不得當成沒有這筆註記**。選擇器時間界內每一列帶主機的列是 `ask`／`undetermined`，`health()` 計數；操作者重新回答之後由新的註記決定。鹽建立後不重新產生（plan D30）。
+- （修訂 S18）一列缺少配對要用的身分欄位：無法與任何列配成一筆操作，FR-008 對它不成立。擷取代理寫出的每一種 HTTP 列都帶 `flow_id`；AI 的工具列在 transcript 沒有給 id 時沒有 `tool_use_id`。這是限度，不是保證（US3 情境 10）。
+- （修訂 S18）建立排除規則時程式在兩次寫入之間中斷：規則檔與註記不在同一個儲存裡，沒有跨兩者的交易。順序與對帳見 plan D31；兩步都成功才向操作者回報成功。
 - 匯出計畫建立後、執行前有新註記（例如在另一個視窗按了鍵）：以 `policy-changed` 拒絕（今天 `export-planning.ts:126-140` 的形式），匯出面重新解析並更新數字。
 - 清除的列被另一列的 `_causes` 指到：那一列照常交付，`_causes` 指向 stub。
 - （**Superseded（2026-11-13，修訂 S3）**：私人終端機取消，本條不再適用）綁定控制項設為「私人」時，該 shell 從未送過任何項目：它不出現在來源列（075 的 shell 列來自 `hello`），所以無從設定；這是 R2 的預設——先記錄，再扣下。
@@ -451,14 +468,19 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - **FR-002** 操作者的決定只以一種形式存在：上鏈的 `system:delivery_mark`（`role: annotation`、`tier: chained`、`pause: exempt`、`writers: ['in-process']`，072 登記），欄位 `{v:1, decision:'withhold'|'deliver'|'clear', reason:'operator-excluded'|'answer', selector, note?}`（修訂 S4：原為 `'personal'|'answer'|'private-terminal'`）。`clear` 撤回之前對這些列的決定。它從不修改被指到的列。只有操作者憑證（app 內的動作）能寫它。
 - **FR-003** 選擇器是封閉聯集（形狀見 plan「資料形狀」）：`ids`（≤ 5000，超過時分多列並以 `batch` 相連）、`command_id`、`terminal`（終端機 id＋`from`／`to`）、`ai_session`（＋可選 `from`／`to`）、`flow_ids`、`producer`（＋`from`／`to`）、`host`（只存 `sha256(正規化主機)`＋時間界）。「目前篩選的全部列」解析成 `ids` 寫入（附查詢字串供閱讀），不存查詢本身。
   > **修訂（2026-12-03 晚，S14；R28）**：`host` 選擇器存 `sha256(鹽‖正規化主機)`，不存不加鹽的雜湊；鹽在本機、不交付（plan D30）。`decision:'withhold'` 的註記不附查詢字串：查詢常常就是操作者不想交出去的主機或路徑，而 `system:delivery_mark` 一律交付。`deliver` 與 `clear` 的註記照舊可附。
+  > **修訂（2026-12-03 深夜，S18）**：`host` 選擇器的鹽持久保存，建立後不重新產生。鹽讀不到時，用它的選擇器無法解析：不得忽略，照 Edge Cases 處理。
 - **FR-004** 狀態由純函式 `deliveryOf(row, context)`（`src/core/delivery/state.ts`）決定，優先序：(1) 已清除 → `withhold`／`cleared`；(2) 涵蓋該列的最新一筆不是 `clear` 的 `delivery_mark` → 其決定；(3) 生效中的規則（FR-020、FR-023），兩者都符合時 `withhold`；(4) 範圍關係（FR-021、K 段）；(5) `ask`。推導列先改用來源列的結果。匯出請求的「這次包含範圍外」只把 (4) 的 `out-of-scope` 改為 `deliver`／`included-this-export`。
   > **Superseded（2026-11-13 深夜，修訂 S10、S11；R24、R25）**：(3) 拆成兩步，其餘不變：(3a) **專案層規則**（FR-023）：符合排除規則 → `withhold`／`operator-excluded`（即使該列在範圍內——操作者在這個專案裡做的選擇，不是衝突）；符合交付規則 → `deliver`／`rule`；兩者都符合 → `withhold`。(3b) **機器層排除規則**（FR-020），只在 (3a) 沒有給出 `withhold` 時評估：符合，且 (3a) 給了 `deliver` 或 (4) 會給 `deliver`／`in-scope` → `ask`／`rule-scope-conflict`，帶 `{ruleId, scopeEntry}`（相衝突的機器層規則與範圍項目；後者在 (3a) 的情況為交付規則的 id）；符合而沒有衝突 → `withhold`／`operator-excluded`。衝突從不靜默成為 `withhold` 或 `deliver`；操作者回答該組（FR-026）寫的註記在 (2) 勝過它。
   > **修訂（2026-12-03 晚，S17；R31–R33）**：(2)、(3a)、(3b) 以一筆操作為單位評估，見 FR-008。(1)、(4)、(5) 仍逐列。
+  > **修訂（2026-12-03 深夜，S18）**：(2) 的「最新一筆不是 `clear` 的註記」這樣讀：先看最新的一筆；它是 `clear` 時 (2) 不給結果，**不往回找**更早的註記。`withhold` → `clear` 之後，那一筆 `withhold` 不會因為重開、重建投影或之後的註記而再生效。
 - **FR-005** 074 新增投影 `delivery_state(event_id, tier, mark_state, rule_id?, target_name?, target_addr?, target_basis)`，放在 `derived.db`，遵守 074 FR-030–040。範圍關係依賴範圍與對應，在讀取時以請求的快照計算；投影只物化 (1)–(3) 與目標的兩面。
 - **FR-006** 074 的讀取契約加共用參數 `delivery: 'operator' | 'deliver'`：`operator`（app 內的操作者讀取）回傳全部列並附 `delivery` 欄；`deliver`（每一個交付出口）只回傳交付的列與 stub 計數。查詢語言加鍵 `delivery:`（值 `deliver`、`withhold`、`ask`、`operator-excluded`、`out-of-scope`），只是篩選。
 - **FR-007** 私人列在 `operator` 讀取中**預設不出現在搜尋結果**（`/api/events/search`、⌘K、活動紀錄的文字搜尋）；查詢含 `delivery:personal` 時才出現。
   > **Superseded（2026-11-13，修訂 S5，R20）**：`operator` 讀取的每一個搜尋與清單照常回傳被排除的列，附 `delivery` 欄；沒有預設隱藏、沒有只靠查詢鍵才出現的列。測試：同一查詢在排除前後回傳相同的列 id 集合（T019）。
-- **FR-008**（修訂 S17；R31–R33）**不交付的單位是一筆操作，不是一列。** FR-004 的 (2)、(3a)、(3b) 對「一筆操作」評估：其中任一列得到 `withhold`／`operator-excluded` 時，這筆操作的每一列都是 `withhold`／`operator-excluded`，含之後才送達的列。一筆操作上有多筆註記時，以涵蓋它任一列的最新一筆不是 `clear` 的註記為準；`clear` 讓整筆操作回到規則與範圍的結果。`operator` 讀取附的 `delivery` 欄對同一筆操作的每一列相同（US3 情境 8）。一筆操作是下列三種之一，鍵的形式見 plan D32：
+- **FR-008**（修訂 S17；R31–R33）**不交付的單位是一筆操作，不是一列。** FR-004 的 (2)、(3a)、(3b) 對「一筆操作」評估：其中任一列得到 `withhold`／`operator-excluded` 時，這筆操作的每一列都是 `withhold`／`operator-excluded`，含之後才送達的列。一筆操作上有多筆註記時，以涵蓋它任一列的最新一筆不是 `clear` 的註記為準；`clear` 讓整筆操作回到規則與範圍的結果。`operator` 讀取附的 `delivery` 欄對同一筆操作的每一列相同（US3 情境 8）。
+  > **修訂（2026-12-03 深夜，S18；取代上面兩句）**：(a) **相同的是操作層的排除決定，不是每一種交付狀態。** 一筆操作被扣下時，`delivery` 欄對它的每一列都是 `withhold`／`operator-excluded`。沒有被扣下時，各列是 FR-004 逐列的結果，可以不同：請求有確定的目標、回應判不出來；其中一列已清除。(b) **註記以一筆操作為單位解析**：取涵蓋這筆操作任一列的註記裡最新的一筆，它是這筆操作唯一生效的註記；更早的註記不論落在哪一列都不再生效。它是 `withhold` → 整筆扣下。它是 `clear` → (2) 對這筆操作的每一列都不給結果，往下走 (3)–(5)；被撤回的 `withhold` 之後不會再生效。它是 `deliver` → 只對它的選擇器涵蓋的列給 `deliver`，其餘的列往下走 (3)–(5)，不因為同一筆操作而跟著交付。(c) **扣下的結果套到整筆操作，但不蓋過優先序更高的結果**：已清除的列仍是 `cleared`；規則（(3a)、(3b)）扣下一筆操作時，操作者對其中某一列生效中的 `deliver` 註記仍然成立（US3 情境 8–10）。
+
+  一筆操作是下列三種之一，鍵的形式見 plan D32：
   - **指令**：shell 的 `command_start`、`command_end` 與這筆指令的輸出列（`command_output`）。扣下的範圍不得小於今天以 `command_id` 單獨配對的結果（`src/core/db/do-not-export.ts`，#992）。
   - **HTTP 往返**：`http_request_start`、`http_response`、`http_response_chunk`、`http_error`、`ws_message`、`websocket_end`，同一個專案、擷取工作階段、來源與 `flow_id`。一條 WebSocket 連線是一筆。
   - **AI 工具呼叫**：`tool_call`、`tool_result`、`tool_interrupted`，同一個專案、擷取工作階段、agent、AI 工作階段與 `tool_use_id`。
@@ -487,6 +509,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 
 - **FR-020** （修訂 S10：排除規則有兩層，**預設專案層**，存在專案 `config.yaml` 的 `delivery.rules[]`、`action: 'withhold'`，與交付規則同一張表（FR-023）；下文描述的是**機器層**，只在操作者明確選「這台機器的所有專案」時建立，與目前專案範圍衝突時見 FR-004 (3b)。）機器層排除規則（修訂 S4、S6；原為「私人規則」`personal.rules[]`、`action:'withhold'|'skip'`）：`~/.redlog/machine.yaml` 的 `delivery.excludeRules[]`（073 擁有檔案），每條 `{id, match:{kind:'host'|'command'|'path', pattern}, since}`，動作只有 `withhold`、理由 `rule`。`host` 用 `classifyScope` 的樣式語法，對名稱與位址兩面都比對（K 段）；`command` 是可執行檔名或整行 glob；`path` 是資料夾的絕對路徑（修訂 S13，R27；原為 `ai-path`，只比對 AI 的工作路徑）：以路徑區段為單位，比對本機 shell 指令列記錄的工作目錄（hook 送出的 `cwd`）與本機 AI 列所屬工作階段的工作路徑；`/a/b` 符合 `/a/b` 與 `/a/b/c`，不符合 `/a/bc`；比對的是列上記錄的字串，不解析符號連結；沒有路徑的列（HTTP、截圖）與遠端 hook 的列（`remote:*`）從不符合。規則只影響 `created_at ≥ since` 的列。這張表取代 `scope.personalDomains` 與 073 FR-01B 的 `personalTraffic`。
   > **修訂（2026-12-03 晚，S14、S15；R28、R29）**：(1) 每條排除規則（兩層）多一個欄位 `salt`：建立時產生的隨機值，與規則存在同一個檔案，不交付（FR-024、plan D30）。(2) 規則仍然只評估 `created_at ≥ since` 的列。建立排除規則的同一個動作，對**目前這個專案**裡符合該規則、`created_at < since` 的列另寫一列 `delivery_mark{decision:'withhold', reason:'operator-excluded', selector:{t:'ids', batch}}`（超過 5000 列時依 FR-003 分列）；沒有符合的舊列時不寫。它是一般的註記：可以 `clear`，優先序照 FR-004 (2)，單位照 FR-008。機器層規則只對建立它的那個專案寫；其他專案的舊列不動。沒有新的勾選、對話框或設定（US8 情境 11）。
+  > **修訂（2026-12-03 深夜，S18）**：「同一個動作」不是同一個交易：規則在 YAML，註記在 SQLite。寫入的順序、中斷後的對帳見 plan D31。要求只有兩條：兩步都成功才回報成功；不會留下「規則已建立、舊列沒有註記、畫面顯示成功」。「一列」是一次批次：符合的舊列超過 5000 時，依 FR-003 分成多列、同一個 `batch`。
 - **FR-021** **範圍關係**以凍結的範圍快照、K 段的比對規則計算，只用確定的目標（FR-022）：
   | 目標 | 關係 |
   |---|---|
@@ -601,6 +624,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - **FR-096** 清除後掃描（US10）。
 - **FR-097** 已刪除機制的 gate：`do_not_export`、`personalDomains`、`isPersonalDomain`、`sanitized_events`、`redactEventForExport`、`subtype: 'sanitized'` 的寫入、`/api/sanitize` 在 `src/**`、`tools/**`、`hooks/**` 中出現 0 次（`verify:specs` 的 forbidden alias 機制）。
 - **FR-098**（修訂 S14；R28）排除規則不外洩的 gate（`test/delivery/rule-text-not-delivered.test.ts`）：建立三種排除規則（`host`、`command`、`path`，兩層各一），樣式與鹽都帶可辨識的記號；另寫一筆 `host` 選擇器的註記與一筆從篩選建立的「不交付」註記。對 FR-040 列出的每一個出口與每一種格式執行，斷言輸出的位元組（含 manifest、stub、`DeliveryRecord`、附件清單）不含任何樣式、主機、查詢字串或鹽。另斷言：用原文與鹽算得出鏈上的 `pattern_salted_sha256`；換一個鹽算不出來。
+  > **修訂（2026-12-03 深夜，S18）**：這個 gate 保護的是**政策資料與由它產生的欄位**：`system:delivery_rule`、`system:delivery_mark`、`system:config_changed`、`DeliveryRecord`、manifest、stub、附件清單、`health()` 與診斷輸出。fixture 讓記號只出現在規則、選擇器與被扣下的列裡，所以對這份 fixture 掃整份輸出是成立的斷言。它**不是**「這個字串不會出現在任何交付內容」的保證：同一個字可以合法地出現在交付的列裡，或出現在 R30 之下照常交付的錄影裡。交付引擎不得把排除規則的樣式當成遮蔽的字串清單；另加一個案例釘住這一點：一列交付的列自己的文字含有某條規則的樣式字串、但不符合該規則，它照常交付，文字不變。
 
 #### K. 名稱與位址（範圍分類的契約）
 

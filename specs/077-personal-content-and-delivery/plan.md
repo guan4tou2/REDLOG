@@ -392,13 +392,15 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **已定（2026-12-03 晚，spec R28）**：不上鏈，兩層都只留加鹽的雜湊，見 D30。
 
 ### D30 排除規則的鹽（spec R28、修訂 S14）
-**決定**：每條排除規則建立時產生 32 位元組的隨機鹽，欄位 `salt`，與規則存在同一個檔案（專案層 `config.yaml` 的 `delivery.rules[]`，機器層 `machine.yaml` 的 `delivery.excludeRules[]`）。鏈上寫 `pattern_salted_sha256 = sha256(salt ‖ pattern)`。`host` 選擇器沒有自己的規則檔，用專案的鹽：專案 `config.yaml` 的 `delivery.selectorSalt`，第一次需要時產生；`hostSaltedSha256 = sha256(selectorSalt ‖ 正規化主機)`；同一個專案裡指到同一台主機的兩個選擇器雜湊相同，這一點接受。`decision:'withhold'` 的註記不寫 `query`。`system:config_changed` 不記 `delivery.rules[]`、`delivery.excludeRules[]` 與 `delivery.selectorSalt` 的值；規則的增刪只由 `system:delivery_rule` 記。
+**決定**：每條排除規則建立時產生 32 位元組的隨機鹽，欄位 `salt`，與規則存在同一個檔案（專案層 `config.yaml` 的 `delivery.rules[]`，機器層 `machine.yaml` 的 `delivery.excludeRules[]`）。鏈上寫 `pattern_salted_sha256 = sha256(salt ‖ pattern)`。`host` 選擇器沒有自己的規則檔，用專案的鹽 `selectorSalt`：存在專案資料庫裡一張不上鏈、不交付的本機表（與 `bookmarks`、`event_notes` 同一類），第一次需要時產生，之後不重新產生（修訂 S18；原本寫的是專案 `config.yaml` 的 `delivery.selectorSalt`）；`hostSaltedSha256 = sha256(selectorSalt ‖ 正規化主機)`；同一個專案裡指到同一台主機的兩個選擇器雜湊相同，這一點接受。`decision:'withhold'` 的註記不寫 `query`。`system:config_changed` 不記 `delivery.rules[]`、`delivery.excludeRules[]` 的值（含各條的 `salt`）；規則的增刪只由 `system:delivery_rule` 記。
+**鹽讀不到時**（修訂 S18）：用到 `selectorSalt` 的註記在資料庫的鏈上，所以鹽放在同一個資料庫檔：設定檔被重設或資料庫被單獨搬走時，兩者不會分開。仍然讀不到（那張表的列不見了）而鏈上有 `host` 選擇器的註記時：不產生新的鹽來蓋過，不把那些註記當成不存在；選擇器時間界內每一列帶主機的列是 `ask`／`undetermined`，`health()` 計數。新的鹽會讓舊的選擇器靜靜地什麼都比不到，那是把「不交付」變成「交付」。排除規則的鹽與規則同在一個檔案：檔案不見，規則也不見，沒有「規則在、鹽不在」的狀態；鏈上那一列 `add` 沒有對應的規則時，照 D31 的對帳補 `remove`。
 **理由**：擁有者 2026-12-03 裁定 Q9 (B2)。不加鹽的 `sha256(pattern)` 擋不住猜：樣式多半是猜得到的網域或 `/home/<帳號>/<資料夾>`。鹽不交付，拿到 bundle 的人對不出原文；操作者出示鹽與原文時，雜湊對得上，「規則沒有被換過」仍可證明。只多一個欄位，沒有另一把要保管的金鑰：鹽遺失時規則照常生效，失去的只是事後證明那一條規則原文的能力。
 **被否決**：(B1) 不加鹽——上述；(B3) 鏈上不留樣式的任何形式——失去「沒有被換過」；一個專案只用一個鹽給所有規則——兩條規則樣式相同時雜湊相同，洩漏「這兩條是同一個東西」；機器層規則在每個專案的鏈上因此雜湊相同，這一點保留（同一條規則，同一個鹽）。
 **未定**：`operator` 讀取與設定頁照常顯示原文（那是操作者自己的畫面）。`note` 是操作者自己打的字，照 FR-002 交付，不在這個決定裡。
 
 ### D31 建立規則時的批次註記（spec R29、修訂 S15）
 **決定**：`rules.ts` 的「新增排除規則」在同一個交易裡，以新規則比對目前專案 `created_at < since` 的列，有符合的就寫一列 `delivery_mark{decision:'withhold', reason:'operator-excluded', selector:{t:'ids', batch}}`。規則與註記各自獨立：刪規則不撤回註記，撤回註記不刪規則。
+**修訂（2026-12-03 深夜，spec 修訂 S18；取代「在同一個交易裡」）**：規則在 YAML（`config.yaml`／`machine.yaml`），註記與 `system:delivery_rule` 在 SQLite；沒有跨兩者的交易。固定兩步：(1) 一個 SQLite 交易寫 `system:delivery_rule{op:'add'}` 與批次註記；(2) 把規則寫進規則檔。兩步都成功才向操作者回報成功；(2) 失敗時回報失敗。程式在兩步之間中斷時，下一次開專案對帳：鏈上有 `add`、規則檔沒有那條規則、鏈上也沒有它的 `remove` → 補一列 `remove`。批次註記留著：它是操作者要的、一般的、可撤回的註記。這個順序下不會出現「規則已生效、舊列沒有註記、畫面顯示成功」；反過來的順序（先寫檔）會。機器層規則在別的專案開啟時補寫 `add`（FR-024），那不是這裡的兩步，也不寫批次註記。批次註記是一次批次，不是一列：符合的舊列超過 5000 時依 FR-003 分成多列、同一個 `batch`，都在步驟 (1) 的同一個交易裡。
 **理由**：擁有者 2026-12-03 裁定 Q10 (C)。與 FR-026 一致：回答涵蓋現有的，規則涵蓋以後的。不改 D6（規則在讀取時依 `since` 評估）。
 **被否決**：(A) 不處理——`path` 規則的舊列散在許多 `cmd:` 組，沒有一個組的回答能涵蓋；(B) 加勾選——多一個控制項；把 `since` 設成 0 讓規則回溯——規則一刪，舊列的狀態就默默改變，而且機器層規則會回溯到每一個專案。
 
@@ -407,6 +409,8 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **理由**：搜尋的往返單位、Activity 頁與時間軸的配對已經用這個身分；再立一張「哪些列算同一筆」的表，會有兩個答案。`tool_use_id` 只在一個 AI 工作階段內唯一（`event-queries.ts` 的 `ToolSessionResolution`），R32 也明說要含來源與工作階段。指令保留 `command_id` 的退路，是 R33：不得比 #992 今天扣得少。
 **被否決**：(a) 只用 `flow_id`、`tool_use_id` 當鍵——跨工作階段會誤扣；(b) WebSocket 逐則訊息——擁有者裁定整條連線；每一則訊息的列都帶網址與主機，升級請求被扣下而訊息照交，網址仍會出去；(c) 把 `tcp_*`、`dns_*` 也依 `flow_id` 併入——它們不在 Activity 的 HTTP 組，沒有問；(d) 沿因果鏈往外擴——那是不同的操作，R32 明說不擴大。
 **代價**：一個標記可能扣下一條連線的幾千則訊息；「已排除」的數字大於操作者按的次數（US3 的 Independent Test 寫的是「選取數加連帶列」）。
+**註記怎麼解析**（修訂 S18）：一筆操作只有一筆生效的註記——涵蓋它任一列的註記裡最新的那一筆。`withhold` 套到整筆；`clear` 讓 (2) 對整筆都不給結果，不往回找；`deliver` 只對它涵蓋的列生效。`deliver` 不跟著操作擴散，是因為方向不對稱：多扣一列是保守的錯，多交一列是洩漏。規則扣下一筆操作時，不蓋過操作者對其中某一列生效中的 `deliver`（D29：要交付被規則扣下的列，用單筆「交付」註記）。相同的只有操作層的排除決定；範圍關係、待確認與已清除仍是逐列的，同一筆操作的兩列可以不同。
+**限度**：列缺身分欄位時配不成一筆操作（HTTP 列沒有 `flow_id`，AI 列沒有 `tool_use_id` 或工作階段），標記不會帶動它。不為此加欄位或計數；測試釘住現況。
 
 ## 順序（spec R22，擁有者的優先順序）
 
