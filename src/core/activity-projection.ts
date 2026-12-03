@@ -90,8 +90,10 @@ export function httpExchangeSql(a: string): { eligible: string; key: string; par
   }
 }
 
-/** A scope verdict ChainEmitter or a recompute wrote, at any distance. */
-function isScopeVerdict(event: Pick<RedLogEvent, 'agentType' | 'data'>): boolean {
+/** A scope verdict ChainEmitter or a recompute wrote, at any distance.
+ *  `delivery/state.ts` reads it too: a recompute writes its verdicts with the
+ *  `in-process` producer, so the producer alone does not make a row derived. */
+export function isScopeVerdict(event: Pick<RedLogEvent, 'agentType' | 'data'>): boolean {
   return event.agentType === 'system' && event.data.subtype === SCOPE_VIOLATION_SUBTYPE
 }
 

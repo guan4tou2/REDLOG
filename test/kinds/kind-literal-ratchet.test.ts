@@ -89,7 +89,11 @@ const ROOT = path.join(__dirname, '..', '..')
 //   registry exists, these two comparisons are the rule, written once, and
 //   selectors.test.ts names both kinds so the replacement has something to
 //   check against.
-const AGENT_BASELINE = 278
+// 2026-12-04, Spec 077 T011 second half: scopeState (delivery/state.ts) asks
+//   `row.agentType === 'dns'` for FR-021's `dns` row — an out-of-scope `dns`
+//   row is asked about, not withheld (R23): agent +1. 278 -> 279. Spec 072's
+//   `KindFamily` replaces the comparison when the registry exists.
+const AGENT_BASELINE = 279
 const SUBTYPE_BASELINE = 309
 const TABLE_BASELINE = 31
 
