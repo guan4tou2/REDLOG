@@ -25,20 +25,20 @@ Re-run on 2026-09-30 against `b325069^1` (main before PR #232), with the tests f
 ### RED
 
 Run on 2026-12-03 in a clean worktree of main `b296255f`, with this change's
-test files copied in and `build:export-worker` rebuilt: 7 files, 29 failed and
+test files copied in and `build:export-worker` rebuilt: 7 files, 35 failed and
 112 passed.
 
-- `test/export-attachments.test.ts`: 18 failed. The 15 cases of "attachments
+- `test/export-attachments.test.ts`: 22 failed. The 19 cases of "attachments
   follow the rows an export leaves out (FR-046)" and the 3 of
   `withheldCastCount`.
 - `test/export-plan.test.ts`: "counts neither a recording that holds a withheld
   row nor a withheld screenshot".
-- `test/filtered-export.test.ts`: 7 failed. The recording and the screenshot of
+- `test/filtered-export.test.ts`: 9 failed. The recording and the screenshot of
   a marked row on the planned path and on the direct path, the body of a marked
   row on the direct path (masking off, and no scope at all), the recording whose
   own session row is marked, the refusal when a mark lands inside a recording
-  the plan included, and the count of marked commands in a terminal that also
-  ran a personal-domain command.
+  the plan included, the count of marked commands in a terminal that also ran a
+  personal-domain command, and both arrangements of a pane with two recordings.
 - `test/bundle-export.test.ts`: the direct path copies a marked screenshot.
 - `test/export-attachment-list.test.tsx`: the row is not shown unticked and
   disabled with its count.
@@ -61,8 +61,9 @@ of this change (below).
 ### RED against the first three rounds (ruling 8)
 
 The first commit on the branch (`3e47b569`) also held a recording back for a
-command on a personal domain. The same test files against that commit's
-source: 20 failed. The ones that state the difference:
+command on a personal domain. The test files as they stood after the fourth
+round, against that commit's source: 20 failed. The ones that state the
+difference:
 
 - `test/filtered-export.test.ts`: in a default-config project, a terminal with
   one `client.example` command and one `curl http://127.0.0.1:8000/admin` had
@@ -76,10 +77,32 @@ source: 20 failed. The ones that state the difference:
 The other 16 are `test/export-attachments.test.ts` and the listing text, which
 fail there on the reader signature and the reworded status.
 
+### RED against the fourth round (attribution)
+
+A second independent read found that a marked row with no `io.ref` was looked
+up by terminal, last one read wins, and a pane can have two recordings in one
+project. The round-5 test files against the fourth round's source
+(`6bccea2a`): 4 failed.
+
+- `test/export-attachments.test.ts`: a marked row stamped with the first
+  recording's id was counted for the other recording; a row with no recording
+  id, and one whose id no session row names, held back one recording of the
+  pane instead of both.
+- `test/filtered-export.test.ts`: with the mark in the pane's newer recording,
+  that recording was listed `included` and the older one `contains-withheld`.
+  The snapshot is walked newest first, so the lookup landed on the oldest
+  recording; the same case with the mark in the older recording passed by
+  accident and is kept as a guard.
+
+The reworked precedence case ("a marked screenshot and a personal-domain one,
+each for its own reason") passes on that source, as it should: the line it
+exercises was right. With the left operand of that line removed it fails in
+the personal-first order.
+
 ### GREEN
 
 - The seven files plus `export-attachment-freeze`, `artifacts`,
-  `locale-free-evidence`, `ui-copy` and `test/kinds/`: 21 files, 474 tests
+  `locale-free-evidence`, `ui-copy` and `test/kinds/`: 21 files, 480 tests
   pass (116 expected failures, all in `test/kinds/`).
 - The 12 other test files that call `exportBundle(` directly: 163 tests pass.
 - The tree-scanning set: 131 files pass, 5 skipped as they are locally.

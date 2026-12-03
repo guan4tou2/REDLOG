@@ -323,6 +323,40 @@ it('declares a recording whose own session row is the marked row', async () =>{
  expect(manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
 })
 
+// A pane outlives a project switch, so after A → B → A it holds two recordings
+// under one `terminalId` (test/terminal-session-rotation.test.ts). A marked
+// `command_start` carries no `io.ref`, so it used to be attributed through the
+// pane — last-write-wins — and the recording that actually held the command
+// travelled while another one was held back. It names its own recording now.
+//
+// `markedIn` is the recording the marked command was typed into. Both
+// arrangements are tested because the pane lookup's answer depends on the order
+// the snapshot is walked in, and only one of them was wrong.
+function twoRecordingsFixture(markedIn: 'first' | 'second'): void {
+ addExportEvent('events','rec-1-end',10,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-1',castPath:'casts/first.cast'})
+ addExportEvent('events','rec-2-end',30,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-2',castPath:'casts/second.cast'})
+ const marked=markedIn==='first'?{recordingId:'rec-1',ts:20}:{recordingId:'rec-2',ts:40}
+ addExportEvent('events','marked-start',marked.ts,'a.test',{subtype:'command_start',terminalId:'term-one',recordingId:marked.recordingId,command_id:'secret-command',command:'secret-op'})
+ addExportEvent('events','clean-end',markedIn==='first'?40:20,'a.test',{subtype:'command_end',terminalId:'term-one',recordingId:markedIn==='first'?'rec-2':'rec-1',command_id:'clean-command',command:'ls'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','first.cast'),'{}\n[0,"o","secret-op"]\n')
+ fs.writeFileSync(path.join(dir,'casts','second.cast'),'{}\n[0,"o","ls"]\n')
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-start',Date.now())
+}
+for (const [markedIn,held,kept] of [['first','first.cast','second.cast'],['second','second.cast','first.cast']] as const)
+ it(`holds back the recording a marked command was typed into, not the pane's other one (${markedIn})`, async () =>{
+ twoRecordingsFixture(markedIn)
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id===`casts/${held}`)).toMatchObject({status:'contains-withheld',withheldRows:1})
+ expect(r.plan.attachments.find((a:any)=>a.id===`casts/${kept}`)).toMatchObject({status:'included'})
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ expect(fs.existsSync(path.join(out.artifactPath,'casts',held))).toBe(false)
+ expect(fs.existsSync(path.join(out.artifactPath,'casts',kept))).toBe(true)
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments).toContainEqual({path:`casts/${held}`,reason:'contains-withheld'})
+})
+
 // The default configuration. `scope.personalDomains` defaults to loopback, so
 // a command such as `curl http://127.0.0.1:8000/admin` sits on a personal
 // domain in every project that never touched the setting. That row is left out

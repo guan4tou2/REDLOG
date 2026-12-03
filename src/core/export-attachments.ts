@@ -202,12 +202,19 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
  * thing a personal domain still withholds is a screenshot, whose own row is
  * left out and whose file would otherwise travel unattributed.
  *
- * A row belongs to a recording the same two ways the listing decides it: its
- * `data.io.ref` names the file, or its `data.terminalId` names a terminal whose
- * session row names the file (`castPath`). The terminal map is built from every
- * row, not only the withheld ones, because the session row that names a
- * recording is usually not itself withheld. A `.partNNNNNN` segment answers for
- * its root.
+ * A row belongs to a recording one of three ways. Its `data.io.ref` names the
+ * file, and only a `command_end` ever carries one. Failing that, its
+ * `data.recordingId` names the recording it was typed into, and the session row
+ * that opened that recording names the file (`castPath`). Failing both, its
+ * `data.terminalId` names a pane — and a pane outlives a project switch, so it
+ * can hold more than one recording under the same id
+ * (`test/terminal-session-rotation.test.ts`). A row that cannot say which
+ * recording it was typed into therefore holds back **every** recording of its
+ * pane: the rule fails closed rather than guess, and with one recording per
+ * terminal that is exactly the pane's one recording. The recording map and the
+ * pane map are built from every row, not only the withheld ones, because the
+ * session row that names a recording is usually not itself withheld. A
+ * `.partNNNNNN` segment answers for its root.
  *
  * Commands are counted, not rows: a marked command's background output rows
  * share its `command_id` and count once. A row with no `command_id` counts as
@@ -253,12 +260,22 @@ export function withheldAttachments(
     return { screenshots, casts }
   }
 
-  const castOfTerminal = new Map<string, string>()
+  const castOfRecording = new Map<string, string>()
+  const castsOfTerminal = new Map<string, Set<string>>()
   const withheld: WithheldRow[] = []
   for (const event of read()) {
     const terminal = typeof event.data.terminalId === 'string' ? event.data.terminalId : null
     const castPath = typeof event.data.castPath === 'string' ? event.data.castPath : null
-    if (terminal && castPath) castOfTerminal.set(terminal, path.basename(castPath))
+    const recording = typeof event.data.recordingId === 'string' ? event.data.recordingId : null
+    if (castPath) {
+      const name = path.basename(castPath)
+      if (recording) castOfRecording.set(recording, name)
+      if (terminal) {
+        const set = castsOfTerminal.get(terminal) ?? new Set<string>()
+        set.add(name)
+        castsOfTerminal.set(terminal, set)
+      }
+    }
     const reason: WithheldReason | null = marks.has(event.id) ? 'do-not-export'
       : isPersonalDomain(event.targetId, options.scope) ? 'personal-domain' : null
     if (reason) withheld.push({ id: event.id, agentType: event.agentType, data: event.data, reason })
@@ -276,14 +293,20 @@ export function withheldAttachments(
     // with it: only a mark holds its recording back.
     if (row.reason !== 'do-not-export') continue
     const io = row.data.io as { ref?: unknown } | undefined
+    const recording = typeof row.data.recordingId === 'string' ? castOfRecording.get(row.data.recordingId) : undefined
     const terminal = typeof row.data.terminalId === 'string' ? row.data.terminalId : null
-    const name = typeof io?.ref === 'string' ? path.basename(io.ref) : terminal ? castOfTerminal.get(terminal) : undefined
-    if (!name) continue
-    const root = castRoot(name)
+    const names = typeof io?.ref === 'string' ? [path.basename(io.ref)]
+      : recording ? [recording]
+      : terminal ? [...(castsOfTerminal.get(terminal) ?? [])]
+      : []
+    if (!names.length) continue
     const key = typeof row.data.command_id === 'string' ? row.data.command_id : `row:${row.id}`
-    const set = commands.get(root) ?? new Set<string>()
-    set.add(key)
-    commands.set(root, set)
+    for (const name of names) {
+      const root = castRoot(name)
+      const set = commands.get(root) ?? new Set<string>()
+      set.add(key)
+      commands.set(root, set)
+    }
   }
   for (const [name, set] of commands) casts.set(name, set.size)
   return { screenshots, casts }

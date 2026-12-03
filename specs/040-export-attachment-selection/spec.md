@@ -101,6 +101,12 @@ Edge cases:
   that name.
 - A recording that holds one marked command and one personal-domain command
   counts one.
+- A marked row is attributed to the recording it was typed into: by `io.ref`,
+  else by `recordingId` (every built-in-terminal command row carries one), else
+  by its terminal. A pane is recorded again after a project switch and back, so
+  one terminal can have several recordings in a project; a marked row that
+  names neither a file nor a recording holds all of that pane's recordings
+  back.
 - A do-not-export screenshot is left out with that reason. It is not counted
   under `attachmentScopePolicy.screenshots.excludedOutOfScope`, which keeps
   counting personal-domain and out-of-scope screenshots as before.

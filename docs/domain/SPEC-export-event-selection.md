@@ -176,7 +176,10 @@ the direct path alike:
 - a cast that holds a do-not-export command does not travel at all. It is
   listed as `contains-withheld` with the number of do-not-export commands and
   cannot be selected; the way back is to remove the mark at the Event. A
-  recording written as several segment files answers as one;
+  recording written as several segment files answers as one. The marked row is
+  attributed by `io.ref`, else by `recordingId`, else by its terminal; a row
+  that names neither a file nor a recording holds back every recording of that
+  terminal;
 - a command on a personal domain does not hold its cast back: the row is left
   out and the recording travels. The default personal domains are loopback,
   and a recording is not lost for a command sent through a local tunnel;

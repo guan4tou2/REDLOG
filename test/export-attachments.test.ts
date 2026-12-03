@@ -139,6 +139,37 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   const held = (rows: unknown[], marked: string[] = [], scope?: Record<string, unknown>): ReturnType<typeof withheldAttachments> =>
     withheldAttachments(() => rows as never, { doNotExportIds: new Set(marked), scope: scope as never })
 
+  // A pane outlives a project switch, so it can hold two recordings under one
+  // `terminalId` (test/terminal-session-rotation.test.ts). A marked row that
+  // names the recording it was typed into belongs to that one, not to whichever
+  // session row was read last.
+  const twoRecordings = (): unknown[] => [
+    ev('s1', 'shell', '10.0.0.1', { subtype: 'session_end', terminalId: 't1', recordingId: 'rec-1', castPath: '/p/casts/a.cast' }),
+    ev('s2', 'shell', '10.0.0.1', { subtype: 'session_end', terminalId: 't1', recordingId: 'rec-2', castPath: '/p/casts/b.cast' })
+  ]
+  const markedStart = (extra: Record<string, unknown> = {}): unknown =>
+    ev('w1', 'shell', '10.0.0.1', { subtype: 'command_start', terminalId: 't1', command_id: 'c1', ...extra })
+
+  it('attributes a marked command to the recording it was typed into, not the pane\'s last one', () => {
+    const rows = [...twoRecordings(), markedStart({ recordingId: 'rec-1' })]
+    expect([...held(rows, ['w1']).casts.entries()]).toEqual([['a.cast', 1]])
+  })
+
+  it('holds every recording of a pane back for a marked row that cannot name its own', () => {
+    const rows = [...twoRecordings(), markedStart()]
+    expect([...held(rows, ['w1']).casts.entries()].sort()).toEqual([['a.cast', 1], ['b.cast', 1]])
+  })
+
+  it('falls back to the pane when the marked row names a recording no session row does', () => {
+    const rows = [...twoRecordings(), markedStart({ recordingId: 'rec-gone' })]
+    expect([...held(rows, ['w1']).casts.entries()].sort()).toEqual([['a.cast', 1], ['b.cast', 1]])
+  })
+
+  it('lets an io.ref outrank the recording id on the same marked row', () => {
+    const rows = [...twoRecordings(), markedStart({ recordingId: 'rec-1', ...castRef('b.cast') })]
+    expect([...held(rows, ['w1']).casts.entries()]).toEqual([['b.cast', 1]])
+  })
+
   it('finds a recording by io.ref, and one only by terminalId', () => {
     const rows = [session('s1', 't1', '/p/casts/term-1.cast'), session('s2', 't2', '/p/casts/term-2.cast'),
       command('w1', 't1', castRef('term-1.cast')), command('w2', 't2')]
@@ -286,14 +317,20 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
 
   // Both verdicts at once, each on its own row: a marked screenshot and an
   // unmarked one on a personal domain. Each file is withheld for its own
-  // reason, and the same file name under both reads as the operator's mark.
+  // reason, and the same file name under both reads as the operator's mark —
+  // whichever of the two rows is read first. The marked row for `a.jpg` used to
+  // be itself on a personal domain, so both of its rows were do-not-export and
+  // the precedence was never exercised.
   it('withholds a marked screenshot and a personal-domain one, each for its own reason', () => {
     const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
-    const rows = [ev('shot-marked', 'screenshot', '10.0.0.1', { filename: 'a.jpg' }),
-      ev('shot-personal', 'screenshot', 'personal.test', { filename: 'b.jpg' }),
-      ev('shot-both', 'screenshot', 'personal.test', { filename: 'a.jpg' })]
-    const withheld = held(rows, ['shot-marked', 'shot-both'], scope)
-    expect([...withheld.screenshots.entries()].sort()).toEqual([['a.jpg', 'do-not-export'], ['b.jpg', 'personal-domain']])
+    const personal = (id: string) => ev(id, 'screenshot', 'personal.test', { filename: 'a.jpg' })
+    const marked = (id: string) => ev(id, 'screenshot', '10.0.0.1', { filename: 'a.jpg' })
+    const b = ev('shot-b', 'screenshot', 'personal.test', { filename: 'b.jpg' })
+    const expected = [['a.jpg', 'do-not-export'], ['b.jpg', 'personal-domain']]
+    // The personal-domain row first, then the mark.
+    expect([...held([personal('shot-personal'), marked('shot-marked'), b], ['shot-marked'], scope).screenshots.entries()].sort()).toEqual(expected)
+    // The mark first, then the personal-domain row.
+    expect([...held([marked('shot-marked'), personal('shot-personal'), b], ['shot-marked'], scope).screenshots.entries()].sort()).toEqual(expected)
   })
 })
 
