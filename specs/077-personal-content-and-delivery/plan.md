@@ -411,6 +411,7 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **代價**：一個標記可能扣下一條連線的幾千則訊息；「已排除」的數字大於操作者按的次數（US3 的 Independent Test 寫的是「選取數加連帶列」）。
 **註記怎麼解析**（修訂 S18）：一筆操作只有一筆生效的註記——涵蓋它任一列的註記裡最新的那一筆。`withhold` 套到整筆；`clear` 讓 (2) 對整筆都不給結果，不往回找；`deliver` 只對它涵蓋的列生效。`deliver` 不跟著操作擴散，是因為方向不對稱：多扣一列是保守的錯，多交一列是洩漏。規則扣下一筆操作時，不蓋過操作者對其中某一列生效中的 `deliver`（D29：要交付被規則扣下的列，用單筆「交付」註記）。相同的只有操作層的排除決定；範圍關係、待確認與已清除仍是逐列的，同一筆操作的兩列可以不同。
 **限度**：列缺身分欄位時配不成一筆操作（HTTP 列沒有 `flow_id`，AI 列沒有 `tool_use_id` 或工作階段），標記不會帶動它。不為此加欄位或計數；測試釘住現況。
+**修訂（2026-12-04，切片 3b；spec 修訂 S21；協調者定，不是裁定）**：指令的鍵只用 `command_id`，不用 `activityKey` 的 `command` 那一支，也沒有「退回」這一步。實作時讀到：`hooks/redlog-relay.py` 的 `_payload` 寫出的 `command_output` 只帶 `command_id`，不帶 `shell` 與 `terminalId`；`activityKey` 配不成對，給它 `event` 那一支。照上面「決定」的字面，這些輸出列掉出自己的指令。共用 `command` 那一支的列一定共用 `command_id`，所以 `command_id` 是同時滿足這一支與 R33（不得比 #992 扣得少）的最小的鍵。代價：兩個終端機出現相同的 `command_id` 時算同一筆，方向是多扣；今天的 `do-not-export.ts` 也是這樣。HTTP 往返與工具呼叫兩支不變，直接回傳 `activityKey` 的字串。實作是 `operationKey`（`src/core/activity-projection.ts`，在 `activityKey` 旁邊）。另一個釘住的現況：`command_boundary` 列（`src/core/interrupted-commands.ts`）帶 `command_id` 但不在 `SHELL` 集合裡，自己一筆；它不帶指令文字。
 
 ### D33 Phase 1 到 Phase 3 的遮蔽：今天的行為搬進交付點，Phase 4 取代（spec 修訂 S19）
 

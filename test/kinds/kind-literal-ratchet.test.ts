@@ -82,7 +82,14 @@ const ROOT = path.join(__dirname, '..', '..')
 //   makes in the same file; sharing one predicate would take the word out of
 //   that function, where golden table #25 reads it, and there is no registry
 //   yet to ask.
-const AGENT_BASELINE = 276
+// 2026-12-04, Spec 077 T011: isMarkerOrSystem (delivery/selectors.ts) tells a
+//   marker or a `system:*` row from the rest, because only an id selector may
+//   cover one (077 Edge Cases): agent +2. Spec 072's `KindFamily` field — the
+//   `signals` and `record` families — is what replaces them; until that
+//   registry exists, these two comparisons are the rule, written once, and
+//   selectors.test.ts names both kinds so the replacement has something to
+//   check against.
+const AGENT_BASELINE = 278
 const SUBTYPE_BASELINE = 309
 const TABLE_BASELINE = 31
 

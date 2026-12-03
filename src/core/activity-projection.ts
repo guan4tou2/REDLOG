@@ -20,8 +20,11 @@ export function activityKey(event: Source): string {
   let kind: ActivityKind = 'event'
   let tuple: unknown[] = ['act1', kind, event.engagementId, event.id]
   const pair = operationPairKey(event)
-  if (pair && ((event.agentType === 'shell' && SHELL.has(sub)) || (event.agentType === 'agent' && TOOLS.has(sub)))) {
-    kind = event.agentType === 'shell' ? 'command' : 'tool'
+  // Asked once here. `operationKey` below asks it again of its own row, because
+  // it also has to recognise a command row this function could not pair.
+  const shell = event.agentType === 'shell'
+  if (pair && ((shell && SHELL.has(sub)) || (event.agentType === 'agent' && TOOLS.has(sub)))) {
+    kind = shell ? 'command' : 'tool'
     tuple = ['act1', kind, pair]
   } else if (event.agentType === HTTP_AGENT && HTTP.has(sub) && event.engagementId && event.sessionId && typeof d.flow_id === 'string' && d.flow_id) {
     kind = 'http'
@@ -31,6 +34,39 @@ export function activityKey(event: Source): string {
     if (session) { kind = 'message'; tuple = ['act1', kind, session, d.transcript_uuid] }
   }
   return JSON.stringify(tuple)
+}
+
+/** The operation a delivery decision applies to (Spec 077 FR-008, plan D32).
+ *
+ *  An operation is a shell command, an HTTP exchange or an AI tool call, and its
+ *  key is the identity the Activity page already groups by: `activityKey`'s
+ *  `http` and `tool` arms, returned unchanged, so search, the Activity page and
+ *  a withhold cannot disagree about which rows are one thing. A command's key is
+ *  `command_id` alone rather than `activityKey`'s `command` arm, because FR-008
+ *  forbids withholding less than today's `command_id` pairing in
+ *  `db/do-not-export.ts` (#992) and that arm also needs `engagementId`,
+ *  `sessionId`, `data.shell` and `data.terminalId`; a `command_output` row that
+ *  lacks one of them would fall out of its own command. Rows that share the
+ *  arm's pair key always share a `command_id`, so `command_id` alone is the
+ *  smallest key that satisfies both. Everything else is its own operation: the
+ *  `message` arm is not applied (two messages of one transcript are two
+ *  operations), and `tcp_*`, `dns_*`, `http_request_dropped` and a row missing
+ *  the identity its pairing needs are each a row of their own (D32, rejected
+ *  option (c); spec US3 scenario 10). */
+export function operationKey(event: Source): string {
+  const key = activityKey(event)
+  // The arm is read off activityKey's own answer rather than asked again: an
+  // `http` or `tool` arm already IS the operation's identity.
+  const arm = (JSON.parse(key) as unknown[])[1]
+  if (arm === 'http' || arm === 'tool') return key
+  // A command is a shell row of SHELL that carries an id, whether or not
+  // activityKey could pair it: a `command_output` row with no `terminalId` gets
+  // the `event` arm, and it is still that command's output.
+  const commandId = event.data.command_id
+  if (event.agentType === 'shell' && SHELL.has(String(event.data.subtype ?? '')) && typeof commandId === 'string' && commandId) {
+    return JSON.stringify(['op1', 'command', commandId])
+  }
+  return JSON.stringify(['op1', 'row', event.id])
 }
 
 /** activityKey's `http` arm in SQL over the row alias `a`: `eligible` holds
