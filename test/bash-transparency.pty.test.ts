@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { runZsh, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
+import { runZsh, startCollector, hookPath, withoutBashSetpgidLine, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
 // The bash twin of zsh-transparency.pty.test.ts: is the shell the same shell
 // with the adapter loaded? Same keystrokes twice, bare and adapted, compared.
@@ -185,12 +185,9 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
   }, 900_000)
   afterAll(async () => { await collector?.close() })
 
-  // bash 3.2 prints `bash: child setpgid (N to N): Operation not permitted` on
-  // its own, now and then, on a pty — measured in a bare shell with no adapter,
-  // about once in sixty commands. It is not the adapter's and not a difference
-  // to assert on, so it is taken out of what is compared.
-  const text = (r: ZshReport, i: number): string => (r.steps[i]?.output ?? '')
-    .replace(/^bash: child setpgid.*$/gm, '').trim()
+  // bash 3.2 prints a line of its own on a pty now and then; see
+  // withoutBashSetpgidLine in helpers/zsh-pty.ts.
+  const text = (r: ZshReport, i: number): string => withoutBashSetpgidLine(r.steps[i]?.output ?? '').trim()
   const raw = (r: ZshReport, i: number): string => r.steps[i]?.raw ?? ''
 
   it('the baselines ran — otherwise every comparison below is vacuous', () => {

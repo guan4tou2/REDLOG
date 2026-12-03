@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget } from './helpers/zsh-pty'
+import { findShellTarget, runZsh, startCollector, hookPath, withoutBashSetpgidLine, type ShellTarget } from './helpers/zsh-pty'
 
 // The bash twin of zsh-tool-report.pty.test.ts: a shell reports which tools its
 // PATH reaches, once, at its first prompt (#499 PR B). At the first prompt and
@@ -20,6 +20,12 @@ const WAIT_FOR_REPORT = `for i in $(seq 1 100); do ${LISTED} && break; sleep 0.1
 // The first thing typed: a report taken after the first command has run is not
 // there yet, and this polls into its own timeout.
 const BEFORE_ANY_COMMAND = `for i in $(seq 1 50); do ${LISTED} && break; sleep 0.1; done; ${LISTED}; echo before-any-command-$?`
+
+// A step's whole output, minus the line bash 3.2 prints on a pty now and then
+// by itself (helpers/zsh-pty.ts). It lands in whichever step is running, and
+// every comparison below is of a whole step, so it is taken out first.
+const stepText = (run: Awaited<ReturnType<typeof runZsh>>, i: number): string =>
+  withoutBashSetpgidLine(run.steps[i]?.output ?? '').trim()
 
 describeShell(`the first-prompt tool report (${target?.label ?? 'no bash reachable'})`, () => {
   let collector: Awaited<ReturnType<typeof startCollector>>
@@ -60,12 +66,12 @@ describeShell(`the first-prompt tool report (${target?.label ?? 'no bash reachab
     })
 
     it('reports once, however many prompts there are', () => {
-      expect(run.steps[7].output.trim(), `trace: ${run.steps[7].output}`).toBe('1')
-      expect(run.steps[8].output.trim().split(/\s+/)).toHaveLength(1)
+      expect(stepText(run, 7), `trace: ${run.steps[7].output}`).toBe('1')
+      expect(stepText(run, 8).split(/\s+/)).toHaveLength(1)
     })
 
     it('reports the PATH the first prompt has, not the one the hook was sourced with', () => {
-      const report = JSON.parse(run.steps[6].output.trim()) as {
+      const report = JSON.parse(stepText(run, 6)) as {
         environment: string; shell: string; found: Record<string, string>; checked: string[]
       }
       expect(report.shell).toBe('bash')
@@ -118,8 +124,8 @@ describeShell(`the first-prompt tool report (${target?.label ?? 'no bash reachab
       timeoutSeconds: 60
     })
     expect(run.ok, run.error).toBe(true)
-    expect(run.steps[3].output, 'a stopped shell reported').toMatch(/^0\s+dir-rc-1/)
-    expect(run.steps[7].output.trim(), 'redlog start did not produce exactly one report').toBe('1')
-    expect(run.steps[13].output.trim(), 'stop and start again reported again').toBe('1')
+    expect(stepText(run, 3), 'a stopped shell reported').toMatch(/^0\s+dir-rc-1/)
+    expect(stepText(run, 7), 'redlog start did not produce exactly one report').toBe('1')
+    expect(stepText(run, 13), 'stop and start again reported again').toBe('1')
   }, 300_000)
 })

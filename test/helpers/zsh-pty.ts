@@ -13,6 +13,36 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+/** Removes the line bash 3.2 prints on a pty now and then, and nothing else.
+ *
+ *  macOS `/bin/bash` is 3.2, and on a pty it prints this on its own:
+ *
+ *    bash: child setpgid (50003 to 50003): Operation not permitted
+ *
+ *  Measured in a bare shell with no hook loaded, about once in sixty commands.
+ *  It is the shell's, not the adapter's, and not a difference to assert on, so
+ *  the PTY tests take it out of a step's output before comparing. Only that
+ *  message: a real `bash: ...` error in the same output must still be seen, so
+ *  the match is the whole line, pids and all, not every `bash:` line and not
+ *  every line that mentions setpgid.
+ *
+ *  The tail is not pinned to `Operation not permitted`. bash prints this
+ *  through `sys_error`, so what follows the colon is whatever `strerror(errno)`
+ *  says, and the regex this replaced (`/^bash: child setpgid.*$/gm`) took any
+ *  of them. Every recorded instance is EPERM, but nobody knows the others never
+ *  occur, and a helper narrower than the regex it replaces turns a line nobody
+ *  has seen yet into a new flake in a test that passes today. */
+const BASH_SETPGID_LINE = /^bash: child setpgid \(\d+ to \d+\): .*\r?$/
+
+export function withoutBashSetpgidLine(output: string): string {
+  // Untouched when it is not there: the common case, and it must come back
+  // byte for byte, trailing newline included.
+  if (!output.includes('child setpgid')) return output
+  // Line by line, so the removed line takes its own separator with it and no
+  // empty line is left where it stood.
+  return output.split('\n').filter((line) => !BASH_SETPGID_LINE.test(line)).join('\n')
+}
+
 export interface ZshStep {
   command: string
   output: string
