@@ -39,7 +39,7 @@
 - [ ] T015 `export-planning.ts`：計畫由 `deliver` 的摘要產生；`ExportCounts` 改為 `{inScope, outOfScope, includedOutOfScope, unanswered, operatorExcluded, cleared, reclassified}`；`validateExportSources` 比對交付狀態摘要（Edge Cases）。
 - [ ] T016 `api-server.ts`：`GET /api/events`、`/api/events/search`、`/api/http-body/:sha`、`/api/terminal/replay`、`/api/export/har`、`/api/export/bundle` 全部經 `deliver`；回應帶 `excluded`（FR-037、FR-045）。T002 的 API 出口翻綠。
 - [ ] T017 [US1] `ExportMenu.tsx`：包含區段（FR-031）取代 `:601-606` 的三列與 `maskScope` 開關（`:529-530`）；「這次包含」勾選；完成畫面一行摘要（FR-036）。`test/ui-copy.test.ts`、對話框快照（主動作唯一，SC-008）。
-- [ ] T018 [US3] 活動紀錄的一個鍵（FR-010，「不納入交付」）、右鍵選單的選取延伸（FR-011）、列上的「不交付」符號（FR-015 修訂 S5：不收合）、閱讀器第一行（FR-016）、目標頁照常計數並帶符號（FR-017 修訂 S5）。先讀 `src/renderer/src/lib/shortcuts.ts` 全檔與 `useListKeyboard` 確認 `p` 未被佔用，衝突時另選並記入 plan D14。
+- [ ] T018 [US3] 活動紀錄的一個鍵（FR-010，「不納入交付」）、右鍵選單的選取延伸（FR-011）、列上的「不交付」符號（FR-015 修訂 S5：不收合）、閱讀器第一行（FR-016）、目標頁照常計數並帶符號（FR-017 修訂 S5）。先讀 `src/renderer/src/lib/shortcuts.ts` 全檔與 `useListKeyboard` 確認 `p` 未被佔用，衝突時另選並記入 plan D14。（修訂 S13，R27）右鍵選單的「以後一律」：選取的列都是本機 shell 指令且工作目錄相同時，多一個對象「那個資料夾」（FR-013）。
 - [ ] T019 [P] 查詢語言鍵 `delivery:`（FR-006）與 `operator` 讀取的搜尋預設排除個人列（FR-007），經 `parseQuery` 同一份契約。
   > **Superseded（2026-11-13，修訂 S5）**：不排除。T019 只做查詢鍵 `delivery:`（值含 `operator-excluded`）；另加 RED：同一個文字搜尋在一列被排除前後回傳相同的 id 集合。
 - [ ] T021 [P] RED：I4 出口表（FR-113 第 1、2 項）：`test/delivery/single-exit.test.ts` 加一張表，列出 `api-server.ts` 每個 `route ===`／`route.match`、每個回傳事件內容的 `ipcMain.handle` 頻道、`cli/redlog-cli.js` 每個子指令，各標 `deliver`／`operator`／`no-event-content:<理由>`；表外一條即失敗，標 `deliver` 而不經 `deliver()` 也失敗（今天 6 條 API 路由與 2 個 IPC 頻道為紅，是 T001 的基準）。
@@ -53,7 +53,7 @@
 - [ ] T030 [P] `test/fixtures/delivery/engagement-a.ndjson`（2,000 列）、`engagement-a-day2.ndjson`（+500）與標註；`scripts/measure-delivery-questions.mjs`（plan D15）。RED：門檻（SC-003）。
 - [ ] T031 `src/core/delivery/groups.ts`（FR-025）；「依終端機分開」。
 - [ ] T032 [US2] `ExportMenu.tsx`：待確認行展開為問題組（FR-026、FR-035）；回答寫 `delivery_mark{reason:'answer'}` 並重新解析計畫。
-- [ ] T033 [US8] `src/core/delivery/rules.ts`：排除規則兩層（修訂 S10）：專案層在 `delivery.rules[]`（`action: deliver | withhold`），機器層在 `delivery.excludeRules[]`（修訂 S4，原 `personal.rules[]`；機器層的過渡：073 Phase 4 前存在 `~/.redlog/delivery-exclude-rules.json`，0600，073 落地時搬入，不留兩份）、專案層 `delivery.rules[]`；`since`；`system:delivery_rule`（FR-020、FR-023、FR-024）。「以後一律」勾選（FR-013）。
+- [ ] T033 [US8] `src/core/delivery/rules.ts`：排除規則兩層（修訂 S10）：專案層在 `delivery.rules[]`（`action: deliver | withhold`），機器層在 `delivery.excludeRules[]`（修訂 S4，原 `personal.rules[]`；機器層的過渡：073 Phase 4 前存在 `~/.redlog/delivery-exclude-rules.json`，0600，073 落地時搬入，不留兩份）、專案層 `delivery.rules[]`；`since`；`system:delivery_rule`（FR-020、FR-023、FR-024）。「以後一律」勾選（FR-013）。（修訂 S13，R27）`match.kind` 的 `path`：本機 shell 指令列的 `cwd` 與本機 AI 列的工作路徑，以路徑區段為單位的前綴；RED 先寫 US8 情境 9 與「`/a/b` 不符合 `/a/bc`」「遠端 hook 的列不符合」兩個向量。spec Q9 裁定前，`system:delivery_rule` 的 `pattern` 照 FR-024 現有條文。
 - [ ] T034 [US8] 設定「資料與隱私」分組中既有位置的一列「排除規則」：檢視、刪除規則（修訂 S4、S6：原為「私人」一列、可改動作）。不新增頁面。（修訂 S10）每條顯示層級（本專案／所有專案）；不能改層級。
 - [ ] T037 [P] RED（修訂 S11，R25）：`test/delivery/rule-scope-conflict.test.ts`：US8 情境 7、8——客戶 A 建立機器層規則 H，客戶 B 的範圍含 H：`ask`／`rule-scope-conflict`，組 `rule:<id>`，標籤含規則與範圍項目；B 的專案層排除規則 H：`withhold`／`operator-excluded`；機器層規則＋B 的專案層交付規則：`ask`／`rule-scope-conflict`；機器層規則＋範圍外：`withhold`／`operator-excluded`；回答後註記勝。FR-093 加突變「衝突時規則勝」「衝突時範圍勝」，兩者都必須被殺死。T011、T033 翻綠。
 - [ ] T038 [US8] RED 後實作（修訂 S10，R24）：`ExportMenu.tsx` 每組的「以後一律」：回答「不交付」時勾選旁的層級值（預設「本專案」，兩項選單）；回答「交付」時沒有層級；US8 情境 5、6；對話框快照（主動作唯一、沒有新增說明文字，SC-008）。
