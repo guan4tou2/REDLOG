@@ -640,11 +640,80 @@ CI 第一次跑的結果（15:26）：案例 1 與 2 通過，也就是從時間
 
 協調者沒有改產品程式，也沒有寫釘住現狀的測試。e2e 的 fixture 因此標的是一筆**沒有結束列**的 `command_start`：只有這種形狀，被標的那一列是唯一帶指令文字的列。這個測試在今天與兩種裁定下都成立；若裁定（1），把 fixture 換成成對的指令就是那次修正的 RED。已向擁有者提出。
 
+### 擁有者的裁定（裁定 9）
+
+協調者把兩題分開問（成對指令；HTTP flow 只標一半）。擁有者回覆（原文）：
+
+> 兩列都不匯出
+
+這是第一題的選項（1）。第二題沒有回覆，沒有裁定，協調者沒有動 HTTP 的部分。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 9 | 「不匯出」標記落在一筆 shell 指令的任一列（`command_start` 或 `command_end`）時，兩列在每一種匯出都不帶出 | 擁有者，對話 |
+
+更正上面問題裡的一句：協調者寫「背景輸出列……不在這一題，留給規格 077」。讀程式之後發現背景輸出今天已經有處理：`getDoNotExportIds()` 會把被標記的 `command_end` 的背景輸出列一起算進去（`src/core/db/do-not-export.ts`，`test/command-output-query.test.ts` 有測試）。裁定 9 的實作讓標在開始列時也走到這一段。推導列（`loot`、`credential_use`、`scope_violation`）沒有問、沒有動。
+
+### 裁定 9 的實作
+
+做法：
+
+- `do_not_export` 表照舊只存操作者按下的那一列。同一筆指令的另一列在讀的時候依 `data.command_id` 找出來，走既有的索引 `idx_events_shell_command`。沒有新增儲存的東西，沒有東西進雜湊鏈，沒有改資料表。
+- 改的只有 `src/core/db/do-not-export.ts` 的三個函式。每一條匯出出口都從 `getDoNotExportIds()` 拿標記（§8 的盤點），出口的程式沒有動。
+- `getDoNotExportIds()`：被標記的列若是 shell 的 `command_start`／`command_end`，而且 `command_id` 是字串，集合裡放進這筆指令的每一列。其他的列照舊只放自己。
+- 對應的鍵只有 `command_id`，與 `src/core/db/stored-links.ts`、`src/core/export-attachments.ts` 相同。共用同一個 id 的列一起扣下，偏向多扣。時間軸配對用的鍵還包含專案、擷取工作階段、shell 與終端機（`src/core/operation-pair-key.ts`）；這裡沒有跟著做。
+
+協調者自己的兩個決定（不是擁有者的話，擁有者可以推翻）：
+
+1. 開關跟著指令走。任一列被標記時，`isDoNotExport()` 對兩列都回答「已排除」，`toggleDoNotExport()` 清掉兩列的標記。原因：指令跑完之後時間軸只留結束列（`collapseCommandPairs`，`src/renderer/src/lib/timelineEvents.ts:47-62`）。執行中標在開始列的標記若不這樣處理，介面上讀不到，也清不掉。
+2. 指令的輸出列不等結束列。裁定 9 只說兩列。`main` 上，輸出列（`command_output`，帶 `late` 或 `streamed`）要等被標記的 `command_end` 宣告有輸出才扣下。relay 在指令執行中就寫出輸出列（`hooks/redlog-relay.py` 的 `_payload`），而只有 `command_end` 會宣告。實測（修正第一輪的樹，直接匯出 bundle）：執行中標開始列，輸出已有一列，結束列還沒到，輸出文字在 `events.jsonl`；結束列到達之後才不在。shell 被砍掉、結束列永遠不到時，輸出會一直匯出。改成：被標記的列是指令的列時，就找這筆指令的輸出列，不看任何一列的旗標。輸出列本身的條件（`late` 或 `streamed`）沒有改。這是既有規則提早套用，不是新的排除種類。
+
+獨立審查（Sonnet 子代理，唯讀，拿到程式與裁定，沒有拿到協調者的結論）找到的，與協調者的查證：
+
+| 審查找到的 | 查證 | 處理 |
+|---|---|---|
+| 執行中被標記的指令，已串流的輸出列照常匯出 | 實測成立 | 修，上面第 2 項 |
+| 對應的鍵只有 `command_id` | 讀程式成立，偏向多扣 | 寫進程式註解與本節，不改 |
+| 程式註解說 `json_type(...) = 'text'` 這個條件讓索引可用 | 不對：用 sqlite3 比對，有沒有這個條件查詢計畫相同。它是「id 必須是字串」的規則 | 改註解 |
+| 查詢計畫的測試案例篩到兩個敘述，綁的參數也不對 | 讀測試成立 | 重寫：逐一解釋 `getDoNotExportIds()` 準備的每個敘述，斷言找指令的列與找輸出列都走 `idx_events_shell_command`，沒有任何一個是 `SCAN` |
+| 「不多扣」的案例在查詢放寬時不會失敗 | 讀測試成立 | 加兩列對照：非 shell 的列帶同一個 `command_id`；另一筆指令的輸出列 |
+| golden 表 27 少了 shell 的種類 | 不成立：`main` 上表 27 記的只有兩個資料表名稱，種類字面值 ratchet 的兩個數字與基準相同 | 不改 |
+
+驗證（協調者自己跑的，不是寫手報的）：
+
+- RED：新測試檔 `test/do-not-export-command-pair.test.ts` 的 10 個案例，在內容等於 `main` 的工作樹上 10 個全失敗，失敗的都是斷言本身。
+- GREEN：同一個檔 10 個通過。相關的 21 個測試檔 507 個通過，另有 116 個是 `test/kinds/` 原有的 expected fail。四個關卡通過。掃樹測試 131 個檔通過，5 個本機略過。
+- 探針（一次性，沒有提交；直接匯出 bundle，讀資料夾裡的每一個檔）三種情形：只標結束列；執行中標開始列、結束列之後才到；執行中標開始列、輸出已經寫出。三種情形下，指令文字與輸出文字都不在任何檔案。前兩種情形印出了列的清單，對照指令的兩列都在。
+- e2e 的 fixture 改成一筆跑完的指令（補一列 `command_end`），斷言沒有改。錄影那一列的數字仍是 1：`withheldAttachments` 以 `command_id` 計數（`src/core/export-attachments.ts:303`），兩列算一筆。這個檔本機沒有跑，只有 CI 驗得到。
+
+成本（一次性的探針；50,000 列，是 25,000 對指令；每格是五次的範圍）：
+
+| 標記數 | `getDoNotExportIds()` 一次，修正前 | 修正後 | 解析整個專案的 bundle 計畫，修正前 | 修正後 |
+|---|---|---|---|---|
+| 0 | 0–0.3 ms | 0–0.1 ms | 2.6–3.2 秒 | 2.4–3.3 秒 |
+| 1 | 沒有量 | 0.1–0.3 ms | 沒有量 | 2.7–3.5 秒 |
+| 1,000 | 24–39 ms | 58–75 ms | 2.8–3.2 秒 | 2.8–3.1 秒 |
+
+修正前每個標記查兩次（兩張表各依 id 找一次）。修正後查四次：依 id 一次，指令的列一次，兩張表的輸出列各一次，都走索引。解析計畫的時間在量測的雜訊內。標記是操作者在時間軸一筆一筆按的，1,000 個是壓力情形。每個標記重新準備敘述這一點沒有最佳化。
+
+量測時遇到、不是缺陷的一件事：worktree 裡的匯出 worker 建置檔（`out/main/export-worker.js`）比這次修正舊。主行程用新規則算標記，worker 用舊規則，解析計畫回 `policy-changed`。重建 worker 之後正常。`npm run build` 與 `npm test` 的 `pretest` 都會重建它，`npm run dev` 不會，單跑 `npx vitest run <檔>` 也不會。CI 先建置再跑測試。
+
+沒有做的：
+
+- 一個 HTTP flow 只標一半（§8）：沒有裁定，沒有動。
+- 推導列（`loot`、`credential_use`、`scope_violation`）：沒有問，沒有動。
+- 輸出列自己的開關：對一列輸出列問 `isDoNotExport()`，即使匯出會扣下它，仍回答「未排除」。這是原有的行為，審查指出。時間軸的查詢帶 `excludeHousekeeping`，不回傳輸出列（`test/command-output-query.test.ts`）；其他畫面看不看得到輸出列沒有查。
+- 讀取 API、回放、單一事件的複製／另存：照 §8，留給規格 077。
+
 ### 做在哪裡
 
 | 做了什麼 | 在哪裡 |
 |---|---|
-| `e2e/export-do-not-export.spec.ts` | 本節所在的 PR |
-| 本節、領域契約補一句（指令的兩列） | 同一個 PR |
+| `e2e/export-do-not-export.spec.ts` | [#991](https://github.com/guan4tou2/REDLOG/pull/991) |
+| 本節到「擁有者的裁定」之前、領域契約補一句（指令的兩列） | 同一個 PR |
+| 裁定 9 的實作：`src/core/db/do-not-export.ts`、`test/do-not-export-command-pair.test.ts`、e2e 的 fixture | 「裁定 9 的實作」這一小節所在的 PR |
+| 「擁有者的裁定」與「裁定 9 的實作」兩小節、領域契約改寫（指令的兩列與輸出列）、CHANGELOG | 同一個 PR |
 
 e2e 檔由 `perch` 的 Roost 寫（等級 Pro），寫手不能跑 e2e。協調者審查、開檔核對、跑關卡、提交；本節、領域契約的補充與量測探針由協調者直接寫，探針沒有提交。
+
+裁定 9 的程式與測試也由 `perch` 的 Roost 寫（等級 Pro），三輪：第一輪實作；第二輪改獨立審查找到的；第三輪改兩段註解的歸屬（寫手把輸出列也寫成擁有者的裁定）。寫手第一輪用四個 worker 跑了整個測試套件，協調者把它停掉，之後它一次跑一個檔。獨立審查由 Sonnet 子代理做。協調者讀差異、獨立跑 RED 與 GREEN、量測、寫紀錄與契約、提交。

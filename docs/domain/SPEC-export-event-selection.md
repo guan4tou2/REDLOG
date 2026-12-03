@@ -216,18 +216,25 @@ leave out: the ones marked do-not-export, and the ones on a personal domain.
   same response as a body that does not exist. A body shared with a delivered
   Event is served.
 
-The mark is per Event. An HTTP exchange is two Events with one `flow_id`
-(request and response); a mark on one leaves the other in every export, and the
-HAR keeps an entry for the flow built from the Event that remains. Whether a
-mark should hold the whole exchange back was put to the owner on 2026-12-03 and
-is not ruled.
+The mark is stored per Event, on the Event the operator pressed on. Two kinds
+of operation are two Events each:
 
-A finished command is two Events as well (`command_start` and `command_end`,
-one `command_id`), and both carry the command text. The Timeline draws them as
-one mark and sets do-not-export on the `command_end` Event only, so the
-`command_start` Event, with the same text, is still exported. Measured on
-2026-12-03 (record §9); whether a mark on either Event should hold both back
-was put to the owner the same day and is not ruled.
+- **A shell command** is a `command_start` and a `command_end` with one
+  `command_id`, and both carry the command text. A mark on either leaves both
+  out of every export (owner ruling 9, 2026-12-03, record §9). The command's
+  output rows (`command_output` flagged `late` or `streamed`) go with them,
+  whether or not the command has finished; until 2026-12-03 they were left
+  out only once a marked `command_end` declared them, so a command marked
+  while it ran exported what it had already printed. The rows are found by
+  `command_id` alone: rows that share an id are left out together. The switch
+  follows the command, not the Event: it reads excluded on either Event when
+  either is marked, and pressing it then removes the mark from both. Until
+  that ruling the Timeline marked the `command_end` only and the
+  `command_start`, with the same text, was still exported.
+- **An HTTP exchange** is a request and a response with one `flow_id`. A mark
+  on one leaves the other in every export, and the HAR keeps an entry for the
+  flow built from the Event that remains. Whether a mark should hold the whole
+  exchange back was put to the owner on 2026-12-03 and is not ruled.
 
 These are not exports under this contract, and they return do-not-export
 Events today: the read routes (`GET /api/events`, `GET /api/events/search`),

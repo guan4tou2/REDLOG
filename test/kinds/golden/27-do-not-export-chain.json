@@ -4,7 +4,8 @@
  "n": 27,
  "table": "do-not-export chain",
  "words": {
-  "getDoNotExportIds": [
+  "getDoNotExportIds": [],
+  "outputChunksOf": [
    "events",
    "events_logged"
   ]
