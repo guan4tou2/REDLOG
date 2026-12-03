@@ -591,3 +591,60 @@ API 的每一條路由都要 token（`~/.redlog/api-token`，權限 0600）；�
 | 從視窗標記、匯出、讀 bundle 內容的 e2e | 另一個 PR |
 
 §8、規格 077 的修訂、領域契約與 CHANGELOG 由協調者直接寫，量測腳本也是。兩條路由的修正與它的測試由 `perch` 的 Roost 寫（等級 Pro），協調者審查、獨立跑 RED、跑關卡與測試、提交。出口的盤點由 Sonnet 子代理做，唯讀；表上「核對」欄的位置協調者都開過。
+
+## 9. 從視窗標記到 bundle 的 e2e；成對指令的標記只落在結束列
+
+### 背景
+
+§8「沒有做的」第一項是匯出隱私的 e2e。[#990](https://github.com/guan4tou2/REDLOG/pull/990) 在 14:59 合併之後，這一節與那個 e2e 檔在同一個 PR。寫這個測試的時候找到一件今天的行為，要擁有者裁定；協調者沒有動產品程式。
+
+### e2e 測試做什麼
+
+`e2e/export-do-not-export.spec.ts`，自己開一個 app 與一個專案，三個案例依序跑：
+
+1. 經測試專用的 seed 入口放兩個終端機、兩份錄影（A 與 B），錄影檔寫進專案的 `casts/`。錄影 A 的內容與終端機 A 的一筆指令都帶一個記號字串。在時間軸點那筆指令的標記、開啟內容、按 `Exclude from export`，按鈕變成 `Excluded from export`。
+2. 開匯出對話框、選 bundle。錄影 A 的狀態是 `contains-withheld`，寫著 `holds 1 event(s) excluded from export`，核取方塊停用、沒有勾。錄影 B 是 `included`、可勾、已勾。
+3. 確認匯出，從 `recentExport()` 讀出資料夾位置，讀裡面的每一個檔案：記號字串不在任何檔案；`casts/` 有 B、沒有 A；`manifest.json` 的 `omittedAttachments` 有 A、理由 `contains-withheld`，沒有 B；`events.jsonl` 沒有那筆指令、有對照的指令。
+
+這個檔案本機沒有跑過（本機不跑 e2e），只有 CI 驗得到。
+
+CI 第一次跑的結果（15:26）：案例 1 與 2 通過，也就是從時間軸點選、標記、預覽的整段在真實視窗裡成立。案例 3 前面的斷言都通過（記號字串不在任何檔案、`casts/`、`manifest.json`），敗在最後一行：`events.jsonl` 裡找不到對照指令。原因是測試讀錯了列的形狀：`events.jsonl` 每一列的 `data` 是 JSON 字串，不是物件（`src/core/bundle-export.ts:383-387`），測試寫的 `row.data?.command` 在每一列都是 `undefined`，所以它上面那一行「被標記的指令不在」是空過。寫手改成先解析 `data`，並且先斷言對照指令在、再斷言被標記的指令不在。協調者用探針在真正寫出的 bundle 上跑同一段解析，讀得到指令文字。協調者的審查漏了這一點：自己的探針用同樣的讀法印出過一個 `null`，當時沒有追。
+
+協調者逐一開檔核對測試裡的定位點與斷言。審查抓到一個錯、由寫手改掉：從時間軸頁開匯出對話框，預設格式是時間軸自己的 `timeline`，不是 bundle（`src/renderer/src/components/Timeline.tsx:1534` 提供、`ExportMenu.tsx` 的 `openDialog` 採用）。測試改成明確選 bundle。協調者的簡報把介面字串寫成 `holds 1 event excluded…`；介面實際是 `event(s)`（`src/renderer/src/i18n/en.json:1672`，`t()` 不做單複數），寫手依原始碼寫。
+
+### 寫測試時找到、要擁有者裁定的一件事：成對指令的標記只落在結束列
+
+情境：操作者在時間軸（標準檢視）點一筆**已經跑完**的指令，按「不匯出」。
+
+讀程式得到的：
+
+- 一筆跑完的指令在資料裡是兩列，`command_start` 與 `command_end`，同一個 `command_id`。兩列都帶指令文字（zsh 的 hook 在 `hooks/shell-zsh-hook.zsh:524` 把指令列寫進 `command_start`）。
+- 時間軸把這兩列畫成**一個**標記。點它選到的是結束列（`src/renderer/src/lib/timelineIntervals.ts:220` 的 `anchorId`；`Timeline.tsx:1857-1867`）。
+- 「不匯出」寫的是選到的那一列的 id（`Timeline.tsx:3134-3138`）。介面上只有這一個地方能設標記。
+- 匯出只拿掉 id 有標記的那一列（`src/core/redact-export.ts:82`、`export-planning.ts:63`、`bundle-export.ts:349`、`:433`），沒有把同一筆指令的另一列一起拿掉。
+
+量到的（協調者一次性的探針，內容等於 `main` 的工作樹；直接匯出 bundle）：放一對 `command_start`／`command_end`，指令文字帶一個記號字串；只標結束列。結果：`events.jsonl` 裡結束列不在、開始列在，記號字串出現在 1 列。
+
+所以今天的行為是：錄影不附（#988）、結束列不匯出，**指令文字仍然從開始列進到匯出檔**。指令列上若有密碼，標記擋不住它。
+
+沒有量的：在真實視窗裡點標記那一步（讀程式得到）；JSON、NDJSON 與對話框的 bundle（同一個逐列判斷，讀程式得到）；泳道檢視下兩列怎麼呈現（沒有查）。
+
+規格 077 的草稿寫過這件事：User Story 3 的情境 3，「一列 `command_end` 被扣下，同一指令的 `command_start`、背景輸出列、推導列一併扣下」。那是還沒有實作的草稿對新的交付模型的規定，不是對今天這個標記的裁定；協調者沒有據此動手（§7 的教訓：裁定只涵蓋問到的情境）。
+
+要擁有者裁定：
+
+- （1）今天的標記落在一筆指令的任一列，開始列與結束列在每一種匯出都不帶出。協調者建議這個。背景輸出列與推導列不在這一題，留給規格 077。
+- （2）維持逐列。
+
+這與 §8 的「一個 HTTP flow 只標一半」是同一類的事（標記逐列、一個操作有兩列），分開問，因為指令這一邊是標準檢視下唯一的標法，而且兩列帶同樣的文字。
+
+協調者沒有改產品程式，也沒有寫釘住現狀的測試。e2e 的 fixture 因此標的是一筆**沒有結束列**的 `command_start`：只有這種形狀，被標的那一列是唯一帶指令文字的列。這個測試在今天與兩種裁定下都成立；若裁定（1），把 fixture 換成成對的指令就是那次修正的 RED。已向擁有者提出。
+
+### 做在哪裡
+
+| 做了什麼 | 在哪裡 |
+|---|---|
+| `e2e/export-do-not-export.spec.ts` | 本節所在的 PR |
+| 本節、領域契約補一句（指令的兩列） | 同一個 PR |
+
+e2e 檔由 `perch` 的 Roost 寫（等級 Pro），寫手不能跑 e2e。協調者審查、開檔核對、跑關卡、提交；本節、領域契約的補充與量測探針由協調者直接寫，探針沒有提交。
