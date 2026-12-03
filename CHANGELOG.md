@@ -5,6 +5,17 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- Marking a command do-not-export now keeps the whole command out of every
+  export. A finished command is two events, its start and its end, and both
+  carry the command line. The Timeline marked the end only, so the command
+  line still left in the start event; a command marked while it ran had the
+  same hole the other way round once it finished. A mark on either event now
+  leaves both out (ruling 9, 2026-12-03). The command's captured output goes
+  with them, including what a still-running command has already printed:
+  until now that output was held back only after the command ended. The
+  switch follows the command: it reads "Excluded from export" on either
+  event, and pressing it clears the mark from both. HTTP exchanges are
+  unchanged: a mark on a request or a response still covers that one event.
 - `GET /api/export/har` no longer carries the events marked do-not-export,
   and `GET /api/http-body/<sha>` answers 404 for a body that only such events
   reference. The export dialog and `POST /api/export/bundle` already left them
