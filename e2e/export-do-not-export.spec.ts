@@ -14,13 +14,15 @@ import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelin
 // Two terminals, two recordings: A holds the marked command, B is the control
 // that must travel.
 //
-// The marked command is planted as a `command_start` with no `command_end` on
-// purpose. A paired command collapses into ONE mark whose anchor is the END row
-// (src/renderer/src/lib/timelineIntervals.ts:220), so marking it would leave
-// the unmarked `command_start` — which carries the same command text — in
-// events.jsonl. An unfinished start is the only shape where the row the
-// operator marks is the only row that carries the text
-// (src/renderer/src/lib/timelineEvents.ts:69-82).
+// The marked command is a FINISHED one: a `command_start` and a `command_end`
+// with the same `command_id` and the same `command`. A paired command collapses
+// into ONE mark whose anchor is the END row
+// (src/renderer/src/lib/timelineIntervals.ts:220), and the switch is written on
+// that row — but the mark is a statement about the command, so both rows are
+// left out of the bundle (src/core/db/do-not-export.ts). "The token is in no
+// file" therefore also proves the `command_start` — which carries the same
+// command text — was left out, which is exactly what an unfinished start could
+// not show.
 
 const TOKEN = 'DNE-TOKEN-7f3a'
 const CAST_A = 'recording-a.cast'
@@ -111,9 +113,8 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
     }
 
     const now = Date.now()
-    // Terminal A: one paired command (so the track is a normal recording, not
-    // only an unfinished one), then the command to be marked, newest, so it
-    // sits at the right edge of the default view.
+    // Terminal A: one ordinary paired command, then the command to be marked —
+    // also paired, and newest, so it sits at the right edge of the default view.
     const termA = { terminalId: 'dne-term-a', shell: 'zsh', recordingId: 'dne-rec-a' }
     await post('shell', {
       ...termA, subtype: 'session_start', source_timestamp: now - 360_000,
@@ -130,6 +131,10 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
     await post('shell', {
       ...termA, subtype: 'command_start', command: `cat /root/${TOKEN}.txt`,
       command_id: 'dne-a-token', source_timestamp: now - 60_000
+    })
+    await post('shell', {
+      ...termA, subtype: 'command_end', command: `cat /root/${TOKEN}.txt`,
+      command_id: 'dne-a-token', exit_code: 0, source_timestamp: now - 30_000
     })
     // Terminal B: the control. One paired command, nothing marked.
     const termB = { terminalId: 'dne-term-b', shell: 'bash', recordingId: 'dne-rec-b' }
@@ -164,9 +169,11 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
       if (await timelineMode(page) !== 'standard') await setTimelineMode(page, 'standard')
       await expect(page.getByTestId('timeline-standard-track')).toBeVisible()
 
-      // The marked command is an unfinished start, so it is one command mark on
-      // its terminal's row
-      // (src/renderer/src/components/timeline/TimelineCommandTracks.tsx:156-157).
+      // The marked command is a paired one, so it is one command mark on its
+      // terminal's row
+      // (src/renderer/src/components/timeline/TimelineCommandTracks.tsx:156-157),
+      // and the switch below is written on its END row
+      // (src/renderer/src/lib/timelineIntervals.ts:220).
       const mark = page.locator('[data-timeline-event][aria-label*="DNE-TOKEN-7f3a"]')
       await expect(mark).toHaveCount(1)
       // A single click selects and shows the bottom bar; the body — and with it
@@ -201,7 +208,7 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
       await expect(page.getByLabel('Export format', { exact: true })).toHaveValue('bundle')
       await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
 
-      // The marked row is dropped, and the preview says so
+      // Both rows of the marked command are dropped, and the preview says so
       // (src/renderer/src/i18n/en.json:1233).
       await expect(page.getByText('Dropped (do-not-export)', { exact: true })).toBeVisible()
 
