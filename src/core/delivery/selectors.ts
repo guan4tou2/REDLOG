@@ -292,3 +292,59 @@ export function compileSelector(selector: Selector): (row: SelectorRow) => Cover
       return (row) => (isMarkerOrSystem(row) || !insideBounds(selector, row.timestamp) ? 'does-not-cover' : 'cannot-tell')
   }
 }
+
+/** The rows of one resolution, by the three fields a selector can name
+ *  directly. Built once, read by every mark. */
+export interface RowIndex<R extends SelectorRow> {
+  all: readonly R[]
+  byId: ReadonlyMap<string, readonly R[]>
+  byFlowId: ReadonlyMap<string, readonly R[]>
+  byOperation: ReadonlyMap<string, readonly R[]>
+}
+
+function pushTo<R>(map: Map<string, R[]>, key: string, row: R): void {
+  const list = map.get(key)
+  if (list === undefined) map.set(key, [row])
+  else list.push(row)
+}
+
+/** Each map holds a list because nothing here assumes ids are unique. */
+export function indexRows<R extends SelectorRow>(rows: readonly R[]): RowIndex<R> {
+  const byId = new Map<string, R[]>()
+  const byFlowId = new Map<string, R[]>()
+  const byOperation = new Map<string, R[]>()
+  for (const row of rows) {
+    pushTo(byId, row.id, row)
+    if (typeof row.data.flow_id === 'string') pushTo(byFlowId, row.data.flow_id, row)
+    pushTo(byOperation, operationKey(row), row)
+  }
+  return { all: rows, byId, byFlowId, byOperation }
+}
+
+function rowsNamedBy<R extends SelectorRow>(keys: readonly string[], map: ReadonlyMap<string, readonly R[]>): R[] {
+  const out: R[] = []
+  for (const key of new Set(keys)) {
+    const list = map.get(key)
+    if (list !== undefined) out.push(...list)
+  }
+  return out
+}
+
+/** The rows a selector may answer anything but `does-not-cover` for. Never
+ *  fewer than that; the selector itself is still asked about each of them.
+ *  A selector bounded by time is about every row, so it gets every row. */
+export function candidateRows<R extends SelectorRow>(selector: Selector, index: RowIndex<R>): Iterable<R> {
+  switch (selector.t) {
+    case 'ids':
+      return rowsNamedBy(selector.ids, index.byId)
+    case 'flow_ids':
+      return rowsNamedBy(selector.flowIds, index.byFlowId)
+    case 'command_id':
+      return index.byOperation.get(commandKey(selector.commandId)) ?? []
+    case 'terminal':
+    case 'ai_session':
+    case 'producer':
+    case 'host':
+      return index.all
+  }
+}
