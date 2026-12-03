@@ -77,10 +77,14 @@ describe('the export plan reads the snapshot once for the event formats', () => 
     const ndjson = measured({ format: 'ndjson' })
     // selection + figures are one walk, as for any format; the rest is
     // listExportAttachments and countExportAttachments.
-    // Measured: 1 (selection and every figure) + the attachment listing's reads
-    // + 1 screenshot-only read that names the files of non-work rows before the
-    // selection drops those rows (without it the plan approved a file the
-    // writer then skipped, and the export failed). The old plan made 15 here.
+    // Measured: 1 (selection and every figure) + 1 whole-snapshot read that
+    // finds the rows this export leaves out, so an attachment can follow them
+    // (Spec 077 FR-046) + 5 reads of the selected events by the attachment
+    // listing (screenshots, cast attribution, cast references, body refs,
+    // artifacts) + 2 by the counts (screenshot/body refs, then artifacts). The
+    // withheld read replaced the screenshot-only one it used to make; it is
+    // still one read, and the fixture has marks, so it is not skipped. The old
+    // plan made 15 here.
     expect(bundle.starts).toBe(10)
     expect(bundle.starts).toBeGreaterThan(ndjson.starts)
   })

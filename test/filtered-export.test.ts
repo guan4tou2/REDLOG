@@ -15,9 +15,13 @@ import { registerEventsIpc } from '../src/main/ipc/events'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
 import { addExportEvent as insertFixture } from './helpers/export-fixtures'
 import { storeBody } from '../src/core/http-body-store'
+import { exportBundle } from '../src/core/bundle-export'
 import crypto from 'node:crypto'
 function addExportEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string, data: Record<string, unknown> = {}): void {
- insertFixture(table, id, ts, { targetId, agentType: String(data.subtype ?? '').startsWith('http_') ? 'scanner' : 'shell', subtype: String(data.subtype ?? 'command_end'), data })
+ // `agentType` is the row's kind, not part of its data: a screenshot row is
+ // `agentType: 'screenshot'`, which is how the listing and the counts find one.
+ const { agentType, ...rest } = data as { agentType?: string }
+ insertFixture(table, id, ts, { targetId, agentType: agentType ?? (String(data.subtype ?? '').startsWith('http_') ? 'scanner' : 'shell'), subtype: String(data.subtype ?? 'command_end'), data: rest })
 }
 let dir: string
 let handlers: Map<string, (...args: any[]) => any>
@@ -187,6 +191,176 @@ it('does not silently add cross-target casts or unrelated screenshots to a bound
  expect(explicit.plan.attachments.find((a:any)=>a.kind==='cast').status).toBe('included')
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
  expect(fs.existsSync(path.join(out.artifactPath,'casts','session.cast'))).toBe(false)
+})
+
+// Spec 077 FR-046: an attachment follows the rows an export leaves out. A
+// recording that holds a marked command does not travel, and the manifest says
+// why; a marked screenshot's file is not copied either.
+function recordedTerminalFixture(): void {
+ addExportEvent('events','term-session',10,'a.test',{subtype:'session_end',terminalId:'term-one',castPath:'casts/session.cast'})
+ addExportEvent('events','term-clean',20,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'clean-command',command:'ls'})
+ addExportEvent('events','term-marked',30,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'marked-command',command:'secret-op'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","ls"]\n[1,"o","secret-op"]\n')
+ fs.mkdirSync(path.join(dir,'screenshots'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'screenshots','marked.jpg'),'marked-image')
+ addExportEvent('events','shot-marked',40,'a.test',{agentType:'screenshot',subtype:'screenshot',filename:'marked.jpg'})
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-marked',Date.now())
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('shot-marked',Date.now())
+}
+it('holds back the recording and the screenshot of a marked row, and declares the recording', async () =>{
+ recordedTerminalFixture()
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
+ expect(r.plan.attachments.some((a:any)=>a.id==='screenshots/marked.jpg')).toBe(false)
+ expect(r.plan.counts.attachmentsIncluded).toBe(0)
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ expect(fs.existsSync(path.join(out.artifactPath,'casts','session.cast'))).toBe(false)
+ expect(fs.existsSync(path.join(out.artifactPath,'screenshots','marked.jpg'))).toBe(false)
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
+})
+// The direct path (POST /api/export/bundle, and an export task with no
+// attachment rows) has no approved preview to consult, so the writer holds the
+// same files back itself.
+it('holds the same files back on the direct path, with no approved preview', async () =>{
+ recordedTerminalFixture()
+ const out=exportBundle('eng-1',{outRoot:path.join(dir,'direct'),scope:{targets:['a.test'],excludeTargets:[],personalDomains:[]}})
+ expect(fs.existsSync(path.join(out.outDir,'casts','session.cast'))).toBe(false)
+ expect(fs.existsSync(path.join(out.outDir,'screenshots','marked.jpg'))).toBe(false)
+ expect(out.manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
+})
+// A body is the bytes of the row that carries its ref, so a marked row takes
+// its body with it — and a body another delivered row still refs stays.
+// The direct path holds the same rule; see the two tests below.
+it('lists the body of a marked row nowhere, and keeps one another delivered row still refs', async () =>{
+ const bytes=crypto.randomBytes(200)
+ const ref=storeBody({data:bytes.toString('base64'),encoding:'base64',size:bytes.length,sha256:''})!
+ const shared=storeBody({data:Buffer.from('shared').toString('base64'),encoding:'base64',size:6,sha256:''})!
+ addExportEvent('events_logged','marked-response',1000,'a.test',{subtype:'http_response',flow_id:'f1',status:200,response_body_ref:ref})
+ addExportEvent('events_logged','kept-response',1001,'a.test',{subtype:'http_response',flow_id:'f2',status:200,response_body_ref:shared})
+ addExportEvent('events_logged','also-refs',1002,'a.test',{subtype:'http_response',flow_id:'f3',status:200,response_body_ref:shared})
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-response',Date.now())
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('also-refs',Date.now())
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.some((a:any)=>a.id===`http-bodies/${ref.file}`)).toBe(false)
+ expect(r.plan.attachments.find((a:any)=>a.id===`http-bodies/${shared.file}`)).toMatchObject({status:'included'})
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ expect(fs.existsSync(path.join(out.artifactPath,'http-bodies',ref.file))).toBe(false)
+ expect(fs.existsSync(path.join(out.artifactPath,'http-bodies',shared.file))).toBe(true)
+})
+
+// The direct path has no approved preview, so the writer decides by itself.
+// A body no delivered row refs is not copied, whether or not scope masking is
+// on: a marked row's body is not the bundle's to carry just because masking
+// was turned off.
+for (const [label,opts] of [
+ ['masking off',{maskOutOfScope:false,scope:{targets:['a.test'],excludeTargets:[],personalDomains:[]}}],
+ ['no scope at all',{}]
+] as const) it(`does not copy the body of a marked row on the direct path, ${label}`, async () =>{
+ const marked=storeBody({data:crypto.randomBytes(120).toString('base64'),encoding:'base64',size:120,sha256:''})!
+ const kept=storeBody({data:Buffer.from('delivered body').toString('base64'),encoding:'base64',size:14,sha256:''})!
+ addExportEvent('events_logged','marked-response',1000,'a.test',{subtype:'http_response',flow_id:'f1',status:200,response_body_ref:marked})
+ addExportEvent('events_logged','kept-response',1001,'a.test',{subtype:'http_response',flow_id:'f2',status:200,response_body_ref:kept})
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-response',Date.now())
+ const out=exportBundle('eng-1',{outRoot:path.join(dir,'direct'),...opts})
+ expect(fs.existsSync(path.join(out.outDir,'http-bodies',marked.file))).toBe(false)
+ expect(fs.existsSync(path.join(out.outDir,'http-bodies',kept.file))).toBe(true)
+ // `omittedAttachments` declares the attachments a delivered row refers to and
+ // the bundle does not carry. No delivered row refers to this body — the row
+ // that did was dropped whole — so there is nothing to declare, and nothing
+ // claims it was out of scope.
+ expect(out.manifest.omittedAttachments.some((a:{path:string})=>a.path===`http-bodies/${marked.file}`)).toBe(false)
+})
+
+// Spec 077 FR-046: a recording is declared `contains-withheld` when this bundle
+// would otherwise have carried or listed it. The direct path carries every
+// cast; an approved plan lists the ones it approved. A bounded export of one
+// activity never listed another terminal's recording, so it must not name it —
+// a sealed manifest that does tells the recipient it holds something withheld
+// when the export never went near it.
+it('does not declare a recording a bounded export never listed', async () =>{
+ const payload={shell:'zsh',terminalId:'term-a',command_id:'a-command',command:'unique-op'}
+ addExportEvent('events','a-session',9,'a.test',{subtype:'session_end',terminalId:'term-a',castPath:'casts/a.cast'})
+ addExportEvent('events','a-begin',10,'a.test',{...payload,subtype:'command_start'})
+ addExportEvent('events','a-end',20,'a.test',{...payload,subtype:'command_end',io:{ref:'casts/a.cast'}})
+ // A second terminal: its own session row, its own recording, and a marked
+ // command the selection never reaches.
+ addExportEvent('events','b-session',30,'a.test',{subtype:'session_end',terminalId:'term-b',castPath:'casts/b.cast'})
+ addExportEvent('events','b-clean',40,'a.test',{subtype:'command_end',terminalId:'term-b',command_id:'b-clean',command:'ls'})
+ addExportEvent('events','b-marked',50,'a.test',{subtype:'command_end',terminalId:'term-b',command_id:'b-marked',command:'secret-op'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','a.cast'),'{}\n[0,"o","unique-op"]\n')
+ fs.writeFileSync(path.join(dir,'casts','b.cast'),'{}\n[0,"o","ls"]\n[1,"o","secret-op"]\n')
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('b-marked',Date.now())
+ const parsed=parseQuery('unique-op'); if(!parsed.ok) throw new Error('query')
+ const page=queryActivityPage({projectId:'eng-1',parsed:parsed.parsed})
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'a-begin',projectId:'eng-1'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.some((a:any)=>a.id==='casts/b.cast')).toBe(false)
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments.some((a:any)=>a.path==='casts/b.cast')).toBe(false)
+})
+
+// The case the early check was protecting, and it still has to work: the
+// session row that names the recording is itself the marked row, so no
+// delivered row names the recording at all. The plan lists it
+// `contains-withheld`, and the manifest has to say so.
+it('declares a recording whose own session row is the marked row', async () =>{
+ addExportEvent('events','term-session',10,'a.test',{subtype:'session_end',terminalId:'term-one',castPath:'casts/session.cast'})
+ addExportEvent('events','term-clean',20,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'clean-command',command:'ls'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","ls"]\n')
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-session',Date.now())
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
+ const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
+})
+
+// A mark that lands inside an approved recording after the preview is refused
+// for what it is. It used to surface as `attachment-content`, which names the
+// wrong cause.
+//
+// This case is the marked row being itself in the selection, which the first
+// line of `validateExportSources` refuses. The case the recording rule exists
+// for — a mark on a row the selection never reached — is the test below.
+it('refuses with policy-changed/do-not-export when a mark lands inside an approved recording', async () =>{
+ recordedTerminalFixture()
+ getDB().prepare('DELETE FROM do_not_export WHERE event_id = ?').run('term-marked')
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'included'})
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-marked',Date.now())
+ expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'do-not-export'})
+})
+
+// A bounded export can add a recording explicitly, and that recording holds
+// every command typed in its terminal — including one the selection never
+// reached. A mark on that one is still a mark inside a recording the plan
+// approved as included, so it is refused for that reason and not as a changed
+// attachment.
+it('refuses with policy-changed/do-not-export when a mark lands inside a recording the plan included', async () =>{
+ const payload={shell:'zsh',terminalId:'term-one',command_id:'clean-command',command:'unique-op'}
+ addExportEvent('events','begin',10,'a.test',{...payload,subtype:'command_start'})
+ addExportEvent('events','term-session',11,'a.test',{subtype:'session_end',terminalId:'term-one',castPath:'casts/session.cast'})
+ addExportEvent('events','end',20,'a.test',{...payload,subtype:'command_end',io:{ref:'casts/session.cast'}})
+ // Outside the activity's selection: a second command in the same terminal.
+ addExportEvent('events','other-command',40,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'other-command',command:'unrelated'})
+ fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
+ fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","unique-op"]\n')
+ const parsed=parseQuery('unique-op'); if(!parsed.ok) throw new Error('query')
+ const page=queryActivityPage({projectId:'eng-1',parsed:parsed.parsed})
+ const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'begin',projectId:'eng-1'},includeAttachments:['casts/session.cast']})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'included'})
+ getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('other-command',Date.now())
+ expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'do-not-export'})
 })
 
 it('invalidates a reviewed operation when an event is marked private before execution', async () =>{

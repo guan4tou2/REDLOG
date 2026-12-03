@@ -106,6 +106,10 @@ describeDB('evidence bundle export', () => {
     for (const n of names) seedFile('screenshots', n, n)
     for (const n of ['Z.cast', 'a.cast', 'b.cast']) seedFile('casts', n, '{"version":2}\n')
     for (const n of ['ff.body', '0a.body', 'Ab.body']) seedFile('http-bodies', n, n)
+    // Each body is referenced by a delivered row: a body no row refs is not the
+    // bundle's to carry (Spec 077 FR-046), and this test is about the order the
+    // files are listed in, not about which ones travel.
+    for (const hash of ['ff', '0a', 'Ab']) ins('scanner', { subtype: 'http_response', flow_id: `f-${hash}`, response_body_ref: { sha256: hash, file: `${hash}.body`, size: 2 } })
     const prefixed = (files: Array<{ path: string }>, d: string): string[] =>
       files.map((f) => f.path).filter((p) => p.startsWith(`${d}/`))
     const want = {

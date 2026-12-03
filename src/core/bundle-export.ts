@@ -8,13 +8,14 @@ import { mkdirPrivate, restrictTree } from './private-fs'
 import { queryEvents, loggedTierDigest } from './db/events'
 import { ingestEvent } from './ingest'
 import type { ExportCounts, ExportSnapshot, NormalizedExportRequest } from './export-plan'
+import { takeExportSnapshot } from './export-plan'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
 import { getSanitizedFields, countSanitizedEvents } from './sanitize'
 import { isOutOfScope, scopeMaskReplacements, type ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR, scopeBodyRefsToDrop } from './redact-export'
 import { getDoNotExportIds } from './db/do-not-export'
-import { isAttachmentId, personalScreenshotNames, type ExportAttachment } from './export-attachments'
+import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
 import { BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, sealedManifestDigest, sha256Hex } from './evidence-rules'
 import { verifyBundleDir } from './bundle-verify'
@@ -398,7 +399,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         else omitReason.set(d.stored, 'out-of-scope')
       }
       noteRefs(agentType, d)
-    } catch { /* parse already failed above; skip */ }
+    } catch {
+      // Unreadable data: this row names no attachment and refs no body. The
+      // body rule fails closed, so a body no delivered row refs is still not
+      // copied — one unreadable row does not turn the exclusion off.
+    }
     writeEventLine(row)
     lastDeliveredHash = (row.hash as string | null) ?? null
     chainedRowCount++
@@ -472,7 +477,10 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         }
       }
       noteRefs((row.agent_type as string) ?? 'unknown', d)
-    } catch { /* skip */ }
+    } catch {
+      // Same as the chained tier: an unreadable logged row contributes no refs,
+      // and the body rule fails closed regardless.
+    }
     fs.writeSync(loggedFd, JSON.stringify(row) + '\n')
     loggedRowCount++
   }
@@ -503,15 +511,20 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // Audit 2026-09-18 §2.3: screenshot events carry `data.filename` + `target_id`;
   // when scope masking is active, exclude files whose event target is out of scope.
   // Files with no matching event or no target are included but counted as unattributed.
+  // What the rows this export leaves out take with them (Spec 077 FR-046).
+  // Asked of every row, not only the delivered ones: a recording is held back
+  // for a command that is not in the bundle at all. `opts.attachments` (the
+  // approved preview) already carries the same verdict as a status; this is
+  // what the direct path has instead.
+  const withheld = withheldAttachments(iterateSnapshotEvents(snap ?? takeExportSnapshot()), {
+    scope: opts.scope, doNotExportIds
+  })
   const srcShots = path.join(projectDir, 'screenshots')
   const dstShots = path.join(bundleDir, 'screenshots')
   let screenshotsIncluded = 0
   let screenshotsExcluded = 0
   let screenshotsUnattributed = 0
   if (fs.existsSync(srcShots)) {
-    const personalScreenshots = opts.attachments && opts.snapshot
-      ? personalScreenshotNames(iterateSnapshotEvents(opts.snapshot, { agentType: 'screenshot' }), opts.scope)
-      : null
     const shotFilenameToTarget = new Map<string, string | null>()
     if (scope) {
       const shotRows = db.prepare(
@@ -526,15 +539,15 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
       const s = path.join(srcShots, name)
       if (!fs.statSync(s).isFile()) continue
-      if (personalScreenshots?.has(name)) {
+      if (withheld.screenshots.has(name)) {
         screenshotsExcluded++
-        omitReason.set(`screenshots/${name}`, 'personal-domain')
+        omitReason.set(`screenshots/${name}`, withheld.screenshots.get(name) as string)
         continue
       }
       if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
       {
         const target = shotFilenameToTarget.get(name)
-        if (!personalScreenshots && isPersonalDomain(target, opts.scope)) {
+        if (isPersonalDomain(target, opts.scope)) {
           screenshotsExcluded++
           omitReason.set(`screenshots/${name}`, 'personal-domain')
           continue
@@ -572,11 +585,28 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (fs.existsSync(srcCasts)) {
     fs.mkdirSync(dstCasts, { recursive: true })
     for (const name of fs.readdirSync(srcCasts).sort(compareCodeUnits)) {
-      if (leftOutByOperatorOrPlan(`casts/${name}`)) continue
+      const id = `casts/${name}`
+      // A recording is never trimmed, so one that holds a withheld row does not
+      // travel at all (Spec 077 FR-046). It is declared only when this bundle
+      // would otherwise have carried or listed it: the direct path carries every
+      // cast, and an approved plan lists the ones it approved. A bounded export
+      // of one activity never listed another terminal's recording, so naming it
+      // would tell the recipient it holds something withheld when the export
+      // never went near it. The skip itself is unconditional — a withheld
+      // recording never travels — and a cast the plan does not list is left out
+      // by `leftOutByOperatorOrPlan` below, as before.
+      if (withheldCastCount(withheld, name) > 0) {
+        if (!opts.attachments || opts.attachments.some((a) => a.id === id && a.status === 'contains-withheld')) {
+          referencedAttachments.add(id)
+          omitReason.set(id, 'contains-withheld')
+        }
+        continue
+      }
+      if (leftOutByOperatorOrPlan(id)) continue
       const s = path.join(srcCasts, name)
       const d = path.join(dstCasts, name)
       if (fs.statSync(s).isFile()) {
-        copyPrefix(s, d, opts.attachments?.find((a) => a.id === `casts/${name}`)?.frozenBytes ?? Infinity)
+        copyPrefix(s, d, opts.attachments?.find((a) => a.id === id)?.frozenBytes ?? Infinity)
         const info = sha256File(d)
         files.push({ path: `casts/${name}`, ...info })
         castsIncluded++
@@ -585,10 +615,16 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   }
 
   // 6a. http-bodies/ — copy referenced body files so the bundle is self-contained.
-  // When scope masking is active, only copy files whose sha256 is still
-  // referenced by a surviving *_ref pointer — bodies whose refs were dropped
-  // (because the corresponding content field was scope-masked) are excluded so
-  // a bundle consumer cannot recover the un-redacted original.
+  // A body is the bytes of the row that carries its ref, so a body no delivered
+  // row refs is not the bundle's to carry: the row it belonged to was left out
+  // (a do-not-export mark, a personal domain) or its ref was dropped by scope
+  // masking. That holds whether or not masking is on — a preview-less bundle
+  // with masking off used to copy every `.body` file in the project, including
+  // the body of a marked row. A delivered row whose data cannot be read refs
+  // nothing, so it brings no body with it and does not switch the rule off for
+  // the others. `httpBodiesExcluded` and the `out-of-scope` reason still
+  // describe scope masking only; an unmasked, unreferenced body is left out
+  // without being counted or labelled as out of scope.
   const srcBodies = path.join(projectDir, 'http-bodies')
   let httpBodiesIncluded = 0
   let httpBodiesExcluded = 0
@@ -599,9 +635,10 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       let dirCreated = false
       for (const name of bodyFiles) {
         if (leftOutByOperatorOrPlan(`http-bodies/${name}`)) continue
-        if (scope) {
-          const hash = name.replace(/\.body$/, '')
-          if (!survivingBodyRefs.has(hash)) { httpBodiesExcluded++; omitReason.set(`http-bodies/${name}`, 'out-of-scope'); continue }
+        const hash = name.replace(/\.body$/, '')
+        if (!survivingBodyRefs.has(hash)) {
+          if (scope) { httpBodiesExcluded++; omitReason.set(`http-bodies/${name}`, 'out-of-scope') }
+          continue
         }
         if (!dirCreated) { fs.mkdirSync(dstBodies, { recursive: true }); dirCreated = true }
         const s = path.join(srcBodies, name)

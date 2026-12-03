@@ -54,3 +54,52 @@ unchanged.
 - **SC-001**: The listing rules, request normalisation, an IPC round trip
   excluding the A/B cast, and the preview UI are each covered by a test that
   failed before the change.
+
+## Amendment 2026-12-03: an attachment follows its Events
+
+Two owner rulings (`docs/records/2026-12-03/DECISIONS.md` §1, rulings 1 and 3)
+build Spec 077 FR-046 ahead of the rest of that spec.
+
+An export leaves an Event out when the operator marked it do-not-export or its
+target is a personal domain. Those Events left the bundle's rows and their
+files stayed behind them. The recording of the terminal a marked command was
+typed in travelled whole. So did the body of a marked HTTP row, when the bundle
+was written without a preview and with scope masking off.
+
+- **FR-006**: An attachment MUST follow the Events an export leaves out, on
+  every path that writes a bundle.
+  - A cast that holds a withheld command MUST be left out whole. FR-002 stands:
+    a cast is never trimmed. A recording written as several segment files
+    answers as one recording.
+  - The preview MUST list such a cast as `contains-withheld` with the number of
+    withheld commands, and the operator MUST NOT be able to tick it back in.
+    The way back is at the Event: remove its mark, or the personal-domain
+    pattern. There is no per-export override.
+  - The manifest MUST declare such a cast in `omittedAttachments` with the
+    reason `contains-withheld` when the bundle would otherwise have carried or
+    listed it. A bounded export does not name a recording it never listed.
+  - A screenshot whose own Event is withheld MUST NOT be listed or copied.
+  - An HTTP body that no delivered Event references MUST NOT be copied, with or
+    without scope masking.
+  - Execution MUST refuse, as `policy-changed` / `do-not-export`, a plan whose
+    approved cast came to hold a withheld command after the preview.
+  - One function, `withheldAttachments`, answers "which files belong to
+    withheld Events" for the listing, the counts, validation and the bundle
+    writer.
+
+Edge cases:
+
+- A mark on a command the selection never reached still holds its recording
+  back: the recording contains that command.
+- A command's output rows share its `command_id` and count as one command.
+- A marked command that carries a `filename` is a command, not a screenshot of
+  that name.
+- With no marks and no personal domains the Events are not walked at all.
+
+- **SC-002**: The withheld-attachment rule, the listing status, the counts, the
+  refusal, the bounded and whole-project manifests, and the direct-path body
+  rule are each covered by a test that failed before the change.
+
+Operator-added artifacts already travelled only with a delivered Event and are
+unchanged. Spec 077 FR-046 words the cast rule per segment; this change holds
+back the whole recording, which withholds at least as much.

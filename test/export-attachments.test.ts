@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { isAttachmentId, listExportAttachments } from '../src/core/export-attachments'
+import { isAttachmentId, listExportAttachments, withheldAttachments, withheldCastCount } from '../src/core/export-attachments'
 import { normalizeExportRequest } from '../src/core/export-plan'
 
 const base = { timestamp: 1, engagementId: 'e', sessionId: 's', operatorId: 'o', hostname: '', sourceIP: null, hash: null, prevHash: null, signature: null, createdAt: 1 }
@@ -109,6 +109,165 @@ describe('listExportAttachments', () => {
     const rows = listExportAttachments(dir, events() as never, { exclude: new Set(['casts/term-1.cast']) })
     expect(rows.find((r) => r.id === 'casts/term-1.cast')?.status).toBe('excluded-by-operator')
     expect(fs.existsSync(path.join(dir, 'casts', 'term-1.cast'))).toBe(true)
+  })
+})
+
+// Spec 077 FR-046: an attachment follows the rows an export leaves out. A
+// recording is never trimmed, so one that holds a withheld row does not travel
+// at all; a screenshot a withheld row names is not listed.
+describe('attachments follow the rows an export leaves out (FR-046)', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-withheld-'))
+    for (const d of ['screenshots', 'casts']) fs.mkdirSync(path.join(dir, d))
+    fs.writeFileSync(path.join(dir, 'casts', 'term-1.cast'), 'x'.repeat(10))
+    fs.writeFileSync(path.join(dir, 'casts', 'term-1.part000002.cast'), 'z'.repeat(10))
+    fs.writeFileSync(path.join(dir, 'casts', 'term-2.cast'), 'y'.repeat(10))
+    fs.writeFileSync(path.join(dir, 'screenshots', 'a.jpg'), 'img')
+    fs.writeFileSync(path.join(dir, 'screenshots', 'b.jpg'), 'img')
+  })
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+  const session = (id: string, terminalId: string, castPath: string): unknown =>
+    ev(id, 'shell', '10.0.0.1', { subtype: 'session_end', terminalId, castPath })
+  const command = (id: string, terminalId: string, extra: Record<string, unknown> = {}): unknown =>
+    ev(id, 'shell', '10.0.0.1', { subtype: 'command_end', terminalId, command_id: `cmd-${id}`, ...extra })
+  const castRef = (name: string): Record<string, unknown> => ({ io: { stream: 'cast', ref: `/p/casts/${name}`, off: 0, len: 5 } })
+  /** The rows an export leaves out, by the two tests the plan applies. */
+  const held = (rows: unknown[], marked: string[] = [], scope?: Record<string, unknown>): ReturnType<typeof withheldAttachments> =>
+    withheldAttachments(rows as never, { doNotExportIds: new Set(marked), scope: scope as never })
+
+  it('finds a recording by io.ref, and one only by terminalId', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), session('s2', 't2', '/p/casts/term-2.cast'),
+      command('w1', 't1', castRef('term-1.cast')), command('w2', 't2')]
+    expect([...held(rows, ['w1', 'w2']).casts.entries()].sort()).toEqual([['term-1.cast', 1], ['term-2.cast', 1]])
+  })
+
+  it('resolves a terminal from a session row that is itself withheld', () => {
+    // The only row naming the cast is one of the withheld rows.
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1')]
+    expect(held(rows, ['s1', 'w1']).casts.get('term-1.cast')).toBe(2)
+  })
+
+  it('counts a command once however many of its rows were withheld', () => {
+    const rows = [
+      session('s1', 't1', '/p/casts/term-1.cast'),
+      command('w1', 't1', { ...castRef('term-1.cast'), command_id: 'c1' }),
+      // A marked command's background output rows are withheld with it.
+      ev('w1-out', 'shell', '10.0.0.1', { subtype: 'command_output', terminalId: 't1', command_id: 'c1', late: true }),
+      command('w2', 't1', { ...castRef('term-1.cast'), command_id: 'c2' })
+    ]
+    expect(held(rows, ['w1', 'w1-out', 'w2']).casts.get('term-1.cast')).toBe(2)
+  })
+
+  it('counts a row with no command_id as itself', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'),
+      ev('w1', 'shell', '10.0.0.1', { subtype: 'command_end', terminalId: 't1' }),
+      ev('w2', 'shell', '10.0.0.1', { subtype: 'command_end', terminalId: 't1' })]
+    expect(held(rows, ['w1', 'w2']).casts.get('term-1.cast')).toBe(2)
+  })
+
+  it('holds a recording back for a command on a personal domain', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1')]
+    const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: ['personal.test'] }
+    const personal = [rows[0], { ...(rows[1] as object), targetId: 'personal.test' }]
+    expect(held(personal, [], scope).casts.get('term-1.cast')).toBe(1)
+    expect(held(rows, [], scope).casts.size).toBe(0)
+  })
+
+  it('flags every part of a recording whose root holds a withheld row', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1', castRef('term-1.cast'))]
+    const listed = listExportAttachments(dir, [], { withheld: held(rows, ['w1']) })
+    expect(listed.find((r) => r.id === 'casts/term-1.cast')).toMatchObject({ status: 'contains-withheld', withheldRows: 1 })
+    expect(listed.find((r) => r.id === 'casts/term-1.part000002.cast')).toMatchObject({ status: 'contains-withheld', withheldRows: 1 })
+    expect(listed.find((r) => r.id === 'casts/term-2.cast')).toMatchObject({ status: 'included' })
+  })
+
+  it('cannot be ticked back, and an exclusion does not relabel it', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't1')]
+    const listed = listExportAttachments(dir, rows as never, {
+      withheld: held(rows, ['w1']), bounded: true,
+      include: new Set(['casts/term-1.cast']), exclude: new Set(['casts/term-1.cast'])
+    })
+    expect(listed.find((r) => r.id === 'casts/term-1.cast')).toMatchObject({ status: 'contains-withheld', withheldRows: 1 })
+  })
+
+  it('leaves a missing recording missing', () => {
+    const rows = [session('s1', 't1', '/p/casts/gone.cast'), command('w1', 't1')]
+    const listed = listExportAttachments(dir, rows as never, { withheld: held(rows, ['w1']) })
+    expect(listed.find((r) => r.id === 'casts/gone.cast')).toMatchObject({ status: 'missing' })
+    expect('withheldRows' in listed.find((r) => r.id === 'casts/gone.cast')!).toBe(false)
+  })
+
+  it('leaves a recording with nothing withheld exactly as it was, with no count', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'), command('w1', 't9')]
+    const listed = listExportAttachments(dir, rows as never, { withheld: held(rows, ['w1']) })
+    expect(listed).toEqual(listExportAttachments(dir, rows as never))
+    expect('withheldRows' in listed.find((r) => r.id === 'casts/term-1.cast')!).toBe(false)
+  })
+
+  it('does not list a screenshot a withheld row names', () => {
+    const rows = [ev('w1', 'screenshot', '10.0.0.1', { filename: 'a.jpg' })]
+    const listed = listExportAttachments(dir, [], { withheld: held(rows, ['w1']) })
+    expect(listed.some((r) => r.id === 'screenshots/a.jpg')).toBe(false)
+    expect(listed.some((r) => r.id === 'screenshots/b.jpg')).toBe(true)
+  })
+
+  // A screenshot row is `agentType === 'screenshot'` with a `filename`, which is
+  // how the listing and the counts identify one. A marked row of another kind
+  // that happens to carry a filename is a command, and it belongs to the
+  // recording it was typed into.
+  it('does not read a marked command that carries a filename as a screenshot', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'),
+      ev('w1', 'shell', '10.0.0.1', { subtype: 'command_end', terminalId: 't1', command_id: 'c1', filename: 'a.jpg' }),
+      ev('shot', 'screenshot', '10.0.0.1', { filename: 'a.jpg' })]
+    const withheld = held(rows, ['w1'])
+    expect(withheld.casts.get('term-1.cast')).toBe(1)
+    expect(withheld.screenshots.has('a.jpg')).toBe(false)
+    // And the screenshot of that name still travels, because nothing withheld names it.
+    expect(listExportAttachments(dir, rows as never, { withheld }).some((r) => r.id === 'screenshots/a.jpg')).toBe(true)
+  })
+
+  // The plan resolves again on every checkbox toggle in the preview, and the
+  // bundle writer asks this once per export. With no marks and no personal
+  // domains no row can be withheld, so the walk must not start at all.
+  it('does not walk the snapshot when nothing can be withheld', () => {
+    const walked = (): never => { throw new Error('walked the snapshot') }
+    const rows = { [Symbol.iterator]: walked }
+    const empty = { screenshots: new Map(), casts: new Map() }
+    expect(withheldAttachments(rows as never, { doNotExportIds: new Set() })).toEqual(empty)
+    expect(withheldAttachments(rows as never)).toEqual(empty)
+    expect(withheldAttachments(rows as never, { scope: { targets: [], excludeTargets: [], personalDomains: [] } })).toEqual(empty)
+    // With one mark, or one personal domain, the walk is what answers the question.
+    expect(() => withheldAttachments(rows as never, { doNotExportIds: new Set(['w1']) })).toThrow('walked the snapshot')
+    expect(() => withheldAttachments(rows as never, { scope: { targets: [], excludeTargets: [], personalDomains: ['personal.test'] } })).toThrow('walked the snapshot')
+  })
+})
+
+// One question, one answer (Spec 077 FR-046). The root rule used to be written
+// six times; one of the copies was handed a `casts/<name>` id where the map is
+// keyed by the bare name, so a recording that held a withheld command read as
+// holding none.
+describe('withheldCastCount', () => {
+  const held = (casts: Array<[string, number]>): ReturnType<typeof withheldAttachments> =>
+    ({ screenshots: new Map(), casts: new Map(casts) })
+
+  it('answers for a bare file name and for a casts/ id alike', () => {
+    const set = held([['term-1.cast', 2]])
+    expect(withheldCastCount(set, 'term-1.cast')).toBe(2)
+    expect(withheldCastCount(set, 'casts/term-1.cast')).toBe(2)
+  })
+
+  it('answers for a segment through its root, in both forms', () => {
+    const set = held([['term-1.cast', 3]])
+    expect(withheldCastCount(set, 'term-1.part000002.cast')).toBe(3)
+    expect(withheldCastCount(set, 'casts/term-1.part000002.cast')).toBe(3)
+  })
+
+  it('is zero for a recording with nothing withheld, and for no set at all', () => {
+    expect(withheldCastCount(held([]), 'term-1.cast')).toBe(0)
+    expect(withheldCastCount(held([['term-1.cast', 1]]), 'term-2.cast')).toBe(0)
+    expect(withheldCastCount(undefined, 'casts/term-1.cast')).toBe(0)
   })
 })
 

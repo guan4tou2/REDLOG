@@ -11,7 +11,7 @@ import path from 'path'
 import type { RedLogEvent } from './db/event-types'
 import { isOutOfScope, type ScopeForSanitize } from './scope-sanitize'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
-import { isAttachmentId, storedArtifactOf, type ExportAttachment } from './export-attachments'
+import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachment, type WithheldAttachments } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import type { ScopeInForce } from './config'
@@ -306,7 +306,7 @@ export function referencedArtifacts(
 export function countExportAttachments(
   projectDir: string,
   events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; personalScreenshots?: ReadonlySet<string> } = {}
+  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
 ): ExportAttachmentCounts {
   const referencedScreenshots = new Set<string>()
   const bodyHashes = new Set<string>()
@@ -323,7 +323,7 @@ export function countExportAttachments(
   for (const event of events) {
     if (event.agentType === 'screenshot') {
       const filename = typeof event.data.filename === 'string' ? event.data.filename : null
-      if (filename && !options.personalScreenshots?.has(filename)
+      if (filename && !options.withheld?.screenshots.has(filename)
         && !(options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope))) {
         referencedScreenshots.add(filename)
       }
@@ -345,7 +345,7 @@ export function countExportAttachments(
   }
   if (fs.existsSync(screenshotsDir)) {
     for (const filename of fs.readdirSync(screenshotsDir)) {
-      if (options.personalScreenshots?.has(filename)) continue
+      if (options.withheld?.screenshots.has(filename)) continue
       if (!referencedScreenshots.has(filename) && fs.statSync(path.join(screenshotsDir, filename)).isFile()) {
         if (dropped(`screenshots/${filename}`)) continue
         included++
@@ -365,6 +365,9 @@ export function countExportAttachments(
     for (const filename of fs.readdirSync(castsDir)) {
       if (fs.statSync(path.join(castsDir, filename)).isFile()) {
         if (dropped(`casts/${filename}`)) continue
+        // A recording that holds a withheld row is neither included nor
+        // unattributed: it does not travel (Spec 077 FR-046).
+        if (withheldCastCount(options.withheld, filename) > 0) continue
         included++
         unattributed++
       }

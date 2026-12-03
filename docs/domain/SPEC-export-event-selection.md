@@ -167,6 +167,25 @@ are not frozen. The manifest records
 `excludedByOperator` plus, for each included cast, its targets and attribution.
 Source files are never modified.
 
+An attachment follows the Events an export leaves out (Spec 040 amendment
+2026-12-03, Spec 077 FR-046). An Event is left out when the operator marked it
+do-not-export or its target is a personal domain. `withheldAttachments` is the
+one answer to which files belong to those Events, on the planned path and on
+the direct path alike:
+
+- a cast that holds a withheld command does not travel at all. It is listed as
+  `contains-withheld` with the number of withheld commands and cannot be
+  selected; the way back is to remove the mark, or the pattern, at the Event. A
+  recording written as several segment files answers as one;
+- the manifest declares that cast in `omittedAttachments`, reason
+  `contains-withheld`, when the bundle would otherwise have carried or listed
+  it. A bounded export does not name a recording it never listed;
+- a screenshot whose own Event is withheld is not listed or copied;
+- an HTTP body is copied only when a delivered Event references it, whether or
+  not scope masking is on;
+- execution refuses, as `policy-changed` / `do-not-export`, a plan whose
+  approved cast came to hold a withheld command after the preview.
+
 Bundle does not support operator-PII scrubbing. Included casts retain the exact
 approved snapshot prefix bytes, including their header, paths and identifiers;
 they are not implicitly rewritten. Later output is outside that frozen prefix.

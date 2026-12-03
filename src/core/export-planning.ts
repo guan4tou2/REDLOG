@@ -7,7 +7,7 @@ import { isOutOfScope, isUnclassifiedScope } from './scope-sanitize'
 import { redactEventForExport, scopeMaskChanges, type RedactExportOpts } from './redact-export'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
 import { capabilitiesFor } from './export-capabilities'
-import { listExportAttachments, exportAttachmentDigest, personalScreenshotNames, withFrozenSizes } from './export-attachments'
+import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes } from './export-attachments'
 import { countExportAttachments, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
   captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, outOfScopeHttpFlowsFold, sequenceFingerprint,
   createExportPlan, fingerprintValue, fingerprintSequence, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
@@ -93,11 +93,15 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     }
   } }
   const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
+  // The withheld rows come from the whole snapshot, not the selection: a
+  // recording explicitly added to a bounded export holds everything typed in
+  // that terminal, including a marked command outside the selection.
+  const withheld = request.format === 'bundle'
+    ? withheldAttachments(iterateSnapshotEvents(snapshot), { scope, doNotExportIds })
+    : undefined
   const attachmentOptions = {
     scope, maskOutOfScope: request.maskOutOfScope, exclude: new Set(request.excludeAttachments),
-    personalScreenshots: request.format === 'bundle'
-      ? personalScreenshotNames(iterateSnapshotEvents(snapshot, { agentType: 'screenshot' }), scope)
-      : undefined
+    ...(withheld ? { withheld } : {})
   }
   const attachments = request.format === 'bundle'
     ? listExportAttachments(project.path, selectedEvents, { ...attachmentOptions,
@@ -180,10 +184,19 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
   if (fingerprintValue(loadConfig(project.path)) !== plan.policyFingerprint) return refused('policy-changed', 'config')
   if (plan.request.format === 'bundle') {
     const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
+    const withheld = withheldAttachments(iterateSnapshotEvents(plan.snapshot), {
+      scope: plan.scopeSnapshot, doNotExportIds: getDoNotExportIds()
+    })
+    // A mark that landed inside a recording the plan approved as `included`
+    // after the preview is refused for what it is. The digest would differ too,
+    // but `attachment-content` names the wrong cause.
+    if (plan.attachments.some((approved) => approved.status === 'included'
+      && withheldCastCount(withheld, approved.id) > 0)) {
+      return refused('policy-changed', 'do-not-export')
+    }
     const attachmentOptions = {
       scope: plan.scopeSnapshot, maskOutOfScope: plan.request.maskOutOfScope,
-      exclude: new Set(plan.request.excludeAttachments),
-      personalScreenshots: personalScreenshotNames(iterateSnapshotEvents(plan.snapshot, { agentType: 'screenshot' }), plan.scopeSnapshot)
+      exclude: new Set(plan.request.excludeAttachments), withheld
     }
     const currentFiles = listExportAttachments(project.path, approvedNow, {
       ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments),
