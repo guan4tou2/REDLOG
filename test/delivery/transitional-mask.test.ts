@@ -155,8 +155,13 @@ describe('purity', () => {
 sqlite.describe('against `redactEventForExport` on rows a project stored', () => {
   let dir = ''
   let closeDB: () => void
+  let closeBodyIndex: () => void
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tmask-')) })
   afterEach(() => {
+    // Ingesting an HTTP row opens http-body-index.db beside the project
+    // database, and closeDB() does not close it. Windows refuses to delete a
+    // directory that holds an open file, so the index is closed first.
+    closeBodyIndex?.()
     closeDB?.()
     fs.rmSync(dir, { recursive: true, force: true })
   })
@@ -168,6 +173,7 @@ sqlite.describe('against `redactEventForExport` on rows a project stored', () =>
     const { redactEventForExport } = await import('../../src/core/redact-export')
     type Ev = import('../../src/core/db/events').RedLogEvent
     closeDB = dbMod.closeDB
+    closeBodyIndex = (await import('../../src/core/http-body-index')).closeHttpBodyIndex
     dbMod.initDB(dir)
     dbMod.bindDBEngagement('eng-1')
     const OP = { engagementId: 'eng-1', operatorId: 'op-1' }
