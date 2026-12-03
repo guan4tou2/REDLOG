@@ -370,6 +370,38 @@ C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期�
 3. **產生器不讀時鐘、不用 `Math.random`。** 300 個種子各產生一張表與一份註記清單；另一個案例斷言產生器確實產生過七種選擇器各自碰到操作、四種效果、一次「無法判斷」、讀不懂的註記、空的選擇器與重複 id 的表。沒有這一案，等價測試可能只比了空的註記清單。
 4. **剩下的成本在有時間界的四種選擇器。** `terminal`、`ai_session`、`producer`、`host` 仍然每筆註記問每一列。數字在 GREEN。
 
+### 切片 5：T001 的序列化呼叫點掃描（[#1010](https://github.com/guan4tou2/REDLOG/pull/1010)，提交 `14d767df`）
+
+只加一個測試檔 `test/delivery/serializer-sites.test.ts`，`src/` 沒有變。它是量測加一張表，沒有「舊行為」可以紅；RED 以突變為準：把表或掃描改錯，看哪一個案例失敗。
+
+寫手對表做 4 個改動，各有案例失敗（抄自寫手的報告，協調者的 K 系列涵蓋同樣四種）：改一個數量、刪一筆、加一筆沒有呼叫點的檔、改基準。
+
+協調者的 11 個（一次一個，各執行一次這個測試檔，6 個案例）：
+
+| 編號 | 突變 | 失敗的案例 |
+|---|---|---|
+| K1 | 在沒有條目的檔加一個呼叫（`src/core/delivery/target.ts`） | `both directions` |
+| K2 | 在條目寫 1 個的檔再加一個呼叫（`ndjson-export.ts`） | `the counts add up` |
+| K3 | 把一個 `exit` 改標成 `internal` | `EXIT_SERIALIZER_BASELINE` |
+| K4 | `src/core/delivery/` 之外的檔標成 `delivery` | `delivery is a place` |
+| K5 | `why` 只有一個字母 | `every entry is well formed` |
+| K6 | 一個標籤的數量是 0 | `every entry is well formed` |
+| K7 | 掃描只認 `JSON.stringify` | `the scan finds something`、`both directions`、`the counts add up` |
+| K8 | 不去掉註解 | `the counts add up` |
+| K9 | 把函式定義也算成呼叫 | `the counts add up` |
+| K10 | `src/core/delivery/` 下的檔有 `delivery` 以外的標籤 | `delivery is a place` |
+| K11 | `.d.ts` 也掃 | **沒有案例失敗**：`src/` 下今天沒有一個 `.d.ts` 含呼叫，等價 |
+
+審查改了掃描規則之後，K1、K2、K7、K8、K9 在最終的檔上重跑，結果相同。
+
+這一片發現的事：
+
+1. **標籤是讀出來的，不是量出來的。** 掃描只知道一個檔有幾個呼叫；每個呼叫序列化什麼、文字去哪裡，要讀那一行。協調者逐行對過 155 個標籤，全部成立。標錯的標籤這個測試看不到；它能擋的是「新增一個呼叫而沒有人讀過」。
+2. **第一版的掃描規則過嚴兩處。** 它不認點號後面的名字（`depth.jsonStringify(`），也不認名字與括號之間的空白。今天兩種寫法都不存在（協調者用放寬的規則重數，仍是 155），所以沒有條目改變；規則放寬是為了以後。
+3. **檔頭有一句與程式不符。** 它說 `activity-queries.ts` 經 SQLite 的 JSON 函式讀 `data`；那個檔組的是 id 清單（`json_group_array(id)`）。從 `data` 的欄位組 JSON 的是 `evidence-content.ts`。改成正確的檔名。
+4. **原始 grep 與量測的差距有來由。** `grep 'JSON.stringify('` 是 142 行、75 個檔；量測是 155 個呼叫點、76 個檔。差距：1 行在註解裡；7 行各有兩個呼叫；`canonicalStringify(` 6 個、`jsonStringify(` 1 個；第 76 個檔是只呼叫 `canonicalStringify(` 的 `bundle-verify.ts`。
+5. **FR-090 的這一句只有一句。** 量測單位（三個名字的呼叫點，按檔計數）與五種標籤是協調者定的，不是裁定；記在 tasks T001 的註記。
+
 ## GREEN
 
 ### 切片一：T006–T008
@@ -555,6 +587,28 @@ CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到
 - H16（RED）：重複 id 的表上「無法判斷」的計數沒有案例釘住。
 - 探針的列是合成的；沒有對真的專案資料庫量。
 - 這一片合併時切片 4b 還沒有合併，這個 PR 的 CI 不含 4b。兩片合在一起的結果記在切片 4b 的 GREEN。
+
+### 切片 5：T001 的序列化呼叫點掃描
+
+合併：[#1010](https://github.com/guan4tou2/REDLOG/pull/1010)，2026-12-04，merge commit `7affbc57`。提交 `14d767df`（2 個檔，+532／−1）：新檔 `test/delivery/serializer-sites.test.ts` 與 tasks T001 的註記（T001 打勾）；另一個提交把當時的 `main`（`8cbf517c`）併進分支。`src/` 沒有變。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate（併入 `main` 之後的樹） | 通過（495 個原始檔，10 項 allowlist） |
+| `serializer-sites.test.ts` | 6 個案例 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行，併入 `main` 之後的樹） | 149 個檔：144 個通過、5 個略過；2000 個測試通過、146 個預期失敗、28 個略過 |
+| CI | 7 個檢查全部通過，第一次執行：三格 unit、三格 e2e、秘密掃描。這個 PR 沒有 install-smoke 那兩個檢查 |
+
+量到的：155 個呼叫點、76 個檔。`exit` 9、`operator` 4、`internal` 29、`notEvents` 113、`delivery` 0。`EXIT_SERIALIZER_BASELINE = 9`：`api-server.ts` 1、`bundle-export.ts` 4、`export-events-file.ts` 1、`har-export-stream.ts` 1、`har-export.ts` 1、`ndjson-export.ts` 1。切片 4b 還沒合併時，協調者用同一條規則數過 `main` 加 4b 的樹：同樣是 155 個、76 個檔，`src/core/delivery/` 下沒有呼叫點。
+
+掃樹測試在第一次執行擋下一件事：新測試檔的兩句 `why` 用了 "shared filter" 這兩個字，`test/shared-filter-assertions.test.ts`（Spec 074 T017 的棘輪，以文字偵測）把它算成針對 shared filter 寫的新測試。改的是那兩句的用字，那張清單沒有動。寫手照 brief 沒有跑掃樹測試；這一項是協調者跑的時候看到的。
+
+沒有涵蓋的：
+
+- 標籤對不對。測試只擋「新增一個呼叫而沒有人標」與「把 `exit` 改標而不改基準」。
+- 檔頭「這個掃描看不到的」那一段列的每一項：不用這三個名字組出的文字、別名與 callback、SQL 裡組的 JSON、把別人交來的值序列化的共用函式、`cli/`、`plugins/`、`hooks/`、`tools/`。
+- 這 9 個 `exit` 呼叫點要怎麼處理：T014、T016。
+- Windows 上的路徑：測試用 `repoRelative` 與正斜線，本機沒有在 Windows 上跑，由 CI 的 Windows 那一格驗證。
 
 ## Operational Verification
 
