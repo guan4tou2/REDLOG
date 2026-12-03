@@ -111,6 +111,14 @@ type Selector =
 // bundle events.jsonl 的 stub（恰好四個鍵）
 { "id": "…", "withheld": "operator-excluded|out-of-scope|unanswered|cleared", "hash": "…", "prev_hash": "…" }
 
+// deliver 的串流（spec 修訂 S23，切片 4a）：每一列依給的順序一個項目，最後一個是摘要
+{ kind: 'row', row, reason: 'in-scope' | 'answer' | 'rule' | 'included-this-export' }
+{ kind: 'stub', id, withheld, hash, prevHash }     // 只有 chained 的列；被扣下的 logged 列不產生項目，只計數
+{ kind: 'summary', delivered, withheld: { operatorExcluded, outOfScope, unanswered, cleared }, includedOutOfScope,
+  tiers: { chained: { delivered, withheld }, logged: { delivered, withheld } },
+  marks: { marksNotUnderstood, selectorsNotUnderstood, selectorsUnresolvable } }
+// FR-040 的其他摘要欄位（redacted、unredactable、reclassified、policyVersion、rulesDigest、scopeSnapshot、mappingsDigest）還沒有
+
 // system:redacted
 { exportId, policyVersion, replacements: [{ event, field, sha256 }] }
 

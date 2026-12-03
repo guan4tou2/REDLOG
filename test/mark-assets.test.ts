@@ -167,7 +167,11 @@ describe('the old logo cannot come back', () => {
     const walk = (dir: string): void => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, e.name)
-        if (e.isDirectory()) { if (!['node_modules', 'out', 'dist', '.git'].includes(e.name)) walk(full) }
+        // `test-results/` is generated output and is not source. On the Windows
+        // CI leg test/global-setup.ts starts test/helpers/stall-canary.mjs,
+        // which creates and removes a directory in it every 500 ms: a walk that
+        // enters it can list a directory that is gone by the time it is read.
+        if (e.isDirectory()) { if (!['node_modules', 'out', 'dist', '.git', 'test-results'].includes(e.name)) walk(full) }
         else if (/\.(ts|tsx|js|jsx|html)$/.test(e.name) &&
                  fs.readFileSync(full, 'utf-8').includes(OLD_FALLBACK)) {
           hits.push(path.relative(ROOT, full).split(path.sep).join('/'))
