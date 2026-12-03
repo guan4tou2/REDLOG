@@ -606,7 +606,9 @@ API 的每一條路由都要 token（`~/.redlog/api-token`，權限 0600）；�
 2. 開匯出對話框、選 bundle。錄影 A 的狀態是 `contains-withheld`，寫著 `holds 1 event(s) excluded from export`，核取方塊停用、沒有勾。錄影 B 是 `included`、可勾、已勾。
 3. 確認匯出，從 `recentExport()` 讀出資料夾位置，讀裡面的每一個檔案：記號字串不在任何檔案；`casts/` 有 B、沒有 A；`manifest.json` 的 `omittedAttachments` 有 A、理由 `contains-withheld`，沒有 B；`events.jsonl` 沒有那筆指令、有對照的指令。
 
-這個檔案本機沒有跑過（本機不跑 e2e），只有 CI 驗得到。寫這一節時 CI 還沒有跑。
+這個檔案本機沒有跑過（本機不跑 e2e），只有 CI 驗得到。
+
+CI 第一次跑的結果（15:26）：案例 1 與 2 通過，也就是從時間軸點選、標記、預覽的整段在真實視窗裡成立。案例 3 前面的斷言都通過（記號字串不在任何檔案、`casts/`、`manifest.json`），敗在最後一行：`events.jsonl` 裡找不到對照指令。原因是測試讀錯了列的形狀：`events.jsonl` 每一列的 `data` 是 JSON 字串，不是物件（`src/core/bundle-export.ts:383-387`），測試寫的 `row.data?.command` 在每一列都是 `undefined`，所以它上面那一行「被標記的指令不在」是空過。寫手改成先解析 `data`，並且先斷言對照指令在、再斷言被標記的指令不在。協調者用探針在真正寫出的 bundle 上跑同一段解析，讀得到指令文字。協調者的審查漏了這一點：自己的探針用同樣的讀法印出過一個 `null`，當時沒有追。
 
 協調者逐一開檔核對測試裡的定位點與斷言。審查抓到一個錯、由寫手改掉：從時間軸頁開匯出對話框，預設格式是時間軸自己的 `timeline`，不是 bundle（`src/renderer/src/components/Timeline.tsx:1534` 提供、`ExportMenu.tsx` 的 `openDialog` 採用）。測試改成明確選 bundle。協調者的簡報把介面字串寫成 `holds 1 event excluded…`；介面實際是 `event(s)`（`src/renderer/src/i18n/en.json:1672`，`t()` 不做單複數），寫手依原始碼寫。
 
