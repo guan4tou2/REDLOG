@@ -222,6 +222,13 @@ HAR keeps an entry for the flow built from the Event that remains. Whether a
 mark should hold the whole exchange back was put to the owner on 2026-12-03 and
 is not ruled.
 
+A finished command is two Events as well (`command_start` and `command_end`,
+one `command_id`), and both carry the command text. The Timeline draws them as
+one mark and sets do-not-export on the `command_end` Event only, so the
+`command_start` Event, with the same text, is still exported. Measured on
+2026-12-03 (record §9); whether a mark on either Event should hold both back
+was put to the owner the same day and is not ruled.
+
 These are not exports under this contract, and they return do-not-export
 Events today: the read routes (`GET /api/events`, `GET /api/events/search`),
 `POST /api/terminal/replay`, and copying or saving the content of one Event
