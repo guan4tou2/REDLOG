@@ -203,6 +203,31 @@ for delivery. This preserves the byte offsets referenced by command events.
 An unsupported requested protection is an explicit preview failure. It must not
 fall back to a legacy export or produce a success state.
 
+### Exports through the local API (2026-12-03)
+
+Three API routes export without a plan. Each leaves out the Events a plan would
+leave out: the ones marked do-not-export, and the ones on a personal domain.
+
+- `POST /api/export/bundle` is the direct bundle path described above.
+- `GET /api/export/har` carries no do-not-export Event and none of its body.
+- `GET /api/http-body/<sha>` answers as the HAR export would deliver: a body is
+  served only when an Event that references it is delivered. A body that only
+  do-not-export, out-of-scope or personal Events reference answers 404, the
+  same response as a body that does not exist. A body shared with a delivered
+  Event is served.
+
+The mark is per Event. An HTTP exchange is two Events with one `flow_id`
+(request and response); a mark on one leaves the other in every export, and the
+HAR keeps an entry for the flow built from the Event that remains. Whether a
+mark should hold the whole exchange back was put to the owner on 2026-12-03 and
+is not ruled.
+
+These are not exports under this contract, and they return do-not-export
+Events today: the read routes (`GET /api/events`, `GET /api/events/search`),
+`POST /api/terminal/replay`, and copying or saving the content of one Event
+from the window. Spec 077 FR-040 names the read routes and the replay as exits
+and routes them through delivery; that is not built.
+
 
 ## Projection verification boundary
 

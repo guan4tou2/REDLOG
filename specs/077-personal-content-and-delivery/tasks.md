@@ -69,7 +69,7 @@
 - [ ] T042 `bundle-verify.ts` 與 `tools/redlog-verify.py`：stub 的連結檢查、扣下摘要的輸出行（FR-043）；不再接受第 5 版以外的 bundle。
   > **修訂註記（2026-11-13，072 修訂 D1）**：第 5 版另含 `kinds.json` 與 `intervals.jsonl`（072 FR-060–FR-065）。T040 的向量、T041 的必要檔清單與 T042 的 verifier 與 072 T063、T065 同一個 PR 或配對 PR；T043 的 writer 呼叫 072 T064 的產生步驟。依 072 Q6 的答覆，不另做一次改版。
 - [ ] T043 bundle writer：交付範圍內每個位置寫完整列或 stub；附件跟著列（FR-046，`contains-withheld`）。
-  > **修訂註記（2026-12-03，DECISIONS §1 裁定 1、3 與 §7 裁定 8）**：「附件跟著列」這一半已經先做，記在規格 040 的修訂（FR-006）：`withheldAttachments` 對今天被扣下的列回答，預覽、計數、驗證與 bundle writer 都問它。錄影只跟「不匯出」標記走；個人網域的列不讓錄影被扣下（裁定 8），截圖則兩種列都跟。T043 剩下的是完整列或 stub，以及把同一個函式接到本規格的交付狀態。先做的版本以整份錄影為單位，不是 FR-046 寫的分段；要不要細到分段，T043 決定。
+  > **修訂註記（2026-12-03，DECISIONS §1 裁定 1、3 與 §7 裁定 8）**：「附件跟著列」這一半已經先做，記在規格 040 的修訂（FR-006）：`withheldAttachments` 對今天被扣下的列回答，預覽、計數、驗證與 bundle writer 都問它。錄影只跟「不匯出」標記走；個人網域的列不讓錄影被扣下（裁定 8），截圖則兩種列都跟。T043 剩下的是完整列或 stub，以及把同一個函式接到本規格的交付狀態。先做的版本以整份錄影為單位，不是 FR-046 寫的分段；要不要細到分段，T043 決定。接到交付狀態之前要先有 Q11 的答覆：四種扣下的理由裡哪幾種讓錄影整份不附。
 - [ ] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
 - [ ] T044 app 內驗證（`chain-anchor.ts` 的 `verifyChainFullAsync`、證據頁）認得清除過的列（FR-044；與 Phase 7 一起生效）。
 - **Gate**：T040、T045 綠；SC-004。

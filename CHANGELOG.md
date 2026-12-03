@@ -5,6 +5,12 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- `GET /api/export/har` no longer carries the events marked do-not-export,
+  and `GET /api/http-body/<sha>` answers 404 for a body that only such events
+  reference. The export dialog and `POST /api/export/bundle` already left them
+  out; these two routes did not. The read routes (`GET /api/events`,
+  `GET /api/events/search`) and `POST /api/terminal/replay` are unchanged and
+  still return marked events.
 - An evidence bundle no longer carries the files of the events marked
   do-not-export. A terminal recording that holds such a command is left out
   whole: the preview lists it as "holds N event(s) excluded from export", it
