@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withoutBashSetpgidLine, withoutBashSetpgidLineInSteps, type ZshReport } from './helpers/zsh-pty'
+import { withoutBashSetpgidLine, withoutBashSetpgidLineInSpooledEvents, withoutBashSetpgidLineInSteps, type ZshReport } from './helpers/zsh-pty'
 
 // bash 3.2 on macOS prints one line of its own on a pty now and then, and it
 // lands inside whichever step was running. The PTY files compare a step's whole
@@ -68,5 +68,35 @@ describe('withoutBashSetpgidLine', () => {
     // A report that never met the line comes back equal.
     const quiet: ZshReport = { ...report, transcript: '$ echo one\none\n', steps: [report.steps[1]] }
     expect(withoutBashSetpgidLineInSteps(quiet)).toEqual(quiet)
+  })
+
+  it('takes it out of what the hook recorded, and leaves every other field of an event', () => {
+    const report: ZshReport = {
+      ok: true,
+      marker: 'READY',
+      elapsedMs: 1,
+      transcript: '',
+      steps: [],
+      spooledEvents: [
+        { subtype: 'command_start', command: 'echo one' },
+        { subtype: 'command_end', command: 'echo one', stdout: `${LINE}\none\n`, stderr: `${LINE}\r\n`, exit_code: 0, text: LINE },
+        { subtype: 'command_end', command: 'echo two', stdout: 'two\n', exit_code: 0 }
+      ]
+    }
+    const cleaned = withoutBashSetpgidLineInSpooledEvents(report)
+
+    // Only `stdout` and `stderr`: `text` here stands for any other field that
+    // happens to hold the same words.
+    expect(cleaned.spooledEvents).toEqual([
+      report.spooledEvents![0],
+      { ...report.spooledEvents![1], stdout: 'one\n', stderr: '' },
+      report.spooledEvents![2]
+    ])
+    // The report it was given is not written to.
+    expect(report.spooledEvents![1].stdout).toBe(`${LINE}\none\n`)
+
+    // A report with no spool is the same report, not a copy.
+    const bare: ZshReport = { ...report, spooledEvents: undefined }
+    expect(withoutBashSetpgidLineInSpooledEvents(bare)).toBe(bare)
   })
 })
