@@ -33,6 +33,91 @@ Phase 1 的突變以人工方式執行：把錯誤加進正式碼，執行對應
 3. **三個入口都不呼叫 `ingestEvent()`**（寫手發現；簡報把 M3 放在那裡是錯的）。它們呼叫 `ingest()`。放在 `ingestEvent()` 的缺陷到不了落盤的列。
 4. **`events_logged` 沒有 append-only trigger。** `events` 有 `no_delete_events` 與 `no_update_events_hash`；C4 對 `events_logged` 的 UPDATE 直接成功。對這一層，`scope-change-append-only.test.ts` 是 I2 唯一的防線。
 
+### 切片二：T001 的基準，T021 的 API 與 CLI 兩半（[#999](https://github.com/guan4tou2/REDLOG/pull/999)，提交 `ee9f7c6c`）
+
+`test/delivery/single-exit.test.ts` 記的是今天的現況：哪些檔直接讀證據儲存，每個 API 路由與每個 CLI 子命令是哪一種出口。它第一次執行就通過，所以 RED 是突變。寫手（perch）執行 M1–M13。協調者另外寫三個（C1–C3），自己執行。每個突變之後還原；全部結束時 `git status` 在 `src/` 與 `cli/` 沒有差異。
+
+| 編號 | 突變 | 失敗的斷言 | 執行者 |
+|---|---|---|---|
+| M1 | 新檔經 barrel 綁定 `queryEvents` | `classify it … (caught by bind queryEvents from src/core/db/events.ts)` | 寫手 |
+| M2 | 新檔 `import * as q` 自 `db/event-queries` | `classify it … (caught by unnamed import of …)` | 寫手 |
+| M3 | 新檔只有 `FROM events` 的 SQL，沒有匯入任何讀取函式 | `classify it … (caught by SQL over events/events_logged; bind getDB …)` | 寫手 |
+| M4 | 掏空 `evidence-chain.ts`，讓它的表項過期 | `stale: delete it — it no longer reads an evidence store` | 寫手 |
+| M5 | 新路由 `GET /api/events/dump`，不在表上 | `unlisted route — add it to ROUTES with a label` | 寫手 |
+| M6 | 新的 `deliver` 路由，不在 `NOT_YET_THROUGH_DELIVER` | `a deliver route that does not call deliver() … Read primitives its block references directly: queryEvents` | 寫手 |
+| M7 | 新的 CLI 子命令 `dump`，不在表上 | `unlisted subcommand — add it to CLI_LABELS with a label` | 寫手 |
+| M8 | `status` 改標 `deliver` | `labelled deliver but calls no deliver route (calls: GET /api/status)` | 寫手 |
+| M9 | 一個 `exit` 改標 `operator`（審查之前，基準是 14） | `13 exits (baseline 14)` | 寫手 |
+| M10 | 路由的判斷換一種寫法：`if (route.startsWith('/api/events/dump') && req.method === 'GET') {` | `line 872 tests the route or the method in a spelling this extraction cannot read: …` | 寫手 |
+| M11 | 新增 `src/core/db/zz-probe.ts`，一個匯出函式 | `src/core/db/zz-probe.ts: a module under src/core/db/ that this test has not placed — add it to READ_MODULES, HANDLE_MODULES or NOT_EVIDENCE_STORES` | 寫手 |
+| M12 | 一個 `exit` 改標 `operator`（審查之後，基準是 12） | `11 exits (baseline 12)` | 寫手 |
+| M13 | 從 `NOT_YET_THROUGH_DELIVER` 拿掉 `GET /api/scope` | `GET /api/scope: a deliver route that does not call deliver() … (none — the read is one call deeper)` | 寫手 |
+| C1 | 新增 `src/core/zz-probe.ts`，綁定 `getReadonlyDB` | `src/core/zz-probe.ts: classify it — add an entry to READERS with a role and a one-line why (caught by bind getReadonlyDB from src/core/db/index.ts)` | 協調者 |
+| C2 | 路由的判斷用正規表示式：`if (/^\/api\/zz/.exec(route) && req.method === 'GET') {` | `line 535 tests the route or the method in a spelling this extraction cannot read: …` | 協調者 |
+| C3 | `chain` 子命令經 `requestRaw` 呼叫 `GET /api/events` | `chain: labelled no-event-content:… but calls a deliver route: GET /api/events` | 協調者 |
+
+C1–C3 一次套上，一次執行：18 個測試裡 3 個失敗、15 個通過，三個失敗各對一個突變。
+
+這一輪量到的四件事：
+
+1. **四個標籤是讀 handler 之後改的，不是讀名稱。** `POST /api/loot/scan` 會寫入：`LootDetector.scan()` 在有比對結果與操作者身分時記一列，標成 `capture`。`GET /api/scope` 的回應帶 `violations`，每一列有目標與指令文字的前 200 個字元，對象是範圍判定不是 `in_scope` 的列，標成 `deliver`（讀程式碼得到的，沒有呼叫這個路由）。`src/core/evidence-content.ts` 是 `operator`，`src/core/http-body-index.ts` 是 `maintenance`。`EXIT_BASELINE` 因此從 14 改成 12。
+2. **M10、M11、C3 守的三個洞是審查找到的。** 第一版裡，路由換一種寫法就從表上消失；`src/core/db/` 多一個模組沒有人會問；CLI 經 `requestRaw(` 的呼叫沒有被追。三個都改成失敗，各有一個突變。
+3. **協調者的簡報要了一個 `it.todo`，那會讓 CI 失敗。** Vitest 5.1.0 的 JUnit 報告把 todo 算進 `skipped`，skip-baseline gate 會在三個 OS 都擋下這個檔。審查時移除，沒有進到 CI；缺口改記在檔頭。
+4. **第四個標籤 `capture` 是協調者加的。** FR-113 的原文只有三個。修訂 S20 記了這一點，以及 `/api/scope` 等擁有者的那個問題。
+
+### 切片 2b：T021 的 IPC 那一半（[#1001](https://github.com/guan4tou2/REDLOG/pull/1001)，提交 `4d81eeb1`）
+
+同一個測試檔多了第三部分：`src/` 底下 166 個 `ipcMain.handle` 頻道，每一個讀過 handler 之後標上 `deliver`（2）、`capture`（6）、`operator`（36）或 `no-event-content`（122）。它也是第一次執行就通過，RED 是突變。寫手執行 M1–M7，協調者執行 C1–C7。每個突變之後還原；全部結束時 `git status` 在 `src/` 與 `cli/` 沒有差異。
+
+| 編號 | 突變 | 失敗的斷言 | 執行者 |
+|---|---|---|---|
+| M1 | 在既有的檔尾加一個新 handler | `unlisted IPC channel — add it to CHANNELS with a label (deliver, operator, capture, or no-event-content:<reason>)` | 寫手 |
+| M2 | `clipboard:readText` 改名成 `clipboard:readTextLegacy` | 新名稱 `unlisted IPC channel — …`，舊名稱 `stale: delete it — no handler answers this channel any more` | 寫手 |
+| M3 | 頻道名稱改成常數 `ipcMain.handle(CLIPBOARD_READ, …)` | 收集階段就丟出：`src/main/ipc/clipboard.ts:21: ipcMain.handle with a channel that is not a string literal. …` | 寫手 |
+| M4 | `data:executeExportPlan` 改標 `operator` | `data:executeExportPlan: delete it from NOT_YET_THROUGH_DELIVER_IPC — it is no longer a deliver channel`，以及 `IPC_DELIVER_BASELINE` 那一案 | 寫手 |
+| M5 | 從 `IPC_READS_WITHOUT_CONTENT` 拿掉 `loot:getCount` | `loot:getCount (src/main/ipc/events.ts:45): labelled no-event-content:… but its block names getLootCount. Label it operator or deliver, or add it to IPC_READS_WITHOUT_CONTENT …` | 寫手 |
+| M6 | 在 `events:count` 的 handler 裡加 `+ queryEvents({}).length` | 第一次通過。改成「說明要點名 handler 提到的每一個讀取函式」之後：`events:count: its IPC_READS_WITHOUT_CONTENT entry does not name queryEvents, which its block reads. …` | 寫手 |
+| M7 | `src/main/tray.ts` 多一行 `mainWindow?.webContents.send('zz:probe', 1)` | `a push to a window was added, moved or removed. Read which window receives it and what it carries (a plugin or extension host must never be a receiver), then update SEND_SITES` | 寫手 |
+| C1 | 新 handler 放在 `src/main` 以外的 `src/core/zz-ipc-probe.ts` | `zz:probe: unlisted IPC channel — add it to CHANNELS with a label (…)` | 協調者 |
+| C2 | `events:query` 改標 `no-event-content` | `events:query (src/main/ipc/events.ts:50): labelled no-event-content:… but its block names queryEvents. Label it operator or deliver, or add it to IPC_READS_WITHOUT_CONTENT …` | 協調者 |
+| C3 | 表上多一個不存在的頻道 `zz:ghost` | `zz:ghost: stale: delete it — no handler answers this channel any more` | 協調者 |
+| C4 | `GET /api/events` 改標 `no-event-content` | 三個斷言：`GET /api/events: delete it from NOT_YET_THROUGH_DELIVER — it is no longer a deliver route`；`GET /api/events: labelled no-event-content:… but its block names queryEvents. …`；`events: labelled deliver but calls no deliver route (calls: GET /api/events)` | 協調者 |
+| C5 | 頻道名稱改用雙引號 | 收集階段丟出：`src/main/ipc/events.ts:183: ipcMain.handle with a channel that is not a string literal. …` | 協調者 |
+| C6 | 例外說明裡把 `countEvents` 寫成 `countEventsX` | `events:count: its IPC_READS_WITHOUT_CONTENT entry does not name countEvents, which its block reads. …`（用字邊界比對；子字串比對會放過） | 協調者 |
+| C7 | 在 `src/core/zz-ipc-probe.ts` 把 `clipboard:readText` 再註冊一次 | `clipboard:readText: registered at src/core/zz-ipc-probe.ts:4 and again at src/main/ipc/clipboard.ts:21` | 協調者 |
+
+這一輪量到的五件事：
+
+1. **三個標籤要往 handler 下面再讀一層才對。** `scope:getLastRecompute` 把最新一列 `system:scope_recomputed` 的整個 `data` 展開回傳，裡面有新標記與解除標記的目標名稱。`terminal:list` 回傳每個窗格正在執行的指令文字。`events:setNote` 回傳它存下的註記。三個都從 `no-event-content` 改成 `operator`。找到的方法：另一個讀者（沒有看過寫手標籤的 Sonnet 子代理）列出每個 handler 回傳什麼，協調者比對兩份，再打開不一致的那幾行。
+2. **寫手的第一版留了一份「危險名稱」清單。** 清單以外的讀取函式會通過。改成反過來：標成 `no-event-content` 或 `capture` 的頻道與路由，只要 handler 提到任何讀取函式，就要在例外表寫下它讀什麼、回應為什麼沒有內容（12 個頻道、2 個路由）。
+3. **M6 的洞是寫手自己的突變找到的。** 一個已經有例外說明的 handler 再多讀一樣東西，原本不會失敗。
+4. **檔頭有一句不是真的。** 第二輪寫「24 個 `webContents.send`」；實際是 7 個，其餘是 preload 的 `ipcRenderer.send`（17）與 `ipcMain.on/once`（15）。更正之後加了 `SEND_SITES`：每個檔的數目固定，多一個就失敗，直到有人讀過它送到哪個視窗。
+5. **從 main 推到視窗的訊息不在表上，而且它們帶著事件內容。** `events:new-batch` 推新的列，`terminal:data:<id>` 推終端機輸出。7 個送出點都送到主視窗或 overlay 視窗；整個 `src/` 只建兩個 `BrowserWindow`，沒有 BrowserView、WebContentsView 或 webview（讀程式碼得到的）。
+
+### 切片 3a：T012（[#1000](https://github.com/guan4tou2/REDLOG/pull/1000)，提交 `1a3446e1`）
+
+`src/core/delivery/target.ts` 是新模組，還沒有呼叫者。寫手在同一輪交出實作與測試；協調者沒有看到「測試先失敗」的那一次執行，所以這裡的 RED 也以突變為準。寫手執行 M1–M6，協調者執行 C1、C2。每個突變之後還原。
+
+| 編號 | 突變 | 失敗的案例 | 執行者 |
+|---|---|---|---|
+| M1 | `no-scope` 回傳 `in-scope` | 5 個：四種 via 在沒有設定範圍的專案各一格，加上只有排除清單的那一格（`expected { relation: 'in-scope', … } to deeply equal { relation: 'unconfirmed', … }`） | 寫手 |
+| M2 | 沒有 via 時退回 `targetId`，依據記成 `explicit` | 4 個：沒有 `_ingest` 而列上有目標、不存在的 via 值、`determinedTarget` 對它們回 null、來源列不被理解 | 寫手 |
+| M3 | 跳過衍生列那一步 | 5 個，包含真實列的那一案（pipeline 衍生的 companion 取來源列的答案） | 寫手 |
+| M4 | 來源列再往上追一層 | 1 個：`a derived row whose source is itself derived takes that source own fields, with no second hop` | 寫手 |
+| M5 | `excluded` 對應成 `in-scope` | 5 個：四種 via 在排除清單上各一格，加上只有排除清單的那一格 | 寫手 |
+| M6 | 真實列的測試檔：第一案的範圍從主機本身改成另一個位址 | 1 個：`ssh to an in-scope host: start and end are in scope, by the extractor` | 寫手 |
+| C1 | 拿掉「producer 是 `derived`」的檢查，只要有 `_causes` 就取來源列 | `a row that is not derived but has _causes is not a derivation, and sourceOf is never asked` | 協調者 |
+| C2 | via 是 `none` 而列上有目標時，把目標當成判定出來的 | `via none with a target on the row: the via decides, and it says none` | 協調者 |
+
+C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期失敗。
+
+這一輪量到的四件事：
+
+1. **協調者在 S19 寫的推論是錯的。** 那則註記說互動工作階段的輸出列會以 `command` 承接指令的目標。寫手讓真的 `ingest()` 跑過錄製器送出的形狀：`session_start` 帶指令文字，得到 `extracted`；`session_output` 與 `session_end` 不帶指令也不帶目標，存下來是 `target_via: none`、`target_id` 是 NULL。協調者讀 `hooks/redlog-session.py` 確認這兩種事件的內容。`tasks.md` 的 T012 更正了；在 T061 改 `ingest()` 之前，這些列屬於「沒有判定出目標」。
+2. **在這一輪跑過的形狀裡，`command` 這個 via 只出現在一種列上：** 背景工作晚到的 `command_output`。
+3. **`ssh -J me@jump.mine admin@10.0.0.9` 被歸到跳板 `jump.mine`。** 抽取器取第一個 `@`。這也是 T061 的。
+4. **三個案例是 `it.fails`，不是略過：** T060 的一案（FR-101 規則 6：只有位址的列對上只有名稱的範圍），T061 的兩案（工作階段輸出、`ssh -J`）。協調者的簡報原本把 T060 那一案寫成另一條規則，寫手換成規則 6，審查時改了標題與註解。`it.fails` 在報告裡算通過，功能做好時會轉成失敗，提醒把它翻過來。
+
 ## GREEN
 
 ### 切片一：T006–T008
@@ -50,6 +135,59 @@ Phase 1 的突變以人工方式執行：把錯誤加進正式碼，執行對應
 
 - 範圍的變更走 `configStore.patch` 呼叫的兩個核心函式（`applyConfigPatch`、`saveConfig`），不是綁著 Electron 的那個 store 本身。`system:config_changed` 列在允許新增的種類裡，但沒有被產生出來。
 - 棘輪仍然看不到改名的轉出口、經變數的呼叫、路徑是算出來的 `require`。
+
+### 切片二：T001 的基準，T021 的 API 與 CLI 兩半
+
+合併：[#999](https://github.com/guan4tou2/REDLOG/pull/999)，2026-12-04，merge commit `30897db8`。只有測試與規格文字；`src/` 與 `cli/` 沒有變更。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過 |
+| `test/delivery/`（分支上） | 3 個檔、28 個測試通過 |
+| 掃樹測試加 `test/delivery/`（本機） | 139 個檔：135 個通過、4 個略過；1594 個測試 |
+| 與當時的 `main` 試合併之後（本機，分支的 CI 跑在舊的 `main` 上） | `test/delivery/` 加 `test/kinds/kind-literal-ratchet.test.ts`：5 個檔、71 個測試通過、3 個預期失敗 |
+| CI | 7 個檢查全過。`e2e (1/3)` 兩次停在 runner 安裝系統套件的步驟（10 分鐘逾時，沒有任何 spec 執行）；第二次重跑那一個 job 之後通過 |
+
+沒有涵蓋的：
+
+- T001 還開著一項：FR-090 的 `JSON.stringify(` 掃描。
+- 路由表的標籤是讀 handler 得來的。handler 往下一層才做的讀取，測試看不到；`GET /api/scope` 就是這樣被讀出來的，不是被測出來的。
+- 七個 `deliver` 路由全部記在 `NOT_YET_THROUGH_DELIVER`：`deliver()` 還不存在。
+
+### 切片 2b：T021 的 IPC 那一半
+
+合併：[#1001](https://github.com/guan4tou2/REDLOG/pull/1001)，2026-12-04，merge commit `a5d55b21`。只有測試與規格文字；`src/` 與 `cli/` 沒有變更。T021 打勾。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate（分支併入 `main` 之後的樹） | 通過 |
+| `test/delivery/single-exit.test.ts` | 27 個測試通過 |
+| 掃樹測試加 `test/delivery/`（本機，同一棵樹） | 141 個檔：136 個通過、5 個略過；1642 個測試通過、142 個預期失敗 |
+| CI | 7 個檢查全過，跑了兩輪。第一輪全過之後 GitHub 回報無法合併：分支從 #999 的頭切出，在 #999 進 `main` 之前併過一次 `main`，#999 以合併提交進去之後兩邊有兩個合併基底。再併一次 `main`（樹的雜湊相同，內容沒有變），第二輪對同一份內容全過 |
+
+沒有涵蓋的，測試檔的檔頭也寫了：
+
+- handler 往下一層才做的讀取。三個標錯的頻道是另一個讀者讀出來的，不是測試抓到的。
+- 15 個單向的 `ipcMain.on`／`once` 監聽者不在表上。
+- 經改名的 `webContents` 變數送出的推送，`SEND_SITES` 數不到。
+- 兩個 `deliver` 頻道都記在 `NOT_YET_THROUGH_DELIVER_IPC`：`deliver()` 還不存在。
+
+### 切片 3a：T012
+
+合併：[#1000](https://github.com/guan4tou2/REDLOG/pull/1000)，2026-12-04，merge commit `2dd21ac1`。正式碼多一個檔 `src/core/delivery/target.ts`（122 行，純函式，沒有呼叫者），`scripts/architecture-allowlist.json` 多兩項（8 → 10），等 T011 的 `deliveryOf` 用到它們時拿掉。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過 |
+| `test/delivery/` 加 `test/kinds/kind-literal-ratchet.test.ts` | 5 個檔、61 個測試通過、3 個預期失敗 |
+| 掃樹測試加 `test/delivery/`（本機） | 140 個檔：135 個通過、5 個略過；1615 個測試 |
+| CI | 9 個檢查全過。第一次執行時 `e2e (3/3)` 停在 runner 安裝系統套件的步驟（10 分鐘逾時，沒有任何 spec 執行）；重跑那一個 job 之後通過 |
+
+沒有涵蓋的：
+
+- T004 沒有打勾：巢狀跳板與真實的遠端列還沒有案例。今天沒有任何程式產生 `remote:*` 的 producer，遠端列的案例是手建的。
+- 互動工作階段的輸出列與 `ssh -J` 的歸屬要等 T061；在那之前這兩種列的答案分別是「沒有判定出目標」與「跳板」。
+- `classifyTarget` 只回答「這一列與範圍的關係」。它不決定交付；那是 T011 的 `deliveryOf`，還沒有寫。
 
 ## Operational Verification
 
