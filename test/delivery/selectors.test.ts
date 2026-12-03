@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  compileSelector, parseMark, parseSelector,
+  candidateRows, compileSelector, indexRows, parseMark, parseSelector,
   type Coverage, type Selector, type SelectorRow
 } from '../../src/core/delivery/selectors'
 
@@ -428,5 +428,135 @@ describe('compileSelector: only an id selector covers a marker or a system row',
   it('host answers does-not-cover rather than cannot-tell', () => {
     expect(covers({ t: 'host', hostSaltedSha256: HASH, ...bounds }, marker)).toBe('does-not-cover')
     expect(covers({ t: 'host', hostSaltedSha256: HASH, ...bounds }, system)).toBe('does-not-cover')
+  })
+})
+
+// ── indexRows and candidateRows ────────────────────────────────────────────
+
+describe('indexRows and candidateRows', () => {
+  const shell = (id: string, commandId: string, data: Record<string, unknown> = {}, timestamp = T0): SelectorRow =>
+    row({ id, timestamp, data: { subtype: 'command_start', command: 'id', command_id: commandId, shell: 'zsh', terminalId: 't1', ...data } })
+  const output = (id: string, commandId: string): SelectorRow =>
+    row({ id, data: { subtype: 'command_output', command_id: commandId, seq: 1 } })
+  const http = (id: string, flowId: unknown): SelectorRow =>
+    row({ id, agentType: 'scanner', data: { subtype: 'http_response', flow_id: flowId, _ingest: { producer: 'remote:burp' } } })
+
+  const table: SelectorRow[] = [
+    shell('s1', 'c1'),
+    output('o1', 'c1'),
+    shell('s2', 'c2', { terminalId: 't2' }, T0 + 5),
+    http('h1', 'f1'),
+    http('h2', 'f1'),
+    http('h3', 7),
+    // A scanner row that carries a command id is not a command row.
+    row({ id: 'x1', agentType: 'scanner', data: { subtype: 'http_request_dropped', command_id: 'c1' } }),
+    row({ id: 'k1', agentType: 'marker', data: { subtype: 'marker' } }),
+    row({ id: 'a1', agentType: 'agent', data: { subtype: 'tool_call', tool_use_id: 'u1', session_id: 'conv-1', agent: 'claude-code' } }),
+    // Two row objects, one id.
+    shell('d1', 'c3'),
+    http('d1', 'f9')
+  ]
+  const index = indexRows(table)
+  const ids = (selector: Selector): string[] => [...candidateRows(selector, index)].map((r) => r.id)
+
+  describe('indexRows', () => {
+    it('keeps the array it was given as `all`', () => {
+      expect(index.all).toBe(table)
+    })
+
+    it('leaves a row whose flow_id is not a string out of every byFlowId list', () => {
+      const listed = [...index.byFlowId.values()].flat()
+      expect(listed).not.toContain(table.find((r) => r.id === 'h3'))
+      expect(index.byFlowId.has('7')).toBe(false)
+      expect([...index.byFlowId.keys()].sort()).toEqual(['f1', 'f9'])
+    })
+
+    it('puts two rows of one command in one byOperation list, in input order', () => {
+      const lists = [...index.byOperation.values()].filter((list) => list.some((r) => r.id === 's1'))
+      expect(lists).toHaveLength(1)
+      expect(lists[0].map((r) => r.id)).toEqual(['s1', 'o1'])
+    })
+
+    it('puts two row objects with one id in that id\'s list', () => {
+      expect(index.byId.get('d1')).toEqual([table[9], table[10]])
+    })
+  })
+
+  describe('candidateRows, one kind each (ids compared in the order named, rows in input order)', () => {
+    it('ids: the rows of each id', () => {
+      expect(ids({ t: 'ids', ids: ['k1', 's1'] })).toEqual(['k1', 's1'])
+    })
+
+    it('ids: both rows of a repeated row id', () => {
+      expect(ids({ t: 'ids', ids: ['d1'] })).toEqual(['d1', 'd1'])
+    })
+
+    it('ids: a row appears once when the selector repeats its id', () => {
+      expect(ids({ t: 'ids', ids: ['s1', 's1', 'o1', 's1'] })).toEqual(['s1', 'o1'])
+    })
+
+    it('ids: an id no row has gives nothing', () => {
+      expect(ids({ t: 'ids', ids: ['nope'] })).toEqual([])
+    })
+
+    it('flow_ids: the rows of each flow', () => {
+      expect(ids({ t: 'flow_ids', flowIds: ['f1'] })).toEqual(['h1', 'h2'])
+    })
+
+    it('flow_ids: a row appears once when the selector repeats its flow id', () => {
+      expect(ids({ t: 'flow_ids', flowIds: ['f1', 'f1'] })).toEqual(['h1', 'h2'])
+    })
+
+    it('flow_ids: a flow no row has gives nothing', () => {
+      expect(ids({ t: 'flow_ids', flowIds: ['nope', '7'] })).toEqual([])
+    })
+
+    it('command_id: the rows of the command, and not a scanner row with the same command_id', () => {
+      expect(ids({ t: 'command_id', commandId: 'c1' })).toEqual(['s1', 'o1'])
+    })
+
+    it('command_id: a command no row has gives nothing', () => {
+      expect(ids({ t: 'command_id', commandId: 'nope' })).toEqual([])
+    })
+
+    it.each<[string, Selector]>([
+      ['terminal', { t: 'terminal', terminalId: 't1', from: T0, to: null }],
+      ['ai_session', { t: 'ai_session', sessionId: 'conv-1' }],
+      ['producer', { t: 'producer', producer: 'remote:burp', from: T0, to: null }],
+      ['host', { t: 'host', hostSaltedSha256: HASH }]
+    ])('%s: every row, in input order', (_kind, selector) => {
+      expect(ids(selector)).toEqual(table.map((r) => r.id))
+    })
+  })
+
+  describe('candidateRows is a superset of what the selector does not rule out', () => {
+    const selectors: Selector[] = [
+      { t: 'ids', ids: ['s1', 'k1', 'd1', 'nope'] },
+      { t: 'flow_ids', flowIds: ['f1', 'f9', 'nope'] },
+      { t: 'command_id', commandId: 'c1' },
+      { t: 'command_id', commandId: 'c2' },
+      { t: 'terminal', terminalId: 't1', from: T0, to: T0 + 1 },
+      { t: 'terminal', terminalId: 't2', from: T0, to: null },
+      { t: 'ai_session', sessionId: 'conv-1' },
+      { t: 'producer', producer: 'remote:burp', from: T0, to: null },
+      { t: 'host', hostSaltedSha256: HASH, from: T0, to: T0 + 3 }
+    ]
+
+    it.each(selectors.map((selector) => [selector.t + ' ' + JSON.stringify(selector).slice(0, 60), selector] as const))(
+      '%s', (_name, selector) => {
+        const candidates = new Set(candidateRows(selector, index))
+        const covered = table.filter((r) => compileSelector(selector)(r) !== 'does-not-cover')
+        for (const r of covered) expect(candidates.has(r)).toBe(true)
+      })
+
+    it('the table gives each kind something to be wrong about: a covered row, and for host a cannot-tell', () => {
+      for (const kind of ['ids', 'flow_ids', 'command_id', 'terminal', 'ai_session', 'producer'] as const) {
+        const covered = selectors.filter((s) => s.t === kind)
+          .some((s) => table.some((r) => compileSelector(s)(r) === 'covers'))
+        expect(covered, kind).toBe(true)
+      }
+      const host = selectors.find((s) => s.t === 'host')!
+      expect(table.some((r) => compileSelector(host)(r) === 'cannot-tell')).toBe(true)
+    })
   })
 })

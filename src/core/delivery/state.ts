@@ -39,9 +39,9 @@
 //
 // Nothing here opens the database, reads a clock, or keeps module state.
 
-import { isScopeVerdict, operationKey } from '../activity-projection'
+import { isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
-import { compileSelector, isMarkerOrSystem, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { candidateRows, compileSelector, indexRows, isMarkerOrSystem, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 
 /** FR-001's three states and their reasons. `rule` and `rule-scope-conflict`
@@ -124,15 +124,23 @@ function askedAbout(row: DeliveryRow, operationTerminalId: string | undefined): 
  *  operation must arrive together or the answer depends on which rows the
  *  caller happened to have.
  *
- *  One pass over the rows per mark, as FR-005's projection will replace it. */
+ *  A selector that names rows, flows or a command is asked only about those
+ *  rows; a selector bounded by time (`terminal`, `ai_session`, `producer`,
+ *  `host`) is asked about every row. FR-005's projection replaces this
+ *  function. */
 export function resolveMarks(marks: readonly ParsedMark[], rows: readonly DeliveryRow[]): MarkResolution {
   // 1. The rows of each operation.
-  const operations = new Map<string, DeliveryRow[]>()
-  for (const row of rows) {
-    const key = operationKey(row)
-    const list = operations.get(key)
-    if (list === undefined) operations.set(key, [row])
-    else list.push(row)
+  const index = indexRows(rows)
+  const operations = index.byOperation
+  const keyOf = new Map<DeliveryRow, string>()
+  // Two rows may share an id; the answer recorded for an id is the one its last
+  // row gave, in the order the rows of the operations are walked.
+  const lastOfId = new Map<string, DeliveryRow>()
+  for (const [key, list] of operations) {
+    for (const row of list) {
+      keyOf.set(row, key)
+      lastOfId.set(row.id, row)
+    }
   }
 
   // 2. Each operation's terminal, and the row each selector will be asked about.
@@ -178,15 +186,15 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
     const coverage = new Map<string, Coverage>()
     const touched = new Set<string>()
     let anyCannotTell = false
-    for (const [key, list] of operations) {
-      let operationCannotTell = false
-      for (const row of list) {
-        const answer = covers(askedAbout(row, terminals.get(key)))
-        if (answer === 'cannot-tell') operationCannotTell = true
-        if (answer !== 'does-not-cover') touched.add(key)
-        coverage.set(row.id, answer)
-      }
-      if (operationCannotTell) anyCannotTell = true
+    for (const row of candidateRows(selector, index)) {
+      const key = keyOf.get(row)!
+      const answer = covers(askedAbout(row, terminals.get(key)))
+      if (answer === 'does-not-cover') continue
+      if (answer === 'cannot-tell') anyCannotTell = true
+      touched.add(key)
+      // Sparse: a missing entry reads as `does-not-cover`. Only the row that is
+      // last for its id writes, as it did when every row wrote.
+      if (lastOfId.get(row.id) === row) coverage.set(row.id, answer)
     }
     if (anyCannotTell) selectorsUnresolvable++
     for (const key of touched) {
