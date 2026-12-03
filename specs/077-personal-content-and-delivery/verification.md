@@ -4,13 +4,52 @@
 
 ## RED
 
-還沒有。第一個切片（T006–T008）的 PR 合併時，把三個突變各自的失敗輸出記在這裡。
-
 Phase 1 的突變以人工方式執行：把錯誤加進正式碼，執行對應的測試，記下失敗的斷言，移除錯誤。CI 的突變步驟是 T056（Phase 4）。
+
+### 切片一：T006–T008（[#996](https://github.com/guan4tou2/REDLOG/pull/996)，提交 `d3e3ca42`）
+
+兩個測試檔守的是今天已經成立的不變量，第一次執行就通過，所以它們的 RED 是突變。寫手（perch）執行 M1–M8。協調者另外寫四個（C1–C4），自己執行。每個突變之後正式碼還原；全部結束時 `git diff --stat -- src` 只剩這個切片本來就要刪的一行（`src/core/api-server.ts | 1 -`）。
+
+| 編號 | 突變 | 失敗的斷言 | 執行者 |
+|---|---|---|---|
+| M1 | `ingest.ts` import `snapshotScope` | `a capture-path file now reads the scope policy`：`src/core/ingest.ts binds snapshotScope from src/core/config.ts` | 寫手 |
+| M2a | 從 `BASELINE` 刪掉 `ingest.ts` 的 `scopeSignalFor` 一項 | 同一句：`src/core/ingest.ts binds scopeSignalFor from src/core/alert/scope-signal.ts` | 寫手 |
+| M2b | `BASELINE` 加一項程式沒有的綁定 | `stale baseline: delete this entry from BASELINE`：`src/core/spool-drain.ts binds classifyScope from src/core/scope-evaluator.ts` | 寫手 |
+| M3 | `ingest()` 在 `insertEvent` 之前：目標不在白名單就 return | 當時的 11 個案例有 8 個失敗；API 入口 `expected 200 to be 201` | 寫手 |
+| M4 | 重算的交易裡 `UPDATE events SET data`（測試資料庫移除 trigger） | `a stored row was rewritten or removed by the scope change`：`events:<id>: data rewritten` | 寫手 |
+| M5 | `spool-drain.ts` 以 `import * as` 匯入 `config.ts` | `src/core/spool-drain.ts binds * from src/core/config.ts` | 寫手 |
+| M6 | `spool-replay.ts` 經 `alert` 的 barrel 匯入 `scopeSignalFor` | `src/core/spool-replay.ts binds scopeSignalFor from src/core/alert/index.ts` | 寫手 |
+| M7 | `event-write.ts` 動態 `import('../scope-evaluator')` | `src/core/db/event-write.ts binds * from src/core/scope-evaluator.ts` | 寫手 |
+| M8 | `spool-drain.ts` 具名匯入 `src/core/delivery/probe.ts`（暫時建立的檔） | `src/core/spool-drain.ts binds probe from src/core/delivery/probe.ts` | 寫手 |
+| C1 | `ingest()` 開頭：目標不在白名單的列多一個欄位 | 三個入口各一案失敗：`api shell.command_end differs in relation not-in-allow-list`（`spool`、`in-process` 相同）。棘輪維持綠：這個突變沒有匯入任何範圍名稱，只有行為那一半看得到它 | 協調者 |
+| C2 | `ingest()` 開頭：截短被排除目標的輸出 | 三個入口各一案失敗：`… shell.command_end differs in relation excluded` | 協調者 |
+| C3 | `ingest.ts` 動態匯入 `./scope-evaluator` | `src/core/ingest.ts binds * from src/core/scope-evaluator.ts` | 協調者 |
+| C4 | 重算的交易裡改寫 `events_logged` 的一列（沒有移除任何 trigger） | `events_logged:<id>: data rewritten` | 協調者 |
+
+這一輪量到的四件事：
+
+1. **M5–M8 是審查之後才有的。** 棘輪的第一版看不到命名空間匯入、預設匯入、動態 `import()`、`require`，也看不到經 barrel 轉出口的名稱。第一輪修正之後，具名匯入 `src/core/delivery/**` 反而漏掉（那個模組還不存在，名稱表裡沒有它的名稱）。兩輪都由協調者讀差異找到，各補一個突變。
+2. **C2 第一次是綠的，原因在突變，不在測試。** 第一次放在 `enrich` 之後；那時大型輸出已經離開列、進了 sidecar，截短沒有作用。移到 `ingest()` 開頭才失敗。突變跑出綠燈時，先確認突變到得了它要改的值。
+3. **三個入口都不呼叫 `ingestEvent()`**（寫手發現；簡報把 M3 放在那裡是錯的）。它們呼叫 `ingest()`。放在 `ingestEvent()` 的缺陷到不了落盤的列。
+4. **`events_logged` 沒有 append-only trigger。** `events` 有 `no_delete_events` 與 `no_update_events_hash`；C4 對 `events_logged` 的 UPDATE 直接成功。對這一層，`scope-change-append-only.test.ts` 是 I2 唯一的防線。
 
 ## GREEN
 
-還沒有。
+### 切片一：T006–T008
+
+合併：[#996](https://github.com/guan4tou2/REDLOG/pull/996)，2026-12-04，merge commit `a6212611`。正式碼只少一行沒有被使用的 import。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate（typecheck、`verify:specs`、`verify:architecture`、`verify:i18n`） | 通過 |
+| `test/delivery/` 加四個鄰近檔（`api-server`、`spool-replay`、`scope-recompute-run`、`api-events-legacy-mapping`） | 6 個檔、101 個測試通過 |
+| 掃樹測試加 `test/delivery/`（本機） | 133 個檔通過、5 個略過（這台機器本來就略過的：沒有 `pwsh`、沒有建好的 renderer 與 main） |
+| CI | 9 個檢查全過：三個 OS 的單元測試、`install-smoke` 兩個、e2e 三片、GitGuardian |
+
+沒有涵蓋的，測試檔的檔頭也寫了：
+
+- 範圍的變更走 `configStore.patch` 呼叫的兩個核心函式（`applyConfigPatch`、`saveConfig`），不是綁著 Electron 的那個 store 本身。`system:config_changed` 列在允許新增的種類裡，但沒有被產生出來。
+- 棘輪仍然看不到改名的轉出口、經變數的呼叫、路徑是算出來的 `require`。
 
 ## Operational Verification
 

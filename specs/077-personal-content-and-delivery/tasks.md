@@ -16,8 +16,9 @@
 
 ## Phase 0 — 工作流程前置
 
-- [ ] T000 依憲章執行 Clarify、Checklist、Analyze，結果記入 `verification.md` 的 Gates；Q1–Q5 的答覆記在 spec。Q5 答覆前，T075 只實作「操作者按下才查」的路徑。（2026-11-13 深夜）Q6–Q8 已裁定（spec R23–R26）：T003、T023 依 Q6 (B)；T033、T038 依 Q7 的兩層；T103 不碰匯出面（Q8 (A)）。
+- [x] T000 依憲章執行 Clarify、Checklist、Analyze，結果記入 `verification.md` 的 Gates；Q1–Q5 的答覆記在 spec。Q5 答覆前，T075 只實作「操作者按下才查」的路徑。（2026-11-13 深夜）Q6–Q8 已裁定（spec R23–R26）：T003、T023 依 Q6 (B)；T033、T038 依 Q7 的兩層；T103 不碰匯出面（Q8 (A)）。
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：「T075」是筆誤，名稱解析的任務是 T065；Q5 已在 2026-11-13 裁定（關），「Q5 答覆前」的條件已經沒有作用。三個 gate 在 2026-12-03 跑過，結果與逐項的處置在 `verification.md` 的 Gates。
+  > **完成（2026-12-03，[#995](https://github.com/guan4tou2/REDLOG/pull/995)）**：三個 gate 的結果與逐項的處置在 `verification.md` 的 Gates；Converge 等實作合併後執行。
 
 ## Phase 1 — 匯出面的包含數字端到端（單一交付點＋排除；R2 從此成立）
 
@@ -33,10 +34,13 @@
 - [ ] T004 [P] [US4] `test/delivery/session-target.test.ts`：US4 的 fixture（`ssh`、巢狀跳轉、`nc -lvnp`、遠端 hook 列）；`ssh -J`、樞紐兩案先 `it.fails`（Phase 5 的 T061 翻正）。
 - [ ] T005 [P] `test/delivery/unknown-data.test.ts`：未知版本的 `delivery_mark`、未知選擇器、未知種類：不拋出，`health()` 計數，涵蓋的列為 `ask`。
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：`health()` 屬於 074 的讀取服務，今天沒有。Phase 1 的計數放在 `deliver` 回傳的摘要裡（不理解的註記、選擇器、種類各一個數字），T005 斷言這個；074 的讀取服務落地時，它的 `health()` 讀同一組數字。
-- [ ] T006 [P] I1（FR-110 第 1 項）：`test/delivery/capture-ignores-scope.test.ts` 的名稱 ratchet，以 `test/helpers/import-graph.ts` 讀 FR-110 列出的寫入路徑檔案；基準只有 `ingest.ts` 的 `scopeSignalFor`（附理由）；文字掃描 `personalDomains`、`excludeTargets`、`scope.targets`、`excludeRules` 在這些檔與 `hooks/**` 為 0。突變：在 `ingest.ts` import `snapshotScope` → 失敗；刪掉基準中的 `scopeSignalFor` 一項 → 失敗（過時的基準）。071 單一入口合併時，把它的檔加入清單。
+- [x] T006 [P] I1（FR-110 第 1 項）：`test/delivery/capture-ignores-scope.test.ts` 的名稱 ratchet，以 `test/helpers/import-graph.ts` 讀 FR-110 列出的寫入路徑檔案；基準只有 `ingest.ts` 的 `scopeSignalFor`（附理由）；文字掃描 `personalDomains`、`excludeTargets`、`scope.targets`、`excludeRules` 在這些檔與 `hooks/**` 為 0。突變：在 `ingest.ts` import `snapshotScope` → 失敗；刪掉基準中的 `scopeSignalFor` 一項 → 失敗（過時的基準）。071 單一入口合併時，把它的檔加入清單。
   > **修訂註記（2026-12-03 深夜，修訂 S19；於 `main@8b9989e9` 量測）**：基準是兩項，不是一項：`ingest.ts` 綁定 `scopeSignalFor`；`api-server.ts` 綁定 `snapshotScope`（匯出路由的 `exportScopePolicy()` 用，不在 `POST /api/events`、`POST /api/marker` 的路徑上；T016 之後消失）。`api-server.ts` 另有一行沒有被使用的 `scopeSignalFor` import，在這個任務刪除。FR-110 寫的 `loadScopeFile` 不存在：`config.ts` 裡讀範圍檔的是 `readScopeFile`，另有 `personalDomainsForScope`；看守的名稱是這兩個加 `snapshotScope`、`readProjectScope`。AI tailer 的檔是 `src/main/services/tailer-host.ts` 與 `agent-tailer.ts`；`optional-plugins/**` 的 adapter 以路徑載入、不在 import 圖裡，與 `hooks/**` 一起做文字掃描。
-- [ ] T007 [P] I1（FR-110 第 2 項）：同一檔的行為半：三個入口（API `POST /api/events`、`spool-replay` 的交接檔、程序內 `ingest`）× 四種範圍關係，同一輸入只換目標，落盤列數與 `data`（目標除外）逐位元組相同。突變：在 commit 前加「範圍外即 return」→ 失敗。
-- [ ] T008 [P] I2（FR-111）：`test/delivery/scope-change-append-only.test.ts`：種子列 → `configStore.patch` 改範圍 → `runScopeRecompute` → 一次交付的計畫與執行；之前每一列的 `id`、`hash`、`prev_hash`、`data` 不變，新列只限 FR-111 的清單。突變：重算對一列 UPDATE（以暫時移除 trigger 的測試資料庫）→ 失敗。
+  > **完成（2026-12-04，[#996](https://github.com/guan4tou2/REDLOG/pull/996)）**：基準兩項。棘輪另外看得到命名空間、預設、動態匯入與 `require`（記為 `*`），以及經 barrel 轉出口的名稱；這四種是審查時補的。突變 M1、M2a、M2b、M5–M8、C3 的輸出在 `verification.md`。
+- [x] T007 [P] I1（FR-110 第 2 項）：同一檔的行為半：三個入口（API `POST /api/events`、`spool-replay` 的交接檔、程序內 `ingest`）× 四種範圍關係，同一輸入只換目標，落盤列數與 `data`（目標除外）逐位元組相同。突變：在 commit 前加「範圍外即 return」→ 失敗。
+  > **完成（2026-12-04，[#996](https://github.com/guan4tou2/REDLOG/pull/996)）**：三個入口是真的 `POST /api/events` 處理函式、真的 spool drain、程序內的 `ingest()`。三個入口都不呼叫 `ingestEvent()`，所以突變放在 `ingest()`。另比對大型輸出離開列、進 sidecar 的位置。突變 M3、C1、C2 的輸出在 `verification.md`。
+- [x] T008 [P] I2（FR-111）：`test/delivery/scope-change-append-only.test.ts`：種子列 → `configStore.patch` 改範圍 → `runScopeRecompute` → 一次交付的計畫與執行；之前每一列的 `id`、`hash`、`prev_hash`、`data` 不變，新列只限 FR-111 的清單。突變：重算對一列 UPDATE（以暫時移除 trigger 的測試資料庫）→ 失敗。
+  > **完成（2026-12-04，[#996](https://github.com/guan4tou2/REDLOG/pull/996)）**：與任務文字不同的一處：範圍的變更走 `configStore.patch` 呼叫的兩個核心函式（`applyConfigPatch`、`saveConfig`），不是綁著 Electron 的 store；`system:config_changed` 在允許清單裡但沒有被產生。兩層都有種子列並有斷言。`events_logged` 沒有 append-only trigger，這個測試是那一層唯一的防線（突變 C4）。突變 M4、C4 的輸出在 `verification.md`。
 - [ ] T009 [P] RED：I3（FR-112）：在 T003 的決策表與 T002 的 property test 加斷言 `withheld.unanswered == ask 的列數`；FR-093 加兩個突變「`ask` 計為 `out-of-scope`」「`ask` 計為 `operator-excluded`」。今天沒有 `deliver`，所以紅；T013 翻綠。另以 FR-112 的封閉清單逐項一案例，`no-scope` 一案在 T012 之前為紅（今天 `classifyScope` 給 `in_scope`）。
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：FR-112 的封閉清單在 Phase 1 做得到的是 (1) `no-scope`、(2) 沒有確定目標、(5) 不理解的註記／選擇器／種類、(6) 沒有來源的推導列。(3)、(4) 等 T060，(7) 等 T103，(8) 等 T037；在 Phase 1 以 `it.fails` 標示。兩個新突變在 Phase 1 以人工方式殺死（與 T006–T008 相同：把錯誤加進去、測試失敗、移除，輸出記在 `verification.md`）；`REDLOG_DELIVERY_MUTANT` 的 CI 步驟是 T056。
 - [ ] T010 072 登記 `system:delivery_mark`（`role: annotation`、`chained`、`pause: exempt`、`writers:['in-process']`）與 `system:delivery_rule`；閱讀器 `fields`。過渡：071 單一入口未落地前，由主行程經今天標記使用的寫入點（`ipc/markers.ts` 同一層）寫入。
