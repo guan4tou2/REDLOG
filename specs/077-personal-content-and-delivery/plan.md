@@ -412,6 +412,24 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **註記怎麼解析**（修訂 S18）：一筆操作只有一筆生效的註記——涵蓋它任一列的註記裡最新的那一筆。`withhold` 套到整筆；`clear` 讓 (2) 對整筆都不給結果，不往回找；`deliver` 只對它涵蓋的列生效。`deliver` 不跟著操作擴散，是因為方向不對稱：多扣一列是保守的錯，多交一列是洩漏。規則扣下一筆操作時，不蓋過操作者對其中某一列生效中的 `deliver`（D29：要交付被規則扣下的列，用單筆「交付」註記）。相同的只有操作層的排除決定；範圍關係、待確認與已清除仍是逐列的，同一筆操作的兩列可以不同。
 **限度**：列缺身分欄位時配不成一筆操作（HTTP 列沒有 `flow_id`，AI 列沒有 `tool_use_id` 或工作階段），標記不會帶動它。不為此加欄位或計數；測試釘住現況。
 
+### D33 Phase 1 到 Phase 3 的遮蔽：今天的行為搬進交付點，Phase 4 取代（spec 修訂 S19）
+
+**問題**：T014 在 Phase 1 刪除 `redact-export.ts` 與 bundle 裡自己的那一份；新的遮蔽引擎在 Phase 4（T051、T052）；`sanitize.ts` 與 `sanitized_events` 到 T055 才刪。tasks 的 Phase 1 開頭寫「遮蔽維持今天的狀態」，但沒有寫由誰維持。照 T014 的字面做，Phase 1 到 Phase 3 之間交付不經任何遮蔽：操作者以 sanitize 遮過的欄位會原樣交出去。
+
+**決定**：Phase 1 刪的是「兩份實作」，不是遮蔽這件事。`deliver` 在 Phase 1 帶一個過渡步驟，做今天 `redactEventForExport`（`src/core/redact-export.ts`，2026-12-03 於 `main@8b9989e9` 開檔讀）在不傳範圍時做的事，行為不變：
+
+1. `sanitized_events` 的替換，今天一律套用。
+2. 被替換的欄位若是 body 欄位，它的 `*_ref` 一起拿掉；`stdout`、`stderr`、`output_body` 被替換時，`output_body` 與 `output_body_ref` 一起拿掉。
+3. 操作者資訊清洗（`scrubPii`）：今天支援的三種格式（`json`、`ndjson`、`timeline`）照舊，`har` 與 `bundle` 照舊不支援，到 Phase 4 才全部支援（FR-032）。
+
+它住在 `src/core/delivery/`，只有 `deliver` 呼叫，不是第二條交付路徑；T052 換成 `redactForDelivery` 時整個刪除。
+
+**不搬的**：範圍遮罩（`scopeMaskReplacements`）與它的 body 參照移除（`scopeBodyRefsToDrop`）。R9 之後範圍外的列預設不交付，判不出來的列是待確認，兩者都不再以「遮內容後交付」離開。勾「這次包含範圍外」時，那些列經上面的過渡步驟交付，**沒有**範圍遮罩，body 也在：這是操作者勾選的意思。Phase 4 之後它們經同一個遮蔽引擎（「18 條路徑」P12）。
+
+**測試**：T014 的 RED 加一個案例：一列的欄位有 `sanitized_events` 的替換時，五種格式交出去的都是替換後的值，被替換的 body 欄位沒有 `*_ref`。這個案例今天是綠的（對 `redactEventForExport`），搬動前後都必須是綠的。
+
+**被否決**：(a) 把 `redact-export.ts` 的刪除延到 Phase 4：Phase 1 的單一出口 gate（T001）到不了 0。(b) 把 Phase 4 提前到 Phase 1：遮蔽引擎有自己的 property test 與 verifier 改動，第一個可出貨的點會太遠。
+
 ## 順序（spec R22，擁有者的優先順序）
 
 Spec 071 擷取完整性 → 本規格的交付邊界 → 範圍版本與交付重新判定 → 匯入與匯出的操作體驗。
@@ -440,6 +458,13 @@ Spec 071 擷取完整性 → 本規格的交付邊界 → 範圍版本與交付�
 - property：fast-check；產生器從 072 的登記表取每個種類的欄位形狀；每個出口一個 adapter 把輸出攤平成位元組。
 - 突變：以環境變數 `REDLOG_DELIVERY_MUTANT=<名>` 讓 `deliver` 走對應的錯誤分支；只在 CI 的突變步驟開啟，正式碼中這個分支在建置時移除（`import.meta.env` 常數），gate 確認正式產物不含它。
 - 刪除：`verify:specs` 的 forbidden alias 機制（`scripts/verify-specs.mjs:113-133`）。
+
+> **修訂註記（2026-12-03 深夜，修訂 S19；Phase 0 的 Analyze）**：
+> - 單一出口：這裡的允許清單講的是「誰可以讀證據表」；spec FR-090 的「允許清單為空」講的是「哪個出口可以不經 `deliver`」。兩句不相衝（FR-090 的 S19 註記）。
+> - property：`fast-check` 今天不在 `package.json`；加入它是 T002 的一部分，下載前要擁有者同意。
+> - 突變：環境變數的機制與 CI 步驟是 T056（Phase 4）。Phase 1 的突變以人工方式執行：把錯誤加進正式碼，執行測試，記下失敗的斷言，移除錯誤；輸出記在 `verification.md` 的 RED。
+> - 刪除：每個刪除名稱的任務在同一個變更把名稱加進 forbidden alias（tasks Phase 1 引言的 S19 註記 (5)）。
+> - 「順序」表的「以今天的承接過渡」與下面 UNCONFIRMED 提到 `ACTIVE_TARGET_FALLBACK_TYPES` 的一列已經過時：`_ingest.target_via` 今天已經寫在列上，全域目前目標的承接已經不存在（tasks T012 的 S19 註記 (1)）。
 
 ## UNCONFIRMED
 

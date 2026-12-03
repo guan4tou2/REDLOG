@@ -60,6 +60,8 @@
 
 R23、R24 沒有改變 F 段任何一條的文字：FR-050 已列出指令列的 `-p<值>`、`--password[= ]<值>`、URL userinfo，FR-051 已是交付時重掃。它們確認的是歸屬與時機。規則集要認得哪些工具的旗標，擁有者沒有被問到，留給 plan。
 
+> **修訂（2026-12-03 深夜，S19）**：本節這兩列的編號與上一節的 R23、R24 重複，是 2026-11-14 寫入時的錯誤。不重新編號：`docs/records/2026-11-14/DECISIONS.md` 以「Spec 077 R23、R24」引用的是本節這兩列，本規格的 FR-004、FR-013、tasks T000、T023、T038 引用的是上一節的。本規格裡沒有加註的 R23、R24 指上一節的（範圍外的 DNS 與樞紐；排除規則兩層）；指本節這兩列時寫「R23（11-14）」「R24（11-14）」。上一段的「R23、R24」即後者。
+
 2026-11-14 合併的範圍遮罩擴充（PR #778，DECISIONS §4「現在遮掉」）是過渡：它只在匯出時遮範圍外與未分類列的列舉欄位，Phase 1 以「範圍外預設不交付」取代（tasks 的刪除清單）。
 
 ### 已決議（擁有者，2026-12-03，[DECISIONS §2](../../docs/records/2026-12-03/DECISIONS.md)；本規格不重開）
@@ -145,6 +147,14 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 | # | 改了什麼 | 落點 |
 |---|---|---|
 | S18 | (1) FR-008：相同的是操作層的排除決定，不是每一種交付狀態；註記以一筆操作為單位解析，`clear` 之後舊的 `withhold` 不再生效；`deliver` 不跟著操作擴散。(2) `host` 選擇器的鹽持久保存、不重新產生，讀不到時不得忽略註記。(3) FR-098 的邊界是政策資料，不是字串黑名單。(4) 規則檔與註記沒有共同的交易：固定順序與對帳；批次註記守 5000 的上限。(5) 測試涵蓋晚到的列、缺身分欄位的列、沒有結束的操作 | FR-003、FR-004、FR-008、FR-020、FR-098；US3 情境 8–10；Edge Cases；plan D30–D32；tasks T011、T024、T033、T039 |
+
+### 修訂（2026-12-03 深夜，Phase 0 的 Analyze、Clarify、Checklist；DECISIONS 2026-12-03 §13；不是裁定）
+
+擁有者說「開始 Phase 1」之後，先跑 tasks T000 的三個 gate。成立的發現改成下面一列；逐項的核對與沒有採用的發現見 [verification.md](verification.md)。沒有一項改變裁定。
+
+| # | 修訂 | 落點 |
+|---|---|---|
+| S19 | (1) 條文之間的不一致：FR-020 的理由碼、FR-008 (a) 與 (c)、R23／R24 重複編號、US9 與 Domain References 的舊字。(2) 沒有寫明的：「最新一筆註記」依鏈上位置；「這次包含」勾選後「範圍外」那一行的數字；非 bundle 格式的 seal 寫不進去時；CSV 不在 Phase 1。(3) Phase 1 的 Gate 要求了後面的 Phase 才做得到的東西：每個任務寫明 Phase 1 的子集與過渡。(4) Phase 1 刪掉兩份遮蔽實作、Phase 4 才有新的遮蔽引擎：中間的過渡寫明（plan D33）。(5) 規格 021 的檢視篩選讀同一張個人網域清單：列入矛盾表，T020 之前要問擁有者 | 「已決議 2026-11-14」一節的註記；FR-004、FR-008、FR-020、FR-031、FR-040、FR-090、FR-113；US3 情境 8；US9；矛盾表；plan D33、「Gate 實作」；tasks Phase 0–1 |
 
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
@@ -288,6 +298,7 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 7. **Given** 一列 `tool_call` 被選取並按鍵，**Then** 同一個 AI 工作階段裡同一個 `tool_use_id` 的 `tool_result`、`tool_interrupted` 一併扣下。同一個工作階段的其他列不受影響；另一個工作階段裡 `tool_use_id` 相同的列不受影響；那次工具呼叫引起的 shell 指令列是另一筆操作，不因此扣下。只選 `tool_result` 時結果相同。
 8. **Given** 情境 3、5、6、7 的任何一筆操作已被扣下，**When** 選取這筆操作的任一列再按，**Then** 一列 `decision:"clear"`，整筆操作回到規則與範圍的結果。註記前後，這筆操作的每一列在活動紀錄與閱讀器顯示同一個狀態；不會出現一列「不交付」、同一筆的另一列沒有標示。
    > **修訂（2026-12-03 深夜，S18）**：撤回之後，每一列**各自**回到規則與範圍的結果，各列可以不同（請求在範圍內、回應待確認）。相同的是「不交付」標示：被扣下的期間每一列都帶，撤回之後每一列都不帶。
+   > **修訂（2026-12-03 深夜，S19）**：一個例外，與 FR-008 修訂的 (c) 相同：扣下這筆操作的是排除規則，而操作者對其中一列有生效中的 `deliver` 註記時，那一列交付、不帶標示，其餘的列帶。這是操作者明確要的結果（plan D29），不是標示漏掉。
 
 （修訂 S18）另加兩個情境，測試 T024：
 
@@ -385,7 +396,7 @@ bundle 中 40 列被扣下（12 已排除、20 範圍外、8 待確認）。客�
 
 **Why this priority**：R5；076 E9 以「匯出確實套用遮蔽」為前提。上傳不是另一個流程，是另一個目的地。
 
-**Independent Test**：同一計畫選資料夾與選 Exporter，交付的列 id 集合與遮蔽替代相同；`system:export_shipped` 帶 `withheld`；L0 讀取與 L2 面板的資料經同一交付點，被扣下的列不回傳（除非 `reads.withheld` 明列）；Exporter 宣告 `reads.withheld` 含 `personal` 時載入失敗。
+**Independent Test**：同一計畫選資料夾與選 Exporter，交付的列 id 集合與遮蔽替代相同；`system:export_shipped` 帶 `withheld`；L0 讀取與 L2 面板的資料經同一交付點，被扣下的列不回傳（除非 `reads.withheld` 明列）；Exporter 宣告 `reads.withheld` 含 `personal` 時載入失敗。（修訂 S19：這裡的 `personal` 是 S4 之前的字，現在是 `operator-excluded`，與 FR-071 的錯誤碼 `withheld-excluded-not-allowed` 一致。）
 
 **Acceptance Scenarios**：
 
@@ -473,12 +484,14 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
   > **Superseded（2026-11-13 深夜，修訂 S10、S11；R24、R25）**：(3) 拆成兩步，其餘不變：(3a) **專案層規則**（FR-023）：符合排除規則 → `withhold`／`operator-excluded`（即使該列在範圍內——操作者在這個專案裡做的選擇，不是衝突）；符合交付規則 → `deliver`／`rule`；兩者都符合 → `withhold`。(3b) **機器層排除規則**（FR-020），只在 (3a) 沒有給出 `withhold` 時評估：符合，且 (3a) 給了 `deliver` 或 (4) 會給 `deliver`／`in-scope` → `ask`／`rule-scope-conflict`，帶 `{ruleId, scopeEntry}`（相衝突的機器層規則與範圍項目；後者在 (3a) 的情況為交付規則的 id）；符合而沒有衝突 → `withhold`／`operator-excluded`。衝突從不靜默成為 `withhold` 或 `deliver`；操作者回答該組（FR-026）寫的註記在 (2) 勝過它。
   > **修訂（2026-12-03 晚，S17；R31–R33）**：(2)、(3a)、(3b) 以一筆操作為單位評估，見 FR-008。(1)、(4)、(5) 仍逐列。
   > **修訂（2026-12-03 深夜，S18）**：(2) 的「最新一筆不是 `clear` 的註記」這樣讀：先看最新的一筆；它是 `clear` 時 (2) 不給結果，**不往回找**更早的註記。`withhold` → `clear` 之後，那一筆 `withhold` 不會因為重開、重建投影或之後的註記而再生效。
+  > **修訂（2026-12-03 深夜，S19）**：「最新」依**鏈上的位置**（註記是上鏈的列，後寫入的在後），不依 `timestamp`：時間戳可以相同，也可以因來源的時鐘而倒退；鏈上的順序只有一個，重開與重建投影之後不變。
 - **FR-005** 074 新增投影 `delivery_state(event_id, tier, mark_state, rule_id?, target_name?, target_addr?, target_basis)`，放在 `derived.db`，遵守 074 FR-030–040。範圍關係依賴範圍與對應，在讀取時以請求的快照計算；投影只物化 (1)–(3) 與目標的兩面。
 - **FR-006** 074 的讀取契約加共用參數 `delivery: 'operator' | 'deliver'`：`operator`（app 內的操作者讀取）回傳全部列並附 `delivery` 欄；`deliver`（每一個交付出口）只回傳交付的列與 stub 計數。查詢語言加鍵 `delivery:`（值 `deliver`、`withhold`、`ask`、`operator-excluded`、`out-of-scope`），只是篩選。
 - **FR-007** 私人列在 `operator` 讀取中**預設不出現在搜尋結果**（`/api/events/search`、⌘K、活動紀錄的文字搜尋）；查詢含 `delivery:personal` 時才出現。
   > **Superseded（2026-11-13，修訂 S5，R20）**：`operator` 讀取的每一個搜尋與清單照常回傳被排除的列，附 `delivery` 欄；沒有預設隱藏、沒有只靠查詢鍵才出現的列。測試：同一查詢在排除前後回傳相同的列 id 集合（T019）。
 - **FR-008**（修訂 S17；R31–R33）**不交付的單位是一筆操作，不是一列。** FR-004 的 (2)、(3a)、(3b) 對「一筆操作」評估：其中任一列得到 `withhold`／`operator-excluded` 時，這筆操作的每一列都是 `withhold`／`operator-excluded`，含之後才送達的列。一筆操作上有多筆註記時，以涵蓋它任一列的最新一筆不是 `clear` 的註記為準；`clear` 讓整筆操作回到規則與範圍的結果。`operator` 讀取附的 `delivery` 欄對同一筆操作的每一列相同（US3 情境 8）。
   > **修訂（2026-12-03 深夜，S18；取代上面兩句）**：(a) **相同的是操作層的排除決定，不是每一種交付狀態。** 一筆操作被扣下時，`delivery` 欄對它的每一列都是 `withhold`／`operator-excluded`。沒有被扣下時，各列是 FR-004 逐列的結果，可以不同：請求有確定的目標、回應判不出來；其中一列已清除。(b) **註記以一筆操作為單位解析**：取涵蓋這筆操作任一列的註記裡最新的一筆，它是這筆操作唯一生效的註記；更早的註記不論落在哪一列都不再生效。它是 `withhold` → 整筆扣下。它是 `clear` → (2) 對這筆操作的每一列都不給結果，往下走 (3)–(5)；被撤回的 `withhold` 之後不會再生效。它是 `deliver` → 只對它的選擇器涵蓋的列給 `deliver`，其餘的列往下走 (3)–(5)，不因為同一筆操作而跟著交付。(c) **扣下的結果套到整筆操作，但不蓋過優先序更高的結果**：已清除的列仍是 `cleared`；規則（(3a)、(3b)）扣下一筆操作時，操作者對其中某一列生效中的 `deliver` 註記仍然成立（US3 情境 8–10）。
+  > **修訂（2026-12-03 深夜，S19）**：(a) 的「每一列都是 `withhold`／`operator-excluded`」有 (c) 列出的例外：已清除的列是 `cleared`；規則扣下這筆操作時，帶生效中 `deliver` 註記的那一列是 `deliver`。(a) 說的是沒有這些更高優先序結果的列。
 
   一筆操作是下列三種之一，鍵的形式見 plan D32：
   - **指令**：shell 的 `command_start`、`command_end` 與這筆指令的輸出列（`command_output`）。扣下的範圍不得小於今天以 `command_id` 單獨配對的結果（`src/core/db/do-not-export.ts`，#992）。
@@ -508,6 +521,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 #### C. 交付由範圍決定、分組詢問（R7、R9、R10、R12）
 
 - **FR-020** （修訂 S10：排除規則有兩層，**預設專案層**，存在專案 `config.yaml` 的 `delivery.rules[]`、`action: 'withhold'`，與交付規則同一張表（FR-023）；下文描述的是**機器層**，只在操作者明確選「這台機器的所有專案」時建立，與目前專案範圍衝突時見 FR-004 (3b)。）機器層排除規則（修訂 S4、S6；原為「私人規則」`personal.rules[]`、`action:'withhold'|'skip'`）：`~/.redlog/machine.yaml` 的 `delivery.excludeRules[]`（073 擁有檔案），每條 `{id, match:{kind:'host'|'command'|'path', pattern}, since}`，動作只有 `withhold`、理由 `rule`。`host` 用 `classifyScope` 的樣式語法，對名稱與位址兩面都比對（K 段）；`command` 是可執行檔名或整行 glob；`path` 是資料夾的絕對路徑（修訂 S13，R27；原為 `ai-path`，只比對 AI 的工作路徑）：以路徑區段為單位，比對本機 shell 指令列記錄的工作目錄（hook 送出的 `cwd`）與本機 AI 列所屬工作階段的工作路徑；`/a/b` 符合 `/a/b` 與 `/a/b/c`，不符合 `/a/bc`；比對的是列上記錄的字串，不解析符號連結；沒有路徑的列（HTTP、截圖）與遠端 hook 的列（`remote:*`）從不符合。規則只影響 `created_at ≥ since` 的列。這張表取代 `scope.personalDomains` 與 073 FR-01B 的 `personalTraffic`。
+  > **修訂（2026-12-03 深夜，S19）**：上文「動作只有 `withhold`、理由 `rule`」的理由碼是舊字。排除規則扣下的列，理由是 `operator-excluded`（FR-001、FR-004 (3a)）；`rule` 只是 `deliver` 的理由（專案層交付規則，FR-023）。「取代 `scope.personalDomains`」說的是交付：各檢視的顯示篩選也讀這張清單（規格 021），它的去向見「矛盾」一節新增的一列。
   > **修訂（2026-12-03 晚，S14、S15；R28、R29）**：(1) 每條排除規則（兩層）多一個欄位 `salt`：建立時產生的隨機值，與規則存在同一個檔案，不交付（FR-024、plan D30）。(2) 規則仍然只評估 `created_at ≥ since` 的列。建立排除規則的同一個動作，對**目前這個專案**裡符合該規則、`created_at < since` 的列另寫一列 `delivery_mark{decision:'withhold', reason:'operator-excluded', selector:{t:'ids', batch}}`（超過 5000 列時依 FR-003 分列）；沒有符合的舊列時不寫。它是一般的註記：可以 `clear`，優先序照 FR-004 (2)，單位照 FR-008。機器層規則只對建立它的那個專案寫；其他專案的舊列不動。沒有新的勾選、對話框或設定（US8 情境 11）。
   > **修訂（2026-12-03 深夜，S18）**：「同一個動作」不是同一個交易：規則在 YAML，註記在 SQLite。寫入的順序、中斷後的對帳見 plan D31。要求只有兩條：兩步都成功才回報成功；不會留下「規則已建立、舊列沒有註記、畫面顯示成功」。「一列」是一次批次：符合的舊列超過 5000 時，依 FR-003 分成多列、同一個 `batch`。
 - **FR-021** **範圍關係**以凍結的範圍快照、K 段的比對規則計算，只用確定的目標（FR-022）：
@@ -552,6 +566,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
   | 已清除 | `withhold`／`cleared` | 不交付 | 不可改；只在 > 0 時出現 |
   | 分類改變 | FR-106 | — | 展開列出；只在 > 0 時出現 |
   數字為 0 的行（範圍內除外）不顯示。沒有說明文字。
+  > **修訂（2026-12-03 深夜，S19）**：「範圍外」那一行的數字是**範圍關係判為範圍外、而且沒有被更高優先序的結果蓋過**的列數，勾不勾「這次包含」都是同一個數字。勾選改變的是這些列這一次交不交付，不是這一行的數字，所以勾了之後這一行與勾選都還在，可以取消。對應的計數是 `outOfScope`（這個數字）與 `includedOutOfScope`（勾選時等於它，否則 0）；「範圍內」的數字不因勾選而變（tasks T015 的欄位）。照表格的字面讀（勾了之後這些列變成 `deliver`、這一行歸零消失）會讓勾選無法取消。
 - **FR-032** **遮蔽區段**取代 `sanitized` 列與「清洗操作者資訊」開關：一行「遮蔽 N 個欄位」，永遠開啟（交付不提供不遮蔽的選項，plan D20）；展開後就地逐項列出 `列標題 · 欄位 · 規則 id`，不顯示原值；其中一項「也遮蔽操作者資訊（家目錄、使用者、主機名）」是今天 `scrubPii` 的同一個選項，移到這裡，且所有格式都支援。既有附件清單中無法遮蔽的附件標上「無法遮蔽」，可逐項取消（FR-054）。
 - **FR-033** **目的地**：既有的目的地列（`:578-585`）成為一個選單：「資料夾」（今天的路徑與「變更」）＋本專案已啟用的 Exporter 擴充功能（076 FR-071）。選 Exporter 時格式固定為對齊列（076 FR-084），層級取自它的核准；包含與遮蔽的數字不變。沒有另一個上傳流程。
 - **FR-034** 範圍選單的「目前檢視」維持匯出目前看到的範圍（DECISIONS §4）；包含區段的數字只算這個範圍內的列。
@@ -562,6 +577,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 #### E. 單一交付點與完整性（R5、R8）
 
 - **FR-040** 只有一個模組產生離開本機的事件資料：`src/core/delivery/`。唯一入口 `deliver(request) → DeliveryStream`，產出 `DeliveredRow`（已遮蔽）或 `Stub`，最後產出 `DeliverySummary{withheld:{operatorExcluded,outOfScope,unanswered,cleared}, includedOutOfScope, redacted, unredactable, reclassified, policyVersion, rulesDigest, scopeSnapshot, mappingsDigest}`（修訂 S4：`personal` 改名；修訂 S1：另帶 FR-113 的 `DeliveryRecord` 欄位）。下列出口全部只經它：匯出計畫的預覽與執行（json、ndjson、timeline、bundle、HAR、CSV）、`/api/export/har`、`/api/export/bundle`、`GET /api/events`、`/api/events/search`、`/api/http-body/:sha`、`/api/terminal/replay`、076 的 `redlog last`／`redlog export`、L0 讀取 API、L2 面板的資料、Exporter 批次。舊的各條路徑刪除（tasks 刪除清單）。
+  > **修訂（2026-12-03 深夜，S19）**：CSV 今天不存在（「前提更正」一節），它隨 076 FR-084 的對齊列在 Phase 8 出現，不屬於 Phase 1。Phase 1 的「每個出口」是今天的五種格式（`json`、`ndjson`、`timeline`、`har`、`bundle`）與 FR-113 列出的 API 路由。FR-045 的 CSV 摘要列到時候補上 `included-out-of-scope`，與其他格式的 `DeliverySummary` 欄位一致。
 - **FR-041** 計畫與執行一致：預覽的每個數字由同一個 `deliver` 在 worker 上算出；計畫的指紋涵蓋交付狀態摘要、對應快照與遮蔽替代值的雜湊；執行時不符即以 `policy-changed` 拒絕。
 - **FR-042** **Bundle 格式**（`BUNDLE_VERSION = 5` 是唯一的版本；verifier 只理解它，其他一律 `UNSUPPORTED`）：
   1. `events.jsonl` 從交付範圍的第一個鏈位置到最後一個，每個位置是完整的列或 stub；stub 恰好四個欄位 `{"id","withheld","hash","prev_hash"}`，`withheld` ∈ {`operator-excluded`,`out-of-scope`,`unanswered`,`cleared`}。stub 不帶時間、種類、家族、操作者、目標或任何 `data`（plan D8）。
@@ -616,6 +632,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 #### J. Gate 與測試
 
 - **FR-090** 單一出口 gate（`test/delivery/single-exit.test.ts`）：`src/**` 中寫出匯出檔、回應 API 讀取、交給擴充功能主機的模組，若讀取 `events`／`events_logged` 或 `http-bodies`，必須只經 `src/core/delivery/`；以 import 圖與呼叫點掃描，允許清單為空；另掃描作用於事件陣列的 `JSON.stringify(`。
+  > **修訂（2026-12-03 深夜，S19）**：「允許清單為空」說的是出口：沒有一個出口可以不經 `deliver()`。plan「Gate 實作」另寫的允許清單（`src/core/delivery/**` 與 074 的讀取服務）說的是哪些模組可以讀證據表再交給出口；兩句不衝突，以這一句為準。操作者自己的畫面（FR-113 的 `operator`）與寫入路徑、完整性檢查也讀這些表，它們不是出口，在 T001 的分類表裡各有標示。
 - **FR-091** 「沒有出口能帶出被扣下的列」property test：fast-check 產生事件（每個登記的種類、兩層、含 sidecar）、註記、規則、範圍、對應；對每個出口執行；斷言被扣下列的每個 ≥ 4 字元的字串葉都不出現在輸出位元組中（含附件），stub 數等於 `withheld.chained`。
 - **FR-092** 遮蔽 property test：同上的產生器，在任意字串葉植入 denylist 值、loot 值、各結構規則的 secret；斷言每個出口的輸出不含它們，預覽計數等於實際替代數。
 - **FR-093** 突變檢查：逐一把 `deliver` 換成「略過狀態判斷」「略過遮蔽」「略過推導列承接」「把 `ask` 當 `deliver`」「忽略排除」，FR-091／092 必須失敗。（修訂 S1）另加兩項，由 FR-112 的計數斷言殺死：「把 `ask` 計為 `out-of-scope`」「把 `ask` 計為 `operator-excluded`」。
@@ -673,6 +690,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
   1. **出口清單**（`main@b2d56fb7`）。`deliver`（只經 `deliver()`）：匯出計畫的預覽與執行（`data:resolveExportPlan`、`data:executeExportPlan`，`src/main/ipc/data-export.ts:93,118`；格式 `json`、`ndjson`、`timeline`、`bundle`、`har`，`src/core/export-capabilities.ts:7`；076 FR-084 的 CSV）；API `GET /api/events`（`api-server.ts:418`）、`/api/events/search`（`:430`）、`/api/export/har`（`:476`）、`/api/http-body/:sha`（`:495`）、`/api/terminal/replay`（`:670`）、`/api/export/bundle`（`:756`）；CLI `cli/redlog-cli.js` 的 `search`（`:192`）、事件查詢（`:212`）、`replay`（`:275`）、`export bundle`（`:419`），全部經上列 API；076 的 `redlog last`／`redlog export`；暫緩的 L0 讀取、L2 面板資料、Exporter 批次（H 段、Phase 8）。`operator`（操作者自己的畫面與動作，FR-006；plan「18 條路徑」P16、P18）：`events:*`、`content:*` IPC，含 `content:copySaved`、`content:save`（`src/main/ipc/events.ts:101,107`）與活動紀錄的「複製 JSON」（`Timeline.tsx:1659-1670`）。`no-event-content`：`/api/events/count`、`/api/chain`、`/api/anchors*`、`/api/bookmarks`（操作者輸入的書籤表，不是事件）、`/api/status`、`/api/capture`、`/api/config`、`/api/scope`、`/api/operators`、`/api/clock`、`/api/recording`、`/api/whoami`、`/api/health`、設定檔匯出（`profile-export.ts`，只含範圍，DECISIONS §10）。`/api/sanitize` 刪除（Phase 4）。
   2. **Gate**：FR-090 的 `test/delivery/single-exit.test.ts` 另持一張表，列出 `api-server.ts` 的每一個 `route ===`／`route.match`、每一個回傳事件內容的 `ipcMain.handle` 頻道與 `redlog-cli` 的每一個子指令，各標 `deliver`、`operator` 或 `no-event-content:<理由>`；表外出現新的路由、頻道或子指令即失敗，標 `deliver` 的處理函式不經 `deliver()` 也失敗。
   3. **保留政策版本與結果**：每次交付產生 `DeliveryRecord{v:1, exportId, at, format, destination, basis:{chainHead:{id,hash}, scopeVersion:{id,hash}|null, scopeBasis, policyVersion, rulesDigest, mappingsDigest, includeOutOfScope}, result:{delivered:{chained,logged}, withheld:{…四個理由，分 chained／logged}, redacted, unredactable, reclassified, selectedIdsSha256, stubIdsSha256, artifactSha256?}}`。產生檔案的交付（任何格式的計畫執行、`/api/export/*`、CLI 匯出、Exporter 批次）把它寫進**一列上鏈的** `system:export_sealed` 的 `delivery` 欄：bundle 用它既有的 seal 列（簽章、是 bundle 的最後一行）；其他格式在檔案寫完後寫一列同種類的 seal（帶 `artifactSha256`，不在檔案內）。串流式的讀取（API 讀取、L0）在回應的 `delivery` 欄帶同樣的 `basis` 與 `result`，不逐次上鏈（plan D24；擴充功能的讀取已有 076 的 `system:extension_read`）。每個檔案內的 `DeliverySummary`（FR-045）也帶 `basis`。`chainHead` 涵蓋計畫當時鏈上的一切人工決定（註記、回答、專案層規則的增刪、範圍版本、對應），所以「哪些人工決定」由 `chainHead` 之前的鏈回答；機器層的規則與遮蔽 denylist 只以摘要出現（它們不在專案裡），可說明是哪幾條、只能在持有它們的機器上重現。計畫指紋（FR-041）涵蓋 `basis`。Gate：`test/delivery/delivery-record.test.ts`——交付一次，之後再加註記與改範圍；以同一請求對截到 `chainHead` 的鏈重跑 `deliver`，`selectedIdsSha256`、`stubIdsSha256` 與各計數相同。
+  > **修訂（2026-12-03 深夜，S19）**：三點沒有寫明，補上。(a) **seal 寫不進去時**（非 bundle 格式）：順序固定為「檔案寫到暫存位置並算出雜湊 → seal 上鏈 → 檔案移到目的地」。seal 寫入失敗 → 檔案不移到目的地，匯出回報失敗。不會出現「檔案交出去了、鏈上沒有紀錄」。移動失敗而 seal 已上鏈時，匯出回報失敗，那一列 seal 留著（鏈不可改）：它說的是「產生過這個雜湊的檔案」，不保證檔案在目的地。(b) **Phase 10 之前** `basis.scopeVersion` 是 `null`（範圍版本還不在鏈上）；Gate 的重跑測試把第一次交付所用的範圍快照原樣傳入，「改範圍」那一半等 T101、T103。(c) **`stubIdsSha256`** 是被扣下的 chained 列 id（依鏈上順序）的雜湊，Phase 3 之前 bundle 還沒有 stub 時也照這個定義算；stub 出現之後它就是 stub id 清單的雜湊，值不變。
 - **FR-114**（I5 完整性與交付範圍分離）專案的鏈從不因交付排除而改變（D1、FR-111），app 內驗證不受影響（FR-044）。交付的 bundle **兩者都做**：(a) 選取證明＝stub 讓每個鏈位置都在（FR-042）、seal 簽章承諾各理由的計數與 stub id 清單的雜湊、`DeliveryRecord.basis` 指名政策；收件者能驗證「交付的列是原列、位置連續、扣下了哪些位置與理由碼、依哪一版政策」，**不能**驗證每個理由是否正確（那需要被扣下的內容）；(b) 明確標示：任何列被扣下時 manifest 的 `evidence.selection` 為 `filtered`，兩個 verifier 在扣下摘要之後各印一行「這是經篩選的交付物，不是完整的原始鏈：M 個鏈位置中 N 個是扣下的佔位（政策 <policyVersion>，範圍版本 <id>）」；結束碼不變（FR-043）。`window` 本身已宣告是一段。沒有鏈的格式（JSON、NDJSON、CSV、HAR）不宣稱任何鏈，FR-045 的扣下計數即其標示；本條另要求它們**一律**帶 `DeliverySummary`（計數為 0 時也帶），並加 `selection` 同一欄，使「沒有摘要」不會被讀成「沒有篩選」。Gate：FR-094 的共用向量加 US5 情境 4；`test/delivery/no-withheld.property.test.ts` 的每個 adapter 斷言摘要存在。
 
 #### M. 範圍的歷史與事件當時的授權（修訂 S2；R16）
@@ -767,6 +785,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 | Spec 071 FR-050 的有意遺失原因、FR-070 的能力表 | 沒有 `ignored-rule`、`shell-history-rule`、`append(delivery_mark)` | 需要 | 指標已加 |
 | Spec 071 FR-091、075 FR-059 | span 是遮蔽依據 | span 仍可寫，交付不讀 | 記錄即可 |
 | `docs/redaction-design.md` 四層模型 | layer 4 = sanitize | 交付點取代 | tasks |
+| （修訂 S19）Spec 021（已驗證）FR-001、FR-004：各檢視預設隱藏目標在 `scope.personalDomains` 的列，可切換顯示；2026-11-15 還調整過它（DECISIONS 2026-11-15，`hidePersonal` 不再排除 AI 原始紀錄） | 個人網域清單除了交付，也是檢視的顯示篩選 | R19 取消「個人／私人」分類；tasks T020 寫「刪除 `scope.personalDomains` 設定鍵與其讀者」，讀者包含這個篩選（時間軸、搜尋、HTTP 歷史、活動結果等與設定頁）。R19 與 R20 的情境是交付與標記，沒有問過檢視上的這個篩選 | **待擁有者**：T020 之前單獨問。問之前 T020 只刪交付這一半的讀者 |
 
 ## 開放問題（需要擁有者）
 
@@ -789,6 +808,6 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 ## Domain References
 
 - `.specify/memory/constitution.md` I、II、III、VI、VIII、IX。
-- `docs/domain/glossary.md`：本規格新增 Delivery State、Withheld、Stub、Delivery Mark、Personal Rule、Definite Target、Scope Relation、Name Mapping、Question Group、Redaction Policy、Content Cleared（tasks T090）。
+- `docs/domain/glossary.md`：本規格新增 Delivery State、Withheld、Stub、Delivery Mark、Personal Rule、Definite Target、Scope Relation、Name Mapping、Question Group、Redaction Policy、Content Cleared（tasks T090）。（修訂 S19：任務編號是 T095；Personal Rule 依 S4 改為 Exclusion Rule，術語表不收「Personal」一詞，另加 Delivery Record、Scope Version。）
 - `docs/UIUX-STANDARD.md` §26（3、4、5）、§19。
 - Spec 001、021、023、025、031–033、040、056、071–076。
