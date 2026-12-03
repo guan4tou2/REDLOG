@@ -36,7 +36,8 @@ import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
-import { exportHar, bodyDeliverableUnderScope } from './har-export'
+import { exportHar, bodyDeliverableForExport } from './har-export'
+import { getDoNotExportIds } from './db/do-not-export'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
 import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
@@ -549,9 +550,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const since = sinceP.value, before = beforeP.value, limit = limitP.value
       const targetId = url.searchParams.get('target_id') || undefined
       // Redaction: the layer-4 sanitize swap always applies inside exportHar;
-      // pass scope so an API token holder can't pull out-of-scope bodies either.
+      // pass scope so an API token holder can't pull out-of-scope bodies either,
+      // and the project's do-not-export marks, which every other export applies.
       const scope = activeExportScope()
-      const harJson = exportHar({ since, before, targetId, limit, scope })
+      const harJson = exportHar({ since, before, targetId, limit, scope, doNotExportIds: getDoNotExportIds() })
       res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="redlog-export.har"' })
       res.end(harJson)
       return
@@ -563,10 +565,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const encodingParam = url.searchParams.get('encoding') || 'text'
       if (encodingParam !== 'text' && encodingParam !== 'base64') { json(res, 400, { error: 'encoding must be text or base64' }); return }
       const encoding: 'text' | 'base64' = encodingParam
-      // The scope the HAR export applies, so a hash read from an event cannot
-      // fetch what the export masks. Same answer as a missing body.
+      // The scope and the do-not-export marks the HAR export applies, so a hash
+      // read from an event cannot fetch what the export withholds. Same answer
+      // as a missing body.
       const scope = activeExportScope()
-      const content = bodyDeliverableUnderScope(bodyMatch[1], scope)
+      const content = bodyDeliverableForExport(bodyMatch[1], scope, getDoNotExportIds())
         ? readHttpBody({ sha256: '', size: 0, file, encoding }) : null
       if (content === null) { json(res, 404, { error: 'body not found' }); return }
       json(res, 200, { data: content, encoding, file })

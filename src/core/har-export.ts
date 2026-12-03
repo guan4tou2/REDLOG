@@ -327,20 +327,24 @@ export function createHarDocument(events: readonly RedLogEvent[]) {
   return har
 }
 
-/** Whether the HAR export would deliver this body-store file under `scope`:
- *  true when at least one event that references it survives the export's own
- *  redaction with the reference intact. `/api/http-body/<sha>` asks this so a
- *  hash read from an event cannot fetch what the export masks.
+/** Whether the HAR export would deliver this body-store file under `scope`
+ *  and the project's do-not-export marks: true when at least one event that
+ *  references it is unmarked and survives the export's own redaction with the
+ *  reference intact. `/api/http-body/<sha>` asks this so a hash read from an
+ *  event cannot fetch what the export withholds.
  *
  *  The scope predicates are checked directly as well as through the redaction:
  *  a reference with no preview field beside it is not masked by
- *  `redactEventForExport`, so its out-of-scope row would otherwise pass. */
-export function bodyDeliverableUnderScope(sha256: string, scope: ScopeForSanitize): boolean {
+ *  `redactEventForExport`, so its out-of-scope row would otherwise pass. A
+ *  marked row is dropped by the redaction itself, so a body only a marked row
+ *  references is not deliverable, and one an unmarked row also references is
+ *  (the HAR delivers it through that row). */
+export function bodyDeliverableForExport(sha256: string, scope: ScopeForSanitize, doNotExportIds: Set<string>): boolean {
   const file = `${sha256}.body`
   for (const id of eventIdsReferencingBody(sha256)) {
     const event = queryEventById(id)
     if (!event || isOutOfScope(event.targetId, scope) || isUnclassifiedScope(event.targetId, scope)) continue
-    const exported = redactEventForExport(event, { scope })
+    const exported = redactEventForExport(event, { scope, doNotExportIds })
     if (exported && BODY_REF_FIELDS.some(field => (exported.data[field] as BodyRef | undefined)?.file === file)) return true
   }
   return false
