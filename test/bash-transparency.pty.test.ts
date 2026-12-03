@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { runZsh, startCollector, hookPath, withoutBashSetpgidLine, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
+import { runZsh, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
 // The bash twin of zsh-transparency.pty.test.ts: is the shell the same shell
 // with the adapter loaded? Same keystrokes twice, bare and adapted, compared.
@@ -185,9 +185,8 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
   }, 900_000)
   afterAll(async () => { await collector?.close() })
 
-  // bash 3.2 prints a line of its own on a pty now and then; see
-  // withoutBashSetpgidLine in helpers/zsh-pty.ts.
-  const text = (r: ZshReport, i: number): string => withoutBashSetpgidLine(r.steps[i]?.output ?? '').trim()
+  // `runZsh` already took bash 3.2's own setpgid line out of every step's output.
+  const text = (r: ZshReport, i: number): string => (r.steps[i]?.output ?? '').trim()
   const raw = (r: ZshReport, i: number): string => r.steps[i]?.raw ?? ''
 
   it('the baselines ran — otherwise every comparison below is vacuous', () => {

@@ -21,10 +21,16 @@ import path from 'path'
  *
  *  Measured in a bare shell with no hook loaded, about once in sixty commands.
  *  It is the shell's, not the adapter's, and not a difference to assert on, so
- *  the PTY tests take it out of a step's output before comparing. Only that
- *  message: a real `bash: ...` error in the same output must still be seen, so
- *  the match is the whole line, pids and all, not every `bash:` line and not
- *  every line that mentions setpgid.
+ *  it is taken out of a step's `output` before comparing. Only that message: a
+ *  real `bash: ...` error in the same output must still be seen, so the match is
+ *  the whole line, pids and all, not every `bash:` line and not every line that
+ *  mentions setpgid.
+ *
+ *  Where it comes out: `runZsh`, from every step's `output`, through
+ *  `withoutBashSetpgidLineInSteps` below — so no test file has to remember it.
+ *  Two things are left whole on purpose. `raw` is the bytes the terminal was
+ *  sent, and `transcript` is what a failure message prints: a reader of a
+ *  failing test still sees the line if it was there.
  *
  *  The tail is not pinned to `Operation not permitted`. bash prints this
  *  through `sys_error`, so what follows the colon is whatever `strerror(errno)`
@@ -41,6 +47,20 @@ export function withoutBashSetpgidLine(output: string): string {
   // Line by line, so the removed line takes its own separator with it and no
   // empty line is left where it stood.
   return output.split('\n').filter((line) => !BASH_SETPGID_LINE.test(line)).join('\n')
+}
+
+/** The same removal, over a whole report: every step's `output`, nothing else.
+ *
+ *  `runZsh` returns through this, so a PTY test compares step outputs that
+ *  never carry bash's own line, whatever `shellKind` it drove — an interactive
+ *  bash started inside a zsh run prints the same line, and the pattern names
+ *  bash and nothing else. A run that never met the line comes back byte for
+ *  byte, `withoutBashSetpgidLine`'s early return doing the work.
+ *
+ *  `raw` and `transcript` are untouched: see the comment above. The generic
+ *  keeps the caller's own report type. */
+export function withoutBashSetpgidLineInSteps<T extends { steps: ZshStep[] }>(report: T): T {
+  return { ...report, steps: report.steps.map((step) => ({ ...step, output: withoutBashSetpgidLine(step.output) })) }
 }
 
 export interface ZshStep {
@@ -339,7 +359,7 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
       error: `driver exited ${run.status}: ${run.stderr.slice(0, 400)}`
     }
   }
-  return { ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs }
+  return withoutBashSetpgidLineInSteps({ ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs })
 }
 
 export interface ShellRun {

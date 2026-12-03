@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withoutBashSetpgidLine } from './helpers/zsh-pty'
+import { withoutBashSetpgidLine, withoutBashSetpgidLineInSteps, type ZshReport } from './helpers/zsh-pty'
 
 // bash 3.2 on macOS prints one line of its own on a pty now and then, and it
 // lands inside whichever step was running. The PTY files compare a step's whole
@@ -37,5 +37,36 @@ describe('withoutBashSetpgidLine', () => {
     // An output without the line comes back unchanged, byte for byte.
     expect(withoutBashSetpgidLine('')).toBe('')
     expect(withoutBashSetpgidLine('one\ntwo\n')).toBe('one\ntwo\n')
+  })
+
+  it('takes it out of every step of a report, and leaves raw and transcript whole', () => {
+    const report: ZshReport = {
+      ok: true,
+      marker: 'READY',
+      exit_code: 0,
+      elapsedMs: 1234,
+      transcript: `$ echo one\n${LINE}\none\n$ echo two\ntwo\n`,
+      steps: [
+        { command: 'echo one', output: `${LINE}\none\n`, ms: 12, prompt_ms: 9, raw: `${LINE}\r\none\r\n` },
+        { command: 'echo two', output: 'two\n', ms: 7, prompt_ms: 5 }
+      ]
+    }
+    const cleaned = withoutBashSetpgidLineInSteps(report)
+
+    expect(cleaned.steps.map((s) => s.output)).toEqual(['one\n', 'two\n'])
+    // The bytes the terminal was sent, and what a failing test prints, keep the
+    // line: a reader of the failure still sees what bash did.
+    expect(cleaned.steps[0].raw).toBe(report.steps[0].raw)
+    expect(cleaned.transcript).toBe(report.transcript)
+    expect(cleaned.transcript).toContain(LINE)
+    // Everything else is the value it was.
+    expect(cleaned).toEqual({
+      ...report,
+      steps: [{ ...report.steps[0], output: 'one\n' }, report.steps[1]]
+    })
+
+    // A report that never met the line comes back equal.
+    const quiet: ZshReport = { ...report, transcript: '$ echo one\none\n', steps: [report.steps[1]] }
+    expect(withoutBashSetpgidLineInSteps(quiet)).toEqual(quiet)
   })
 })
