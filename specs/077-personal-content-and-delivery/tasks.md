@@ -33,6 +33,7 @@
 - [ ] T009 [P] RED：I3（FR-112）：在 T003 的決策表與 T002 的 property test 加斷言 `withheld.unanswered == ask 的列數`；FR-093 加兩個突變「`ask` 計為 `out-of-scope`」「`ask` 計為 `operator-excluded`」。今天沒有 `deliver`，所以紅；T013 翻綠。另以 FR-112 的封閉清單逐項一案例，`no-scope` 一案在 T012 之前為紅（今天 `classifyScope` 給 `in_scope`）。
 - [ ] T010 072 登記 `system:delivery_mark`（`role: annotation`、`chained`、`pause: exempt`、`writers:['in-process']`）與 `system:delivery_rule`；閱讀器 `fields`。過渡：071 單一入口未落地前，由主行程經今天標記使用的寫入點（`ipc/markers.ts` 同一層）寫入。
 - [ ] T011 `src/core/delivery/selectors.ts`、`state.ts`（FR-002–004）；推導列承接 `_causes`；`command_id` 涵蓋背景輸出（承接今天 `do-not-export.ts:18-42` 的邏輯）。T003 翻綠（單面部分）。
+  > **修訂註記（2026-12-03 晚，修訂 S17；R31–R33）**：`state.ts` 的 (2)、(3a)、(3b) 以一筆操作為單位（FR-008、plan D32）：指令、HTTP 往返（含整條 WebSocket 連線）、AI 工具呼叫。行號已過時：今天的邏輯是 #992 之後的 `src/core/db/do-not-export.ts` 整個檔（`commandOf`、`outputChunksOf`），它的 `test/do-not-export-command-pair.test.ts` 是指令這一支不得退步的底線，T020 刪檔時案例搬到 `test/delivery/`。T024 翻綠。
 - [ ] T012 `src/core/delivery/target.ts` 的第一版 `classifyTarget`：確定目標（FR-022 第 1、2、5、6 項）＋ `classifyScope` 單面；`no-scope` → `ask`（修正 `scope-evaluator.ts:233-235` 在交付上的意義，分類器本身在 T060 改）。
 - [ ] T013 `src/core/delivery/deliver.ts`：`deliver(request) → DeliveryStream`、`DeliverySummary`（FR-040）；`includeOutOfScope` 請求旗標（FR-004、D21）。在匯出 worker 上執行；API 讀取經 074 讀取服務呼叫同一函式（過渡：074 未落地前在今天的讀取路徑上呼叫，仍是同一個函式）。
 - [ ] T014 `src/core/delivery/writers/`：json、ndjson、timeline、har、bundle 只吃 `DeliveryStream`；`DeliverySummary` 依 FR-045 寫入各格式。刪除 `redact-export.ts`、bundle 內的排除與 sanitize 交換（`bundle-export.ts:347-416,437-475`）、`scope-sanitize.ts` 的 `isPersonalDomain`／`scopeMaskReplacements` 的交付用途。
@@ -45,6 +46,7 @@
 - [ ] T021 [P] RED：I4 出口表（FR-113 第 1、2 項）：`test/delivery/single-exit.test.ts` 加一張表，列出 `api-server.ts` 每個 `route ===`／`route.match`、每個回傳事件內容的 `ipcMain.handle` 頻道、`cli/redlog-cli.js` 每個子指令，各標 `deliver`／`operator`／`no-event-content:<理由>`；表外一條即失敗，標 `deliver` 而不經 `deliver()` 也失敗（今天 6 條 API 路由與 2 個 IPC 頻道為紅，是 T001 的基準）。
 - [ ] T022 I4 交付紀錄（FR-113 第 3 項）：RED `test/delivery/delivery-record.test.ts`（截到 `chainHead` 重跑，摘要相同）；`src/core/delivery/record.ts`；`system:export_sealed` 的 `delivery` 欄，非 bundle 格式在檔案寫完後也寫一列 seal；API 讀取回應帶 `delivery`；計畫指紋涵蓋 `basis`（FR-041）。072 登記 `export_sealed` 的新欄位（072 T010 同一處）。
 - [ ] T023 [P] RED（修訂 S9，R23）：`test/delivery/state.test.ts` 加格：範圍外的 `dns_query`、`dns_response` → `ask`／`undetermined`，組 `host:`；範圍外的 `ssh -D`、`sshuttle -r`、`chisel client`、`ligolo -connect` → `ask`，組 `host:<樞紐>`；同一主機的 `nmap` 與 HTTP 列 → `withhold`／`out-of-scope`；勾「這次包含範圍外」不改變前兩者。今天沒有 `deliveryOf`，全紅；T011–T013 翻綠，樞紐的格等 T061。
+- [ ] T024 [P] [US3] RED（修訂 S17；R31–R33，FR-008）：`test/delivery/operation-unit.test.ts`：US3 情境 3、5、6、7、8 各一案例——標請求列／回應列，整次往返扣下，另一個 `flow_id` 不受影響；標一則 `ws_message`，整條連線扣下，含之後送達的訊息；標 `tool_call`／`tool_result`，同一個工作階段的另一列扣下，另一個工作階段的同一個 `tool_use_id` 不受影響，工具呼叫引起的 shell 指令不受影響；`clear` 任一列，整筆回到原狀；`tcp_*`、`dns_*`、AI 訊息列逐列。排除規則只符合一筆操作的其中一列時，整筆扣下。T002 的 property test 加一條：同一筆操作的列不會一半交付、一半 `operator-excluded`。
 - [ ] T020 刪除：`do_not_export` 表與 `db/do-not-export.ts`、IPC `events:toggleDoNotExport`／`events:isDoNotExport`、`TimelineEventInspector` 的切換鈕與四個 i18n 鍵；`scope.personalDomains` 設定鍵與其讀者；`export.preview.dropped`、`personalDropped`、`maskScope*`、`policy*` 等 i18n 鍵；`verify:i18n` 會指出斷言它們的測試，一併改寫（CLAUDE.md「Changing behaviour」）。
 - **Gate**：五道 gate；T001 為 0 違規；T002、T003（單面）、T005 綠；T006–T009、T021、T022 綠且各自的突變被殺死（SC-011）；e2e「預覽＝位元組」一支（`e2e/export-delivery-counts.spec.ts`，CI）。
 
@@ -54,9 +56,12 @@
 - [ ] T031 `src/core/delivery/groups.ts`（FR-025）；「依終端機分開」。
 - [ ] T032 [US2] `ExportMenu.tsx`：待確認行展開為問題組（FR-026、FR-035）；回答寫 `delivery_mark{reason:'answer'}` 並重新解析計畫。
 - [ ] T033 [US8] `src/core/delivery/rules.ts`：排除規則兩層（修訂 S10）：專案層在 `delivery.rules[]`（`action: deliver | withhold`），機器層在 `delivery.excludeRules[]`（修訂 S4，原 `personal.rules[]`；機器層的過渡：073 Phase 4 前存在 `~/.redlog/delivery-exclude-rules.json`，0600，073 落地時搬入，不留兩份）、專案層 `delivery.rules[]`；`since`；`system:delivery_rule`（FR-020、FR-023、FR-024）。「以後一律」勾選（FR-013）。（修訂 S13，R27）`match.kind` 的 `path`：本機 shell 指令列的 `cwd` 與本機 AI 列的工作路徑，以路徑區段為單位的前綴；RED 先寫 US8 情境 9 與「`/a/b` 不符合 `/a/bc`」「遠端 hook 的列不符合」兩個向量。spec Q9 裁定前，`system:delivery_rule` 的 `pattern` 照 FR-024 現有條文。
+  > **修訂註記（2026-12-03 晚，修訂 S14、S15；R28、R29）**：Q9 已裁定 (B2)：每條排除規則帶 `salt`，鏈上寫 `pattern_salted_sha256`，兩層都不寫 `pattern`（FR-024、plan D30）；072 登記的 `system:delivery_rule` 欄位隨之改。Q10 已裁定 (C)：新增排除規則的同一個交易，對目前專案 `created_at < since` 的符合列寫一列批次註記（FR-020、plan D31）；RED 先寫 US8 情境 10、11。
 - [ ] T034 [US8] 設定「資料與隱私」分組中既有位置的一列「排除規則」：檢視、刪除規則（修訂 S4、S6：原為「私人」一列、可改動作）。不新增頁面。（修訂 S10）每條顯示層級（本專案／所有專案）；不能改層級。
 - [ ] T037 [P] RED（修訂 S11，R25）：`test/delivery/rule-scope-conflict.test.ts`：US8 情境 7、8——客戶 A 建立機器層規則 H，客戶 B 的範圍含 H：`ask`／`rule-scope-conflict`，組 `rule:<id>`，標籤含規則與範圍項目；B 的專案層排除規則 H：`withhold`／`operator-excluded`；機器層規則＋B 的專案層交付規則：`ask`／`rule-scope-conflict`；機器層規則＋範圍外：`withhold`／`operator-excluded`；回答後註記勝。FR-093 加突變「衝突時規則勝」「衝突時範圍勝」，兩者都必須被殺死。T011、T033 翻綠。
 - [ ] T038 [US8] RED 後實作（修訂 S10，R24）：`ExportMenu.tsx` 每組的「以後一律」：回答「不交付」時勾選旁的層級值（預設「本專案」，兩項選單）；回答「交付」時沒有層級；US8 情境 5、6；對話框快照（主動作唯一、沒有新增說明文字，SC-008）。
+  > **修訂註記（2026-12-03 晚，修訂 S15；R29）**：勾「以後一律」不交付時，既有的符合列由 T033 的同一個動作涵蓋；對話框不多任何勾選或文字（US8 情境 11）。
+- [ ] T039 [P] RED（修訂 S14；R28，FR-098）：`test/delivery/rule-text-not-delivered.test.ts`：三種排除規則兩層各一，樣式與鹽帶記號；一筆 `host` 選擇器的註記；一筆從篩選建立的「不交付」註記。對 FR-040 的每一個出口與格式，輸出不含任何樣式、主機、查詢字串或鹽；用原文與鹽算得出鏈上的雜湊。T033 翻綠。
 - [ ] ~~T035~~ [US8] 來源列綁定控制項的「私人」值（FR-014）；需要 075 每個 shell 一列的來源列與 073 FR-041 的停止原因（等待 075 Phase 3–6；之前不實作，不以其他介面代替）。
   > **Superseded（2026-11-13，修訂 S3）**：私人終端機取消，本任務不做。
 - [ ] T036 刪除 076 FR-050／T071 計畫中的 `private` 動詞與 hook 中的 `redlog private`（若已實作）；協調者修改 071／073／076 的條文後執行（R11）。（修訂 S3）也包括終端機狀態檔的停止原因 `private` 與它在 hook、relay、`terminal-enrollment.ts` 中的分支（若已實作）；071／073／075／076 的指標已加。
@@ -70,6 +75,7 @@
   > **修訂註記（2026-11-13，072 修訂 D1）**：第 5 版另含 `kinds.json` 與 `intervals.jsonl`（072 FR-060–FR-065）。T040 的向量、T041 的必要檔清單與 T042 的 verifier 與 072 T063、T065 同一個 PR 或配對 PR；T043 的 writer 呼叫 072 T064 的產生步驟。依 072 Q6 的答覆，不另做一次改版。
 - [ ] T043 bundle writer：交付範圍內每個位置寫完整列或 stub；附件跟著列（FR-046，`contains-withheld`）。
   > **修訂註記（2026-12-03，DECISIONS §1 裁定 1、3 與 §7 裁定 8）**：「附件跟著列」這一半已經先做，記在規格 040 的修訂（FR-006）：`withheldAttachments` 對今天被扣下的列回答，預覽、計數、驗證與 bundle writer 都問它。錄影只跟「不匯出」標記走；個人網域的列不讓錄影被扣下（裁定 8），截圖則兩種列都跟。T043 剩下的是完整列或 stub，以及把同一個函式接到本規格的交付狀態。先做的版本以整份錄影為單位，不是 FR-046 寫的分段；要不要細到分段，T043 決定。接到交付狀態之前要先有 Q11 的答覆：四種扣下的理由裡哪幾種讓錄影整份不附。
+  > **修訂註記（2026-12-03 晚，修訂 S16；R30）**：Q11 已裁定 (B)：只有 `operator-excluded` 的列讓錄影整份不附，單位照 FR-008。manifest 與匯出面不把附上的錄影寫成依範圍篩選過（FR-046）；加一個案例：錄影裡有 `out-of-scope` 與 `unanswered` 的指令、沒有 `operator-excluded` 的列時，錄影照附。
 - [ ] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
 - [ ] T044 app 內驗證（`chain-anchor.ts` 的 `verifyChainFullAsync`、證據頁）認得清除過的列（FR-044；與 Phase 7 一起生效）。
 - **Gate**：T040、T045 綠；SC-004。

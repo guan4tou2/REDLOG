@@ -216,8 +216,8 @@ leave out: the ones marked do-not-export, and the ones on a personal domain.
   same response as a body that does not exist. A body shared with a delivered
   Event is served.
 
-The mark is stored per Event, on the Event the operator pressed on. Two kinds
-of operation are two Events each:
+The mark is stored per Event, on the Event the operator pressed on. Three
+kinds of operation are more than one Event:
 
 - **A shell command** is a `command_start` and a `command_end` with one
   `command_id`, and both carry the command text. A mark on either leaves both
@@ -231,10 +231,20 @@ of operation are two Events each:
   either is marked, and pressing it then removes the mark from both. Until
   that ruling the Timeline marked the `command_end` only and the
   `command_start`, with the same text, was still exported.
-- **An HTTP exchange** is a request and a response with one `flow_id`. A mark
-  on one leaves the other in every export, and the HAR keeps an entry for the
-  flow built from the Event that remains. Whether a mark should hold the whole
-  exchange back was put to the owner on 2026-12-03 and is not ruled.
+- **An HTTP exchange** is a request and a response with one `flow_id`, with
+  any streamed chunks and WebSocket messages on the same flow. A mark on one
+  leaves the others in every export, and the HAR keeps an entry for the flow
+  built from the Events that remain. The owner ruled on 2026-12-03 (record
+  §11, ruling 13) that the whole exchange is to be left out together, a
+  WebSocket connection included. That ruling is written into Spec 077
+  (FR-008) and is not implemented: this paragraph describes the code as it
+  is.
+- **An AI tool call** is a `tool_call` and a `tool_result` with one
+  `tool_use_id` inside one agent session. The mark is per Event here too
+  (read from the code: `getDoNotExportIds()` adds other rows only for a shell
+  command; not measured). The same record rules that the
+  call and its result are left out together (ruling 14), with the same
+  status: in Spec 077, not implemented.
 
 These are not exports under this contract, and they return do-not-export
 Events today: the read routes (`GET /api/events`, `GET /api/events/search`),

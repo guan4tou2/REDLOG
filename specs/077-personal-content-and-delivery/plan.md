@@ -95,7 +95,8 @@ type Selector =
   | { t: 'ai_session'; sessionId: string; from?: number; to?: number }
   | { t: 'flow_ids'; flowIds: string[] }
   | { t: 'producer'; producer: string; from: number; to: number | null }
-  | { t: 'host'; hostSha256: string; from?: number; to?: number }
+  | { t: 'host'; hostSaltedSha256: string; from?: number; to?: number }   // 修訂 S14（R28）：原為 hostSha256，不加鹽
+// 修訂 S14（R28）：decision 'withhold' 的註記不寫 ids 選擇器的 query
 
 // system:delivery_mark
 { v: 1, decision: 'withhold' | 'deliver' | 'clear',
@@ -104,6 +105,8 @@ type Selector =
 // system:delivery_rule
 { op: 'add' | 'remove', rule_id, scope: 'machine' | 'project',
   match_kind: 'host' | 'command' | 'path', pattern_sha256, pattern?, action, since }   // 修訂 S13：'path' 原為 'ai-path'
+// 修訂 S14（R28）：action 'withhold' 的列改為 pattern_salted_sha256，沒有 pattern、沒有 pattern_sha256；
+// action 'deliver' 的列照舊寫 pattern。規則檔裡每條排除規則多一個 salt（D30）
 
 // bundle events.jsonl 的 stub（恰好四個鍵）
 { "id": "…", "withheld": "operator-excluded|out-of-scope|unanswered|cleared", "hash": "…", "prev_hash": "…" }
@@ -199,6 +202,7 @@ type EffectiveScope = { hash /* scopeHash */, targets, excludeTargets,
 ### D13 跨到被扣下列的整檔附件不交付
 **決定**：cast 分段只要涵蓋任何被扣下的列就不附，不能勾回。AI 原始 transcript 不再適用這條：擁有者 2026-12-02 裁定任何交付都不含它（spec FR-054），所以沒有「涵蓋與否」可判斷。
 **被否決**：(a) 依時間切 cast——cast 的輸出與指令沒有可靠的位元組界線（`api-server.ts:702-720` 的回放就需要時間窗備援）；(b) 讓操作者勾回——勾回就交出了他剛扣下的內容。
+**修訂（2026-12-03 晚，spec R30、修訂 S16）**：「任何被扣下的列」改為「任何 `operator-excluded` 的列」。`out-of-scope` 與 `unanswered` 的列不讓錄影被扣下；那些指令的文字仍在交付的錄影裡，是擁有者接受的代價（Q11 (B)，與 2026-12-03 裁定 8 一致）。照字面四種理由都算的話，一份錄影裡只要有一筆沒有回答的 `ls` 就整份不附。
 
 ### D14 「不交付」的鍵
 **決定**：`lib/shortcuts.ts` 的單一表中一個鍵，預設 `p`（UNCONFIRMED 是否已被佔用；tasks T018 確認，衝突時另選並記在本節）。不放按鈕，避免與唯一的標記動作競爭（§26.3、DECISIONS §4）。
@@ -385,6 +389,24 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **理由**：擁有者 2026-12-03 裁定加入「工作目錄」這一種。資料夾與 AI 的工作路徑是同一個概念，合成一種後種類數仍是 3。沒有目標的本機指令一律是 `ask`（FR-021），它們在匯出面依可執行檔成組（R7）；「以後一律」排除 `git` 會把工作專案的 `git` 一起排除，資料夾規則只排除那個資料夾。
 **被否決**：(a) 新增第四種 `cwd`、保留 `ai-path`——同一個概念兩個名字；(b) 把沒有目標的 shell 指令改成依資料夾分組——R7 把指令類別定為分組的鍵，而且哪一種分組的錯誤列數較少，要 T030 的量測才知道；(c) 在設定裡手動新增規則、停用規則——從真實的列建立，規則一定比對得到東西；要交付被規則扣下的列，用單筆「交付」註記（FR-004 (2)）或刪規則；(d) 來源實例的規則——不想交付某個來源時停用它或暫停（DECISIONS 2026-11-13 §12）；(e) 工作階段的規則——一次性的選擇器已涵蓋（FR-011）；(f) 遠端 hook 的列也比對——同一個字串在另一台機器上是另一個資料夾，靜默扣下比待確認危險。(c)–(e) 是 2026-12-03 第二十份外部文件的提議，協調者建議不加，擁有者沒有另外裁定。
 **未定**：專案層排除規則的原文是否上鏈（spec Q9）。
+**已定（2026-12-03 晚，spec R28）**：不上鏈，兩層都只留加鹽的雜湊，見 D30。
+
+### D30 排除規則的鹽（spec R28、修訂 S14）
+**決定**：每條排除規則建立時產生 32 位元組的隨機鹽，欄位 `salt`，與規則存在同一個檔案（專案層 `config.yaml` 的 `delivery.rules[]`，機器層 `machine.yaml` 的 `delivery.excludeRules[]`）。鏈上寫 `pattern_salted_sha256 = sha256(salt ‖ pattern)`。`host` 選擇器沒有自己的規則檔，用專案的鹽：專案 `config.yaml` 的 `delivery.selectorSalt`，第一次需要時產生；`hostSaltedSha256 = sha256(selectorSalt ‖ 正規化主機)`；同一個專案裡指到同一台主機的兩個選擇器雜湊相同，這一點接受。`decision:'withhold'` 的註記不寫 `query`。`system:config_changed` 不記 `delivery.rules[]`、`delivery.excludeRules[]` 與 `delivery.selectorSalt` 的值；規則的增刪只由 `system:delivery_rule` 記。
+**理由**：擁有者 2026-12-03 裁定 Q9 (B2)。不加鹽的 `sha256(pattern)` 擋不住猜：樣式多半是猜得到的網域或 `/home/<帳號>/<資料夾>`。鹽不交付，拿到 bundle 的人對不出原文；操作者出示鹽與原文時，雜湊對得上，「規則沒有被換過」仍可證明。只多一個欄位，沒有另一把要保管的金鑰：鹽遺失時規則照常生效，失去的只是事後證明那一條規則原文的能力。
+**被否決**：(B1) 不加鹽——上述；(B3) 鏈上不留樣式的任何形式——失去「沒有被換過」；一個專案只用一個鹽給所有規則——兩條規則樣式相同時雜湊相同，洩漏「這兩條是同一個東西」；機器層規則在每個專案的鏈上因此雜湊相同，這一點保留（同一條規則，同一個鹽）。
+**未定**：`operator` 讀取與設定頁照常顯示原文（那是操作者自己的畫面）。`note` 是操作者自己打的字，照 FR-002 交付，不在這個決定裡。
+
+### D31 建立規則時的批次註記（spec R29、修訂 S15）
+**決定**：`rules.ts` 的「新增排除規則」在同一個交易裡，以新規則比對目前專案 `created_at < since` 的列，有符合的就寫一列 `delivery_mark{decision:'withhold', reason:'operator-excluded', selector:{t:'ids', batch}}`。規則與註記各自獨立：刪規則不撤回註記，撤回註記不刪規則。
+**理由**：擁有者 2026-12-03 裁定 Q10 (C)。與 FR-026 一致：回答涵蓋現有的，規則涵蓋以後的。不改 D6（規則在讀取時依 `since` 評估）。
+**被否決**：(A) 不處理——`path` 規則的舊列散在許多 `cmd:` 組，沒有一個組的回答能涵蓋；(B) 加勾選——多一個控制項；把 `since` 設成 0 讓規則回溯——規則一刪，舊列的狀態就默默改變，而且機器層規則會回溯到每一個專案。
+
+### D32 不交付的單位用既有的 Activity 身分（spec R31–R33、FR-008、修訂 S17）
+**決定**：`deliveryOf` 的 (2)、(3a)、(3b) 得到 `operator-excluded` 之後，把結果套到同一筆操作的每一列。HTTP 往返與 AI 工具呼叫的鍵是 `activityKey` 的 `http` 與 `tool` 兩支（`src/core/activity-projection.ts`；SQL 形式是 `httpExchangeSql`）。指令的鍵是 `activityKey` 的 `command`；列缺身分欄位、拿不到 `activityKey` 時，退回只用 `command_id`（今天 `src/core/db/do-not-export.ts` 的鍵）。`message` 與 `event` 兩支不套用。
+**理由**：搜尋的往返單位、Activity 頁與時間軸的配對已經用這個身分；再立一張「哪些列算同一筆」的表，會有兩個答案。`tool_use_id` 只在一個 AI 工作階段內唯一（`event-queries.ts` 的 `ToolSessionResolution`），R32 也明說要含來源與工作階段。指令保留 `command_id` 的退路，是 R33：不得比 #992 今天扣得少。
+**被否決**：(a) 只用 `flow_id`、`tool_use_id` 當鍵——跨工作階段會誤扣；(b) WebSocket 逐則訊息——擁有者裁定整條連線；每一則訊息的列都帶網址與主機，升級請求被扣下而訊息照交，網址仍會出去；(c) 把 `tcp_*`、`dns_*` 也依 `flow_id` 併入——它們不在 Activity 的 HTTP 組，沒有問；(d) 沿因果鏈往外擴——那是不同的操作，R32 明說不擴大。
+**代價**：一個標記可能扣下一條連線的幾千則訊息；「已排除」的數字大於操作者按的次數（US3 的 Independent Test 寫的是「選取數加連帶列」）。
 
 ## 順序（spec R22，擁有者的優先順序）
 
