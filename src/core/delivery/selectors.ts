@@ -209,13 +209,20 @@ export function parseMark(data: unknown, order: number): ParsedMark {
   }
 }
 
+/** A `system:*` row. `isMarkerOrSystem` and `isDeliveryMark` ask it, and
+ *  `state.ts` asks it of a `scope_cleared` row (ruling 24), so the comparison
+ *  is written once. */
+export function isSystemRow(row: SelectorRow): boolean {
+  return row.agentType === 'system'
+}
+
 /** A marker or a `system:*` row: the two kinds only an id selector may cover.
  *  Spec 072's `KindFamily` replaces this; until that registry exists, these two
- *  comparisons are the rule, and this is the only place in this file that asks
- *  what kind a row is. `state.ts` asks it too — of a derived row's source, and
- *  of a row a mark with no readable selector may cover — so it is exported. */
+ *  comparisons are the rule. `state.ts` asks it too — of a derived row's
+ *  source, and of a row a mark with no readable selector may cover — so it is
+ *  exported. */
 export function isMarkerOrSystem(row: SelectorRow): boolean {
-  return row.agentType === 'marker' || row.agentType === 'system'
+  return row.agentType === 'marker' || isSystemRow(row)
 }
 
 /** A `system:delivery_mark` row: the operator's decision itself. The reader
@@ -224,7 +231,7 @@ export function isMarkerOrSystem(row: SelectorRow): boolean {
  *  the question on purpose: an outside tool may post a `marker`, and a marker
  *  that carries this subtype is not a mark. */
 export function isDeliveryMark(row: SelectorRow): boolean {
-  return row.agentType === 'system' && row.data.subtype === 'delivery_mark'
+  return isSystemRow(row) && row.data.subtype === 'delivery_mark'
 }
 
 /** `decision` and `reason` are read from stored data, so they are checked

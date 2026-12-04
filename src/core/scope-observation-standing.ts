@@ -28,6 +28,14 @@ export function countsAsStandingVerdict(d: Record<string, unknown>): boolean {
   return d.subtype === SCOPE_VIOLATION_SUBTYPE && d.distance !== 'in_scope'
 }
 
+/** Whether a scope row's payload is a `scope_cleared` record: the recompute
+ *  withdrawing a violation (`violation_id`). Delivery asks it too, of a
+ *  `system` row (spec 077 ruling 24). Its parameter type holds it to reading
+ *  `subtype` and nothing else. */
+export function isScopeClearedRecord(d: { subtype?: unknown }): boolean {
+  return d.subtype === 'scope_cleared'
+}
+
 export function observationStanding(rows: readonly StandingRow[]): ObservationStanding {
   const cleared = new Set<string>()
   const sourceOf = new Map<string, string>()
@@ -38,7 +46,7 @@ export function observationStanding(rows: readonly StandingRow[]): ObservationSt
   const ordered = [...rows].sort((a, b) => a.createdAt - b.createdAt)
   for (const row of ordered) {
     const d = row.data
-    if (d.subtype === 'scope_cleared') {
+    if (isScopeClearedRecord(d)) {
       if (typeof d.violation_id === 'string') cleared.add(d.violation_id)
       continue
     }

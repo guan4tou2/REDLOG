@@ -306,3 +306,83 @@ Q18 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 ### 怎麼做的
 
 沒有改程式：今天的程式已經是 (A)。spec 的 Edge Cases 那一句加一個註記，Q18 的列記上裁定，修訂表加 S31。
+
+## 7. 裁定 23：規格 077 的 Q20，勾「這次包含範圍外」時宣告排除的主機一起交付
+
+### 背景
+
+Q20 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-delivery/spec.md)，切片 4a 新增。專案的範圍可以宣告排除一台主機（`!10.0.0.99`，客戶明確說不要碰）。對它跑的掃描、HTTP 等列，判為範圍外，預設不交付（FR-021 第 3 列；「掃描範圍外的主機：排除」是 DECISIONS 2026-11-13 §12 的表，「含宣告的排除」由擁有者在 2026-11-14 單獨確認，FR-021 第 3 列記了出處）。匯出時操作者可以勾「這次包含範圍外」，它把範圍外的列改成交付（FR-004）。條文的字面是宣告的排除也是範圍外，所以勾選時這些列一起交付。擁有者沒有被問過勾選時的情形。
+
+**今天的行為是量到的**：`test/delivery/deliver.test.ts` 的「treats a declared exclusion as out of scope, so the flag includes it」斷言：不勾時那一列是 stub、理由 `out-of-scope`；勾了之後交付、理由 `included-this-export`。這一案在 2026-12-04 這一輪跑過，通過。匯出還沒有接到 `deliver()`（裁定 18），所以今天的匯出畫面還看不到這件事。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（約 13:25）：
+
+> **Q20**：專案範圍寫了 `!10.0.0.99`（客戶明確排除），你又對它跑過掃描。匯出時勾「這次包含範圍外」，依現在的條文，這一列會跟著交付。這是 `deliver.test.ts` 的單元測試量到的，匯出還沒接上這段邏輯。客戶明確排除的主機，要「一起交付」（建議），還是「排除的不跟著勾」（只能逐列或逐組另外標「交付」）？
+
+擁有者回覆（約 13:40）：「一起交付」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 23 | 規格 077 Q20 選 (A)：勾「這次包含範圍外」時，對宣告排除的主機所做的掃描、HTTP 等列一起交付，理由 `included-this-export` | 擁有者，對 Q20 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- FR-021 第 3 列的後一半：宣告排除的主機上，`dns` 與樞紐建立指令以外的列（掃描、HTTP 等）。勾選時交付，計入 `includedOutOfScope`。修訂 S23 第 6 項「釘住的現況」從暫定變成裁定。
+
+不涵蓋，照舊：
+
+- **宣告排除的主機上的 `dns` 列與樞紐建立指令**。它們是 `ask`（FR-021 第 3 列的前一半），勾選只改 `out-of-scope`，不改 `ask`；照 FR-004 原文。
+- **不勾時**：照舊不交付（2026-11-13 §12）。
+- **勾選的畫面怎麼寫、要不要把「客戶明確排除」的列數分開顯示**：沒有問。今天的條文（FR-031 的 S19 修訂）是「範圍外」一行一個數字。
+
+### 怎麼做的
+
+沒有改程式：`deliver` 從切片 4a 起就是 (A)。spec 的 FR-004 那一句加一個註記，Q20 的列記上裁定，修訂表加 S32。
+
+## 8. 裁定 24：規格 077 的 Q21，範圍重算的撤回列跟它寫的主機一起判
+
+### 背景
+
+範圍改動之後，範圍重算（`src/core/scope-recompute-run.ts`）會撤回先前標出、現在不再落在警示距離的範圍警示，每撤回一筆寫一列 `system:scope_cleared`。這一列在 `target` 與 `description`（「Scope cleared: 10.0.0.9 (adjacent_subnet → unrelated)」）寫出主機，`targetId` 也是那台主機。裁定 21（§5）只回答了同一次重算的摘要列；修訂 S30 第 3 項記下撤回列「照 FR-021 一律交付」，沒有問過擁有者。
+
+**今天的行為，量到的部分**：
+
+- 撤回列寫出主機：`test/scope-recompute-run.test.ts` 的「names no host it observed in the summary, only counts (ruling 21, spec 077 Q17)」斷言撤回列是 `{ target: '10.0.0.9', distance_after: 'unrelated' }`。
+- 撤回列一律交付：`test/delivery/state.test.ts` 的「today: a `system:scope_cleared` row is delivered」，主機在範圍外時仍是 `deliver`／`in-scope`。
+- 範圍警示列（`scope_violation`）跟著它的來源指令：同一檔的「a scope verdict row written by a recompute takes the source row's state」等三案。範圍外的指令列扣下，是 FR-021 的表，也有案例。
+
+兩條都在 2026-12-04 這一輪跑過。「同一台範圍外主機的範圍警示列也扣下」是把這兩條合起來的推論；協調者問的時候寫成「量到的」，比實際寬。裁定之後補了一個探針量它（見 `verification.md` 的這一節）。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（#1020 在 13:55 合併之後、14:08 之前）：
+
+> **Q21**：範圍改動後，原本被標成「鄰近子網」的 10.0.0.9 變成「無關」。這時範圍重算會寫一列「撤回」紀錄（`scope_cleared`），裡面寫著 `10.0.0.9`。依現在的程式，這一列一律交付；可是 10.0.0.9 自己的指令列，和它被撤回的那列範圍警示，都因為在範圍外而扣下。這是 `state.test.ts` 和 `scope-recompute-run.test.ts` 的單元測試量到的，今天都跑過；匯出還沒接上這段邏輯，所以畫面上看不到。
+>
+> 範圍外主機的撤回紀錄，要「跟主機一起扣下」（建議：主機在範圍內照常交付，範圍外就不交付），還是「照舊一律交付」？
+
+擁有者回覆（14:08 之前）：「跟主機一起扣下」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 24 | 規格 077 Q21 選 (A)：`system:scope_cleared` 列依它寫的主機判，範圍內交付，範圍外扣下 | 擁有者，對 Q21 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- 範圍重算寫的 `system:scope_cleared` 列。它不再走 FR-021 末列「`system:*` 一律交付」，改依自己的確定目標（寫入時 `targetId` 是主機，`target_via` 是 `explicit`）走 FR-021 的其他列：範圍內 `deliver`／`in-scope`；範圍外與宣告的排除 `withhold`／`out-of-scope`；勾「這次包含範圍外」時 `deliver`／`included-this-export`（與裁定 23 一致）；專案沒有設範圍時 `ask`。
+
+不涵蓋，照舊：
+
+- **別的 `system:*` 列**：摘要列 `scope_recomputed`（裁定 21 已拿掉主機名稱）與其他系統列仍一律交付。
+- **外部工具寄來、帶 `scope_cleared` 子類型的 `marker` 列**：仍是標記，照 FR-021 末列交付。裁定問的是範圍重算自己寫的列。
+- **既有的列**：判斷在交付時做，不改寫任何已寫入的列。
+
+### 怎麼做的
+
+`src/core/delivery/state.ts` 的 `deliveryOf`：不是推導列的列，若是 `system:scope_cleared`，就不給「系統列一律交付」的通行。判斷 `scope_cleared` 的比較從 `scope-observation-standing.ts` 原有的一處抽成 `isScopeClearedRecord`，判斷 `system` 的比較從 `selectors.ts` 原有的一處抽成 `isSystemRow`，所以種類字面值的計數沒有增加（`agentType` 的比較少一個）。spec 的 FR-021 表下加註記，新增 Q21 的列並記上裁定，修訂表加 S33。
