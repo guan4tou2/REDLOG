@@ -14,6 +14,7 @@ import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import type { ScopeInForce } from './config'
 import type { DeliverySummary } from './delivery/deliver'
+import type { QuestionGroup } from './delivery/groups'
 import type { ChainHead } from './delivery/record'
 
 /**
@@ -409,6 +410,9 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   /** The last chained row at the plan's basis; the seal needs it. */
   chainHead: ChainHead | null
   selectedEventIds: readonly string[]
+  /** The rows nobody has answered for, in the groups they are put in (FR-026).
+   *  Main-side only: the ids stay behind, and the fingerprint does not cover it. */
+  questions: readonly QuestionGroup[]
   selectedEvidenceDigest: string
   attachmentDigest: string
   policyFingerprint: string
@@ -485,6 +489,7 @@ interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeF
   chainHead: ChainHead | null
   attachments?: readonly ExportAttachment[]
   selectedEventIds: string[] | readonly string[]
+  questions?: readonly QuestionGroup[]
   selectedEvidenceDigest?: string
   attachmentDigest?: string
   policyFingerprint?: string
@@ -537,6 +542,7 @@ export function createExportPlan(
     chainHead: input.chainHead,
     attachments: Object.freeze([...(input.attachments ?? [])]),
     selectedEventIds: Object.freeze(selectedEventIds),
+    questions: Object.freeze([...(input.questions ?? [])]),
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
     attachmentDigest: input.attachmentDigest ?? '',
     policyFingerprint: input.policyFingerprint ?? '',
@@ -593,14 +599,21 @@ export class ExportPlanRegistry {
     }
   }
 
-  claim(planId: string, projectId: string): ExportPlanClaim {
+  /** The checks of `claim`, without spending the plan: answering a question
+   *  reads the plan and leaves it for the export that follows. */
+  peek(planId: string, projectId: string): ExportPlanClaim {
     const entry = this.plans.get(planId)
     if (!entry) return { ok: false, error: 'plan-not-found' }
     if (this.now() > entry.plan.expiresAt) return { ok: false, error: 'plan-expired' }
     if (entry.plan.projectId !== projectId) return { ok: false, error: 'project-changed' }
     if (entry.used) return { ok: false, error: 'plan-already-used' }
-    entry.used = true
     return { ok: true, plan: entry.plan }
+  }
+
+  claim(planId: string, projectId: string): ExportPlanClaim {
+    const peeked = this.peek(planId, projectId)
+    if (peeked.ok) this.plans.get(planId)!.used = true
+    return peeked
   }
 
   clear(): void {

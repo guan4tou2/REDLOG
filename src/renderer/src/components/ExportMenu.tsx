@@ -60,11 +60,16 @@ interface ExportDraft {
   includeOutOfScope: boolean
   excludeAttachments: string[]
   includeAttachments: string[]
+  /** Question groups the operator split by terminal (FR-026). */
+  splitGroups: string[]
 }
 
 interface PendingExport {
   label: string
   request: ExportRequest
+  /** How the question groups are put; not part of the request, which the
+   *  manifest carries. */
+  splitGroups: string[]
 }
 
 function fmtBytes(n: number | null): string {
@@ -218,16 +223,83 @@ function withheldLine(
   })
 }
 
+type PlanQuestion = ResolvedExportPlan['questions'][number]
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+/** A group's key as the operator reads it: the program, the host, the file
+ *  kind or the action as it is, an AI session by its first eight characters.
+ *  A split group (`<key>@<session>`) says which terminal after the label. */
+function questionLabel(key: string, split: readonly string[], t: Translate): { label: string; session: string | null } {
+  const base = split.find((s) => key.startsWith(`${s}@`)) ?? null
+  const own = base ?? key
+  const value = own.slice(own.indexOf(':') + 1)
+  return {
+    label: own.startsWith('ai:') ? t('export.questions.aiSession', { id: value.slice(0, 8) }) : value,
+    session: base === null ? null : key.slice(base.length + 1, base.length + 9)
+  }
+}
+
+/** One line per group of rows nobody has answered for (FR-026). Module scope so
+ *  the buttons keep focus across re-resolves. */
+function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
+  questions: PlanQuestion[]
+  split: readonly string[]
+  onAnswer: (key: string, decision: 'deliver' | 'withhold') => void
+  onSplit: (key: string) => void
+  disabled: boolean
+  t: Translate
+}): JSX.Element {
+  return (
+    <ul data-testid="export-questions" className="px-3 py-0.5">
+      {questions.map((q) => {
+        const { label, session } = questionLabel(q.key, split, t)
+        return (
+          <li key={q.key} data-testid="export-question" className="flex items-center justify-between gap-3 text-xs py-0.5">
+            <span className="min-w-0 flex-1 truncate text-redlog-text-dim" title={q.key}>
+              {label}
+              {session !== null && <span className="ml-1.5 font-mono text-redlog-text-faint">{session}</span>}
+              {q.sessions === 1 && q.hint !== null && <span className="ml-1.5 text-redlog-text-faint">{q.hint}</span>}
+            </span>
+            <span className="font-mono tabular-nums text-redlog-text">{q.count}</span>
+            {q.sessions > 1 && (
+              <span className="flex items-center gap-1.5 text-redlog-text-faint">
+                {t('export.questions.sessions', { count: q.sessions })}
+                <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onSplit(q.key)}>
+                  {t('export.questions.split')}
+                </Button>
+              </span>
+            )}
+            <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onAnswer(q.key, 'deliver')}>
+              {t('export.questions.deliver')}
+            </Button>
+            <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onAnswer(q.key, 'withhold')}>
+              {t('export.questions.withhold')}
+            </Button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** The inclusion section (FR-031): where every examined row stands, and the one
  *  choice the operator has — whether out-of-scope rows leave this time. The
  *  out-of-scope row and its checkbox stay after ticking; the number does not
  *  change (S19). Module scope so the checkbox keeps focus across re-resolves. */
-function InclusionSection({ counts, includeOutOfScope, onIncludeOutOfScope, disabled, t }: {
+function InclusionSection({ counts, questions, split, questionsOpen, answerError, onToggleQuestions, onAnswer, onSplit,
+  includeOutOfScope, onIncludeOutOfScope, disabled, t }: {
   counts: ResolvedExportPlan['counts']
+  questions: PlanQuestion[]
+  split: readonly string[]
+  questionsOpen: boolean
+  answerError: string | null
+  onToggleQuestions: () => void
+  onAnswer: (key: string, decision: 'deliver' | 'withhold') => void
+  onSplit: (key: string) => void
   includeOutOfScope: boolean
   onIncludeOutOfScope: (v: boolean) => void
   disabled: boolean
-  t: (key: string, vars?: Record<string, string | number>) => string
+  t: Translate
 }): JSX.Element {
   return (
     <div data-testid="export-inclusion">
@@ -251,7 +323,25 @@ function InclusionSection({ counts, includeOutOfScope, onIncludeOutOfScope, disa
           </span>
         </div>
       )}
-      <PreviewRow label={t('export.inclusion.unanswered')} value={counts.unanswered} warn />
+      {counts.unanswered > 0 ? (
+        <>
+          <Button size="compact" level="quiet" type="button" aria-expanded={questionsOpen} onClick={onToggleQuestions}
+            className="w-full justify-between !border-transparent !px-3 !py-0.5 !font-normal">
+            <span className="text-amber-500">{t('export.inclusion.unanswered')}</span>
+            <span className="font-mono tabular-nums text-amber-500">{counts.unanswered}</span>
+          </Button>
+          {questionsOpen && (
+            <>
+              <QuestionList questions={questions} split={split} onAnswer={onAnswer} onSplit={onSplit} disabled={disabled} t={t} />
+              {answerError !== null && (
+                <p data-testid="export-answer-error" role="alert" className="px-3 py-0.5 text-xs text-red-400">
+                  {t('export.questions.notRecorded')} <span className="font-mono text-redlog-text-faint">{answerError}</span>
+                </p>
+              )}
+            </>
+          )}
+        </>
+      ) : null}
       <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn />
       <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn />
       <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn />
@@ -277,7 +367,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       const saved = localStorage.getItem(FORMAT_KEY)
       if (saved === 'json' || saved === 'ndjson' || saved === 'bundle') format = saved
     } catch { /* remembering a format is optional */ }
-    return { format, range: 'all', scrubPii: false, includeOutOfScope: false, excludeAttachments: [] as string[], includeAttachments: [] as string[] }
+    return { format, range: 'all', scrubPii: false, includeOutOfScope: false, excludeAttachments: [] as string[], includeAttachments: [] as string[], splitGroups: [] as string[] }
   })
   // Freeze the declarative selection, never the currently loaded row ids.
   // Live view changes behind the dialog must not change what is reviewed.
@@ -299,6 +389,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const [resolvedPlan, setResolvedPlan] = useState<ResolvedExportPlan | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  // Kept here, above the rows a re-resolve replaces, so an answer does not fold the list.
+  const [questionsOpen, setQuestionsOpen] = useState(false)
+  const [answering, setAnswering] = useState(false)
+  const [answerError, setAnswerError] = useState<string | null>(null)
   // A failed run keeps the dialog and its preview (UI/UX audit F12): closing
   // on failure threw away exactly what the operator had just reviewed.
   const [runError, setRunError] = useState<string | null>(null)
@@ -312,11 +406,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     void window.redlog.data.exportDestination?.().then((dir) => { if (sequence === previewSequence.current) setDefaultDir(dir) }).catch(() => {})
     setPending(p)
     setRunError(null)
+    setAnswerError(null)
     setPreviewLoading(true)
     setResolvedPlan(null)
     setPreviewError(null)
     try {
-      const resolved = await window.redlog.data.resolveExportPlan(p.request)
+      const resolved = await window.redlog.data.resolveExportPlan(p.request, { splitGroups: p.splitGroups })
       if (!resolved.ok) throw new Error(resolved.error)
       // The plan IS the preview. This used to be reshaped into an
       // `ExportPreview` whose `hasScope`, `screenshotEvents` and `snapshot`
@@ -346,7 +441,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
 
   const updateDraft = (next: typeof draft): void => {
     setDraft(next)
-    const p = { label: t(next.range === 'all' ? 'export.all' : 'export.current'), request: requestFor(next) }
+    const p = { label: t(next.range === 'all' ? 'export.all' : 'export.current'), request: requestFor(next), splitGroups: next.splitGroups }
     if (next.range === 'current' && selection.current?.disabledReason) {
       ++previewSequence.current
       setPending(p)
@@ -389,7 +484,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setResultWarning(false)
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
   }
 
   // The Evidence page's Export button asks for this dialog by event, so the
@@ -444,6 +539,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setResolvedPlan(null)
     setPreviewError(null)
     setRunError(null)
+    setAnswerError(null)
+    setQuestionsOpen(false)
     setOpen(false)
   }
 
@@ -494,6 +591,30 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       })
     } finally {
       if (live.current) setBusy(false)
+    }
+  }
+
+  // An answer writes a mark, which makes this plan stale: resolve a new one
+  // with the same draft (FR-035). A refusal is not an export failure: it says
+  // under the list that nothing was recorded, and resolves again, because the
+  // groups shown may be out of date.
+  const answerQuestion = async (key: string, decision: 'deliver' | 'withhold'): Promise<void> => {
+    if (!pending || !resolvedPlan) return
+    setAnswering(true)
+    setAnswerError(null)
+    let refused: string | null = null
+    try {
+      const result = await window.redlog.delivery.answer({ planId: resolvedPlan.id, key, decision })
+      if (!result.ok) refused = result.error
+    } catch (e) {
+      refused = String((e as Error)?.message ?? e)
+    }
+    try {
+      if (!live.current) return
+      await loadPreview(pending)
+      if (live.current) setAnswerError(refused)
+    } finally {
+      if (live.current) setAnswering(false)
     }
   }
 
@@ -697,9 +818,16 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                     <PreviewRow label={t('export.preview.total')} value={resolvedPlan.counts.examined} />
                     <InclusionSection
                       counts={resolvedPlan.counts}
+                      questions={resolvedPlan.questions ?? []}
+                      split={draft.splitGroups}
+                      questionsOpen={questionsOpen}
+                      answerError={answerError}
+                      onToggleQuestions={() => setQuestionsOpen(open => !open)}
+                      onAnswer={(key, decision) => void answerQuestion(key, decision)}
+                      onSplit={key => updateDraft({ ...draft, splitGroups: [...draft.splitGroups, key] })}
                       includeOutOfScope={draft.includeOutOfScope}
                       onIncludeOutOfScope={includeOutOfScope => updateDraft({ ...draft, includeOutOfScope })}
-                      disabled={busy || previewLoading}
+                      disabled={busy || previewLoading || answering}
                       t={t}
                     />
                     <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.redacted} />

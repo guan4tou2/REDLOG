@@ -52,7 +52,7 @@ function measured(request: ExportRequest) {
   walks.marks = 0
   walks.narrowed = 0
   const plan = buildExportPlan(planProject(fixture.dir) as never, request)
-  return { starts: walks.starts, pages: walks.pages, marks: walks.marks, narrowed: walks.narrowed, full: walks.starts - walks.marks - walks.narrowed, included: plan.counts.included, examined: plan.counts.examined }
+  return { starts: walks.starts, pages: walks.pages, marks: walks.marks, narrowed: walks.narrowed, full: walks.starts - walks.marks - walks.narrowed, included: plan.counts.included, examined: plan.counts.examined, unanswered: plan.counts.unanswered }
 }
 
 describe('the export plan reads the snapshot a fixed number of times for the event formats', () => {
@@ -60,16 +60,26 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     ['json', { format: 'json' }],
     ['ndjson, masked', { format: 'ndjson', includeOutOfScope: false }],
     ['timeline, range', { format: 'timeline', subset: { kind: 'time-range', since: 1000, before: 3000 } }],
-    ['har', { format: 'har' }],
     ['json, scrubbed', { format: 'json', scrubPii: true }]
-  ] satisfies Array<[string, ExportRequest]>)('%s: three walks, and every figure rides the selection walk', (_name, request) => {
-    const { starts, marks, included } = measured(request)
+  ] satisfies Array<[string, ExportRequest]>)('%s: three walks, one more for the question groups, and every figure rides the selection walk', (_name, request) => {
+    const { starts, marks, included, unanswered } = measured(request)
     expect(included).toBeGreaterThan(0)
     // 1. the delivery marks (`readDeliveryMarks`, system rows of the chain)
     // 2. `deliver()`'s judging snapshot: every row at the basis, cut down
     //    (`loadDeliveryRequest`)
     // 3. the selection, which every figure and the digest fold into
+    // 4. the selection again, for the question groups (Spec 077 FR-025): the
+    //    rows of walk 3 are spent, and only a plan with rows nobody has
+    //    answered for asks. This fixture has such rows (targetless commands).
     // The figures themselves add no walk.
+    expect(unanswered).toBeGreaterThan(0)
+    expect(starts).toBe(4)
+    expect(marks).toBe(1)
+  })
+
+  it('har: three walks, because the plan has nothing unanswered to put in groups', () => {
+    const { starts, marks, unanswered } = measured({ format: 'har' })
+    expect(unanswered).toBe(0)
     expect(starts).toBe(3)
     expect(marks).toBe(1)
   })
@@ -80,10 +90,11 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     })()
     const { starts, pages, included, examined } = measured({ format: 'ndjson' })
     expect(included).toBeGreaterThan(1300)
-    expect(starts).toBe(3)
-    // One page for the marks, then the judging snapshot and the selection each
-    // page the same rows at 512 a page (this project has no row outside the selection).
-    expect(pages).toBe(1 + 2 * Math.ceil(examined / 512))
+    expect(starts).toBe(4)
+    // One page for the marks, then the judging snapshot, the selection and the
+    // selection again for the question groups each page the same rows at 512 a
+    // page (this project has no row outside the selection).
+    expect(pages).toBe(1 + 3 * Math.ceil(examined / 512))
   })
 
   it('a HAR of the HTTP view adds only the walk its stream-only-flow count needs', () => {
@@ -108,12 +119,13 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     // (screenshot targets, cast sources, cast attribution, cast references,
     // body refs, artifacts; found by naming each caller, `export-attachments.ts`
     // :328 :357 :373 :383 :419 :441) + 2 by the counts (screenshot/body refs,
-    // then artifacts) = 12. The withheld read
+    // then artifacts) + 1 for the question groups (the fixture has rows
+    // nobody has answered for) = 13. The withheld read
     // replaced the screenshot-only one it used to make, so the total did not
     // move; the fixture has marks, so that read is the whole snapshot here and
     // the case below pins what a project without marks pays instead. The old
     // plan made 15 here.
-    expect(bundle.starts).toBe(12)
+    expect(bundle.starts).toBe(13)
     expect(bundle.starts).toBeGreaterThan(ndjson.starts)
   })
 

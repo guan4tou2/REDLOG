@@ -11,7 +11,7 @@ import { writeApprovedHar } from './har-export-stream'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
 export type ExportTask =
-  | { kind: 'plan'; project: ProjectMeta; request: ExportRequest }
+  | { kind: 'plan'; project: ProjectMeta; request: ExportRequest; splitGroups?: readonly string[] }
   | { kind: 'validate'; project: ProjectMeta; plan: ExportPlan }
   | { kind: 'bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts; approvedPlan?: ExportPlan; attachmentDigest: string }
   | { kind: 'har'; project: ProjectMeta; outDir: string; options: NonNullable<Parameters<typeof exportHar>[0]>; approvedPlan?: ExportPlan }
@@ -29,7 +29,7 @@ export type ExportTaskResult = { plan: ExportPlan } | { validation: ReturnType<t
  * A bundle's seal is the one chained write an export makes; the worker passes
  * `sealWriter` to have main make it. In-process the default writes it here. */
 export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWriter } = {}): ExportTaskResult {
-  if (task.kind === 'plan') return { plan: buildExportPlan(task.project, task.request) }
+  if (task.kind === 'plan') return { plan: buildExportPlan(task.project, task.request, { splitGroups: task.splitGroups }) }
   if (task.kind === 'validate') return { validation: validateExportSources(task.project, task.plan) }
   if (task.kind === 'logged-digest') return { loggedDigest: loggedTierDigest(task.loggedMaxRowId) }
   if (task.kind === 'direct-bundle') {

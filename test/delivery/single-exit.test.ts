@@ -1243,6 +1243,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    it is no-event-content, below. ──────────────────────────────────────
   'artifacts:add': 'capture',
   'artifacts:addDropped': 'capture',
+  'delivery:answer': 'capture',
   'delivery:setExcluded': 'capture',
   'marker:amend': 'capture',
   'marker:create': 'capture',

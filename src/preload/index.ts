@@ -184,6 +184,8 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>
   },
   delivery: {
+    answer: (input: { planId: string; key: string; decision: 'deliver' | 'withhold' }) =>
+      ipcRenderer.invoke('delivery:answer', input) as Promise<{ ok: true; marks: number } | { ok: false; error: string }>,
     setExcluded: (eventId: string, excluded: boolean) =>
       ipcRenderer.invoke('delivery:setExcluded', eventId, excluded) as Promise<boolean | null>,
     isExcluded: (eventId: string) =>
@@ -276,7 +278,7 @@ const api: RedLogAPI = {
     }
   },
   data: {
-    resolveExportPlan: (request: ExportRequest) => ipcRenderer.invoke('data:resolveExportPlan', request),
+    resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => ipcRenderer.invoke('data:resolveExportPlan', request, options),
     executeExportPlan: (input: { planId: string; destDir?: string }) => ipcRenderer.invoke('data:executeExportPlan', input),
     recentExport: () => ipcRenderer.invoke('data:recentExport'),
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,

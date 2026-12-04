@@ -14,6 +14,8 @@
 //
 //   writeDeliveryMark  one row, refused unless the reader will understand it
 //                      exactly as written
+//   writeAnswerMarks   the rows of one answer to a question group, in one
+//                      transaction
 //   readDeliveryMarks  every such row of the open project, in chain order
 //
 // It does not decide what a mark means (`state.ts`), does not resolve a selector
@@ -36,10 +38,9 @@
 // A mark that covers nothing, or that names more rows than one row may carry,
 // is not written at all rather than written and ignored: the chain is the
 // evidence, and a row that says nothing is a row a reviewer has to explain.
-// FR-003's split into several rows linked by `batch` is the answer for a
-// selector that is too large, and it is not built here — it arrives with the
-// first caller that can produce that many: T018's "every row of the current
-// filter" selection.
+// FR-003's split into several rows linked by `batch` is `writeAnswerMarks`,
+// the answer to a question group; `writeDeliveryMark` itself still refuses a
+// selector that is too large.
 //
 // ── Where it is called from ────────────────────────────────────────────────
 //
@@ -51,9 +52,11 @@
 // reader's other caller is the loader that builds `deliver`'s request (T013,
 // T014); its name is in `scripts/architecture-allowlist.json` until that lands.
 
+import { randomUUID } from 'node:crypto'
 import { ingestEvent } from '../ingest'
 import { queryEventsPage } from '../db/event-queries'
-import { getReadonlyDB } from '../db/index'
+import { getDB, getReadonlyDB } from '../db/index'
+import { invalidateChainHeadCache, resetEventCountCache } from '../db/events'
 import type { ExportSnapshot } from '../export-plan'
 import { rowToEvent, type RedLogEvent } from '../db/event-types'
 import { judgingRow, type JudgingRow } from './judging-row'
@@ -72,9 +75,9 @@ export interface DeliveryMarkInput {
 }
 
 /** The most ids one mark row may name (FR-003). A selector over more rows is
- *  split into several rows linked by `batch`; that split is T018's, and until it
- *  exists the writer refuses rather than writing a row the reader would accept
- *  but the spec does not. */
+ *  split into several rows linked by `batch` (`writeAnswerMarks`); the writer
+ *  itself refuses one, rather than writing a row the reader would accept but the
+ *  spec does not. */
 export const MAX_MARK_IDS = 5000
 
 /** An `ids` selector as S14 requires it stored: no `query`. The query string is
@@ -147,6 +150,43 @@ export function writeDeliveryMark(
     throw new Error('writeDeliveryMark: the row was not written')
   }
   return event
+}
+
+/** The operator's answer to one question group (FR-026): one `answer` mark over
+ *  the group's ids, or — past `MAX_MARK_IDS` — several, in the order the ids
+ *  were given, each carrying the same `batch` (FR-003). One chunk carries no
+ *  `batch`. Returns how many mark rows were written, or null when a write was
+ *  refused, in which case none is kept.
+ *
+ *  The writes are one better-sqlite3 transaction: `ingestEvent` is synchronous,
+ *  so a refusal part-way rolls the earlier chunks back instead of leaving half
+ *  an answer. A rollback is not seen by `insertEvent`'s chain-head and count
+ *  caches, so both are dropped on that path, as `scope-recompute-run.ts` does. */
+export function writeAnswerMarks(
+  ids: readonly string[],
+  decision: 'deliver' | 'withhold',
+  who: { engagementId: string; operatorId: string }
+): number | null {
+  if (ids.length === 0) return null
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += MAX_MARK_IDS) chunks.push(ids.slice(i, i + MAX_MARK_IDS))
+  const batch = chunks.length > 1 ? randomUUID() : undefined
+  try {
+    getDB().transaction(() => {
+      for (const chunk of chunks) {
+        writeDeliveryMark({
+          decision,
+          reason: 'answer',
+          selector: { t: 'ids', ids: chunk, ...(batch === undefined ? {} : { batch }) }
+        }, who)
+      }
+    })()
+    return chunks.length
+  } catch {
+    invalidateChainHeadCache()
+    resetEventCountCache()
+    return null
+  }
 }
 
 /** Every `system:delivery_mark` row of the open project, in chain order, as

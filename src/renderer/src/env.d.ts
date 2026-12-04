@@ -80,6 +80,8 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
     partialHttpFlowsOutside?: number
   }
   attachments: ExportAttachmentRow[]
+  /** The rows nobody has answered for, in groups; no ids. */
+  questions: Array<{ key: string; count: number; sessions: number; hint: string | null }>
 }
 type ExportPlanResponse = { ok: true; plan: ResolvedExportPlan } | { ok: false; error: string }
 type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifactPath: string; counts: ResolvedExportPlan['counts']; warnings: string[]; delivery: import('../../core/export-delivery').ExportDelivery } | { ok: false; error: string; check?: string; planId?: string; fingerprint?: string }
@@ -303,6 +305,10 @@ interface RedLogAPI {
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
   }
   delivery: {
+    /** Answers one question group of a resolved plan with a delivery mark. The
+     *  plan is stale afterwards: resolve a new one. */
+    answer: (input: { planId: string; key: string; decision: 'deliver' | 'withhold' }) =>
+      Promise<{ ok: true; marks: number } | { ok: false; error: string }>
     /** Writes a delivery mark for the row: `true` withholds it, `false` clears.
      *  Resolves to the state the marks now give, or null when nothing was written. */
     setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
@@ -394,7 +400,7 @@ interface RedLogAPI {
     onVerify: (cb: (report: import('../../core/http-verify').HttpVerifyReport) => void) => () => void
   }
   data: {
-    resolveExportPlan: (request: ExportRequest) => Promise<ExportPlanResponse>
+    resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
     executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
     /** The project's default exports folder, or null with no project open. */

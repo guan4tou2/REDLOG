@@ -4,6 +4,7 @@ import { exportScopePolicy } from './export-config'
 import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
 import { loadDeliveryRequest } from './delivery/load'
 import { deliveryMarkSince } from './delivery/marks'
+import { questionGroups } from './delivery/groups'
 import { deliveryOf } from './delivery/state'
 import type { RedLogEvent } from './db/event-types'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
@@ -73,7 +74,11 @@ export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: Exp
   return { ids, attachmentVerdict: attachmentVerdict(loaded), summary }
 }
 
-export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest): ExportPlan {
+/** `options.splitGroups` is how the question groups are put to the operator
+ *  (FR-026), not part of the request: the request travels in the manifest and
+ *  the fingerprint, and a split key must reach neither. Strings only,
+ *  de-duplicated by the set. */
+export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest, options: { splitGroups?: readonly string[] } = {}): ExportPlan {
   const request = normalizeExportRequest(rawRequest)
   const capabilities = capabilitiesFor(request.format)
   if (request.scrubPii && !capabilities.piiScrubbing) {
@@ -125,6 +130,14 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   }
   if (!delivery) throw new Error('buildExportPlan: delivery gave no summary')
   const summary: DeliverySummary = delivery
+  // The rows nobody has answered for, put to the operator in groups (FR-025).
+  // `loaded.rows` is spent by the walk above, so this reads the selection once
+  // more with the same snapshot, marks and scope — and only when something is
+  // unanswered.
+  const questions = summary.withheld.unanswered > 0
+    ? questionGroups({ ...loaded, rows: iterateExportSelection(request, snapshot, scope) },
+      { split: new Set((options.splitGroups ?? []).filter((key) => typeof key === 'string')) })
+    : []
   // The bundle's attachment listing still reads the selected Events more than
   // once (it resolves casts from one pass before attributing them in another),
   // so only the bundle keeps this re-walk.
@@ -203,6 +216,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     chainHead: loaded.chainHead,
     attachments,
     selectedEventIds,
+    questions,
     selectedEvidenceDigest: evidence.done().digest,
     attachmentDigest: request.format === 'bundle' ? exportAttachmentDigest(project.path, attachments) : '',
     policyFingerprint: fingerprintValue(cfg)
