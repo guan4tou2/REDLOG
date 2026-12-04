@@ -115,9 +115,11 @@
 
 ## Phase 2 — 待確認就地分組回答；規則（修訂 S3：原標題另有「私人終端機」）
 
-- [ ] T030 [P] `test/fixtures/delivery/engagement-a.ndjson`（2,000 列）、`engagement-a-day2.ndjson`（+500）與標註；`scripts/measure-delivery-questions.mjs`（plan D15）。RED：門檻（SC-003）。
+- [x] T030 [P] `test/fixtures/delivery/engagement-a.ndjson`（2,000 列）、`engagement-a-day2.ndjson`（+500）與標註；`scripts/measure-delivery-questions.mjs`（plan D15）。RED：門檻（SC-003）。
+  > **完成（2026-12-04；裁定 27，修訂 S40）**：樣本由 `test/fixtures/delivery/generate-engagement-a.mjs` 產生（另有範圍檔 `engagement-a.scope.json`），`test/delivery/question-measure.test.ts` 量並斷言，腳本印出三個數字。第一次量測 42／6／50。裁定 27：第一次的門檻不計每一列都是 `dns` 列的組，量到 25（綠）；第二次 6（綠）；分錯 50 列，`it.fails`，等 T104。
 - [ ] T031 `src/core/delivery/groups.ts`（FR-025）；「依終端機分開」。
   > **進度（2026-12-04，切片 9；spec 修訂 S29）：FR-025 的八種鍵做了五種，沒有呼叫者，所以不打勾。** `src/core/delivery/groups.ts` 的 `questionGroups(request, { split? })`：單位是操作；鍵 `ai:`、`host:`、`cmd:`、`file:`、`kind:`；每組帶 `key`、`ids`、`sessions`、`hint`；依列數與鍵排序；「依終端機分開」。四個既有模組各多一個 export：`deliveryContext`（`deliver.ts`）、`hostGroupOf`（`scope-evaluator.ts`）、`firstSimpleCommand`（`target-extractor.ts`）、`programName`（`terminal-class.ts`）。`test/delivery/groups.test.ts` 35 案；`load.test.ts` 多一案，從專案載入之後分組。**還沒有的三種鍵**：`rule:`（T037 加規則時一起加）、`conflict:`（T060）、`remote:`（今天沒有 producer 寫 `remote:*`，也沒有任務）。呼叫者是 T032。allowlist 多 `questionGroups` 一項，少 `determinedTarget` 一項：`groups.ts` 用到它，gate 要求移除對不上的項目；它上線的呼叫者仍然要等 T032。分組好不好（問題數、分組錯誤的列數，SC-003）還沒有量，那是 T030。
+- [ ] T104 [P]（修訂 S40，裁定 27）降低問題組的分錯：在 `engagement-a` 上，依組回答後與標註不一致的列 ≤ 20（SC-003 的第三個數字；第一次量測 50）。量到的成因：同一個程式同時用在工作與雜事，成了一個 `cmd:` 組（`python3` 20 列、`cat` 14、`vim` 14）；工作的 AI 工作階段裡一則私人提問（2 列）。完成時 `test/delivery/question-measure.test.ts` 的 `it.fails('T104: …')` 改回一般案例。分組的改動會讓 FR-025 的鍵不同，動手前先寫設計並問擁有者。
 - [ ] T032 [US2] `ExportMenu.tsx`：待確認行展開為問題組（FR-026、FR-035）；回答寫 `delivery_mark{reason:'answer'}` 並重新解析計畫。
 - [ ] T033 [US8] `src/core/delivery/rules.ts`：排除規則兩層（修訂 S10）：專案層在 `delivery.rules[]`（`action: deliver | withhold`），機器層在 `delivery.excludeRules[]`（修訂 S4，原 `personal.rules[]`；機器層的過渡：073 Phase 4 前存在 `~/.redlog/delivery-exclude-rules.json`，0600，073 落地時搬入，不留兩份）、專案層 `delivery.rules[]`；`since`；`system:delivery_rule`（FR-020、FR-023、FR-024）。「以後一律」勾選（FR-013）。（修訂 S13，R27）`match.kind` 的 `path`：本機 shell 指令列的 `cwd` 與本機 AI 列的工作路徑，以路徑區段為單位的前綴；RED 先寫 US8 情境 9 與「`/a/b` 不符合 `/a/bc`」「遠端 hook 的列不符合」兩個向量。spec Q9 裁定前，`system:delivery_rule` 的 `pattern` 照 FR-024 現有條文。
   > **註記（2026-12-04，T002 完成時；修訂 S39）**：T002 的產生器（`test/delivery/no-withheld-world.ts`）今天沒有規則，因為規則還不存在。這個任務實作規則時，把兩層的規則加進產生器，oracle 照 FR-004 (3a)、(3b) 判，T002 的每一個出口跟著多跑規則扣下的列。
@@ -134,6 +136,7 @@
   > **Superseded（2026-11-13，修訂 S3）**：私人終端機取消，本任務不做。
 - [ ] T036 刪除 076 FR-050／T071 計畫中的 `private` 動詞與 hook 中的 `redlog private`（若已實作）；協調者修改 071／073／076 的條文後執行（R11）。（修訂 S3）也包括終端機狀態檔的停止原因 `private` 與它在 hook、relay、`terminal-enrollment.ts` 中的分支（若已實作）；071／073／075／076 的指標已加。
 - **Gate**：SC-003 的三個數字在 CI 印出且達標；決策表含規則的格全綠。
+  > **註記（2026-12-04，裁定 27；修訂 S40）**：「達標」照裁定 27 讀：第一個數字不計每一列都是 `dns` 列的組。第三個數字（分錯）是 `it.fails`，等 T104，所以這個 Gate 在 T104 之前不成立。三個數字由 `question-measure.test.ts` 每次印進 CI 紀錄。
 
 ## Phase 3 — Stub 與 bundle 的唯一格式
 
