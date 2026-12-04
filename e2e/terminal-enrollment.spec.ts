@@ -57,9 +57,11 @@ const postCommand = async (source: string, command: string, extra: Record<string
   // And it is in the record, with the `source` that was sent. The card is a
   // reader; if the row is not there, the card is not what is wrong.
   await expect.poll(async () => {
-    const events = await fetch(`${base}/api/events?limit=200`, {
-      headers: { authorization: `Bearer ${token}` }
-    }).then((r) => r.json()) as { events: Array<{ data?: Record<string, unknown> }> }
+    // The app's own query, not the REST API: the API withholds a row nobody has
+    // answered for (Spec 077 FR-112), and this poll asks whether it was recorded.
+    const events = { events: await page.evaluate(() => (window as unknown as {
+      redlog: { events: { query: (o: { limit: number }) => Promise<Array<{ data?: Record<string, unknown> }>> } }
+    }).redlog.events.query({ limit: 200 })) }
     return events.events.filter((e) =>
       String(e.data?.command ?? '') === command && e.data?.source === source).length
   }, { timeout: 15_000, message: `no row for "${command}" with source "${source}"` })
