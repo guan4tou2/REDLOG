@@ -108,8 +108,21 @@ const ROOT = path.join(__dirname, '..', '..')
 //   target), db/stored-links.ts's probe, and the partial index in db/index.ts
 //   that the probe has to name for SQLite to use it (stored-links.test.ts
 //   asserts the plan). agent +3, 280 -> 283; subtype +4, 311 -> 315.
-const AGENT_BASELINE = 282
-const SUBTYPE_BASELINE = 315
+// 2026-12-05, Spec 077 T016 slice D5b: the API reads load the closure of the
+//   rows they answer about, and delivery/load.ts (`loadClosureRequest`) reads an
+//   operation's rows by the id that operation is keyed by. Each probe names its
+//   kind so that SQLite uses the partial index built for it (db/index.ts): a
+//   command's rows `agent_type = 'shell'` (idx_events_shell_command), a flow's
+//   logged rows `agent_type = 'scanner'` with the two `subtype IN (...)` lists
+//   (idx_events_logged_http_flow, idx_events_logged_stream_flows, repeated
+//   verbatim as har-export-stream.ts does), and a tool call's rows
+//   `agent_type = 'agent'` on the logged tier; the same word is read on the other
+//   tier of a command and of a flow, because the closure must not assume which
+//   tier an operation's rows sit in. The kinds are an access path and
+//   closure.ts filters what comes back by operationKey, but there is no registry
+//   yet to ask. agent +6, 282 -> 288; subtype +2, 315 -> 317.
+const AGENT_BASELINE = 288
+const SUBTYPE_BASELINE = 317
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

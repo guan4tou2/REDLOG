@@ -26,7 +26,7 @@
 
 import { takeExportSnapshot, type ExportScopeSnapshot, type ExportSnapshot } from '../export-plan'
 import type { DeliverableRow, DeliveryItem, DeliveryRequest, DeliverySummary } from './deliver'
-import { loadDeliveryRequest } from './load'
+import { loadClosureRequest, loadDeliveryRequest } from './load'
 import { recordDelivery, type ChainHead, type DeliveryBasis, type DeliveryResult } from './record'
 
 /** The request, the chain head it was loaded at, and the snapshot it was worked
@@ -35,10 +35,20 @@ export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { ch
 
 /** `deliver`'s request for rows that were already read. Takes the snapshot now,
  *  after the read, and never asks for rows the caller did not choose: a read
- *  never includes out-of-scope rows this time. */
-export function requestForRows<R extends DeliverableRow>(rows: readonly R[], scope: ExportScopeSnapshot): LoadedDelivery<R> {
+ *  never includes out-of-scope rows this time.
+ *
+ *  The judging snapshot is the closure of the rows asked for (`closure.ts`): a
+ *  read of 100 rows does not walk the project. `snapshot: 'whole'` keeps every
+ *  row of the project, for the one read whose answer carries a count over all of
+ *  them: the HAR file writes `deliver`'s whole summary, `marks` included, and
+ *  seals those bytes, so its `marks.selectorsUnresolvable` must describe the
+ *  project, as the planned HAR's does. */
+export function requestForRows<R extends DeliverableRow>(
+  rows: readonly R[], scope: ExportScopeSnapshot, options: { snapshot?: 'closure' | 'whole' } = {}
+): LoadedDelivery<R> {
   const basis = takeExportSnapshot()
-  return { ...loadDeliveryRequest({ rows, basis, scope, includeOutOfScope: false }), basis }
+  const load = options.snapshot === 'whole' ? loadDeliveryRequest : loadClosureRequest
+  return { ...load({ rows, basis, scope, includeOutOfScope: false }), basis }
 }
 
 /** What an API read answers with, besides the rows. */

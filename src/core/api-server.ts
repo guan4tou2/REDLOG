@@ -569,7 +569,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const requestEngagement = engagementId
       const scope = activeExportScope()
       const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
-      const loaded = requestForRows(rows, scope)
+      // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
+      const loaded = requestForRows(rows, scope, { snapshot: 'whole' })
       const answer = collectDelivery(loaded, deliver(loaded))
       // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
