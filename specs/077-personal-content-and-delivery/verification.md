@@ -1028,6 +1028,33 @@ PR：[#1029](https://github.com/guan4tou2/REDLOG/pull/1029)，草稿，2026-12-0
 - **Q19 的推論**（沒有設範圍的專案匯出 0 列）：還沒量。
 - Windows 與 Linux 上的時間：沒有量。
 
+### 切換：切片 D3ab、D3c、D6（T014、T032）
+
+提交：`39f57cd9`（D3ab）、`c63e6db3`（D3c，37 檔 +640／−504）、`5f937953`（D3c 的 CI 修正）、`f0eb6ca4`（D6）。
+
+| 檢查 | 結果 |
+|---|---|
+| D3ab：json／ndjson／timeline 與計畫的 HAR | 寫的是 `deliver` 交出的列；件數、證據摘要或交出列 id 的摘要跟計畫不同就拒絕。JSON 與 timeline 最後是頂層的 `delivery`，NDJSON 最後一行是 `{"_delivery": …}`，HAR 有 `log.comment` 與 `log._redlog.delivery`（FR-045）。它之前的位元組不變（等價 golden 不含這段再算雜湊） |
+| D3c：bundle 的兩條路徑 | 計畫路徑用計畫的 id；直接路徑（`POST /api/export/bundle`）自己在任務的快照上對兩層跑 `deliver`（`deliverWholeProject`，範圍是呼叫端的，不多讀一次設定），只留 id 與摘要。bundle 自己的側表排除、個人網域排除、範圍外遮蔽都刪掉 |
+| D3c：被清洗的 body | 換成 `deliver` 用的過渡遮蔽：交出替代值，不帶 `response_body_ref`，原本的 body 不再複製進 `http-bodies/`（D1 的兩個 `today:` 案例翻過來） |
+| D3c：附件跟著列走（FR-046） | 計畫的清單、驗證與 bundle 的兩條路徑用同一個判斷（`attachmentVerdict`）。一張截圖只要有一列指到它的截圖列被扣下，檔案就扣下，理由取那一列的（依序 do-not-export、cleared、out-of-scope、unanswered；personal-domain 輸給這四個）。之前計畫把列被扣下的截圖列成 `included`，bundle 也照樣複製：先寫測試看它失敗（`expected 'included' to be undefined`），再修 |
+| D3c：`omittedAttachments` | 仍然只列 bundle 裡的事件指到的附件。一個檔案自己的列被扣下，就不在 bundle 裡、也不宣告；`HEAD` 的 `bundle-export.ts:875` 本來就是這樣。給寫入者的說明裡要求宣告它，跟同一份說明對 http-bodies 的規則矛盾，錯在說明 |
+| D3c：重新產生的 fixture | provenance、depth 向量與 `basic-paths.golden.json`。產生器先寫一列 `answer` 註記涵蓋所有列，所以鏈上多一列（depth 向量走 9 列，不是 8 列）；產生器的差異只有這一段 |
+| D3c 的 CI | 三個 OS 的 unit 都只壞在 `test/export-plan-golden.test.ts` 的三個 bundle 案例：附件「包含」與「無歸屬」各少 1。fixture 的 `s1.png` 只被兩列範圍外的截圖列指到；golden 是 D2 時錄的，錄到的正是上面那個外洩。重錄後只動了四個欄位，新值等於 CI 上 D3c 算出的值。本機測試清單漏掉這個檔，因為它不提 bundle 寫入也不提附件清單 |
+| D6：問題組 | 有待確認的列時，`buildExportPlan` 再讀一次選取範圍、跑 `questionGroups`；沒有就不讀。組的 id 留在主行程，預覽只送鍵、列數、終端機數與提示。走訪次數：json 3 → 4，bundle 12 → 13（只在有待確認時） |
+| D6：「依終端機分開」 | 是解析計畫的選項，不是匯出請求的欄位：請求會寫進 bundle 的 manifest（`bundle-export.ts:850`），分組不能進到紀錄（`fold-is-display-only`）。寫入者第一版把它放進請求並替那個測試開例外，審查時改掉 |
+| D6：回答 | `delivery:answer` 讀計畫但不用掉它（`peek`），依鍵找組，`writeAnswerMarks` 寫 `delivery_mark{reason:'answer'}`：每列最多 5,000 個 id，超過時多列共用一個 `batch`（FR-003），全部在一個交易裡；寫入被拒就整個回滾。回答之後計畫過期，對話框立刻解析新的（FR-035）。回答被拒時在清單下方寫「沒有記下這個回答。」並重新解析，不是匯出失敗，不停用「匯出」 |
+| D6：回答怎麼計數 | 「交付」把那一組的列移到「範圍內」，「不交付」移到「已排除」（R30，`state.ts:290`）。回答的註記本身是會交付的鏈上列，所以「範圍內」與「總數」再多 1 |
+| D6：驗證 | 四個 gate 通過。沙箱外 210 個測試檔（掃樹測試、`test/delivery`、`test/extensions`、這次碰到的測試、所有呼叫 `buildExportPlan`／`resolveExportPlan` 或碰到 bundle 與附件的測試、連接埠與 PTY 檔）：204 個通過、6 個略過（pwsh、沒有建好的 renderer、效能測試），0 個失敗；3,076 個測試通過、152 個預期失敗 |
+
+「交付」的回答算進「範圍內」是協調者照 FR-031 的表格（「範圍內」＝`deliver` 的列）做的讀法，不是擁有者的裁定。US2 獨立測試 (c) 寫「『範圍內』或『已排除』不變而『交付』增」，兩處不一致；預覽沒有「交付」總數那一格，包含區段把「總數」分到各行，照 FR-031 才加得起來。已問擁有者，還沒有回答。
+
+沒有涵蓋的（這三片）：
+
+- **e2e**：只在 CI 跑。`export-do-not-export.spec.ts:234` 的前三步現在通過（被標記的指令文字不在 bundle、對照組的錄影帶到、被標記的錄影以 `contains-withheld` 宣告省略），第 4 步因為 spec 沒有範圍、對照組的 `id` 是待確認而失敗，跟紅單上其他幾個同一類，留給 e2e 修復那一片。
+- **CHK037 要重量**：D6 在有待確認時多走一次選取範圍。
+- **`writeAnswerMarks` 的發布**：`ingestEvent` 在交易裡就把列發布到事件匯流排；第二塊以後被拒而回滾時，已發布的第一塊不存在。今天每一塊通過的檢查跟第一塊相同，這種情況走不到；沒有做「提交後才發布」。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
