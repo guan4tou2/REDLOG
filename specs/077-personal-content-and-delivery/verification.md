@@ -917,6 +917,27 @@ PR：[#1024](https://github.com/guan4tou2/REDLOG/pull/1024)，2026-12-04。這�
 - **API 回應的 `excluded` 與 `delivery` 欄**（FR-045、FR-113）：T016 翻綠時一起寫。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。API 檔在 CI 需要 `listen`，`test/capabilities.json` 在三個作業系統都標 `required`，所以不會增加略過數。
 
+### 切片 12：T002 的切片 B2a，`POST /api/terminal/replay`（屬性測試）
+
+PR：[#1025](https://github.com/guan4tou2/REDLOG/pull/1025)，2026-12-04。這一節寫在合併之前。測試的提交 `886095a5`：`test/delivery/no-withheld-world.ts` 加上錄影（`WorldRow.extra`、`castLayout`、`asRecorded`、`seedRecording`、`recordedWorldArb`），`test/delivery/no-withheld-api.property.test.ts` 加上第六個出口 `replay`。紀錄在 spec 修訂 S38 與 `tasks.md` 的 T002。
+
+| 檢查 | 結果 |
+|---|---|
+| API 檔（沙箱外，真的 HTTP，埠 0，假的 HOME） | 6 案通過（六個正向對照）、6 案預期失敗（六個 `it.fails`，T016） |
+| 切片 A 的檔 | 8 案通過、6 案預期失敗，與加入錄影之前相同 |
+| 協調者的探針（暫時的檔，跑一次後刪掉）：property 的種子，10 個世界 | 錄影的指令 17 列，replay 全部回 200；被扣下的 14 列都被帶出：待確認 8、操作者排除 4、範圍外 2 |
+| 協調者的突變：`seedRecording` 的 `castPath` 移到 `casts/` 外 | replay 的兩案都失敗：正向對照失敗；`it.fails` 也失敗，因為錯誤不是 `WithheldLeak`。已還原 |
+| 型別（拋棄式 tsconfig，三個測試檔） | 第一版 2 個錯誤：`row.data` 的型別是 `JudgingData`，不能直接解構 `command`、`stdout`。寫入者照協調者寫的那一行改，之後 0 個 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加兩個屬性測試檔（本機，一次執行） | 161 個檔：156 個通過、5 個略過；2267 個測試通過、157 個預期失敗、28 個略過（比切片 B1 多 1 個通過、1 個預期失敗，就是 replay 的兩案） |
+
+沒有涵蓋的：
+
+- **切片 B2b**：附件跟著列走（T043）。
+- **被扣下的指令，replay 要怎麼回答**：T016 決定。adapter 今天接受 200 與 404。
+- **沒有位元組範圍的指令**：route 這時改用時間窗切 cast。世界裡每一列錄影的指令都有自己那一行的範圍，所以時間窗這條路沒有跑到。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。API 檔在 CI 需要 `listen`，`test/capabilities.json` 在三個作業系統都標 `required`，所以不會增加略過數。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
