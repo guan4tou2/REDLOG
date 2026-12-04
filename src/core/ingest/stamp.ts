@@ -35,9 +35,12 @@ export type IngestAuth = 'bearer' | 'mac' | 'in-process' | 'none'
  *  `explicit` the writer was handed a target; `operator-selected` the same, for
  *  an in-app action that passes the operator's selected target (in-process
  *  door only); `extracted` the target extractor found a host in a shell row's
- *  command; `command` a command_output chunk takes the target its command was
- *  filed under, and so does a companion or loot row derived from such a
- *  chunk; `none` the row has no target. */
+ *  command; `command` a row with no command text of its own takes the target
+ *  of the command it belongs to: a command_output chunk takes the target its
+ *  command was filed under, a `session_output` or `session_end` row takes the
+ *  target its session's `session_start` row was stored with (Spec 077 FR-022
+ *  item 3), and so does a companion or loot row derived from such a row;
+ *  `none` the row has no target. */
 export type TargetVia = 'explicit' | 'operator-selected' | 'extracted' | 'command' | 'none'
 
 /** Who wrote a row, as the receiver decided it when the row came in — never

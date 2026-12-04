@@ -423,6 +423,14 @@ function applySchema(): void {
   db.exec(`CREATE INDEX IF NOT EXISTS idx_events_shell_command_final
     ON events(json_extract(data, '$.command_id'))
     WHERE agent_type = 'shell' AND subtype = 'command_output' AND json_type(data, '$.final') = 'true'`)
+  // A session's start row, by the terminal id the recorder minted for it
+  // (Spec 077 FR-022 item 3): what a `session_output` or `session_end` row of
+  // that session reads its target from, when the row has none of its own
+  // (db/stored-links.ts storedSessionStart). Shell rows are all chained, so
+  // `events` only, and the index holds only start rows — one per session.
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_events_shell_session_start
+    ON events(json_extract(data, '$.terminalId'))
+    WHERE agent_type = 'shell' AND subtype = 'session_start'`)
   db.exec(`CREATE INDEX IF NOT EXISTS idx_events_logged_http_flow
     ON events_logged(json_extract(data, '$.flow_id'), timestamp DESC)
     WHERE agent_type = 'scanner' AND subtype IN ('http_request_start', 'http_response')`)

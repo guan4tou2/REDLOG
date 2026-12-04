@@ -130,6 +130,32 @@ export function storedOpenFlowStart(flowId: string): string | null {
   return start && answered < start.r ? start.id : null
 }
 
+/** The target the newest `session_start` row of session `terminalId` in the
+ *  open project was stored with, or null when there is no such row or it has
+ *  no target.
+ *
+ *  A `session_start` carries the command the session was started for, and the
+ *  extractor reads that command, so the row is stored with the target the
+ *  session was opened against. The rows that follow it (`session_output`,
+ *  `session_end`) carry no command and take that target from here. The key is
+ *  the terminal id as a string. A start row whose id was stored as a JSON
+ *  number does not answer: SQLite does not compare that number as equal to
+ *  the string bound here.
+ *
+ *  Sorted here, not by ORDER BY rowid, for the reason storedCommand gives: the
+ *  planner prefers idx_events_type and walks every shell row. In practice a
+ *  session has one start row; the newest is the answer if a recorder sent two. */
+export function storedSessionStart(terminalId: string): string | null {
+  const db = openWriter()
+  if (!db) return null
+  const rows = db.prepare(`SELECT rowid AS r, target_id FROM events
+    WHERE agent_type = 'shell' AND subtype = 'session_start' AND json_extract(data, '$.terminalId') = ?`)
+    .all(terminalId) as Array<{ r: number; target_id: string | null }>
+  let newest: { r: number; target_id: string | null } | null = null
+  for (const row of rows) if (!newest || row.r > newest.r) newest = row
+  return newest?.target_id ?? null
+}
+
 /** The connection ingest writes through: the rows it asks about are the ones
  *  it has just written. Null when no project is open — nothing to find. */
 function openWriter(): ReturnType<typeof getDB> | null {

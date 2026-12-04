@@ -712,6 +712,51 @@ CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 - 一處過時的註解：`deliver.ts` 檔頭的「Not in this slice」還寫三種系統列今天都不存在。`system:delivery_mark` 這一種已經有寫入函式，「一律交付」也做在 `state.ts`。合併後才看到；下一個動到那個檔的切片改。
 
+### 裁定 19 的修改：`GET /api/scope` 只回傳數量
+
+合併：[#1014](https://github.com/guan4tou2/REDLOG/pull/1014)，2026-12-04，merge commit `c618f8d8`。兩個提交：`7a714053`（8 個檔，+164／−49）與紀錄 `71381096`（5 個檔，+71／−3）。正式碼：`src/core/alert/surface.ts` 的觀察清單改成只留計數；`src/core/api-server.ts` 的路由回 `{ configured, targets, violationCount }`；`src/main/services/alert-runtime.ts`、`src/core/alert/index.ts` 跟著改；`docs/api-reference.md` 兩行。出口表（`test/delivery/single-exit.test.ts`）把這個路由從「尚未經 `deliver()`」的清單拿掉。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過 |
+| 路由的兩個案例（`test/api-server.test.ts`，走真的 HTTP server） | 回應的鍵恰好是三個；runtime 多帶一個會回傳主機與指令的方法，路由沒有呼叫它，回應文字裡沒有那兩個字串 |
+| 協調者的突變 | 12 個，各自讓至少一個案例失敗（清單見 [2026-12-04 的決定 §3](../../docs/records/2026-12-04/DECISIONS.md)） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`、`test/alert/` 與兩個 API 測試檔（本機，一次執行） | 154 個檔：149 個通過、5 個略過；2327 個測試通過 |
+| CI | 9 個檢查通過。`e2e (1/3)` 第一次失敗：`Install Electron runtime deps (Linux)` 的 apt 下載停住，10 分鐘逾時，沒有任何 spec 執行；重跑那一格後通過 |
+
+沒有涵蓋的：
+
+- `targets` 欄位與 IPC 的 `scope:getObservations`。裁定回答的是「只回傳數量」；`targets` 留著、IPC 不動是協調者的讀法。
+- `violationCount` 與範圍畫面上的數字是不是該相同：沒有問，沒有決定。API 的數字是 app 啟動或切換專案以來的計數，到 500 為止；畫面讀的是專案資料庫。
+- 沒有在執行中的 app 上打這個路由；路由的案例走的是測試裡起的 server。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
+### 切片 7：T013 的讀取層，`loadDeliveryRequest` 與判斷用的列
+
+合併：[#1015](https://github.com/guan4tou2/REDLOG/pull/1015)，2026-12-04，merge commit `48ce0998`。兩個提交：`2551f463`（10 個檔，+1026／−15）與紀錄 `63b2531b`（2 個檔，+9）。正式碼：新檔 `src/core/delivery/judging-row.ts`、`src/core/delivery/load.ts`；`marks.ts` 的 `readDeliveryMarks(basis?)` 與讀不完丟錯；`selectors.ts`、`target.ts` 的 `data` 改成封閉型別 `JudgingData`；`deliver.ts` 只改註解。`loadDeliveryRequest` 沒有呼叫者（裁定 18）。設計是協調者定的，記在 spec 修訂 S26。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（併入 `main` `c618f8d8` 之後的樹；499 個原始檔，11 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy） |
+| `judging-row.test.ts`、`load.test.ts` | 31 個與 11 個案例 |
+| 協調者的突變 | 30 個，各自讓至少一個案例失敗；12 個鍵每一個拿掉，都有清單以外的案例失敗 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`、`test/db/tier-classifier.test.ts`（併入 `main` 之前，本機，一次執行） | 153 個檔：148 個通過、5 個略過；2119 個測試通過、146 個預期失敗、28 個略過 |
+| `test/delivery/`、`test/kinds/`、`test/alert/`（併入 `main` 之後，本機，一次執行） | 35 個檔；940 個測試通過、123 個預期失敗 |
+| 量測（本機一次、20 萬列合成資料、強制 GC 之後的 heap） | 完整的列約 298 MB；判斷用的列約 93 MB |
+| CI | 9 個檢查通過。`e2e (3/3)` 第一次失敗，與 #1014 同一種（apt 下載逾時，沒有 spec 執行）；重跑那一格後通過 |
+
+沒有涵蓋的：
+
+- 呼叫者。匯出的規劃與 API 讀取是它的呼叫者（T014–T016），與回答畫面一起合併。
+- **T013 修訂註記要的前後量測**：要有呼叫者才量得到（T015）。
+- `basis` 沒有凍結的兩件事，留給交付紀錄（T022）：遮蔽的替代值來自側表、沒有鏈位置；`basis` 之後被保留期限移除的 logged 列不在重跑的快照裡。
+- `isCleared` 一律回答否：還沒有東西寫已清除的列（T083）。
+- 以 SQL `json_extract` 取欄位：同一份資料上是 2.0 秒對 JS 的 4.8 秒，但布林值會變成 0／1，需要自己的等價證明；等有呼叫者的前後數字再決定。
+- `source` 這個鍵：今天這個 repo 沒有寫入者在 HTTP 列上寫它。它留在清單裡是因為 `activityKey` 只要列上有就會讀；測試裡那一列是手寫的。
+- 第一輪審查找到、合併前修掉的六件事：測試裡一個憑證形狀的字串；兩個「同一個 cursor」的丟錯沒有案例；三個鍵只被釘住的清單擋住；時間戳記遺失不改變任何答案；一個到不了的分支；註解裡兩個沒有寫量法的數字。
+- 寫手的兩個工作階段一度跑在手動指定的模型上而不是 Roost Pro（協調者沒有先讀狀態列）；重新開始後才完成。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
