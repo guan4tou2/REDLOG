@@ -65,15 +65,30 @@ beforeEach(() => {
 })
 afterEach(() => { closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 
-async function exportBytes(request: Record<string, unknown>): Promise<{ text: string; included: number }> {
+// Spec 077 T014: every file now ends with the delivery summary (FR-045). The
+// goldens below are the bytes before it, which must not have moved, so the
+// summary is cut off here and checked on its own.
+function withoutSummary(text: string): { text: string; delivery: Record<string, any> } {
+  if (text.startsWith('{\n')) {
+    const at = text.lastIndexOf(',\n  "delivery": ')
+    expect(at, 'the file carries a top-level delivery').toBeGreaterThan(0)
+    return { text: text.slice(0, at) + '\n}', delivery: JSON.parse(text).delivery }
+  }
+  const lines = text.split('\n')
+  const last = JSON.parse(lines[lines.length - 2])
+  expect(Object.keys(last), 'the last line is the delivery summary').toEqual(['_delivery'])
+  return { text: lines.slice(0, -2).map(line => line + '\n').join(''), delivery: last._delivery }
+}
+async function exportBytes(request: Record<string, unknown>): Promise<{ text: string; included: number; delivery: Record<string, any> }> {
   const resolved = await handlers.get('data:resolveExportPlan')!({}, request)
   expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
   const executed = await handlers.get('data:executeExportPlan')!({}, { planId: resolved.plan.id })
   expect(executed.ok, JSON.stringify(executed)).toBe(true)
-  const text = fs.readFileSync(executed.artifactPath, 'utf8')
+  const stripped = withoutSummary(fs.readFileSync(executed.artifactPath, 'utf8'))
+  const text = stripped.text
     .split(resolved.plan.id).join('PLAN').split(resolved.plan.fingerprint).join('FINGERPRINT')
     .replace(/"exportedAt": "[^"]*"/, '"exportedAt": "T"')
-  return { text, included: resolved.plan.counts.included }
+  return { text, included: resolved.plan.counts.included, delivery: stripped.delivery }
 }
 // The fixture embeds this machine's home directory and temp directory, so the
 // golden hashes are taken over text with both replaced (raw and JSON-escaped).
@@ -95,8 +110,9 @@ const cases: Array<[string, Record<string, unknown>, number]> = [
   ['ndjson-masked', { format: 'ndjson', includeOutOfScope: false }, 220]
 ]
 it.each(cases)('%s writes the same bytes as the main-thread path did', async (name, request, included) => {
-  const { text, included: count } = await exportBytes(request)
+  const { text, included: count, delivery } = await exportBytes(request)
   expect(count).toBe(included)
+  expect(delivery.delivered).toBe(included)
   if (process.env.REDLOG_PRINT_GOLDEN) console.log(`GOLDEN ${name} ${sha(text)} ${text.length}`)
   else expect(sha(text)).toBe(GOLDEN[name])
 })

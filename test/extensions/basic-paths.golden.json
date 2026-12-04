@@ -960,8 +960,8 @@
  "exports": {
   "early": {
    "json": {
-    "bytes": 29016,
-    "sha256": "bd6c36335ec4853530e5a9efb79ae0a54bba489975ed97bf53fbe0496314715e",
+    "bytes": 29936,
+    "sha256": "406cc3a5f6310814b6ad037e8761861e3e131170e2fac2d64007e7608ec34460",
     "rows": 19,
     "normalizedSha256": "d58b22beab22b41dd4bf31cc8584c87718131ac6d9cb6397ff85c1656c1e5a0c"
    },

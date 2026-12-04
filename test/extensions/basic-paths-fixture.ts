@@ -359,6 +359,7 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     const ndjsonMod = await import('../../src/core/ndjson-export')
     const redactMod = await import('../../src/core/redact-export')
     const fileMod = await import('../../src/core/export-events-file')
+    const recordMod = await import('../../src/core/delivery/record')
     const bundleMod = await import('../../src/core/bundle-export')
     /** The JSON envelope and NDJSON of `all`, with their digests. */
     const exportRows = (all: ReturnType<typeof events.queryEvents>, alias: (s: string) => string, label: string): { json: ExportRecord; ndjson: ExportRecord } => {
@@ -367,7 +368,18 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
       const fd = fs.openSync(jsonPath, 'w')
       const writer = new fileMod.EventFileWriter(fd, 'json', { config: {}, exportedAt: '2026-11-13T10:00:00.000Z', exportPlan: { id: 'plan-basic', fingerprint: 'fp-basic' } }, false)
       for (const e of redactMod.redactEventsForExport(all, {})) writer.row(e)
-      writer.end()
+      // The file ends with the delivery summary (FR-045). This fixture writes rows directly and withholds none, so every count is 0
+      // and the rows are split into the tiers they carry.
+      const none = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
+      writer.end({
+        delivered: all.length, withheld: { ...none }, includedOutOfScope: 0, redacted: 0,
+        tiers: {
+          chained: { delivered: all.filter((e) => e.tier === 'chained').length, withheld: { ...none } },
+          logged: { delivered: all.filter((e) => e.tier === 'logged').length, withheld: { ...none } }
+        },
+        marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 },
+        selectedIdsSha256: recordMod.idListSha256(all.map((e) => e.id)), stubIdsSha256: recordMod.idListSha256([])
+      })
       fs.closeSync(fd)
       const jsonText = fs.readFileSync(jsonPath, 'utf8')
       const doc = JSON.parse(jsonText) as { events: Array<Record<string, unknown>> }

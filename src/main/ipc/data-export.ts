@@ -206,8 +206,7 @@ export function registerDataExportIpc(
           ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),
           snapshot: plan.snapshot,
           scope: plan.scopeSnapshot,
-          includeEventIds: new Set(plan.selectedEventIds),
-          doNotExportIds: new Set()
+          includeEventIds: new Set(plan.selectedEventIds)
         } }, deliveryAllowed)
         if (!('artifactPath' in result)) throw new Error('Invalid HAR result')
         artifactPath = result.artifactPath

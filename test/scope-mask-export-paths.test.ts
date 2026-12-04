@@ -106,7 +106,8 @@ async function exportText(request: Record<string, unknown>): Promise<string> {
 }
 
 function exportedRows(format: string, text: string): Array<{ id: string; data: Record<string, unknown> }> {
-  if (format === 'ndjson') return text.split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  // The last NDJSON line is the delivery summary, not an event.
+  if (format === 'ndjson') return text.split('\n').filter(Boolean).slice(0, -1).map((l) => JSON.parse(l))
   return JSON.parse(text).events
 }
 

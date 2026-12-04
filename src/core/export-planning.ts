@@ -35,7 +35,7 @@ function* deliveredRows(loaded: Loaded, rows: Iterable<RedLogEvent>): Generator<
   }
 }
 
-function deliverySelection(
+export function deliverySelection(
   request: ReturnType<typeof normalizeExportRequest>,
   snapshot: ExportPlan['snapshot'],
   scope: ExportPlan['scopeSnapshot']

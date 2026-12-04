@@ -54,6 +54,7 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     return { artifactPath }
   }
   const artifactPath = path.join(task.outDir, `redlog-${randomUUID()}.har`)
-  writeApprovedHar(artifactPath, task.options)
+  if (!task.approvedPlan) throw new Error('HAR requires an approved plan')
+  writeApprovedHar(artifactPath, task.options, task.approvedPlan.delivery)
   return { artifactPath }
 }

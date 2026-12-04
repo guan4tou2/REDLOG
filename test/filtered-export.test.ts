@@ -152,7 +152,7 @@ it('exports only the anchored source Session within the capture namespace', asyn
  expect(JSON.parse(fs.readFileSync(out.artifactPath,'utf8')).events.some((e:any)=>e.id==='other-session')).toBe(false)
  const nd=await resolve({format:'ndjson',includeOutOfScope:true,subset:{kind:'session',...selected}})
  const ndOut=(await execute(nd.plan.id)); expect(ndOut.ok).toBe(true)
- const lines=fs.readFileSync(ndOut.artifactPath,'utf8').trim().split('\n').map(line=>JSON.parse(line))
+ const lines=fs.readFileSync(ndOut.artifactPath,'utf8').trim().split('\n').slice(0,-1).map(line=>JSON.parse(line))
  expect(lines.map(e=>e.id).sort()).toEqual(['begin','chunk','end','same-session'])
  expect((await resolve({format:'json',subset:{kind:'session',...selected,projectId:'different'}})).ok).toBe(false)
 })
@@ -184,7 +184,7 @@ it('exports a source Session with the clean verdicts of its rows', async () =>{
  expect(r.ok).toBe(true)
  expect([r.plan.counts.examined,r.plan.counts.included]).toEqual([6,6])
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
- const lines=fs.readFileSync(out.artifactPath,'utf8').trim().split('\n').map(line=>JSON.parse(line))
+ const lines=fs.readFileSync(out.artifactPath,'utf8').trim().split('\n').slice(0,-1).map(line=>JSON.parse(line))
  expect(lines.map(e=>e.id).sort()).toEqual(['begin','chunk','clean','clean-other','end','same-session'])
 })
 it('does not silently add cross-target casts or unrelated screenshots to a bounded bundle', async () =>{

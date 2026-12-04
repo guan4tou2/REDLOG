@@ -12,6 +12,17 @@ import { iterateSnapshotEvents } from '../src/core/export-selection'
 let dir: string
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-stream-')); initDB(dir) })
 afterEach(() => { closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
+// Spec 077 T014 (FR-045): the HAR carries the plan's delivery summary in
+// `log.comment` and `log._redlog.delivery`; every other byte is exportHar's.
+const none = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
+const delivery = { delivered: 3, withheld: { operatorExcluded: 1, outOfScope: 2, unanswered: 3, cleared: 4 }, includedOutOfScope: 0, redacted: 5,
+  tiers: { chained: { delivered: 0, withheld: none }, logged: { delivered: 3, withheld: { operatorExcluded: 1, outOfScope: 2, unanswered: 3, cleared: 4 } } },
+  marks: {}, selectedIdsSha256: 'a', stubIdsSha256: 'b' } as unknown as Parameters<typeof writeApprovedHar>[2]
+const COMMENT = 'operator-excluded=1;out-of-scope=2;unanswered=3;cleared=4;redacted=5'
+function expectedHar(options: Parameters<typeof exportHar>[0]): string {
+  const { _redlog, ...rest } = JSON.parse(exportHar(options)).log
+  return JSON.stringify({ log: { ...rest, comment: COMMENT, _redlog: { ...(_redlog ?? {}), delivery } } }, null, 2)
+}
 const event = (id: string, timestamp: number, data: Record<string, unknown>) => addExportEvent('events_logged', id, timestamp,
   { agentType: 'scanner', targetId: 'example.test', subtype: String(data.subtype), data })
 
@@ -35,9 +46,9 @@ it('streams the exact approved HAR bytes across page boundaries, duplicate reque
   event('not-approved', 99, { subtype: 'http_request_start', flow_id: 'new', url: 'https://example.test/not-approved' })
   const options = { snapshot, includeEventIds }
   const file = path.join(dir, 'out.har')
-  writeApprovedHar(file, options)
-  expect(fs.readFileSync(file, 'utf8')).toBe(exportHar(options))
-  expect(() => writeApprovedHar(file, options)).toThrow(/exist/i)
+  writeApprovedHar(file, options, delivery)
+  expect(fs.readFileSync(file, 'utf8')).toBe(expectedHar(options))
+  expect(() => writeApprovedHar(file, options, delivery)).toThrow(/exist/i)
 })
 
 // #695: the per-flow lookup named no subtype, so neither partial flow_id index
@@ -55,7 +66,7 @@ it('looks each flow up through the flow_id indexes, not a scan of the scanner ro
   const prepare = vi.spyOn(db, 'prepare')
   let prepared: string[] = []
   try {
-    writeApprovedHar(path.join(dir, 'plan.har'), { snapshot, includeEventIds })
+    writeApprovedHar(path.join(dir, 'plan.har'), { snapshot, includeEventIds }, delivery)
     prepared = prepare.mock.calls.map(([sql]) => String(sql))
   } finally { prepare.mockRestore() }
   const flowSql = prepared.filter(sql => sql.includes("'$.flow_id'"))
@@ -72,6 +83,32 @@ it('looks each flow up through the flow_id indexes, not a scan of the scanner ro
 it('writes the same empty HAR without inventing an exchange or a partial flow', () => {
   const options = { snapshot: takeExportSnapshot(), includeEventIds: new Set<string>() }
   const file = path.join(dir, 'empty.har')
-  writeApprovedHar(file, options)
-  expect(fs.readFileSync(file, 'utf8')).toBe(exportHar(options))
+  writeApprovedHar(file, options, delivery)
+  expect(fs.readFileSync(file, 'utf8')).toBe(expectedHar(options))
+  // Nothing partial: `_redlog` holds the summary and nothing else.
+  expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).log._redlog)).toEqual(['delivery'])
+})
+
+it('writes the delivery counts as the comment and the summary under _redlog, without a kind', () => {
+  event('req', 1000, { subtype: 'http_request_start', flow_id: 'f', method: 'GET', url: 'https://example.test/a' })
+  event('chunk', 1500, { subtype: 'http_response_chunk', flow_id: 'partial', seq: 1, response_body: { encoding: 'text', data: 'x', size: 1 } })
+  const snapshot = takeExportSnapshot()
+  const file = path.join(dir, 'summary.har')
+  writeApprovedHar(file, { snapshot, includeEventIds: new Set(['req', 'chunk']) }, delivery)
+  const { log } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  expect(log.comment).toBe(COMMENT)
+  expect(log._redlog.delivery).toEqual(delivery)
+  expect(log._redlog.partialFlows).toHaveLength(1)
+  expect(Object.keys(log._redlog)).toEqual(['partialFlows', 'delivery'])
+})
+
+it('replaces a field the operator sanitized, as the planned path always did', () => {
+  event('req', 1000, { subtype: 'http_request_start', flow_id: 'f', method: 'GET', url: 'https://example.test/original-path' })
+  getDB().prepare(`INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+    VALUES ('req', 'url', 'https://example.test/replaced-path', 'x', 1, 'audit')`).run()
+  const file = path.join(dir, 'sanitized.har')
+  writeApprovedHar(file, { snapshot: takeExportSnapshot(), includeEventIds: new Set(['req']) }, delivery)
+  const text = fs.readFileSync(file, 'utf8')
+  expect(text).toContain('replaced-path')
+  expect(text).not.toContain('original-path')
 })

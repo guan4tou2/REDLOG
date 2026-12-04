@@ -8,7 +8,7 @@ import { initDB, closeDB, getDB, bindDBEngagement } from '../src/core/db/index'
 import { runExportTask } from '../src/main/services/export-runner'
 import type { ExportTask } from '../src/core/export-task'
 import type { ProjectMeta } from '../src/core/project-manager'
-import { takeExportSnapshot, type ExportPlan } from '../src/core/export-plan'
+import type { ExportPlan } from '../src/core/export-plan'
 import { buildExportPlan } from '../src/core/export-planning'
 
 let dir: string, project: ProjectMeta
@@ -27,7 +27,9 @@ beforeEach(() => {
 afterEach(() => { closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 const digest = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 function har(): ExportTask {
-  return { kind: 'har', project, outDir: path.join(dir, 'exports'), options: { snapshot: takeExportSnapshot(), includeEventIds: new Set(['request']) } }
+  // The HAR carries the plan's delivery summary, so the task has the approved plan.
+  const plan = buildExportPlan(project, { format: 'har' })
+  return { kind: 'har', project, approvedPlan: plan, outDir: path.join(dir, 'exports'), options: { snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds) } }
 }
 it('runs the production worker read-only, publishes complete HAR and removes its private staging directory', async () => {
   const before = digest(path.join(dir, 'timeline.db'))
@@ -79,7 +81,9 @@ it('delivers an event file from the worker under the timestamped name and leaves
   const result = await runExportTask(events())
   if (!('artifactPath' in result)) throw new Error('artifact missing')
   expect(path.basename(result.artifactPath)).toMatch(/^redlog-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d(-\d+)?\.ndjson$/)
-  expect(JSON.parse(fs.readFileSync(result.artifactPath, 'utf8').trim()).id).toBe('request')
+  const lines = fs.readFileSync(result.artifactPath, 'utf8').trim().split('\n')
+  expect(JSON.parse(lines[0]).id).toBe('request')
+  expect(JSON.parse(lines.at(-1)!)._delivery.delivered).toBe(1)
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([path.basename(result.artifactPath)])
   const again = await runExportTask(events())
   if (!('artifactPath' in again)) throw new Error('artifact missing')

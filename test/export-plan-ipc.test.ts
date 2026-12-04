@@ -11,6 +11,7 @@ import type { IpcContext } from '../src/main/ipc/types'
 import type { ProjectMeta } from '../src/core/project-manager'
 import { ExportPlanRegistry } from '../src/core/export-plan'
 import { addExportEvent, addExportAttachment } from './helpers/export-fixtures'
+import { idListSha256 } from '../src/core/delivery/record'
 
 // `deliver` reads a row's target from the stamp ingest leaves on it, and asks
 // about a row of a project with no scope. These rows carry the stamp, and the
@@ -105,7 +106,7 @@ describe('export plan IPC contract', () => {
     const executed = await handlers.get('data:executeExportPlan')?.({}, { planId: resolved.plan.id } as never) as { ok: true; artifactPath: string }
     expect(executed.ok).toBe(true)
     const content = fs.readFileSync(executed.artifactPath, 'utf8')
-    const rows = format === 'ndjson' ? content.trim().split('\n').map(line => JSON.parse(line)) : JSON.parse(content).events
+    const rows = format === 'ndjson' ? content.trim().split('\n').slice(0, -1).map(line => JSON.parse(line)) : JSON.parse(content).events
     expect(rows.map((e: { id: string }) => e.id).sort()).toEqual(wanted.sort())
   })
 
@@ -200,6 +201,32 @@ describe('export plan IPC contract', () => {
     expect(resolved.plan).not.toHaveProperty('selectedEvidenceDigest')
     expect(resolved.plan).not.toHaveProperty('policyFingerprint')
     expect(JSON.stringify(resolved.plan)).not.toContain('private-plan-id')
+  })
+
+  // Spec 077 T014 (FR-045): a format with no chain says how many rows it did not carry.
+  async function exportedDelivery(format: string): Promise<{ delivery: Record<string, any>; events: Array<{ id: string }> }> {
+    const resolved = await handlers.get('data:resolveExportPlan')?.({}, { format } as never) as { ok: true; plan: { id: string } }
+    const executed = await handlers.get('data:executeExportPlan')?.({}, { planId: resolved.plan.id } as never) as { ok: true; artifactPath: string }
+    expect(executed.ok).toBe(true)
+    const content = fs.readFileSync(executed.artifactPath, 'utf8')
+    if (format !== 'ndjson') { const doc = JSON.parse(content); return { delivery: doc.delivery, events: doc.events } }
+    const lines = content.trim().split('\n').map(line => JSON.parse(line))
+    expect(Object.keys(lines.at(-1)), 'the last line is the summary').toEqual(['_delivery'])
+    return { delivery: lines.at(-1)._delivery, events: lines.slice(0, -1) }
+  }
+  it.each(['json', 'ndjson', 'timeline'])('%s carries the delivery summary of what it left out', async format => {
+    addEvent('events', 'row-in', 1000, { targetId: 'example.test' })
+    addEvent('events', 'row-out', 1001, { targetId: 'out.test' })
+    addEvent('events', 'row-none', 1002, { targetId: null, data: { _ingest: { target_via: 'none' } } })
+    const { delivery, events } = await exportedDelivery(format)
+    expect(events.map(e => e.id)).toEqual(['row-in'])
+    expect(delivery).not.toHaveProperty('kind')
+    expect(delivery).toMatchObject({ delivered: 1, withheld: { operatorExcluded: 0, outOfScope: 1, unanswered: 1, cleared: 0 }, selectedIdsSha256: idListSha256(['row-in']) })
+  })
+  it.each(['json', 'ndjson', 'timeline'])('%s carries the summary with zero counts when nothing is withheld', async format => {
+    addEvent('events', 'only', 1000, { targetId: 'example.test' })
+    const { delivery } = await exportedDelivery(format)
+    expect(delivery).toMatchObject({ delivered: 1, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }, redacted: 0 })
   })
 
   it('executes NDJSON from the approved snapshot', async () => {
