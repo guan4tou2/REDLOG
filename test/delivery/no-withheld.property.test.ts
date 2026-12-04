@@ -16,11 +16,11 @@
 //     every recorded command is in the bundle;
 //   - #988, green: today's `do_not_export` mark (`toggleDoNotExport`, what the
 //     app writes) keeps the row's screenshot and its recording out;
-//   - T043, RED: `withheldAttachments` reads only `do_not_export`, so a
-//     screenshot or a recording that a delivery mark withholds travels, and so
-//     does the screenshot of an unanswered row. A recording that holds only
-//     out-of-scope or unanswered commands travels by ruling (R30, FR-046), and
-//     the case does not ask about it.
+//   - T043, green: the bundle's attachments follow their rows. A screenshot
+//     travels with a delivered row only; a recording holding a command the
+//     operator excluded stays out. A recording that holds only out-of-scope or
+//     unanswered commands travels by ruling (R30, FR-046), and the case does
+//     not ask about it.
 //
 // The API exits are in `no-withheld-api.property.test.ts` (T016).
 //
@@ -331,8 +331,8 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
       ), { numRuns: 10, seed: 20261204 })
     }, 300_000)
 
-    it.fails('T043: attachments follow their rows', async () => {
-      await failsOnlyWith(WithheldLeak, async () => {
+    it('T043: attachments follow their rows', async () => {
+      {
         const heldShot = (own: Own[], i: number): boolean => isWithheld(own[i])
         const heldCast = (own: Own[], i: number): boolean => { const o = own[i]; return o.s === 'withhold' && o.reason === 'operator-excluded' }
         await fc.assert(fc.asyncProperty(
@@ -347,7 +347,7 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
             assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => heldShot(own, i), recording: (i) => heldCast(own, i) })
           }
         ), { numRuns: 10, seed: 20261204, endOnFailure: true })
-      })
+      }
     }, 300_000)
   }
 })

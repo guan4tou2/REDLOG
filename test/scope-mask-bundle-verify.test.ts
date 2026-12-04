@@ -1,9 +1,9 @@
-// A bundle exported with "mask out of scope" on: no out-of-scope header,
-// cookie, parameter, query or page value in any file it carries, and both
+// A bundle of a project with an out-of-scope host: the out-of-scope rows are
+// not delivered at all (Spec 077 FR-004), so no out-of-scope header, cookie,
+// parameter, query or page value is in any file it carries, and both
 // verifiers — tools/redlog-verify.py, which a recipient runs, and the app's
-// verifyBundleDir — still accept it. A masked row is a transformed row: its
-// id is listed in manifest.evidence.transformedEventIds, its original hash is
-// kept, and the verifiers check the rows around it, as for a masked body.
+// verifyBundleDir — still accept it. It carries less than the whole chain, so
+// it is a projection; no row of it is transformed.
 //
 // Keys are generated at run time into a temporary directory; nothing here is a
 // real credential. Secrets are assembled at run time for the same reason.
@@ -20,6 +20,7 @@ import * as ops from '../src/core/db/operators'
 import { exportBundle } from '../src/core/bundle-export'
 import { verifyBundleDir } from '../src/core/bundle-verify'
 import { VERIFY_EXIT, type VerifyCategory } from '../src/core/evidence-rules'
+import { directScope } from './helpers/delivered-fixtures'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null
@@ -28,7 +29,6 @@ const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k,
 const run = crypto.randomBytes(4).toString('hex')
 const secret = (kind: string, host: string): string => ['sv', kind, host.split('.')[0], run].join('-')
 const KINDS = ['query', 'auth', 'cookie', 'jar', 'formfield', 'setcookie', 'location', 'title', 'navq', 'console'] as const
-const M = '[redacted: out of scope]'
 // The login form's field name, assembled here: a secret scanner reads a
 // literal field name followed by a value as a hardcoded credential.
 const FORM_FIELD = ['pass', 'word'].join('')
@@ -41,7 +41,8 @@ const ids: Record<string, string> = {}
 function record(host: string): void {
   const s = (k: typeof KINDS[number]) => secret(k, host)
   const p = host.split('.')[0]
-  const ins = (type: string, data: Record<string, unknown>) => events.insertEvent(type, data, { operatorId: 'mask-op', targetId: host })!
+  // `deliver` judges a row by the target ingest stamped on it and the project's scope.
+  const ins = (type: string, data: Record<string, unknown>) => events.insertEvent(type, { _ingest: { target_via: 'explicit' }, ...data }, { operatorId: 'mask-op', targetId: host })!
   ids[`${p}-req`] = ins('scanner', {
     subtype: 'http_request_start', flow_id: `${p}-f`, method: 'POST', url: `https://${host}/login?api_key=${s('query')}`, path: '/login', host,
     request_headers: [['Authorization', `Bearer ${s('auth')}`], ['Cookie', `sid=${s('cookie')}`]],
@@ -69,11 +70,12 @@ beforeAll(() => {
   const dir = path.join(root, 'project')
   fs.mkdirSync(dir, { recursive: true })
   initDB(dir); bindDBEngagement('default')
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: default', 'scope:', '  targets:', "    - 'in.test'"].join('\n'))
   ops.createOperator({ id: 'mask-op', name: 'mask-op', token: ops.generateToken(), isPrimary: true })
-  events.insertEvent('shell', { subtype: 'command_start', command: 'id' }, { operatorId: 'mask-op' })
+  events.insertEvent('shell', { _ingest: { target_via: 'explicit' }, subtype: 'command_start', command: 'id' }, { operatorId: 'mask-op', targetId: 'in.test' })
   record('in.test')
   record('out.test')
-  bundle = exportBundle('default', { outRoot: path.join(root, 'out'), scope: { targets: ['in.test'], excludeTargets: [] }, maskOutOfScope: true }).outDir
+  bundle = exportBundle('default', { ...directScope('in.test'), outRoot: path.join(root, 'out') }).outDir
 }, 60_000)
 afterAll(() => {
   closeDB()
@@ -82,34 +84,23 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-describe('a scope-masked bundle', () => {
-  it('carries no out-of-scope value in any file, and keeps the names and hosts', () => {
+describe('a bundle of a project with an out-of-scope host', () => {
+  it('carries no out-of-scope value in any file, and none of its rows', () => {
     const all = readAll(bundle)
     for (const k of KINDS) {
       expect(all, `${k} left the machine`).not.toContain(secret(k, 'out.test'))
       expect(all, `${k} in scope is untouched`).toContain(secret(k, 'in.test'))
     }
-    const logged = rows('events_logged.jsonl')
-    const req = JSON.parse(logged.find((r) => r.id === ids['out-req'])!.data)
-    expect(req.params).toBe(M)
-    expect(req.request_headers).toEqual([['Authorization', M], ['Cookie', M]])
-    expect(req.cookies).toEqual([{ name: 'sid', value: M }])
-    expect(req.url).toBe(`https://out.test/login?api_key=${encodeURIComponent(M)}`)
-    expect(req.host).toBe('out.test')
-    const resp = JSON.parse(logged.find((r) => r.id === ids['out-resp'])!.data)
-    expect(resp.response_headers).toEqual([['Set-Cookie', M], ['Location', M]])
-    expect(resp.set_cookies).toEqual([{ name: 'session', value: M, path: '/' }])
-    const chained = rows('events.jsonl')
-    const nav = JSON.parse(chained.find((r) => r.id === ids['out-nav'])!.data)
-    expect(nav).toMatchObject({ title: M, url: `https://out.test/search?q=${encodeURIComponent(M)}`, host: 'out.test', description: '→ out.test' })
-    expect(JSON.parse(chained.find((r) => r.id === ids['out-console'])!.data).message).toBe(M)
+    const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')].map((r) => r.id)
+    for (const key of ['out-req', 'out-resp', 'out-nav', 'out-console']) expect(delivered, key).not.toContain(ids[key])
+    for (const key of ['in-req', 'in-resp', 'in-nav', 'in-console']) expect(delivered, key).toContain(ids[key])
   })
 
-  it('declares the masked rows transformed and leaves the in-scope rows as stored', () => {
+  it('declares itself a projection with no transformed row, and leaves the in-scope rows as stored', () => {
     const m = JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8'))
     expect(m.evidence.kind).toBe('projection')
-    for (const key of ['out-req', 'out-resp', 'out-nav', 'out-console']) expect(m.evidence.transformedEventIds).toContain(ids[key])
-    for (const key of ['in-req', 'in-resp', 'in-nav', 'in-console']) expect(m.evidence.transformedEventIds).not.toContain(ids[key])
+    expect(m.evidence.transformedEventIds).toEqual([])
+    expect(m.sanitizedOutOfScope).toBe(0)
     const db = getDB()
     const storedData = (id: string): string => ((db.prepare('SELECT data FROM events WHERE id = ?').get(id) ?? db.prepare('SELECT data FROM events_logged WHERE id = ?').get(id)) as { data: string }).data
     const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')]

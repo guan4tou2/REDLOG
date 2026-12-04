@@ -42,6 +42,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { vi } from 'vitest'
 import { clockMock, clockControl, T_START, pythonBin } from '../fixtures/golden-pre071-generate'
+import { directScope } from '../helpers/delivered-fixtures'
 
 export const ENG = 'eng-basic-paths'
 export const OP = 'op-basic-paths'
@@ -396,7 +397,8 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     const earlyIds = new Map(earlyAll.map((e, i) => [e.id, `<row ${i}>`] as const))
     const earlyAlias = (t: string): string => { let o = t; for (const [id, a] of earlyIds) o = o.split(id).join(a); return o }
     const earlyRows = exportRows(earlyAll, earlyAlias, 'early')
-    const bundle = bundleMod.exportBundle(ENG, { outRoot: path.join(work, 'bundles') })
+    // The scope names the one target the paths write, so `deliver` answers the rows that have it.
+    const bundle = bundleMod.exportBundle(ENG, { ...directScope('10.0.0.5'), outRoot: path.join(work, 'bundles') })
     const listFiles = (dir: string, rel = ''): string[] => fs.readdirSync(path.join(dir, rel), { withFileTypes: true })
       .flatMap((e) => e.isDirectory() ? listFiles(dir, `${rel}${e.name}/`) : [`${rel}${e.name}`]).sort()
     const readBundle = (name: string): string => fs.readFileSync(path.join(bundle.outDir, name), 'utf8')

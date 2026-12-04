@@ -175,7 +175,9 @@ describeDB('api-server', () => {
       const logged = fs.readFileSync(path.join(outDir, 'events_logged.jsonl'), 'utf8')
       expect(logged).not.toContain(eventIds[0])
       expect(logged).toContain(eventIds[1])
-      expect(manifest).toMatchObject({ personalDropped: 1 })
+      // The personal flow is outside the scope, so it is not delivered; the
+      // bundle counts no personal drop any more.
+      expect(manifest).toMatchObject({ personalDropped: 0 })
     } finally { fs.rmSync(path.join(tmpDir, 'config.yaml'), { force: true }) }
   })
 

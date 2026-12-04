@@ -29,6 +29,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
+import { directScope } from './helpers/delivered-fixtures'
 
 vi.mock('electron', () => ({
   shell: { showItemInFolder: vi.fn(), openPath: vi.fn(async () => '') },
@@ -167,22 +168,30 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     expect([...dne.getDoNotExportIds()].sort()).toEqual(['e9', 's9'])
   })
 
-  it('leaves the marked command out of events.jsonl end to end, start row included', () => {
-    const ins = (data: Record<string, unknown>) => write.insertEvent('shell', data, { engagementId: 'eng', operatorId: 'op' })
+  it('leaves the marked command out of events.jsonl end to end, start row included', async () => {
+    // The bundle reads delivery marks through `deliver`, not the side table, and
+    // judges rows by their stamp and the scope it is handed.
+    const ins = (data: Record<string, unknown>) => write.insertEvent('shell', { _ingest: { target_via: 'explicit' }, ...data },
+      { engagementId: 'eng', operatorId: 'op', targetId: 'client.example' })
     ins({ subtype: 'command_start', command: 'id', command_id: 'ctl' })
     ins({ subtype: 'command_end', command: 'id', command_id: 'ctl', exit_code: 0 })
     ins({ subtype: 'command_start', command: 'cat /root/DNE-TOKEN-7f3a.txt', command_id: 'dne' })
     const marked = ins({ subtype: 'command_end', command: 'cat /root/DNE-TOKEN-7f3a.txt', command_id: 'dne', exit_code: 0 })
-    expect(dne.toggleDoNotExport(marked!.id)).toBe(true)
-
-    const { outDir } = bundle.exportBundle('eng', {})
-    const delivered = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf8')
+    const commandsOf = (outDir: string): unknown[] => fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf8')
       .split('\n').filter((line) => line.trim() !== '')
       .map((line) => JSON.parse(line) as { data?: unknown })
-    const commands = delivered.map((entry) => {
-      const data = (typeof entry.data === 'string' ? JSON.parse(entry.data) : entry.data) as Record<string, unknown> | undefined
-      return data?.command
-    })
+      .map((entry) => {
+        const data = (typeof entry.data === 'string' ? JSON.parse(entry.data) : entry.data) as Record<string, unknown> | undefined
+        return data?.command
+      })
+
+    // A side-table mark alone no longer matters to the bundle.
+    expect(dne.toggleDoNotExport(marked!.id)).toBe(true)
+    expect(commandsOf(bundle.exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'out-side') }).outDir)).toContain('cat /root/DNE-TOKEN-7f3a.txt')
+
+    const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+    writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: [marked!.id] } }, { engagementId: 'eng', operatorId: 'op' })
+    const commands = commandsOf(bundle.exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'out-mark') }).outDir)
     // The control first: it proves the rows are being read at all, so the
     // absence below cannot pass on an empty file.
     expect(commands).toContain('id')

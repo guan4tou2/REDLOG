@@ -1667,7 +1667,6 @@
   "export.attachments.kind.artifact": "證據檔案",
   "export.attachments.status.included": "納入",
   "export.attachments.status.excluded-by-operator": "已排除",
-  "export.attachments.status.excluded-out-of-scope": "範圍外——不納入",
   "export.attachments.status.missing": "檔案不見了",
   "export.attachments.status.contains-withheld": "含 {{count}} 筆已排除匯出的事件",
   "firstRun.record.detailsShow": "互動程式錄製",

@@ -8,24 +8,30 @@ import { deliveryOf } from './delivery/state'
 import type { RedLogEvent } from './db/event-types'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
 import { capabilitiesFor } from './export-capabilities'
-import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes } from './export-attachments'
+import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes, type DeliveryVerdict } from './export-attachments'
 import { countExportAttachments, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
   captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, sequenceFingerprint,
   createExportPlan, fingerprintValue, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
 type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null }
 
-/** The ids `deliver` withholds because the operator excluded them, over the
- *  whole project snapshot: a recording explicitly added to a bounded export
- *  holds everything typed in that terminal, selected or not. */
-function operatorExcludedIds(loaded: Loaded): Set<string> {
+/** `deliver`'s verdict on a row, as the attachment reader asks it: why the row
+ *  is withheld, or null when it is delivered. One `deliveryContext` for every
+ *  row asked. `anyDoNotExport` says whether the operator excluded at least one
+ *  row of the whole project snapshot (a recording explicitly added to a bounded
+ *  export holds everything typed in that terminal, selected or not); it is
+ *  worked out over the in-memory judging snapshot, no read. */
+export function attachmentVerdict(loaded: Loaded): { verdict: DeliveryVerdict; anyDoNotExport: boolean } {
   const context = deliveryContext(loaded)
-  const ids = new Set<string>()
-  for (const row of loaded.snapshot) {
+  const verdict: DeliveryVerdict = (row) => {
     const state = deliveryOf(row, context)
-    if (state.state === 'withhold' && state.reason === 'operator-excluded') ids.add(row.id)
+    if (state.state === 'deliver') return null
+    if (state.state === 'ask') return 'unanswered'
+    return state.reason === 'operator-excluded' ? 'do-not-export' : state.reason
   }
-  return ids
+  let anyDoNotExport = false
+  for (const row of loaded.snapshot) if (verdict(row) === 'do-not-export') { anyDoNotExport = true; break }
+  return { verdict, anyDoNotExport }
 }
 
 /** The rows of `request`'s selection that `deliver` lets leave, as delivered. */
@@ -43,6 +49,28 @@ export function deliverySelection(
   return loadDeliveryRequest({
     rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, includeOutOfScope: request.includeOutOfScope
   })
+}
+
+/** What `deliver` lets leave when nothing narrows the project: every row of both
+ *  tiers at `snapshot`, judged by `scope`, out-of-scope rows not included. The
+ *  caller hands over the project's scope as the session holds it
+ *  (`exportScopePolicy(snapshotScope(config))`); this reads no config file.
+ *  Only ids are kept — the direct bundle writes the rows itself — plus the
+ *  verdict the attachment reader asks and the summary.
+ *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
+ *  own walk of the rows. */
+export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
+  ids: Set<string>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary
+} {
+  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
+  const ids = new Set<string>()
+  let summary: DeliverySummary | null = null
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'row') ids.add(item.row.id)
+    else if (item.kind === 'summary') summary = item
+  }
+  if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
+  return { ids, attachmentVerdict: attachmentVerdict(loaded), summary }
 }
 
 export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest): ExportPlan {
@@ -105,15 +133,14 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   let deliveryCtx: ReturnType<typeof deliveryContext> | null = null
   const httpContext = () => deliveryCtx ??= deliveryContext(loaded)
   const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
-  // The withheld rows come from the whole snapshot, not the selection: a
-  // recording explicitly added to a bounded export holds everything typed in
-  // that terminal, including a do-not-export command outside the selection.
-  const doNotExportIds = request.format === 'bundle' ? operatorExcludedIds(loaded) : new Set<string>()
+  // The withheld files come from the same verdict `deliver` gave the rows: a
+  // screenshot follows its own row, and a recording holds every do-not-export
+  // command typed in it, selected or not.
   const withheld = request.format === 'bundle'
-    ? withheldAttachments((filter) => iterateSnapshotEvents(snapshot, filter), { scope, doNotExportIds })
+    ? withheldAttachments((filter) => iterateSnapshotEvents(snapshot, filter), { scope, ...attachmentVerdict(loaded) })
     : undefined
   const attachmentOptions = {
-    scope, maskOutOfScope: !request.includeOutOfScope, exclude: new Set(request.excludeAttachments),
+    exclude: new Set(request.excludeAttachments),
     ...(withheld ? { withheld } : {})
   }
   const attachments = request.format === 'bundle'
@@ -218,7 +245,7 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
   if (plan.request.format === 'bundle') {
     const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
     const withheld = withheldAttachments((filter) => iterateSnapshotEvents(plan.snapshot, filter), {
-      scope: plan.scopeSnapshot, doNotExportIds: operatorExcludedIds(loaded)
+      scope: plan.scopeSnapshot, ...attachmentVerdict(loaded)
     })
     // A mark that landed inside a recording the plan approved as `included`
     // after the preview is refused for what it is. The digest would differ too,
@@ -227,10 +254,7 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
       && withheldCastCount(withheld, approved.id) > 0)) {
       return refused('policy-changed', 'do-not-export')
     }
-    const attachmentOptions = {
-      scope: plan.scopeSnapshot, maskOutOfScope: !plan.request.includeOutOfScope,
-      exclude: new Set(plan.request.excludeAttachments), withheld
-    }
+    const attachmentOptions = { exclude: new Set(plan.request.excludeAttachments), withheld }
     const currentFiles = listExportAttachments(project.path, approvedNow, {
       ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments),
       context:bounded ? { [Symbol.iterator]: () => iterateSnapshotEvents(plan.snapshot) } : undefined

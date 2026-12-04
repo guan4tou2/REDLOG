@@ -8,7 +8,6 @@ import { createHash, randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { RedLogEvent } from './db/event-types'
-import { isOutOfScope, type ScopeForSanitize } from './scope-sanitize'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
 import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachment, type WithheldAttachments } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
@@ -297,17 +296,12 @@ export function referencedAttachmentsFold(): EventFold<number> {
 
 /** Resolve the bundle's filesystem attachments from the already-approved,
  * already-redacted Events. Counts files, not Events carrying references. */
-/** Bundle paths of the operator-added artifacts these events carry, minus
- *  those whose event scope masking drops. */
-export function referencedArtifacts(
-  events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean } = {}
-): Set<string> {
+/** Bundle paths of the operator-added artifacts these events carry. */
+export function referencedArtifacts(events: Iterable<RedLogEvent>): Set<string> {
   const out = new Set<string>()
   for (const event of events) {
     const stored = storedArtifactOf(event)
     if (!stored) continue
-    if (options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope)) continue
     out.add(stored)
   }
   return out
@@ -316,7 +310,7 @@ export function referencedArtifacts(
 export function countExportAttachments(
   projectDir: string,
   events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
+  options: { exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
 ): ExportAttachmentCounts {
   const referencedScreenshots = new Set<string>()
   const bodyHashes = new Set<string>()
@@ -333,8 +327,7 @@ export function countExportAttachments(
   for (const event of events) {
     if (event.agentType === 'screenshot') {
       const filename = typeof event.data.filename === 'string' ? event.data.filename : null
-      if (filename && !options.withheld?.screenshots.has(filename)
-        && !(options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope))) {
+      if (filename && !options.withheld?.screenshots.has(filename)) {
         referencedScreenshots.add(filename)
       }
     }
@@ -385,7 +378,7 @@ export function countExportAttachments(
   }
 
   // Operator-added artifacts (#221) travel only with their own event.
-  for (const stored of referencedArtifacts(events, options)) {
+  for (const stored of referencedArtifacts(events)) {
     if (!fs.existsSync(path.join(projectDir, stored))) missing++
     else if (!dropped(stored)) included++
   }

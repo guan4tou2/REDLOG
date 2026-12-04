@@ -12,7 +12,8 @@
 // RED until T016: none of them reads `system:delivery_mark` rows or asks about a
 // row with no confirmed target, so each carries rows the oracle withholds. Each
 // `it.fails` names the task that turns it; the positive controls are green and
-// show the adapter reads what the exit carries.
+// show the adapter reads what the exit carries. The bundle exit is green: it
+// writes what `deliver` lets leave (slice D3c).
 //
 // The `http-body` exit runs on worlds that hold at least one withheld sidecar
 // body (`withWithheldSidecar`): it serves nothing else.
@@ -227,8 +228,10 @@ suite('the API exits (Spec 077 T002 slices B1 and B2a, T016)', () => {
     }, 120_000)
   }
 
+  // The bundle asks `deliver` (slice D3c); the other exits are still RED.
   for (const exit of EXITS) {
-    it.fails(`T016: ${exit.name} carries no withheld row`, async () => {
+    const check = exit.name === 'bundle' ? it : it.fails
+    check(`T016: ${exit.name} carries no withheld row`, async () => {
       await W.failsOnlyWith(W.WithheldLeak, async () => {
         await fc.assert(fc.asyncProperty(exit.worlds ?? W.worldArb(true), async (world) => {
           const rows = W.buildRows(world)

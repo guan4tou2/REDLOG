@@ -25,6 +25,7 @@ import { verifyChainFullAsync } from '../src/core/chain-anchor'
 import { BODY_REF_KEYS, VERIFY_EXIT, chainedRowCanonical, type VerifyCategory } from '../src/core/evidence-rules'
 import { BODY_REF_FIELDS } from '../src/core/content-contract'
 import { pythonProvenance } from './helpers/provenance-report'
+import { deliverableInsert, directScope } from './helpers/delivered-fixtures'
 import { BODY_REF_FOR } from '../src/core/delivery/body-refs'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
@@ -99,7 +100,8 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
   initDB(dir); bindDBEngagement('default')
   const op = opts.signed ? 'vec-op' : 'plain-op'
   if (opts.signed) ops.createOperator({ id: op, name: op, token: ops.generateToken(), isPrimary: true })
-  const ins = (type: string, data: Record<string, unknown>, operatorId = op) => events.insertEvent(type, data, { operatorId })!
+  const insertDelivered = deliverableInsert(events.insertEvent)
+  const ins = (type: string, data: Record<string, unknown>, operatorId = op) => insertDelivered(type, data, { operatorId })!
   const put = (rel: string, bytes: Buffer): string => {
     const p = path.join(dir, rel)
     fs.mkdirSync(path.dirname(p), { recursive: true })
@@ -132,7 +134,7 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
   ins('dns', { subtype: 'dns_query', query_name: 'example.test' })
   if (opts.unsignedRow) ins('shell', { subtype: 'command_start', command: 'no key for this operator' }, 'vec-nokey')
   ins('shell', { subtype: 'command_end', command: 'id', exit_code: 0 })
-  const { outDir } = exportBundle('default', {
+  const { outDir } = exportBundle('default', { ...directScope(),
     outRoot: path.join(root, 'out', name),
     includeAgentTranscripts: !opts.exclude,
     excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined

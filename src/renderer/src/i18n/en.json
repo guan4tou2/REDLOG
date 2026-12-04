@@ -1667,7 +1667,6 @@
   "export.attachments.kind.artifact": "Evidence file",
   "export.attachments.status.included": "included",
   "export.attachments.status.excluded-by-operator": "left out",
-  "export.attachments.status.excluded-out-of-scope": "out of scope — dropped",
   "export.attachments.status.missing": "file missing",
   "export.attachments.status.contains-withheld": "holds {{count}} event(s) excluded from export",
   "firstRun.record.detailsShow": "Interactive session recording",

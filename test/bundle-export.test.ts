@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import crypto from 'crypto'
+import { directScope } from './helpers/delivered-fixtures'
 
 // v0.9.10: the evidence bundle is the deliverable — the thing an operator hands
 // to a client or a court, and the only artefact a third party ever verifies.
@@ -16,11 +17,11 @@ let insertEventRaw: typeof import('../src/core/db/events').insertEvent
 let exportBundle: typeof import('../src/core/bundle-export').exportBundle
 let takeExportSnapshot: typeof import('../src/core/export-plan').takeExportSnapshot
 let mod: typeof import('../src/core/db/index')
-let toggleDoNotExport: typeof import('../src/core/db/do-not-export').toggleDoNotExport
+let writeDeliveryMark: typeof import('../src/core/delivery/marks').writeDeliveryMark
 
 let dbAvailable = false
 try {
-  toggleDoNotExport = (await import('../src/core/db/do-not-export')).toggleDoNotExport
+  writeDeliveryMark = (await import('../src/core/delivery/marks')).writeDeliveryMark
   const d = await import('../src/core/db/index')
   const e = await import('../src/core/db/events')
   const b = await import('../src/core/bundle-export')
@@ -32,8 +33,15 @@ try {
 
 const describeDB = dbAvailable ? describe : describe.skip
 let dir: string
+// `deliver` reads a row's target from the stamp ingest leaves on it, and judges
+// it by the scope the caller hands over: rows here name `client.example`, which
+// `directScope()` covers, unless the case says otherwise.
 const ins = (type: string, data: Record<string, unknown>, opts: { targetId?: string } = {}): ReturnType<typeof insertEventRaw> =>
-  insertEventRaw(type, data, { engagementId: 'eng', operatorId: 'op', ...opts })
+  insertEventRaw(type, { _ingest: { target_via: 'explicit' }, ...data }, { engagementId: 'eng', operatorId: 'op', targetId: 'client.example', ...opts })
+/** The operator's "do not include": one chained delivery mark on these rows. */
+const markWithheld = (...ids: string[]): void => {
+  writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids } }, { engagementId: 'eng', operatorId: 'op' })
+}
 const seedFile = (sub: string, name: string, body: string): string => {
   const d = path.join(dir, sub)
   fs.mkdirSync(d, { recursive: true })
@@ -85,7 +93,7 @@ describeDB('evidence bundle export', () => {
   it('every file in the manifest exists and matches its recorded sha256', () => {
     seedFile('screenshots', 'a.jpg', 'jpegbytes')
     seedFile('casts', 's.cast', '{"version":2}\n')
-    const { outDir, manifest } = exportBundle('eng', {})
+    const { outDir, manifest } = exportBundle('eng', directScope())
 
     expect(manifest.files.length).toBeGreaterThan(0)
     for (const f of manifest.files) {
@@ -109,7 +117,7 @@ describeDB('evidence bundle export', () => {
     seedFile('screenshots', 'personal.jpg', 'personal')
     const marked = ins('screenshot', { subtype: 'screenshot', filename: 'marked.jpg' }, { targetId: 'client.example' })
     ins('screenshot', { subtype: 'screenshot', filename: 'personal.jpg' }, { targetId: '127.0.0.1' })
-    toggleDoNotExport(marked!.id)
+    markWithheld(marked!.id)
     const { outDir, manifest } = exportBundle('eng', {
       scope: { targets: ['client.example'], excludeTargets: [], personalDomains: ['127.0.0.0/8'] }
     })
@@ -139,7 +147,7 @@ describeDB('evidence bundle export', () => {
       casts: ['casts/Z.cast', 'casts/a.cast', 'casts/b.cast'],
       'http-bodies': ['http-bodies/0a.body', 'http-bodies/Ab.body', 'http-bodies/ff.body']
     }
-    const natural = exportBundle('eng', {}).manifest.files
+    const natural = exportBundle('eng', directScope()).manifest.files
 
     const real = fs.readdirSync.bind(fs) as (p: fs.PathLike) => string[]
     const listed: string[] = []
@@ -150,7 +158,7 @@ describeDB('evidence bundle export', () => {
       listed.push(d)
       return real(p).sort().reverse()
     }) as typeof fs.readdirSync)
-    const reversed = exportBundle('eng', {}).manifest.files
+    const reversed = exportBundle('eng', directScope()).manifest.files
     vi.restoreAllMocks()
 
     expect(listed, 'the stand-in filesystem order was used').toEqual(expect.arrayContaining(Object.keys(want)))
@@ -169,7 +177,7 @@ describeDB('evidence bundle export', () => {
     const realExists = fs.existsSync
     vi.spyOn(fs, 'existsSync').mockImplementation((p) => String(p).endsWith('redlog-verify.py') ? false : realExists(p))
     try {
-      expect(() => exportBundle('eng', { outRoot })).toThrow(/verifier/i)
+      expect(() => exportBundle('eng', { ...directScope(), outRoot })).toThrow(/verifier/i)
       expect(fs.readdirSync(outRoot)).toEqual([])
     } finally {
       fs.rmSync(outRoot, { recursive: true, force: true })
@@ -177,7 +185,7 @@ describeDB('evidence bundle export', () => {
   })
 
   it('ships a self-contained verifier so a third party needs nothing from us', () => {
-    const { outDir } = exportBundle('eng', {})
+    const { outDir } = exportBundle('eng', directScope())
     for (const f of ['events.jsonl', 'manifest.json', 'manifest.sha256', 'redlog-verify.py', 'README.md']) {
       expect(fs.existsSync(path.join(outDir, f)), `${f} missing from bundle`).toBe(true)
     }
@@ -188,7 +196,7 @@ describeDB('evidence bundle export', () => {
   })
 
   it('manifest.sha256 covers manifest.json exactly', () => {
-    const { outDir } = exportBundle('eng', {})
+    const { outDir } = exportBundle('eng', directScope())
     const declared = fs.readFileSync(path.join(outDir, 'manifest.sha256'), 'utf-8').trim().split(/\s+/)[0]
     const actual = crypto.createHash('sha256')
       .update(fs.readFileSync(path.join(outDir, 'manifest.json'))).digest('hex')
@@ -203,14 +211,14 @@ describeDB('evidence bundle export', () => {
       return write(file, data, options)
     }) as typeof fs.writeFileSync)
 
-    expect(() => exportBundle('eng', { outRoot })).toThrow('simulated manifest failure')
+    expect(() => exportBundle('eng', { ...directScope(), outRoot })).toThrow('simulated manifest failure')
     const names = fs.readdirSync(outRoot)
     expect(names.some((name) => /^bundle-.*\.partial-/.test(name))).toBe(true)
     expect(names.every((name) => name.includes('.partial-'))).toBe(true)
   })
 
   it('events.jsonl holds one parseable event per line, oldest first', () => {
-    const { outDir } = exportBundle('eng', {})
+    const { outDir } = exportBundle('eng', directScope())
     const lines = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8').trim().split('\n')
     expect(lines.length).toBeGreaterThanOrEqual(2)
     const parsed = lines.map((l) => JSON.parse(l) as { createdAt?: number; created_at?: number })
@@ -229,7 +237,7 @@ describeDB('evidence bundle export', () => {
     // rather than walking the project root. This test is here so a later
     // "just copy the whole project" simplification cannot quietly include it.
     fs.writeFileSync(path.join(dir, 'cast-index.db'), 'not evidence')
-    const { outDir } = exportBundle('eng', { outRoot: path.join(dir, 'out2') })
+    const { outDir } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'out2') })
     const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true })
       .flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [e.name])
     expect(walk(outDir)).not.toContain('cast-index.db')
@@ -237,36 +245,36 @@ describeDB('evidence bundle export', () => {
 
   it('excludes agent transcripts by default — they can contain pasted secrets', () => {
     seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"my api key is sk-SECRET"}\n')
-    const { outDir, manifest } = exportBundle('eng', {})
+    const { outDir, manifest } = exportBundle('eng', directScope())
     expect(fs.existsSync(path.join(outDir, 'agent-transcripts'))).toBe(false)
     expect(JSON.stringify(manifest.files)).not.toContain('agent-transcripts')
   })
 
   it('includes agent transcripts only when explicitly opted in', () => {
     seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"hello"}\n')
-    const { outDir } = exportBundle('eng', { outRoot: path.join(dir, 'exports2'), includeAgentTranscripts: true })
+    const { outDir } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'exports2'), includeAgentTranscripts: true })
     expect(fs.existsSync(path.join(outDir, 'agent-transcripts', 'claude-1.jsonl'))).toBe(true)
   })
 
   // The sidecar is one whole file per conversation. A selection approved by an
   // ExportPlan names exact events; shipping the whole sidecar beside it would
   // carry every line the selection left out.
-  // Masking hides an out-of-scope target in events.jsonl; the raw transcript
-  // beside it would show it unmasked.
-  it('refuses raw agent transcripts beside scope masking', () => {
+  // A row the delivery leaves out of events.jsonl would still be in the raw
+  // transcript beside it.
+  it('refuses raw agent transcripts while the delivery withholds a row', () => {
     seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"curl http://out-of-scope.example"}\n')
     const scope = { targets: ['in-scope.example'], excludeTargets: [] }
     expect(() => exportBundle('eng', { outRoot: path.join(dir, 'masked'), includeAgentTranscripts: true, scope }))
-      .toThrow(/agent transcripts.*scope masking/i)
+      .toThrow(/agent transcripts.*withholds rows/i)
     expect(fs.existsSync(path.join(dir, 'masked'))).toBe(false)
-    const { outDir } = exportBundle('eng', { outRoot: path.join(dir, 'unmasked'), includeAgentTranscripts: true, scope, maskOutOfScope: false })
+    const { outDir } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'unmasked'), includeAgentTranscripts: true })
     expect(fs.existsSync(path.join(outDir, 'agent-transcripts', 'claude-1.jsonl'))).toBe(true)
   })
 
   it('refuses raw agent transcripts beside a plan-approved selection, and writes nothing', () => {
     seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"outside the selection"}\n')
     const outRoot = path.join(dir, 'refused')
-    expect(() => exportBundle('eng', { outRoot, includeAgentTranscripts: true, includeEventIds: new Set(['evt-1']) }))
+    expect(() => exportBundle('eng', { ...directScope(), outRoot, includeAgentTranscripts: true, includeEventIds: new Set(['evt-1']) }))
       .toThrow(/agent transcripts.*selection/i)
     const walk = (d: string): string[] => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       .flatMap((e) => [e.name, ...(e.isDirectory() ? walk(path.join(d, e.name)) : [])]) : []
@@ -284,7 +292,7 @@ describeDB('evidence bundle export', () => {
       const snapshot = takeExportSnapshot()
       ins('marker', { title: 'later', severity: 'info' })
       const outRoot = path.join(dir, 'snap')
-      expect(() => exportBundle('eng', { outRoot, includeAgentTranscripts: true, snapshot }))
+      expect(() => exportBundle('eng', { ...directScope(), outRoot, includeAgentTranscripts: true, snapshot }))
         .toThrow(/agent transcripts.*snapshot/i)
       expect(allNames(outRoot)).toEqual([])
     })
@@ -293,28 +301,27 @@ describeDB('evidence bundle export', () => {
       seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"curl http://mine.local"}\n')
       const scope = { targets: ['in-scope.example'], excludeTargets: [], personalDomains: ['mine.local'] }
       const outRoot = path.join(dir, 'personal')
-      expect(() => exportBundle('eng', { outRoot, includeAgentTranscripts: true, scope, maskOutOfScope: false }))
+      expect(() => exportBundle('eng', { outRoot, includeAgentTranscripts: true, scope }))
         .toThrow(/agent transcripts.*personal domains/i)
       expect(allNames(outRoot)).toEqual([])
     })
 
     it('refuses while any event is marked do-not-export', () => {
       seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"the operator kept this out"}\n')
-      const kept = insertEventRaw('marker', { title: 'keep out', severity: 'info' }, { engagementId: 'eng', operatorId: 'op' })
-      toggleDoNotExport(kept!.id)
+      const kept = ins('marker', { title: 'keep out', severity: 'info' })
+      markWithheld(kept!.id)
       const outRoot = path.join(dir, 'dne')
-      expect(() => exportBundle('eng', { outRoot, includeAgentTranscripts: true }))
-        .toThrow(/agent transcripts.*do-not-export/i)
+      expect(() => exportBundle('eng', { ...directScope(), outRoot, includeAgentTranscripts: true }))
+        .toThrow(/agent transcripts.*withholds rows/i)
       expect(allNames(outRoot)).toEqual([])
       // The marked row is dropped from a bundle that carries no sidecar.
-      const { outDir } = exportBundle('eng', { outRoot })
+      const { outDir } = exportBundle('eng', { ...directScope(), outRoot })
       expect(fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8')).not.toContain('keep out')
     })
 
-    it('still includes the sidecars in a full export with masking explicitly off', () => {
+    it('still includes the sidecars in a full export where every row is delivered', () => {
       seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"hello"}\n')
-      const scope = { targets: ['in-scope.example'], excludeTargets: [] }
-      const { outDir, manifest } = exportBundle('eng', { outRoot: path.join(dir, 'full'), includeAgentTranscripts: true, scope, maskOutOfScope: false })
+      const { outDir, manifest } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'full'), includeAgentTranscripts: true })
       expect(fs.readFileSync(path.join(outDir, 'agent-transcripts', 'claude-1.jsonl'), 'utf-8')).toBe('{"text":"hello"}\n')
       expect(manifest.rawAgentTranscripts?.files.map((f) => f.path)).toEqual(['agent-transcripts/claude-1.jsonl'])
     })
@@ -326,7 +333,7 @@ describeDB('evidence bundle export', () => {
     seedFile('agent-transcripts', `claude-code-${id}.jsonl.offset.json`, '{"base":0}')
     seedFile('agent-transcripts', '.recording-boundary.json', '{"paused":false}')
     seedFile('agent-transcripts', 'notes.txt', 'not a transcript')
-    const { outDir, manifest } = exportBundle('eng', { outRoot: path.join(dir, 'exports3'), includeAgentTranscripts: true })
+    const { outDir, manifest } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'exports3'), includeAgentTranscripts: true })
     expect(fs.readdirSync(path.join(outDir, 'agent-transcripts'))).toEqual([`claude-code-${id}.jsonl`])
     expect(manifest.files.filter((f) => f.path.startsWith('agent-transcripts/')).map((f) => f.path)).toEqual([`agent-transcripts/claude-code-${id}.jsonl`])
   })
@@ -336,7 +343,7 @@ describeDB('evidence bundle export', () => {
     const body = '{"text":"sk-LIVE-KEY"}\n'
     seedFile('agent-transcripts', `claude-code-${id}-1700000000000.jsonl`, body)
     seedFile('agent-transcripts', 'odd-name.jsonl', 'x\n')
-    const { outDir, manifest } = exportBundle('eng', { outRoot: path.join(dir, 'exports4'), includeAgentTranscripts: true })
+    const { outDir, manifest } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'exports4'), includeAgentTranscripts: true })
     const onDisk = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf-8')) as typeof manifest
     expect(onDisk.rawAgentTranscripts?.redacted).toBe(false)
     expect(onDisk.rawAgentTranscripts?.files).toEqual([
@@ -347,12 +354,12 @@ describeDB('evidence bundle export', () => {
 
   it('does not mention raw agent transcripts in the manifest when none were requested', () => {
     seedFile('agent-transcripts', 'claude-1.jsonl', '{"text":"hello"}\n')
-    const { manifest } = exportBundle('eng', { outRoot: path.join(dir, 'exports5') })
+    const { manifest } = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'exports5') })
     expect(manifest.rawAgentTranscripts).toBeUndefined()
   })
 
   it('never exports operator token hashes', () => {
-    const { outDir } = exportBundle('eng', {})
+    const { outDir } = exportBundle('eng', directScope())
     const opsPath = path.join(outDir, 'operators.json')
     if (!fs.existsSync(opsPath)) return
     const raw = fs.readFileSync(opsPath, 'utf-8')
@@ -361,7 +368,7 @@ describeDB('evidence bundle export', () => {
   })
 
   it('records the chain head so the bundle can be tied to the live chain', () => {
-    const { manifest } = exportBundle('eng', {})
+    const { manifest } = exportBundle('eng', directScope())
     expect(manifest.chainHead?.hash).toMatch(/^[a-f0-9]{64}$/)
     expect(manifest.chainHead?.eventCount).toBeGreaterThanOrEqual(2)
   })
@@ -369,7 +376,7 @@ describeDB('evidence bundle export', () => {
   it('copies screenshots and casts alongside their hashes', () => {
     seedFile('screenshots', 'shot.jpg', 'IMG')
     seedFile('casts', 'term.cast', 'CAST')
-    const { outDir, manifest } = exportBundle('eng', {})
+    const { outDir, manifest } = exportBundle('eng', directScope())
     expect(fs.readFileSync(path.join(outDir, 'screenshots', 'shot.jpg'), 'utf-8')).toBe('IMG')
     expect(fs.readFileSync(path.join(outDir, 'casts', 'term.cast'), 'utf-8')).toBe('CAST')
     const listed = manifest.files.map((f) => f.path)
@@ -380,8 +387,8 @@ describeDB('evidence bundle export', () => {
   // An export seals itself into the chain (v4), so the chain the next export
   // sees has moved by exactly that one row, and it is the first one's seal.
   it('a second export\'s head moves by exactly the first export\'s seal', () => {
-    const a = exportBundle('eng', { outRoot: path.join(dir, 'e1') })
-    const b = exportBundle('eng', { outRoot: path.join(dir, 'e2') })
+    const a = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'e1') })
+    const b = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'e2') })
     expect(b.manifest.chainHead!.eventCount).toBe(a.manifest.chainHead!.eventCount + 1)
     const rowsA = fs.readFileSync(path.join(a.outDir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
     const rowsB = fs.readFileSync(path.join(b.outDir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
@@ -406,7 +413,7 @@ describeDB('private bookmarks stay out of the bundle', () => {
     findings.createBookmark({ title: 'a private note', url: 'https://internal.example/admin', note: 'BOOKMARK-CANARY-9182' })
     ins('shell', { subtype: 'command_end', command: 'id', exitCode: 0 })
 
-    const out = exportBundle('eng', { outRoot: path.join(dir, 'exports') })
+    const out = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'exports') })
     const names = fs.readdirSync(out.outDir)
     expect(names).not.toContain('quickmarks.json')
     expect(names).not.toContain('bookmarks.json')
@@ -421,38 +428,40 @@ describeDB('private bookmarks stay out of the bundle', () => {
   })
 
   const insT = (data: Record<string, unknown>, targetId: string): void => {
-    insertEventRaw('shell', data, { engagementId: 'eng', operatorId: 'op', targetId })
+    ins('shell', data, { targetId })
   }
 
-  it('masks out-of-scope events content in the bundle when scope is supplied (A2)', () => {
+  // An out-of-scope row is not delivered at all (Spec 077 FR-004): the bundle
+  // carries no masked copy of it, and the manifest counts none as masked.
+  it('leaves an out-of-scope event out of the bundle (A2)', () => {
     insT({ subtype: 'command_end', command: 'curl https://in.example.com', output: 'IN-SCOPE-BODY' }, 'in.example.com')
     insT({ subtype: 'command_end', command: 'curl https://out.evil.com', output: 'OUT-OF-SCOPE-SECRET' }, 'out.evil.com')
 
     const { outDir, manifest } = exportBundle('eng', { outRoot: path.join(dir, 'a2'), scope: { targets: ['*.example.com'] } })
-    const lines = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l))
+    const text = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8')
+    const lines = text.trim().split('\n').map((l) => JSON.parse(l))
     const inRow = lines.find((r) => r.target_id === 'in.example.com')
-    const outRow = lines.find((r) => r.target_id === 'out.evil.com')
-    expect(JSON.parse(inRow.data).output).toBe('IN-SCOPE-BODY')            // untouched
-    expect(JSON.parse(outRow.data).output).toBe('[redacted: out of scope]') // masked
-    expect(manifest.sanitizedOutOfScope).toBe(1)
+    expect(JSON.parse(inRow.data).output).toBe('IN-SCOPE-BODY')
+    expect(lines.some((r) => r.target_id === 'out.evil.com')).toBe(false)
+    expect(text).not.toContain('OUT-OF-SCOPE-SECRET')
+    expect(manifest.sanitizedOutOfScope).toBe(0)
   })
 
-  it('drops the body-store ref of an out-of-scope event that has no preview beside it (#489)', () => {
+  it('carries no body of an out-of-scope event, and its ref is not in the bundle (#489)', () => {
     const ref = { sha256: 'a'.repeat(64), file: `${'a'.repeat(64)}.body`, size: 5_000_000, encoding: 'base64' }
     insT({ subtype: 'http_response', flow_id: 'f1', response_body_ref: ref }, 'out.evil.com')
     insT({ subtype: 'http_response', flow_id: 'f2', response_body_ref: { ...ref, sha256: 'b'.repeat(64), file: `${'b'.repeat(64)}.body` } }, 'in.example.com')
 
     const { outDir } = exportBundle('eng', { outRoot: path.join(dir, 'a489'), scope: { targets: ['*.example.com'] } })
     const rows = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l))
-    const outData = JSON.parse(rows.find((r) => r.target_id === 'out.evil.com').data)
-    const inData = JSON.parse(rows.find((r) => r.target_id === 'in.example.com').data)
-    expect(outData.response_body_ref).toBeUndefined()
-    expect(inData.response_body_ref).toBeDefined()
+    expect(rows.some((r) => r.target_id === 'out.evil.com')).toBe(false)
+    expect(JSON.parse(rows.find((r) => r.target_id === 'in.example.com').data).response_body_ref).toBeDefined()
+    expect(fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8')).not.toContain('a'.repeat(64))
   })
 
-  it('does not mask anything when no scope is supplied (A2 default is safe)', () => {
+  it('delivers a row as recorded when the project scope covers it, and counts nothing as masked', () => {
     insT({ subtype: 'command_end', command: 'curl https://out.evil.com', output: 'STILL-HERE' }, 'out.evil.com')
-    const { outDir, manifest } = exportBundle('eng', { outRoot: path.join(dir, 'a2b') })
+    const { outDir, manifest } = exportBundle('eng', { ...directScope('client.example', 'out.evil.com'), outRoot: path.join(dir, 'a2b') })
     const lines = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l))
     const row = lines.find((r) => r.target_id === 'out.evil.com')
     expect(JSON.parse(row.data).output).toBe('STILL-HERE')
@@ -465,7 +474,7 @@ describeDB('private bookmarks stay out of the bundle', () => {
   // an untouched bundle verifies, a tampered evidence file fails.
   it('the python verifier passes a clean bundle and fails a tampered evidence file', () => {
     seedFile('screenshots', 'shot.jpg', 'REAL-IMAGE-BYTES')
-    const { outDir } = exportBundle('eng', {})
+    const { outDir } = exportBundle('eng', directScope())
     const child = require('node:child_process') as typeof import('node:child_process')
     const verifier = path.join(outDir, 'redlog-verify.py')
     if (!fs.existsSync(verifier)) return // verifier not embedded in this build shape
@@ -513,8 +522,8 @@ describeDB('the chain head a recipient verifies', () => {
     // Snapshot first: each export appends its own seal, and the planned one
     // must describe the chain as it was when its snapshot was taken.
     const snapshot = takeExportSnapshot()
-    const unplanned = exportBundle('eng', { outRoot: path.join(dir, 'unplanned') })
-    const planned = exportBundle('eng', { snapshot, outRoot: path.join(dir, 'planned') })
+    const unplanned = exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'unplanned') })
+    const planned = exportBundle('eng', { ...directScope(), snapshot, outRoot: path.join(dir, 'planned') })
     expect(planned.manifest.chainHead).toEqual(unplanned.manifest.chainHead)
 
     // chainHead describes the delivered chain before the seal (the last line).
@@ -530,8 +539,8 @@ describeDB('the chain head a recipient verifies', () => {
     if (!python) return // no usable Python on this runner — skip
     const snapshot = takeExportSnapshot()
     for (const [label, opts] of [
-      ['planned', { snapshot, outRoot: path.join(dir, 'planned') }],
-      ['unplanned', { outRoot: path.join(dir, 'unplanned') }]
+      ['planned', { ...directScope(), snapshot, outRoot: path.join(dir, 'planned') }],
+      ['unplanned', { ...directScope(), outRoot: path.join(dir, 'unplanned') }]
     ] as const) {
       const { outDir } = exportBundle('eng', opts)
       const verifier = path.join(outDir, 'redlog-verify.py')

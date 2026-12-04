@@ -21,17 +21,17 @@ import { storeBody } from '../src/core/http-body-store'
 import { exportBundle } from '../src/core/bundle-export'
 import crypto from 'node:crypto'
 import { writeDeliveryMark } from '../src/core/delivery/marks'
+import { directScope } from './helpers/delivered-fixtures'
 function addExportEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string, data: Record<string, unknown> = {}): void {
  // `agentType` is the row's kind, not part of its data: a screenshot row is
  // `agentType: 'screenshot'`, which is how the listing and the counts find one.
  const { agentType, ...rest } = data as { agentType?: string }
  insertFixture(table, id, ts, { targetId, agentType: agentType ?? (String(data.subtype ?? '').startsWith('http_') ? 'scanner' : 'shell'), subtype: String(data.subtype ?? 'command_end'), data: rest })
 }
-// The operator's "do not include": one chained delivery mark the planned path
-// reads, plus the side-table row the direct paths (no plan) still read.
+// The operator's "do not include": one chained delivery mark, which the planned
+// and the direct bundle both read through `deliver`.
 function markWithheld(...ids: string[]): void {
  writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids } }, { engagementId: 'eng-1', operatorId: 'op' })
- for (const id of ids) getDB().prepare('INSERT OR IGNORE INTO do_not_export(event_id,created_at) VALUES(?,?)').run(id,Date.now())
 }
 let dir: string
 let handlers: Map<string, (...args: any[]) => any>
@@ -233,6 +233,41 @@ it('holds back the recording and the screenshot of a marked row, and declares th
  const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
  expect(manifest.omittedAttachments).toContainEqual({path:'casts/session.cast',reason:'contains-withheld'})
 })
+// Spec 077 FR-046, one decision: a screenshot follows its own row. A row withheld
+// as out of scope (tick off) or unanswered (no determined target) takes its file
+// with it, in the preview and in the bundle, and the manifest says why. With the
+// tick on, the out-of-scope row is delivered and so is its file.
+function screenshotsFixture(): void {
+ fs.mkdirSync(path.join(dir,'screenshots'),{recursive:true})
+ for (const name of ['in.jpg','out.jpg','none.jpg']) fs.writeFileSync(path.join(dir,'screenshots',name),name)
+ addExportEvent('events','shot-in',10,'a.test',{agentType:'screenshot',subtype:'screenshot',filename:'in.jpg'})
+ addExportEvent('events','shot-out',20,'out.test',{agentType:'screenshot',subtype:'screenshot',filename:'out.jpg'})
+ insertFixture('events','shot-none',30,{agentType:'screenshot',subtype:'screenshot',targetId:null,data:{filename:'none.jpg'}})
+}
+it('a screenshot whose row is out of scope or unanswered does not travel, and the manifest says why', async () =>{
+ screenshotsFixture()
+ const r=await resolve({format:'bundle',subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ const status=(id:string)=>r.plan.attachments.find((a:any)=>a.id===id)?.status
+ expect(status('screenshots/in.jpg')).toBe('included')
+ expect(status('screenshots/out.jpg')).toBeUndefined()
+ expect(status('screenshots/none.jpg')).toBeUndefined()
+ const out=await execute(r.plan.id); expect(out.ok).toBe(true)
+ const has=(n:string)=>fs.existsSync(path.join(out.artifactPath,'screenshots',n))
+ expect([has('in.jpg'),has('out.jpg'),has('none.jpg')]).toEqual([true,false,false])
+ const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
+ expect(manifest.omittedAttachments).toEqual([])
+ expect(manifest.attachmentScopePolicy.screenshots).toMatchObject({included:1,excludedOutOfScope:1})
+})
+it('with the tick on, the out-of-scope screenshot travels with its row', async () =>{
+ screenshotsFixture()
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
+ expect(r.ok).toBe(true)
+ expect(r.plan.attachments.find((a:any)=>a.id==='screenshots/out.jpg')).toMatchObject({status:'included'})
+ const out=await execute(r.plan.id); expect(out.ok).toBe(true)
+ const has=(n:string)=>fs.existsSync(path.join(out.artifactPath,'screenshots',n))
+ expect([has('in.jpg'),has('out.jpg'),has('none.jpg')]).toEqual([true,true,false])
+})
 // The direct path (POST /api/export/bundle, and an export task with no
 // attachment rows) has no approved preview to consult, so the writer holds the
 // same files back itself.
@@ -265,19 +300,14 @@ it('lists the body of a marked row nowhere, and keeps one another delivered row 
 })
 
 // The direct path has no approved preview, so the writer decides by itself.
-// A body no delivered row refs is not copied, whether or not scope masking is
-// on: a marked row's body is not the bundle's to carry just because masking
-// was turned off.
-for (const [label,opts] of [
- ['masking off',{maskOutOfScope:false,scope:{targets:['a.test'],excludeTargets:[],personalDomains:[]}}],
- ['no scope at all',{}]
-] as const) it(`does not copy the body of a marked row on the direct path, ${label}`, async () =>{
+// A body no delivered row refs is not copied.
+it('does not copy the body of a marked row on the direct path', async () =>{
  const marked=storeBody({data:crypto.randomBytes(120).toString('base64'),encoding:'base64',size:120,sha256:''})!
  const kept=storeBody({data:Buffer.from('delivered body').toString('base64'),encoding:'base64',size:14,sha256:''})!
  addExportEvent('events_logged','marked-response',1000,'a.test',{subtype:'http_response',flow_id:'f1',status:200,response_body_ref:marked})
  addExportEvent('events_logged','kept-response',1001,'a.test',{subtype:'http_response',flow_id:'f2',status:200,response_body_ref:kept})
  markWithheld('marked-response')
- const out=exportBundle('eng-1',{outRoot:path.join(dir,'direct'),...opts})
+ const out=exportBundle('eng-1',{ ...directScope('a.test'),outRoot:path.join(dir,'direct')})
  expect(fs.existsSync(path.join(out.outDir,'http-bodies',marked.file))).toBe(false)
  expect(fs.existsSync(path.join(out.outDir,'http-bodies',kept.file))).toBe(true)
  // `omittedAttachments` declares the attachments a delivered row refers to and

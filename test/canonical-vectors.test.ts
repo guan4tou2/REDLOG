@@ -22,6 +22,7 @@ import { spawnSync } from 'node:child_process'
 import { afterAll, describe, expect, it } from 'vitest'
 import { canonicalStringify } from '../src/core/db/event-write'
 import { requires } from './helpers/requires'
+import { deliverableInsert, directScope } from './helpers/delivered-fixtures'
 import { VERIFIER, pythonBin } from './fixtures/golden-pre071-generate'
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'canonical-vectors.json')
@@ -125,6 +126,7 @@ describe('a bundle whose rows carry them', () => {
     const project = path.join(root, 'project')
     fs.mkdirSync(project, { recursive: true })
     initDB(project); bindDBEngagement('default')
+    const insertDelivered = deliverableInsert(events.insertEvent)
     ops.createOperator({ id: 'canon-op', name: 'canon-op', token: ops.generateToken(), isPrimary: true })
     const data = {
       subtype: 'tool_call',
@@ -134,9 +136,9 @@ describe('a bundle whose rows carry them', () => {
         '\uD800': 'lone', s: ' /\u007f\u0000'
       }
     }
-    events.insertEvent('agent', data, { operatorId: 'canon-op' })
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'vectors.test', extra: { '\u{1F600}': 0.000001, '～': 1 } }, { operatorId: 'canon-op' })
-    const { outDir } = exportBundle('default', { outRoot: path.join(root, 'out') })
+    insertDelivered('agent', data, { operatorId: 'canon-op' })
+    insertDelivered('dns', { subtype: 'dns_query', query_name: 'vectors.test', extra: { '\u{1F600}': 0.000001, '～': 1 } }, { operatorId: 'canon-op' })
+    const { outDir } = exportBundle('default', { ...directScope(), outRoot: path.join(root, 'out') })
     return outDir
   }
 

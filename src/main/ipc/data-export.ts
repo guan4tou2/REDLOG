@@ -190,7 +190,6 @@ export function registerDataExportIpc(
         const cfg = loadConfig(getProjectPath(project))
         const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: cfg.engagement.id, options: {
           scope: plan.scopeSnapshot,
-          maskOutOfScope: false,
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },

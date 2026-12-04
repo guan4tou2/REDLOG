@@ -69,23 +69,28 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000032",
-        "hash": "ced74355adee83c2370311cd67190401f9a4409ed8888be6d4784fd0a9d91265",
-        "sha256": "5979cdb058b2e201c0f9dbc9777430b4443bc0939ff9040169a098683e04c9f2"
+        "hash": "c327f4dc8b2daad20578b631b92a4c50a27ba2938cca80f50999939f02432f41",
+        "sha256": "95a3c3fabfc0ba0c00ec7d9770bc7e1420b59d82a9e83643ce2a0e278d222e04"
       },
       {
-        "id": "00000000-0000-4000-8000-000000000035",
-        "hash": "21d8c7eda9d1d53d6e7233b8d198e5c24b876160e7b42238efc0d5dc4959b9e4",
-        "sha256": "c77d03375179f66bc222b9eb600beebd2bac720655647f79f0ac3fc56e27a6e1"
+        "id": "00000000-0000-4000-8000-000000000034",
+        "hash": "5ab7f2c93027e4ac2326c551169a136b8dcac938a8834e0846707a1343b26409",
+        "sha256": "92455a324664404b57e1b1c6eba89e94785737f31d843983e62882cfe758890c"
       },
       {
         "id": "00000000-0000-4000-8000-000000000037",
-        "hash": "7b282668e2bd5dea2952c8c3d130e27e7399b95df30ca0b8ee3497db56332628",
-        "sha256": "765b4482d742c85667abe1b3ffa86ec2e79761f47be5a1a03aa3fedc41f199aa"
+        "hash": "7909e6a9843cd614b3d22698fc3daa7659e12ea391a00eebff1f93ab46b76960",
+        "sha256": "36ff81e8557c6f90adac18ba8233b78976d0d9bd959cfee9020aad3b1c59d728"
       },
       {
-        "id": "00000000-0000-4000-8000-000000000040",
-        "hash": "c14149d99649d946516556226d0204d70302ff34aa8cd82d8ed4b735a65429e8",
-        "sha256": "42bea01d689d56ea65576a6bf7c094e24bbf14530f3389eecefab4928b416c59"
+        "id": "00000000-0000-4000-8000-000000000039",
+        "hash": "6308ec20a3ed8af480b12e051584867b7e3288d9877ae423997e9a4937d03a2a",
+        "sha256": "c4b2780c662f1b69e5efa5272893cd6a507883db92a385da65f1bc1553e23493"
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000042",
+        "hash": "3b77b03550b241fef36f2034dde5de84540dbe5414d5b3a09a425b4b6c7ff5c9",
+        "sha256": "136bbc63f4478eb5968427e4ebcbc6e4a9df595d3f4a3d1d75725f3b34a6d013"
       }
     ],
     "events_logged": [
@@ -96,7 +101,7 @@
       }
     ]
   },
-  "rowsSha256": "893507c675b504b844df0dbfd0bd52ac995ed0b91daa169d0c302f6426eb2513",
+  "rowsSha256": "08ddda17754f0fc3336cc0b64e6d8fceb6c5cd23f551221c17249bb30269fc29",
   "stamps": {
     "events": [
       {
@@ -272,7 +277,7 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000032",
-        "subtype": "logged_tier_digest",
+        "subtype": "delivery_mark",
         "stamp": {
           "v": 1,
           "door": "in-process",
@@ -283,8 +288,8 @@
         }
       },
       {
-        "id": "00000000-0000-4000-8000-000000000035",
-        "subtype": "export_sealed",
+        "id": "00000000-0000-4000-8000-000000000034",
+        "subtype": "logged_tier_digest",
         "stamp": {
           "v": 1,
           "door": "in-process",
@@ -296,6 +301,18 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000037",
+        "subtype": "export_sealed",
+        "stamp": {
+          "v": 1,
+          "door": "in-process",
+          "producer": "in-process",
+          "credential": null,
+          "auth": "in-process",
+          "target_via": "none"
+        }
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000039",
         "subtype": "logged_tier_digest",
         "stamp": {
           "v": 1,
@@ -307,7 +324,7 @@
         }
       },
       {
-        "id": "00000000-0000-4000-8000-000000000040",
+        "id": "00000000-0000-4000-8000-000000000042",
         "subtype": "export_sealed",
         "stamp": {
           "v": 1,
@@ -336,13 +353,13 @@
   },
   "appVerify": {
     "ok": true,
-    "walked": 17,
+    "walked": 18,
     "brokenAtEventId": null,
     "brokenReason": null,
-    "currentHead": "c5873a925feb5a2ebdefdfda1306fe25c2ab38c12ff5c08200709625bcfa268d",
+    "currentHead": "d9ad360a1b034f5abf4be0e17e2c459e41818e07e1701afb8f51257dc7f6028e",
     "anchorMatchesWalkedHead": false,
     "clockAnomalies": [],
-    "signedCount": 17,
+    "signedCount": 18,
     "unsignedCount": 0,
     "noPubKeyCount": 0,
     "authentication": "verified",
@@ -366,7 +383,7 @@
     },
     "provenance": {
       "chained": {
-        "proven": 15,
+        "proven": 16,
         "selfDescribed": 0,
         "undetermined": 0
       },
@@ -379,7 +396,7 @@
   },
   "pythonVerify": {
     "status": 0,
-    "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 15\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000033; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 15 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 15 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
+    "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 16\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000035; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 16 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 16 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
     "stderr": ""
   },
   "clockAnomaly": {
@@ -399,7 +416,7 @@
       },
       "provenance": {
         "chained": {
-          "proven": 17,
+          "proven": 18,
           "selfDescribed": 0,
           "undetermined": 0
         },
@@ -412,7 +429,7 @@
     },
     "pythonVerify": {
       "status": 0,
-      "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 17\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000038; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 17 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 17 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
+      "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-provenance-vectors\nEvents walked    : 18\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000040; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 18 verified\nSigner           : op-provenance  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 18 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
       "stderr": ""
     }
   },

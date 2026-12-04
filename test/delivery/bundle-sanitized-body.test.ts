@@ -1,10 +1,9 @@
 // Spec 077 T014 prep: what the JSON export and the bundle each deliver for a body
 // field the operator sanitized (T014 note S24 (3)).
 //
-// Cases 1 and 2 are the contract: the placeholder is delivered. Cases 3 and 4
-// describe TODAY's bundle, which does not route through `deliver()`. T014 slice D3
-// sends the bundle through `deliver()`'s transitional mask and flips cases 3 and 4
-// to match case 1 (the pointer is gone and the original body is not copied).
+// The placeholder is delivered, the body pointer of the replaced field is gone,
+// and the original body is not copied. The bundle applies `deliver()`'s
+// transitional mask (slice D3c), as the JSON export does.
 //
 // The row sits in the chained `events` table because `sanitize()` reads only that
 // table; a real mitmproxy row is logged-tier and cannot be sanitized by it.
@@ -16,6 +15,7 @@ import { beforeAll, afterAll, expect, vi } from 'vitest'
 import { requires } from '../helpers/requires'
 import { addExportEvent } from '../helpers/export-fixtures'
 import { filesUnder } from './no-withheld-world'
+import { directScope } from '../helpers/delivered-fixtures'
 
 // data-export.ts imports `dialog` and `shell`; nothing here opens either.
 vi.mock('electron', () => ({ shell: { showItemInFolder: vi.fn() }, dialog: {} }))
@@ -73,7 +73,7 @@ async function seed(): Promise<Seen> {
 
   // (a) the bundle, the direct path: no `includeEventIds`.
   const { exportBundle } = await import('../../src/core/bundle-export')
-  const bundle = exportBundle('eng-1', { outRoot: path.join(dir, 'out-bundle') })
+  const bundle = exportBundle('eng-1', { ...directScope(HOST), outRoot: path.join(dir, 'out-bundle') })
   const bundleEvents = fs.readFileSync(path.join(bundle.outDir, 'events.jsonl'), 'utf-8')
     .split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as Record<string, unknown>)
 
@@ -114,7 +114,7 @@ const bundleData = (): Record<string, unknown> => {
   return JSON.parse(rows[0].data as string) as Record<string, unknown>
 }
 
-sqlite.describe('what a sanitized body field is delivered as (Spec 077 T014 prep)', () => {
+sqlite.describe('what a sanitized body field is delivered as (Spec 077 T014)', () => {
   beforeAll(async () => { seen = await seed() }, 120_000)
   afterAll(async () => {
     if (dir === '') return
@@ -140,13 +140,12 @@ sqlite.describe('what a sanitized body field is delivered as (Spec 077 T014 prep
     expect(bundleData().response_body_preview).toBe(seen.placeholder)
   })
 
-  sqlite.it('today: bundle keeps the body pointer of a sanitized field', () => {
-    const ref = bundleData().response_body_ref as { sha256?: string } | undefined
-    expect(ref?.sha256).toBe(seen.sha256)
+  sqlite.it('bundle: the body pointer of a sanitized field is gone', () => {
+    expect('response_body_ref' in bundleData()).toBe(false)
   })
 
-  sqlite.it('today: bundle copies the original body of a sanitized field', () => {
+  sqlite.it('bundle: the original body of a sanitized field is not copied', () => {
     const copied = path.join(seen.bundleDir, 'http-bodies', `${seen.sha256}.body`)
-    expect(fs.readFileSync(copied, 'utf-8')).toBe(ORIGINAL)
+    expect(fs.existsSync(copied)).toBe(false)
   })
 })
