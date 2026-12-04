@@ -20,16 +20,18 @@
 // killed and whose end never arrived — exported its output. The same rule is
 // applied here before the end arrives.
 //
-// The table still stores the row the operator pressed on. The command's other
-// rows and its chunks are found by `data.command_id` on
-// idx_events_shell_command, so the plan case here explains the statements
-// production actually prepares rather than a copy of them.
+// The operator's toggle writes one delivery mark on the row it was pressed on
+// (`delivery:setExcluded`, src/main/ipc/data-export.ts), and `isExcluded` reads
+// the command back from it. These cases write that mark and ask `isExcluded` of
+// every row. The `do_not_export` side table these cases were first written
+// against is gone (slice D7b); the sets they expected are kept as they were.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
 import { directScope } from './helpers/delivered-fixtures'
+import { excludeRow, excludedAmong } from './helpers/operator-exclusion'
 
 vi.mock('electron', () => ({
   shell: { showItemInFolder: vi.fn(), openPath: vi.fn(async () => '') },
@@ -39,7 +41,6 @@ vi.mock('electron', () => ({
 const sqlite = requires('better-sqlite3')
 
 let dbMod: typeof import('../src/core/db/index')
-let dne: typeof import('../src/core/db/do-not-export')
 let write: typeof import('../src/core/db/event-write')
 let bundle: typeof import('../src/core/bundle-export')
 let planMod: typeof import('../src/core/export-plan')
@@ -49,7 +50,6 @@ let fixture: typeof import('./helpers/timeline-query-fixture')
 
 if (sqlite.ok) {
   dbMod = await import('../src/core/db/index')
-  dne = await import('../src/core/db/do-not-export')
   write = await import('../src/core/db/event-write')
   bundle = await import('../src/core/bundle-export')
   planMod = await import('../src/core/export-plan')
@@ -85,18 +85,16 @@ sqlite.describe('a do-not-export mark covers the command', () => {
   it('takes the start row with it when the end row is marked', () => {
     start('s1', 'c1', 'nmap -sV client.example', 1000)
     end('e1', 'c1', 'nmap -sV client.example', 2000)
-    dne.toggleDoNotExport('e1')
-    const ids = dne.getDoNotExportIds()
-    expect(ids.has('e1')).toBe(true)
-    expect(ids.has('s1')).toBe(true)
+    excludeRow('e1')
+    expect(excludedAmong(['e1', 's1'])).toEqual(['e1', 's1'])
   })
 
   it('takes the end row that arrives after the mark was set on a running command', () => {
     start('s2', 'c2', 'sleep 30 &', 1000)
-    dne.toggleDoNotExport('s2')
-    expect(dne.getDoNotExportIds().has('e2')).toBe(false)
+    excludeRow('s2')
+    expect(excludedAmong(['s2', 'e2'])).toEqual(['s2'])
     end('e2', 'c2', 'sleep 30 &', 2000)
-    expect(dne.getDoNotExportIds().has('e2')).toBe(true)
+    expect(excludedAmong(['s2', 'e2'])).toEqual(['e2', 's2'])
   })
 
   it('withholds a marked command’s output while it runs, and its end when it arrives', () => {
@@ -107,15 +105,11 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     // shell was killed and no end row ever came.
     start('s14', 'c14', 'nmap -p- 10.0.0.9 &', 1000)
     chunk('ch14', 'c14', 1100, { streamed: true, late: false, seq: 1, stdout: 'open 22\n' })
-    dne.toggleDoNotExport('s14')
-    const running = dne.getDoNotExportIds()
-    expect(running.has('s14')).toBe(true)
-    expect(running.has('ch14')).toBe(true)
+    excludeRow('s14')
+    expect(excludedAmong(['s14', 'ch14'])).toEqual(['ch14', 's14'])
 
     end('e14', 'c14', 'nmap -p- 10.0.0.9 &', 2000, { output_streamed: true })
-    const finished = dne.getDoNotExportIds()
-    expect(finished.has('ch14')).toBe(true)
-    expect(finished.has('e14')).toBe(true)
+    expect(excludedAmong(['s14', 'ch14', 'e14'])).toEqual(['ch14', 'e14', 's14'])
   })
 
   it('pulls in nothing else: not another command, not a marked non-command row, not a row with no command_id', () => {
@@ -130,47 +124,45 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     // flagged chunk of a command nobody marked.
     fixture.insertFixtureRow({ table: 'events', id: 'a3', timestamp: 1600, agentType: 'agent', subtype: 'event', operatorId: 'op', targetId: null, data: { command_id: 'c3', note: 'mentions the command' } })
     chunk('ch4', 'c4', 1700, { streamed: true, late: false, seq: 1, stdout: 'id\n' })
-    dne.toggleDoNotExport('e3')
-    dne.toggleDoNotExport('m1')
-    dne.toggleDoNotExport('s5')
-    expect([...dne.getDoNotExportIds()].sort()).toEqual(['e3', 'm1', 's3', 's5'])
+    excludeRow('e3')
+    excludeRow('m1')
+    excludeRow('s5')
+    expect(excludedAmong(['s3', 'e3', 's4', 'e4', 'm1', 's5', 'a3', 'ch4'])).toEqual(['e3', 'm1', 's3', 's5'])
   })
 
   it('carries the background output of a command marked on its start row', () => {
     start('s6', 'c6', 'nmap -p- 10.0.0.5 &', 1000)
     end('e6', 'c6', 'nmap -p- 10.0.0.5 &', 2000, { output_streamed: true })
     chunk('ch6', 'c6', 2100, { streamed: true, seq: 1, stdout: 'open 22\n' })
-    dne.toggleDoNotExport('s6')
-    const ids = dne.getDoNotExportIds()
-    expect(ids.has('e6')).toBe(true)
-    expect(ids.has('ch6')).toBe(true)
+    excludeRow('s6')
+    expect(excludedAmong(['s6', 'e6', 'ch6'])).toEqual(['ch6', 'e6', 's6'])
   })
 
-  it('toggles the pair as one: a marked pair clears from either row, an unmarked one marks one row', () => {
-    // Marked on the end, toggled from the start: the pair clears.
+  it('clears the pair as one: a withhold on either row, a clear on either row', () => {
+    // Withheld on the end, cleared from the start: the pair clears.
     start('s9', 'c9', 'whoami', 1000)
     end('e9', 'c9', 'whoami', 1100)
-    dne.toggleDoNotExport('e9')
-    expect(dne.toggleDoNotExport('s9')).toBe(false)
-    expect([...dne.getDoNotExportIds()]).toEqual([])
+    excludeRow('e9')
+    excludeRow('s9', 'clear')
+    expect(excludedAmong(['s9', 'e9'])).toEqual([])
 
-    // Unmarked: one toggle marks the row it was given, and the set holds both.
-    expect(dne.toggleDoNotExport('s9')).toBe(true)
-    expect([...dne.getDoNotExportIds()].sort()).toEqual(['e9', 's9'])
+    // Withheld again: one write on one row, and both rows are out.
+    excludeRow('s9')
+    expect(excludedAmong(['s9', 'e9'])).toEqual(['e9', 's9'])
 
-    // Both rows marked — the state an older build could leave behind, written
-    // here as the table would hold it: one toggle on either row clears both.
+    // Both rows withheld — what two clicks leave — and one clear on either row
+    // takes both back.
     start('s10', 'c10', 'sleep 5 &', 1200)
     end('e10', 'c10', 'sleep 5 &', 1300)
-    dne.toggleDoNotExport('s10')
-    dbMod.getDB().prepare('INSERT INTO do_not_export (event_id, created_at) VALUES (?, ?)').run('e10', Date.now())
-    expect(dne.toggleDoNotExport('e10')).toBe(false)
-    expect([...dne.getDoNotExportIds()].sort()).toEqual(['e9', 's9'])
+    excludeRow('s10')
+    excludeRow('e10')
+    excludeRow('e10', 'clear')
+    expect(excludedAmong(['s10', 'e10'])).toEqual([])
   })
 
   it('leaves the marked command out of events.jsonl end to end, start row included', async () => {
-    // The bundle reads delivery marks through `deliver`, not the side table, and
-    // judges rows by their stamp and the scope it is handed.
+    // The bundle reads delivery marks through `deliver`, and judges rows by
+    // their stamp and the scope it is handed.
     const ins = (data: Record<string, unknown>) => write.insertEvent('shell', { _ingest: { target_via: 'explicit' }, ...data },
       { engagementId: 'eng', operatorId: 'op', targetId: 'client.example' })
     ins({ subtype: 'command_start', command: 'id', command_id: 'ctl' })
@@ -184,10 +176,6 @@ sqlite.describe('a do-not-export mark covers the command', () => {
         const data = (typeof entry.data === 'string' ? JSON.parse(entry.data) : entry.data) as Record<string, unknown> | undefined
         return data?.command
       })
-
-    // A side-table mark alone no longer matters to the bundle.
-    expect(dne.toggleDoNotExport(marked!.id)).toBe(true)
-    expect(commandsOf(bundle.exportBundle('eng', { ...directScope(), outRoot: path.join(dir, 'out-side') }).outDir)).toContain('cat /root/DNE-TOKEN-7f3a.txt')
 
     const { writeDeliveryMark } = await import('../src/core/delivery/marks')
     writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: [marked!.id] } }, { engagementId: 'eng', operatorId: 'op' })
@@ -226,45 +214,5 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     expect(resolved.plan!.counts.operatorExcluded).toBe(2)
     // The command that was not marked, and the mark itself (a system row always leaves).
     expect(resolved.plan!.counts.included).toBe(3)
-  })
-
-  it('finds the command’s rows and its output on idx_events_shell_command, explaining the statements production prepares', () => {
-    start('s13', 'c13', 'nmap -sV client.example', 1000)
-    end('e13', 'c13', 'nmap -sV client.example', 1100)
-    chunk('ch13', 'c13', 1200, { streamed: true, late: false, seq: 1, stdout: 'open 22\n' })
-    dne.toggleDoNotExport('e13')
-
-    const conn = dbMod.getReadonlyDB()
-    const seen: string[] = []
-    const prepare = conn.prepare.bind(conn)
-    const spy = vi.spyOn(conn, 'prepare').mockImplementation(((sql: string) => { seen.push(sql); return prepare(sql) }) as typeof conn.prepare)
-    try { dne.getDoNotExportIds() } finally { spy.mockRestore() }
-
-    // Every statement the call prepared that reads an event table, explained as
-    // production prepares it. Each binds one value, and the plan does not
-    // depend on which: the id is only ever compared with `=`.
-    const plans = seen
-      .filter((sql) => /\bevents(_logged)?\b/.test(sql))
-      .map((sql) => {
-        const params = (sql.match(/\?/g) ?? []).map(() => 'c13')
-        const detail = (conn.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>)
-          .map((entry) => entry.detail).join(' | ')
-        return { sql, detail }
-      })
-    const allPlans = plans.map((plan) => plan.detail).join(' ;; ')
-
-    // The command's rows by `command_id`: the one statement that names both
-    // subtypes and filters on the id (the row-by-id statement names them too).
-    const rowsByCommand = plans.filter((plan) =>
-      plan.sql.includes('command_start') && plan.sql.includes('command_end') && plan.sql.includes("'$.command_id') = ?"))
-    expect(rowsByCommand.length, `plans: ${allPlans}`).toBe(1)
-    expect(rowsByCommand[0].detail, `plans: ${allPlans}`).toContain('idx_events_shell_command')
-
-    // The command's output, on the tier shell rows are written to.
-    const chunksOnEvents = plans.filter((plan) => plan.sql.includes('command_output') && /\bFROM events\b/.test(plan.sql))
-    expect(chunksOnEvents.length, `plans: ${allPlans}`).toBe(1)
-    expect(chunksOnEvents[0].detail, `plans: ${allPlans}`).toContain('idx_events_shell_command')
-
-    expect(allPlans).not.toContain('SCAN')
   })
 })

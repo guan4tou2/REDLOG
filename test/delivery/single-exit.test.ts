@@ -8,9 +8,9 @@
 // PART 1 — who reads the evidence stores directly (FR-090).
 //
 // A "read primitive" is built here from the source text, not from a hand-kept
-// list of every name: every value export of the six read modules
+// list of every name: every value export of the five read modules
 // (db/event-queries, activity-queries, event-aggregates, dataset-snapshot,
-// stored-links, do-not-export), the five database handles of db/index.ts, the
+// stored-links), the five database handles of db/index.ts, the
 // two body readers of http-body-store.ts, and `loggedTierDigest`. A name bound
 // from the `db/events` barrel counts when the module that DEFINES it is a read
 // module — the barrel is resolved, never treated as a module of its own.
@@ -83,7 +83,7 @@
 // What it cannot see:
 //
 //   - A reader that receives a database handle as an argument and builds SQL
-//     from a variable is invisible: it imports nothing from the six modules and
+//     from a variable is invisible: it imports nothing from the five modules and
 //     its `FROM ${table}` names no table. `export-selection.ts` is caught only
 //     because it also binds `getReadonlyDB`; a helper that took the handle as a
 //     parameter would not be.
@@ -241,14 +241,13 @@ function sortedUnique(xs: string[]): string[] {
 // Part 1 — the read primitives, built from the source
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The six evidence stores. Every value export of each is a read primitive. */
+/** The five evidence stores. Every value export of each is a read primitive. */
 const READ_MODULES = [
   'src/core/db/event-queries.ts',
   'src/core/db/activity-queries.ts',
   'src/core/db/event-aggregates.ts',
   'src/core/db/dataset-snapshot.ts',
   'src/core/db/stored-links.ts',
-  'src/core/db/do-not-export.ts'
 ]
 
 /** A barrel of `export * from`. Resolved, never treated as a module of its own. */

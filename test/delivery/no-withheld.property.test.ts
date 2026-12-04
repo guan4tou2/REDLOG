@@ -14,8 +14,8 @@
 // Attachments on the file bundle, three cases:
 //   - a positive control: with every row in scope, every screenshot file and
 //     every recorded command is in the bundle;
-//   - #988, green: today's `do_not_export` mark (`toggleDoNotExport`, what the
-//     app writes) keeps the row's screenshot and its recording out;
+//   - #988, green: the operator's exclusion mark (`excludeRow`, what the app's
+//     toggle writes) keeps the row's screenshot and its recording out;
 //   - T043, green: the bundle's attachments follow their rows. A screenshot
 //     travels with a delivered row only; a recording holding a command the
 //     operator excluded stays out. A recording that holds only out-of-scope or
@@ -321,10 +321,10 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
         attachmentWorldArb.filter((w) => w.rows.some((_, i) => (isScreenshot(w, i) || isRecorded(w, i)) && holds(w, i))),
         async (world) => {
           const rows = buildRows(world)
-          const { toggleDoNotExport } = await import('../../src/core/db/do-not-export')
+          const { excludeRow } = await import('../helpers/operator-exclusion')
           const result = await exportBytes(world, 'bundle', (w, dir) => {
             seedAttachments(w, dir)
-            w.rows.forEach((_, i) => { if (holds(w, i)) toggleDoNotExport(`r${i}`) })
+            w.rows.forEach((_, i) => { if (holds(w, i)) excludeRow(`r${i}`, 'withhold', { engagementId: 'eng-1', operatorId: 'op' }) })
           })
           assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => holds(world, i), recording: (i) => holds(world, i) })
         }

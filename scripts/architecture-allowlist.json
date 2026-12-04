@@ -6,7 +6,5 @@
   "src/core/raw-store.ts#readRaw": "Reserved for POST /api/ingest (docs/design/DESIGN-plugin-kernel.md §3): the raw store's read side and format contract. Decided 2026-09-24 to keep the store and build the reader with ingest; remove both if ingest is dropped.",
   "src/core/raw-store.ts#isRawRef": "Reserved for POST /api/ingest (see readRaw).",
   "src/core/terminal-enrollment.ts#captureDecision": "Spec 052 T017. What the adapter asks before each command; its caller is the preexec routing in T020. Here now because the policy is RedLog's, not the shell's (research.md D7) — one classifier, read by every adapter.",
-  "src/core/ingest/depth.ts#restoreDataDepth": "Spec 071 FR-097: the inverse of the writer's depth bound, from a stored row alone. Its readers are the reader's JSON view and exports that show the original value (the UI follow-up named in FR-097); until one lands, the round-trip tests are its only callers.",
-  "src/core/db/do-not-export.ts#toggleDoNotExport": "Spec 077 ruling 28 (Q25). The inspector's toggle writes delivery marks since slice D7a; this side-table writer stays only as a test fixture for the API and direct-bundle paths, which read the table until T016 (slice D5). Remove this entry with the table in slice D7b.",
-  "src/core/db/do-not-export.ts#getDoNotExportIds": "Spec 077 slice D5 (T016): its last production reader, api-server.ts, now goes through deliver(). Removed in D7b with the side table."
+  "src/core/ingest/depth.ts#restoreDataDepth": "Spec 071 FR-097: the inverse of the writer's depth bound, from a stored row alone. Its readers are the reader's JSON view and exports that show the original value (the UI follow-up named in FR-097); until one lands, the round-trip tests are its only callers."
 }

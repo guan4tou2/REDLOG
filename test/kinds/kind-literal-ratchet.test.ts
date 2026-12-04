@@ -121,8 +121,10 @@ const ROOT = path.join(__dirname, '..', '..')
 //   tier an operation's rows sit in. The kinds are an access path and
 //   closure.ts filters what comes back by operationKey, but there is no registry
 //   yet to ask. agent +6, 282 -> 288; subtype +2, 315 -> 317.
-const AGENT_BASELINE = 288
-const SUBTYPE_BASELINE = 317
+// 2026-12-05, Spec 077 slice D7b: deleting db/do-not-export.ts removed its
+//   comparisons (measured, not computed). agent -2, 288 -> 286; subtype -2, 317 -> 315.
+const AGENT_BASELINE = 286
+const SUBTYPE_BASELINE = 315
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
@@ -253,8 +255,10 @@ const TABLES: Array<{ id: number; file: string; anchor: RegExp; what: string }> 
 /** Table ids folded into the registry, or deleted with the behaviour they served.
  *  Add the id here when the declaration goes; TABLE_BASELINE stays the plan's 31.
  *  #4 ACTIVE_TARGET_FALLBACK_TYPES: Spec 071 removed the global active target
- *  from ingest, so no row's target is decided by its kind any more. */
-const FOLDED: number[] = [4]
+ *  from ingest, so no row's target is decided by its kind any more.
+ *  #27 the do-not-export chain: Spec 077 slice D7b deleted db/do-not-export.ts
+ *  and its table; the operator's exclusion is a delivery mark now. */
+const FOLDED: number[] = [4, 27]
 
 describe('kind-keyed tables (Spec 072 T005)', () => {
   const live = TABLES.filter((t) => fs.existsSync(path.join(ROOT, t.file)) && t.anchor.test(fs.readFileSync(path.join(ROOT, t.file), 'utf8')))
