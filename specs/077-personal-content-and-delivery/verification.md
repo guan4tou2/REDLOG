@@ -809,6 +809,34 @@ PR：[#1017](https://github.com/guan4tou2/REDLOG/pull/1017)，2026-12-04。這�
 - 寫手（perch）寫完 gate 測試檔、還沒執行就被用量上限切斷。協調者讀完整份修改後找到六件事：gate 檔第一次執行 5 案 1 案失敗；新測試檔的型別錯誤；一個案例的 chained 那一半是 0 對 0；`deliver.ts` 一條無關的註解被刪；allowlist 的理由把上鏈那一半寫成既定；沒有案例分辨「依鏈上位置」與「依時間最新」。修正由 Sonnet worker 依精確的替換文字套用。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 切片 9：T031，問題組
+
+PR：[#1018](https://github.com/guan4tou2/REDLOG/pull/1018)，2026-12-04。這一節寫在合併之前，所以沒有 merge commit。程式的提交 `1097da94`（11 個檔，+835／−10）：`src/core/delivery/groups.ts`（新）、`deliver.ts`、`scope-evaluator.ts`、`target-extractor.ts`、`terminal-class.ts`、allowlist 兩項、五個測試檔（一個新的）。沒有呼叫者，不寫任何列。設計是協調者定的，記在 spec 修訂 S29。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（併入 `main` `5c99ae8c` 之後的樹；501 個原始檔，12 項 allowlist：多 `questionGroups`、少 `determinedTarget`；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 六個相關測試檔 | 407 案通過：`groups.test.ts` 35、`load.test.ts` 18、`deliver.test.ts` 43、`scope-evaluator.test.ts` 94、`target-extractor.test.ts` 126、`command-class.test.ts` 91 |
+| 協調者的突變（每個套用後復原，一次一個 vitest） | 第一次 51 個：41 個各自讓至少一個案例失敗，10 個存活。其中 6 個是測試缺口，補上後被殺死；2 個指出多餘的程式（空字串的守衛、`.trim()`），已刪。修正後 53 個：51 個被殺死，2 個存活（見下） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與三個相關測試檔（本機，一次執行，合併後的樹） | 160 個檔：155 個通過、5 個略過；2508 個測試通過、145 個預期失敗、28 個略過 |
+| 成本（本機一次；合成的列，每一列都是 `ask`，快照就是這些列；Node 24.12，不是 Electron 內的 Node） | 5 萬列：`questionGroups` 約 215 ms，同一份請求跑完 `deliver` 約 100 ms。20 萬列：約 0.9 到 1.0 秒，`deliver` 約 450 ms |
+| 測試檔的型別（專案的 `typecheck` 只含 `src/`；用一份暫時的 tsconfig 對五個測試檔跑 `tsc`） | 新增與修改的行 0 錯；`load.test.ts` 既有的 9 處還在 |
+
+突變涵蓋的：不篩 `ask`、已交付的列也進組、單位改成列、不讀註記、不讀已清除、不讀範圍；`ai:` 不要求是 AI 工具、`ai:`／`host:`／`cmd:`／`file:` 四個梯級各自拿掉、`ai:` 與 `host:` 對調、`host:` 與 `cmd:` 對調、`host:` 用存下的目標、`file:` 用動作、`kind:` 用 `agentType`、帶引號或展開的程式名成為鍵、空的程式名成為鍵；操作的工作階段只看第一列、沒有工作階段也計數；`ids` 一筆操作接一筆、`ids` 倒序；小的組在前、同數時鍵倒序、同數時不比鍵、同數時用 `localeCompare`；有一筆操作沒有工作階段仍給提示、跨工作階段仍給提示、取最舊的列、時間相同取較小的 id、取先看到的、取後看到的、提示給的是網段、提示從被問的列讀；分開後不排序、分開的組移到最前、沒有工作階段的操作被丟掉、多一個空組、沒有工作階段的排最前、鍵只剩工作階段、每一組都分開；`hostGroupOf` 取 /16、IPv6 取三段、IPv6 當成名稱、名稱不取可註冊網域、不正規化、範圍當成名稱、名稱不當成名稱；`firstSimpleCommand` 取最後一個指令；`programName` 不取 basename、不跳過 wrapper。
+
+沒有涵蓋的：
+
+- **沒有呼叫者**：沒有畫面顯示這些組，也沒有回答會寫成註記。端到端的比對等 T032。
+- **FR-025 的三種鍵沒有做**：`rule:`、`remote:`、`conflict:`（S29 第 3 點）。
+- **分組好不好沒有量**：問題數與分組錯誤的列數（SC-003 的三個門檻）要 T030 的 2,000 列標註 fixture 與量測腳本。這一節量的是「照規則分對了」，不是「這個規則分得好」。
+- **存活的兩個突變**：(a) 操作的工作階段取最後一個帶工作階段的列，而不是第一個。同一筆操作的列來自同一個終端機或同一個 AI 工作階段，兩者只在資料壞掉時不同；沒有案例。(b) 沒有組需要提示時仍然走一遍快照。結果相同，只差時間；沒有案例驗證「不走」。案例 16 驗的是：沒有組需要提示時，沒有任何列的時間戳被拿去比。
+- **探針量到、沒有處理的**：回環位址三種寫法各自一組；分開之後的鍵用 `@` 接，可能與另一個鍵相同；`questionGroups` 與 `deliver` 各自解析一次註記（S29 第 8 點）。
+- **`cmd:` 讀不出來的行**：`if true; then ls; fi` 得到 `cmd:true`（tokenizer 把 `true` 當第一個簡單指令）。探針看到，沒有案例，也沒有改。
+- **成本只量了一種形狀**：27 組、最大的一組 2 萬列、沒有註記。註記很多、或組很多時的成本沒有量。堆積的增量兩次量到的數字不一致（74 MB 與 37 MB，中間有 GC），沒有採用。
+- **CIDR 形狀的目標今天會不會被存下來，沒有找到例子**：`IP_RE` 允許 `/nn` 結尾，但探針裡 `nmap -sS 10.0.0.0/16` 沒有取出目標。守衛是為了外掛的 extractor 或手動指定的目標；沒有用真實的列驗證。
+- 寫手是 Sonnet worker。協調者讀完整份修改後找到四件事：`ids` 是一筆操作接一筆、不是照給定的順序；`classifyCommand` 變成走兩次 wrapper；不是位址的字串被當成名稱切到最後兩段（`10.0.0.0/16` 變成 `0.0/16`）；案例 16 的標題寫的比它驗的多。修正由 Sonnet worker 依精確的替換文字套用，兩輪，共 18 處。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
