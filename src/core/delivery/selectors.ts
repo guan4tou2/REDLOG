@@ -36,6 +36,7 @@
 // everything else, so the answer cannot drift from the Activity page's.
 
 import { activityClassification, operationKey } from '../activity-projection'
+import type { JudgingData } from './judging-row'
 
 // plan.md 「資料形狀」. Closed union.
 export type Selector =
@@ -59,10 +60,12 @@ export type ParsedMark =
   | { understood: true; mark: Mark }
   | { understood: false; order: number; selector: Selector | null }
 
-/** The part of a stored row this module reads. A RedLogEvent satisfies it. */
+/** The part of a stored row this module reads. A RedLogEvent satisfies it.
+ *  `data`'s keys are listed in `judging-row.ts`, and reading another one does
+ *  not compile. */
 export interface SelectorRow {
   id: string; timestamp: number; engagementId: string; sessionId: string
-  agentType: string; data: Record<string, unknown>
+  agentType: string; data: JudgingData
 }
 
 export type Coverage = 'covers' | 'does-not-cover' | 'cannot-tell'

@@ -5,6 +5,15 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- `GET /api/scope` no longer returns `violations`, the list of out-of-scope
+  observations with the host and the first 200 characters of the command of
+  each. The response is `{ configured, targets, violationCount }`. The list
+  was returned whatever had been decided about the events it came from, so
+  the host and the command of an event marked do-not-export could still be
+  read through this route (ruling 19, 2026-12-04). The Scope screen is
+  unchanged: it reads the project database. `violationCount` is counted as
+  before: since the app started or the project was switched, stopping at
+  500.
 - Marking a command do-not-export now keeps the whole command out of every
   export. A finished command is two events, its start and its end, and both
   carry the command line. The Timeline marked the end only, so the command

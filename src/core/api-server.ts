@@ -81,7 +81,6 @@ let screenshotAgentRef: { captureNow: (trigger: string) => Promise<string | null
  *  configureApi; from here it's just an object with these three methods. */
 interface AlertRuntimeSlice {
   ipStatus(): unknown
-  scopeObservations(): unknown[]
   scopeObservationCount(): number
   dispatchTargetHit(input: {
     target: string
@@ -667,8 +666,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       json(res, 200, {
         configured: !!alertRuntimeRef,
         targets: configLoaderRef?.getTargets() || [],
-        // Public response fields: keep their spelling (see scope-vocabulary.ts).
-        violations: alertRuntimeRef?.scopeObservations() || [],
+        // A count, and nothing about what was observed: the hosts and the
+        // command text of out-of-scope activity do not leave through this
+        // route (owner ruling 2026-12-04, Spec 077 Q15).
+        // Public response field: keeps its spelling (see scope-vocabulary.ts).
         violationCount: alertRuntimeRef?.scopeObservationCount() || 0
       })
       return
