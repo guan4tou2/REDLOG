@@ -54,7 +54,6 @@
 
 import { randomUUID } from 'node:crypto'
 import { ingestEvent } from '../ingest'
-import { queryEventsPage } from '../db/event-queries'
 import { getDB, getReadonlyDB } from '../db/index'
 import { invalidateChainHeadCache, resetEventCountCache } from '../db/events'
 import type { ExportSnapshot } from '../export-plan'
@@ -207,16 +206,22 @@ export function writeAnswerMarks(
  *  that must not exist, and would order two tables' `rowId`s against each other,
  *  which is not a chain position at all.
  *
- *  `queryEventsPage` is the read, so this file adds no SQL. Its page size is
- *  `limit`, 200 by default, and it stops there: so this pages until the read
- *  says there is no more. A project with more marks than one page must not lose
- *  the older ones, and `test/delivery/marks.test.ts` stores more than a page to
- *  prove it does not.
+ *  One statement reads them: the chained rows whose `agent_type` is `system` and
+ *  whose `subtype` column is `delivery_mark`. The kinds are bound parameters, as
+ *  `deliveryMarkSince` binds them, and the `(agent_type, subtype)` index answers
+ *  it, so the read costs the number of marks and not the number of `system` rows
+ *  (a project holds one scope verdict per flagged row). The basis is applied to
+ *  the rows after, not in the statement: with `rowid <= ?` in it (or an ORDER BY
+ *  rowid) the planner prefers `idx_events_type` and walks every `system` row up
+ *  to the basis, which is the read this replaces. The marks are few; the ones
+ *  above the basis are read and dropped.
  *
- *  Rows that are not marks are dropped as each page arrives, so what is held is
- *  the marks and not every `system` row of the project. The read itself still
- *  visits every chained `system` row; a read that asks for one subtype is not
- *  built here.
+ *  The column is a copy of `data.subtype` written by the one insert
+ *  (`event-write.ts`, from the same object whose JSON is stored) and by
+ *  the backfill of an older project (`db/index.ts`, `json_extract(data,
+ *  '$.subtype')`), and the append-only trigger forbids an UPDATE of either, so a
+ *  row has `data.subtype === 'delivery_mark'` exactly when its column says so.
+ *  `isDeliveryMark` still asks each row it gets back, on `data`.
  *
  *  A row this build cannot read is returned as `understood: false` with whatever
  *  of it could be read, never dropped: a mark nobody understands is a decision
@@ -228,23 +233,18 @@ export function writeAnswerMarks(
  *  so a mark's `order` is the same number with and without the marks that come
  *  after it: the delivery record (T022) depends on that.
  *
- *  A read that does not finish throws. A page that says there is more and hands
- *  back no cursor, or the same cursor again, used to end the loop quietly — and
- *  a mark that is not read is a row that leaves.
+ *  A read that fails throws and is not caught here: a mark that is not read is
+ *  a row that leaves.
  */
 export function readDeliveryMarks(basis?: ExportSnapshot): ParsedMark[] {
+  const found = getReadonlyDB().prepare(
+    'SELECT *, rowid AS _row FROM events WHERE agent_type = ? AND subtype = ?'
+  ).all('system', 'delivery_mark') as Array<Record<string, unknown>>
   const rows: RedLogEvent[] = []
-  let cursor: string | null = null
-  for (;;) {
-    const page = queryEventsPage({ agentType: 'system', tier: 'chained', cursor, snapshot: basis })
-    for (const row of page.items) {
-      if (isDeliveryMark(row)) rows.push(row)
-    }
-    if (!page.hasMore) break
-    if (page.nextCursor === null || page.nextCursor === cursor) {
-      throw new Error('readDeliveryMarks: the read did not finish')
-    }
-    cursor = page.nextCursor
+  for (const raw of found) {
+    if (basis !== undefined && Number(raw._row) > basis.chainedMaxRowId) continue
+    const row = rowToEvent({ ...raw, tier: 'chained' })
+    if (isDeliveryMark(row)) rows.push(row)
   }
 
   rows.sort((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))

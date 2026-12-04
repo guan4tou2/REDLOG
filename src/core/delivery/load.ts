@@ -2,8 +2,8 @@
 //
 // `deliver` is pure: it is handed the rows asked for, the snapshot its answers
 // are worked out from, the marks and the scope. Nothing built that request from
-// the database. This module does, and it is the only file under
-// `src/core/delivery/` that reads the database.
+// the database. This module does: it reads the rows of a request. `marks.ts`
+// reads the delivery marks, and the rows a mark names or a row's source.
 //
 // It has no caller yet. The export planning and the API reads are its callers
 // (T014–T016), and they merge together with the answering screen; until then

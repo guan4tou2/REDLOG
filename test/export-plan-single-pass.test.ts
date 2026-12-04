@@ -8,9 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 //
 // The page query is mocked where it is DEFINED (`db/event-queries`), so every
 // reader sees the count: `db/events` re-exports it for the selection and the
-// writers, and `delivery/load.ts` and `delivery/marks.ts` import it directly
-// (`deliver()`'s judging snapshot and the delivery marks). A mock of the
-// re-export alone missed both of those. A walk is classified by what it asked:
+// writers, and `delivery/load.ts` imports it directly (`deliver()`'s judging
+// snapshot). A mock of the re-export alone missed that one. Since slice D5c the
+// delivery marks are not read through the page query: `delivery/marks.ts` asks
+// one statement on the `(agent_type, subtype)` index, which
+// `test/delivery/marks.test.ts` pins. The `marks` class stays, and is asserted
+// to be 0, so a marks read that goes back to paging fails here. A walk is
+// classified by what it asked:
 //   marks    - the delivery marks: `agentType: 'system'`, chained tier
 //   narrowed - any other walk that asked for one kind of row (the withheld-row
 //              question of Spec 077 FR-046 for a project with no marks)
@@ -61,27 +65,26 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     ['ndjson, masked', { format: 'ndjson', includeOutOfScope: false }],
     ['timeline, range', { format: 'timeline', subset: { kind: 'time-range', since: 1000, before: 3000 } }],
     ['json, scrubbed', { format: 'json', scrubPii: true }]
-  ] satisfies Array<[string, ExportRequest]>)('%s: three walks, one more for the question groups, and every figure rides the selection walk', (_name, request) => {
+  ] satisfies Array<[string, ExportRequest]>)('%s: two walks, one more for the question groups, and every figure rides the selection walk', (_name, request) => {
     const { starts, marks, included, unanswered } = measured(request)
     expect(included).toBeGreaterThan(0)
-    // 1. the delivery marks (`readDeliveryMarks`, system rows of the chain)
-    // 2. `deliver()`'s judging snapshot: every row at the basis, cut down
+    // 1. `deliver()`'s judging snapshot: every row at the basis, cut down
     //    (`loadDeliveryRequest`)
-    // 3. the selection, which every figure and the digest fold into
-    // 4. the selection again, for the question groups (Spec 077 FR-025): the
-    //    rows of walk 3 are spent, and only a plan with rows nobody has
+    // 2. the selection, which every figure and the digest fold into
+    // 3. the selection again, for the question groups (Spec 077 FR-025): the
+    //    rows of walk 2 are spent, and only a plan with rows nobody has
     //    answered for asks. This fixture has such rows (targetless commands).
     // The figures themselves add no walk.
     expect(unanswered).toBeGreaterThan(0)
-    expect(starts).toBe(4)
-    expect(marks).toBe(1)
+    expect(starts).toBe(3)
+    expect(marks).toBe(0)
   })
 
-  it('har: three walks, because the plan has nothing unanswered to put in groups', () => {
+  it('har: two walks, because the plan has nothing unanswered to put in groups', () => {
     const { starts, marks, unanswered } = measured({ format: 'har' })
     expect(unanswered).toBe(0)
-    expect(starts).toBe(3)
-    expect(marks).toBe(1)
+    expect(starts).toBe(2)
+    expect(marks).toBe(0)
   })
 
   it('pages the snapshot once, however many pages it spans', () => {
@@ -90,11 +93,11 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     })()
     const { starts, pages, included, examined } = measured({ format: 'ndjson' })
     expect(included).toBeGreaterThan(1300)
-    expect(starts).toBe(4)
-    // One page for the marks, then the judging snapshot, the selection and the
-    // selection again for the question groups each page the same rows at 512 a
-    // page (this project has no row outside the selection).
-    expect(pages).toBe(1 + 3 * Math.ceil(examined / 512))
+    expect(starts).toBe(3)
+    // The judging snapshot, the selection and the selection again for the
+    // question groups each page the same rows at 512 a page (this project has no
+    // row outside the selection).
+    expect(pages).toBe(3 * Math.ceil(examined / 512))
   })
 
   it('a HAR of the HTTP view adds only the walk its stream-only-flow count needs', () => {
@@ -112,7 +115,7 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     const ndjson = measured({ format: 'ndjson' })
     // selection + figures are one walk, as for any format; the rest is
     // listExportAttachments and countExportAttachments.
-    // Measured: 1 for the delivery marks + 1 for `deliver()`'s judging snapshot
+    // Measured: 1 for `deliver()`'s judging snapshot
     // + 1 (selection and every figure) + 1 read that finds the rows
     // this export leaves out, so an attachment can follow them (Spec 077
     // FR-046) + 6 reads of the selected events by the attachment listing
@@ -120,12 +123,12 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     // body refs, artifacts; found by naming each caller, `export-attachments.ts`
     // :328 :357 :373 :383 :419 :441) + 2 by the counts (screenshot/body refs,
     // then artifacts) + 1 for the question groups (the fixture has rows
-    // nobody has answered for) = 13. The withheld read
+    // nobody has answered for) = 12. The withheld read
     // replaced the screenshot-only one it used to make, so the total did not
     // move; the fixture has marks, so that read is the whole snapshot here and
     // the case below pins what a project without marks pays instead. The old
     // plan made 15 here.
-    expect(bundle.starts).toBe(13)
+    expect(bundle.starts).toBe(12)
     expect(bundle.starts).toBeGreaterThan(ndjson.starts)
   })
 

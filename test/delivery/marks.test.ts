@@ -363,6 +363,77 @@ sqlite.describe('a delivery mark (Spec 077 T010): the reader', () => {
     expect(M.readDeliveryMarks()).toEqual([])
   })
 
+  /** What the reader returned before it asked for one subtype: every chained
+   *  `system` row, paged 200 at a time, the marks kept, sorted, parsed. A local
+   *  copy, so the new read is held to the old answer and not to itself. */
+  const pagedMarks = (basis?: import('../../src/core/export-plan').ExportSnapshot): Sel.ParsedMark[] => {
+    const rows: Ev[] = []
+    let cursor: string | null = null
+    for (;;) {
+      const page = Q.queryEventsPage({ agentType: 'system', tier: 'chained', cursor, snapshot: basis })
+      for (const row of page.items) if (Sel.isDeliveryMark(row)) rows.push(row)
+      if (!page.hasMore) break
+      cursor = page.nextCursor
+    }
+    rows.sort((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))
+    return rows.map((row, order) => Sel.parseMark(row.data, order))
+  }
+
+  /** `count` chained `system` rows that are not marks, and a row of two other kinds. */
+  const noise = (count: number): void => {
+    for (let i = 0; i < count; i += 1) I.ingestEvent('system', { subtype: 'scope_recomputed', in_scope: i, flagged: 0 }, OP)
+    I.ingestEvent('marker', { subtype: 'marker', title: 'note' }, OP)
+    I.ingestEvent('shell', { subtype: 'command_start', command: 'id', command_id: 'c-noise', shell: 'zsh', terminalId: 't1' }, OP)
+  }
+
+  it('returns the marks the paged read returned, with many other system rows between them', async () => {
+    const { takeExportSnapshot } = await import('../../src/core/export-plan')
+    withhold(['e-1'])
+    noise(250)
+    // A mark this build cannot read sits among them, and is still returned.
+    I.ingestEvent('system', { subtype: 'delivery_mark', v: 2, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['e-9'] } }, OP)
+    withhold(['e-2'])
+    const basis = takeExportSnapshot()
+    noise(250)
+    withhold(['e-3'])
+    noise(30)
+
+    const now = M.readDeliveryMarks()
+    expect(now.length).toBe(4)
+    expect(now.map((m) => m.understood)).toEqual([true, false, true, true])
+    expect(now).toEqual(pagedMarks())
+    const atBasis = M.readDeliveryMarks(basis)
+    expect(atBasis.length).toBe(3)
+    expect(atBasis).toEqual(pagedMarks(basis))
+  })
+
+  it('asks the database one statement on the events table, and that statement is not a scan', async () => {
+    // Not a timing: the number of statements the read prepares against `events`
+    // does not grow with the project's `system` rows (the paged read prepared one
+    // per 200 of them), and the one it prepares is answered by an index.
+    withhold(['e-1'])
+    noise(450)
+    withhold(['e-2'])
+    const db = (await import('../../src/core/db/index')).getReadonlyDB()
+    const real = db.prepare.bind(db)
+    const seen: string[] = []
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => { seen.push(sql); return real(sql) }) as never)
+    let marks: Sel.ParsedMark[]
+    try {
+      marks = M.readDeliveryMarks()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(marks.length).toBe(2)
+    const onEvents = seen.filter((sql) => /\bFROM\s+events\b/i.test(sql))
+    expect(onEvents).toHaveLength(1)
+    const params = (onEvents[0].match(/\?/g) ?? []).map((_, i) => (i === 0 ? 'system' : 'delivery_mark'))
+    const plan = (real(`EXPLAIN QUERY PLAN ${onEvents[0]}`).all(...params) as Array<{ detail: string }>).map((r) => r.detail).join(' | ')
+    expect(plan, 'the statement must be answered by an index').toMatch(/USING (COVERING )?INDEX/)
+    expect(plan, 'the index must be searched on the kind and the subtype').toMatch(/agent_type=\? AND subtype=\?/)
+    expect(plan, 'the statement must not scan the events table').not.toMatch(/\bSCAN\b/)
+  })
+
   // The chain's order is the row's position in it, not the clock's. A host whose
   // time is corrected, or a source's own clock, can step backwards between two
   // marks; ordering by time then puts the earlier decision last, and "the latest
