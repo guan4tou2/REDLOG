@@ -976,6 +976,7 @@ PR：[#1027](https://github.com/guan4tou2/REDLOG/pull/1027)，2026-12-04。這�
 | 型別（拋棄式 tsconfig，新的測試檔） | 4 個已知檔以外沒有錯誤 |
 | 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
 | 掃樹測試加新測試（沙箱外，一次執行） | 162 個檔：157 個通過、5 個略過；2,270 個測試通過、159 個預期失敗、28 個略過（比 #1026 多 1 個通過、1 個預期失敗，就是新的兩案） |
+| #1028 之後（`msfvenom -p` 不再當密碼；在整合分支 `feat/077-delivery-switch` 合併 `main` 之後量，`d49c1a59`，協調者跑腳本） | 第一次 24（17 組每一列都是 `dns` 列，不計；含它們 41），通過；第二次 6，通過；分錯 50，超過，退出碼 1。少掉的一組極可能是 `kind:other`（`msfvenom` 的 8 列 `credential_use:password_flag` 伴隨列）；沒有逐組確認 |
 
 沒有涵蓋的：
 
@@ -984,6 +985,48 @@ PR：[#1027](https://github.com/guan4tou2/REDLOG/pull/1027)，2026-12-04。這�
 - **組成決定數字**：程式重疊的比例、瀏覽的網站數都是協調者選的。換一個組成，三個數字會跟著動；這一節只說這一個樣本上量到什麼。
 - **`split`（依工作階段拆組）**：沒有量。
 - Windows 與 Linux 上的耗時：本機 macOS 上量測本身約 1 秒；另外兩個由 CI 跑。
+
+### 切換：切片 D1、D2、D7a（T014 的前置、T015、T017 的數字、裁定 28）
+
+PR：[#1029](https://github.com/guan4tou2/REDLOG/pull/1029)，草稿，2026-12-04。裁定 18：T014–T017 與 T031、T032 一起合併進 `main`，所以這個 PR 是整合分支，每一片是一個提交，要等最後一片做完才離開草稿。這一節寫在合併之前，只記已經在分支上的三片。
+
+提交：`5c31dc06`（D1）、`cce9b89e`（裁定 28 的紀錄）、`56c27b88`（D2，46 檔 +1238／−1001）、`8f600190`（D7a，15 檔 +302／−66）、`d49c1a59`（合併 `main`，#1028）。
+
+| 檢查 | 結果 |
+|---|---|
+| D1：bundle 今天對一個被清洗的 body 交出什麼（`test/delivery/bundle-sanitized-body.test.ts`，用真的 `sanitize()`） | 計畫的 JSON 交出替代值，沒有 `response_body_ref`。bundle 交出替代值，但留下 `response_body_ref`，並把原本的 body 複製進 `http-bodies/`。這兩個 `today:` 案例跑過、確認，T014 的 bundle 那一片把它們翻過來。那一列是鏈上的列，因為 `sanitize()` 只讀 `events`（`sanitize.ts:62`） |
+| D2：計畫由 `deliver` 產生 | `buildExportPlan` 與 `validateExportSources` 對每一列選到的列問 `deliver`。扣下的列不在匯出裡。範圍外的列除非請求帶 `includeOutOfScope: true` 都扣下，帶了就不遮蔽地交出 |
+| D2：沒有 `_ingest.target_via` 戳記的列 | 寫入者在第一輪發現，協調者讀程式確認：這種列「沒有被理解」，`deliver` 給 `unanswered`（FR-112，照設計）。戳記從 2026-11-15 起才有（Spec 071），所以一個在那之前錄的專案，切換之後那些列全部在「待確認」。這一點要跟 Q19 的量測一起記 |
+| D2：計畫之後寫的註記 | `deliveryMarkSince(basis)`：一句查詢，綁定參數，查詢計畫用 `idx_events_type`；執行時以 `policy-changed`（`check: 'delivery-mark'`）拒絕 |
+| D2：走訪次數（`test/export-plan-single-pass.test.ts`，兩個讀取模組都計） | json 從 1 次變 3 次（註記、判斷用的快照、選取），bundle 從 10 次變 12 次，每一次都有名字 |
+| D2：基準 | `EXIT_BASELINE` 12 → 11（`export-planning.ts` 不再匯入讀取原語；協調者確認後授權）。種類字面值的計數維持 282／315（第一版的 SQL 寫了字面值，多 1／1，改成綁定參數） |
+| D2：對話框 | 包含區段（範圍內／範圍外加「這次包含」／待確認／已排除／已清除／分類改變）取代遮蔽開關與舊的列；完成畫面列出扣下的理由。`export.scopeUnset` 改寫：舊句子說的遮蔽已經不存在；沒有擁有者的裁定固定舊句子 |
+| D7a：開關 | `delivery:setExcluded(id, excluded)` 寫 `withhold`（開）或 `clear`（關），理由 `operator-excluded`，`ids` 選擇器，回答寫完之後註記給的狀態。寫入者的身分取自 `ctx.getCurrentEngagementId()`／`getCurrentOperatorId()`（`screenshot:deleteFile` 也這樣做）；多一次 `loadConfig` 會讓 config-direct-read 的計數變大，那個基準不能升 |
+| D7a：讀取的成本 | `isExcluded`：系統列的註記，一次依 id 讀被問的列與每個 `ids` 選擇器點名的列，衍生列再讀它的來源。一般 3 句，沒有一句掃整個 `events`，不載入整個專案（寫入者報告，協調者讀程式確認） |
+| D7a：FR-008 | `test/delivery/excluded-toggle.test.ts` 4 案：在 `command_end` 扣下，`command_start` 也顯示開，計畫的 JSON 兩列都不在；關掉後兩列都回來；在 `command_start` 扣下，`command_end` 也顯示開；在 `command_end` 扣下、從 `command_start` 關掉，兩列都清（協調者要求補的案例，`state.ts:16`：一個操作最新的註記才有效）。另一個指令不受影響。寫入者做過突變檢查：`isExcluded` 只讀被問的那一列時第一案失敗 |
+| D7a：刪除 | IPC `events:toggleDoNotExport`、`events:isDoNotExport` 與 `isDoNotExport` 刪除，`test/do-not-export-command-pair.test.ts` 的 `isDoNotExport` 案例跟著刪。`toggleDoNotExport`、`getDoNotExportIds` 與側表留到 D7b：六個測試檔用它給 API 與直接 bundle 的路徑放側表標記，那兩條路徑到 T016 才不讀側表（暫時的 allowlist 一項） |
+| 四個 gate（D7a 提交前、合併 `main` 之後各一次） | 通過 |
+| D2 的最後一次執行（沙箱外，掃樹測試加碰到的檔加 `test/delivery`） | 190 個檔：184 個通過、6 個略過；2,610 個測試通過、154 個預期失敗、29 個略過 |
+| D7a（沙箱外，掃樹測試加 `test/delivery` 加碰到的檔加寫入者沙箱裡失敗的 PTY 與連接埠檔） | 168 個檔：163 個通過、5 個略過（沒有建好的 renderer、沒有 pwsh、只在 Windows 跑的）；2,370 個測試通過、154 個預期失敗、28 個略過 |
+| 合併 `main` 之後（#1028 碰到的測試加 `no-withheld.property`） | 12 個檔全部通過 |
+| 型別（拋棄式 tsconfig，D2 碰到的 26 個測試檔） | 31 個錯誤裡 14 個是這一片造成的，已改；17 個在 `HEAD` 上就有（抽查過，不在這一片的差異裡） |
+
+計畫解析的時間（T013 的 CHK037 註記）。同一支探針（暫時的檔，每次複製進 `test/`、跑一次、刪掉），6 萬列：5 萬列鏈上的 shell 列加 1 萬列 logged 的 HTTP 列；範圍 `10.10.11.0/24`、`*.megacorp.htb`；列都帶 `_ingest.target_via`（shell 有主機的是 `explicit`、沒有的是 `none`，HTTP 是 `extracted`）。依 `i % 10`：3 萬列範圍內的 shell、1 萬列沒有目標的 shell、5,000 列範圍外（`192.168.77.x`）、5,000 列 `api.megacorp.htb`、1 萬列範圍內的 HTTP。`buildExportPlan` 在行程內，json／全部，各三次，`maxWorkers=1`，沙箱外：
+
+| | 時間（ms） | 語句執行次數 | 全表掃描 | 結果 |
+|---|---|---|---|---|
+| 改動前（`cce9b89e`，暫時的 worktree，量完移除） | 953／893／899 | 60,121（6 萬次 `sanitized_events` 的逐列查詢） | 0 | 交出 60,000 列，其中 5,000 列遮蔽 |
+| 改動後（`56c27b88`） | 1,184／1,124／1,106 | 45,239（4.5 萬次逐列查詢，只查交出的列） | 0 | 交出 45,000 列；扣下 5,000 列範圍外、10,000 列待確認 |
+
+每次多約 0.22 秒（+25%），交出的列少 25%。多出來的是第二次走訪（判斷用的快照）：選取的分頁讀取從 118 次變 237 次。第一次「改動前」的量測用的列沒有戳記，切換後全部會是待確認，工作量不同，所以兩邊都用帶戳記的列重量，那一次不拿來比。T013 的註記要求變慢到操作者看得出來時先回報再合併：這組數字在合併前交給擁有者。
+
+沒有涵蓋的：
+
+- **e2e**：只在 CI 跑。`e2e/command-io.spec.ts` 改送 `includeOutOfScope: true`；`e2e/export-do-not-export.spec.ts` 讀「已排除」那一列，要 D7a 才會綠，兩片一起推。
+- **API 與直接 bundle 的路徑**：還在讀側表、還在遮蔽範圍外的列，T016 才換。
+- **`isExcluded` 的缺口**：`terminal` 選擇器問到 `command_output` 的分段時沒有處理。現在沒有程式寫這種註記。
+- **Q19 的推論**（沒有設範圍的專案匯出 0 列）：還沒量。
+- Windows 與 Linux 上的時間：沒有量。
 
 ## Operational Verification
 
