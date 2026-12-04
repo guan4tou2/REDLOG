@@ -19,6 +19,7 @@
 
 import { classifyScope, type ScopePolicy } from '../scope-evaluator'
 import type { TargetVia } from '../ingest/stamp'
+import type { JudgingData } from './judging-row'
 
 /** How the row got the target it is classified by (FR-022 items 1 and 2). */
 export type TargetBasis = 'explicit' | 'operator-selected' | 'extracted' | 'command'
@@ -29,8 +30,10 @@ export type TargetRelation =
   | { relation: 'unconfirmed'; target: string; basis: TargetBasis; why: 'no-scope' }
   | { relation: 'no-target'; why: 'none' | 'not-understood' }
 
-/** The part of a stored row this module reads. A RedLogEvent satisfies it. */
-export interface TargetRow { id: string; targetId: string | null; data: Record<string, unknown> }
+/** The part of a stored row this module reads. A RedLogEvent satisfies it.
+ *  `data`'s keys are listed in `judging-row.ts`, and reading another one does
+ *  not compile. */
+export interface TargetRow { id: string; targetId: string | null; data: JudgingData }
 
 /** The row a derived row was made from, by id; undefined when the caller does not have it. */
 export type SourceLookup = (id: string) => TargetRow | undefined

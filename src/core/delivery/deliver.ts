@@ -47,12 +47,14 @@
 // ── Not in this slice ──────────────────────────────────────────────────────
 //
 // - Rules (FR-004 (3a) and (3b)).
-// - The Edge Cases line that `system:delivery_mark`, `system:delivery_rule` and
-//   `system:name_resolved` are always delivered. No such rows exist yet.
+// - The Edge Cases line that `system:delivery_rule` and `system:name_resolved`
+//   are always delivered: nothing writes either row yet. `system:delivery_mark`
+//   is done, in `state.ts` (`ownState`).
 // - FR-040's other summary fields: `unredactable`, `reclassified`,
 //   `policyVersion`, `rulesDigest`, `scopeSnapshot` and `mappingsDigest`. Each
 //   arrives with the slice that can compute it.
-// - Reading rows or marks from the database. Both are handed in.
+// - Reading rows or marks from the database. `load.ts` does that; this function
+//   is handed both.
 
 import type { EventTier } from '../db/event-types'
 import type { ScopePolicy } from '../scope-evaluator'
@@ -72,7 +74,8 @@ export interface DeliveryRequest<R extends DeliverableRow> {
   rows: Iterable<R>
   /** The rows the answers are worked out from: every row asked for, the other
    *  rows of their operations, and the rows their derived rows were made from.
-   *  The export snapshot is always enough. */
+   *  The export snapshot is always enough. A row here may carry only the fields
+   *  the judging code reads (`judging-row.ts`). */
   snapshot: readonly DeliveryRow[]
   marks: readonly ParsedMark[]
   scope: ScopePolicy
