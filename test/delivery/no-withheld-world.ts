@@ -213,14 +213,16 @@ export type Own =
   | { s: 'withhold'; reason: 'cleared' | 'operator-excluded' | 'out-of-scope' }
   | { s: 'ask' }
 
+/** The row's own last mark; `clear` and no mark are `'none'`. */
+export function markEffect(world: World, i: number): 'withhold' | 'deliver' | 'none' {
+  let last: WorldMark | undefined
+  for (const m of world.marks) if (m.rows.includes(i)) last = m
+  if (last === undefined || last.decision === 'clear') return 'none'
+  return last.decision
+}
+
 export function oracle(world: World, rows: DeliverableRow[]): Own[] {
   const cleared = new Set(world.cleared)
-  const markEffect = (i: number): 'withhold' | 'deliver' | 'none' => {
-    let last: WorldMark | undefined
-    for (const m of world.marks) if (m.rows.includes(i)) last = m
-    if (last === undefined || last.decision === 'clear') return 'none'
-    return last.decision
-  }
   const relation = (i: number): 'in' | 'out' | 'unknown' => {
     const { choice } = world.rows[i]
     if (choice === 'via-none' || choice === 'unstamped' || world.noScope) return 'unknown'
@@ -228,7 +230,7 @@ export function oracle(world: World, rows: DeliverableRow[]): Own[] {
   }
   const own = (i: number, systemPass: boolean): Own => {
     if (cleared.has(i)) return { s: 'withhold', reason: 'cleared' }
-    const effect = markEffect(i)
+    const effect = markEffect(world, i)
     if (effect === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
     if (effect === 'deliver') return { s: 'deliver', reason: 'answer' }
     if (systemPass && isMarkerOrSystem(rows[i])) return { s: 'deliver', reason: 'in-scope' }
@@ -250,9 +252,9 @@ export function oracle(world: World, rows: DeliverableRow[]): Own[] {
     const usable = j !== undefined && !isMarkerOrSystem(rows[j])
     if (!usable) return own(i, false)
     if (cleared.has(i)) return { s: 'withhold', reason: 'cleared' }
-    if (markEffect(i) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
-    if (markEffect(j) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
-    if (markEffect(i) === 'deliver') return { s: 'deliver', reason: 'answer' }
+    if (markEffect(world, i) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
+    if (markEffect(world, j) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
+    if (markEffect(world, i) === 'deliver') return { s: 'deliver', reason: 'answer' }
     return own(j, false)
   }
   return rows.map((_, i) => expected(i))
@@ -485,3 +487,62 @@ export const recordedWorldArb: fc.Arbitrary<World> = fc.tuple(
   }
   return asRecorded({ ...world, rows })
 })
+
+// ── attachments ─────────────────────────────────────────────────────────────
+
+export const isScreenshot = (world: World, i: number): boolean => world.rows[i].example.kind === 'screenshot'
+
+/** The content of row i's screenshot file. `secretsOf` does not match it. */
+export const shotText = (i: number): string => `cnry-r${i}-shot-z`
+
+/** Call after `seedProject`: the recording, and one screenshot file per screenshot row. */
+export function seedAttachments(world: World, dir: string): void {
+  seedRecording(world, dir)
+  world.rows.forEach((_, i) => {
+    if (!isScreenshot(world, i)) return
+    const file = path.join(dir, 'screenshots', String(dataOf(world, i).filename))
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, shotText(i))
+  })
+}
+
+const SCREENSHOT_INDEX = POOL.findIndex((e) => e.kind === 'screenshot')
+
+/** A recorded world in which 1 to 3 rows are screenshots. */
+export const attachmentWorldArb: fc.Arbitrary<World> = fc.tuple(
+  recordedWorldArb,
+  fc.array(fc.nat(), { minLength: 1, maxLength: 3 })
+).map(([world, picks]) => {
+  const rows = world.rows.map((wr) => wr)
+  for (const pick of picks) {
+    const i = pick % rows.length
+    const { choice, host, derivedFrom } = rows[i]
+    rows[i] = { example: POOL[SCREENSHOT_INDEX], choice, host, ...(derivedFrom === undefined ? {} : { derivedFrom }) }
+  }
+  return asRecorded({ ...world, rows })
+})
+
+/** No attachment of a row that is `held` is in the bundle: a held screenshot's
+ *  file text is in no file, and a held recorded row's command and output are in
+ *  no file under `casts`. */
+export function assertAttachmentsFollow(
+  world: World,
+  rows: DeliverableRow[],
+  files: Map<string, string>,
+  held: { screenshot: (i: number) => boolean; recording: (i: number) => boolean }
+): void {
+  rows.forEach((row, i) => {
+    if (isScreenshot(world, i) && held.screenshot(i)) {
+      for (const text of files.values()) if (text.includes(shotText(i))) throw new WithheldLeak('bundle attachments', row.id, shotText(i))
+    }
+    if (isRecorded(world, i) && held.recording(i)) {
+      for (const key of ['command', 'stdout'] as const) {
+        const secret = (row.data as Record<string, unknown>)[key]
+        if (typeof secret !== 'string' || secret === '') continue
+        for (const [name, text] of files) {
+          if (name.split(path.sep).includes('casts') && text.includes(secret)) throw new WithheldLeak('bundle attachments', row.id, secret)
+        }
+      }
+    }
+  })
+}

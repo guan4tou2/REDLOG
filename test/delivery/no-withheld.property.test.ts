@@ -10,8 +10,18 @@
 //     carries withheld rows.
 //   - T041: a bundle writes no stub for a withheld chained row yet.
 //
-// The API exits are in `no-withheld-api.property.test.ts` (T016). Attachments
-// following their rows (T043) are not covered yet.
+// Attachments on the file bundle, three cases:
+//   - a positive control: with every row in scope, every screenshot file and
+//     every recorded command is in the bundle;
+//   - #988, green: today's `do_not_export` mark (`toggleDoNotExport`, what the
+//     app writes) keeps the row's screenshot and its recording out;
+//   - T043, RED: `withheldAttachments` reads only `do_not_export`, so a
+//     screenshot or a recording that a delivery mark withholds travels, and so
+//     does the screenshot of an unanswered row. A recording that holds only
+//     out-of-scope or unanswered commands travels by ruling (R30, FR-046), and
+//     the case does not ask about it.
+//
+// The API exits are in `no-withheld-api.property.test.ts` (T016).
 //
 // SC-001 asks for 10,000 cases per exit. This file runs 300 in memory and 10 per
 // DB exit while those exits are RED.
@@ -27,6 +37,7 @@ import type { ParsedMark } from '../../src/core/delivery/selectors'
 import {
   CHOICES, EXCLUDED_HOSTS, IN_HOSTS, StubCountMismatch, WithheldLeak,
   assertNoLeak, bodyText, buildRows, everyExample, failsOnlyWith, filesUnder, harCarried,
+  asRecorded, assertAttachmentsFollow, attachmentWorldArb, isRecorded, isScreenshot, markEffect, seedAttachments, shotText,
   isWithheld, oracle, secretsOf, seedProject, teardownProject, worldArb,
   type Own, type World
 } from './no-withheld-world'
@@ -127,10 +138,11 @@ const FORMATS: readonly Format[] = ['json', 'ndjson', 'timeline', 'har', 'bundle
 interface ExitResult { bytes: string; files: Map<string, string>; planScope: { targets: string[]; excludeTargets: string[] } }
 
 /** One project, one export, torn down in every path. */
-async function exportBytes(world: World, format: Format): Promise<ExitResult> {
+async function exportBytes(world: World, format: Format, prepare?: (world: World, dir: string) => void | Promise<void>): Promise<ExitResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-no-withheld-'))
   try {
     await seedProject(world, dir)
+    await prepare?.(world, dir)
     const { registerDataExportIpc } = await import('../../src/main/ipc/data-export')
     const { ExportPlanRegistry } = await import('../../src/core/export-plan')
     const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
@@ -277,6 +289,63 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
           const found = stubCount(result.files)
           if (found !== withheldChained) throw new StubCountMismatch(found, withheldChained)
         }), { numRuns: 10, seed: 20261204, endOnFailure: true })
+      })
+    }, 300_000)
+
+    it('bundle carries every attachment it should: positive control', async () => {
+      const world = asRecorded(everyExample(() => 'in', true))
+      const rows = buildRows(world)
+      const result = await exportBytes(world, 'bundle', seedAttachments)
+      let checked = 0
+      rows.forEach((row, i) => {
+        if (isScreenshot(world, i)) {
+          expect([...result.files.values()].some((t) => t.includes(shotText(i))), `no file carries the screenshot of ${row.id}`).toBe(true)
+          checked += 1
+        }
+        if (isRecorded(world, i)) {
+          const command = String((row.data as Record<string, unknown>).command)
+          const inCast = [...result.files].some(([name, t]) => name.split(path.sep).includes('casts') && t.includes(command))
+          expect(inCast, `no cast file carries the command of ${row.id}`).toBe(true)
+          checked += 1
+        }
+      })
+      expect(rows.some((_, i) => isScreenshot(world, i)), 'the world has no screenshot row').toBe(true)
+      expect(rows.some((_, i) => isRecorded(world, i)), 'the world has no recorded row').toBe(true)
+      expect(checked).toBeGreaterThan(1)
+    }, 120_000)
+
+    it('#988: a do-not-export mark keeps its row\'s attachments out of the bundle', async () => {
+      const holds = (world: World, i: number): boolean => markEffect(world, i) === 'withhold'
+      await fc.assert(fc.asyncProperty(
+        attachmentWorldArb.filter((w) => w.rows.some((_, i) => (isScreenshot(w, i) || isRecorded(w, i)) && holds(w, i))),
+        async (world) => {
+          const rows = buildRows(world)
+          const { toggleDoNotExport } = await import('../../src/core/db/do-not-export')
+          const result = await exportBytes(world, 'bundle', (w, dir) => {
+            seedAttachments(w, dir)
+            w.rows.forEach((_, i) => { if (holds(w, i)) toggleDoNotExport(`r${i}`) })
+          })
+          assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => holds(world, i), recording: (i) => holds(world, i) })
+        }
+      ), { numRuns: 10, seed: 20261204 })
+    }, 300_000)
+
+    it.fails('T043: attachments follow their rows', async () => {
+      await failsOnlyWith(WithheldLeak, async () => {
+        const heldShot = (own: Own[], i: number): boolean => isWithheld(own[i])
+        const heldCast = (own: Own[], i: number): boolean => { const o = own[i]; return o.s === 'withhold' && o.reason === 'operator-excluded' }
+        await fc.assert(fc.asyncProperty(
+          attachmentWorldArb.filter((w) => {
+            const own = oracle(w, buildRows(w))
+            return w.rows.some((_, i) => (isScreenshot(w, i) && heldShot(own, i)) || (isRecorded(w, i) && heldCast(own, i)))
+          }),
+          async (world) => {
+            const rows = buildRows(world)
+            const own = oracle(world, rows)
+            const result = await exportBytes(world, 'bundle', seedAttachments)
+            assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => heldShot(own, i), recording: (i) => heldCast(own, i) })
+          }
+        ), { numRuns: 10, seed: 20261204, endOnFailure: true })
       })
     }, 300_000)
   }
