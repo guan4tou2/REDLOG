@@ -155,7 +155,10 @@ function commandStart(words: ShellToken[]): number | null {
   return null
 }
 
-function* simpleCommands(line: string): Generator<string> {
+/** Each simple command of a shell line, from its program on, as
+ *  `firstSimpleCommand` reads the first. Stops at the first token it cannot
+ *  read, and after `MAX_SEGMENTS`. */
+export function* simpleCommands(line: string): Generator<string> {
   let words: ShellToken[] = []
   let redirectPending = false
   let segments = 0
