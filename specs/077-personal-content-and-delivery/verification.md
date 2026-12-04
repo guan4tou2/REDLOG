@@ -938,6 +938,28 @@ PR：[#1025](https://github.com/guan4tou2/REDLOG/pull/1025)，2026-12-04。這�
 - **沒有位元組範圍的指令**：route 這時改用時間窗切 cast。世界裡每一列錄影的指令都有自己那一行的範圍，所以時間窗這條路沒有跑到。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。API 檔在 CI 需要 `listen`，`test/capabilities.json` 在三個作業系統都標 `required`，所以不會增加略過數。
 
+### 切片 13：T002 的切片 B2b，附件跟著列走（屬性測試）
+
+PR：[#1026](https://github.com/guan4tou2/REDLOG/pull/1026)，2026-12-04，疊在 #1025 上。這一節寫在合併之前。測試的提交 `840a5afb`：`test/delivery/no-withheld-world.ts` 加上截圖（`attachmentWorldArb`、`seedAttachments`、`shotText`）與 `assertAttachmentsFollow`，oracle 的 `markEffect` 移到模組層；`test/delivery/no-withheld.property.test.ts` 加三案。紀錄在 spec 修訂 S39 與 `tasks.md` 的 T002。
+
+| 檢查 | 結果 |
+|---|---|
+| 切片 A 的檔 | 10 案通過、7 案預期失敗：原本的 8／6，加上正向對照、#988（通過）與 T043（預期失敗） |
+| 協調者的探針（暫時的檔，跑一次後刪掉）：兩個 property 的世界，同一個種子 | #988：被標記的截圖 8 張、被標記的錄影指令 6 列，bundle 都沒有帶出。T043：被交付標記扣下的錄影指令 3 列全被帶出；待確認的列的截圖 6 張全被帶出；被交付標記扣下的截圖 6 張帶出 4 張。這 10 個世界裡沒有範圍外的截圖 |
+| 協調者對 #988 那一案的 4 個突變（`src/`，每個跑完還原並重建 export worker） | 2 個讓匯出本身失敗，不是洩漏：`listExportAttachments` 不扣錄影 → `policy-changed`；不扣截圖 → 複製截圖時 `ENOENT`。`getDoNotExportIds()` 讀不到標記 → `WithheldLeak`，在截圖上。`withheldAttachments` 不算被標記的指令 → `WithheldLeak`，在 cast 上 |
+| 型別（拋棄式 tsconfig，三個測試檔） | 第一版 2 個錯誤（又是 `row.data` 的型別 `JudgingData`）。寫入者照協調者寫的改，之後 0 個 |
+| 寫入者的第一版另外改的（協調者寫好替換文字） | oracle 直接呼叫 `markEffect`，不留別名；檔頭「範圍外的列的截圖等 T043」刪掉（見下一列的探針）；API 檔的檔頭改成「API bundle 問同一個 `withheldAttachments`」，原文寫的 `listExportAttachments` 不是它走的路 |
+| 協調者的第二個探針（暫時的檔，跑一次後刪掉）：一個固定的世界，五張截圖，各在一種目標上，沒有標記，app 預設的 bundle 請求 | 計畫的請求是 `maskOutOfScope: true`。在範圍內（`10.0.0.5`）與沒有目標的截圖附上；範圍外（`other.example`）、排除主機（`10.0.0.99`）、沒有蓋上 `_ingest` 但主機在範圍外的截圖不附。所以今天範圍外的截圖已經不附，待確認的截圖會附上 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加兩個屬性測試檔（本機，一次執行） | 161 個檔：156 個通過、5 個略過；2269 個測試通過、158 個預期失敗、28 個略過（比切片 B2a 多 2 個通過、1 個預期失敗，就是這三案） |
+
+沒有涵蓋的：
+
+- **API bundle 帶附件**：它在直接路徑上問同一個 `withheldAttachments`（`bundle-export.ts`），這裡沒有用帶附件的世界跑它。
+- **範圍外的列的截圖在 property 裡**：property 的 10 個世界裡一張也沒有；今天的行為由第二個探針量到（不附），不是由 property 斷言。
+- **只含範圍外或待確認指令的錄影照常附上**（R30）：這一案不問它，也沒有反向的斷言。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
