@@ -856,6 +856,24 @@ PR：[#1019](https://github.com/guan4tou2/REDLOG/pull/1019)，2026-12-04。這�
 - **畫面**：範圍頁橫幅與時間軸標題沒有在執行中的 app 上看；`src/renderer` 沒有讀這兩個欄位的程式（grep），時間軸標題讀的是只有數量的 `description`。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 裁定 24 的修改：範圍重算的撤回列跟它寫的主機一起判
+
+PR：[#1021](https://github.com/guan4tou2/REDLOG/pull/1021)，2026-12-04。這一節寫在合併之前。程式的提交 `08368610`（5 個檔，+47／−13）：`src/core/delivery/state.ts`、`src/core/delivery/selectors.ts`、`src/core/scope-observation-standing.ts`，兩個測試檔。紀錄在 [2026-12-04 DECISIONS §8](../../docs/records/2026-12-04/DECISIONS.md) 與 spec 修訂 S33。上一節「沒有涵蓋的」第一項說 `scope_cleared` 列一律交付、`state.test.ts` 那一案標「today:」，這一節取代那一句：那一案已換成裁定 24 的五種情形。
+
+| 檢查 | 結果 |
+|---|---|
+| 探針（合成的列，同一個情境，修改前後各跑一次） | 修改前：範圍外主機的指令列 `withhold`／`out-of-scope`，摘要列 `deliver`，被撤回的範圍警示列 `withhold`／`out-of-scope`，撤回列 `deliver`／`in-scope`。修改後只有撤回列變了：`withhold`／`out-of-scope`。Q21 問的時候，「範圍警示列也扣下」是推論；這個探針補量了它 |
+| 三個相關測試檔（`delivery/state.test.ts`、`scope-observation-count.test.ts`、`scope-recompute-run.test.ts`） | 87 案通過、4 案預期失敗 |
+| 協調者的突變（3 個，每個套用後復原） | 3 個都讓新案例失敗：放回系統列的通行；拿掉 `system` 的檢查（帶這個子類型的 `marker` 列就被扣下）；`isScopeClearedRecord` 一律回 `false` |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變）；種類字面值 ratchet 的 `agentType` 計數 283 → 282 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與相關測試檔（本機，一次執行） | 159 個檔：154 個通過、5 個略過；2253 個測試通過、145 個預期失敗、28 個略過 |
+
+沒有涵蓋的：
+
+- **匯出**：匯出還沒有接上 `deliver()`（裁定 18），所以匯出檔與畫面都沒有變；這一節量的是判斷本身。
+- **別的 `system:*` 列**：照舊一律交付。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
