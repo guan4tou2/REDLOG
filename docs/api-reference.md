@@ -55,6 +55,29 @@ No auth required. Liveness check.
 
 ---
 
+### What the API hands out
+
+Every route that returns recorded content — `GET /api/events`,
+`GET /api/events/search`, `GET /api/http-body/<sha>`,
+`POST /api/terminal/replay`, `GET /api/export/har` and
+`POST /api/export/bundle` — returns only what the project's delivery lets
+leave, the same judgement the app's Export menu shows. A row is withheld when
+its target is out of scope (an excluded target counts as out of scope), when
+RedLog cannot place it (it has no target, or the project has no scope) and the
+operator has not answered for it in the Export menu, or when the operator
+marked it not to be exported. There is no parameter that includes out-of-scope
+rows.
+
+A read answers with two more fields:
+
+- `excluded`: how many of the rows it read were withheld (all reasons, both tiers).
+- `delivery`: `{ basis, result }` — the chain head the answer was judged at, and
+  the counts and the SHA-256 digests of the ids delivered and withheld.
+
+A read writes nothing to the chain. Each of the two exports writes one chained
+`system:export_sealed` row whose `delivery` is the same record with an export
+id, the format and `destination: "api"` (see `docs/audit-trail.md`).
+
 ### Events
 
 #### `POST /api/events`
@@ -88,7 +111,10 @@ A `system` producer heartbeat is a narrow exception: `data` must contain only `s
 
 **Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`
 
-**Response:** `{ count: number, events: Event[] }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery }`
+
+`limit` bounds the rows read. Withheld rows are left out, so `count` can be
+lower than `limit` while older rows exist; `excluded` says how many were left out.
 
 #### `GET /api/events/search`
 
@@ -96,7 +122,9 @@ A `system` producer heartbeat is a narrow exception: `data` must contain only `s
 [SPEC-search-query-semantics.md](domain/SPEC-search-query-semantics.md)),
 `limit` (default 100, max 1000), `cursor` (the `nextCursor` of the previous page)
 
-**Response:** `{ count: number, events: Event[], hasMore: boolean, nextCursor: string | null, toolSession?, behind?: { rows: number, total: number } }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null, toolSession?, behind?: { rows: number, total: number } }`
+
+Paging is over the rows the query read: `hasMore` and `nextCursor` count withheld rows too.
 
 `behind` is present while the saved-content index catches up after a format
 upgrade or a prune. Saved-body text in `rows` of `total` content rows is still
@@ -256,7 +284,9 @@ Caller-supplied `context` returns `400`. API-created bookmarks have no auto-capt
 
 **Body:** `{ eventId }` — ID of a `command_end` event from the builtin terminal.
 
-**Response:** `{ command, exitCode, durationSec, castPath, startMs, endMs, bytes, text, truncated }`
+**Response:** `{ command, exitCode, durationSec, castPath, startMs, endMs, bytes, text, truncated, delivery }`
+
+A `command_end` row the delivery withholds answers `404 { error: "event not found" }`, like a missing one.
 
 ---
 
@@ -320,8 +350,9 @@ Produce a signed project bundle in `<projectDir>/exports/`. Send no body or
 an empty JSON object. Body fields and query parameters return `400`, with the
 unsupported names in the error. This route has no time or target filters.
 
-The project’s personal and local traffic export policy drops matching records
-unless their targets are in scope.
+The bundle holds the rows the delivery lets leave (see "What the API hands
+out"). Its seal carries `delivery` with `destination: "api"`.
+`redlog-cli export bundle` calls this route.
 
 Appends a chained `system.logged_tier_digest` event (when the logged tier has
 rows and a primary operator exists) and bundles both tiers as they stood at
@@ -336,9 +367,13 @@ Requests are handled one at a time; a second waits for the first.
 
 **Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000).
 
-Returns a HAR attachment subject to scope, delivery redaction and the same
-personal and local traffic export policy as the bundle. Unknown query
-parameters return `400` and the error names them.
+Returns a HAR attachment of the scanner rows the delivery lets leave. Before
+the HAR is sent, RedLog writes one chained `system:export_sealed` row whose
+`delivery` names the SHA-256 of the bytes it is about to send, so every call
+adds one row to the chain. If that row cannot be written the answer is
+`500 { error: "export failed" }` and no HAR is sent; if the project changed
+while the HAR was being written, `409`. Unknown query parameters return `400`
+and the error names them.
 
 #### `GET /api/http-body/<sha>`
 
@@ -346,7 +381,9 @@ parameters return `400` and the error names them.
 
 **Query params:** `encoding` (`text` or `base64`, default `text`).
 
-Returns `{ data, encoding, file }`. Missing or out-of-scope bodies return
+Returns `{ data, encoding, file, delivery }` while a delivered row still refers
+to the body. A body no delivered row refers to — missing, withheld with its
+rows, or replaced by the operator's sanitize action — returns
 `404 { error: "body not found" }`.
 
 ### Sanitize

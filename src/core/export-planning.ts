@@ -57,11 +57,12 @@ export function deliverySelection(
  *  caller hands over the project's scope as the session holds it
  *  (`exportScopePolicy(snapshotScope(config))`); this reads no config file.
  *  Only ids are kept — the direct bundle writes the rows itself — plus the
- *  verdict the attachment reader asks and the summary.
+ *  verdict the attachment reader asks, the summary and the chain head the request
+ *  was loaded at (the seal's `basis`).
  *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
  *  own walk of the rows. */
 export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
-  ids: Set<string>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary
+  ids: Set<string>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
 } {
   const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
   const ids = new Set<string>()
@@ -71,7 +72,7 @@ export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: Exp
     else if (item.kind === 'summary') summary = item
   }
   if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
-  return { ids, attachmentVerdict: attachmentVerdict(loaded), summary }
+  return { ids, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
 }
 
 /** `options.splitGroups` is how the question groups are put to the operator

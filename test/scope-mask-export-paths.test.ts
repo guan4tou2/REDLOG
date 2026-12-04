@@ -1,6 +1,4 @@
-// The whole-artifact grep below covers the HTTP rows only; rows derived from
-// them (scope_violation, loot, file_transfer, http_error text, DNS answers) are
-// covered by test/scope-mask-http-fields.test.ts alone, not by this grep.
+// The whole-artifact grep below covers the HTTP rows only.
 // This file runs the PREBUILT export worker (out/main/export-worker.js): after
 // changing src/, run `npm run build:export-worker`, or the first test fails.
 import fs from 'node:fs'
@@ -12,7 +10,6 @@ vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') } }))
 import { initDB, closeDB, getDB } from '../src/core/db/index'
 import { extractBodyToSidecar } from '../src/core/http-body-store'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
-import { exportHar } from '../src/core/har-export'
 import { addExportEvent as addRawEvent } from './helpers/export-fixtures'
 
 // `deliver` reads a row's target from the stamp ingest leaves on it.
@@ -27,7 +24,7 @@ import type { IpcContext } from '../src/main/ipc/types'
 // real — the IPC handlers and the export worker the app uses — and the whole
 // artifact is searched, not chosen fields. Each secret is built at run time,
 // once per host, so an in-scope copy of the same row shows what must travel.
-// The direct HAR (`exportHar`, the API's path) still masks; its case is last.
+// The API's HAR (`GET /api/export/har`) goes through `deliver()` as well; its cases are in test/api-delivery-reads.test.ts.
 
 const SECRET_KINDS = ['query', 'auth', 'cookie', 'jar', 'formfield', 'json', 'bigform', 'bigbody', 'setcookie', 'location', 'respbody'] as const
 type Kind = typeof SECRET_KINDS[number]
@@ -175,14 +172,5 @@ describe('HAR export', () => {
     const manifest = JSON.parse(fs.readFileSync(`${executed.artifactPath}.manifest.json`, 'utf8'))
     expect(manifest.exportPlan.request.includeOutOfScope).toBe(true)
     expect(manifest.exportPlan.id).toBe(resolved.plan.id)
-  })
-
-  it('leaves an in-scope entry as it exports without a scope', () => {
-    const scoped = JSON.parse(exportHar({ scope: { targets: ['in.test'], excludeTargets: [] } })).log.entries as Array<Record<string, any>>
-    const unscoped = JSON.parse(exportHar()).log.entries as Array<Record<string, any>>
-    const pick = (list: Array<Record<string, any>>) => list.filter((e) => e._redlog.flowId.startsWith('in-'))
-    expect(pick(scoped)).toHaveLength(3)
-    expect(JSON.stringify(pick(scoped))).toBe(JSON.stringify(pick(unscoped)))
-    expect(JSON.stringify(pick(scoped))).toContain(secret('bigbody', 'in.test'))
   })
 })

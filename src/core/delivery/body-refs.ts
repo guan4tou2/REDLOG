@@ -1,4 +1,4 @@
-// Spec 077 T014: the body-store pointer of each body field. Moved here from redact-export.ts, which T014 deletes.
+// Spec 077 T014: the body-store pointer of each body field. Moved here from redact-export.ts, which Spec 077 T016 (slice D5) deleted.
 
 // A masked HTTP body field also has a sha256 body-store pointer (`*_ref`); a
 // consumer that follows the ref (HAR's readBody) would fetch the full original

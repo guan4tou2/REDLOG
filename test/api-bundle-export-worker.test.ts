@@ -181,6 +181,15 @@ describe('POST /api/export/bundle', () => {
     expect(exportStamps(outDir)).toEqual([
       expect.objectContaining({ subtype: 'logged_tier_digest', ...API_DOOR }), expect.objectContaining({ subtype: 'export_sealed', ...API_DOOR })])
 
+    // Ruling 29: the seal of an API bundle carries FR-113's record, destination
+    // `api`, with no artifact digest (the seal is inside the bundle), and both
+    // verifiers accept a seal that has one.
+    const seal = JSON.parse(sealRow.data as string) as { exportId: string; delivery: { exportId: string; result: Record<string, unknown> } }
+    expect(seal.delivery).toMatchObject({ v: 1, exportId: seal.exportId, format: 'bundle', destination: 'api' })
+    expect(seal.delivery.result).not.toHaveProperty('artifactSha256')
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    expect(verifyBundleDir(outDir, { hashOnly: true }).seal).toBe('sealed')
+
     if (python) {
       const v = spawnSync(python, [path.resolve('tools/redlog-verify.py'), '--hash-only', outDir], { encoding: 'utf8' })
       expect(v.status, v.stdout + v.stderr).toBe(0)

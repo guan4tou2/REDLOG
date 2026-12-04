@@ -1,16 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-
-vi.mock('../src/core/sanitize', () => ({ getSanitizedFields: vi.fn(() => ({})) }))
-vi.mock('../src/core/scope-sanitize', async () => {
-  const actual = await vi.importActual<typeof import('../src/core/scope-sanitize')>('../src/core/scope-sanitize')
-  return {
-    ...actual,
-    isOutOfScope: vi.fn((targetId: string | null, scope: { targets: string[] } | undefined) => !!scope && !!targetId && !scope.targets.includes(targetId))
-  }
-})
-
+import { describe, expect, it } from 'vitest'
 import { mergedOutput, commandOutputState, capturedContentIsPartial } from '../src/core/content-contract'
-import { redactEventForExport } from '../src/core/redact-export'
 import { redactFields, DEFAULT_RULES } from '../src/core/redaction'
 import { summarizeLateOutput } from '../src/renderer/src/lib/lateOutput'
 import { buildCard } from '../src/renderer/src/lib/timelineCard'
@@ -74,23 +63,8 @@ describe('shared state functions read a marked row as they read stdout', () => {
   })
 })
 
-describe('a marked row is masked and exported as an unmarked row with the same stdout', () => {
+describe('a marked row is redacted as an unmarked row with the same stdout', () => {
   const base = { subtype: 'command_end', command: 'x', stdout: 'password=hunter2\n', stdout_bytes: 17, stdout_ref: { sha256: 'abc', file: 'abc.body', size: 17, encoding: 'text' }, exit_code: 0 }
-  const scope = { targets: ['10.0.0.9'] }
-  const strip = (e: RedLogEvent | null): Record<string, unknown> => { const { stdout_stderr: _m, ...rest } = e!.data; return rest }
-
-  it('out-of-scope masking and ref dropping are the same', () => {
-    const plain = redactEventForExport(ev(base), { scope })
-    const marked = redactEventForExport(ev({ ...base, stdout_stderr: 'merged' }), { scope })
-    expect(plain!.data.stdout).not.toBe(base.stdout)
-    expect(plain!.data.stdout_ref).toBeUndefined()
-    expect(strip(marked)).toEqual(strip(plain))
-    expect(marked!.data.stdout_stderr).toBe('merged')
-  })
-  it('in-scope export passes the row through unchanged', () => {
-    const marked = redactEventForExport(ev({ ...base, stdout_stderr: 'merged' }), { scope: { targets: ['10.0.0.1'] } })
-    expect(marked!.data).toEqual({ ...base, stdout_stderr: 'merged' })
-  })
   it('secret redaction records the same spans on stdout', () => {
     const rules = { ...DEFAULT_RULES, denylist: ['hunter2'] }
     const plain = redactFields({ ...base }, ['stdout', 'stderr'], rules)

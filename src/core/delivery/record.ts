@@ -43,20 +43,23 @@
 //
 // `deliveryRecord` puts the two halves together with `v`, `exportId`, `at`,
 // `format`, `destination` and an optional `artifactSha256` (inside `result`).
-// Three places carry it:
+// Four places carry it:
 //
 // - a json, ndjson, timeline or HAR export through `data:executeExportPlan`
 //   writes it as the `delivery` of a `system:export_sealed` row, between the end
 //   of the worker and the publication of the file (`export-file-seal.ts`,
 //   Spec 077 ruling 25);
-// - the planned bundle's own seal carries it, without `artifactSha256` because
-//   the seal is inside the bundle (`bundle-export.ts`, ruling 26);
+// - the HAR `GET /api/export/har` answers with is sealed the same way, with
+//   destination `api`, before it is sent (ruling 29);
+// - a bundle's own seal carries it, without `artifactSha256` because the seal is
+//   inside the bundle (`bundle-export.ts`, rulings 26 and 29): the planned bundle
+//   with destination `folder`, the direct bundle of `POST /api/export/bundle`
+//   with `api`;
 // - each file's own summary carries the record's `basis` (`export-events-file.ts`,
 //   `har-export-stream.ts`).
 //
-// Not written yet: the direct bundle (POST /api/export/bundle) and
-// /api/export/har — rulings 25 and 26 leave `/api/export/*` to a later owner
-// question — and the API read responses (T014–T016).
+// An API read (`read-answer.ts`) carries the same two halves in its answer and
+// writes nothing to the chain (plan D24).
 //
 // ── Not in the record ──────────────────────────────────────────────────────
 //
@@ -154,7 +157,7 @@ export function recordDelivery(
 
 /** Where a delivery went, as a category and never a path: a path is the
  *  operator's, and a record that leaves the machine must not carry it. */
-export type DeliveryDestination = 'folder' | 'api' | 'cli' | `exporter:${string}`
+export type DeliveryDestination = 'folder' | 'api' | `exporter:${string}`
 
 /** FR-113's `delivery`: one delivery's whole record. `result.artifactSha256` is
  *  the SHA-256 of the file that was published, when there is one outside the

@@ -9,15 +9,16 @@
 //
 // The real worker runs (out/main/export-worker.js, built by `pretest`); the plan
 // is read back from the registry the handler was given, so the digests asserted
-// are the plan's own. The direct bundle (POST /api/export/bundle) and
-// /api/export/har are NOT sealed by this slice: rulings 25 and 26 leave them to a
-// later owner question, and the last case here says so.
+// are the plan's own. The direct bundle (POST /api/export/bundle) carries the
+// same record with destination `api` (ruling 29), and the last case here says so;
+// the seal GET /api/export/har writes is in test/api-delivery-reads.test.ts.
 //
 // Teardown: no HTTP row goes through ingest here (the fixtures write rows with
 // SQL), so no `http-body-index.db` is opened; `closeDB()` before `rmSync` is
 // enough.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { idListSha256 } from '../src/core/delivery/record'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -218,15 +219,22 @@ describe('an app export leaves its delivery record on the chain (Spec 077 FR-113
     // test/evidence-vectors.test.ts (both verifiers, tampered).
   })
 
-  // Open owner question (DECISIONS §9 and §10, "不涵蓋"): whether /api/export/*
-  // is sealed with a delivery record. Until it is answered, the direct bundle
-  // carries none. Slice D5 flips this case with the answer.
-  it('open question for D5: the direct bundle (POST /api/export/bundle) carries no delivery record', () => {
+  // Ruling 29: the direct bundle (POST /api/export/bundle) is sealed like the
+  // planned one, with destination `api`: the server cannot tell the CLI from any
+  // other caller of the route.
+  it('the direct bundle (POST /api/export/bundle) carries a delivery record with destination api', () => {
     addEvent('events', 'direct-row', 1000)
     const { outDir } = exportBundle('eng-1', { ...directScope('example.test'), outRoot: path.join(dir, 'direct') })
-    const lines = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-    const seal = JSON.parse(lines.at(-1).data)
+    const read = (name: string): Array<Record<string, any>> => fs.readFileSync(path.join(outDir, name), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    const lines = read('events.jsonl')
+    const seal = JSON.parse(lines.at(-1)!.data)
     expect(seal.subtype).toBe('export_sealed')
-    expect(seal).not.toHaveProperty('delivery')
+    expect(seal.delivery).toMatchObject({ v: 1, exportId: seal.exportId, format: 'bundle', destination: 'api' })
+    expect(seal.delivery.result).not.toHaveProperty('artifactSha256')
+    expect(seal.delivery.basis).toMatchObject({ scopeVersion: null, includeOutOfScope: false })
+    // What the seal says left is what the bundle holds: the ids of every row in
+    // both files, bar the seal itself.
+    const written = [...lines.slice(0, -1), ...read('events_logged.jsonl')].map((row) => row.id as string)
+    expect(seal.delivery.result.selectedIdsSha256).toBe(idListSha256(written))
   })
 })

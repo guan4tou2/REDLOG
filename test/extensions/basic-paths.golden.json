@@ -578,6 +578,44 @@
     "subtype": "export_sealed",
     "sealVersion": 1,
     "exportId": "00000000-0000-4000-8000-000000000043",
+    "delivery": {
+     "v": 1,
+     "exportId": "00000000-0000-4000-8000-000000000043",
+     "at": "2026-11-01T10:00:15.000Z",
+     "format": "bundle",
+     "destination": "api",
+     "basis": {
+      "chainHead": {
+       "id": "<row 17>",
+       "hash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
+      },
+      "scopeVersion": null,
+      "includeOutOfScope": false
+     },
+     "result": {
+      "delivered": {
+       "chained": 8,
+       "logged": 2
+      },
+      "withheld": {
+       "chained": {
+        "operatorExcluded": 0,
+        "outOfScope": 0,
+        "unanswered": 10,
+        "cleared": 0
+       },
+       "logged": {
+        "operatorExcluded": 0,
+        "outOfScope": 0,
+        "unanswered": 0,
+        "cleared": 0
+       }
+      },
+      "redacted": 0,
+      "selectedIdsSha256": "46b715162868c70b0932e43943e8776291a2670b0b452229673f819b31db9a22",
+      "stubIdsSha256": "fecede0dc0fbad0ca3177cf118018831b587d4e7ec5a7346697a5b106b678864"
+     }
+    },
     "bundleVersion": 4,
     "manifestSha256": "a2a1580f0ae3312489207b7ce85deebe116689da30fc2d6d077dece7c6e2baf8",
     "events": {
@@ -972,9 +1010,9 @@
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 9715,
-    "sha256": "90c2c26dabccce172428d60afcaca3d4dd54846bdefc98b65e8c08c8f3e94f9b",
-    "normalizedSha256": "e74924db044a4c6891ac9cab604c0dc62a5cc4d152ca0e60d8d0d4b4d624ae16",
+    "bytes": 10512,
+    "sha256": "5e376562b0a322b54bf20a8e7d5b03c4a8c0bac59ca193c8e3ede24d7b53d8b9",
+    "normalizedSha256": "625956fd9ff70b5aaf059d095637a61e1c2c337199ef33e1f57932c9337114b4",
     "rows": 9
    },
    "bundleLogged": {
@@ -1001,11 +1039,11 @@
   "final": {
    "json": {
     "rows": 28,
-    "normalizedSha256": "69fd123e2b1515022829c88739278c3363d05bb028bb1688c2361a62ece13766"
+    "normalizedSha256": "b19c58c98615d6f80a8331e4688d67468c11795c3ac9f1bd72d3d3d08e3d0553"
    },
    "ndjson": {
     "rows": 28,
-    "normalizedSha256": "69fd123e2b1515022829c88739278c3363d05bb028bb1688c2361a62ece13766"
+    "normalizedSha256": "b19c58c98615d6f80a8331e4688d67468c11795c3ac9f1bd72d3d3d08e3d0553"
    }
   }
  }

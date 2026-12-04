@@ -2,17 +2,31 @@ import fs from 'node:fs'
 import { getReadonlyDB } from './db/index'
 import { rowToEvent } from './db/event-types'
 import { iterateSnapshotEvents } from './export-selection'
-import { createHarDocument, type exportHar } from './har-export'
+import { createHarDocument } from './har-export'
+import type { ExportSnapshot } from './export-plan'
 import { applyReplacements } from './delivery/transitional-mask'
 import type { DeliverySummary } from './delivery/deliver'
 import type { DeliveryBasis } from './delivery/record'
 import { getSanitizedFields } from './sanitize'
 import type { RedLogEvent } from './db/events'
 
+/** What the HAR writer is bounded by. The ids are the delivered ones: the writer
+ *  never decides what leaves. */
+export interface HarWriteOptions {
+  since?: number
+  before?: number
+  targetId?: string
+  snapshot?: ExportSnapshot
+  /** The delivered events. A selection's predicates (method, status, text) cannot
+   *  be expressed as since/before/targetId, so without this the HAR would carry
+   *  every flow in the snapshot. */
+  includeEventIds?: ReadonlySet<string>
+}
+
 /** Planned HAR delivery retains flow metadata plus one flow, not all bodies and
  * the complete serialized HAR. Entry/partial-flow order and whitespace match
- * exportHar; selected IDs and snapshot bounds are never reconstructed from UI. */
-export function writeApprovedHar(file: string, opts: NonNullable<Parameters<typeof exportHar>[0]>, delivery: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
+ * what the ad-hoc HAR used to write; selected IDs and snapshot bounds are never reconstructed from UI. */
+export function writeApprovedHar(file: string, opts: HarWriteOptions, delivery: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
   if (!opts.snapshot || !opts.includeEventIds) throw new Error('HAR requires an approved snapshot')
   type Meta = { req?: number; res?: number; first: number }
   const requests = new Map<string, Meta>(), responses = new Map<string, Meta>()

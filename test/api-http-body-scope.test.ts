@@ -5,10 +5,11 @@ import path from 'path'
 import os from 'os'
 import { DEFAULT_CONFIG, saveConfig } from '../src/core/config'
 
-// GET /api/http-body/<sha> must answer to scope and to the do-not-export marks
-// the way GET /api/export/har does: a token holder cannot read an out-of-scope
-// or marked body by asking for its hash, which the events they can already
-// list carry.
+// GET /api/http-body/<sha> goes through `deliver()` the way GET /api/export/har
+// does (Spec 077 T016): a token holder cannot read the body of a row the delivery
+// withholds by asking for its hash. A row is withheld when its target is out of
+// scope, when it has no target or no scope places it (it is a question until the
+// operator answers), or when the operator marked it 「不匯出」.
 //
 // Same shape as api-server.test.ts: its own HOME before the dynamic import,
 // real HTTP against a live server over a temp project.
@@ -16,7 +17,7 @@ let initDB: typeof import('../src/core/db/index').initDB
 let closeDB: typeof import('../src/core/db/index').closeDB
 let api: typeof import('../src/core/api-server')
 let ingest: typeof import('../src/core/ingest').ingest
-let toggleDoNotExport: typeof import('../src/core/db/do-not-export').toggleDoNotExport
+let writeDeliveryMark: typeof import('../src/core/delivery/marks').writeDeliveryMark
 let dbAvailable = false
 
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bodyscope-home-'))
@@ -28,7 +29,7 @@ if (requires('better-sqlite3').ok) {
   closeDB = (await import('../src/core/db/index')).closeDB
   api = await import('../src/core/api-server')
   ingest = (await import('../src/core/ingest')).ingest
-  ;({ toggleDoNotExport } = await import('../src/core/db/do-not-export'))
+  ;({ writeDeliveryMark } = await import('../src/core/delivery/marks'))
   dbAvailable = true
 }
 
@@ -92,6 +93,12 @@ describeDB('GET /api/http-body/<sha> scope', () => {
     const ref = event?.data.response_body_ref as { sha256: string } | undefined
     if (!event || !ref) throw new Error('the body did not reach the body store')
     return { id: event.id, sha: ref.sha256 }
+  }
+
+  /** The operator's 「不匯出」 toggle, as `delivery:setExcluded` writes it. */
+  const setExcluded = (id: string, excluded: boolean): void => {
+    writeDeliveryMark({ decision: excluded ? 'withhold' : 'clear', reason: 'operator-excluded', selector: { t: 'ids', ids: [id] } },
+      { engagementId: 'eng-1', operatorId: 'op-primary' })
   }
 
   const get = (sha: string) => fetch(`${base}/api/http-body/${sha}`, { headers })
@@ -160,20 +167,34 @@ describeDB('GET /api/http-body/<sha> scope', () => {
     expect((await get(storeBody('bare in-scope body', IN_SCOPE, false))).status).toBe(200)
   })
 
-  it('serves every body when no targets are configured, as the HAR export does', async () => {
+  // Old contract: with no targets configured every body was served, as the HAR
+  // export served every flow. Now a target nobody has declared a scope for is
+  // asked about, not assumed (FR-112): the body waits for the operator's answer.
+  it('answers 404 for a body no scope places, until the operator answers for its row', async () => {
     setScope([])
-    const outside = storeBody('no-scope body for another host', OUT_OF_SCOPE)
-    const untargeted = storeBody('no-scope untargeted body', undefined)
-    expect((await get(outside)).status).toBe(200)
-    expect((await get(untargeted)).status).toBe(200)
+    const row = storeFlow(`https://${OUT_OF_SCOPE}/unplaced-flow`, 'unplaced body', OUT_OF_SCOPE)
+    expect((await get(row.sha)).status).toBe(404)
+    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: [row.id] } }, { engagementId: 'eng-1', operatorId: 'op-primary' })
+    expect((await get(row.sha)).status).toBe(200)
   })
 
-  it('answers 404 for a personal body unless the target is explicitly in scope', async () => {
-    setScope([], [OUT_OF_SCOPE])
-    const sha = storeBody('personal body only', OUT_OF_SCOPE)
-    expect((await get(sha)).status).toBe(404)
+  // Old contract: a body only a personal-domain row referenced was 404 unless
+  // the target was in scope too. `deliver` has no personal list: that row is
+  // placed by the scope alone, so the personal list changes nothing here.
+  it('places a body by the scope alone, whatever the personal list says', async () => {
     setScope([OUT_OF_SCOPE], [OUT_OF_SCOPE])
-    expect((await get(sha)).status).toBe(200)
+    expect((await get(storeBody('personal and in scope', OUT_OF_SCOPE))).status).toBe(200)
+    setScope([IN_SCOPE], [OUT_OF_SCOPE])
+    expect((await get(storeBody('personal and out of scope', OUT_OF_SCOPE))).status).toBe(404)
+  })
+
+  it('names the delivery in the answer that serves a body', async () => {
+    setScope([IN_SCOPE])
+    const res = await get(storeBody('delivery named body', IN_SCOPE))
+    expect(res.status).toBe(200)
+    const answer = await res.json() as { delivery: { basis: { includeOutOfScope: boolean }; result: { delivered: { chained: number; logged: number } } } }
+    expect(answer.delivery.basis.includeOutOfScope).toBe(false)
+    expect(answer.delivery.result.delivered.chained + answer.delivery.result.delivered.logged).toBeGreaterThan(0)
   })
 
   it('refuses out-of-scope and missing bodies with the same response', async () => {
@@ -197,7 +218,7 @@ describeDB('GET /api/http-body/<sha> scope', () => {
     setScope([IN_SCOPE])
     storeFlow(`https://${IN_SCOPE}/kept-har-flow`, 'kept-har-body-token')
     const marked = storeFlow(`https://${IN_SCOPE}/marked-har-url-token`, 'marked-har-body-token')
-    expect(toggleDoNotExport(marked.id)).toBe(true)
+    setExcluded(marked.id, true)
     const har = await harText()
     expect(har).toContain('kept-har-flow')
     expect(har).toContain('kept-har-body-token')
@@ -208,7 +229,7 @@ describeDB('GET /api/http-body/<sha> scope', () => {
   it('answers 404 for the body of a marked row, as for a missing body', async () => {
     setScope([IN_SCOPE])
     const marked = storeFlow(`https://${IN_SCOPE}/marked-body-flow`, 'marked-body-token')
-    expect(toggleDoNotExport(marked.id)).toBe(true)
+    setExcluded(marked.id, true)
     const hidden = await get(marked.sha)
     const missing = await get('0'.repeat(64))
     expect(hidden.status).toBe(404)
@@ -221,17 +242,17 @@ describeDB('GET /api/http-body/<sha> scope', () => {
     const marked = storeFlow(`https://${IN_SCOPE}/shared-marked-flow`, 'shared-marked-body')
     const kept = storeFlow(`https://${IN_SCOPE}/shared-kept-flow`, 'shared-marked-body')
     expect(kept.sha).toBe(marked.sha)
-    expect(toggleDoNotExport(marked.id)).toBe(true)
+    setExcluded(marked.id, true)
     expect((await get(marked.sha)).status).toBe(200)
   })
 
   it('follows the mark as it changes, with no cached answer', async () => {
     setScope([IN_SCOPE])
     const row = storeFlow(`https://${IN_SCOPE}/mark-moves-flow`, 'mark-moves-body-token')
-    expect(toggleDoNotExport(row.id)).toBe(true)
+    setExcluded(row.id, true)
     expect((await get(row.sha)).status).toBe(404)
     expect(await harText()).not.toContain('mark-moves-flow')
-    expect(toggleDoNotExport(row.id)).toBe(false)
+    setExcluded(row.id, false)
     expect((await get(row.sha)).status).toBe(200)
     expect(await harText()).toContain('mark-moves-flow')
   })

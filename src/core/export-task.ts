@@ -6,8 +6,7 @@ import { exportAttachmentDigest } from './export-attachments'
 import { buildExportPlan, validateExportSources } from './export-planning'
 import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWriter } from './bundle-export'
 import { loggedTierDigest } from './db/events'
-import type { exportHar } from './har-export'
-import { writeApprovedHar } from './har-export-stream'
+import { writeApprovedHar, type HarWriteOptions } from './har-export-stream'
 import { deliveryBasis } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
@@ -15,7 +14,7 @@ export type ExportTask =
   | { kind: 'plan'; project: ProjectMeta; request: ExportRequest; splitGroups?: readonly string[] }
   | { kind: 'validate'; project: ProjectMeta; plan: ExportPlan }
   | { kind: 'bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts; approvedPlan?: ExportPlan; attachmentDigest: string }
-  | { kind: 'har'; project: ProjectMeta; outDir: string; options: NonNullable<Parameters<typeof exportHar>[0]>; approvedPlan?: ExportPlan }
+  | { kind: 'har'; project: ProjectMeta; outDir: string; options: HarWriteOptions; approvedPlan?: ExportPlan }
   /** JSON / NDJSON / Timeline slice: selection, redaction, digest and file writing
    * all happen inside the worker. `outDir` is the final folder; the runner swaps
    * in the private staging file (`file`, already open as `fd`) before dispatch. */

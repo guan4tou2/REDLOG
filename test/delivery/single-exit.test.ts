@@ -2,9 +2,8 @@
 // and the exit table.
 //
 // Spec 077 routes everything that leaves this machine through one function,
-// `deliver()`, in `src/core/delivery/`. That module does not exist yet. These
-// two measurements record TODAY's state so every later change can only move it
-// one way.
+// `deliver()`, in `src/core/delivery/`. These measurements record the state of
+// the doors so every later change can only move it one way.
 //
 // PART 1 — who reads the evidence stores directly (FR-090).
 //
@@ -72,10 +71,10 @@
 //                               required and specific.
 //
 // Both directions fail: an unlisted route or subcommand, and a listed one that
-// is gone. A route labelled `deliver` that does not call `deliver()` fails
-// unless it is in `NOT_YET_THROUGH_DELIVER` — today none calls it, so that list
-// is a recorded set that may only shrink, and an entry whose block now calls
-// `deliver()` fails with "delete it from the list".
+// is gone. A route labelled `deliver` whose block does not call `deliver()`
+// fails unless it is in `DELIVER_BELOW_THE_BLOCK`, the table of the three exits
+// that reach `deliver()` one or more calls deeper (see "Where deliver() sits"
+// below). There is no list of exits that do not call it at all: T016 emptied it.
 //
 // A route's block is the text from its `if` line to the line before the next
 // route's first line. Two routes can share one block: `/api/events/seed` and
@@ -99,7 +98,9 @@
 //   - A route's block is text, so a helper the block calls is not followed.
 //     `POST /api/export/bundle` references no read primitive directly; the read
 //     is one call deeper, inside `exportBundle`. The failure message says
-//     "(none)" there rather than pretending otherwise.
+//     "(none)" there rather than pretending otherwise. The three exits whose
+//     `deliver()` is below the block are followed by hand, in
+//     `DELIVER_BELOW_THE_BLOCK`.
 //   - The CLI is followed through `request(` and `requestRaw(`, which take the
 //     same two arguments. A subcommand that reached the API another way would
 //     not be seen.
@@ -147,7 +148,7 @@
 // Both directions fail: an unhandled channel with no entry ("label it"), and an
 // entry for a channel no longer handled ("stale: delete it"). A channel
 // labelled `deliver` whose block does not call `deliver()` fails unless it is in
-// `NOT_YET_THROUGH_DELIVER_IPC`.
+// `DELIVER_BELOW_THE_BLOCK`.
 //
 // The cross-check runs the other way round from a list of what is dangerous: any
 // read primitive a block names needs a stated reason. A channel labelled
@@ -429,11 +430,11 @@ const READERS: Record<string, ReaderEntry> = {
   },
   'src/core/har-export-stream.ts': {
     role: 'exit',
-    why: 'streams the approved HAR to a file; called by export-task'
+    why: 'streams the approved HAR to a file; called by export-task and by GET /api/export/har'
   },
   'src/core/har-export.ts': {
     role: 'exit',
-    why: 'builds the HAR document from stored rows and body bytes; called by GET /api/export/har and by har-export-stream'
+    why: 'builds the HAR document from the delivered rows and reads the body bytes of an entry; called by har-export-stream'
   },
   'src/core/http-body-index.ts': {
     role: 'maintenance',
@@ -872,17 +873,6 @@ const ROUTES: Record<string, Label> = {
   'GET /api/anchors/:id/ots': 'no-event-content:the OpenTimestamps receipt for an anchor head hash, not event content'
 }
 
-/** The `deliver` routes that do not call `deliver()` yet. A recorded set: it
- *  may only shrink, and an entry whose block now calls `deliver()` fails. */
-const NOT_YET_THROUGH_DELIVER = [
-  'GET /api/events',
-  'GET /api/events/search',
-  'GET /api/export/har',
-  'GET /api/http-body/:sha',
-  'POST /api/terminal/replay',
-  'POST /api/export/bundle'
-]
-
 /** A route labelled `no-event-content` or `capture` whose block names a read
  *  primitive, with what it reads and why the response still holds no content.
  *  The check is the other way round from a list of what is dangerous: every
@@ -945,26 +935,23 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every API route is l
     expect(problems, problems.join('\n')).toEqual([])
   })
 
-  it('a deliver route calls deliver(), or is recorded as not yet doing so', () => {
+  it('a deliver route calls deliver() in its block, or is one of the exits tabled in DELIVER_BELOW_THE_BLOCK', () => {
     const blocks = routeBlocks(routes)
     const localNames = localReadNames(API_SERVER)
     const deliverKeys = Object.keys(ROUTES).filter((k) => ROUTES[k] === 'deliver')
     const callsDeliver = (key: string): boolean => /\bdeliver\s*\(/.test(blocks.get(key) ?? '')
 
     const notThrough = deliverKeys
-      .filter((k) => !callsDeliver(k) && !NOT_YET_THROUGH_DELIVER.includes(k))
+      .filter((k) => !callsDeliver(k) && DELIVER_BELOW_THE_BLOCK[k] === undefined)
       .map((k) => {
         const refs = primitivesIn(blocks.get(k) ?? '', localNames)
         return `${k}: a deliver route that does not call deliver() — it must go through src/core/delivery/. `
           + `Read primitives its block references directly: ${refs.length ? refs.join(', ') : '(none — the read is one call deeper)'}`
       })
-    const nowThrough = NOT_YET_THROUGH_DELIVER
-      .filter((k) => callsDeliver(k))
-      .map((k) => `${k}: delete it from NOT_YET_THROUGH_DELIVER — its block now calls deliver()`)
-    const gone = NOT_YET_THROUGH_DELIVER
-      .filter((k) => !deliverKeys.includes(k))
-      .map((k) => `${k}: delete it from NOT_YET_THROUGH_DELIVER — it is no longer a deliver route`)
-    expect([...notThrough, ...nowThrough, ...gone], [...notThrough, ...nowThrough, ...gone].join('\n')).toEqual([])
+    const nowThrough = deliverKeys
+      .filter((k) => callsDeliver(k) && DELIVER_BELOW_THE_BLOCK[k] !== undefined)
+      .map((k) => `${k}: delete it from DELIVER_BELOW_THE_BLOCK — its block now calls deliver()`)
+    expect([...notThrough, ...nowThrough], [...notThrough, ...nowThrough].join('\n')).toEqual([])
   })
 
   it('a no-event-content or capture route that names a read primitive states why its response holds none', () => {
@@ -1421,13 +1408,6 @@ const CHANNELS: Record<string, IpcLabel> = {
   'wsl:uninstallHook': 'no-event-content:removes a WSL shell hook; the response is its result',
 }
 
-/** The `deliver` channels that do not call `deliver()` yet. A recorded set: it
- *  may only shrink, and an entry whose block now calls `deliver()` fails. */
-const NOT_YET_THROUGH_DELIVER_IPC = [
-  'data:resolveExportPlan',
-  'data:executeExportPlan'
-]
-
 /** A channel labelled `no-event-content` or `capture` whose block names a read
  *  primitive, with what it reads and why the response still holds no content.
  *  The check is the other way round from a list of what is dangerous: every
@@ -1509,26 +1489,23 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
     expect(problems, problems.join('\n')).toEqual([])
   })
 
-  it('a channel labelled deliver calls deliver(), or is recorded as not yet doing so', () => {
+  it('a channel labelled deliver calls deliver() in its block, or is one of the exits tabled in DELIVER_BELOW_THE_BLOCK', () => {
     const byName = new Map(channels.map((c) => [c.name, c]))
     const deliverNames = Object.keys(CHANNELS).filter((n) => CHANNELS[n] === 'deliver')
     const callsDeliver = (name: string): boolean => /\bdeliver\s*\(/.test(byName.get(name)?.block ?? '')
 
     const notThrough = deliverNames
-      .filter((n) => !callsDeliver(n) && !NOT_YET_THROUGH_DELIVER_IPC.includes(n))
+      .filter((n) => !callsDeliver(n) && DELIVER_BELOW_THE_BLOCK[n] === undefined)
       .map((n) => {
         const ch = byName.get(n)!
         const refs = channelPrimitives(ch)
         return `${n} (${ch.file}:${ch.line}): a deliver channel that does not call deliver() — it must go through src/core/delivery/. `
           + `Read primitives its block references directly: ${refs.length ? refs.join(', ') : '(none — the read is one call deeper)'}`
       })
-    const nowThrough = NOT_YET_THROUGH_DELIVER_IPC
-      .filter((n) => callsDeliver(n))
-      .map((n) => `${n}: delete it from NOT_YET_THROUGH_DELIVER_IPC — its block now calls deliver()`)
-    const gone = NOT_YET_THROUGH_DELIVER_IPC
-      .filter((n) => !deliverNames.includes(n))
-      .map((n) => `${n}: delete it from NOT_YET_THROUGH_DELIVER_IPC — it is no longer a deliver channel`)
-    expect([...notThrough, ...nowThrough, ...gone], [...notThrough, ...nowThrough, ...gone].join('\n')).toEqual([])
+    const nowThrough = deliverNames
+      .filter((n) => callsDeliver(n) && DELIVER_BELOW_THE_BLOCK[n] !== undefined)
+      .map((n) => `${n}: delete it from DELIVER_BELOW_THE_BLOCK — its block now calls deliver()`)
+    expect([...notThrough, ...nowThrough], [...notThrough, ...nowThrough].join('\n')).toEqual([])
   })
 
   it(`IPC_DELIVER_BASELINE: ${IPC_DELIVER_BASELINE} channels produce something that leaves the app`, () => {
@@ -1597,4 +1574,128 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
         + '(a plugin or extension host must never be a receiver), then update SEND_SITES'
     ).toEqual(SEND_SITES)
   })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Where deliver() sits, for the three exits whose block does not call it
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Five API routes call `deliver()` in their own block (Part 2). Three exits reach
+// it deeper, and a text search of the block cannot see that. This table follows
+// each by hand, one link at a time, and the test reads the code to check every
+// link instead of trusting the table:
+//
+//   - the block of the route or channel must hold `blockCalls`;
+//   - for each link, `fn` is found in `file` and its body must hold `reaches`,
+//     the text that leads to the next link (or, in the last link, `deliver(`);
+//   - `enteredBy` is the text in a link's own body that selects the branch the
+//     previous link's `reaches` lands on. A hop that crosses the export worker
+//     (`runTask({ kind: ... })` in main, `executeExportTask` in the worker) is
+//     not a call, so that is the only thing that can be checked there.
+//
+// A link that no longer holds fails, and says which. An exit with two ways to
+// `deliver()` lists two chains.
+
+interface Link { file: string; fn: string; reaches: string; enteredBy?: string }
+interface Chain { blockCalls: string; links: Link[] }
+
+const PLAN = { file: 'src/core/export-planning.ts' }
+const TASK = { file: 'src/core/export-task.ts', fn: 'executeExportTask' }
+const BUNDLE_TO_DELIVER: Link[] = [
+  { file: 'src/core/bundle-export.ts', fn: 'exportBundle', reaches: 'deliverWholeProject(' },
+  { ...PLAN, fn: 'deliverWholeProject', reaches: 'deliver(' }
+]
+
+const DELIVER_BELOW_THE_BLOCK: Record<string, Chain[]> = {
+  // In-process (no exporter given), and through the export worker the app runs.
+  'POST /api/export/bundle': [
+    { blockCalls: 'exportBundle(', links: BUNDLE_TO_DELIVER },
+    {
+      blockCalls: 'exporter(',
+      links: [
+        { file: 'src/core/export-direct-bundle.ts', fn: 'createDirectBundleExporter', reaches: 'exportDirectBundle(' },
+        { file: 'src/core/export-direct-bundle.ts', fn: 'exportDirectBundle', reaches: "kind: 'direct-bundle'" },
+        { ...TASK, reaches: 'exportBundle(', enteredBy: "task.kind === 'direct-bundle'" },
+        ...BUNDLE_TO_DELIVER
+      ]
+    }
+  ],
+  // The plan is built in the worker: the preview's counts and ids are `deliver`'s.
+  'data:resolveExportPlan': [
+    {
+      blockCalls: 'resolveExportPlan(',
+      links: [
+        { file: 'src/main/ipc/data-export.ts', fn: 'resolveExportPlan', reaches: "kind: 'plan'" },
+        { ...TASK, reaches: 'buildExportPlan(', enteredBy: "task.kind === 'plan'" },
+        { ...PLAN, fn: 'buildExportPlan', reaches: 'deliver(' }
+      ]
+    }
+  ],
+  // The file is written from `deliver`'s stream (json, ndjson, timeline), after the
+  // plan's sources were checked against `deliver` again; a HAR and a bundle are
+  // written from the ids that check and the plan hold.
+  'data:executeExportPlan': [
+    {
+      blockCalls: "kind: 'events'",
+      links: [
+        { ...TASK, reaches: 'writeApprovedEvents(', enteredBy: "task.kind === 'events'" },
+        { file: 'src/core/export-events-file.ts', fn: 'writeApprovedEvents', reaches: 'deliver(' }
+      ]
+    },
+    {
+      blockCalls: "kind: 'validate'",
+      links: [
+        { ...TASK, reaches: 'validateExportSources(', enteredBy: "task.kind === 'validate'" },
+        { ...PLAN, fn: 'validateExportSources', reaches: 'deliver(' }
+      ]
+    }
+  ]
+}
+
+/** The body of `export [async] function [*] <fn>(`: from that line to the first
+ *  line that is a lone `}`. */
+function functionBody(file: string, fn: string): string | null {
+  const lines = stripComments(read(file)).split('\n')
+  const start = lines.findIndex((l) => new RegExp(`^(export\\s+)?(async\\s+)?function\\*?\\s+${fn}\\s*[(<]`).test(l))
+  if (start < 0) return null
+  const end = lines.findIndex((l, i) => i > start && l === '}')
+  return lines.slice(start, end < 0 ? lines.length : end + 1).join('\n')
+}
+
+describe('where deliver() sits for the exits whose block does not call it (Spec 077 T016)', () => {
+  const routeKeys = Object.keys(ROUTES).filter((k) => ROUTES[k] === 'deliver')
+  const channelNames = Object.keys(CHANNELS).filter((n) => CHANNELS[n] === 'deliver')
+  const { routes } = extractRoutes()
+  const { channels } = extractChannels()
+  const blocks = routeBlocks(routes)
+  const byName = new Map(channels.map((c) => [c.name, c]))
+  const blockOf = (key: string): string | undefined => blocks.get(key) ?? byName.get(key)?.block
+
+  it('names three exits, each a deliver route or a deliver channel', () => {
+    expect(Object.keys(DELIVER_BELOW_THE_BLOCK).sort()).toEqual(['POST /api/export/bundle', 'data:executeExportPlan', 'data:resolveExportPlan'])
+    for (const key of Object.keys(DELIVER_BELOW_THE_BLOCK)) {
+      expect([...routeKeys, ...channelNames], `${key} is not a deliver route or channel`).toContain(key)
+    }
+  })
+
+  for (const [key, chains] of Object.entries(DELIVER_BELOW_THE_BLOCK)) {
+    chains.forEach((chain, n) => {
+      it(`${key}: chain ${n + 1} holds from the block to deliver(), link by link`, () => {
+        const block = blockOf(key)
+        expect(block, `${key}: no block found`).toBeDefined()
+        expect(block!.includes(chain.blockCalls), `${key}: its block no longer holds ${JSON.stringify(chain.blockCalls)}`).toBe(true)
+        expect(/\bdeliver\s*\(/.test(block!), `${key}: its block calls deliver() itself — take it out of the table`).toBe(false)
+        const problems: string[] = []
+        chain.links.forEach((link, i) => {
+          const body = functionBody(link.file, link.fn)
+          if (body === null) { problems.push(`${link.file}: no function ${link.fn}`); return }
+          if (link.enteredBy !== undefined && !body.includes(link.enteredBy)) problems.push(`${link.fn} (${link.file}) no longer holds ${JSON.stringify(link.enteredBy)}`)
+          const last = i === chain.links.length - 1
+          if (!body.includes(link.reaches)) problems.push(`${link.fn} (${link.file}) no longer holds ${JSON.stringify(link.reaches)}`)
+          if (last && !/\bdeliver\s*\(/.test(body)) problems.push(`${link.fn} (${link.file}) does not call deliver()`)
+        })
+        expect(problems, problems.join('\n')).toEqual([])
+      })
+    })
+  }
 })

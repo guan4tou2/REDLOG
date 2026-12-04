@@ -39,7 +39,7 @@ export class EventFileWriter {
   }
 
   row(event: RedLogEvent): void {
-    if (this.format === 'ndjson') this.write(eventsToNdjson([event], { alreadyRedacted: true }))
+    if (this.format === 'ndjson') this.write(eventsToNdjson([event]))
     else this.write((this.count ? ',\n' : '[\n') + JSON.stringify(event, null, 2).split('\n').map(line => '    ' + line).join('\n'))
     this.count++
   }

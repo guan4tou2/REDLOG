@@ -204,7 +204,12 @@ export function registerDataExportIpc(
       // The record of a json, ndjson, timeline or HAR export (ruling 25): the
       // runner calls this once the file is complete and checked, before it is
       // published.
-      const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(engagementId, plan, sha256)
+      const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(
+        engagementId,
+        { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
+        { chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope },
+        plan.delivery
+      )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
       // written inside the read-only worker; only the artifact path comes back.
       const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline', metadata: EventFileMetadata | null): Promise<string> => {
@@ -236,7 +241,6 @@ export function registerDataExportIpc(
         const result = await runTask({ kind: 'har', project, approvedPlan: plan, outDir: destination.dir, options: {
           ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),
           snapshot: plan.snapshot,
-          scope: plan.scopeSnapshot,
           includeEventIds: new Set(plan.selectedEventIds)
         } }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid HAR result')

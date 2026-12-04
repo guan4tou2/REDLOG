@@ -234,10 +234,6 @@ const SITES: Record<string, SiteEntry> = {
     exit: 1, notEvents: 1,
     why: 'Writes each HAR entry, built from stored HTTP events, to the HAR export file one entry at a time (exit); the `notEvents` site writes `log.comment`, the delivery counts as one string (FR-045).'
   },
-  'src/core/har-export.ts': {
-    exit: 1,
-    why: 'Returns the HAR document built from stored HTTP events as text, to the API route and the export task.'
-  },
   'src/core/hooks-manager.ts': {
     notEvents: 2,
     why: 'Writes the agent settings files that install or remove RedLog\'s hooks.'
@@ -260,7 +256,7 @@ const SITES: Record<string, SiteEntry> = {
   },
   'src/core/ndjson-export.ts': {
     exit: 1,
-    why: 'Writes each redacted event row as one NDJSON line, for the export file and for the API route that returns NDJSON.'
+    why: 'Writes each delivered event row as one NDJSON line, for the export file.'
   },
   'src/core/operation-pair-key.ts': {
     internal: 2,
@@ -461,7 +457,7 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 9
+const EXIT_SERIALIZER_BASELINE = 8
 
 // ─────────────────────────────────────────────────────────────────────────────
 

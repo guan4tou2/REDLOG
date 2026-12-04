@@ -358,17 +358,20 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
 
     // Exports of the rows so far, byte for byte. The bundle writes two rows of its own into the chain.
     const ndjsonMod = await import('../../src/core/ndjson-export')
-    const redactMod = await import('../../src/core/redact-export')
+    const maskMod = await import('../../src/core/delivery/transitional-mask')
+    const sanitizeMod = await import('../../src/core/sanitize')
     const fileMod = await import('../../src/core/export-events-file')
     const recordMod = await import('../../src/core/delivery/record')
     const bundleMod = await import('../../src/core/bundle-export')
     /** The JSON envelope and NDJSON of `all`, with their digests. */
     const exportRows = (all: ReturnType<typeof events.queryEvents>, alias: (s: string) => string, label: string): { json: ExportRecord; ndjson: ExportRecord } => {
-      const ndjson = ndjsonMod.eventsToNdjson(all)
+      // The rows as `deliver` yields them: the operator's replacements in, no rowId.
+      const delivered = all.map((e) => maskMod.applyReplacements(e, sanitizeMod.getSanitizedFields(e.id)).row)
+      const ndjson = ndjsonMod.eventsToNdjson(delivered)
       const jsonPath = path.join(work, `events-${label}.json`)
       const fd = fs.openSync(jsonPath, 'w')
       const writer = new fileMod.EventFileWriter(fd, 'json', { config: {}, exportedAt: '2026-11-13T10:00:00.000Z', exportPlan: { id: 'plan-basic', fingerprint: 'fp-basic' } }, false)
-      for (const e of redactMod.redactEventsForExport(all, {})) writer.row(e)
+      for (const e of delivered) writer.row(e)
       // The file ends with the delivery summary (FR-045). This fixture writes rows directly and withholds none, so every count is 0
       // and the rows are split into the tiers they carry.
       const none = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }

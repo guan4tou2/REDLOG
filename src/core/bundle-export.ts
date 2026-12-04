@@ -359,6 +359,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // asks for its own request's context: one more judging read here.
   let verdict: ReturnType<typeof attachmentVerdict>
   let doNotExportDropped: number
+  // What the seal's `delivery` is worked out from when no plan gave it: the
+  // direct path's own summary and the chain head it was loaded at.
+  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null } | null = null
   if (opts.includeEventIds) {
     deliveredIds = opts.includeEventIds
     doNotExportDropped = opts.exportPlan?.counts.operatorExcluded ?? 0
@@ -372,6 +375,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     deliveredIds = direct.ids
     verdict = direct.attachmentVerdict
     doNotExportDropped = direct.summary.withheld.operatorExcluded
+    directDelivery = { summary: direct.summary, chainHead: direct.chainHead }
   }
   const survivingBodyRefs = new Set<string>()
   // Operator-added artifacts (#221) travel only with an exported event.
@@ -909,13 +913,20 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // the record never says more than what left (Spec 077 ruling 26): the writer
   // walks the plan's ids, not `deliver`, and a selection that differs from the
   // summary's refuses here, before the seal is written.
+  //
+  // The direct path (no plan) builds the same record from its own `deliver` walk.
+  // Its destination is `api`: the only production caller of the direct path is
+  // `POST /api/export/bundle` (`api-server.ts`, through `export-direct-bundle.ts`
+  // when `main/index.ts` supplies it), and the server cannot tell the CLI from any
+  // other caller of the route (ruling 29).
   let delivery: ReturnType<typeof deliveryRecord> | undefined
-  if (opts.delivery) {
-    if (idListSha256(writtenIds) !== opts.delivery.summary.selectedIdsSha256) throw new Error('source-unavailable')
+  const sealed = opts.delivery ?? directDelivery
+  if (sealed) {
+    if (idListSha256(writtenIds) !== sealed.summary.selectedIdsSha256) throw new Error('source-unavailable')
     delivery = deliveryRecord(
-      { exportId, at: new Date().toISOString(), format: 'bundle', destination: 'folder' },
-      { chainHead: opts.delivery.chainHead, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
-      opts.delivery.summary
+      { exportId, at: new Date().toISOString(), format: 'bundle', destination: opts.delivery ? 'folder' : 'api' },
+      { chainHead: sealed.chainHead, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
+      sealed.summary
     )
   }
   const sealData = {

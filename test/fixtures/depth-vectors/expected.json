@@ -44,8 +44,8 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000023",
-        "hash": "9c564cf0b01e7c800783864ccf1e9932ab7e429a98766fd97c0ecb9c0330331c",
-        "sha256": "9fae845aac1428a210db8022934a88e9f4bf93fdb42a9338debddc7f63fda9d8"
+        "hash": "205b2e9aab2867ca904eb9f4e33a0cf17a4ecd982801094e3ca05675d57fa858",
+        "sha256": "f98d6c03f4bfa44f3d90cac7a3ea0d87c197be787f733d18475c0c58a8f00471"
       }
     ],
     "events_logged": [
@@ -56,7 +56,7 @@
       }
     ]
   },
-  "rowsSha256": "b2c11e61e2f1f2868bd61bd4463d3b982596e2421603bd602602f27371a596bd",
+  "rowsSha256": "a83d641bf1020e801f09820cc4db8eb320619e02920840d867b9dc39af935994",
   "collapsed": {
     "events:command_start:curl -d @deep.json http://10.0.0.5/api": 1,
     "events:command_start:echo markers": 1,
@@ -68,7 +68,7 @@
     "walked": 9,
     "brokenAtEventId": null,
     "brokenReason": null,
-    "currentHead": "fa50839b4171a6e69a19579211b6ed262cd7b1f009f16f15b0b9aeabc113be10",
+    "currentHead": "be030b419aa71b037f5f0a179cdcf5dbb1f40f7d2e1421329b74d314a7d5429b",
     "anchorMatchesWalkedHead": false,
     "clockAnomalies": [],
     "signedCount": 9,

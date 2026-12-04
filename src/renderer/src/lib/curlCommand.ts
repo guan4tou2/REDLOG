@@ -1,6 +1,6 @@
 type HeaderPair = readonly [name: string, value: string]
 
-// Capture marker from hooks/mitmproxy-addon.py and src/core/scope-sanitize.ts.
+// Capture marker from hooks/mitmproxy-addon.py.
 export const TRUNCATION_HEADER = 'x-redlog-truncated'
 
 export function recordedRequestHeaders(headers: unknown): HeaderPair[] | null {

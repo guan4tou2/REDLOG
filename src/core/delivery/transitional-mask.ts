@@ -1,12 +1,12 @@
 // The transitional masking step inside `deliver` (Spec 077 plan D33).
 //
 // Until the masking engine of Phase 4 replaces it, a delivered row carries what
-// `redactEventForExport` does today when it is called without a scope: the
-// operator's sanitized replacements, the `*_ref` pointers of the fields they
-// replaced, and no `rowId`. Only `deliver` calls this file.
+// `redactEventForExport` did when it was called without a scope (that file is
+// gone, with the scope mask): the operator's sanitized replacements, the `*_ref`
+// pointers of the fields they replaced, and no `rowId`. Only `deliver` calls this
+// file.
 //
-// Not carried here: the scope mask (`scopeMaskReplacements`,
-// `scopeBodyRefsToDrop`), and the operator-information scrub (`scrubPii`),
+// Not carried here: the operator-information scrub (`scrubPii`),
 // which works on written text in `EventFileWriter.write` and stays with the
 // writers.
 //

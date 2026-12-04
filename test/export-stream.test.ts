@@ -29,7 +29,7 @@ it.each([false,true])('preserves exact JSON and NDJSON bytes (PII scrub %s)', sc
     // Spec 077 T014: the same bytes as before, then the delivery summary (FR-045): a top-level `delivery` key, or a last `{"_delivery":…}` line.
     const expected = JSON.stringify({config:metadata.config,events:rows,exportedAt:metadata.exportedAt,exportPlan:metadata.exportPlan,delivery:summary},null,2)
     expect(write('json',rows,metadata,scrub)).toBe(scrub ? scrubOperatorPii(expected) : expected)
-    expect(write('ndjson',rows,null,scrub)).toBe(eventsToNdjson(rows,{alreadyRedacted:true,scrubOperatorPii:scrub}) + JSON.stringify({_delivery:summary}) + '\n')
+    expect(write('ndjson',rows,null,scrub)).toBe(eventsToNdjson(rows,{scrubOperatorPii:scrub}) + JSON.stringify({_delivery:summary}) + '\n')
   }
 })
 it('streams the Timeline envelope without duplicate amendment payloads', () => {

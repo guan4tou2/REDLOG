@@ -353,7 +353,12 @@ sqlite.describe('a delivery re-run at the same basis records the same thing (Spe
     const { sealExportedFile } = await import('../../src/core/export-file-seal')
     const plan = buildExportPlan(project, { format: 'json' })
     const result = await runExportTask({ kind: 'events', project, plan, format: 'json', metadata: null, outDir: path.join(dir, 'exports') },
-      undefined, ({ sha256 }) => sealExportedFile('eng-1', plan, sha256))
+      undefined, ({ sha256 }) => sealExportedFile(
+        'eng-1',
+        { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
+        { chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope },
+        plan.delivery
+      ))
     if (!('artifactPath' in result)) throw new Error('artifact missing')
 
     const seals = getDB().prepare("SELECT data FROM events WHERE agent_type = 'system' AND subtype = 'export_sealed'").all() as Array<{ data: string }>
