@@ -436,3 +436,59 @@ Q20 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 這一次只改紀錄：spec 新增 Q22 的列並記上裁定，FR-113 的 S19 註記下加一則註記，修訂表加 S35，tasks 的 T022 加一則註記。
 
 還沒有實作。seal 的內容是交付紀錄，交付紀錄要 `deliver()` 的摘要，而匯出還沒有接上 `deliver()`（裁定 18：那一步與回答畫面一起合併）。所以非 bundle 的 seal 跟 T014 一起做；這是協調者排的順序，不是裁定。
+
+## 10. 裁定 26：規格 077 的 Q23，bundle 的 seal 也帶交付紀錄
+
+### 背景
+
+裁定 25（§9）只回答了非 bundle 格式要不要寫 seal 列。FR-113 第 3 項同時要 bundle「用它既有的 seal 列」帶交付紀錄（`delivery` 欄）。這也是鏈上的新內容（tasks T022 的 S19 註記第 5 點：「seal 多一個欄位」），§9 把它列為之後單獨問。
+
+**今天的行為，讀自程式碼、沒有執行**：
+
+- bundle 的 seal 記 `exportId`、`bundleVersion`、`manifestSha256`、`events`（列數、位元組數、雜湊、最後一列的雜湊）與 `description`（`src/core/bundle-export.ts:950-958`），不記交付紀錄。
+- seal 的資料有不在 `SEAL_DATA_KEYS` 裡的欄位時，兩個 verifier 都回「不支援」、不檢查 seal（`src/core/bundle-verify.ts:66`、`:319-323`；`tools/redlog-verify.py:493`、`:1097-1101`）。向量測試（`test/evidence-vectors.test.ts`）釘了「未知的 seal 版本」與「manifest 的未知欄位」，沒有釘「seal 的未知欄位」。
+- 每個 bundle 都複製一份 `redlog-verify.py`（`bundle-export.ts:717-720`），打包時也帶著它（`electron-builder.yml:38-39`）。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（#1023 開了之後，14:53 之後）：
+
+> **下一題 Q23**：bundle 的 seal 今天只記事件數與 manifest 的雜湊，不記交付紀錄。以下是我讀程式碼得到的，沒有實際執行：
+> - seal 出現兩個 verifier 不認得的欄位時，兩個都會回「不支援」，不檢查 seal。
+> - 所以 seal 加 `delivery` 欄，兩個 verifier 必須在同一個修改裡一起更新。
+> - 加了之後做的 bundle，拿舊版 RedLog 驗會得到「不支援」。bundle 自帶的驗證腳本是新的，不受影響。
+>
+> 另一個做法是把交付紀錄放進 bundle 的 manifest。manifest 有被 seal 的雜湊封住，但專案的鏈上就只剩那個雜湊，看不到紀錄內容。
+>
+> 我建議「seal 也帶」：這樣每一種格式的交付紀錄，都能直接在專案自己的鏈上讀到，讀法也只有一種。
+>
+> bundle 的交付紀錄要「seal 也帶」，還是「放在 manifest」？
+
+下一步方塊的問題是「bundle 既有的 seal 也要多帶 delivery 欄嗎？」，兩個按鈕是「seal 也帶」與「放在 manifest」。
+
+擁有者回覆（15:40 之前）：「seal 也帶」。
+
+問題的第一句「只記事件數與 manifest 的雜湊」是簡化：seal 還記事件的位元組數、雜湊與最後一列的雜湊（見上）。「bundle 自帶的驗證腳本」這一點，協調者在問之後、記錄之前回頭查過打包設定（上面第三點）。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 26 | 規格 077 Q23 選 (A)：bundle 既有的 seal 列也帶交付紀錄（`delivery` 欄），照 FR-113 第 3 項 | 擁有者，對 Q23 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- bundle 的 seal 多一個 `delivery` 欄，內容與非 bundle 的 seal 相同（FR-113 第 3 項的 `DeliveryRecord`）。兩個 verifier 的 `SEAL_DATA_KEYS` 在同一個修改裡加入它，並有一個測試用新的 seal 跑兩個 verifier（T022 的 S19 註記第 1 點）。
+- 加了之後做的 bundle，用不認得這個欄位的舊版 RedLog 驗，結果是「不支援」。擁有者在問題裡看到這一點後選了 (A)。
+
+不涵蓋，照舊：
+
+- **manifest 的計數**：T022 的 S19 註記第 2 點，Phase 1 的 bundle 把計數放在 manifest 既有的 `exportPlan.counts`，給對話框數字對 bundle 的比對讀。這一點不變。
+- **`sealVersion` 要不要升**：問題沒有問。實作時照 FR-113 與 plan 的寫法決定，寫進那次修改的紀錄。
+- **`/api/export/*`、CLI 匯出、Exporter 批次**：§9 列為之後單獨問，這一題也沒有問。
+
+### 怎麼做的
+
+這一次只改紀錄，加進 #1023：spec 新增 Q23 的列並記上裁定，FR-113 的註記下再加一則，修訂表加 S36，tasks 的 T022 加一則註記。
+
+還沒有實作，理由與 §9 相同：交付紀錄要 `deliver()` 的摘要，匯出跟 T014 一起接上 `deliver()`。
