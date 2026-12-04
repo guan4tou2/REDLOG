@@ -545,3 +545,47 @@ T030 的樣本是合成的：`test/fixtures/delivery/generate-engagement-a.mjs` 
 ### 怎麼做的
 
 測試 `test/delivery/question-measure.test.ts` 一次量測、兩個案例：第一次（不計 DNS 組）與第二次的門檻是一般案例；分錯是 `it.fails`，標 T104。腳本 `scripts/measure-delivery-questions.mjs` 印出三個數字與不計的 DNS 組數。spec 加 Q24、SC-003 下加註記、修訂 S40；plan D15 記下第一次量測；tasks 的 T030 打勾、新增 T104、Phase 2 的 Gate 加註記。
+
+## 12. 裁定 28：規格 077 的 Q25，切換時檢查器的「不匯出」開關改寫交付註記
+
+### 背景
+
+裁定 18 讓匯出與 API 讀取改接 `deliver()` 的那一步（T014–T017）與回答畫面（T031、T032）一起合併。切換之後，交付只讀鏈上的 `system:delivery_mark`（裁定 17）。
+
+協調者在切片時讀程式（沒有執行）看到：時間軸檢查器的「不匯出」開關（`src/renderer/src/components/Timeline.tsx:3138`，`TimelineEventInspector` 的 `onToggleDoNotExport`）經 IPC `events:toggleDoNotExport` 寫的是 `do_not_export` 側表，讀的是 `events:isDoNotExport`；`writeDeliveryMark` 在 `src/` 裡沒有任何呼叫者。所以照 tasks 的範圍切換，這個開關會留著，但對匯出不再有作用。T018（活動紀錄的鍵、右鍵選單、列上符號）與 T020（刪除側表）都不在裁定 18 的「一起合併」裡。
+
+### 擁有者的回覆
+
+協調者用問題框問的原文（18:49 前後）：
+
+> 切換之後，匯出只讀鏈上的 delivery_mark。時間軸檢查器的「不匯出」開關今天寫的是 do_not_export 側表（我讀 Timeline.tsx:3138 得知，沒有執行），所以切換後它不再影響匯出，側表裡既有的標記也不會搬過去。整合分支要怎麼處理這個開關？
+
+三個選項：
+
+- 「改寫註記，側表刪掉（建議）」：開關改成寫 delivery_mark（開＝不交付，關＝撤回），同一次合併刪掉側表與它的兩個 IPC（T020 的交付側）。T018 的快捷鍵、右鍵選單、列上符號之後再做。
+- 「整個 T018 一起做」：快捷鍵、右鍵選單、列上的「不交付」符號、閱讀器第一行都做完，再合併。合併時間會往後延。
+- 「照原樣合併」：開關暫時失效，等 T018 再接上。合併後到 T018 之前，標「不匯出」對匯出沒有作用。
+
+擁有者回覆：「改寫註記，側表刪掉」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 28 | 規格 077 Q25 選第一項：切換的那一次合併裡，檢查器的「不匯出」開關改成寫 `system:delivery_mark`（開＝不交付，關＝撤回），`do_not_export` 側表、`db/do-not-export.ts` 與 IPC `events:toggleDoNotExport`、`events:isDoNotExport` 在同一次合併刪除；側表裡既有的標記不搬 | 擁有者，對 Q25 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- **檢查器的那一個開關**：留在原位，改寫註記。單位照 FR-008（一筆操作）；開關顯示的狀態由交付狀態決定，不再讀側表。
+- **側表與它的兩個 IPC**：與切換同一次合併刪除。交付這一側的其他讀者（`export-planning.ts`、`bundle-export.ts`、`data-export.ts`、`api-server.ts` 的 `getDoNotExportIds`）本來就由 T014–T016 改掉。
+- **既有的標記**：不搬。選項的問題裡寫了「不會搬過去」，擁有者選了這一項。
+
+不涵蓋，照舊：
+
+- **T018 的其餘部分**：活動紀錄的鍵、右鍵選單的選取延伸、列上的符號、閱讀器第一行、目標頁的符號。照 tasks 之後做。
+- **T020 的其餘部分**：`scope.personalDomains` 設定鍵與規格 021 的檢視篩選（T020 的 S19 註記：問過擁有者之前不刪），以及開關之外的 i18n 鍵。
+- **開關的文字**：這一題沒有問改不改字。
+
+### 怎麼做的
+
+整合分支 `feat/077-delivery-switch` 的切片 D7（PLAN §90）。spec 加 Q25 與修訂 S41；tasks 的 T018、T020 各加一則註記。

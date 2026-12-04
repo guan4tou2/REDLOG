@@ -86,6 +86,7 @@
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：(1) 勾「這次包含」之後「範圍外」一列的數字不變（FR-031 的 S19 註記）。(2) FR-035 的「立即重新解析」對「這次包含」與改目的地兩項屬於這個任務；回答待確認的那一半在 T032。(3) Gate 的 e2e 是 T025。
 - [ ] T018 [US3] 活動紀錄的一個鍵（FR-010，「不納入交付」）、右鍵選單的選取延伸（FR-011）、列上的「不交付」符號（FR-015 修訂 S5：不收合）、閱讀器第一行（FR-016）、目標頁照常計數並帶符號（FR-017 修訂 S5）。先讀 `src/renderer/src/lib/shortcuts.ts` 全檔與 `useListKeyboard` 確認 `p` 未被佔用，衝突時另選並記入 plan D14。（修訂 S13，R27）右鍵選單的「以後一律」：選取的列都是本機 shell 指令且工作目錄相同時，多一個對象「那個資料夾」（FR-013）。
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：「以後一律」寫的是規則，規則在 T033 才有。Phase 1 的右鍵選單沒有「以後一律」；它與 S13 的「那個資料夾」一起移到 T033／T038 之後做，仍屬於 FR-013。
+  > **註記（2026-12-04，裁定 28；修訂 S41）**：檢查器的「不匯出」開關不等這個任務：它在切換的那一次合併裡改成寫 `system:delivery_mark`（開＝不交付，關＝撤回）。這個任務的其餘部分（活動紀錄的鍵、右鍵選單、列上的符號、閱讀器第一行、目標頁）照舊。
 - [ ] T019 [P] 查詢語言鍵 `delivery:`（FR-006）與 `operator` 讀取的搜尋預設排除個人列（FR-007），經 `parseQuery` 同一份契約。
   > **Superseded（2026-11-13，修訂 S5）**：不排除。T019 只做查詢鍵 `delivery:`（值含 `operator-excluded`）；另加 RED：同一個文字搜尋在一列被排除前後回傳相同的 id 集合。
   > **修訂註記（2026-12-03 深夜，修訂 S19）**：這個任務等 074 的 `parseQuery` 契約（plan「順序」），不在 Phase 1 的 Gate。上面那一條 RED 跑在操作者自己的路徑（IPC 的搜尋），不是 `GET /api/events/search`：後者是交付出口，被排除的列在那裡會被扣下（FR-113、T016）。
@@ -108,6 +109,7 @@
   > **進度（2026-12-04，切片 3c）：情境 3、5–10 與註記順序、晚到的列、缺身分欄位的列都寫了；規則的兩案與 property 沒有，所以不打勾。** `test/delivery/operation-unit.test.ts`。沒有寫的：「排除規則只符合一筆操作的其中一列時整筆扣下」「規則不蓋過生效中的 `deliver`」等 T033 有規則可以餵；property 等 T002（`fast-check`）。情境 5 的 HAR 與 body 引用在 T013。檔尾一個區塊走真的 `ingest()`：`ssh -D` 的指令列與 pipeline 寫出的 `pivot` 推導列，從 SQLite 讀回來再問 `deliveryOf`。
 - [ ] T020 刪除：`do_not_export` 表與 `db/do-not-export.ts`、IPC `events:toggleDoNotExport`／`events:isDoNotExport`、`TimelineEventInspector` 的切換鈕與四個 i18n 鍵；`scope.personalDomains` 設定鍵與其讀者；`export.preview.dropped`、`personalDropped`、`maskScope*`、`policy*` 等 i18n 鍵；`verify:i18n` 會指出斷言它們的測試，一併改寫（CLAUDE.md「Changing behaviour」）。
   > **修訂註記（2026-12-03 深夜，修訂 S19；Analyze）**：`scope.personalDomains` 的讀者不只在交付這一側。規格 021（Verified）的 FR-001、FR-004 讓時間軸、搜尋、Transcript、HTTP History 與 Loot 預設隱藏對這些網域的列，並有一個篩選控制項可以顯示；它的 FR-005 寫明不改匯出政策。刪掉設定鍵就拿掉這個檢視篩選。找不到擁有者對「刪除這個檢視篩選」的裁定（spec.md 矛盾表的 S19 一列）。這個任務在問過擁有者之前，只刪交付這一側的讀者，設定鍵與檢視篩選留著。
+  > **註記（2026-12-04，裁定 28；修訂 S41）**：交付這一側提前到切換的那一次合併：`do_not_export` 表、`db/do-not-export.ts`、IPC `events:toggleDoNotExport`／`events:isDoNotExport` 刪除，檢查器的開關改寫註記，既有的標記不搬。`scope.personalDomains` 與規格 021 的檢視篩選照上一則註記，仍待問。
 - **Gate**：五道 gate；T001 為 0 違規；T002、T003（單面）、T005 綠；T006–T009、T021、T022 綠且各自的突變被殺死（SC-011）；e2e「預覽＝位元組」一支（`e2e/export-delivery-counts.spec.ts`，CI）。
   > **修訂註記（2026-12-03 深夜，修訂 S19；Analyze）**：這一行照字面在 Phase 1 做不到：T002、T003、T009、T023 各有等後面 Phase 的格。成立的讀法：T001 為 0 違規；T002、T003、T005、T009、T023、T024 的 **Phase 1 子集**綠（子集寫在各任務的 S19 註記），其餘的格以 `it.fails` 留在同一個檔並標任務編號；T006–T008、T021、T022 綠；T006–T009 的突變以人工方式殺死並把輸出記在 `verification.md`（CI 的突變步驟是 T056）；e2e 一支是 T025。T019 等 074 的 `parseQuery` 契約，不在這個 Gate。
   > **註記（2026-12-04，裁定 18）**：這個 Gate 裡要靠切換才成立的兩項（「T001 為 0 違規」與 e2e「預覽＝位元組」）等 T014–T017 合併，也就是與 Phase 2 的 T031、T032 同一步。沒有呼叫者的部分與它們各自的 gate 不受影響。
