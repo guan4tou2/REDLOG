@@ -20,7 +20,9 @@
 // The `replay` exit runs on recorded worlds (some rows are built-in terminal
 // commands with a cast file) that hold at least one withheld recorded row.
 //
-// Not here yet: attachments following their rows (T043), slice B2b.
+// Attachments are checked on the file bundle in `no-withheld.property.test.ts`.
+// The API bundle asks the same `withheldAttachments` (bundle-export.ts); it is
+// not run with attachments here.
 //
 // The server is started once. Each world is its own temp project: it is seeded,
 // opened with `configureApi` + `onApiProjectOpen` (which also swaps the token),
