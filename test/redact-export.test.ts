@@ -15,7 +15,8 @@ vi.mock('../src/core/scope-sanitize', async () => {
   }
 })
 
-import { redactEventForExport, redactEventsForExport, BODY_REF_FOR } from '../src/core/redact-export'
+import { redactEventForExport, redactEventsForExport } from '../src/core/redact-export'
+import { BODY_REF_FOR } from '../src/core/delivery/body-refs'
 import { getSanitizedFields } from '../src/core/sanitize'
 import type { RedLogEvent } from '../src/core/db/events'
 

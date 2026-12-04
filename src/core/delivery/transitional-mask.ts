@@ -13,8 +13,8 @@
 // Pure: no database, no file, no clock. It never writes to the row, its `data`
 // or the replacements it is given.
 
-// The table stays where its other readers are until the task that deletes that file moves it.
-import { BODY_REF_FOR } from '../redact-export'
+// The body-store pointer of each body field (`body-refs.ts`).
+import { BODY_REF_FOR } from './body-refs'
 
 /** What the operator's sanitize action stored for one row: field → replacement. */
 export type Replacements = Readonly<Record<string, unknown>>

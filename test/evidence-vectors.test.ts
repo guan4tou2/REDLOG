@@ -25,7 +25,7 @@ import { verifyChainFullAsync } from '../src/core/chain-anchor'
 import { BODY_REF_KEYS, VERIFY_EXIT, chainedRowCanonical, type VerifyCategory } from '../src/core/evidence-rules'
 import { BODY_REF_FIELDS } from '../src/core/content-contract'
 import { pythonProvenance } from './helpers/provenance-report'
-import { BODY_REF_FOR } from '../src/core/redact-export'
+import { BODY_REF_FOR } from '../src/core/delivery/body-refs'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null

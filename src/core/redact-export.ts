@@ -3,6 +3,7 @@ import { getSanitizedFields } from './sanitize'
 import { scopeMaskReplacements, isOutOfScope, isUnclassifiedScope, type ScopeForSanitize } from './scope-sanitize'
 import type { RedLogEvent } from './db/events'
 import { withoutRowId } from './db/event-types'
+import { BODY_REF_FOR } from './delivery/body-refs'
 
 // The redaction every export MUST funnel through before event data leaves
 // RedLog. Until now only the evidence bundle (bundle-export.ts) applied it, so
@@ -18,25 +19,6 @@ import { withoutRowId } from './db/event-types'
 // The source DB row is never touched — only the exported copy is rewritten, so
 // the hash chain still refers to the original bytes (reconciled via the source
 // DB or the paired system.sanitized event, exactly as the bundle does).
-
-// A masked HTTP body field also has a sha256 body-store pointer (`*_ref`); a
-// consumer that follows the ref (HAR's readBody) would fetch the full original
-// bytes and defeat the mask. So when a body field is masked, drop its ref too.
-export const BODY_REF_FOR: Record<string, string> = {
-  request_body: 'request_body_ref',
-  request_body_preview: 'request_body_ref',
-  response_body: 'response_body_ref',
-  response_body_preview: 'response_body_ref',
-  response_preview: 'response_body_ref',
-  ws_body: 'ws_body_ref',
-  ws_preview: 'ws_body_ref',
-  tcp_body: 'tcp_body_ref',
-  tcp_preview: 'tcp_body_ref',
-  output_body: 'output_body_ref',
-  output: 'output_ref',
-  stdout: 'stdout_ref',
-  stderr: 'stderr_ref'
-}
 
 /** The body-store pointers an out-of-scope or unclassified event must not carry
  *  out, whether or not it has a preview to mask beside them (#489). A large

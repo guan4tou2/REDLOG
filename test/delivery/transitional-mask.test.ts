@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyReplacements } from '../../src/core/delivery/transitional-mask'
-import { BODY_REF_FOR } from '../../src/core/redact-export'
+import { BODY_REF_FOR } from '../../src/core/delivery/body-refs'
 import { requires } from '../helpers/requires'
 
 const sqlite = requires('better-sqlite3')
