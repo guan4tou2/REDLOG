@@ -57,3 +57,103 @@ Q14 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 與這份紀錄同一個 PR：`src/core/delivery/marks.ts`、`test/delivery/marks.test.ts`、種類盤點用的範例與 golden、`eventTitle.ts` 的一個分支與兩個語系各三個字串；spec 的 Q14 列標為已裁定，tasks 的 T010 加註記（不打勾：`delivery_rule` 與 072 的登記表都還沒有）。
 
 同一個 PR 也補上 spec Edge Cases 已經寫的一條：`system:delivery_mark` 一律交付。`src/core/delivery/state.ts` 不再拿任何註記問一列註記；在這之前，一筆 `ids` 註記扣得下另一筆註記（tasks T013 在切片 3c 的註記記過這個洞）。這不是新的決定，是既有條文第一次有列可以套用。同一句條文列的另外兩種列（`system:delivery_rule`、`system:name_resolved`）今天沒有寫入者，沒有動。
+
+## 2. 裁定 18：規格 077 的 Q19，匯出的切換等回答畫面一起合併
+
+### 背景
+
+Q19 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-delivery/spec.md)，切片 4a 時新增。它問的是合併的順序。
+
+tasks 的順序是：Phase 1 把匯出與 API 讀取接到 `deliver()`（T014–T017），Phase 2 才有回答待確認列的畫面（T031、T032）。沒有設範圍的專案裡，每一列都是待確認（FR-112 第 1 項），待確認在 Phase 1 一律扣下。所以照 tasks 的順序，兩步之間的 `main` 上，預設專案按「匯出」會拿到 0 列，而且沒有地方回答。
+
+**這是推論，不是量到的。** 狀態來自 `deliveryOf` 的單元測試，順序來自 tasks；到今天還沒有任何匯出接到 `deliver()`。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文：
+
+> Q19：匯出改接 `deliver()` 的那一步，要等回答畫面一起合併嗎？選「一起合併」或「照原順序」。
+
+擁有者回覆（約 09:56）：「一起合併」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 18 | 規格 077 Q19 選 (A)：匯出與 API 讀取改接 `deliver()` 的那一步（T014–T017）等回答畫面（T031、T032）一起合併 | 擁有者，對 Q19 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- **合併的順序。** T014–T017 不單獨合併進 `main`；它們與 T031、T032 在同一步進去。
+- **在那之前照常合併沒有呼叫者的部分。** 這是 Q19 選項 (A) 的後半句，列的是：`deliver`、列與註記的讀取、過渡遮蔽、`groups.ts`、交付紀錄。
+
+不涵蓋：
+
+- **回答畫面的設計**（T031、T032）。這個裁定只說它與切換一起合併，沒有說它長什麼樣子。
+- **「0 列」這個推論對不對。** 它還沒有量。切換的那一步要先量，再合併。
+- Q15–Q18、Q20 與 `fast-check` 的下載：都還沒有回答。
+
+### 這個裁定的代價
+
+Q19 那一列已經寫明的兩項：
+
+- Phase 1 的 Gate 有一項「T001 的出口清單降到 0」。它要到與 Phase 2 那一步一起才到得了。
+- Phase 1 與 Phase 2 之間沒有可以單獨出貨的點。
+
+協調者的補充：切換之前，`main` 的匯出與今天相同（讀側表 `do_not_export`，不讀註記），所以 `main` 在這段期間仍然可以出貨；出不了貨的是「只做完 Phase 1」這個中間版本，它不會存在。
+
+### 接下來的順序（協調者定的，不是裁定）
+
+1. 讀取層：從資料庫讀列與註記，組出 `deliver` 的 request（tasks T013 註記的 (a)）。沒有呼叫者。
+2. 交付紀錄（T022）：它的 gate 要「對截到某個鏈位置的資料重跑」，那需要讀取層，所以排在後面。
+3. `groups.ts` 與回答畫面（T031、T032），然後是切換（T014–T017），一起合併。
+
+## 3. 裁定 19：規格 077 的 Q15，`GET /api/scope` 只回傳數量
+
+### 背景
+
+Q15 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-delivery/spec.md)，修訂 S20 時新增。寫 FR-113 的出口表時讀了 `GET /api/scope` 的處理函式：回應帶 `violations`，每一筆不在範圍內的範圍判定一項 `{ target, command, timestamp, distance }`，`command` 是那個動作的前 200 個字，最多 500 項。那是交付預設扣下的列的主機與文字，而這條路由不經 `deliver()`。
+
+**這是讀程式得到的，沒有執行。** 問的時候也這樣寫了。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文：
+
+> **Q15**：`GET /api/scope` 的回應帶範圍外判定的主機與指令文字，而且不經 `deliver()`。這是讀 handler 的程式得到的，沒有執行。選「只回傳數量」（建議）、「經 deliver()」或「維持現狀」。
+
+擁有者回覆（約 10:44）：「只回傳數量」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 19 | 規格 077 Q15 選 (A)：`GET /api/scope` 只回傳數量，不回傳主機與指令文字 | 擁有者，對 Q15 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- `GET /api/scope` 的回應不再帶 `violations`（每一項的主機、指令文字、時間、距離）。`violationCount` 留著。
+
+不涵蓋：
+
+- **`targets`**。回應裡還有宣告的範圍（設定檔的目標清單）。問題問的是「範圍外判定的主機與指令文字」；`targets` 是宣告的範圍，不是觀察到的東西，所以留著。擁有者要連它一起拿掉時另外說。
+- **IPC 的 `scope:getObservations`**。Q15 那一列寫「與這一題一起看」。看過了：它是 app 內操作者自己的畫面，讀資料庫（`queryScopeObservationRows`），不是出口。沒有動。
+- `GET /api/status` 的 `scopeViolations`：本來就只是數量。沒有動。
+- Q16–Q18、Q20 與 `fast-check` 的下載：都還沒有回答。
+
+### 跟著做的事（協調者定的，不是裁定）
+
+- `ObservationLog`（`src/core/alert/surface.ts`）是記憶體裡最多 500 筆的清單，唯一的讀者就是這條路由。清單拿掉，類別只留計數。沒有讀者的主機與指令文字不留在記憶體裡。
+- 出口表（`test/delivery/single-exit.test.ts`）把這條路由從 `deliver` 改回 `no-event-content`，並從「還沒經 `deliver()`」的名單拿掉。
+- `docs/api-reference.md` 的回應形狀；`CHANGELOG.md` 一則。
+
+### 沒有改的現況
+
+- 計數到 500 就停。修改之前就是這樣：清單超過 500 筆時丟掉最舊的一筆，計數是清單的長度。這一次照原樣留著，`/api/status` 與 `/api/scope` 回報的數字不變。
+- 這個計數不是範圍畫面顯示的數字。它在 app 啟動與切換專案時歸零，撤回一筆觀察也不會讓它變小；畫面的數字來自資料庫裡仍然成立的觀察（`scope:getObservationCount` → `activeObservationCount()`）。兩個數字可以不同。這是審查時讀程式看到的，沒有執行；原本一則註解寫「狀態列顯示這個計數」，不成立，已改掉，API 文件也寫明了。兩個數字要不要一致，沒有人問過，這一次沒有決定。
+
+### 怎麼驗證的
+
+- 路由的兩個案例走真的 HTTP server（`test/api-server.test.ts`）：回應的鍵恰好是三個；交給 server 的 runtime 多帶一個會回傳主機與指令的方法，路由沒有呼叫它，回應文字裡也沒有那兩個字串。
+- 協調者的 12 個突變各自讓至少一個案例失敗：路由回傳清單、留一個空的 `violations`、拿掉計數、拿掉 `targets`；計數把範圍內的判定算進去、把別種判定算進去、沒有上限、上限差一、`reset()` 不歸零、類別又長出 `list()`；出口表標回 `deliver`、留在「尚未經 `deliver()`」的清單。
+- 四個 gate 通過。掃樹測試加 `test/delivery/`、`test/kinds/`、`test/alert/` 與兩個 API 測試檔（本機，一次執行）：154 個檔，149 個通過、5 個略過；2327 個測試通過。

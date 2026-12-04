@@ -22,7 +22,6 @@ import {
   ObservationLog,
   AdherenceCounter,
   type IPVerdict,
-  type ObservationLogRow,
   type AdherenceRow,
   type TargetHitSignal,
   shownIpSafety,
@@ -161,8 +160,10 @@ export class AlertRuntime {
     }
   }
 
-  /** IPC-compat: what the ScopePanel / StatusBar violation counter show. */
-  scopeObservations(): ObservationLogRow[] { return this.observationLog.list() }
+  /** The out-of-scope count the local API reports (`/api/status`
+   *  scopeViolations, `/api/scope` violationCount). The app's own screens do
+   *  not read it: the status bar and the Scope screen count from the database
+   *  (`scope:getObservationCount`). */
   scopeObservationCount(): number { return this.observationLog.count() }
   /** The scope in force, carried across a config save so the recompute can
    *  compare before and after. */
@@ -173,8 +174,9 @@ export class AlertRuntime {
   /** Adherence snapshot for the post-hoc scope report. */
   adherence(): AdherenceRow[] { return this.adherenceCounter.snapshot() }
 
-  /** Called on project switch — clears policy state, the in-memory violation
-   *  log and the adherence counts; the chain-persisted history stays. */
+  /** Called on project switch — clears policy state, the in-memory
+   *  out-of-scope count and the adherence counts; the chain-persisted history
+   *  stays. */
   resetOnProjectSwitch(): void {
     this.bus.resetPolicies()
     // The badge was judged against the previous project's lists.
