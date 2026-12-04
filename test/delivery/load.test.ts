@@ -26,6 +26,7 @@ type Plan = typeof import('../../src/core/export-plan')
 type Sanitize = typeof import('../../src/core/sanitize')
 type DeliverMod = typeof import('../../src/core/delivery/deliver')
 type Judging = typeof import('../../src/core/delivery/judging-row')
+type Groups = typeof import('../../src/core/delivery/groups')
 type Ev = import('../../src/core/db/events').RedLogEvent
 
 const OP = { engagementId: 'eng-1', operatorId: 'op-1' }
@@ -44,6 +45,7 @@ let P: Plan
 let S: Sanitize
 let D: DeliverMod
 let J: Judging
+let G: Groups
 
 /** Every row the project holds, newest first, both tiers. */
 const stored = (): Ev[] => Q.queryEvents({ limit: 100_000 })
@@ -124,6 +126,7 @@ sqlite.describe('loadDeliveryRequest (Spec 077 T013 (a))', () => {
     S = await import('../../src/core/sanitize')
     D = await import('../../src/core/delivery/deliver')
     J = await import('../../src/core/delivery/judging-row')
+    G = await import('../../src/core/delivery/groups')
   })
 
   afterEach(() => {
@@ -456,5 +459,29 @@ sqlite.describe('loadDeliveryRequest (Spec 077 T013 (a))', () => {
     const basis = { ...P.takeExportSnapshot(), chainedMaxRowId: 9999 }
     expect(() => L.loadDeliveryRequest({ rows: stored(), basis, scope: SCOPED, includeOutOfScope: false }))
       .toThrow(/basis names no chained row/)
+  })
+
+  // ── the question groups of a loaded request (T031) ───────────────────────
+
+  it('the question groups of a loaded request: the key reads the whole row, the hint the cut-down snapshot', () => {
+    const write = (data: Record<string, unknown>, target?: string): Ev => {
+      const e = I.ingestEvent('shell', { shell: 'zsh', terminalId: 't1', ...data }, target ? { ...OP, targetId: target, targetVia: 'explicit' } : OP)
+      expect(e, 'a row was not written').not.toBeNull()
+      return e as Ev
+    }
+    // A command with no target and its output, then a command on `IN` in the same terminal.
+    const bare = write({ subtype: 'command_start', command: 'sudo whoami', command_id: 'c-bare', cwd: '/work' })
+    const out = write({ subtype: 'command_output', command_id: 'c-bare', stdout: 'root\n', sequence: 1 })
+    write({ subtype: 'command_start', command: 'nmap -sV x', command_id: 'c-in', cwd: '/work' }, IN)
+
+    const basis = P.takeExportSnapshot()
+    const request = L.loadDeliveryRequest({ rows: stored(), basis, scope: SCOPED, includeOutOfScope: false })
+
+    // The premise: the snapshot's copy of the command does not carry `command`.
+    const cut = request.snapshot.find((r) => r.id === bare.id)
+    expect(cut && 'command' in cut.data).toBe(false)
+
+    // `stored()` is newest first, so the output comes before its command.
+    expect(G.questionGroups(request)).toEqual([{ key: 'cmd:whoami', ids: [out.id, bare.id], sessions: 1, hint: IN }])
   })
 })

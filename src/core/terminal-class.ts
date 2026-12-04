@@ -348,6 +348,12 @@ function programIndex(argv: string[]): number {
   return i
 }
 
+/** The program a command line runs, past the wrappers
+ *  `hooks/command-class.json` lists; its basename. `''` when there is none. */
+export function programName(argv: string[]): string {
+  return basename(argv[programIndex(argv)] ?? '')
+}
+
 export function classifyCommand(argv: string[]): CommandClass {
   const start = programIndex(argv)
   const program = basename(argv[start] ?? '')

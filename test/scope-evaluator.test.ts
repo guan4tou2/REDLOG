@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyScope, evaluateScope, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
+import { classifyScope, evaluateScope, hostGroupOf, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
 import { isOutOfScope, scopeMaskReplacements } from '../src/core/scope-sanitize'
 
 describe('normalizeSubject', () => {
@@ -351,5 +351,42 @@ describe('loopback: 127.0.0.1, localhost and ::1 are one machine', () => {
     expect(isOutOfScope('localhost', scope)).toBe(false)
     expect(scopeMaskReplacements({ output: 'secret' }, 'localhost', scope)).toBeNull()
     expect(isOutOfScope('example.com', scope)).toBe(true)
+  })
+})
+
+describe('hostGroupOf', () => {
+  it('groups an IPv4 address by its /24', () => {
+    expect(hostGroupOf('10.0.0.5')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('10.0.0.77')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('10.0.1.5')).toBe('10.0.1.0/24')
+  })
+
+  it('groups an IPv6 address by its /64, in lowercase without leading zeros', () => {
+    expect(hostGroupOf('2001:DB8:0:1::5')).toBe('2001:db8:0:1::/64')
+    expect(hostGroupOf('2001:0db8:0000:0001:0000:0000:0000:0005')).toBe('2001:db8:0:1::/64')
+    expect(hostGroupOf('::1')).toBe('0:0:0:0::/64')
+  })
+
+  it('groups a name by its registrable domain', () => {
+    expect(hostGroupOf('dev.target.com')).toBe('target.com')
+    expect(hostGroupOf('a.target.co.uk')).toBe('target.co.uk')
+    expect(hostGroupOf('target.com')).toBe('target.com')
+  })
+
+  it('reads raw input: a URL, a port, a bracketed address', () => {
+    expect(hostGroupOf('https://dev.target.com:8443/x')).toBe('target.com')
+    expect(hostGroupOf('10.0.0.5:80')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('[2001:db8:0:1::5]:443')).toBe('2001:db8:0:1::/64')
+  })
+
+  it('keeps an empty string empty', () => {
+    expect(hostGroupOf('')).toBe('')
+  })
+
+  it('leaves what is neither an address nor a name as it is: a range, an address list', () => {
+    expect(hostGroupOf('10.0.0.0/16')).toBe('10.0.0.0/16')
+    expect(hostGroupOf('10.0.0.1-10')).toBe('10.0.0.1-10')
+    expect(hostGroupOf('2001:db8::/32')).toBe('2001:db8::/32')
+    expect(hostGroupOf('1.2.3')).toBe('1.2.3')
   })
 })

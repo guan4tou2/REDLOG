@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest'
 import {
   registerTargetExtractors, unregisterTargetExtractors,
-  extractTargetWithProvenance, _listExternalTargetExtractors
+  extractTargetWithProvenance, firstSimpleCommand, _listExternalTargetExtractors
 } from '../src/core/target-extractor'
 import { loadBuiltinTargetExtractors, unloadBuiltinTargetExtractors } from './helpers/builtin-extractors'
 
@@ -400,4 +400,20 @@ describe('user extractors on compound commands', () => {
       expect(extractTargetWithProvenance(`tool --target x${character}y`)).toEqual({ host: null })
     }
   )
+})
+
+describe('firstSimpleCommand', () => {
+  it('starts at the program, past assignments, reserved words and known wrappers', () => {
+    expect(firstSimpleCommand('FOO=1 make all')).toBe('make all')
+    expect(firstSimpleCommand('  sudo vim x  ')).toBe('vim x')
+  })
+
+  it('is the first command of a compound line', () => {
+    expect(firstSimpleCommand('cd /tmp && ls')).toBe('cd /tmp')
+  })
+
+  it('is null for a line that cannot be read or has no command', () => {
+    expect(firstSimpleCommand('echo "unclosed')).toBeNull()
+    expect(firstSimpleCommand('')).toBeNull()
+  })
 })
