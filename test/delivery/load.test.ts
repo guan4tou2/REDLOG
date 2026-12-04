@@ -371,4 +371,90 @@ sqlite.describe('loadDeliveryRequest (Spec 077 T013 (a))', () => {
     expect(request.snapshot.length).toBe(600)
     expect(request.snapshot.map((r) => r.id).sort()).toEqual([...ids].sort())
   })
+
+  // ── 8. the chain head (T022) ─────────────────────────────────────────────
+
+  it('carries the last chained row at the basis as the head: its id and its hash', () => {
+    command('cmd-1')
+    exchange('f-1')
+    systemRow('session_start')
+
+    const basis = P.takeExportSnapshot()
+    const rows = stored()
+    const request = L.loadDeliveryRequest({ rows, basis, scope: SCOPED, includeOutOfScope: false })
+
+    // The head is the row whose chain position is the basis's bound, and the
+    // hash is that row's own — the value a verifier recomputes, not a digest of
+    // the head taken here.
+    const head = Q.queryEventById(request.chainHead!.id) as Ev
+    expect(head.tier).toBe('chained')
+    expect(head.rowId).toBe(basis.chainedMaxRowId)
+    expect(request.chainHead).toEqual({ id: head.id, hash: head.hash })
+  })
+
+  it('a basis taken before any chained row has a null head', () => {
+    const basis = P.takeExportSnapshot()
+    expect(basis.chainedMaxRowId).toBe(0)
+    const request = L.loadDeliveryRequest({ rows: [], basis, scope: SCOPED, includeOutOfScope: false })
+    expect(request.chainHead).toBeNull()
+  })
+
+  it('the head does not move when rows are written after the basis', () => {
+    command('cmd-1')
+    const basis = P.takeExportSnapshot()
+    const rows = stored()
+    const first = L.loadDeliveryRequest({ rows, basis, scope: SCOPED, includeOutOfScope: false })
+
+    command('cmd-2')
+    systemRow('session_start')
+    const second = L.loadDeliveryRequest({ rows: stored(), basis, scope: SCOPED, includeOutOfScope: false })
+    expect(second.chainHead).toEqual(first.chainHead)
+  })
+
+  it('the head is the last chained row by chain position, not the newest by timestamp', () => {
+    command('cmd-1')
+    // Written last and dated an hour earlier (`occurredAt` lands in
+    // `timestamp`): the snapshot is read newest first by timestamp, so this row
+    // comes out last, and it is still the head.
+    const last = I.ingestEvent('system', { subtype: 'session_start' }, {
+      ...OP, occurredAt: Date.now() - 60 * 60 * 1000
+    })
+    expect(last, 'the backdated row was not written').not.toBeNull()
+
+    const basis = P.takeExportSnapshot()
+    const rows = stored()
+    const request = L.loadDeliveryRequest({ rows, basis, scope: SCOPED, includeOutOfScope: false })
+
+    // The premise: by timestamp another row is newer.
+    expect(rows[0].id).not.toBe((last as Ev).id)
+    expect(request.chainHead!.id).toBe((last as Ev).id)
+  })
+
+  it('the head is a chained row: a logged row with the same rowid is not it', () => {
+    // The two tiers number their rows separately, so a logged row can carry the
+    // rowid the basis names for the chained tier. The exchanges are written
+    // first, so those rows are older and are read after the head.
+    exchange('f-1')
+    exchange('f-2')
+    exchange('f-3')
+    exchange('f-4')
+    command('cmd-1')
+
+    const basis = P.takeExportSnapshot()
+    const rows = stored()
+    // The premise: a logged row has the rowid the basis names for the chain.
+    expect(rows.some((r) => r.tier === 'logged' && r.rowId === basis.chainedMaxRowId)).toBe(true)
+
+    const request = L.loadDeliveryRequest({ rows, basis, scope: SCOPED, includeOutOfScope: false })
+    const head = Q.queryEventById(request.chainHead!.id) as Ev
+    expect(head.tier).toBe('chained')
+    expect(head.rowId).toBe(basis.chainedMaxRowId)
+  })
+
+  it('a basis that names a chained row the project does not hold throws', () => {
+    command('cmd-1')
+    const basis = { ...P.takeExportSnapshot(), chainedMaxRowId: 9999 }
+    expect(() => L.loadDeliveryRequest({ rows: stored(), basis, scope: SCOPED, includeOutOfScope: false }))
+      .toThrow(/basis names no chained row/)
+  })
 })

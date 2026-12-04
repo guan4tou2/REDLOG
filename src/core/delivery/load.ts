@@ -18,6 +18,14 @@
 // as a guess. The marks are read at the same basis, so a decision made after it
 // does not reach back into it.
 //
+// The request also carries `chainHead`: the last chained row at the basis, its
+// `id` and `hash`. It is the `basis.chainHead` of the delivery record (FR-113,
+// `record.ts`), and it is found while the snapshot is paged — the rows
+// `queryEventsPage` hands back still carry their tier, `rowId` and `hash`
+// before `judgingRow` cuts them down, so this adds no read. A basis that names
+// no chained row the read returned is a basis that does not match the project,
+// and it throws rather than producing a record of a state that never existed.
+//
 // Two things are NOT frozen by `basis`, and they are open points for the
 // delivery record (T022), not decided here:
 //
@@ -49,6 +57,7 @@ import type { ScopePolicy } from '../scope-evaluator'
 import type { DeliverableRow, DeliveryRequest } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
+import type { ChainHead } from './record'
 
 /** The page size of the snapshot read. A page that says there is more and hands
  *  back no cursor, or the same cursor again, throws: a snapshot is never
@@ -66,35 +75,58 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
 }
 
 /** Every row at or before `basis`, both tiers, each cut down to what the
- *  judging code reads. A `JudgingRow` is a `DeliveryRow`: it carries every field
- *  the judging code reads and nothing else, which is all `snapshot` is for. The
- *  tier and the chain fields belong to the rows asked for, not to this. */
-function readSnapshot(basis: ExportSnapshot): JudgingRow[] {
+ *  judging code reads, and the last chained row at the basis.
+ *
+ *  A `JudgingRow` is a `DeliveryRow`: it carries every field the judging code
+ *  reads and nothing else, which is all `snapshot` is for. The tier and the
+ *  chain fields belong to the rows asked for, not to this — but the head is read
+ *  here, from the whole row before it is cut down, so finding it costs no second
+ *  read. */
+function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: ChainHead | null } {
   const out: JudgingRow[] = []
+  let head: ChainHead | null = null
   let cursor: string | null = null
   for (;;) {
     const page = queryEventsPage({ snapshot: basis, cursor, limit: PAGE })
-    for (const row of page.items) out.push(judgingRow(row))
+    for (const row of page.items) {
+      if (row.tier === 'chained' && row.rowId === basis.chainedMaxRowId) {
+        if (typeof row.hash !== 'string') {
+          throw new Error('loadDeliveryRequest: the basis names no chained row')
+        }
+        head = { id: row.id, hash: row.hash }
+      }
+      out.push(judgingRow(row))
+    }
     if (!page.hasMore) break
     if (page.nextCursor === null || page.nextCursor === cursor) {
       throw new Error('loadDeliveryRequest: the read did not finish')
     }
     cursor = page.nextCursor
   }
-  return out
+  // A basis with no chained row yet has no head. A basis that names one the
+  // read did not return does not describe this project.
+  if (basis.chainedMaxRowId > 0 && head === null) {
+    throw new Error('loadDeliveryRequest: the basis names no chained row')
+  }
+  return { rows: out, chainHead: head }
 }
 
-/** `deliver`'s request for the rows asked for, as the project stood at `basis`. */
-export function loadDeliveryRequest<R extends DeliverableRow>(input: DeliveryLoadInput<R>): DeliveryRequest<R> {
+/** `deliver`'s request for the rows asked for, as the project stood at `basis`,
+ *  and the last chained row at that basis. */
+export function loadDeliveryRequest<R extends DeliverableRow>(
+  input: DeliveryLoadInput<R>
+): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+  const { rows: snapshot, chainHead } = readSnapshot(input.basis)
   return {
     rows: input.rows,
-    snapshot: readSnapshot(input.basis),
+    snapshot,
     marks: readDeliveryMarks(input.basis),
     scope: input.scope,
     includeOutOfScope: input.includeOutOfScope,
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
-    replacementsOf: (id) => getSanitizedFields(id)
+    replacementsOf: (id) => getSanitizedFields(id),
+    chainHead
   }
 }
