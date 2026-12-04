@@ -9,7 +9,7 @@
 //   • ChainEmitter        — writes verdict as `system.*` event, chained/signed
 //   • BadgeSurface        — updates the operator's IP badge state
 //   • AdherenceCounter    — accumulates the post-hoc scope-adherence report
-//   • ObservationLog        — the recent scope violations the UI lists
+//   • ObservationLog        — counts out-of-scope verdicts for the API's counts
 //
 // Adding a Surface = implement the interface, register with AlertBus.
 // Nothing else in the subsystem changes — that's what the seam buys.
@@ -198,39 +198,29 @@ export class AdherenceCounter implements Surface {
   reset(): void { this.byTarget.clear() }
 }
 
-// ─── ObservationLog — flat rolling list for the ScopePanel UI ─────────────────
+// ─── ObservationLog — the out-of-scope count the API reports ────────────────
 
-export interface ObservationLogRow {
-  target: string
-  command: string
-  timestamp: number
-  distance: ScopeVerdict['distance']
-}
-
-/** Records every non-in-scope scope verdict for the operator-visible
- *  ScopePanel. Distinct from AdherenceCounter (which dedups by target
- *  for the post-hoc summary) — this preserves every occurrence, capped
- *  at `maxRows` so a long engagement doesn't leak memory. */
+/** Counts scope verdicts that were not `in_scope`, up to a cap, for the two
+ *  numbers the local API reports (`/api/status` scopeViolations and
+ *  `/api/scope` violationCount). It holds no rows: the screen that lists
+ *  observations reads the database (`queryScopeObservationRows`), not this
+ *  class. The count starts at zero when the app starts and when the project is
+ *  switched (`reset()`), so it is not the number the screen shows.
+ *  Distinct from AdherenceCounter, which dedups by target for the
+ *  post-hoc summary. */
 export class ObservationLog implements Surface {
   readonly name = 'observation-log'
-  private rows: ObservationLogRow[] = []
-  private maxRows: number
+  private seen = 0
+  private cap: number
 
-  constructor(maxRows = 500) { this.maxRows = maxRows }
+  constructor(cap = 500) { this.cap = cap }
 
   handle(verdict: Verdict): void {
     if (verdict.kind !== 'scope') return
     if (verdict.distance === 'in_scope') return
-    this.rows.push({
-      target: verdict.signal.target,
-      command: verdict.signal.action.slice(0, 200),
-      timestamp: verdict.signal.timestamp,
-      distance: verdict.distance
-    })
-    if (this.rows.length > this.maxRows) this.rows.shift()
+    if (this.seen < this.cap) this.seen++
   }
 
-  list(): ObservationLogRow[] { return [...this.rows] }
-  count(): number { return this.rows.length }
-  reset(): void { this.rows = [] }
+  count(): number { return this.seen }
+  reset(): void { this.seen = 0 }
 }

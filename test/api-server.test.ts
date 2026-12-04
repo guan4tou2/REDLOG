@@ -509,4 +509,53 @@ describeDB('api-server', () => {
       expect(body).not.toHaveProperty('behind')
     } finally { closeHttpBodyIndex() }
   })
+
+  // Spec 077 Q15, owner ruling 2026-12-04: the route answers with a count and
+  // nothing about what was observed. The hosts and the command text of
+  // out-of-scope activity do not leave through it.
+  describe('GET /api/scope', () => {
+    // Every method AlertRuntimeSlice declares, plus the `scopeObservations()`
+    // the route used to call. The extra method is the point: it must not be
+    // called, and the case below proves it by watching.
+    const makeRuntime = (): {
+      ipStatus: () => unknown
+      scopeObservationCount: () => number
+      dispatchTargetHit: () => void
+      scopeObservations: () => unknown[]
+      observationsCalls: number
+    } => ({
+      ipStatus: () => null,
+      scopeObservationCount: () => 3,
+      dispatchTargetHit: () => {},
+      observationsCalls: 0,
+      scopeObservations() {
+        this.observationsCalls++
+        return [{ target: 'observed-host.invalid', command: 'nmap -sV observed-host.invalid', timestamp: 1_700_000_000_000, distance: 'unrelated' }]
+      }
+    })
+
+    it('answers with the declared targets and a count, and no other key', async () => {
+      const runtime = makeRuntime()
+      api.configureApi({
+        engagementId: 'eng-1',
+        operatorId: 'op-primary',
+        alertRuntime: runtime,
+        configLoader: { getConfig: () => ({}), getTargets: () => ['target.test'] }
+      })
+      const r = await get('/api/scope')
+      expect(r.status).toBe(200)
+      expect(await r.json()).toEqual({ configured: true, targets: ['target.test'], violationCount: 3 })
+    })
+
+    it('does not read or return what was observed', async () => {
+      const runtime = makeRuntime()
+      api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', alertRuntime: runtime })
+      const r = await get('/api/scope')
+      expect(r.status).toBe(200)
+      const raw = await r.text()
+      expect(runtime.observationsCalls, 'the route called scopeObservations()').toBe(0)
+      expect(raw).not.toContain('observed-host.invalid')
+      expect(raw).not.toContain('nmap -sV')
+    })
+  })
 })
