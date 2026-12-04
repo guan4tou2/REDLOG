@@ -136,6 +136,26 @@ describe.skipIf(!available)('running a scope recompute', () => {
       expect(retro.source_ts).toBe(events!.queryEventById(e.id)!.timestamp)
     })
 
+    it('names no host it observed in the summary, only counts (ruling 21, spec 077 Q17)', async () => {
+      // 10.0.0.9 is never declared: it is flagged as next to 10.0.0.5, then
+      // withdrawn when 10.0.0.5 is taken out of scope.
+      shell('10.0.0.9')
+      await runner!.runScopeRecompute({ before: scope(['*.target.com']), after: scope(['*.target.com', '10.0.0.5']), ...IDS })
+      await runner!.runScopeRecompute({ before: scope(['*.target.com', '10.0.0.5']), after: scope(['*.target.com']), ...IDS })
+
+      const summaries = rowsOfSubtype('scope_recomputed')
+      expect(summaries).toHaveLength(2)
+      expect(summaries).toEqual(expect.arrayContaining([
+        expect.objectContaining({ newly_flagged: 1, newly_flagged_written: 1, cleared: 0 }),
+        expect.objectContaining({ newly_flagged: 0, cleared: 1, cleared_written: 1 })
+      ]))
+      for (const summary of summaries) expect(JSON.stringify(summary)).not.toContain('10.0.0.9')
+
+      // The ruling is about the summary. The rows that record each verdict still name the host.
+      expect(rowsOfSubtype('scope_violation')).toEqual([expect.objectContaining({ target: '10.0.0.9', distance: 'adjacent_subnet' })])
+      expect(rowsOfSubtype('scope_cleared')).toEqual([expect.objectContaining({ target: '10.0.0.9', distance_after: 'unrelated' })])
+    })
+
     it('withdraws a standing violation with a record, never a deletion', async () => {
       const e = shell('evil.example')
       const v = liveViolation('evil.example', e.id)

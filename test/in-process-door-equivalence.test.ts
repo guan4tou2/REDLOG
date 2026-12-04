@@ -154,7 +154,7 @@ const recompute = sys('scope_recomputed', {
   scope_hash_before: 'h0', scope_hash_after: 'h1', targets_count_before: 1, targets_count_after: 2,
   excludes_count_before: 0, excludes_count_after: 0, targets: ['10.0.0.0/24', '10.1.1.0/24'], excludes: [], scope_file: null,
   alert_floor: 'info', scanned: { targets: 4, moved: 1 }, recomputed: 4, newly_flagged: 1, newly_flagged_written: 1,
-  newly_flagged_targets: ['10.1.1.1'], regraded: 0, regraded_written: 0, cleared: 1, cleared_written: 1, cleared_targets: ['10.0.0.9'],
+  regraded: 0, regraded_written: 0, cleared: 1, cleared_written: 1,
   first_affected_at: T0 - 7000, last_affected_at: T0 - 6000, max_rows: 1000, duration_ms: 12,
   description: 'Scope recomputed: 4 re-judged, +1 newly flagged, −1 cleared', _causes: ['config-event-1']
 })
