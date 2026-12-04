@@ -105,10 +105,17 @@ describeDB('ndjson-export — eventsToNdjson', () => {
 
   it('scrubs the operator identity from each line when asked', () => {
     const home = os.homedir()
-    events.insertEvent('shell', { subtype: 'command_start', command: `cat ${home}/notes` }, { operatorId })
+    const row = events.insertEvent('shell', { subtype: 'command_start', command: `cat ${home}/notes` }, { operatorId })
     const all = events.queryEvents({ limit: 100 })
-    expect(ndjson.eventsToNdjson(all)).toContain(home)
-    expect(ndjson.eventsToNdjson(all, { scrubOperatorPii: true })).not.toContain(home)
+    // Read the parsed value: a serialised line escapes a Windows path's backslashes.
+    const commandOf = (text: string): string => {
+      const line = text.trimEnd().split('\n').map((l) => JSON.parse(l) as { id: string; data: { command: string } }).find((e) => e.id === row.id)
+      return line!.data.command
+    }
+    expect(commandOf(ndjson.eventsToNdjson(all))).toContain(home)
+    const scrubbed = commandOf(ndjson.eventsToNdjson(all, { scrubOperatorPii: true }))
+    expect(scrubbed).not.toContain(home)
+    expect(scrubbed).toContain('<home>')
   })
 
   it('empty input yields an empty string (no stray newline)', () => {
