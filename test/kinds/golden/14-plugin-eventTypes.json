@@ -146,6 +146,7 @@
   "system:config_changed": "system",
   "system:connection_capture_started": "system",
   "system:connection_monitor_saturated": "system",
+  "system:delivery_mark": "system",
   "system:export_sealed": "system",
   "system:http_body_pruned": "system",
   "system:http_proxy_failed": "system",

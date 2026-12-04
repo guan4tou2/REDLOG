@@ -25,8 +25,9 @@
 //
 // The roles, defined once:
 //
-//   delivery     a file under src/core/delivery/. None today. A file under that
-//                path must have this role, and no file outside it may.
+//   delivery     a file under src/core/delivery/. One today: marks.ts, which
+//                reads the project's marks. A file under that path must have
+//                this role, and no file outside it may.
 //   exit         reads evidence in order to hand it to something outside the
 //                app: an export file, an API response, an extension. These are
 //                FR-090's violations: a number that may only fall, and is 0
@@ -390,6 +391,12 @@ interface ReaderEntry {
 /** One entry per reader measured on this branch. `why` is one line and says
  *  what the file does with what it reads, not what it is called. */
 const READERS: Record<string, ReaderEntry> = {
+  // ── delivery: reads evidence to decide what leaves the app ───────────────
+  'src/core/delivery/marks.ts': {
+    role: 'delivery',
+    why: 'reads the project\'s `system:delivery_mark` rows (queryEventsPage, the chained tier, paged to the end) so `deliver` can resolve the operator\'s marks before asking `deliveryOf` about any row; the writer in the same file goes through ingestEvent'
+  },
+
   // ── exit: reads evidence to hand it to something outside the app ──────────
   'src/core/api-server.ts': {
     role: 'exit',

@@ -146,6 +146,7 @@
   "system:config_changed": "⚙ config changed",
   "system:connection_capture_started": "⇄ Connection capture on — established connections only, no SYN scans",
   "system:connection_monitor_saturated": "⇄ ? connections in one poll — recording the count, not each",
+  "system:delivery_mark": "Excluded from delivery",
   "system:export_sealed": "System event: export_sealed",
   "system:http_body_pruned": "System event: http_body_pruned",
   "system:http_proxy_failed": "HTTP proxy failed to start",

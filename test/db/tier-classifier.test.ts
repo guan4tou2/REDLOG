@@ -166,6 +166,8 @@ describe('classifyTier — v0.13 two-tier assignment', () => {
 // LOGGED_TODAY in that change.
 //
 // Counted 2026-11-13 on origin/main c27ed558: 137 kinds, 22 logged, 115 chained.
+// 2026-12-04, Spec 077 T010: `system:delivery_mark` is chained (FR-002: the
+// operator's decision is a row in the chain). 138 kinds, 22 logged, 116 chained.
 
 const LOGGED_TODAY: readonly string[] = [
   'agent:thinking', 'dns:dns_query', 'dns:dns_response', 'pcap:connection_attempt',
@@ -204,15 +206,15 @@ const CHAINED_TODAY: readonly string[] = [
   'system:body_evicted', 'system:bookmarks_pruned', 'system:browser_launched',
   'system:capture_gap', 'system:cast_evicted', 'system:cast_pruned',
   'system:chain_sample_broken', 'system:config_changed', 'system:connection_capture_started',
-  'system:connection_monitor_saturated', 'system:export_sealed', 'system:http_body_pruned',
-  'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed', 'system:http_proxy_started',
-  'system:http_proxy_stopped', 'system:ip_verdict', 'system:logged_tier_digest',
-  'system:opsec_airgap', 'system:opsec_state_changed', 'system:producer_heartbeat',
-  'system:recording_paused', 'system:recording_resumed', 'system:retention_pruned_logged',
-  'system:sanitized', 'system:scope_cleared', 'system:scope_recomputed',
-  'system:scope_violation', 'system:screenshot_deleted', 'system:screenshot_evicted',
-  'system:screenshot_pruned', 'system:session_start', 'system:update_completed',
-  'system:update_not_applied', 'system:update_pending'
+  'system:connection_monitor_saturated', 'system:delivery_mark', 'system:export_sealed',
+  'system:http_body_pruned', 'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed',
+  'system:http_proxy_started', 'system:http_proxy_stopped', 'system:ip_verdict',
+  'system:logged_tier_digest', 'system:opsec_airgap', 'system:opsec_state_changed',
+  'system:producer_heartbeat', 'system:recording_paused', 'system:recording_resumed',
+  'system:retention_pruned_logged', 'system:sanitized', 'system:scope_cleared',
+  'system:scope_recomputed', 'system:scope_violation', 'system:screenshot_deleted',
+  'system:screenshot_evicted', 'system:screenshot_pruned', 'system:session_start',
+  'system:update_completed', 'system:update_not_applied', 'system:update_pending'
 ]
 
 describe('classifyTier — every kind a writer writes has a decided tier (Spec 072 T010)', () => {

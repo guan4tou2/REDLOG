@@ -215,6 +215,15 @@ export function isMarkerOrSystem(row: SelectorRow): boolean {
   return row.agentType === 'marker' || row.agentType === 'system'
 }
 
+/** A `system:delivery_mark` row: the operator's decision itself. The reader
+ *  (`marks.ts`) finds its rows with this, and `state.ts` uses it for the one
+ *  rule about them: no mark changes a mark's own state. `agentType` is part of
+ *  the question on purpose: an outside tool may post a `marker`, and a marker
+ *  that carries this subtype is not a mark. */
+export function isDeliveryMark(row: SelectorRow): boolean {
+  return row.agentType === 'system' && row.data.subtype === 'delivery_mark'
+}
+
 /** `decision` and `reason` are read from stored data, so they are checked
  *  against the type's own members rather than a list kept beside it. */
 function isDecision(value: unknown): value is MarkDecision {

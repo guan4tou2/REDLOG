@@ -93,8 +93,14 @@ const ROOT = path.join(__dirname, '..', '..')
 //   `row.agentType === 'dns'` for FR-021's `dns` row — an out-of-scope `dns`
 //   row is asked about, not withheld (R23): agent +1. 278 -> 279. Spec 072's
 //   `KindFamily` replaces the comparison when the registry exists.
-const AGENT_BASELINE = 279
-const SUBTYPE_BASELINE = 309
+// 2026-12-04, Spec 077 T010: `system:delivery_mark` is asked about in two
+// places. eventTitle.ts gives it a title (`d.subtype === 'delivery_mark'`), and
+// delivery/selectors.ts `isDeliveryMark` is the one question the reader
+// (marks.ts) and the state function (state.ts) both ask
+// (`row.agentType === 'system' && row.data.subtype === 'delivery_mark'`).
+// subtype +2, 309 -> 311; agent type +1, 279 -> 280.
+const AGENT_BASELINE = 280
+const SUBTYPE_BASELINE = 311
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

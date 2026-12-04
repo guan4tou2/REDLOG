@@ -468,3 +468,47 @@ describe('a derived row takes its source row’s state (FR-022 item 5)', () => {
     expect(stateOf(r, { marks: [terminal] })).toEqual(deliver('in-scope'))
   })
 })
+
+// ── a mark is always delivered (spec Edge Cases, FR-002) ───────────────────
+//
+// A `system:delivery_mark` row says what was withheld and when that was
+// withdrawn, and it copies none of the content. A recipient who cannot see it
+// cannot check the operator's decisions against the bundle, so no mark changes a
+// mark's own state, whatever selector names it. The row is judged as the
+// `system` row it is.
+
+describe('a `system:delivery_mark` row is always delivered', () => {
+  /** The operator's decision, as it is stored: a `system` row with the mark's data. */
+  const deliveryMarkRow = (id: string, targetId: string | null = IN): DeliveryRow =>
+    systemRow(id, 'delivery_mark', targetId, {
+      v: 1, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['e-9'] }
+    })
+
+  it('is delivered when a `withhold` mark names it by id', () => {
+    const r = deliveryMarkRow('m1')
+    expect(stateOf(r, { marks: [ids(1, 'withhold', 'operator-excluded', 'm1')] })).toEqual(deliver('in-scope'))
+  })
+
+  it('is delivered when a mark it cannot read names it by id', () => {
+    const r = deliveryMarkRow('m1')
+    // v2 is a shape this build does not understand; its `ids` selector is still
+    // read, and still cannot reach a mark row.
+    const odd = parseMark({ v: 2, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['m1'] } }, 1)
+    expect(odd.understood).toBe(false)
+    expect(stateOf(r, { marks: [odd] })).toEqual(deliver('in-scope'))
+  })
+
+  it('another `system` row named the same way is still withheld', () => {
+    // The exemption is about a mark, not about `system` rows: an id selector may
+    // still cover any other `system:*` row.
+    const r = systemRow('e1', 'config_changed', IN)
+    expect(stateOf(r, { marks: [ids(1, 'withhold', 'operator-excluded', 'e1')] })).toEqual(withhold('operator-excluded'))
+  })
+
+  it('a `marker` row carrying the subtype is still withheld', () => {
+    // An outside tool may post a `marker`, and a marker that carries this subtype
+    // is not a mark: the rule asks for a `system` row.
+    const r = row({ id: 'k1', agentType: 'marker', targetId: IN, via: 'explicit', data: { subtype: 'delivery_mark' } })
+    expect(stateOf(r, { marks: [ids(1, 'withhold', 'operator-excluded', 'k1')] })).toEqual(withhold('operator-excluded'))
+  })
+})

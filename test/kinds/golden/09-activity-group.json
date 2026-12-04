@@ -146,6 +146,7 @@
   "system:config_changed": "event",
   "system:connection_capture_started": "event",
   "system:connection_monitor_saturated": "event",
+  "system:delivery_mark": "event",
   "system:export_sealed": "event",
   "system:http_body_pruned": "event",
   "system:http_proxy_failed": "event",

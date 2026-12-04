@@ -47,7 +47,11 @@ const WRITABLE: Array<[string, string, EventReader, Record<string, unknown>?]> =
   ['file_transfer', 'artifact_added', 'artifact'], ['file_transfer', 'upload', 'generic'], ['file_transfer', 'file_created', 'generic'],
   ['credential_use', 'ssh', 'generic'], ['clipboard', 'clipboard_changed', 'generic'],
   ['process', 'process_spawn', 'generic'], ['process', 'process_exit', 'generic'],
-  ['system', 'sanitized', 'generic'], ['system', 'capture_gap', 'generic'], ['system', 'recording_paused', 'generic']
+  ['system', 'sanitized', 'generic'], ['system', 'capture_gap', 'generic'], ['system', 'recording_paused', 'generic'],
+  // Spec 077 FR-002: the operator's decision about what leaves the app. It
+  // records a decision and has no content, so the generic reader shows its
+  // fields.
+  ['system', 'delivery_mark', 'generic']
 ]
 
 describe('every writable kind has a reader meant for it', () => {
