@@ -99,8 +99,17 @@ const ROOT = path.join(__dirname, '..', '..')
 // (marks.ts) and the state function (state.ts) both ask
 // (`row.agentType === 'system' && row.data.subtype === 'delivery_mark'`).
 // subtype +2, 309 -> 311; agent type +1, 279 -> 280.
-const AGENT_BASELINE = 280
-const SUBTYPE_BASELINE = 311
+// 2026-12-04, Spec 077 FR-022 item 3: a `session_output` or `session_end` row
+//   takes the target its session's `session_start` row was stored with. Three
+//   places name the kinds, and none of them can ask a registry that does not
+//   exist yet: ingest.ts's rule (`agentType === 'shell'` and the two subtypes —
+//   the agent check is not an optimisation, it is what stops an `agent` row
+//   that happens to carry the same terminal id from reading a shell session's
+//   target), db/stored-links.ts's probe, and the partial index in db/index.ts
+//   that the probe has to name for SQLite to use it (stored-links.test.ts
+//   asserts the plan). agent +3, 280 -> 283; subtype +4, 311 -> 315.
+const AGENT_BASELINE = 283
+const SUBTYPE_BASELINE = 315
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

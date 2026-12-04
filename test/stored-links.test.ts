@@ -59,6 +59,7 @@ sqlite.describe('stored links (SC-003)', () => {
         links.storedHighestSeq('c1', 0)
         links.storedSeqSeen('c1', 1, 0)
         links.storedOpenFlowStart('f1')
+        links.storedSessionStart('s1')
       } finally { spy.mockRestore() }
       return seen
     }
@@ -74,8 +75,54 @@ sqlite.describe('stored links (SC-003)', () => {
         'SEARCH events USING INDEX idx_events_shell_command_final (<expr>=?)',
         'SEARCH events USING INDEX idx_events_shell_command (<expr>=? AND subtype=?)',
         'SEARCH events USING INDEX idx_events_shell_command (<expr>=? AND subtype=? AND <expr>=? AND rowid>?)',
-        'SEARCH events_logged USING INDEX idx_events_logged_http_flow (<expr>=?)'
+        'SEARCH events_logged USING INDEX idx_events_logged_http_flow (<expr>=?)',
+        'SEARCH events USING INDEX idx_events_shell_session_start (<expr>=?)'
       ])
+    })
+  })
+
+  // FR-022 item 3: a `session_output` or `session_end` row takes the target its
+  // session's `session_start` row was stored with. The session is the row's
+  // `terminalId`; the start row is the one that carries the expanded argv.
+  describe('storedSessionStart', () => {
+    const sessionStart = (terminalId: unknown, command: string, targetId?: string) =>
+      put('shell', { subtype: 'session_start', command, terminalId, source: 'external-session', captured_by: 'redlog-session' }, targetId)
+
+    it('no project open: null', () => {
+      closeProject()
+      expect(links.storedSessionStart('s1')).toBeNull()
+    })
+
+    it('no row for that terminal: null', () => {
+      sessionStart('s1', 'ssh admin@10.0.0.12')
+      expect(links.storedSessionStart('s2')).toBeNull()
+    })
+
+    it('one row: the target it was stored with', () => {
+      const row = sessionStart('s1', 'ssh admin@10.0.0.12', '10.0.0.12').event!
+      expect(row.targetId).toBe('10.0.0.12')
+      expect(links.storedSessionStart('s1')).toBe('10.0.0.12')
+    })
+
+    it('a start row with no target of its own: null, the same answer as no row', () => {
+      sessionStart('s1', 'bash')
+      expect(links.storedSessionStart('s1')).toBeNull()
+    })
+
+    it('two start rows for one terminal: the newer by rowid', () => {
+      sessionStart('s1', 'ssh admin@10.0.0.12', '10.0.0.12')
+      sessionStart('s1', 'ssh admin@10.0.0.13', '10.0.0.13')
+      expect(links.storedSessionStart('s1')).toBe('10.0.0.13')
+    })
+
+    it('a terminalId stored as a number does not match a string', () => {
+      sessionStart(7, 'ssh admin@10.0.0.12', '10.0.0.12')
+      expect(links.storedSessionStart('7')).toBeNull()
+    })
+
+    it('only a session_start row answers: an output row of the same terminal does not', () => {
+      put('shell', { subtype: 'session_output', terminalId: 's1', stdout: 'x\n', source: 'external-session' })
+      expect(links.storedSessionStart('s1')).toBeNull()
     })
   })
 

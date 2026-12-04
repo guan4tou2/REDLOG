@@ -14,18 +14,16 @@
 //     the extractor read from the command, via `extracted`.
 //   - The PTY recorder's `session_start` carries the command text, so it gets
 //     the same extracted target. Its `session_output` and `session_end` carry
-//     no command and no target: via `none`. So an interactive session's output
-//     is not filed under the command's target today. FR-022 item 3 asks for
-//     it; that is T061's, and the case below is `it.fails` until it lands.
+//     no command: they take the target their session's `session_start` row was
+//     stored with, via `command` (FR-022 item 3).
 //   - A background job's late `command_output` does take its command's target,
-//     via `command` (FR-022 item 2), and that is the one case where a row with
-//     no command text of its own gets a determined target.
+//     via `command` (FR-022 item 2), and that is the other case where a row
+//     with no command text of its own gets a determined target.
 //   - `ssh -J me@jump.mine admin@10.0.0.9` is filed under `jump.mine`, the jump
-//     host, not the final destination. That is T061's too, and the case below
+//     host, not the final destination. That is still T061's, and the case below
 //     is `it.fails` until it lands.
 //
-// Two cases in this file are `it.fails` for that reason: the session output and
-// `ssh -J`. Both are T061's.
+// One case in this file is `it.fails` for that reason: `ssh -J`.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -136,26 +134,26 @@ describe('T004: the rows the pipeline stores carry a determined target', () => {
     const scope = scopeOf(dir)
 
     // session_start repeats the command text, so the extractor reads it and the
-    // row keeps the target. This is the one interactive row that does.
+    // row keeps the target.
     const start = ofSubtype(rows, 'session_start')
     expect(start).toHaveLength(1)
     expect(viaOf(start[0])).toBe('extracted')
     expect(classifyTarget(asTargetRow(start[0]), scope)).toMatchObject({ relation: 'in-scope', target: HOST })
 
-    // The output and the end carry no command and no target. They are `none`,
-    // so they are `no-target` — not the command's target with via `command`.
+    // The output and the end carry no command of their own: they take the
+    // target their session's start row was stored with, via `command`.
     for (const subtype of ['session_output', 'session_end']) {
       const found = ofSubtype(rows, subtype)
       expect(found, subtype).toHaveLength(1)
-      expect(viaOf(found[0]), `${subtype} carries no target of its own`).toBe('none')
-      expect(found[0].row.target_id, subtype).toBeNull()
-      expect(classifyTarget(asTargetRow(found[0]), scope)).toEqual({ relation: 'no-target', why: 'none' })
+      expect(viaOf(found[0]), `${subtype} takes its session's target`).toBe('command')
+      expect(found[0].row.target_id, subtype).toBe(HOST)
+      expect(classifyTarget(asTargetRow(found[0]), scope)).toMatchObject({ relation: 'in-scope', target: HOST, basis: 'command' })
     }
   })
 
-  // T061, FR-022 item 3: the whole interaction is that command's output, and it
-  // takes the command's target. Today only session_start does.
-  sqlite.it.fails('T061: the output rows of an in-scope session command are in scope by that command', async () => {
+  // FR-022 item 3: the whole interaction is that command's output, and it takes
+  // the command's target.
+  sqlite.it('the output rows of an in-scope session command are in scope by that command', async () => {
     const command = `ssh admin@${HOST}`
     const { rows, dir } = await ingestInto('ssh-session-output', [HOST], sshSessionRows(command))
     const scope = scopeOf(dir)
@@ -163,6 +161,8 @@ describe('T004: the rows the pipeline stores carry a determined target', () => {
     for (const subtype of ['session_output', 'session_end']) {
       const found = ofSubtype(rows, subtype)
       expect(found, subtype).toHaveLength(1)
+      expect(viaOf(found[0]), subtype).toBe('command')
+      expect(found[0].row.target_id, subtype).toBe(HOST)
       expect(classifyTarget(asTargetRow(found[0]), scope), subtype).toMatchObject({ relation: 'in-scope', target: HOST })
     }
   })
@@ -226,8 +226,28 @@ describe('T004: the rows the pipeline stores carry a determined target', () => {
     })
   })
 
-  // T061, FR-022 item 3: the target is the final destination, and a jump host
-  // is not it. Today the extractor reads the first `@`, which is the jump host.
+  // FR-022 item 3, and its boundary. The built-in terminal writes a
+  // `session_start` and a `session_end` with the same `terminalId` and no
+  // command anywhere (src/main/terminal-manager.ts; it writes no
+  // `session_output`), so both stay `none`: the rule reads a start row's stored
+  // target, and that start row has none to hand on. A PTY pane is not a
+  // session opened against a host.
+  sqlite.it('a built-in terminal\'s session rows stay none: its start row has no target to hand on', async () => {
+    const { rows } = await ingestInto('builtin-session', [HOST], [
+      shell({ subtype: 'session_start', source: 'builtin-terminal', terminalId: 'pty-1', shell: '/bin/zsh', pid: 41 }),
+      shell({ subtype: 'session_end', source: 'builtin-terminal', terminalId: 'pty-1', exitCode: 0, pid: 41 })
+    ])
+    for (const subtype of ['session_start', 'session_end']) {
+      const found = ofSubtype(rows, subtype)
+      expect(found, subtype).toHaveLength(1)
+      expect(viaOf(found[0]), subtype).toBe('none')
+      expect(found[0].row.target_id, subtype).toBeNull()
+    }
+  })
+
+  // T061: the target is the final destination, and a jump host is not it. Today
+  // the extractor reads the first `@`, which is the jump host. Jump hosts are
+  // not part of the session-target change.
   sqlite.it.fails('T061: ssh -J is filed under the final destination, never the jump host', async () => {
     const command = 'ssh -J me@jump.mine admin@10.0.0.9'
     const { rows, dir } = await ingestInto('ssh-jump', ['10.0.0.9'], [
