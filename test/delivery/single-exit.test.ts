@@ -852,16 +852,9 @@ const ROUTES: Record<string, Label> = {
   'GET /api/status': 'no-event-content:an event count, scope-violation count and capture verdicts, no rows',
   'GET /api/capture': 'no-event-content:capture health verdicts per source, no rows',
   'GET /api/config': 'no-event-content:the loaded config, not the record',
-  // FR-113 lists this route under no-event-content. Its response carries
-  // `violations`: one `{ target, command, timestamp, distance }` for every
-  // scope verdict that was not in scope (ObservationLogRow,
-  // src/core/alert/surface.ts), where `command` is the first 200 characters
-  // of what was done. Those are the host and the text of exactly the rows a
-  // delivery withholds by default. The log is kept in memory and is not read
-  // from the two tables, which is why Part 1 does not see it. What the route
-  // should answer is an open question, put to the owner on 2026-12-04; until
-  // it is answered the label says what the code does.
-  'GET /api/scope': 'deliver',
+  // The declared scope and a count of out-of-scope observations; no observed
+  // host and no command text (owner ruling 2026-12-04, Spec 077 Q15).
+  'GET /api/scope': 'no-event-content:the declared targets and a count of out-of-scope observations, no observed host and no command text',
   'GET /api/bookmarks': 'no-event-content:the operator\'s bookmark table, not event rows',
   'POST /api/bookmarks': 'no-event-content:creates a bookmark; the response is the bookmark it created',
   'GET /api/recording': 'no-event-content:a boolean: whether recording is paused',
@@ -886,8 +879,7 @@ const NOT_YET_THROUGH_DELIVER = [
   'GET /api/export/har',
   'GET /api/http-body/:sha',
   'POST /api/terminal/replay',
-  'POST /api/export/bundle',
-  'GET /api/scope'
+  'POST /api/export/bundle'
 ]
 
 /** A route labelled `no-event-content` or `capture` whose block names a read

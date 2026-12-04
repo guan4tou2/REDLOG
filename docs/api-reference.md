@@ -222,7 +222,9 @@ Caller-supplied `context` returns `400`. API-created bookmarks have no auto-capt
 
 #### `GET /api/scope`
 
-**Response:** `{ configured: boolean, targets: string[], violations: object[], violationCount: number }`
+**Response:** `{ configured: boolean, targets: string[], violationCount: number }`
+
+`violationCount` is how many out-of-scope observations RedLog has counted since the app started or the project was switched. It stops at 500. It is not the number the Scope screen shows: the screen counts the observations that still stand in the project database. The observations themselves, their hosts and commands, are not returned.
 
 ---
 
