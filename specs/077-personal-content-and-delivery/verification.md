@@ -757,6 +757,58 @@ CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到
 - 寫手的兩個工作階段一度跑在手動指定的模型上而不是 Roost Pro（協調者沒有先讀狀態列）；重新開始後才完成。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 裁定 20 的修改：互動工作階段的輸出列承接目標（FR-022 第 3 項的基本情形）
+
+合併：[#1016](https://github.com/guan4tou2/REDLOG/pull/1016)，2026-12-04，merge commit `8d7bb7f7`。兩個提交：`30800cb9`（8 個檔，+330／−29）與紀錄 `0b0c01b3`（7 個檔，+134／−4）。正式碼：`src/core/ingest.ts` 在既有的三條規則之後多一條；`src/core/db/stored-links.ts` 的 `storedSessionStart`；`src/core/db/index.ts` 的部分索引 `idx_events_shell_session_start`；`src/core/ingest/stamp.ts` 只改 `TargetVia` 的說明，值仍是五個。設計是協調者定的，記在 spec 修訂 S27 與 [2026-12-04 的決定 §4](../../docs/records/2026-12-04/DECISIONS.md)。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（併入 `main` `48ce0998` 之後的樹；499 個原始檔，11 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy） |
+| `test/target-via.test.ts` 新增 11 案、`test/stored-links.test.ts` 新增 7 案與一條查詢計畫、`test/delivery/session-target.test.ts` 改 2 案加 1 案 | 通過；`session-target.test.ts` 的預期失敗從 2 案變 1 案（剩 `ssh -J`） |
+| 協調者的突變（最後的程式） | 15 個：14 個各自讓至少一個案例失敗；1 個等價（沒有目標時仍記 `command`，`targetViaOf` 對沒有目標的列一律記 `none`） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與六個相關檔（本機，一次執行） | 157 個檔：152 個通過、5 個略過；2185 個測試通過、145 個預期失敗、28 個略過 |
+| 計數 | 種類比對 280 → 283；subtype 比對 311 → 315（規則、讀取、部分索引三處） |
+| CI | 9 個檢查全部通過，第一次執行 |
+
+沒有涵蓋的：
+
+- **跳板與樞紐**：`ssh -J`、`ProxyJump`、`ProxyCommand` 指名的主機仍照今天的擷取規則讀；`target_basis: session-command` 的標示沒有做。都在 T061。
+- 沒有在執行中的 app 上錄一段真的 `ssh` 工作階段。案例送的是 `hooks/redlog-session.py` 會送的列的形狀。
+- 從工作階段輸出找到的 loot 列：讀 `ingest.ts` 是跟著來源列的目標走，沒有案例。
+- 依目標分組或篩選的畫面會多出這些列：從欄位推出來的，沒有在畫面上看。
+- 內建終端機的 `session_end` 多一次索引查找：成本沒有量。
+- 既有的列沒有回填：合併之前錄下的工作階段，輸出列仍然沒有目標。
+- 寫手第一版存了新值 `session-command`，與 brief 及 Spec 071 FR-010 不符；審查時退回，連同另外四件事（guard 兩層、兩個死條件、一個沒有案例的檢查、一列產品不會寫的測試列）。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
+### 切片 8：T022 的前半，交付紀錄的 `basis` 與 `result`
+
+PR：[#1017](https://github.com/guan4tou2/REDLOG/pull/1017)，2026-12-04。這一節寫在合併之前，所以沒有 merge commit。程式的提交 `32ef3f55`（8 個檔，+890／−16）：`src/core/delivery/record.ts`（新）、`deliver.ts`、`load.ts`、allowlist 一項、四個測試檔（兩個新的）。沒有呼叫者，不寫任何列。設計是協調者定的，記在 spec 修訂 S28。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（併入 `main` `8d7bb7f7` 之後的樹；500 個原始檔，12 項 allowlist，多的一項是 `recordDelivery`；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 四個交付測試檔 | 82 案通過：`record.test.ts` 17、`deliver.test.ts` 43、`load.test.ts` 17、`delivery-record.test.ts` 5 |
+| 協調者的突變（37 個，每個套用後復原，一次一個 vitest） | 第一次：34 個各自讓至少一個案例失敗，3 個存活。其中 2 個是測試缺口，補上後被殺死（logged 層的扣下計數沒有驗證是複本；沒有案例讓 logged 列與鏈頭同一個 rowid）。最後的程式：36 個被殺死，1 個等價（見下） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行，合併後的樹） | 156 個檔：151 個通過、5 個略過；2161 個測試通過、145 個預期失敗、28 個略過 |
+| 兩個 id 雜湊的成本（本機一次；合成的扁平字串 id；Node 24.12，不是 Electron 內的 Node） | 5 萬個 id：堆積約 3.3 MB、雜湊 33 ms。20 萬個：9.6 MB、115 ms。100 萬個：51 MB、698 ms |
+| 測試檔的型別（專案的 `typecheck` 只含 `src/`；用一份暫時的 tsconfig 對四個測試檔跑 `tsc`） | 兩個新測試檔 0 錯 |
+
+突變涵蓋的：排序用預設順序、不排序、倒序、不加 LF、改成 CR LF、重複的 id 只算一次、把引數就地排序、大寫 hex；紀錄與輸入共用物件（鏈頭、兩層的計數）、`scopeVersion` 不是 `null`、`includeOutOfScope` 寫死、兩層的數字對調、`redacted` 寫死、兩個雜湊對調、多出一個鍵；交付的 id 清單含被扣下的列、漏掉 logged 列，stub 的 id 清單含 logged 列、含已交付的列；鏈頭不問 tier、取時間最新或最舊的一列、`basis` 對不上時不丟錯、空鏈丟錯、`id` 與 `hash` 對調、拿 `prevHash`；另外兩個檢查 gate 測試檔本身：註記不照 `basis` 讀、鏈頭取整個專案最新的一列，都被 `delivery-record.test.ts` 單獨殺死。
+
+沒有涵蓋的：
+
+- **上鏈的那一半全部沒做**：seal 的 `delivery` 欄、非 bundle 格式的 seal 列、兩個 verifier、API 回應欄位、計畫指紋。實作前要先問擁有者（tasks T022）。
+- **沒有呼叫者**：沒有任何匯出或 API 讀取會算出這份紀錄，所以沒有畫面或檔案可以對。端到端的比對等 T014–T016。
+- **「改範圍之後重跑」**：測試把同一份範圍原樣傳入。等 T101、T103。
+- **等價的突變**：鏈頭那一列的 `hash` 不是字串時丟錯。`src/` 裡寫入 `events` 的敘述只有一處（`db/event-write.ts`），在會算雜湊的路徑裡，產品寫的列走不到這個分支；它同時是型別收窄。沒有案例。
+- **排序時的記憶體峰值**沒有單獨量。`deliver` 現在把每一筆交付的列與每一筆 stub 的 id 留到結束，排序時另有一份複本。
+- **logged 列的 rowid 會不會被重用**（保留期限刪掉最新的列之後，新列落進舊的 `basis`）沒有查。那是 `ExportSnapshot` 的性質，不是這次修改帶來的。
+- **不成對的代理字元**：這種字串沒有 UTF-8 形式，`Buffer.from` 寫成 U+FFFD，兩個這樣的 id 雜湊相同。事件 id 是 `crypto.randomUUID()`，不會出現；沒有案例。
+- 既有的型別錯誤沒有修：`load.test.ts` 9 處（#1015 帶進來的，把型別別名當 namespace）、`deliver.test.ts` 2 處，都在這次沒有動的行上。
+- 寫手（perch）寫完 gate 測試檔、還沒執行就被用量上限切斷。協調者讀完整份修改後找到六件事：gate 檔第一次執行 5 案 1 案失敗；新測試檔的型別錯誤；一個案例的 chained 那一半是 0 對 0；`deliver.ts` 一條無關的註解被刪；allowlist 的理由把上鏈那一半寫成既定；沒有案例分辨「依鏈上位置」與「依時間最新」。修正由 Sonnet worker 依精確的替換文字套用。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
