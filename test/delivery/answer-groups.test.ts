@@ -271,4 +271,71 @@ sqlite.describe('question groups and the answer mark (Spec 077 T032)', () => {
       expect(next.counts.unanswered).toBe(4)
     })
   })
+
+  // The view of an activity or a session takes its own snapshot when the list is
+  // drawn. A plan over it reads the marks at the plan's own position, not at the
+  // view's, so an answer written after the list was drawn is seen (the packaged
+  // export's second export asked the same question for 30 s).
+  describe('a plan over an activity or a session subset sees an answer written after the view', () => {
+    type Resolved = { ok: boolean; error?: string; plan?: { id: string; questions: Array<{ key: string; count: number }>; counts: { unanswered: number; operatorExcluded: number } } }
+
+    /** The subset as the renderer builds it: the snapshot of the activity page it was drawn from. */
+    const subsetOf = async (kind: 'activity' | 'session', anchorEventId: string) => {
+      const { queryActivityPage } = await import('../../src/core/db/activity-queries')
+      const { parseQuery } = await import('../../src/core/query/contract')
+      const parsed = parseQuery('')
+      if (!parsed.ok) throw new Error('query')
+      const page = queryActivityPage({ projectId: 'eng-1', parsed: parsed.parsed })
+      return { kind, projectId: 'eng-1', anchorEventId, snapshot: page.snapshot }
+    }
+    const resolveSubset = async (subset: object): Promise<NonNullable<Resolved['plan']>> => {
+      const r = await call('data:resolveExportPlan', { format: 'json', subset }) as Resolved
+      if (!r.ok || !r.plan) throw new Error(`the plan was not resolved: ${r.error}`)
+      return r.plan
+    }
+
+    it('a session: the answered group is gone from the next plan, which then executes', async () => {
+      seed()
+      const [anchor] = pair('cd', 't3')
+      const subset = await subsetOf('session', anchor)
+      const before = await resolveSubset(subset)
+      expect(before.counts.unanswered).toBe(2)
+      expect(before.questions.map((q) => q.key)).toEqual(['cmd:cd'])
+
+      expect(call('delivery:answer', { planId: before.id, key: 'cmd:cd', decision: 'deliver' })).toEqual({ ok: true, marks: 1 })
+
+      const after = await resolveSubset(subset)
+      expect(after.questions).toEqual([])
+      expect(after.counts.unanswered).toBe(0)
+      const done = await call('data:executeExportPlan', { planId: after.id }) as { ok: boolean; error?: string }
+      expect(done).toMatchObject({ ok: true })
+    })
+
+    it('an activity: the answered group is gone from the next plan, which then executes', async () => {
+      seed()
+      const [anchor] = pair('cd', 't3')
+      const subset = await subsetOf('activity', anchor)
+      const before = await resolveSubset(subset)
+      expect(before.counts.unanswered).toBe(2)
+
+      expect(call('delivery:answer', { planId: before.id, key: 'cmd:cd', decision: 'deliver' })).toEqual({ ok: true, marks: 1 })
+
+      const after = await resolveSubset(subset)
+      expect(after.questions).toEqual([])
+      expect(after.counts.unanswered).toBe(0)
+      const done = await call('data:executeExportPlan', { planId: after.id }) as { ok: boolean; error?: string }
+      expect(done).toMatchObject({ ok: true })
+    })
+
+    it('a row withheld after the view shows as excluded in a session plan', async () => {
+      seed()
+      const [anchor, end] = pair('cd', 't3')
+      const subset = await subsetOf('session', anchor)
+      expect((await resolveSubset(subset)).counts.operatorExcluded).toBe(0)
+      expect(call('delivery:setExcluded', end, true)).toBe(true)
+      const after = await resolveSubset(subset)
+      expect(after.counts.operatorExcluded).toBe(2)
+      expect(after.counts.unanswered).toBe(0)
+    })
+  })
 })

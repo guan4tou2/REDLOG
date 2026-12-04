@@ -392,24 +392,34 @@ export async function answerPendingInDialog(page: Page): Promise<number> {
  * The bridge form of the same step, for a spec that resolves and executes a
  * plan itself: answer every pending group 交付, then resolve again until
  * nothing is pending. The caller then resolves its own plan and executes it.
+ * A group whose key is in `options.withhold` is answered 不交付 instead. The
+ * reply names the keys answered each way.
  */
-export async function answerPendingViaBridge(page: Page, request: Record<string, unknown>): Promise<void> {
-  await page.evaluate(async (req) => {
+export async function answerPendingViaBridge(
+  page: Page,
+  request: Record<string, unknown>,
+  options: { withhold?: string[] } = {}
+): Promise<{ delivered: string[]; withheld: string[] }> {
+  return await page.evaluate(async ({ req, withhold }) => {
     const api = (window as unknown as {
       redlog: {
         data: { resolveExportPlan: (r: unknown) => Promise<{ ok: true; plan: { id: string; counts: { unanswered: number }; questions: Array<{ key: string }> } } | { ok: false; error: string }> }
         delivery: { answer: (i: { planId: string; key: string; decision: 'deliver' | 'withhold' }) => Promise<{ ok: true } | { ok: false; error: string }> }
       }
     }).redlog
+    const delivered: string[] = []
+    const withheld: string[] = []
     for (let round = 0; round < 5; round++) {
       const resolved = await api.data.resolveExportPlan(req)
       if (!resolved.ok) throw new Error(`answerPendingViaBridge: resolve failed: ${resolved.error}`)
-      if (resolved.plan.counts.unanswered === 0) return
+      if (resolved.plan.counts.unanswered === 0) return { delivered, withheld }
       for (const q of resolved.plan.questions) {
-        const done = await api.delivery.answer({ planId: resolved.plan.id, key: q.key, decision: 'deliver' })
+        const decision = withhold.includes(q.key) ? 'withhold' : 'deliver'
+        const done = await api.delivery.answer({ planId: resolved.plan.id, key: q.key, decision })
         if (!done.ok) throw new Error(`answerPendingViaBridge: answer failed for ${q.key}: ${done.error}`)
+        ;(decision === 'withhold' ? withheld : delivered).push(q.key)
       }
     }
     throw new Error('answerPendingViaBridge: still pending after 5 rounds')
-  }, request)
+  }, { req: request, withhold: options.withhold ?? [] })
 }

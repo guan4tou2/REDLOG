@@ -93,7 +93,12 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
   const bounded = operation !== null
   if (operation && operation.projectId !== project.id) throw new Error('project-changed')
-  const snapshot = operation ? operation.snapshot : takeExportSnapshot()
+  // The plan's own position, for every subset. The rows of an activity or a
+  // session are bounded by `subset.snapshot` inside `iterateExportSelection`; the
+  // marks and the judging rows are read here, so an answer written after the
+  // view drew its list is in the plan, and `deliveryMarkSince(plan.snapshot)`
+  // refuses only a mark written after the plan.
+  const snapshot = takeExportSnapshot()
   const loaded = deliverySelection(request, snapshot, scope)
   let delivery: DeliverySummary | null = null
   const selectedEventIds: string[] = []

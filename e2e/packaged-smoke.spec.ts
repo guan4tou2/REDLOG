@@ -264,8 +264,9 @@ test.describe('packaged app', () => {
         })
       }
 
-      // Exercise real mitmdump BEFORE export: policy may omit loopback evidence,
-      // which must produce a verifiable projection (#329), not a false full chain.
+      // Exercise real mitmdump BEFORE export. The loopback flows are answered
+      // 不交付 at export, which must produce a verifiable projection (#329), not
+      // a false full chain.
       const hasMitmdump = spawnSync('mitmdump', ['--version'], { stdio: 'ignore' }).status === 0
       if (!hasMitmdump) {
         test.info().annotations.push({ type: 'not-exercised', description: 'mitmdump is absent; HTTP/HTTPS capture was not exercised' })
@@ -346,7 +347,15 @@ test.describe('packaged app', () => {
 
       await test.step('an evidence bundle exports and its bundled verifier passes', async () => {
         // FR-027: the canary `echo` has no target, so it is pending until answered.
-        await answerPendingViaBridge(page, { format: 'bundle', subset: { kind: 'all' } })
+        // The loopback flows are the group answered 不交付: they stand in for the
+        // policy that omitted them before the switch, so an omission still has to
+        // give a verifiable projection. `hostGroupOf('127.0.0.1')` is this key.
+        const loopbackGroup = 'host:127.0.0.0/24'
+        const answered = await answerPendingViaBridge(page, { format: 'bundle', subset: { kind: 'all' } },
+          { withhold: [loopbackGroup] })
+        if (hasMitmdump) {
+          expect(answered.withheld, 'the loopback flows answered 不交付 stand in for the policy that omitted them before the switch').toContain(loopbackGroup)
+        }
         const plan = await page.evaluate(async () => window.redlog.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' } })) as { ok: boolean; plan?: { id: string } }
         expect(plan.ok).toBe(true)
         const done = await page.evaluate(async (id) => window.redlog.data.executeExportPlan({ planId: id }), plan.plan!.id) as { ok: boolean; artifactPath?: string; error?: string }
