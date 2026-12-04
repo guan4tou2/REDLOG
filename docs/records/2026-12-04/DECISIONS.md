@@ -223,3 +223,50 @@ FR-022 第 3 項要這些列承接那條指令的目標，tasks 把它排在 Pha
 - 寫手第一版退回的五件事：存了新值 `session-command`（brief 寫的是沿用 `command`）；guard 包了兩層；兩個條件是死碼（`!input.derived`、一個 `json_type` 子句）；種類的檢查沒有案例，報告卻寫有；內建終端機的案例用了一列產品不會寫的 `session_output`。
 - 四個 gate 通過（併入 `main` `48ce0998` 之後的樹：499 個原始檔，11 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy）。掃樹測試加 `test/delivery/`、`test/kinds/` 與六個相關測試檔（本機，一次執行）：157 個檔，152 個通過、5 個略過；2185 個測試通過、145 個預期失敗、28 個略過。預期失敗比上一片少 1：翻正的那一案。
 - 沒有執行：e2e（CI 跑）。沒有在執行中的 app 上錄一段真的 `ssh` 工作階段；案例送的是 `hooks/redlog-session.py` 會送的列的形狀。
+
+## 5. 裁定 21：規格 077 的 Q17，範圍重算的摘要列只留數量
+
+### 背景
+
+Q17 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-delivery/spec.md)，切片 3c 新增。範圍改變之後，RedLog 重新判斷已記錄的列，並寫一列摘要 `system:scope_recomputed`。這一列有兩個欄位 `newly_flagged_targets`、`cleared_targets`，各至多 10 個主機名稱。這一列是 `system:*`，照 FR-021 一律交付。
+
+**哪些主機會被寫進去，是讀程式並用探針量到的**：距離落在 alert floor 的主機。預設的 alert floor 是宣告排除、鄰近網段（同一個 /24）、鄰近網域（同一個可註冊網域）（`alert/policies.ts` 的 `DEFAULT_ALERT_FLOOR`）；與範圍無關的主機不寫。spec 的 Q17 列寫成「被觀察到、但沒有宣告在範圍裡的主機」，比這個寬。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（12:41 那一次）：
+
+> **Q17**：範圍重算的摘要列要停止寫入主機名稱、只留數量嗎？前提（量過）：只有相鄰子網、相鄰網域與宣告排除的主機會被寫入名稱，各最多 10 個；repo 裡沒有依名稱讀取它的程式。請選「停止寫入名稱」（建議）、「維持現狀」或「交付時扣下這一列」。
+
+擁有者回覆（約 13:05）：「停止寫入名稱」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 21 | 規格 077 Q17 選 (A)：範圍重算的摘要列停止寫入 `newly_flagged_targets`、`cleared_targets`，只留數量 | 擁有者，對 Q17 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- 摘要列 `system:scope_recomputed` 的這兩個欄位。之後寫入的摘要列不帶它們；數量（`newly_flagged`、`newly_flagged_written`、`cleared`、`cleared_written`）照舊。
+- 摘要列照舊一律交付。選 (A) 就是沒有選 (C)「交付時扣下這一列」。
+
+不涵蓋，沒有問過：
+
+- **同一次重算寫的另外兩種列**。`scope_violation` 每一筆標出的列一列，`target` 是主機；`scope_cleared` 每一筆撤回一列，`target` 與 `description` 都寫出主機。兩者照舊寫入。`scope_cleared` 列照 FR-021 一律交付（`test/delivery/state.test.ts` 釘住現況，標「today:」）。這和 Q17 是同一類的問題，但 Q17 問的是摘要列；要不要處理，需要另外問。
+- **摘要列的 `targets`、`excludes`**（範圍項目超過 200 個時是 `targets_sample`、`excludes_sample`）。它們是宣告的範圍，不是觀察到的主機，照舊。
+- **既有的列**。鏈上的列不能改，不回填。
+
+### 怎麼做的
+
+1. `scope-recompute-run.ts` 拿掉寫這兩個欄位的兩行。
+2. `test/scope-recompute-run.test.ts` 新增一案：`10.0.0.9` 從未宣告，加入 `10.0.0.5` 之後被標為鄰近網段，拿掉 `10.0.0.5` 之後被撤回；兩列摘要的數量正確，整列序列化之後都不含 `10.0.0.9`；違規列與撤回列照舊寫出它。
+3. `test/in-process-door-equivalence.test.ts` 的 fixture 是寫入點的資料字面值，跟著拿掉這兩個欄位。
+4. `test/delivery/state.test.ts` 兩個案例改名與改註解：摘要列的那一案不再標「today:」；`scope_cleared` 的那一案仍標「today:」，註解改成「裁定 21 只回答了摘要列」。
+
+改動由 Sonnet worker 依精確的替換文字套用；設計與審查是協調者的。驗證紀錄在 spec 077 的 `verification.md`。
+
+### 會看得到的改變
+
+- 時間軸上摘要列的標題讀的是 `description`（`eventTitle.ts`），`description` 本來就只有數量，標題不變。**這一句是讀程式得到的，沒有在畫面上執行。**
+- 範圍頁的橫幅讀最新的摘要列；`src/renderer` 沒有讀這兩個欄位的程式（grep）。
