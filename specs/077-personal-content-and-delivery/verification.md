@@ -218,6 +218,190 @@ C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期�
 
 審查另改四處註解：`scopeState` 說標記與 `system:*` 一律交付是因為 FR-002，條文沒有這個理由；三處說範圍外的 DNS 待確認是因為「它是證據，不是被操作的對象」，條文把這個理由給的是樞紐主機（R17），不是 DNS。
 
+### 切片 4a：T013 的純核心，T005、T009 的格（[#1006](https://github.com/guan4tou2/REDLOG/pull/1006)，提交 `98100347`）
+
+`src/core/delivery/deliver.ts` 是新檔，`deliver` 還沒有呼叫者。RED 同樣以突變為準。寫手第一輪執行 M1–M19，審查之後執行 R1–R7；協調者對第一輪的測試執行 14 個（一次一個，各執行一次 `deliver.test.ts` 與 `unknown-data.test.ts`），審查之後重跑沒被殺死的 6 個。
+
+寫手的 M1–M19 各有至少一個案例失敗：
+
+| 編號 | 突變 | 失敗的案例（第一個） |
+|---|---|---|
+| M1 | `ask` 計為 `outOfScope`（FR-093 的第一個突變） | `an unknown version (v: 2) with a readable selector asks about the rows it names` |
+| M2 | `ask` 計為 `operatorExcluded`（FR-093 的第二個突變） | 同一案 |
+| M3 | `ask` 當成交付的列產出 | 同一案 |
+| M4 | 不問 `deliveryOf`，每一列都交付 | 同一案 |
+| M5 | `includeOutOfScope` 一律傳 `false` | `included-this-export` |
+| M6 | `includeOutOfScope` 一律傳 `true` | `leaves in the order given, and the summary is the last item and appears once` |
+| M7 | 被扣下的 logged 列也產生 stub | `a withheld logged row yields no item and is counted under tiers.logged` |
+| M8 | 被扣下的 chained 列什麼都不產生 | M1 的那一案（27 個案例失敗） |
+| M9 | stub 是 `{ ...row, kind: 'stub', withheld }` | `operator-excluded` |
+| M10 | `includedOutOfScope` 計每一列交付的列 | `moves exactly the out-of-scope rows, and nothing else` |
+| M11 | 每個計數都記在 `tiers.chained` | M7 的那一案 |
+| M12 | `sourceOf` 一律回答 `undefined` | `every withheld reason equals the number of rows the state gives that reason` |
+| M13 | 交給 `resolveMarks` 的註記是空的 | M1 的那一案（14 個案例失敗） |
+| M14 | 交給 `resolveMarks` 的是要交付的列，不是 `snapshot` | `a terminal mark reaches a command row through an output chunk that is only in snapshot` |
+| M15 | `isCleared` 換成 `() => false` | `cleared` |
+| M16 | 交付的理由一律 `in-scope` | `answer: an ids deliver mark on an out-of-scope row` |
+| M17 | 摘要第一個產出 | M1 的那一案（20 個案例失敗） |
+| M18 | `summary.marks` 是一個全 0 的新物件 | M1 的那一案（7 個案例失敗） |
+| M19 | `delivered` 只計 chained | `a delivered logged row is yielded and counted under tiers.logged.delivered` |
+
+協調者的 14 個，對第一輪的測試：
+
+| 編號 | 突變 | 第一輪 | 審查之後 |
+|---|---|---|---|
+| C1 | `ask` 計為 `outOfScope` | `an unknown version (v: 2) with a readable selector asks about the rows it names` 失敗（18 個案例） | — |
+| C4 | stub 的 `prevHash` 抄自 `hash` | `operator-excluded` 失敗 | — |
+| C6 | 交付的列是淺複製，不是原物件 | `in-scope` 失敗 | — |
+| C7 | `sourceOf` 只從要交付的列回答 | `a derived row whose source is only in snapshot takes the source’s withhold` 失敗 | — |
+| C13 | 交付的列同時計進扣下 | C1 的那一案失敗 | — |
+| C16 | 被扣下的 logged 列在它的理由下計兩次 | `a withheld logged row yields no item and is counted under tiers.logged` 失敗 | — |
+| C17 | `includedOutOfScope` 只計 chained 的列 | `moves exactly the out-of-scope rows, and nothing else` 失敗 | — |
+| C19 | 沒有列時不產出摘要 | `an empty request yields only a summary of zeros` 失敗 | — |
+| C2 | stub 全部留到最後一列之後、摘要之前才產出 | **沒有案例失敗** | `interleaves rows and stubs in the order given` |
+| C5 | `includedOutOfScope` 把 `answer` 也算進去 | **沒有案例失敗** | `moves exactly the out-of-scope rows, and nothing else` |
+| C8 | 扣下的合計只計 chained 那一層 | **沒有案例失敗** | `every withheld reason equals the number of rows the state gives that reason` |
+| C12 | 被扣下的 logged 列讓串流提早結束 | **沒有案例失敗** | `a withheld logged row in the middle of the stream leaves no gap` |
+| C15 | `rows` 在產出第一個項目前整批讀進陣列 | **沒有案例失敗** | `reads rows one row at a time, so a writer can stream a selection` |
+| C18 | 合計漏掉 `cleared` | **沒有案例失敗** | `every withheld reason equals the number of rows the state gives that reason` |
+
+這一輪量到的五件事：
+
+1. **寫手的 19 個突變全部有案例失敗，協調者的 14 個裡 6 個沒有。** 與切片 3c 同一個形狀：寫手的突變清單來自簡報，簡報沒有列到的分支沒有案例。六個洞在審查補上（五個新案例或新斷言），`deliver.ts` 的程式行沒有改，只改註解。
+2. **混合表缺了簡報要的列。** 四種扣下理由裡三種沒有 logged 的列，所以「合計等於兩層相加」那一案是拿一個數字跟它自己加 0 比；表裡也沒有 `answer` 的列，所以 `includedOutOfScope` 把每一列「不是 `in-scope`」的交付都算進去也會通過。審查之後表裡每一種結果兩層各有一列，並斷言 `tiers.chained.withheld` 與 `tiers.logged.withheld` 的四個計數都大於 0。
+3. **簡報錯一處，寫手回報，協調者開檔確認。** 簡報要寫手把 `deliver.ts#deliver` 加進 `scripts/architecture-allowlist.json`。`verify:architecture` 以識別字名稱比對引用，`deliver` 在 `TerminalView.tsx`、`EventContentReader.tsx`、`throttledRead.ts` 已經是區域名稱，所以這個沒有呼叫者的匯出不會被回報，加進去的那一項反而被 gate 要求刪掉。allowlist 是 12 → 10，不是簡報寫的 12 → 11。gate 看不到 `deliver` 有沒有呼叫者。
+4. **註解多寫了條文沒有的話，四處。** 標頭把 `out-of-scope` 說成操作者做的決定；說 stub「正好」四個鍵（這個串流的 stub 另帶一個 `kind` 標籤）；給 stub 一個條文沒有的目的；測試裡把範圍外的 `dns` 列稱為「FR-021 的第四列」。全部換成協調者給的原文。
+5. **FR-093 的兩個突變（T009）**：寫手兩個都執行（M1、M2），協調者只執行第一個（C1）。兩個都由同一案擋下。
+
+### 切片 4b：T013 的過渡遮蔽步驟，plan D33（[#1009](https://github.com/guan4tou2/REDLOG/pull/1009)，提交 `d30673ca` 與 `6b11dbea`；取代 [#1007](https://github.com/guan4tou2/REDLOG/pull/1007) 的 `3919db27`）
+
+`src/core/delivery/transitional-mask.ts` 是新檔；`deliver` 的請求多一個 `replacementsOf`，交付的列與摘要多一個 `redacted`。`deliver` 仍然沒有呼叫者。RED 以突變為準。寫手執行 brief 指定的 M1–M13，審查之後補了 6 個案例；協調者對第一輪的測試執行 10 個（一次一個，各執行一次 `transitional-mask.test.ts`、`deliver.test.ts`、`unknown-data.test.ts`，當時共 69 個案例），審查之後重跑沒有案例失敗的 3 個（75 個案例）。
+
+寫手回報 M1–M13 各有至少一個案例失敗。這張表抄自寫手的報告，協調者沒有重跑這 13 個：
+
+| 編號 | 突變 | 失敗的案例（第一個） |
+|---|---|---|
+| M1 | `applyReplacements` 一律原樣回傳、`changed: false` | `a replacement is in the yielded row, the input is untouched, and only that row is redacted`（26 個案例） |
+| M2 | 替代值直接指派到 `row.data` | `is assigned on a copy of data; the input is untouched` |
+| M3 | 被替換欄位的 `*_ref` 不刪 | `replacing request_body deletes request_body_ref and keeps the other pointers` |
+| M4 | 只要有替換，就刪掉列上每一個 body 指標 | 同一案 |
+| M5 | 替換 `stdout` 時不刪 `output_body`／`output_body_ref` | `replacing stdout also deletes output_body and output_body_ref` |
+| M6 | 只要有替換，就刪 `output_body`／`output_body_ref` | `replacing request_body deletes request_body_ref and keeps the other pointers` |
+| M7 | 保留 `rowId` | `a row with a rowId leaves without it, its data the same object, and is not changed` |
+| M8 | 回傳的列是另一個物件就算 `changed` | 同一案 |
+| M9 | `deliver` 的 `redacted` 一律 `false` | `a replacement is in the yielded row, the input is untouched, and only that row is redacted` |
+| M10 | `summary.redacted` 計每一筆交付的列 | `a rowId is dropped from the yielded row, and that alone is not redacted` |
+| M11 | `replacementsOf` 在 `deliveryOf` 之前、對每一列都問 | `` `replacementsOf` is asked once for each delivered row, and for no other `` |
+| M12 | 產出原列，丟掉遮蔽後的列 | `a replacement is in the yielded row, the input is untouched, and only that row is redacted` |
+| M13 | 列上沒有的欄位不指派替代值 | `for a field the row does not have is added` |
+
+協調者的 10 個：
+
+| 編號 | 突變 | 第一輪的測試 | 補上之後失敗的案例 |
+|---|---|---|---|
+| G1 | 只指派第一個替代值 | **沒有案例失敗** | `every replacement is assigned, in the given key order`（4 個案例） |
+| G2 | 只有第一個被替換的欄位失去指標 | **沒有案例失敗** | `every replaced field loses its own pointer, and an unreplaced field keeps its, in the given key order`（2 個） |
+| G3 | 「是不是輸出欄位」只看第一個被替換的欄位 | **沒有案例失敗** | `an output field that is not the first replacement still takes output_body with it, in the given key order`（1 個） |
+| G4 | 指標設成 `undefined`，不刪鍵 | `replacing request_body deletes request_body_ref and keeps the other pointers`（12 個） | — |
+| G5 | 沒有變更的列保留 `rowId` | `a rowId is dropped from the yielded row, and that alone is not redacted`（3 個） | — |
+| G6 | 有變更的列保留 `rowId` | `drops the rowId of a row it changed`（2 個） | — |
+| G8 | 替換 `stderr` 時不刪 `output_body` | `replacing stderr also deletes output_body and output_body_ref`（1 個） | — |
+| G9 | `summary.redacted` 把只失去 `rowId` 的列算進去 | `a rowId is dropped from the yielded row, and that alone is not redacted`（1 個） | — |
+| G10 | 只失去 `rowId` 的列，項目的 `redacted` 是 `true` | 同一案（1 個） | — |
+| G11 | 以固定的 id 問 `replacementsOf` | `a replacement is in the yielded row, the input is untouched, and only that row is redacted`（2 個） | — |
+
+編號 G7 沒有使用。
+
+這一片發現的事：
+
+1. **第一輪的測試沒有任何案例一次替換一列的兩個欄位。** G1、G2、G3 是同一個洞：三處迴圈各只做第一圈，69 個案例全部通過。審查補了一組 `more than one replaced field`：3 個斷言各以兩種鍵順序執行，共 6 個案例。三個突變各有案例失敗。
+2. **brief 的一處預期不成立，寫手回報，協調者開檔確認。** brief 要等價案例讓三列都經真正的 `sanitize()`。`sanitize()` 只經 `eventById` 讀上鏈的表（`FROM events`），`sanitized_events` 也只有它一個寫入者（`sanitize.ts:135`）；`scanner:http_response` 在 `LOGGED_TIER`（`event-write.ts:84`）。所以 logged 層的列今天得不到替代值。等價案例直接寫入那一列的 `sanitized_events` 來比較兩個函式，並斷言 `sanitize()` 套用的是 2 列中的 1 列。這一片沒有改變這件事；記在 spec 修訂 S24。
+3. **等價的證明方式。** 一個案例以真正的 `ingest()` 存三列（一筆經真正的 `sanitize()` 遮過的指令、一筆 HTTP 回應、一筆沒有遮過的指令），逐列比較 `applyReplacements(row, getSanitizedFields(id)).row` 與 `redactEventForExport(row)`：相等。那個檔案以 `requires('better-sqlite3')` 取得資料庫。
+4. 一句測試註解寫錯鍵名，換成協調者給的原文。
+5. 讀程式看到、沒有執行的一件事：bundle 自己的替代值交換（`bundle-export.ts` 約 360–368 行）不刪被替換欄位的 `*_ref`，之後從同一份資料收集要複製的 body 指標（約 389–396 行）。若成立，操作者遮過的欄位，原始 body 仍會進 bundle 的 `http-bodies/`。記在 tasks T014 的註記；另提了一項確認工作給擁有者。
+6. **秘密掃描標記了測試 fixture，PR 換了一個。** #1007 的「GitGuardian Security Checks」失敗：`deliver.test.ts` 兩行、`transitional-mask.test.ts` 一行有 `curl -u <帳號>:<密碼>` 的形狀。值是編的，位址是私有網段。那三個案例需要的只是一個文字會被替換的指令，不需要憑證，所以把指令換成沒有那個形狀的（5 行原文替換，寫手做，協調者核對 diff 正好 5 行）。這個掃描逐提交讀 PR 的歷史，補一個提交清不掉；沒有改寫歷史、沒有 force-push：以修正後的樹建一個父提交是 `main` 的新提交 `d30673ca`，開 #1009，關閉 #1007（它的提交留在那裡可讀）。brief 沒有寫「fixture 不放憑證形狀的字面值」，這條規則之前已經記過，這次沒有帶進 brief。同一個檔的等價案例還留著兩個秘密形狀的值（AWS 文件的範例金鑰、`Bearer` 加一個重複的單字），它們是那個案例要遮蔽的內容；掃描在 `d30673ca` 上沒有標記它們。
+7. **Windows 的那一格擋下一個收尾順序。** #1009 在 `d30673ca` 上的 `unit (windows-latest)` 失敗 1 個案例（其餘 10,077 個通過）：等價案例收尾時 `EBUSY: resource busy or locked, unlink …\http-body-index.db`。那個案例經 `ingest()` 寫入一列 HTTP 回應，因此在專案資料庫旁開了 `http-body-index.db`；`closeDB()` 不關它，Windows 不讓刪除含有開啟中檔案的目錄。macOS 與 ubuntu 可以刪，所以本機與另外兩格都通過。修正是提交 `6b11dbea`（只動測試檔，6 行）：收尾時先呼叫 `closeHttpBodyIndex()`。協調者在 macOS 量過一次，各執行一次那個測試檔：移除目錄之前，vitest worker 沒有這個呼叫時開著 `http-body-index.db`、它的 `-wal` 與 `-shm`，有這個呼叫時一個都沒有。Windows 上刪不刪得掉由 CI 驗證。同一件事 2026-11-15 修過兩次（`dad105ca`、`dc3a53ba`），規則當時記過，這次同樣沒有帶進 brief，審查也沒有查；現在寫進寫手的規則檔。
+
+### 切片 4c：`resolveMarks` 的索引，T011、T013 的成本（[#1008](https://github.com/guan4tou2/REDLOG/pull/1008)，提交 `d0f7b350`）
+
+這一片只改「怎麼算」，不改「算出什麼」。`selectors.ts` 多 `indexRows` 與 `candidateRows`；`resolveMarks` 對 `ids`、`flow_ids`、`command_id` 三種選擇器只問索引找到的列。改之前的函式原樣留在 `test/delivery/helpers/resolve-marks-reference.ts`，協調者把它的函式本體與三個輔助函式和 `98100347` 逐行 diff：相同。`test/delivery/` 既有的預期值沒有一個被改。
+
+寫手回報 N1–N13 的結果。這張表抄自寫手的報告，協調者沒有重跑這 13 個：
+
+| 編號 | 突變 | 結果 |
+|---|---|---|
+| N1 | `ids` 的候選是全部的列 | 成本案例 `50 ids marks of one id each` 失敗 |
+| N2 | `flow_ids` 的候選是全部的列 | 成本案例失敗 |
+| N3 | `command_id` 的候選是全部的列 | 成本案例失敗 |
+| N4 | `terminal` 的候選只有自己帶 `terminalId` 的列 | `a terminal mark covers the output chunks that carry no terminalId` |
+| N5 | `ids` 只取每個 id 的第一列 | `ids: both rows of a repeated row id` |
+| N6 | `host` 沒有候選 | `` a `host` selector asks about the operations inside its bounds, whatever its decision `` |
+| N7 | `byFlowId` 以 `String(flow_id)` 為鍵 | `leaves a row whose flow_id is not a string out of every byFlowId list` |
+| N8 | 問選擇器的是列本身，不是補上終端機的列 | `the terminal filled in is the row's own operation's, not another command's` |
+| N9 | 「無法判斷」從整筆註記計，不從碰到的操作計 | `agrees on 300 seeds`（只有這一案） |
+| N10 | 比較順序用 `>=`，不用 `>` | **沒有案例失敗；等價**：同一份註記清單裡 `order` 不重複，一筆註記不會和自己比 |
+| N11 | 無法解析的選擇器每碰一列計一次 | `selectorsUnresolvable stays at 1` |
+| N12 | 等價測試拿索引版和自己比 | `the plain version, for scale, reads the whole table for each mark`；掃描對照檔原始碼的那一案擋不住 import 被換掉 |
+| N13 | 拿掉 `lastOfId` 的檢查，每個候選都寫入 | `agrees on 300 seeds` |
+
+協調者的 12 個（一次一個，各執行一次 `state.test.ts`、`selectors.test.ts`、`resolve-marks-equivalence.test.ts`，共 216 個案例）：
+
+| 編號 | 突變 | 結果（第一個失敗的案例） |
+|---|---|---|
+| H1 | `ids` 的候選是全部的列 | `ids: the rows of each id`（5 個案例） |
+| H2 | 每個候選都算碰到它的操作，不管選擇器答什麼 | `` a `terminal` mark whose bounds include a `system:*` row does not withhold it ``（2 個） |
+| H3 | 重複的 id 或 flow id 把列產出兩次 | `ids: a row appears once when the selector repeats its id`（2 個） |
+| H5 | 一筆操作的列以反向順序入索引 | `puts two rows of one command in one byOperation list, in input order`（2 個） |
+| H6 | 由 id 的第一列寫入結果，不是最後一列 | `agrees on 300 seeds`（1 個） |
+| H10 | `producer` 沒有候選 | `producer: every row, in input order`（3 個） |
+| H13 | 每筆註記共用一張涵蓋表 | `agrees on 300 seeds`（1 個） |
+| H14 | 每筆註記共用一個「碰到的操作」集合 | `` a withheld command takes a derived row that has a later `deliver` mark of its own ``（3 個） |
+| H15 | 問選擇器時補上的是另一筆操作的終端機 | `agrees on 300 seeds`（2 個） |
+| H16 | 列不是它那個 id 的最後一列時，不計「無法判斷」 | **沒有案例失敗** |
+| H17 | `byFlowId` 也把不是字串的 `flow_id` 以字串形式入索引 | `leaves a row whose flow_id is not a string out of every byFlowId list`（2 個） |
+| H18 | `command_id` 的候選以沒有加前綴的 id 查 | `command_id: the rows of the command, and not a scanner row with the same command_id`（4 個） |
+
+編號 H4、H7–H9、H11、H12 沒有使用。H10 第一次沒有套用成功（定位用的字串在檔案裡出現兩次），換成較長的定位字串後重跑，上表是重跑的結果。
+
+這一片發現的事：
+
+1. **brief 漏了重複 id 的表，寫手發現。** 舊函式以 id 記每一列的涵蓋結果；兩個列物件共用一個 id 時，最後走到的那一列決定結果，包括用 `does-not-cover` 蓋掉前一列的答案。只記「不是 `does-not-cover`」的寫法會改變這種表的答案。寫手加 `lastOfId` 保留原行為。資料庫不會產生兩列同 id；這一片承諾的是答案一個都不變，所以保留。
+2. **H16 沒有案例擋下。** 它只在重複 id 的表上有差別，而且只差在「無法判斷」的計數。沒有補案例，記在這裡。
+3. **產生器不讀時鐘、不用 `Math.random`。** 300 個種子各產生一張表與一份註記清單；另一個案例斷言產生器確實產生過七種選擇器各自碰到操作、四種效果、一次「無法判斷」、讀不懂的註記、空的選擇器與重複 id 的表。沒有這一案，等價測試可能只比了空的註記清單。
+4. **剩下的成本在有時間界的四種選擇器。** `terminal`、`ai_session`、`producer`、`host` 仍然每筆註記問每一列。數字在 GREEN。
+
+### 切片 5：T001 的序列化呼叫點掃描（[#1010](https://github.com/guan4tou2/REDLOG/pull/1010)，提交 `14d767df`）
+
+只加一個測試檔 `test/delivery/serializer-sites.test.ts`，`src/` 沒有變。它是量測加一張表，沒有「舊行為」可以紅；RED 以突變為準：把表或掃描改錯，看哪一個案例失敗。
+
+寫手對表做 4 個改動，各有案例失敗（抄自寫手的報告，協調者的 K 系列涵蓋同樣四種）：改一個數量、刪一筆、加一筆沒有呼叫點的檔、改基準。
+
+協調者的 11 個（一次一個，各執行一次這個測試檔，6 個案例）：
+
+| 編號 | 突變 | 失敗的案例 |
+|---|---|---|
+| K1 | 在沒有條目的檔加一個呼叫（`src/core/delivery/target.ts`） | `both directions` |
+| K2 | 在條目寫 1 個的檔再加一個呼叫（`ndjson-export.ts`） | `the counts add up` |
+| K3 | 把一個 `exit` 改標成 `internal` | `EXIT_SERIALIZER_BASELINE` |
+| K4 | `src/core/delivery/` 之外的檔標成 `delivery` | `delivery is a place` |
+| K5 | `why` 只有一個字母 | `every entry is well formed` |
+| K6 | 一個標籤的數量是 0 | `every entry is well formed` |
+| K7 | 掃描只認 `JSON.stringify` | `the scan finds something`、`both directions`、`the counts add up` |
+| K8 | 不去掉註解 | `the counts add up` |
+| K9 | 把函式定義也算成呼叫 | `the counts add up` |
+| K10 | `src/core/delivery/` 下的檔有 `delivery` 以外的標籤 | `delivery is a place` |
+| K11 | `.d.ts` 也掃 | **沒有案例失敗**：`src/` 下今天沒有一個 `.d.ts` 含呼叫，等價 |
+
+審查改了掃描規則之後，K1、K2、K7、K8、K9 在最終的檔上重跑，結果相同。
+
+這一片發現的事：
+
+1. **標籤是讀出來的，不是量出來的。** 掃描只知道一個檔有幾個呼叫；每個呼叫序列化什麼、文字去哪裡，要讀那一行。協調者逐行對過 155 個標籤，全部成立。標錯的標籤這個測試看不到；它能擋的是「新增一個呼叫而沒有人讀過」。
+2. **第一版的掃描規則過嚴兩處。** 它不認點號後面的名字（`depth.jsonStringify(`），也不認名字與括號之間的空白。今天兩種寫法都不存在（協調者用放寬的規則重數，仍是 155），所以沒有條目改變；規則放寬是為了以後。
+3. **檔頭有一句與程式不符。** 它說 `activity-queries.ts` 經 SQLite 的 JSON 函式讀 `data`；那個檔組的是 id 清單（`json_group_array(id)`）。從 `data` 的欄位組 JSON 的是 `evidence-content.ts`。改成正確的檔名。
+4. **原始 grep 與量測的差距有來由。** `grep 'JSON.stringify('` 是 142 行、75 個檔；量測是 155 個呼叫點、76 個檔。差距：1 行在註解裡；7 行各有兩個呼叫；`canonicalStringify(` 6 個、`jsonStringify(` 1 個；第 76 個檔是只呼叫 `canonicalStringify(` 的 `bundle-verify.ts`。
+5. **FR-090 的這一句只有一句。** 量測單位（三個名字的呼叫點，按檔計數）與五種標籤是協調者定的，不是裁定；記在 tasks T001 的註記。
+
 ## GREEN
 
 ### 切片一：T006–T008
@@ -333,6 +517,122 @@ CI 失敗的那一格與這個變更無關，是兩個測試之間的競態，�
 - 問題組（FR-025）：T031。
 - `system:scope_cleared`、`system:scope_recomputed` 今天是 `deliver`／`in-scope`，測試標「today:」，等 Q17。
 - 協調者的突變裡留下一個沒有被殺死：一筆操作的終端機取最晚一列而不是最早一列。同一筆指令的列彼此終端機不同時才有差，沒有來源這樣寫。
+
+### 切片 4a：T013 的純核心，T005、T009 的格
+
+合併：[#1006](https://github.com/guan4tou2/REDLOG/pull/1006)，2026-12-04，merge commit `10cb0396`。兩個提交：`f5df19c2`（`test/mark-assets.test.ts` 的掃描跳過 `test-results`，是切片 3c 那一格 CI 競態的修法）與 `98100347`。正式碼多一個檔 `src/core/delivery/deliver.ts`（`deliver`），沒有呼叫者。`scripts/architecture-allowlist.json` 12 → 10：`resolveMarks`、`deliveryOf` 有了呼叫者；`deliver` 放不進去（RED 的第 3 點）。同一個提交寫了 spec 修訂 S23 與開放問題 Q19、Q20。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（495 個原始檔，10 項 allowlist） |
+| `test/delivery/deliver.test.ts`、`test/delivery/unknown-data.test.ts` | 33 與 7 個案例 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 147 個檔：142 個通過、5 個略過；1951 個測試通過、146 個預期失敗、28 個略過 |
+| CI | 9 個檢查全部通過。`e2e (1/3)` 前兩次執行失敗在安裝系統套件的步驟，第三次通過；其餘 8 個第一次就通過 |
+
+CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到的）：`e2e (1/3)` 的「Install Electron runtime deps (Linux)」這一步，`fonts-noto-cjk`（61.2 MB）從 runner 的鏡像下載停住，`apt attempt 1 failed or timed out; retrying`、`apt attempt 2 failed or timed out; retrying`，第三次嘗試被那一步 10 分鐘的上限切斷。測試沒有開始跑。#1002 的 `e2e (3/3)` 在同一步失敗過一次。
+
+讀 `scripts/ci-apt-install.sh` 看到的：每次嘗試的上限是 `apt-get update` 120 秒加 `apt-get install` 240 秒，共三次；呼叫它的步驟上限是 10 分鐘。前兩次都在 install 逾時的話，第三次只剩不到 2 分鐘。第二次失敗的 log 時間與這個算法相符（20:32:20、20:36:26 兩次重試，20:38:29 步驟逾時，UTC）。這一片沒有改 CI。
+
+量測（T013 的 CHK037 註記；探針跑完已刪，沒有進 repo）。5 萬列，一次完整的 `deliver` 串流，本機各三次；註記三分之一是 `ids`、三分之一 `command_id`、三分之一有時間界的 `terminal`：
+
+| 註記數 | 時間 |
+|---|---|
+| 0 | 60–99 ms |
+| 10 | 213–222 ms |
+| 100 | 1517–1614 ms |
+
+時間跟著註記數走：`resolveMarks` 讓每一筆註記掃過每一列一次。這一片沒有呼叫者，匯出計畫解析的時間沒有變；「改動前後各量一次」留到接上匯出的那一片。
+
+沒有涵蓋的：
+
+- 從資料庫讀列與註記、組出 request 的那一層。註記從哪裡讀等 Q14。
+- 過渡的遮蔽步驟（plan D33）：切片 4b。
+- 「`system:delivery_mark`、`system:delivery_rule`、`system:name_resolved` 一律交付」：這三種列今天不存在，等第一個寫入者（T010）。
+- 未知種類（T005 的那一半）：`deliveryOf` 沒有問種類登記表。
+- 在匯出 worker 上執行、API 讀取呼叫同一個函式；接上匯出的時機是 Q19。
+- T009 的 property 那一半（T002，等 `fast-check`）。
+- 宣告排除的主機（`!10.0.0.99`）在勾「這次包含範圍外」時被交付：照條文字面實作並以一個案例釘住，Q20。
+- `verify:architecture` 看不到 `deliver` 有沒有呼叫者：它以識別字名稱比對，三個前端檔已經有同名的區域名稱。
+
+### 切片 4b：T013 的過渡遮蔽步驟，plan D33
+
+合併：[#1009](https://github.com/guan4tou2/REDLOG/pull/1009)，2026-12-04，merge commit `f72f8d69`。兩個提交：`d30673ca`（8 個檔，+367／−10；父提交是 `main` 的 `10cb0396`，取代 #1007 的 `3919db27`，差別只有 3 個 fixture 字串，RED 的第 6 點）與 `6b11dbea`（測試檔的收尾 6 行，RED 的第 7 點）。正式碼多一個檔 `src/core/delivery/transitional-mask.ts`（`applyReplacements`），`deliver.ts` 的請求多 `replacementsOf`，交付的列與摘要多 `redacted`。`deliver` 沒有呼叫者，匯出沒有變。同一個提交寫了 spec 修訂 S24、plan D33 的修訂註記、tasks T013 與 T014 的註記。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（496 個原始檔，10 項 allowlist） |
+| `transitional-mask.test.ts`、`deliver.test.ts`、`unknown-data.test.ts` | 31、37、7 個案例 |
+| `test/delivery/`、`test/kinds/`、`test/redact-export.test.ts`（本機，一次執行） | 23 個檔通過；739 個測試通過、123 個預期失敗 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 148 個檔：143 個通過、5 個略過；1986 個測試通過、146 個預期失敗、28 個略過 |
+| 換掉 fixture 字串之後 | 上面四列是在 `3919db27` 上執行的。之後只重跑這一片的三個測試檔：75 個通過 |
+| 與切片 4c 合在一起（本機，`main@8cbf517c` 加這一片的試合併樹，沒有推） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；`test/delivery/`、`test/kinds/`、`test/redact-export.test.ts` 24 個檔通過，782 個測試通過、123 個預期失敗 |
+| 與切片 4c、切片 5 合在一起（本機，`main@7affbc57` 加 `6b11dbea` 的試合併樹，沒有推） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；`test/delivery/`、`test/kinds/`、`test/redact-export.test.ts` 25 個檔通過，788 個測試通過、123 個預期失敗。CI 沒有一輪跑過含切片 5 的這個組合 |
+| 收尾修正之後（`6b11dbea`，本機，一次執行） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；掃樹測試加 `test/delivery/`、`test/kinds/`、`test/redact-export.test.ts`：149 個檔，144 個通過、5 個略過；2000 個測試通過、146 個預期失敗、28 個略過 |
+| CI | `d30673ca`：8 個檢查通過，`unit (windows-latest)` 失敗 1 個案例（RED 的第 7 點）。`6b11dbea`：第一次執行 8 個通過（`unit (windows-latest)` 在內），`unit (macos-latest)` 失敗 1 個案例，在這個 PR 沒有動的 `test/mitm-request-body.test.ts`：Python fixture 撞上 helper 的 20 秒上限（那個案例 20,030 ms，`spawnSync` 的 `status` 是 `null`）。重跑失敗的那一格：通過。合併時 9 個檢查全部通過 |
+
+沒有涵蓋的：
+
+- 從資料庫讀列、註記與替代值，組出 request 的那一層。
+- writer、匯出計畫、API 路由與對話框（T014–T017）。匯出什麼時候切過去是 Q19。
+- 操作者資訊的清理（`scrubPii`）：plan D33 把它列為這一步的第三項。它作用在寫出的文字上（`EventFileWriter.write`），不是一列，所以留在 writer（T014）；S24 記下這一點，是協調者定的，不是裁定。
+- logged 層的列今天得不到替代值（RED 的第 2 點）：這一片沒有改變。
+- bundle 自己的替代值交換是否留下指標（RED 的第 5 點）：讀程式看到，沒有執行。
+
+### 切片 4c：`resolveMarks` 的索引，T011、T013 的成本
+
+合併：[#1008](https://github.com/guan4tou2/REDLOG/pull/1008)，2026-12-04，merge commit `8cbf517c`。一個提交 `d0f7b350`（6 個檔，+747／−19）。正式碼改兩個檔：`selectors.ts`（`indexRows`、`candidateRows`）與 `state.ts`（`resolveMarks`）。同一個提交在 tasks T011 下加一則更新註記。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（495 個原始檔，10 項 allowlist；這個分支沒有切片 4b 的新檔） |
+| `selectors.test.ts`、`resolve-marks-equivalence.test.ts` | 137、16 個案例 |
+| `test/delivery/`、`test/kinds/`（本機，一次執行） | 22 個檔通過；733 個測試通過、123 個預期失敗 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 148 個檔：143 個通過、5 個略過；1994 個測試通過、146 個預期失敗、28 個略過 |
+| CI | 9 個檢查全部通過，第一次執行。這個 PR 開在 #1006 合併之前；合併前確認過 CI 跑的樹與併進當時 `main`（`10cb0396`）得到的樹相同（`21856f9f`） |
+
+成本，兩種量法。
+
+屬性讀取次數（測試裡斷言，各有上限）：2,000 列的表、50 筆註記。`ids` 多讀 125 次（改之前的函式 248,000 次），`flow_ids` 600 次，`command_id` 1,100 次；上限分別是 500、2,500、5,000。
+
+時間（T013 的 CHK037 註記；與切片 4a 同一支 5 萬列探針，跑完已刪，沒有進 repo）。一次完整的 `deliver` 串流，本機各三次；註記三分之一是 `ids`、三分之一 `command_id`、三分之一有時間界的 `terminal`：
+
+| 註記數 | 改之前（切片 4a） | 改之後 |
+|---|---|---|
+| 0 | 60–99 ms | 86–115 ms |
+| 10 | 213–222 ms | 101–115 ms |
+| 100 | 1517–1614 ms | 229–249 ms |
+| 1,000 | 沒有量 | 1365–2108 ms |
+
+0、10、100 筆時 `deliver` 的摘要數字與改之前量到的相同。
+
+沒有涵蓋的：
+
+- 有時間界的四種選擇器（`terminal`、`ai_session`、`producer`、`host`）仍然每筆註記問每一列。1,000 筆註記的時間主要在這裡。等 FR-005 的投影，或一個依時間排序的索引。
+- H16（RED）：重複 id 的表上「無法判斷」的計數沒有案例釘住。
+- 探針的列是合成的；沒有對真的專案資料庫量。
+- 這一片合併時切片 4b 還沒有合併，這個 PR 的 CI 不含 4b。兩片合在一起的結果記在切片 4b 的 GREEN。
+
+### 切片 5：T001 的序列化呼叫點掃描
+
+合併：[#1010](https://github.com/guan4tou2/REDLOG/pull/1010)，2026-12-04，merge commit `7affbc57`。提交 `14d767df`（2 個檔，+532／−1）：新檔 `test/delivery/serializer-sites.test.ts` 與 tasks T001 的註記（T001 打勾）；另一個提交把當時的 `main`（`8cbf517c`）併進分支。`src/` 沒有變。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate（併入 `main` 之後的樹） | 通過（495 個原始檔，10 項 allowlist） |
+| `serializer-sites.test.ts` | 6 個案例 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行，併入 `main` 之後的樹） | 149 個檔：144 個通過、5 個略過；2000 個測試通過、146 個預期失敗、28 個略過 |
+| CI | 7 個檢查全部通過，第一次執行：三格 unit、三格 e2e、秘密掃描。這個 PR 沒有 install-smoke 那兩個檢查 |
+
+量到的：155 個呼叫點、76 個檔。`exit` 9、`operator` 4、`internal` 29、`notEvents` 113、`delivery` 0。`EXIT_SERIALIZER_BASELINE = 9`：`api-server.ts` 1、`bundle-export.ts` 4、`export-events-file.ts` 1、`har-export-stream.ts` 1、`har-export.ts` 1、`ndjson-export.ts` 1。切片 4b 還沒合併時，協調者用同一條規則數過 `main` 加 4b 的樹：同樣是 155 個、76 個檔，`src/core/delivery/` 下沒有呼叫點。
+
+掃樹測試在第一次執行擋下一件事：新測試檔的兩句 `why` 用了 "shared filter" 這兩個字，`test/shared-filter-assertions.test.ts`（Spec 074 T017 的棘輪，以文字偵測）把它算成針對 shared filter 寫的新測試。改的是那兩句的用字，那張清單沒有動。寫手照 brief 沒有跑掃樹測試；這一項是協調者跑的時候看到的。
+
+沒有涵蓋的：
+
+- 標籤對不對。測試只擋「新增一個呼叫而沒有人標」與「把 `exit` 改標而不改基準」。
+- 檔頭「這個掃描看不到的」那一段列的每一項：不用這三個名字組出的文字、別名與 callback、SQL 裡組的 JSON、把別人交來的值序列化的共用函式、`cli/`、`plugins/`、`hooks/`、`tools/`。
+- 這 9 個 `exit` 呼叫點要怎麼處理：T014、T016。
+- Windows 上的路徑：測試用 `repoRelative` 與正斜線，本機沒有在 Windows 上跑，由 CI 的 Windows 那一格驗證。
 
 ## Operational Verification
 
