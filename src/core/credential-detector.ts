@@ -25,6 +25,9 @@
 // credential use, or a false positive that cries wolf on a flag that was not a
 // password.
 
+import { simpleCommands } from './target-extractor'
+import { programName } from './terminal-class'
+
 export type CredentialKind =
   | 'password_flag'   // -p / --password on a command line
   | 'url_userinfo'    // scheme://user:pass@host
@@ -58,19 +61,39 @@ function mask(secret: string): string {
 // alternation backtracking and walk off with the rest of the word as a value.
 const LONG_FLAGS = ['password', 'passwd', 'pass', 'pw', 'secret', 'api-key', 'apikey', 'token']
 
+// Programs whose short `-p` is not a password, by the name `programName` reads
+// (past `sudo`/`env`/`proxychains`, basename) — the same reading the export's
+// `cmd:` question groups use. msfvenom's `-p` is the payload: Spec 077 T030
+// found every `msfvenom -p <payload>` in its sample stored as a password.
+const SHORT_P_NOT_A_PASSWORD = new Set(['msfvenom'])
+
+const VALUE = `(?:"([^"]+)"|'([^']+)'|([^\\s]+))`
+
+/** Short `-p`: either `-p VALUE` (space) or `-pVALUE` (mysql, no space). */
+function fromShortP(text: string, out: CredentialUse[]): void {
+  const shortRe = new RegExp(`(?:^|\\s)-p(?:\\s+${VALUE}|([^\\s-][^\\s]*))`, 'g')
+  let m: RegExpExecArray | null
+  while ((m = shortRe.exec(text)) !== null) {
+    const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? ''
+    if (!value || value.startsWith('-')) continue
+    // `-p 445` / `-p 80,443` / `-p-` is an nmap port spec, not a password.
+    if (/^[\d,\-]+$/.test(value)) continue
+    out.push({ kind: 'password_flag', masked: mask(value) })
+  }
+}
+
 /** Password/secret arguments on a command line:
  *   --password VALUE | --password=VALUE | -p VALUE | -pVALUE (mysql idiom).
  *
  *  Only lowercase `-p` is a short password flag: mysql uses `-p` for the
  *  password and `-P` for the port, and nmap's `-Pn` / `-p` are not passwords,
  *  so `-P` is deliberately excluded and a `-p` whose value is a port spec is
- *  skipped. */
+ *  skipped. A `-p` of a program in `SHORT_P_NOT_A_PASSWORD` is skipped too. */
 function fromCommand(command: string): CredentialUse[] {
   const out: CredentialUse[] = []
-  const val = `(?:"([^"]+)"|'([^']+)'|([^\\s]+))`
 
   const longAlt = LONG_FLAGS.join('|')
-  const longRe = new RegExp(`(?:^|\\s)--(?:${longAlt})(?:=|\\s+)${val}`, 'g')
+  const longRe = new RegExp(`(?:^|\\s)--(?:${longAlt})(?:=|\\s+)${VALUE}`, 'g')
   let m: RegExpExecArray | null
   while ((m = longRe.exec(command)) !== null) {
     const value = m[1] ?? m[2] ?? m[3] ?? ''
@@ -78,15 +101,12 @@ function fromCommand(command: string): CredentialUse[] {
     out.push({ kind: 'password_flag', masked: mask(value) })
   }
 
-  // Short `-p`: either `-p VALUE` (space) or `-pVALUE` (mysql, no space).
-  const shortRe = new RegExp(`(?:^|\\s)-p(?:\\s+${val}|([^\\s-][^\\s]*))`, 'g')
-  while ((m = shortRe.exec(command)) !== null) {
-    const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? ''
-    if (!value || value.startsWith('-')) continue
-    // `-p 445` / `-p 80,443` / `-p-` is an nmap port spec, not a password.
-    if (/^[\d,\-]+$/.test(value)) continue
-    out.push({ kind: 'password_flag', masked: mask(value) })
-  }
+  // A line that runs one of those programs is read one simple command at a
+  // time, so a `-p` of another command on the same line still counts. Every
+  // other line, an unreadable one included, is read whole, as before.
+  const segments = [...simpleCommands(command)]
+  const kept = segments.filter((s) => !SHORT_P_NOT_A_PASSWORD.has(programName(s.split(/\s+/).filter((w) => w !== ''))))
+  for (const text of kept.length === segments.length ? [command] : kept) fromShortP(text, out)
   return out
 }
 
