@@ -19,6 +19,7 @@ import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '.
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
+import { carryOverDoNotExport } from '../core/delivery/carry-over'
 import { restrictRedlogHome } from '../core/private-fs'
 import { restrictProjectDirs } from './project-dir-modes'
 import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../core/db/events'
@@ -821,6 +822,16 @@ function startProject(project: ProjectMeta): void {
     initDB(projectDir)
     restrictProjectDirs(projectDir)
     bindDBEngagement(config.engagement.id)
+    // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
+    // ruling 31). A failure keeps the table and the next open tries again; it
+    // does not fail the open.
+    try {
+      const carried = carryOverDoNotExport({ engagementId: opening.engagementId, operatorId: opening.operatorId })
+      if (carried && (carried.ids > 0 || carried.skipped > 0)) console.log(`[project] carried ${carried.ids} do-not-export marks onto the chain in ${carried.marks} mark rows${carried.skipped > 0 ? `; skipped ${carried.skipped} that name no row` : ''}`)
+    } catch (carryError) {
+      noteDbError('delivery-carry-over', carryError)
+      console.error('[project] do-not-export carry-over failed; the table stays and the next open retries:', carryError)
+    }
     startProjectResources(project, projectDir, config, opening)
     // Publish the shell identity only after synchronous initialization succeeds.
     writeSpoolIdentity(opening)

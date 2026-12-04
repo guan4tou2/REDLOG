@@ -24,9 +24,10 @@
 //
 // The roles, defined once:
 //
-//   delivery     a file under src/core/delivery/. Two today: marks.ts, which
-//                reads the project's marks, and load.ts, which reads every row
-//                at a basis to build `deliver`'s request. A file under that
+//   delivery     a file under src/core/delivery/. Three today: marks.ts, which
+//                reads the project's marks, load.ts, which reads every row
+//                at a basis to build `deliver`'s request, and carry-over.ts,
+//                which moves an old project's side table onto the chain. A file under that
 //                path must have this role, and no file outside it may.
 //   exit         reads evidence in order to hand it to something outside the
 //                app: an export file, an API response, an extension. These are
@@ -396,6 +397,10 @@ const READERS: Record<string, ReaderEntry> = {
   'src/core/delivery/marks.ts': {
     role: 'delivery',
     why: 'reads the project\'s `system:delivery_mark` rows (queryEventsPage, the chained tier, paged to the end) so `deliver` can resolve the operator\'s marks before asking `deliveryOf` about any row; the writer in the same file goes through ingestEvent'
+  },
+  'src/core/delivery/carry-over.ts': {
+    role: 'delivery',
+    why: 'reads the old project\'s do_not_export side table (not the event log) and writes its ids as delivery marks, then drops it, once on open (ruling 31); it reads no evidence and hands nothing out'
   },
   'src/core/delivery/load.ts': {
     role: 'delivery',
