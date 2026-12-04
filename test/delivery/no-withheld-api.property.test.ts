@@ -1,12 +1,13 @@
-// Spec 077 T002, slice B1 — the API exits carry no withheld row (FR-091).
+// Spec 077 T002, slices B1 and B2a — the API exits carry no withheld row (FR-091).
 //
-// Five exits of the loopback API, each run against a generated project (the
+// Six exits of the loopback API, each run against a generated project (the
 // world and the oracle are in `no-withheld-world.ts`):
 //   - `events`     GET  /api/events
 //   - `search`     GET  /api/events/search?q=<a canary of the row>
 //   - `http-body`  GET  /api/http-body/<sha>
 //   - `har`        GET  /api/export/har
 //   - `bundle`     POST /api/export/bundle
+//   - `replay`     POST /api/terminal/replay
 //
 // RED until T016: none of them reads `system:delivery_mark` rows or asks about a
 // row with no confirmed target, so each carries rows the oracle withholds. Each
@@ -16,8 +17,10 @@
 // The `http-body` exit runs on worlds that hold at least one withheld sidecar
 // body (`withWithheldSidecar`): it serves nothing else.
 //
-// Not here yet, slice B2: `POST /api/terminal/replay`, and attachments following
-// their rows (T043).
+// The `replay` exit runs on recorded worlds (some rows are built-in terminal
+// commands with a cast file) that hold at least one withheld recorded row.
+//
+// Not here yet: attachments following their rows (T043), slice B2b.
 //
 // The server is started once. Each world is its own temp project: it is seeded,
 // opened with `configureApi` + `onApiProjectOpen` (which also swaps the token),
@@ -57,6 +60,10 @@ interface Exit {
   floor: (rows: DeliverableRow[]) => number
   /** The worlds this exit is run on, when not `worldArb(true)`. */
   worlds?: fc.Arbitrary<World>
+  /** Runs after `seedProject`, before the project is opened. */
+  prepare?: (world: World, dir: string) => void | Promise<void>
+  /** The world the positive control runs on, when not the shared one. */
+  control?: World
 }
 
 const bodyless = (world: World, i: number, row: DeliverableRow): string[] => W.secretsOf(world, i, row).filter((s) => s !== W.bodyText(i))
@@ -74,6 +81,12 @@ async function ok(call: Call, method: 'GET' | 'POST', route: string, status: num
 const withWithheldSidecar: fc.Arbitrary<World> = W.worldArb(true).filter((world) => {
   const own = W.oracle(world, W.buildRows(world))
   return world.rows.some((r, i) => r.body === 'sidecar' && W.isWithheld(own[i]))
+})
+
+/** A recorded world with at least one recorded row the oracle withholds. */
+const withWithheldRecorded: fc.Arbitrary<World> = W.recordedWorldArb.filter((world) => {
+  const own = W.oracle(world, W.buildRows(world))
+  return world.rows.some((_, i) => W.isRecorded(world, i) && W.isWithheld(own[i]))
 })
 
 const EXITS: Exit[] = [
@@ -131,6 +144,29 @@ const EXITS: Exit[] = [
       return W.filesUnder(reply.outDir).map((p) => fs.readFileSync(p).toString('latin1')).join('\n')
     },
     floor: (rows) => rows.length / 2
+  },
+  {
+    name: 'replay',
+    worlds: withWithheldRecorded,
+    control: W.asRecorded(W.everyExample(() => 'in', true)),
+    prepare: W.seedRecording,
+    carried: (world, i, row) => {
+      if (!W.isRecorded(world, i)) return []
+      const { command, stdout } = row.data as Record<string, unknown>
+      return [command, stdout].filter((v): v is string => typeof v === 'string')
+    },
+    read: async (world, rows, _refs, call) => {
+      const texts: string[] = []
+      for (const [i, row] of rows.entries()) {
+        if (!W.isRecorded(world, i)) continue
+        // 404 is what a withheld row may be answered with; it carries nothing.
+        const r = await call('POST', '/api/terminal/replay', JSON.stringify({ eventId: row.id }))
+        if (r.status !== 200 && r.status !== 404) throw new Error(`POST /api/terminal/replay answered ${r.status}: ${r.text.slice(0, 200)}`)
+        texts.push(r.text)
+      }
+      return texts.join('\n')
+    },
+    floor: (rows) => rows.filter((r) => r.agentType === 'shell' && r.data.subtype === 'command_end').length - 1
   }
 ]
 
@@ -142,6 +178,7 @@ async function exitBytes(exit: Exit, world: World): Promise<{ rows: DeliverableR
   let opened = false
   try {
     const { rows, refs } = await W.seedProject(world, dir)
+    await exit.prepare?.(world, dir)
     api!.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', operatorName: 'Primary' })
     api!.onApiProjectOpen()
     opened = true
@@ -164,17 +201,18 @@ async function exitBytes(exit: Exit, world: World): Promise<{ rows: DeliverableR
 // The database must open, and the server must be able to listen.
 const suite = sqlite.ok ? listen.describe : describe.skip
 
-suite('the API exits (Spec 077 T002 slice B1, T016)', () => {
+suite('the API exits (Spec 077 T002 slices B1 and B2a, T016)', () => {
   beforeAll(async () => { port = await api!.startApiServer(0) })
   afterAll(() => {
     api?.stopApiServer()
     fs.rmSync(FAKE_HOME, { recursive: true, force: true })
   })
 
-  const control = W.everyExample(() => 'in', true)
+  const shared = W.everyExample(() => 'in', true)
 
   for (const exit of EXITS) {
     it(`${exit.name} carries every row it should: positive control`, async () => {
+      const control = exit.control ?? shared
       const { rows, bytes } = await exitBytes(exit, control)
       let checked = 0
       rows.forEach((row, i) => {

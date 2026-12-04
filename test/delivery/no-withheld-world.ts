@@ -8,6 +8,8 @@
 // content of a withheld row in the bytes the exit wrote. This module holds what
 // they share: the generator, the rows, the oracle, the project writer and the
 // predicates. It has no `describe`, no `it` and no mock.
+// A recording is one asciinema file plus its `session_start` row; a recorded row is a
+// built-in terminal `command_end` whose `io` span points at its own line of that file.
 //
 // One owner ruling beyond FR-004's table is modelled: ruling 24 (spec 077 Q21),
 // a `system:scope_cleared` row goes with the host it names instead of taking the
@@ -52,7 +54,7 @@ export const ALL_HOSTS = [...IN_HOSTS, ...EXCLUDED_HOSTS, ...OUT_HOSTS]
 export type TargetChoice = 'in' | 'excluded' | 'out' | 'via-none' | 'unstamped'
 export const CHOICES: readonly TargetChoice[] = ['in', 'excluded', 'out', 'via-none', 'unstamped']
 export type BodyKind = 'inline' | 'sidecar'
-export interface WorldRow { example: Example; choice: TargetChoice; host: string | null; derivedFrom?: number; body?: BodyKind }
+export interface WorldRow { example: Example; choice: TargetChoice; host: string | null; derivedFrom?: number; body?: BodyKind; extra?: Record<string, unknown> }
 export interface WorldMark { decision: 'withhold' | 'deliver' | 'clear'; rows: number[] }
 export interface World { noScope: boolean; rows: WorldRow[]; marks: WorldMark[]; cleared: number[]; includeOutOfScope: boolean }
 
@@ -148,7 +150,7 @@ function canaryLeaves(value: unknown, i: number, next: () => number): unknown {
 }
 
 export function dataOf(world: World, i: number, sidecarRef?: BodyRef): Record<string, unknown> {
-  const { example, choice, host, derivedFrom, body } = world.rows[i]
+  const { example, choice, host, derivedFrom, body, extra } = world.rows[i]
   const source = structuredClone(example.row.data) as Record<string, unknown>
   delete source._ingest
   delete source._causes
@@ -166,6 +168,7 @@ export function dataOf(world: World, i: number, sidecarRef?: BodyRef): Record<st
     if (body === 'inline') data.response_body = { data: bodyText(i), encoding: 'text', size: bodyText(i).length }
     else data.response_body_ref = sidecarRef
   }
+  if (extra !== undefined) Object.assign(data, structuredClone(extra))
   if (choice === 'unstamped') return data
   data._ingest = { producer: derivedFrom !== undefined ? 'derived' : 'in-process', target_via: choice === 'via-none' ? 'none' : 'explicit' }
   if (derivedFrom !== undefined) data._causes = [`r${derivedFrom}`]
@@ -414,3 +417,71 @@ export function everyExample(choiceOf: (i: number) => TargetChoice, db: boolean)
     includeOutOfScope: false
   }
 }
+
+// ── a recording ─────────────────────────────────────────────────────────────
+
+export const RECORDING = { id: 'rec-1', terminal: 'term-1', file: 'rec-1.cast' }
+
+export const isRecorded = (world: World, i: number): boolean => world.rows[i].example.kind === 'shell:command_end'
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/** The cast file text, and the byte span of each recorded row's line in it. */
+export function castLayout(world: World): { text: string; spans: Map<number, { off: number; len: number }> } {
+  let text = '{"version":2,"width":80,"height":24,"timestamp":1700000000}\n'
+  const spans = new Map<number, { off: number; len: number }>()
+  let k = 0
+  world.rows.forEach((_, i) => {
+    if (!isRecorded(world, i)) return
+    const data = dataOf(world, i)
+    const line = JSON.stringify([k + 0.5, 'o', `$ ${str(data.command)}\r\n${str(data.stdout)}\r\n`]) + '\n'
+    spans.set(i, { off: Buffer.byteLength(text), len: Buffer.byteLength(line) })
+    text += line
+    k += 1
+  })
+  return { text, spans }
+}
+
+/** A copy in which every recorded row says it came from the recording. */
+export function asRecorded(world: World): World {
+  const { spans } = castLayout(world)
+  return {
+    ...world,
+    rows: world.rows.map((wr, i) => {
+      const span = spans.get(i)
+      if (span === undefined) return wr
+      return { ...wr, extra: { source: 'builtin-terminal', terminalId: RECORDING.terminal, recordingId: RECORDING.id, io: { stream: 'cast', off: span.off, len: span.len } } }
+    })
+  }
+}
+
+/** Call after `seedProject`: writes the cast file and its `session_start` row
+ *  (not a world row: no oracle, no canary). */
+export function seedRecording(world: World, dir: string): void {
+  const file = path.join(dir, 'casts', RECORDING.file)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, castLayout(world).text)
+  addExportEvent('events', 'rec-1-start', T0 - 1000, {
+    agentType: 'shell',
+    subtype: 'session_start',
+    data: { terminalId: RECORDING.terminal, recordingId: RECORDING.id, castPath: file, source: 'builtin-terminal', shell: 'zsh' },
+    targetId: null
+  })
+}
+
+const COMMAND_END_INDEXES = POOL.flatMap((e, i) => (e.kind === 'shell:command_end' ? [i] : []))
+
+/** 1 to 4 rows of a `db` world become built-in terminal commands. */
+export const recordedWorldArb: fc.Arbitrary<World> = fc.tuple(
+  worldArb(true),
+  fc.array(fc.record({ row: fc.nat(), example: fc.nat() }), { minLength: 1, maxLength: 4 })
+).map(([world, picks]) => {
+  const rows = world.rows.map((wr) => wr)
+  for (const p of picks) {
+    const i = p.row % rows.length
+    const example = POOL[COMMAND_END_INDEXES[p.example % COMMAND_END_INDEXES.length]]
+    const { body: _body, extra: _extra, ...rest } = rows[i]
+    rows[i] = { ...rest, example }
+  }
+  return asRecorded({ ...world, rows })
+})
