@@ -44,6 +44,15 @@
 // whether a value was replaced. `transitional-mask.ts` does this (plan D33), and
 // `replacementsOf` is asked only for a row that is delivered.
 //
+// ── The two id digests (FR-113) ─────────────────────────────────────────────
+//
+// The summary carries `selectedIdsSha256` and `stubIdsSha256`, the two fields
+// the delivery record's `result` takes from it: the ids of the rows that left,
+// and the ids of the chained rows whose stubs left in their place. Both are
+// taken by `idListSha256` (`record.ts`) over the ids sorted, so a delivery is
+// the same delivery whatever order its rows arrived in. A withheld logged row
+// is in neither: it has no stub (FR-042 item 5).
+//
 // ── Not in this slice ──────────────────────────────────────────────────────
 //
 // - Rules (FR-004 (3a) and (3b)).
@@ -52,13 +61,15 @@
 //   is done, in `state.ts` (`ownState`).
 // - FR-040's other summary fields: `unredactable`, `reclassified`,
 //   `policyVersion`, `rulesDigest`, `scopeSnapshot` and `mappingsDigest`. Each
-//   arrives with the slice that can compute it.
+//   arrives with the slice that can compute it. The two id digests are done
+//   (above); the record they go into is `record.ts`'s (T022).
 // - Reading rows or marks from the database. `load.ts` does that; this function
 //   is handed both.
 
 import type { EventTier } from '../db/event-types'
 import type { ScopePolicy } from '../scope-evaluator'
 import type { ParsedMark } from './selectors'
+import { idListSha256 } from './record'
 import { applyReplacements, type Replacements } from './transitional-mask'
 import { deliveryOf, resolveMarks, type DeliveryContext, type DeliveryRow, type DeliveryState, type MarkSummary } from './state'
 
@@ -97,6 +108,12 @@ export interface DeliverySummary {
   redacted: number
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
   marks: MarkSummary
+  /** The ids of every delivered row, both tiers, sorted by their UTF-8 bytes
+   *  and hashed (FR-113 `result.selectedIdsSha256`). */
+  selectedIdsSha256: string
+  /** The same over the ids of every withheld chained row — the rows a stub was
+   *  yielded for (FR-113 `result.stubIdsSha256`). */
+  stubIdsSha256: string
 }
 export type DeliveryItem<R> = DeliveredRow<R> | Stub | DeliverySummary
 
@@ -126,7 +143,9 @@ function summarise(
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>,
   includedOutOfScope: number,
   redacted: number,
-  marks: MarkSummary
+  marks: MarkSummary,
+  deliveredIds: readonly string[],
+  stubIds: readonly string[]
 ): DeliverySummary {
   const { chained, logged } = tiers
   return {
@@ -141,7 +160,9 @@ function summarise(
     includedOutOfScope,
     redacted,
     tiers,
-    marks
+    marks,
+    selectedIdsSha256: idListSha256(deliveredIds),
+    stubIdsSha256: idListSha256(stubIds)
   }
 }
 
@@ -162,12 +183,17 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
   const tiers = emptyTiers()
   let includedOutOfScope = 0
   let redacted = 0
+  // The two lists the record's digests are taken over. Ids, not rows: the rows
+  // themselves are yielded and must not be held on to.
+  const deliveredIds: string[] = []
+  const stubIds: string[] = []
 
   for (const row of request.rows) {
     const state = deliveryOf(row, context)
 
     if (state.state === 'deliver') {
       tiers[row.tier].delivered += 1
+      deliveredIds.push(row.id)
       if (state.reason === 'included-this-export') includedOutOfScope += 1
       const masked = applyReplacements(row, request.replacementsOf(row.id))
       if (masked.changed) redacted += 1
@@ -180,6 +206,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     countWithheld(tiers[row.tier].withheld, withheld)
     // A logged row has no chain position to hold (FR-042 item 5).
     if (row.tier === 'logged') continue
+    stubIds.push(row.id)
     const stub: Stub = {
       kind: 'stub',
       id: row.id,
@@ -190,5 +217,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, redacted, resolution.summary)
+  yield summarise(tiers, includedOutOfScope, redacted, resolution.summary, deliveredIds, stubIds)
 }

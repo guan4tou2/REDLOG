@@ -20,6 +20,7 @@
 // whether a row's kind is known, so there is no answer to pin.
 
 import { describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import {
   deliver,
   type DeliverableRow, type DeliveredRow, type DeliveryItem, type DeliveryRequest, type DeliverySummary, type Stub
@@ -239,7 +240,10 @@ describe('the stream: rows in the order given, one summary at the end', () => {
         chained: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } },
         logged: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } }
       },
-      marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 }
+      marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 },
+      // SHA-256 of no bytes: nothing left, and no stub left in its place.
+      selectedIdsSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      stubIdsSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
     })
   })
 })
@@ -399,6 +403,80 @@ describe('the logged tier has no chain, so it leaves no stub (FR-042 item 5)', (
     const summary = summaryOf(items)
     expect(summary.delivered).toBe(2)
     expect(summary.tiers.logged.withheld.outOfScope).toBe(1)
+  })
+})
+
+// ── The two id digests (FR-113) ───────────────────────────────────────────
+
+/** The digest as `record.ts` defines it, written out again here so the test is
+ *  a second answer and not a call of the function it checks: each id, sorted by
+ *  its UTF-8 bytes, followed by one LF byte, SHA-256, lowercase hex. */
+const digest = (ids: readonly string[]): string => {
+  const ordered = [...ids].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')))
+  return createHash('sha256').update(ordered.map((id) => `${id}\n`).join('')).digest('hex')
+}
+
+/** The same hash over the ids in the order given, with no sort: the other order
+ *  a byte sort could have produced, so a case can say which one was taken. */
+const digestInOrder = (ids: readonly string[]): string =>
+  createHash('sha256').update(ids.map((id) => `${id}\n`).join('')).digest('hex')
+
+describe('the summary carries the ids that left and the ids that were stubbed (FR-113)', () => {
+  it('`selectedIdsSha256` is over every delivered id, both tiers', () => {
+    const a = shellRow('a', IN)
+    const l = row({ id: 'l', targetId: IN, tier: 'logged' })
+    const summary = summaryOf(drain({ rows: [a, l] }))
+    expect(summary.selectedIdsSha256).toBe(digest(['a', 'l']))
+    expect(summary.stubIdsSha256).toBe(digest([]))
+  })
+
+  it('`stubIdsSha256` is over the withheld chained rows, and a withheld logged row is in neither', () => {
+    const a = shellRow('a', IN)
+    const b = shellRow('b', OUTSIDE)
+    const l = row({ id: 'l', targetId: OUTSIDE, tier: 'logged' })
+    const summary = summaryOf(drain({ rows: [a, b, l] }))
+    expect(summary.selectedIdsSha256).toBe(digest(['a']))
+    expect(summary.stubIdsSha256).toBe(digest(['b']))
+  })
+
+  it('the digests do not depend on the order the rows arrive in', () => {
+    const rows = [shellRow('c', IN), shellRow('a', OUTSIDE), shellRow('b', IN), shellRow('d', OUTSIDE)]
+    const forward = summaryOf(drain({ rows }))
+    const backward = summaryOf(drain({ rows: [...rows].reverse() }))
+    expect(backward.selectedIdsSha256).toBe(forward.selectedIdsSha256)
+    expect(backward.stubIdsSha256).toBe(forward.stubIdsSha256)
+    expect(forward.selectedIdsSha256).toBe(digest(['b', 'c']))
+    expect(forward.stubIdsSha256).toBe(digest(['a', 'd']))
+  })
+
+  it('an id that is not ASCII is sorted by its bytes, not by UTF-16 code units', () => {
+    // U+FFFF is EF BF BF in UTF-8 and sorts before U+1F600 (F0 9F 98 80); by
+    // UTF-16 code units the surrogate pair sorts first. The two orders give two
+    // digests, so this pins which one the summary takes.
+    const a = shellRow('\uFFFF', IN)
+    const b = shellRow('\u{1F600}', IN)
+    const summary = summaryOf(drain({ rows: [b, a] }))
+    expect(summary.selectedIdsSha256).toBe(digest(['\uFFFF', '\u{1F600}']))
+    expect(summary.selectedIdsSha256).not.toBe(digestInOrder(['\u{1F600}', '\uFFFF']))
+  })
+
+  it('the same id twice is hashed twice: the list is the caller’s', () => {
+    const a = shellRow('a', IN)
+    const summary = summaryOf(drain({ rows: [a, a] }))
+    expect(summary.selectedIdsSha256).toBe(digest(['a', 'a']))
+  })
+
+  it('a row that is `unanswered` is in no delivered id, and its stub says so', () => {
+    // Not in the snapshot, so no state can be reached for it: no content leaves,
+    // and `selectedIdsSha256` must not claim it did. It is still a chained row
+    // the recipient is told about, so it does leave a stub — the stub says
+    // `unanswered`, which is the one reason that is not a decision.
+    const ghost = shellRow('ghost', IN)
+    const a = shellRow('a', IN)
+    const summary = summaryOf(drain({ rows: [a, ghost], snapshot: [a] }))
+    expect(summary.withheld.unanswered).toBe(1)
+    expect(summary.selectedIdsSha256).toBe(digest(['a']))
+    expect(summary.stubIdsSha256).toBe(digest(['ghost']))
   })
 })
 
