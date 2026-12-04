@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelineMode } from './helpers'
+import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelineMode, answerPendingInDialog } from './helpers'
 
 // Spec 077 FR-046: a mark set in the window keeps the event AND the recording
 // that holds it out of the evidence bundle. The unit tests cover the plan and
@@ -234,6 +234,10 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
   test('the bundle carries the control recording and neither the mark nor its recording', async () => {
     test.setTimeout(180_000)
     await attempt(async () => {
+      // FR-027: the rows with no target are pending, and the operator answers
+      // them 交付 first. The marked command is excluded, not pending, so this
+      // does not deliver it.
+      await answerPendingInDialog(page)
       await page.getByTestId('export-confirm').click()
       await expect(page.getByTestId('export-completed')).toBeVisible({ timeout: 120_000 })
       const delivery = await page.evaluate(async () => {

@@ -142,14 +142,14 @@ function AttachmentList({ rows, onToggle, busy, t }: {
 }
 
 // Keep helpers at module scope so editing a policy does not remount controls.
-function PreviewRow({ label, value, warn, always }: {
-  label: string; value: number; warn?: boolean; always?: boolean
+function PreviewRow({ label, value, warn, always, testId }: {
+  label: string; value: number; warn?: boolean; always?: boolean; testId?: string
 }): JSX.Element | null {
   if (value === 0 && !always) return null
   return (
     <div className="flex justify-between text-xs px-3 py-0.5">
       <span className={warn ? 'text-amber-500' : 'text-redlog-text-dim'}>{label}</span>
-      <span className={`font-mono tabular-nums ${warn ? 'text-amber-500' : 'text-redlog-text'}`}>{value}</span>
+      <span data-testid={testId} className={`font-mono tabular-nums ${warn ? 'text-amber-500' : 'text-redlog-text'}`}>{value}</span>
     </div>
   )
 }
@@ -264,15 +264,15 @@ function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
             {q.sessions > 1 && (
               <span className="flex items-center gap-1.5 text-redlog-text-faint">
                 {t('export.questions.sessions', { count: q.sessions })}
-                <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onSplit(q.key)}>
+                <Button size="compact" level="quiet" type="button" data-testid="export-question-split" disabled={disabled} onClick={() => onSplit(q.key)}>
                   {t('export.questions.split')}
                 </Button>
               </span>
             )}
-            <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onAnswer(q.key, 'deliver')}>
+            <Button size="compact" level="quiet" type="button" data-testid="export-question-deliver" disabled={disabled} onClick={() => onAnswer(q.key, 'deliver')}>
               {t('export.questions.deliver')}
             </Button>
-            <Button size="compact" level="quiet" type="button" disabled={disabled} onClick={() => onAnswer(q.key, 'withhold')}>
+            <Button size="compact" level="quiet" type="button" data-testid="export-question-withhold" disabled={disabled} onClick={() => onAnswer(q.key, 'withhold')}>
               {t('export.questions.withhold')}
             </Button>
           </li>
@@ -303,7 +303,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
 }): JSX.Element {
   return (
     <div data-testid="export-inclusion">
-      <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always />
+      <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always testId="export-inclusion-inScope" />
       {counts.outOfScope > 0 && (
         <div className="flex items-center justify-between gap-3 text-xs px-3 py-0.5">
           <span className="text-amber-500">{t('export.inclusion.outOfScope')}</span>
@@ -319,16 +319,16 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
               />
               {t('export.inclusion.includeThisTime')}
             </label>
-            <span className="font-mono tabular-nums text-amber-500">{counts.outOfScope}</span>
+            <span data-testid="export-inclusion-outOfScope" className="font-mono tabular-nums text-amber-500">{counts.outOfScope}</span>
           </span>
         </div>
       )}
       {counts.unanswered > 0 ? (
         <>
-          <Button size="compact" level="quiet" type="button" aria-expanded={questionsOpen} onClick={onToggleQuestions}
+          <Button size="compact" level="quiet" type="button" data-testid="export-unanswered" aria-expanded={questionsOpen} onClick={onToggleQuestions}
             className="w-full justify-between !border-transparent !px-3 !py-0.5 !font-normal">
             <span className="text-amber-500">{t('export.inclusion.unanswered')}</span>
-            <span className="font-mono tabular-nums text-amber-500">{counts.unanswered}</span>
+            <span data-testid="export-inclusion-unanswered" className="font-mono tabular-nums text-amber-500">{counts.unanswered}</span>
           </Button>
           {questionsOpen && (
             <>
@@ -342,9 +342,9 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
           )}
         </>
       ) : null}
-      <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn />
-      <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn />
-      <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn />
+      <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
+      <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
+      <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
     </div>
   )
 }
@@ -684,8 +684,16 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                 <div className="flex items-center justify-between gap-3 text-redlog-text-dim"><span>{completion.format.toUpperCase()}</span><time>{formatDateTime(completion.completedAt, { seconds: true })}</time></div>
                 <code className="block break-all text-redlog-text">{completion.artifactPath}</code>
                 {completion.counts && <div data-testid="export-completed-counts">
-                  <PreviewRow label={t('export.preview.included')} value={completion.counts.included} />
-                  {withheld && <div data-testid="export-completed-withheld" className="px-3 py-0.5 text-amber-500">{withheld}</div>}
+                  <PreviewRow label={t('export.preview.included')} value={completion.counts.included} testId="export-completed-included" />
+                  {withheld && (
+                    <div
+                      data-testid="export-completed-withheld"
+                      data-out-of-scope={completion.counts.outOfScope - completion.counts.includedOutOfScope}
+                      data-unanswered={completion.counts.unanswered}
+                      data-operator-excluded={completion.counts.operatorExcluded}
+                      className="px-3 py-0.5 text-amber-500"
+                    >{withheld}</div>
+                  )}
                   {completion.counts.exchanges !== undefined && <div className="px-3">{t('export.exchanges', { count: completion.counts.exchanges })}</div>}
                   {(completion.counts.attachmentsIncluded ?? 0) > 0 && <PreviewRow label={t('export.preview.attachments')} value={completion.counts.attachmentsIncluded} />}
                 </div>}

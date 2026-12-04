@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import http from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
-import { makeTempHome, openView, expectAppBuild } from './helpers'
+import { makeTempHome, openView, expectAppBuild, answerPendingViaBridge } from './helpers'
 import { settledCaptionState, expectClearOfCaptionControls } from './caption-geometry'
 import { readCastSlice } from '../src/core/cast-slice'
 import { operationPairKey } from '../src/core/operation-pair-key'
@@ -345,6 +345,8 @@ test.describe('packaged app', () => {
       })
 
       await test.step('an evidence bundle exports and its bundled verifier passes', async () => {
+        // FR-027: the canary `echo` has no target, so it is pending until answered.
+        await answerPendingViaBridge(page, { format: 'bundle', subset: { kind: 'all' } })
         const plan = await page.evaluate(async () => window.redlog.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' } })) as { ok: boolean; plan?: { id: string } }
         expect(plan.ok).toBe(true)
         const done = await page.evaluate(async (id) => window.redlog.data.executeExportPlan({ planId: id }), plan.plan!.id) as { ok: boolean; artifactPath?: string; error?: string }
