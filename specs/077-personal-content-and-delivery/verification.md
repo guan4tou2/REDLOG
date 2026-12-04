@@ -554,6 +554,30 @@ CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到
 - 宣告排除的主機（`!10.0.0.99`）在勾「這次包含範圍外」時被交付：照條文字面實作並以一個案例釘住，Q20。
 - `verify:architecture` 看不到 `deliver` 有沒有呼叫者：它以識別字名稱比對，三個前端檔已經有同名的區域名稱。
 
+### 切片 4b：T013 的過渡遮蔽步驟，plan D33
+
+合併：[#1009](https://github.com/guan4tou2/REDLOG/pull/1009)，2026-12-04，merge commit `f72f8d69`。兩個提交：`d30673ca`（8 個檔，+367／−10；父提交是 `main` 的 `10cb0396`，取代 #1007 的 `3919db27`，差別只有 3 個 fixture 字串，RED 的第 6 點）與 `6b11dbea`（測試檔的收尾 6 行，RED 的第 7 點）。正式碼多一個檔 `src/core/delivery/transitional-mask.ts`（`applyReplacements`），`deliver.ts` 的請求多 `replacementsOf`，交付的列與摘要多 `redacted`。`deliver` 沒有呼叫者，匯出沒有變。同一個提交寫了 spec 修訂 S24、plan D33 的修訂註記、tasks T013 與 T014 的註記。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（496 個原始檔，10 項 allowlist） |
+| `transitional-mask.test.ts`、`deliver.test.ts`、`unknown-data.test.ts` | 31、37、7 個案例 |
+| `test/delivery/`、`test/kinds/`、`test/redact-export.test.ts`（本機，一次執行） | 23 個檔通過；739 個測試通過、123 個預期失敗 |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 148 個檔：143 個通過、5 個略過；1986 個測試通過、146 個預期失敗、28 個略過 |
+| 換掉 fixture 字串之後 | 上面四列是在 `3919db27` 上執行的。之後只重跑這一片的三個測試檔：75 個通過 |
+| 與切片 4c 合在一起（本機，`main@8cbf517c` 加這一片的試合併樹，沒有推） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；`test/delivery/`、`test/kinds/`、`test/redact-export.test.ts` 24 個檔通過，782 個測試通過、123 個預期失敗 |
+| 與切片 4c、切片 5 合在一起（本機，`main@7affbc57` 加 `6b11dbea` 的試合併樹，沒有推） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；`test/delivery/`、`test/kinds/`、`test/redact-export.test.ts` 25 個檔通過，788 個測試通過、123 個預期失敗。CI 沒有一輪跑過含切片 5 的這個組合 |
+| 收尾修正之後（`6b11dbea`，本機，一次執行） | 四個 gate 通過（496 個原始檔，10 項 allowlist）；掃樹測試加 `test/delivery/`、`test/kinds/`、`test/redact-export.test.ts`：149 個檔，144 個通過、5 個略過；2000 個測試通過、146 個預期失敗、28 個略過 |
+| CI | `d30673ca`：8 個檢查通過，`unit (windows-latest)` 失敗 1 個案例（RED 的第 7 點）。`6b11dbea`：第一次執行 8 個通過（`unit (windows-latest)` 在內），`unit (macos-latest)` 失敗 1 個案例，在這個 PR 沒有動的 `test/mitm-request-body.test.ts`：Python fixture 撞上 helper 的 20 秒上限（那個案例 20,030 ms，`spawnSync` 的 `status` 是 `null`）。重跑失敗的那一格：通過。合併時 9 個檢查全部通過 |
+
+沒有涵蓋的：
+
+- 從資料庫讀列、註記與替代值，組出 request 的那一層。
+- writer、匯出計畫、API 路由與對話框（T014–T017）。匯出什麼時候切過去是 Q19。
+- 操作者資訊的清理（`scrubPii`）：plan D33 把它列為這一步的第三項。它作用在寫出的文字上（`EventFileWriter.write`），不是一列，所以留在 writer（T014）；S24 記下這一點，是協調者定的，不是裁定。
+- logged 層的列今天得不到替代值（RED 的第 2 點）：這一片沒有改變。
+- bundle 自己的替代值交換是否留下指標（RED 的第 5 點）：讀程式看到，沒有執行。
+
 ### 切片 4c：`resolveMarks` 的索引，T011、T013 的成本
 
 合併：[#1008](https://github.com/guan4tou2/REDLOG/pull/1008)，2026-12-04，merge commit `8cbf517c`。一個提交 `d0f7b350`（6 個檔，+747／−19）。正式碼改兩個檔：`selectors.ts`（`indexRows`、`candidateRows`）與 `state.ts`（`resolveMarks`）。同一個提交在 tasks T011 下加一則更新註記。
