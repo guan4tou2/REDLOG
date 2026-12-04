@@ -27,6 +27,13 @@ const allEvents = <T>(): Promise<T[]> =>
     redlog: { events: { query: (o: { limit: number }) => Promise<unknown[]> } }
   }).redlog.events.query({ limit: 1000 })) as Promise<T[]>
 
+// A derived row (scope_violation) takes the answer of the row it judged, so even
+// system rows are read through the app's query.
+const systemRows = (): Promise<Array<{ data?: Record<string, unknown> }>> =>
+  page.evaluate(() => (window as unknown as {
+    redlog: { events: { query: (o: { agentType: string; limit: number }) => Promise<unknown[]> } }
+  }).redlog.events.query({ agentType: 'system', limit: 200 })) as Promise<Array<{ data?: Record<string, unknown> }>>
+
 const count = async (): Promise<number> => (await allEvents<unknown>()).length
 
 const setRecording = async (on: boolean): Promise<void> => {
@@ -135,17 +142,14 @@ test.describe.serial('recording pause semantics', () => {
     // host, now that recording is on, does raise the scope row.
     await post('shell', { subtype: 'command_start', command: 'curl https://out-of-scope.example.com' })
     await expect.poll(async () => {
-      const now = await fetch(`${base}/api/events?agent_type=system&limit=200`, { headers: { authorization: `Bearer ${token}` } })
-        .then((r) => r.json()) as { events: Array<{ data?: Record<string, unknown> }> }
+      const now = { events: await systemRows() }
       return now.events.filter((e) => e.data?.subtype === 'scope_violation').map((e) => e.data?.distance)
     }, { timeout: 5000 }).toEqual(['excluded'])
   })
 
   test('the pause/resume rows name their origin', async () => {
     // UI path (the toggle above went through the preload bridge).
-    const rows = async (): Promise<Array<{ data?: Record<string, unknown> }>> =>
-      fetch(`${base}/api/events?agent_type=system&limit=200`, { headers: { authorization: `Bearer ${token}` } })
-        .then((r) => r.json()).then((j: { events: Array<{ data?: Record<string, unknown> }> }) => j.events)
+    const rows = systemRows
 
     const uiToggles = (await rows()).filter((e) => String(e.data?.subtype).startsWith('recording_'))
     expect(uiToggles.length, 'the earlier UI toggles should be logged').toBeGreaterThan(0)
