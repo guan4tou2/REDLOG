@@ -41,25 +41,27 @@
 // first caller that can produce that many: T018's "every row of the current
 // filter" selection.
 //
-// ── Nothing here is wired to a surface ─────────────────────────────────────
+// ── Where it is called from ────────────────────────────────────────────────
 //
-// No IPC channel, no preload method, no UI control calls either function yet.
-// The transitional answer (tasks T010) is that the mark is written by the main
-// process through the same write point the operator's markers use
-// (`src/main/ipc/markers.ts`, `ingestEvent`), which is the door below. Both
-// names are in `scripts/architecture-allowlist.json` until their callers land:
-// the exclusion control (T018) for the writer, and the loader that builds
-// `deliver`'s request (T013, T014) for the reader.
+// The inspector's 「不匯出」 toggle (ruling 28, Q25) writes through
+// `writeDeliveryMark` and asks `isExcluded` for its state, both over the
+// `delivery:*` IPC channels in `src/main/ipc/data-export.ts`. The mark is
+// written through the same write point the operator's markers use
+// (`src/main/ipc/markers.ts`, `ingestEvent`), which is the door below. The
+// reader's other caller is the loader that builds `deliver`'s request (T013,
+// T014); its name is in `scripts/architecture-allowlist.json` until that lands.
 
 import { ingestEvent } from '../ingest'
 import { queryEventsPage } from '../db/event-queries'
 import { getReadonlyDB } from '../db/index'
 import type { ExportSnapshot } from '../export-plan'
-import type { RedLogEvent } from '../db/event-types'
+import { rowToEvent, type RedLogEvent } from '../db/event-types'
+import { judgingRow, type JudgingRow } from './judging-row'
 import {
   isDeliveryMark, parseMark, parseSelector,
   type MarkDecision, type MarkReason, type ParsedMark, type Selector
 } from './selectors'
+import { deliveryOf, resolveMarks, type DeliveryRow } from './state'
 
 /** What a caller asks for. The stored row is built from this and from nothing
  *  else: there is no `note`, because nothing in Phase 1 or 2 writes one. */
@@ -222,4 +224,68 @@ export function deliveryMarkSince(basis: ExportSnapshot): boolean {
     'SELECT 1 AS found FROM events WHERE agent_type = ? AND subtype = ? AND rowid > ? LIMIT 1'
   ).get('system', 'delivery_mark', basis.chainedMaxRowId)
   return row !== undefined
+}
+
+/** Rows per `IN (...)` list. SQLite's variable limit is far higher; this keeps
+ *  one statement small. */
+const ID_CHUNK = 500
+
+/** The rows with these ids, either tier, cut down to what the judging code
+ *  reads. Two statements per chunk of ids (chained, then logged), each an
+ *  `id` primary-key lookup. */
+function judgingRowsById(ids: readonly string[]): JudgingRow[] {
+  const db = getReadonlyDB()
+  const out: JudgingRow[] = []
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const chunk = ids.slice(i, i + ID_CHUNK)
+    const list = chunk.map(() => '?').join(',')
+    for (const [table, tier] of [['events', 'chained'], ['events_logged', 'logged']] as const) {
+      const rows = db.prepare(`SELECT *, rowid AS _row FROM ${table} WHERE id IN (${list})`)
+        .all(...chunk) as Array<Record<string, unknown>>
+      for (const row of rows) out.push(judgingRow(rowToEvent({ ...row, tier })))
+    }
+  }
+  return out
+}
+
+/** Whether the marks, as they stand now, withhold this row as
+ *  `operator-excluded` (FR-008): the answer `deliveryOf` gives, so a `withhold`
+ *  on a command's `command_end` is also the answer for its `command_start`.
+ *
+ *  It reads the marks and the rows they can reach the asked row through, and
+ *  nothing else: the system marks (`readDeliveryMarks`), then in one pass by
+ *  `id` the asked row and every row an `ids` selector names, then — only when
+ *  the asked row is a derived row — its source. A selector that matches on the
+ *  row's own fields (`command_id`, `flow_ids`, `terminal`, …) is asked about the
+ *  asked row itself. No statement scans `events` whole, and the project is never
+ *  loaded: one click stays cheap on a large project.
+ *
+ *  Scope plays no part: only `operator-excluded` is reported, and a row that is
+ *  withheld for another reason, or not withheld, is `false`. */
+export function isExcluded(eventId: string): boolean {
+  const marks = readDeliveryMarks()
+  const named = new Set<string>([eventId])
+  for (const entry of marks) {
+    const selector = entry.understood ? entry.mark.selector : entry.selector
+    if (selector?.t === 'ids') for (const id of selector.ids) named.add(id)
+  }
+  const rows = judgingRowsById([...named])
+  const asked = rows.find((row) => row.id === eventId)
+  if (asked === undefined) return false
+
+  const byId = new Map<string, DeliveryRow>(rows.map((row) => [row.id, row]))
+  const causes = asked.data._causes
+  const sourceId = Array.isArray(causes) && typeof causes[0] === 'string' ? causes[0] : undefined
+  if (sourceId !== undefined && !byId.has(sourceId)) {
+    for (const row of judgingRowsById([sourceId])) byId.set(row.id, row)
+  }
+
+  const answer = deliveryOf(asked, {
+    scope: { targets: [], excludeTargets: [] },
+    includeOutOfScope: false,
+    isCleared: () => false,
+    marks: resolveMarks(marks, [...byId.values()]),
+    sourceOf: (id) => byId.get(id)
+  })
+  return answer.state === 'withhold' && answer.reason === 'operator-excluded'
 }

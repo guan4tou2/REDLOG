@@ -145,18 +145,6 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     expect(ids.has('ch6')).toBe(true)
   })
 
-  it('answers isDoNotExport for either row of the command, and for no other', () => {
-    start('s7', 'c7', 'cat /root/secret.txt', 1000)
-    end('e7', 'c7', 'cat /root/secret.txt', 1100)
-    start('s8', 'c8', 'ls', 1200)
-    end('e8', 'c8', 'ls', 1300)
-    dne.toggleDoNotExport('e7')
-    expect(dne.isDoNotExport('s7')).toBe(true)
-    expect(dne.isDoNotExport('e7')).toBe(true)
-    expect(dne.isDoNotExport('s8')).toBe(false)
-    expect(dne.isDoNotExport('e8')).toBe(false)
-  })
-
   it('toggles the pair as one: a marked pair clears from either row, an unmarked one marks one row', () => {
     // Marked on the end, toggled from the start: the pair clears.
     start('s9', 'c9', 'whoami', 1000)

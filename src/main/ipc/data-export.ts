@@ -12,7 +12,7 @@ import { getProjectDir, getReadonlyDB } from '../../core/db/index'
 import { createHash } from 'node:crypto'
 import type { EventFileMetadata } from '../../core/export-events-file'
 import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
-import { deliveryMarkSince } from '../../core/delivery/marks'
+import { deliveryMarkSince, isExcluded, writeDeliveryMark } from '../../core/delivery/marks'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
 
@@ -78,6 +78,31 @@ export function registerDataExportIpc(
   // Folders the operator picked in the system dialog this session. Only these
   // can be named as an export destination.
   const approvedDestinations = new Set<string>()
+
+  // The inspector's 「不匯出」 toggle (ruling 28): on writes a `withhold` mark for
+  // the row, off writes a `clear`. The reply is the state the marks now give,
+  // not the one asked for; null when nothing was written.
+  ipcMain.handle('delivery:setExcluded', (_e, eventId: unknown, excluded: unknown) => {
+    const engagementId = ctx.getCurrentEngagementId()
+    const operatorId = ctx.getCurrentOperatorId()
+    if (!ctx.getActiveProject() || !engagementId || !operatorId
+      || typeof eventId !== 'string' || eventId === '' || typeof excluded !== 'boolean') return null
+    try {
+      writeDeliveryMark({
+        decision: excluded ? 'withhold' : 'clear',
+        reason: 'operator-excluded',
+        selector: { t: 'ids', ids: [eventId] }
+      }, { engagementId, operatorId })
+      return isExcluded(eventId)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('delivery:isExcluded', (_e, eventId: unknown) => {
+    if (!ctx.getActiveProject() || typeof eventId !== 'string' || eventId === '') return false
+    try { return isExcluded(eventId) } catch { return false }
+  })
 
   ipcMain.handle('data:exportDestination', () => {
     const project = ctx.getActiveProject()

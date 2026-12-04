@@ -110,12 +110,6 @@ export function toggleDoNotExport(eventId: string): boolean {
   return true
 }
 
-/** True when the command `eventId` belongs to is marked, from either of its rows. */
-export function isDoNotExport(eventId: string): boolean {
-  const isMarked = getReadonlyDB().prepare('SELECT 1 FROM do_not_export WHERE event_id = ?')
-  return commandOf(eventId).rowIds.some((id) => !!isMarked.get(id))
-}
-
 /** Rows to leave out of an export: the marked rows, every row of a marked
  *  command, and the output of a marked command. */
 export function getDoNotExportIds(): Set<string> {

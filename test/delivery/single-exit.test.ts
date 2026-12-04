@@ -1243,6 +1243,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    it is no-event-content, below. ──────────────────────────────────────
   'artifacts:add': 'capture',
   'artifacts:addDropped': 'capture',
+  'delivery:setExcluded': 'capture',
   'marker:amend': 'capture',
   'marker:create': 'capture',
   'overlay:addMarker': 'capture',
@@ -1335,6 +1336,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'data:exportDestination': 'no-event-content:the default export folder path',
   'data:pickExportDir': 'no-event-content:a folder chosen in a dialog',
   'data:recentExport': 'no-event-content:the last export\'s receipt — artifact path, format, time, counts and availability, no rows',
+  'delivery:isExcluded': 'no-event-content:a boolean: whether the delivery marks withhold a row as operator-excluded, no rows',
   'data:revealExport': 'no-event-content:opens the file manager on an export artifact; the response is a boolean',
   'debug:reveal': 'no-event-content:reveals the debug log in the file manager',
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
@@ -1346,11 +1348,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:count': 'no-event-content:a count only (countEvents), no rows',
   'events:distinctAgentTypes': 'no-event-content:the distinct agent_type values — the names of source kinds such as shell and http, a vocabulary and not text from a row',
   'events:getCount': 'no-event-content:a count only (getEventCount), no rows',
-  'events:isDoNotExport': 'no-event-content:a boolean: whether a row is marked do-not-export',
   'events:matchIds': 'no-event-content:the ids that match a query, no rows',
   'events:span': 'no-event-content:the first and last timestamp of a match (spanEvents), no rows',
   'events:streamCompletion': 'no-event-content:stream-completion counts for a flow — saved, observed, missing — no rows',
-  'events:toggleDoNotExport': 'no-event-content:marks or unmarks a row in the do_not_export side table; the response is a boolean',
   'hookConfig:get': 'no-event-content:the shell hook config — excluded paths, no rows',
   'hookConfig:pickPath': 'no-event-content:a folder chosen in a dialog',
   'hookConfig:save': 'no-event-content:writes the hook config; the response is a boolean',
@@ -1440,15 +1440,11 @@ const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   'events:count': 'reads the event tables (countEvents); the response is a number',
   'events:distinctAgentTypes': 'reads the event tables (distinctAgentTypes); the response is the distinct agent_type values, the names of source kinds and not text from a row',
   'events:getCount': 'reads the event tables (getEventCount); the response is a number',
-  'events:isDoNotExport': 'reads the do_not_export table (isDoNotExport); the response is a boolean',
   'events:matchIds': 'reads the event tables (matchEventIds); the response is the ids that match a query, no rows',
   'events:span': 'reads the event tables (spanEvents); the response is the first and last timestamp of a match, no rows',
   'events:streamCompletion': 'reads the stream segments (queryStreamSegments); the response is saved, observed and missing counts for a flow, no rows',
   'loot:countIsPartial': 'reads the loot count (lootCountIsPartial); the response is a boolean, whether the count was truncated',
   'loot:getCount': 'reads the loot table (getLootCount); the response is a count of matches, no rows',
-
-  // A write whose response is only what the write produced.
-  'events:toggleDoNotExport': 'reads the do_not_export table (toggleDoNotExport); the response is a boolean',
 
   // The row it just created, read back to stamp the target on it.
   'marker:create': 'reads the cited row (queryEventById) to take its target; the response is the marker row it created'

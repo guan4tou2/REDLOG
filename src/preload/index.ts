@@ -175,17 +175,19 @@ const api: RedLogAPI = {
       ipcRenderer.on('events:new-batch', handler)
       return () => ipcRenderer.removeListener('events:new-batch', handler)
     },
-    toggleDoNotExport: (eventId: string) =>
-      ipcRenderer.invoke('events:toggleDoNotExport', eventId) as Promise<boolean | null>,
     setNote: (eventId: string, note: string) =>
       ipcRenderer.invoke('events:setNote', eventId, note) as Promise<EventNote | null>,
     getNote: (eventId: string) =>
       ipcRenderer.invoke('events:getNote', eventId) as Promise<EventNote | null>,
     annotatedIds: () => ipcRenderer.invoke('events:annotatedIds') as Promise<string[]>,
     attributionStats: () =>
-      ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>,
-    isDoNotExport: (eventId: string) =>
-      ipcRenderer.invoke('events:isDoNotExport', eventId) as Promise<boolean>
+      ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>
+  },
+  delivery: {
+    setExcluded: (eventId: string, excluded: boolean) =>
+      ipcRenderer.invoke('delivery:setExcluded', eventId, excluded) as Promise<boolean | null>,
+    isExcluded: (eventId: string) =>
+      ipcRenderer.invoke('delivery:isExcluded', eventId) as Promise<boolean>
   },
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) =>

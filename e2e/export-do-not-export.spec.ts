@@ -19,7 +19,7 @@ import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelin
 // into ONE mark whose anchor is the END row
 // (src/renderer/src/lib/timelineIntervals.ts:220), and the switch is written on
 // that row — but the mark is a statement about the command, so both rows are
-// left out of the bundle (src/core/db/do-not-export.ts). "The token is in no
+// left out of the bundle (src/core/delivery/marks.ts). "The token is in no
 // file" therefore also proves the `command_start` — which carries the same
 // command text — was left out, which is exactly what an unfinished start could
 // not show.

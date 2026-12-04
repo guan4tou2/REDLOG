@@ -127,6 +127,7 @@ function installBridge(): void {
       set: async (target: string | null) => ({ ok: true, target }),
       onChange: () => unsub
     },
+    delivery: { isExcluded: async () => false, setExcluded: async () => false },
     events: {
       query: async () => EVENTS,
       queryPage: async () => ({ items: EVENTS, hasMore: false, nextCursor: null }),
@@ -570,7 +571,6 @@ describe('renderer views render without throwing', () => {
   })
 
   it('closes Timeline details after locating from the kept Activity Reader', async () => {
-    window.redlog.events.isDoNotExport = async () => false
     const anchor = EVENTS[0] as unknown as RedLogEvent
     const snapshot = { chainedMaxRowId: 1, loggedMaxRowId: 0, takenAt: 1 }
     window.redlog.events.activityPage = async () => ({

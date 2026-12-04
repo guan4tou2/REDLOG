@@ -297,12 +297,16 @@ interface RedLogAPI {
     getById: (ids: string[]) => Promise<RedLogEvent[]>
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) => Promise<import('../../core/db/events').EventCausalChain>
     onNewBatch: (cb: (events: RedLogEvent[]) => void) => () => void
-    toggleDoNotExport: (eventId: string) => Promise<boolean | null>
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
-    isDoNotExport: (eventId: string) => Promise<boolean>
+  }
+  delivery: {
+    /** Writes a delivery mark for the row: `true` withholds it, `false` clears.
+     *  Resolves to the state the marks now give, or null when nothing was written. */
+    setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
+    isExcluded: (eventId: string) => Promise<boolean>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>

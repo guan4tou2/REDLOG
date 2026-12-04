@@ -594,7 +594,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (id) {
       // A late reply belongs to the event it was asked for, not the one
       // selected by the time it lands.
-      window.redlog.events.isDoNotExport(id)
+      window.redlog.delivery.isExcluded(id)
         .then((v) => { if (selectedRef.current?.id === id) setDneFlag(v) })
         .catch(() => { /* the switch stays off: unknown is not excluded */ })
     }
@@ -3135,7 +3135,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
               const id = selectedEvent.id
               // The switch moves only on the written value; null is a refusal.
               const failed = (detail?: string): void => { toast(t('timeline.doNotExportFailed'), { type: 'error', detail }) }
-              window.redlog.events.toggleDoNotExport(id)
+              window.redlog.delivery.setExcluded(id, !dneFlag)
                 .then((v) => {
                   if (v === null) { failed(); return }
                   if (selectedRef.current?.id === id) setDneFlag(v)
