@@ -166,19 +166,25 @@ function summarise(
   }
 }
 
-export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>): Generator<DeliveryItem<R>, void, void> {
-  // Once, before the first row: the marks resolved against every row they can
-  // reach, and the one context every row is asked about.
+/** The marks resolved against the snapshot, and the one context every row of
+ *  this request is asked about. `deliver` and `questionGroups` both use it. */
+export function deliveryContext<R extends DeliverableRow>(request: DeliveryRequest<R>): DeliveryContext {
   const resolution = resolveMarks(request.marks, request.snapshot)
   const byId = new Map<string, DeliveryRow>()
   for (const row of request.snapshot) byId.set(row.id, row)
-  const context: DeliveryContext = {
+  return {
     scope: request.scope,
     includeOutOfScope: request.includeOutOfScope,
     isCleared: request.isCleared,
     marks: resolution,
     sourceOf: (id) => byId.get(id)
   }
+}
+
+export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>): Generator<DeliveryItem<R>, void, void> {
+  // Once, before the first row: the marks resolved against every row they can
+  // reach, and the one context every row is asked about.
+  const context = deliveryContext(request)
 
   const tiers = emptyTiers()
   let includedOutOfScope = 0
@@ -217,5 +223,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, redacted, resolution.summary, deliveredIds, stubIds)
+  yield summarise(tiers, includedOutOfScope, redacted, context.marks.summary, deliveredIds, stubIds)
 }

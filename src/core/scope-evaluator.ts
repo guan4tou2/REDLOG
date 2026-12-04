@@ -192,6 +192,27 @@ function subnetOf(ip: string, prefix = 24): string | null {
   return `${(net >>> 24) & 0xff}.${(net >>> 16) & 0xff}.${(net >>> 8) & 0xff}.${net & 0xff}/${prefix}`
 }
 
+/** The net a host is grouped under when a question is asked about it: an
+ *  IPv4 address by its /24, an IPv6 address by its /64, a name by its
+ *  registrable domain. Anything else is its own group: a range
+ *  (`10.0.0.0/16`), an address list (`10.0.0.1-10`), the empty string.
+ *  Reads raw or normalised input. */
+export function hostGroupOf(subject: string): string {
+  const s = normalizeSubject(subject)
+  const v4 = subnetOf(s)
+  if (v4 !== null) return v4
+  const v6 = ipv6ToBigInt(s)
+  if (v6 !== null) {
+    const groups: string[] = []
+    for (let i = 0n; i < 4n; i++) groups.push(((v6 >> (112n - 16n * i)) & 0xffffn).toString(16))
+    return `${groups.join(':')}::/64`
+  }
+  // No top-level domain starts with a digit. A last label that does is not a
+  // name, and read as one it would be cut to its last two labels (`0.0/16`).
+  if (!/^[a-z]/.test(s.slice(s.lastIndexOf('.') + 1))) return s
+  return registrableDomain(s)
+}
+
 /** The subnets and registrable domains the adjacency rungs compare against.
  *  Derived from the allowlist alone, so a caller judging thousands of stored
  *  rows builds it once. */

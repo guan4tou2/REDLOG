@@ -196,6 +196,14 @@ function* simpleCommands(line: string): Generator<string> {
   if (text) yield text
 }
 
+/** The first simple command of a shell line, from its program on: past
+ *  assignments, reserved words and the wrappers `PREFIXES` knows. `null`
+ *  when the line cannot be read. */
+export function firstSimpleCommand(line: string): string | null {
+  for (const command of simpleCommands(line)) return command
+  return null
+}
+
 // The EXTRACTION MECHANISMS are generic, named strategies that live in core (a
 // shared library); the TOOL KNOWLEDGE — which command targets which host — is
 // declarative data that lives OUTSIDE core, in the bundled `builtin-tools` pack

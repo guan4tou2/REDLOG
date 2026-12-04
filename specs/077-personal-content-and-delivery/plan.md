@@ -227,6 +227,7 @@ type EffectiveScope = { hash /* scopeHash */, targets, excludeTargets,
 6. `file:<種類>`：截圖、artifact。
 7. `kind:<家族>`：其他。
 組依列數由多到少；「依終端機分開」把一組拆成 `<鍵>@<終端機>`。
+> **修訂（2026-12-04，spec 修訂 S29）**：實作的單位是操作，不是列（同一筆操作的 `ask` 列進同一組）。第 5 項的 `cmd:` 先用 `target-extractor.ts` 的 tokenizer 切出第一個簡單指令，再用 `terminal-class.ts` 的 wrapper 名單取程式名：兩套都用。第 0、2、3 項（`rule:`、`remote:`、`conflict:`）還沒有做。同數的組依鍵排。
 
 **量測**：`test/fixtures/delivery/engagement-a.ndjson`（2,000 列）與 `engagement-a-day2.ndjson`（+500 列），每列帶標註 `_label: deliver | exclude`（修訂 S4：原為 `work | personal`）。來源：以公開 walkthrough 的指令序列合成的行動（`nmap`、`curl`、`ssh`、`impacket`、AI 回合）穿插典型的不該交付的操作（`cd`、`ls`、`vim ~/notes`、瀏覽、`brew`），比例依擁有者描述的實際混合（約 30% 沒有目標）；擁有者自己的匿名化樣本若可取得，另以同一腳本在本機量測、不進 repo。`scripts/measure-delivery-questions.mjs` 以「每組依多數標註回答、勾以後一律」模擬操作者，印出：第一次回答數、第二次回答數、分組錯誤列數（組內少數標註的列數）。門檻見 SC-003。（修訂 S9）fixture 包含範圍外的 DNS 列與樞紐建立指令，它們現在依 `host:` 成組詢問；擁有者接受組變多的代價，三個數字照常印出，門檻是否需要調整由 T030 的第一次量測決定並記在本節。
 **被否決**：(a) 依終端機區段分組為主——一個終端機混著工作與私人，正是 R2 的前提；(b) 依指令類別（`command-class.json`）——它是執行方式（relay／pty／native），`vim` 與 `nc` 同為 native；(c) 推測「可能私人」的訊號——R7 已否決。
