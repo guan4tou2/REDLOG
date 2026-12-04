@@ -96,6 +96,27 @@ describe('ExportPlan domain contract', () => {
     expect(Object.isFrozen(first.request)).toBe(true)
   })
 
+  // FR-041: the fingerprint covers the delivery's basis. A plan worked out at
+  // another chain head, or with another "include out of scope this time", is
+  // another plan.
+  it('gives plans that differ only in their chain head, or only in includeOutOfScope, other fingerprints', () => {
+    const input = {
+      projectId: 'eng-1',
+      request: normalizeExportRequest({ format: 'json' }),
+      snapshot,
+      scopeFile: null, scopeFileState: 'none' as const,
+      scopeSnapshot: { targets: ['example.test'], excludeTargets: [], personalDomains: [] },
+      counts, delivery, chainHead: { id: 'row-1', hash: 'a'.repeat(64) },
+      selectedEventIds: ['a']
+    }
+    const fingerprint = (changes: Partial<typeof input>) => createExportPlan({ ...input, ...changes }, { id: 'p', now: 2000 }).fingerprint
+    expect(fingerprint({})).toBe(fingerprint({ chainHead: { id: 'row-1', hash: 'a'.repeat(64) } }))
+    expect(fingerprint({ chainHead: { id: 'row-2', hash: 'a'.repeat(64) } })).not.toBe(fingerprint({}))
+    expect(fingerprint({ chainHead: { id: 'row-1', hash: 'b'.repeat(64) } })).not.toBe(fingerprint({}))
+    expect(fingerprint({ chainHead: null })).not.toBe(fingerprint({}))
+    expect(fingerprint({ request: normalizeExportRequest({ format: 'json', includeOutOfScope: true }) })).not.toBe(fingerprint({}))
+  })
+
   it('expires plans, binds them to a project and permits one successful claim', () => {
     let now = 2000
     const registry = new ExportPlanRegistry({ now: () => now, maxPlans: 2 })

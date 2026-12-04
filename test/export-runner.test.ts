@@ -99,9 +99,9 @@ it('refuses an event file when the approved row count no longer matches', async 
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
 })
 // The planned bundle path (Export menu → data:executeExportPlan). The worker's
-// database is read-only and its snapshot is fixed, so the seal — the one
-// chained row an export writes — is inserted here, on main, at the worker's
-// request, and comes back as the bundle's last line.
+// database is read-only and its snapshot is fixed, so the seal — the chained row
+// a bundle export writes — is inserted here, on main, at the worker's request,
+// and comes back as the bundle's last line.
 it('seals a planned bundle built in the production worker, through main, and the recipient verifier accepts it', async () => {
   const before = (getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n
   const plan = buildExportPlan(project, { format: 'bundle' })
@@ -111,12 +111,19 @@ it('seals a planned bundle built in the production worker, through main, and the
   const result = await runExportTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: 'p', options: {
     snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds), attachments: plan.attachments,
     exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead },
     outRoot: path.join(dir, 'exports')
   }, attachmentDigest: plan.attachmentDigest })
   if (!('artifactPath' in result)) throw new Error('artifact missing')
   const lines = fs.readFileSync(path.join(result.artifactPath, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   const seal = lines.at(-1)
   expect(JSON.parse(seal.data).subtype).toBe('export_sealed')
+  // The planned bundle's seal carries the delivery record (ruling 26): the plan's
+  // own digests, the bundle's own export id, and no digest of a file outside it.
+  const sealed = JSON.parse(seal.data)
+  expect(sealed.delivery).toMatchObject({ v: 1, exportId: sealed.exportId, format: 'bundle', destination: 'folder',
+    result: { selectedIdsSha256: plan.delivery.selectedIdsSha256, stubIdsSha256: plan.delivery.stubIdsSha256 } })
+  expect(sealed.delivery.result).not.toHaveProperty('artifactSha256')
   expect(lines.map((r) => r.id)).not.toContain(late.id)
   // Main wrote exactly the seal (and the late row); the worker wrote nothing.
   expect((getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n).toBe(before + 2)
@@ -137,4 +144,62 @@ it('cancels a running event file after project switch and refuses it on a comple
   try { await expect(running).rejects.toThrow('project-changed') } finally { clearInterval(pulse) }
   await expect(runExportTask(events(), completed => { if (completed) throw new Error('policy-changed'); return true })).rejects.toThrow('policy-changed')
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+
+// A bundle that wrote other rows than the plan's summary names is refused before
+// its seal is written (ruling 26): the record never says more than what left.
+it('refuses a planned bundle whose written rows are not the ones the plan\'s summary names, and seals nothing', async () => {
+  const before = (getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n
+  const plan = buildExportPlan(project, { format: 'bundle' })
+  expect(plan.selectedEventIds).toContain('request')
+  await expect(runExportTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: 'p', options: {
+    snapshot: plan.snapshot, includeEventIds: new Set(), attachments: plan.attachments,
+    exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead },
+    outRoot: path.join(dir, 'exports')
+  }, attachmentDigest: plan.attachmentDigest })).rejects.toThrow('source-unavailable')
+  expect((getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n).toBe(before)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+
+// The seal of a json / ndjson / timeline / HAR export is written by the caller
+// through `beforePublish`, between the completion checks and publication
+// (Spec 077 S19 a).
+it('hands the staged file\'s digest to beforePublish once, before it is published, and publishes the same bytes', async () => {
+  const seen: Array<{ sha256: string; published: string[] }> = []
+  const result = await runExportTask(events(), undefined, ({ sha256 }) => {
+    seen.push({ sha256, published: fs.readdirSync(path.join(dir, 'exports')).filter((name) => !name.startsWith('.redlog-export-')) })
+  })
+  if (!('artifactPath' in result)) throw new Error('artifact missing')
+  expect(seen).toHaveLength(1)
+  expect(seen[0].published).toEqual([])
+  expect(seen[0].sha256).toBe(digest(result.artifactPath))
+})
+it('publishes nothing when beforePublish throws', async () => {
+  await expect(runExportTask(events(), undefined, () => { throw new Error('seal-failed') })).rejects.toThrow('seal-failed')
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('does not call beforePublish for a completion it refuses', async () => {
+  let calls = 0
+  await expect(runExportTask(events(), (completed) => { if (completed) throw new Error('policy-changed'); return true }, () => { calls++ })).rejects.toThrow('policy-changed')
+  await expect(runExportTask(har(), (completed) => !completed, () => { calls++ })).rejects.toThrow('project-changed')
+  expect(calls).toBe(0)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('fails when publication fails after the seal, and does not take the seal back', async () => {
+  let sealed = 0
+  await expect(runExportTask(events(), undefined, () => {
+    sealed++
+    // The staged file goes missing between the seal and the link.
+    const stage = fs.readdirSync(path.join(dir, 'exports')).find((name) => name.startsWith('.redlog-export-'))!
+    fs.rmSync(path.join(dir, 'exports', stage, 'events.part'))
+  })).rejects.toThrow()
+  expect(sealed).toBe(1)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('hands a HAR\'s digest to beforePublish too', async () => {
+  let sha = ''
+  const result = await runExportTask(har(), undefined, (artifact) => { sha = artifact.sha256 })
+  if (!('artifactPath' in result)) throw new Error('artifact missing')
+  expect(sha).toBe(digest(result.artifactPath))
 })

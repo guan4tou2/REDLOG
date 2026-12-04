@@ -330,8 +330,10 @@ describe('export plan IPC contract', () => {
       counts: { included: includeOutOfScope ? 1 : 0, outOfScope: 1, includedOutOfScope: includeOutOfScope ? 1 : 0, unanswered: 0 }
     })
     expect(resolved.plan.counts).toEqual(executed.counts)
-    const events = fs.readFileSync(path.join(executed.artifactPath, 'events.jsonl'), 'utf8')
-    expect(events.includes('local-screenshot')).toBe(includeOutOfScope)
+    // By row id, not by substring: the seal's delivery record names the chain
+    // head, which is this row, whether or not the row is in the bundle.
+    const ids = fs.readFileSync(path.join(executed.artifactPath, 'events.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).id as string)
+    expect(ids.includes('local-screenshot')).toBe(includeOutOfScope)
     // The bundle writer still decides the file (slice D3 rewrites it): it does not carry this one in either case.
     expect(fs.existsSync(path.join(executed.artifactPath, 'screenshots', 'local.jpg'))).toBe(false)
   })

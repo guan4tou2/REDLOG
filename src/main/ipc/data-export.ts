@@ -1,4 +1,4 @@
-import { runExportTask, type ExportTaskRunner } from '../services/export-runner'
+import { runExportTask, type BeforePublish, type ExportTaskRunner } from '../services/export-runner'
 import { dialog, shell, type IpcMain } from 'electron'
 import { RecentExportStore } from '../services/recent-export'
 import type { ExportDelivery } from '../../core/export-delivery'
@@ -15,6 +15,7 @@ import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportReque
 import { deliveryMarkSince, isExcluded, writeAnswerMarks, writeDeliveryMark } from '../../core/delivery/marks'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
+import { sealExportedFile } from '../../core/export-file-seal'
 
 function sanitizationRevision(): string {
   const hash = createHash('sha256')
@@ -197,10 +198,17 @@ export function registerDataExportIpc(
         if (sanitizationRevision() !== redactionRevision) throw new Error('source-unavailable')
         return true
       }
+      // The engagement the seal row is written under, for a bundle and for the
+      // record of a file export alike.
+      const engagementId = loadConfig(getProjectPath(project)).engagement.id
+      // The record of a json, ndjson, timeline or HAR export (ruling 25): the
+      // runner calls this once the file is complete and checked, before it is
+      // published.
+      const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(engagementId, plan, sha256)
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
       // written inside the read-only worker; only the artifact path comes back.
       const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline', metadata: EventFileMetadata | null): Promise<string> => {
-        const result = await runTask({ kind: 'events', project, plan, format, metadata, outDir: destination.dir }, deliveryAllowed)
+        const result = await runTask({ kind: 'events', project, plan, format, metadata, outDir: destination.dir }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid export result')
         return result.artifactPath
       }
@@ -211,12 +219,12 @@ export function registerDataExportIpc(
       } else if (plan.request.format === 'ndjson') {
         artifactPath = await deliverEvents('ndjson', null)
       } else if (plan.request.format === 'bundle') {
-        const cfg = loadConfig(getProjectPath(project))
-        const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: cfg.engagement.id, options: {
+        const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId, options: {
           scope: plan.scopeSnapshot,
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+          delivery: { summary: plan.delivery, chainHead: plan.chainHead },
           excludeAttachments: new Set(plan.request.excludeAttachments),
           attachments: plan.attachments,
           outRoot: destination.dir
@@ -230,7 +238,7 @@ export function registerDataExportIpc(
           snapshot: plan.snapshot,
           scope: plan.scopeSnapshot,
           includeEventIds: new Set(plan.selectedEventIds)
-        } }, deliveryAllowed)
+        } }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid HAR result')
         artifactPath = result.artifactPath
       } else if (plan.request.format === 'timeline') {

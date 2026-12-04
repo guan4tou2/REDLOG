@@ -88,6 +88,33 @@ function copy(src: string, name: string): string {
   fs.cpSync(src, dst, { recursive: true })
   return dst
 }
+/** The unsigned project's bundle with a `delivery` put into its seal row, which
+ *  is then re-hashed and re-listed as anyone holding the bundle could. `change`
+ *  gives the fields to override on a well-formed version 1 record, or a value to
+ *  put in place of it. */
+function sealWithDelivery(name: string, change: () => unknown): string {
+  const d = copy(B.bundle, name)
+  const list = rows(d)
+  const seal = list.at(-1)!
+  const data = JSON.parse(seal.data)
+  const record = {
+    v: 1, exportId: data.exportId, at: '2026-12-04T00:00:00.000Z', format: 'bundle', destination: 'folder',
+    basis: { chainHead: null, scopeVersion: null, includeOutOfScope: false },
+    result: {
+      delivered: { chained: 1, logged: 0 },
+      withheld: { chained: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }, logged: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } },
+      redacted: 0, selectedIdsSha256: sha(''), stubIdsSha256: sha('')
+    }
+  }
+  const changed = change()
+  data.delivery = changed !== null && typeof changed === 'object' ? { ...record, ...changed } : changed
+  seal.data = JSON.stringify(data)
+  rehash(seal)
+  writeRows(d, list)
+  relist(d, 'events.jsonl')
+  return d
+}
+
 function rawPubKey(): string {
   return crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64')
 }
@@ -419,6 +446,21 @@ const vectors: Vector[] = [
     const m = readManifest(d); m.bundleVersion = 5; writeManifest(d, m)
     return d
   } },
+  // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
+  // 1 is read; another version is not understood, and a record that names
+  // another export or another format is a seal mismatch.
+  { name: 'seal carrying a version 1 delivery record (unsigned, re-hashed)', expect: 'notAuthenticated',
+    build: () => sealWithDelivery('delivery-v1', () => ({})),
+    check: (ts) => expect(ts.seal).toBe('sealed') },
+  { name: 'seal whose delivery record is of an unknown version (unsigned, re-hashed)', expect: 'malformed',
+    build: () => sealWithDelivery('delivery-v2', () => ({ v: 2 })) },
+  { name: 'seal whose delivery record is not an object (unsigned, re-hashed)', expect: 'malformed',
+    build: () => sealWithDelivery('delivery-not-object', () => 'x') },
+  { name: 'seal whose delivery record names another export (unsigned, re-hashed)', expect: 'sealMismatch',
+    build: () => sealWithDelivery('delivery-other-export', () => ({ exportId: 'another-export' })),
+    check: (ts, py) => { expect(ts.problems.join('\n')).toContain('the delivery record names another export'); if (py) expect(py).toContain('the delivery record names another export') } },
+  { name: 'seal whose delivery record is of another format (unsigned, re-hashed)', expect: 'sealMismatch',
+    build: () => sealWithDelivery('delivery-other-format', () => ({ format: 'json' })) },
   { name: 'seal of an unknown seal version (unsigned, re-hashed)', expect: 'malformed', build: () => {
     const d = copy(B.bundle, 'seal-v2')
     const list = rows(d)

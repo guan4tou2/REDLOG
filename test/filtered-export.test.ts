@@ -682,14 +682,19 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
  expect(call('events:count', { filter })).toBe(3)
  expect(call('loot:getCount', {})).toBe(1)
 
- for (const subset of [{ kind: 'all' }, { kind: 'selection', projection: 'events', filter: { hidePersonal: true } }]) {
+ // Each export leaves a seal row (Spec 077 ruling 25), a system row that every
+ // later plan delivers: the second export carries the first one's.
+ const subsets = [{ kind: 'all' }, { kind: 'selection', projection: 'events', filter: { hidePersonal: true } }]
+ for (const [earlier, subset] of subsets.entries()) {
   const result = await resolve({ format: 'json', subset })
   expect(result.ok).toBe(true)
-  expect(result.plan.counts.included).toBe(3)
+  expect(result.plan.counts.included).toBe(3 + earlier)
   const written = await execute(result.plan.id)
   expect(written.ok).toBe(true)
-  expect(JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((e: { id: string }) => e.id).sort())
-   .toEqual(['cmd-1', 'http-1', 'loot-1'])
+  const sealIds = new Set((getDB().prepare("SELECT id FROM events WHERE subtype = 'export_sealed'").all() as Array<{ id: string }>).map((row) => row.id))
+  const ids = JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((e: { id: string }) => e.id) as string[]
+  expect(ids.filter((id) => !sealIds.has(id)).sort()).toEqual(['cmd-1', 'http-1', 'loot-1'])
+  expect(ids.filter((id) => sealIds.has(id))).toHaveLength(earlier)
  }
 })
 

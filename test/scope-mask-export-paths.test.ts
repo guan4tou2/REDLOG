@@ -128,12 +128,16 @@ describe.each(['json', 'ndjson', 'timeline'])('%s export', (format) => {
   })
 
   it('leaves every in-scope row exactly as recorded, and with includeOutOfScope every row exactly as recorded', async () => {
+    // An export leaves a seal row (Spec 077 ruling 25), a system row that every
+    // later export delivers; the rows asked about here are the recorded ones.
+    const recorded = (rows: ReturnType<typeof exportedRows>) => rows.filter((e) => stored.has(e.id))
     const closed = exportedRows(format, await exportText({ format }))
     const open = exportedRows(format, await exportText({ format, includeOutOfScope: true }))
-    expect(open).toHaveLength(stored.size)
-    for (const e of open) expect(JSON.stringify(e.data), e.id).toBe(stored.get(e.id))
-    expect(closed).toHaveLength(4)
-    for (const e of closed) expect(JSON.stringify(e.data), e.id).toBe(stored.get(e.id))
+    expect(recorded(open)).toHaveLength(stored.size)
+    expect(open.filter((e) => !stored.has(e.id)).every((e) => e.data.subtype === 'export_sealed'), 'only seals are added').toBe(true)
+    for (const e of recorded(open)) expect(JSON.stringify(e.data), e.id).toBe(stored.get(e.id))
+    expect(recorded(closed)).toHaveLength(4)
+    for (const e of recorded(closed)) expect(JSON.stringify(e.data), e.id).toBe(stored.get(e.id))
   })
 })
 

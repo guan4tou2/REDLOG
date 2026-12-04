@@ -20,6 +20,13 @@
 // re-run has one row fewer to deliver. Neither is a bug in this change and
 // neither is written as `it.fails`: they are what the code does.
 //
+// Case 6 is the gate itself, end to end: a real json export through the plan and
+// the worker writes its record into the chain, and the record read back from the
+// seal row is what a delivery re-run at the record's own `basis.chainHead`
+// gives — after more rows and another mark. The record holds a chain head and
+// no position in the logged tier (a logged row has none), so that tier is cut
+// at the plan's snapshot, which the record does not carry.
+//
 // Teardown order matters: ingesting an HTTP row opens `http-body-index.db`
 // beside the project database, and `closeDB()` does not close it. Windows
 // refuses to delete a directory holding an open file, so the index is closed
@@ -31,7 +38,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { requires } from '../helpers/requires'
 import type { DeliverySummary } from '../../src/core/delivery/deliver'
-import type { DeliveryBasis, DeliveryResult } from '../../src/core/delivery/record'
+import type { DeliveryBasis, DeliveryRecord, DeliveryResult } from '../../src/core/delivery/record'
+import type { ProjectMeta } from '../../src/core/project-manager'
 
 const sqlite = requires('better-sqlite3')
 
@@ -323,5 +331,61 @@ sqlite.describe('a delivery re-run at the same basis records the same thing (Spe
     // The chained tier is not what retention touches.
     expect(after.result.delivered.chained).toBe(before.result.delivered.chained)
     expect(after.basis).toEqual(before.basis)
+  })
+
+  // ── 6. the gate, end to end ───────────────────────────────────────────────
+
+  it('a real json export records what a re-run at its own chain head gives, after more rows and another mark', async () => {
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', `    - ${IN}`].join('\n'))
+    const project: ProjectMeta = { id: 'eng-1', name: 'record', path: dir, createdAt: 1, lastOpened: 1 }
+    command('cmd-in', IN)
+    command('cmd-out', OUT)
+    exchange('f-1', IN)
+    systemRow('session_start')
+    M.writeDeliveryMark(
+      { decision: 'withhold', reason: 'operator-excluded', selector: { t: 'command_id', commandId: 'cmd-in' } },
+      OP
+    )
+    getDB().pragma('wal_checkpoint(TRUNCATE)')
+
+    const { buildExportPlan } = await import('../../src/core/export-planning')
+    const { runExportTask } = await import('../../src/main/services/export-runner')
+    const { sealExportedFile } = await import('../../src/core/export-file-seal')
+    const plan = buildExportPlan(project, { format: 'json' })
+    const result = await runExportTask({ kind: 'events', project, plan, format: 'json', metadata: null, outDir: path.join(dir, 'exports') },
+      undefined, ({ sha256 }) => sealExportedFile('eng-1', plan, sha256))
+    if (!('artifactPath' in result)) throw new Error('artifact missing')
+
+    const seals = getDB().prepare("SELECT data FROM events WHERE agent_type = 'system' AND subtype = 'export_sealed'").all() as Array<{ data: string }>
+    expect(seals).toHaveLength(1)
+    const stored_ = (JSON.parse(seals[0].data) as { delivery: DeliveryRecord }).delivery
+    expect(stored_.basis.chainHead).not.toBeNull()
+    // The record is not trivial: both tiers delivered, something withheld.
+    expect(stored_.result.delivered.chained).toBeGreaterThan(0)
+    expect(stored_.result.delivered.logged).toBeGreaterThan(0)
+    expect(stored_.result.withheld.chained.operatorExcluded + stored_.result.withheld.chained.outOfScope).toBeGreaterThan(0)
+
+    // After the export: more rows of both tiers, and a mark that would withhold a
+    // row the export delivered.
+    command('cmd-in-2', IN)
+    exchange('f-2', IN)
+    M.writeDeliveryMark(
+      { decision: 'withhold', reason: 'operator-excluded', selector: { t: 'command_id', commandId: 'cmd-in-2' } },
+      OP
+    )
+
+    // The chain cut at the record's head; the logged tier at the plan's snapshot.
+    const headRow = getDB().prepare('SELECT rowid AS r FROM events WHERE id = ?').get(stored_.basis.chainHead!.id) as { r: number }
+    const cut = { ...plan.snapshot, chainedMaxRowId: headRow.r }
+    const { deliverySelection } = await import('../../src/core/export-planning')
+    const request = deliverySelection(plan.request, cut, plan.scopeSnapshot)
+    const items = [...D.deliver(request)]
+    const again = R.recordDelivery(request, items[items.length - 1] as DeliverySummary)
+
+    const { artifactSha256, ...rest } = stored_.result
+    expect(again.result).toEqual(rest)
+    expect(again.basis).toEqual(stored_.basis)
+    // The record also names the file that was published.
+    expect(artifactSha256).toMatch(/^[0-9a-f]{64}$/)
   })
 })

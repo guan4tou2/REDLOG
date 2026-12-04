@@ -12,6 +12,8 @@ import { queryEvents, loggedTierDigest } from './db/events'
 import { ingestEvent } from './ingest'
 import type { ExportCounts, ExportSnapshot, NormalizedExportRequest } from './export-plan'
 import { takeExportSnapshot } from './export-plan'
+import { deliveryRecord, idListSha256, type ChainHead } from './delivery/record'
+import type { DeliverySummary } from './delivery/deliver'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
 import { getSanitizedFields, countSanitizedEvents } from './sanitize'
@@ -174,6 +176,14 @@ export interface ExportBundleOpts {
    * changes cannot silently widen or narrow the bundle. */
   includeEventIds?: ReadonlySet<string>
   exportPlan?: { id: string; fingerprint: string; counts: ExportCounts; request?: NormalizedExportRequest }
+  /** What `deliver` said about the approved selection, and the chain head the
+   *  plan was worked out at. Given together with `includeEventIds` by the planned
+   *  path: the seal then carries FR-113's delivery record, and the export fails
+   *  (`source-unavailable`) when the rows it wrote are not the ones the summary
+   *  names. The direct bundle gives none and its seal has no `delivery` (Spec 077
+   *  rulings 25 and 26 leave `/api/export/*` to a later owner question). Not in
+   *  the manifest: the summary is the project's, the manifest is the bundle's. */
+  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null }
   /** Files the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: ReadonlySet<string>
   /** The approved preview's attachment rows, recorded in the manifest so a
@@ -327,6 +337,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   const snap = opts.snapshot
   const chainedBound = snap ? ' WHERE rowid <= ?' : ''
   let chainedRowCount = 0
+  /** The ids of every delivered row this export wrote, both tiers. */
+  const writtenIds: string[] = []
   const transformedEventIds: string[] = []
   const rowIter = db.prepare(
     `SELECT ${EXPORTED_EVENT_COLUMNS}
@@ -402,6 +414,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       // copied — one unreadable row does not turn the exclusion off.
     }
     writeEventLine(row)
+    writtenIds.push(eventId)
     lastDeliveredHash = (row.hash as string | null) ?? null
     chainedRowCount++
   }
@@ -456,6 +469,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       // and the body rule fails closed regardless.
     }
     fs.writeSync(loggedFd, JSON.stringify(row) + '\n')
+    writtenIds.push(eventId)
     loggedRowCount++
   }
   fs.closeSync(loggedFd)
@@ -889,10 +903,26 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // worker's read transaction cannot see it. Rows recorded between this
   // export's boundary and the seal are not in the bundle; the seal is exempt
   // from linking to the row before it, and says what it follows instead.
+  //
+  // A planned bundle's seal also carries FR-113's delivery record, from the
+  // plan's summary. The rows written are checked against that summary first, so
+  // the record never says more than what left (Spec 077 ruling 26): the writer
+  // walks the plan's ids, not `deliver`, and a selection that differs from the
+  // summary's refuses here, before the seal is written.
+  let delivery: ReturnType<typeof deliveryRecord> | undefined
+  if (opts.delivery) {
+    if (idListSha256(writtenIds) !== opts.delivery.summary.selectedIdsSha256) throw new Error('source-unavailable')
+    delivery = deliveryRecord(
+      { exportId, at: new Date().toISOString(), format: 'bundle', destination: 'folder' },
+      { chainHead: opts.delivery.chainHead, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
+      opts.delivery.summary
+    )
+  }
   const sealData = {
     subtype: SEAL_SUBTYPE,
     sealVersion: SEAL_VERSION,
     exportId,
+    ...(delivery ? { delivery } : {}),
     bundleVersion: BUNDLE_VERSION,
     manifestSha256: sealedManifestDigest(manifest as unknown as Record<string, unknown>),
     events: { count: chainedRowCount, bytes: eventsBytes, sha256: eventsHash.copy().digest('hex'), headHash: lastDeliveredHash },

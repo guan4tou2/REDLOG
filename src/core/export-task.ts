@@ -8,6 +8,7 @@ import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWr
 import { loggedTierDigest } from './db/events'
 import type { exportHar } from './har-export'
 import { writeApprovedHar } from './har-export-stream'
+import { deliveryBasis } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
 export type ExportTask =
@@ -26,8 +27,10 @@ export type ExportTaskResult = { plan: ExportPlan } | { validation: ReturnType<t
 
 /** Core-only kernel: production runs this against a worker-owned read-only DB.
  * Tests may inject this same kernel at the IPC seam without changing policy.
- * A bundle's seal is the one chained write an export makes; the worker passes
- * `sealWriter` to have main make it. In-process the default writes it here. */
+ * A bundle's seal is the one chained write the worker asks for; it passes
+ * `sealWriter` to have main make it, and in-process the default writes it here.
+ * A json / ndjson / timeline / HAR export is sealed by main after the worker has
+ * finished (export-runner.ts `beforePublish`), not by the kernel. */
 export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWriter } = {}): ExportTaskResult {
   if (task.kind === 'plan') return { plan: buildExportPlan(task.project, task.request, { splitGroups: task.splitGroups }) }
   if (task.kind === 'validate') return { validation: validateExportSources(task.project, task.plan) }
@@ -55,6 +58,7 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
   }
   const artifactPath = path.join(task.outDir, `redlog-${randomUUID()}.har`)
   if (!task.approvedPlan) throw new Error('HAR requires an approved plan')
-  writeApprovedHar(artifactPath, task.options, task.approvedPlan.delivery)
+  const { delivery, chainHead, request } = task.approvedPlan
+  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead, includeOutOfScope: request.includeOutOfScope }) })
   return { artifactPath }
 }

@@ -5,13 +5,14 @@ import { iterateSnapshotEvents } from './export-selection'
 import { createHarDocument, type exportHar } from './har-export'
 import { applyReplacements } from './delivery/transitional-mask'
 import type { DeliverySummary } from './delivery/deliver'
+import type { DeliveryBasis } from './delivery/record'
 import { getSanitizedFields } from './sanitize'
 import type { RedLogEvent } from './db/events'
 
 /** Planned HAR delivery retains flow metadata plus one flow, not all bodies and
  * the complete serialized HAR. Entry/partial-flow order and whitespace match
  * exportHar; selected IDs and snapshot bounds are never reconstructed from UI. */
-export function writeApprovedHar(file: string, opts: NonNullable<Parameters<typeof exportHar>[0]>, delivery: Omit<DeliverySummary, 'kind'>): void {
+export function writeApprovedHar(file: string, opts: NonNullable<Parameters<typeof exportHar>[0]>, delivery: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
   if (!opts.snapshot || !opts.includeEventIds) throw new Error('HAR requires an approved snapshot')
   type Meta = { req?: number; res?: number; first: number }
   const requests = new Map<string, Meta>(), responses = new Map<string, Meta>()

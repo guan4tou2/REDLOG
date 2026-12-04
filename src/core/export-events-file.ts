@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
 import { operatorPiiReplacements } from './operator-pii'
 import { deliver, type DeliverySummary } from './delivery/deliver'
+import { deliveryBasis, type DeliveryBasis } from './delivery/record'
 import { deliverySelection } from './export-planning'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
@@ -46,8 +47,9 @@ export class EventFileWriter {
   /** Close the envelope, carry the delivery summary (FR-045) and force the
    * bytes to disk. The caller owns the fd. The summary is the object `deliver`
    * yields without its `kind`; JSON and timeline put it under a top-level
-   * `delivery` after every other key, NDJSON writes it as a last line. */
-  end(summary: Omit<DeliverySummary, 'kind'>): void {
+   * `delivery` after every other key, NDJSON writes it as a last line. It also
+   * carries `basis`, the state the delivery was worked out from (FR-113). */
+  end(summary: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
     if (this.format === 'ndjson') this.write(JSON.stringify({ _delivery: summary }) + '\n')
     else {
       const tail = this.suffix.endsWith('\n}') ? this.suffix.slice(0, -2) : this.suffix
@@ -88,5 +90,5 @@ export function writeApprovedEvents(plan: ExportPlan, format: EventFileFormat, m
   if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
     || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
-  writer.end(summary)
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope }) })
 }
