@@ -1047,7 +1047,7 @@ PR：[#1029](https://github.com/guan4tou2/REDLOG/pull/1029)，草稿，2026-12-0
 | D6：回答怎麼計數 | 「交付」把那一組的列移到「範圍內」，「不交付」移到「已排除」（R30，`state.ts:290`）。回答的註記本身是會交付的鏈上列，所以「範圍內」與「總數」再多 1 |
 | D6：驗證 | 四個 gate 通過。沙箱外 210 個測試檔（掃樹測試、`test/delivery`、`test/extensions`、這次碰到的測試、所有呼叫 `buildExportPlan`／`resolveExportPlan` 或碰到 bundle 與附件的測試、連接埠與 PTY 檔）：204 個通過、6 個略過（pwsh、沒有建好的 renderer、效能測試），0 個失敗；3,076 個測試通過、152 個預期失敗 |
 
-「交付」的回答算進「範圍內」是協調者照 FR-031 的表格（「範圍內」＝`deliver` 的列）做的讀法，不是擁有者的裁定。US2 獨立測試 (c) 寫「『範圍內』或『已排除』不變而『交付』增」，兩處不一致；預覽沒有「交付」總數那一格，包含區段把「總數」分到各行，照 FR-031 才加得起來。已問擁有者，還沒有回答。
+「交付」的回答算進「範圍內」是協調者照 FR-031 的表格（「範圍內」＝`deliver` 的列）做的讀法，不是擁有者的裁定。US2 獨立測試 (c) 寫「『範圍內』或『已排除』不變而『交付』增」，兩處不一致；預覽沒有「交付」總數那一格，包含區段把「總數」分到各行，照 FR-031 才加得起來。已問擁有者，還沒有回答。後來的裁定（2026-12-05，裁定 30）：「交付」獨立一列，不併入「範圍內」；切片 D8 實作。
 
 沒有涵蓋的（這三片）：
 
@@ -1083,6 +1083,99 @@ PR：[#1029](https://github.com/guan4tou2/REDLOG/pull/1029)，草稿，2026-12-0
 - **Q19 的推論**（沒有設範圍的專案匯出 0 列）：還沒量。
 - **e2e**：只在 CI 跑，本機沒有跑。
 
+### 切換：切片 D5、D5b、D5c、D7b（T016、裁定 28、29）
+
+提交：`f9d6d30c`（D5）、`ac20f904`、`fa9235d8`、`0941bab3`（D5 的 CI 修正）、`dd62d9ba`（D5b）、`23902d78`（D5c）、`b3668e63`（D7b，16 檔 +125／−312）、`895427f2`（D5、D7b 的文件）。
+
+| 檢查 | 結果 |
+|---|---|
+| D5：API 的五個出口 | `GET /api/events`、`GET /api/events/search`、`GET /api/http-body/:sha`、`POST /api/terminal/replay`、`GET /api/export/har` 各自在路由裡呼叫 `deliver()`；`src/core/delivery/read-answer.ts` 放呼叫前後兩半（`requestForRows` 在讀完列之後才取快照，`collectDelivery` 收 `deliver` 產出的東西）。回應帶 `excluded`（兩層、四個理由合計）與 `delivery`（`{ basis, result }`）。讀取不寫鏈（plan D24）。被扣下的 body 或 `command_end` 回 404，跟不存在的一樣 |
+| D5：裁定 29 | `GET /api/export/har` 用計畫 HAR 的寫入器寫進私有暫存目錄，寫一列 `system:export_sealed`（`destination: 'api'`，帶那些位元組的 SHA-256），再送出；seal 寫不進去回 500、什麼都不送。`POST /api/export/bundle`（與 `redlog-cli export bundle`）的直接 bundle 在同樣的寫出 id 檢查之後 seal，帶 `delivery`。`DeliveryDestination` 拿掉 `'cli'`：伺服器分不出 CLI 與其他呼叫者 |
+| D5：刪除 | `exportHar`、`bodyDeliverableForExport`、`redact-export.ts`、`scope-sanitize.ts` 的範圍遮蔽（只留 `ScopeForSanitize` 介面）、`eventsToNdjson` 的遮蔽選項。四個測試檔跟著它們的對象刪除 |
+| D5：gate | `single-exit` 不再有「還沒接上」的清單；`EXIT_SERIALIZER_BASELINE` 9 → 8；`no-withheld-api.property` 的每個 API 出口都是一般的 `it`（預期失敗少 5 個） |
+| D5：測試的契約改變 | 經 API 讀回列的測試先回答那些列（沒有歸屬的列扣下，FR-112）。`api-http-body-scope` 的「沒有範圍，每個 body 都給」改成回答之前 404 |
+| D5：重新產生的 fixture | `basic-paths.golden.json`、provenance 與 depth 向量：直接 bundle 的 seal 多 `delivery`。depth bundle 逐列核對：只有 seal 那一列的 `data`（多一個鍵）、`hash`、`signature` 與跟著它的 manifest 檔改變，其他 8 列與 `events_logged.jsonl` 位元組相同 |
+| D5 的 CI | 四支 e2e 經 API 讀自己擷取的列，現在讀不到待確認的列（cli-smoke、command-io、recording-pause、terminal-enrollment）：`ac20f904` 讓測擷取的 spec 經 `window.redlog.events.query` 讀，測 API 或 CLI 的 spec 先回答。斷言沒有改。Windows 上一個 D5 新增的案例在序列化的 JSON 裡找含反斜線的路徑，`fa9235d8` 改成斷言解析後的值。`recording-pause:141`：`scope_violation` 列是推導列，跟它判斷的待確認列一起扣下，`0941bab3` 把那個檔的兩次 `system` 讀取也改成經 app 查詢 |
+| D5b：讀取的判斷範圍 | 四個讀取交給 `deliver` 的快照是被問的列、每列 `_causes[0]` 指到的列（一跳）、與兩者同一個 `operationKey` 的每一列（`closure.ts`、`loadClosureRequest`）。HAR 仍用整個專案：它的檔案帶 `summary.marks`，`selectorsUnresolvable` 要數全部。屬性測試（400 次）：`deliver` 對閉包的結果等於對整個專案的結果，只差那一個計數；資料庫測試：讀取層等於純函式的閉包 |
+| D5c：註記的讀取 | `readDeliveryMarks` 一句查詢，依 `subtype` 欄位走 `idx_events_agent_subtype_ts`，不再分頁走每一列 `system`。`subtype` 欄位與 `data` 由同一次鏈上寫入產生，補值用 `json_extract`，append-only trigger 禁止改兩者。基準在讀出之後套用：放進語句會讓查詢計畫改走 `idx_events_type`。測試：結果等於舊的分頁迴圈（四筆註記之間 530 列 `system`）；讀取只準備一句、查詢計畫沒有 SCAN；`export-plan-single-pass` 每個計畫少走一次 |
+| D7b：刪除 | `src/core/db/do-not-export.ts` 與 `CREATE TABLE do_not_export` 刪除；allowlist 10 → 8。黃金表 27 移除（剩 29 張）；種類表 #27 併入 `FOLDED`（審查文字接受）；種類字面值的基準 288 → 286、317 → 315（量到的值） |
+| D7b：凍結的集合 | 刪除之前，用舊程式印出側表對每個指令成對案例與 `operationKey` 案例給的答案；這些集合變成轉換後的期望值，所以註記涵蓋的至少是側表涵蓋的（FR-008、2026-12-03 的指令成對裁定）。轉換後每個案例照原樣通過。只測側表的案例（它的查詢計畫、bundle 旁邊的側表標記）刪除 |
+| D5 的最後一次執行（沙箱外） | 四個 gate（503 個原始檔，allowlist 10 項）；245 個測試檔：239 個通過、5 個略過、1 個失敗（depth 向量，還沒有重新產生）；3,708 個測試通過、147 個預期失敗。重新產生之後，讀向量與 golden 的 14 個檔：194 個測試通過、2 個預期失敗、0 個失敗 |
+| D5b（沙箱外） | 四個 gate；197 個目標檔加 `test/{kinds,extensions,alert,db,delivery}/`（56 個檔），0 個失敗，預期失敗 147 個 |
+| D5c（沙箱外） | 四個 gate；248 個檔，修正走訪次數之後 0 個失敗，預期失敗 147 個 |
+| D7b（沙箱外，`b3668e63` 的樹） | 四個 gate（503 個原始檔，allowlist 8 項）；249 個測試檔：243 個通過、6 個略過（pwsh ×3、git-bash、效能測試，以及 `bundle-requires`：它要完整的 `out/`，那個 worktree 沒有），0 個失敗；3,724 個測試通過、147 個預期失敗 |
+
+API 讀取的時間（6 萬列鏈上加 1 萬列 logged 的合成列，直接呼叫 handler，各 3 次，ms）：
+
+| | `GET /api/events?limit=100` | `limit=1000` | `/api/events/search?q=nmap` |
+|---|---|---|---|
+| D5 之前 | 1–8 | 12–17 | 69–108 |
+| D5（`f9d6d30c`） | 448–1,105 | 474–543 | 534–691 |
+| D5b（`dd62d9ba`） | 24–36 | 63–64 | 75–84 |
+| D5b 加 1 萬列 `system` | 290–452 | 320–383 | 384–591 |
+| D5c（`23902d78`）加 1 萬列 `system` | 25–68 | 88–98 | 100–119 |
+
+D5、D5b、D5c 對同一個專案回傳相同的 `count` 與 `excluded`。加了 1 萬列 `system` 是另一個專案，那兩行只互相比較（78／22、784／216、87／13，兩行相同）。
+
+### 切換：切片 D8、D9，Q19 與 CHK037（裁定 30、31；合併條件）
+
+提交：`5dfa355f`（D8，17 檔 +127／−15）、`2a023cf2`（D9，6 檔 +429／−3）。
+
+| 檢查 | 結果 |
+|---|---|
+| D8：「交付」一行（裁定 30） | `DeliverySummary.deliveredByDecision`：交付而理由是 `answer` 或 `rule` 的列，兩層合計，在 `deliver` 已知理由的地方計數。計畫的 `inScope` = `delivered - includedOutOfScope - deliveredByDecision`；對話框在「範圍內」之後多一行（`export-inclusion-byDecision`，zh-TW「交付」，en「Deliver」），數字為 0 時不顯示。介面不計算 |
+| D8：鏈上的紀錄不動 | `recordDelivery`／`DeliveryRecord` 沒有改；`basic-paths.golden.json`、depth、provenance 與 evidence 向量、`export-delivery-seal` 沒有重新產生就綠。`export-plan-golden.json` 每個案例多 `"deliveredByDecision": 0`，沒有一個既有的值改變（那個 fixture 沒有回答「交付」的列） |
+| D8：US2 (c) | `test/delivery/answer-groups.test.ts`：答一組「交付」，待確認減掉那一組的列數，「交付」加同樣的數，已排除與範圍外不動；再答另一組「不交付」，已排除加那一組的列數，「交付」不動；每一步各行加總等於總數。「範圍內」每寫一列註記加 1：回答的註記本身是鏈上的 `system` 列（修訂 S43 的註記） |
+| D8：RED | 寫入者回報，協調者沒有重做：三處各做突變再還原：`deliver.test.ts`（把每一列非「這次包含」的交付列都算進去：`expected 3 to be 1`）、`answer-groups.test.ts`（舊的 `inScope` 公式：`expected 11 to be 1`）、`export-preview-truth.test.tsx`（拿掉那一行） |
+| D8：檔案 | FR-045 的檔案帶整個 `DeliverySummary`，所以 json 的 `delivery`、NDJSON 的 `_delivery`、HAR 的 `_redlog.delivery` 多這個鍵。沒有 golden 釘住真實檔案的摘要位元組；兩個 verifier 不讀這個摘要的鍵 |
+| D8：`rule` | 今天沒有東西寫規則，所以沒有測試讓 `deliver` 回答 `rule`；型別與程式都允許 |
+| D8（沙箱外） | 四個 gate（503 個原始檔，allowlist 8 項）；498 個測試檔（所有規劃或執行匯出的測試、所有 renderer 測試、掃樹測試、`test/{kinds,extensions,alert,db,delivery}/`）：493 個通過、5 個略過（pwsh、git-bash、效能測試），0 個失敗；6,090 個測試通過、154 個預期失敗 |
+| D9：舊專案的標記搬上鏈（裁定 31） | `src/core/delivery/carry-over.ts` 的 `carryOverDoNotExport(who)`：沒有 `do_not_export` 表回 `null`；有就依 `rowid` 讀 `event_id`，每 `MAX_MARK_IDS` 個一列 `withhold`／`operator-excluded`／`ids` 註記（多於一列時共用 `batch`），與 `DROP TABLE` 在同一個交易；丟錯就整個回滾、清掉鏈頭與計數的快取、再丟出。不是非空字串的 id（`''`、`NULL`）不指向任何一列、選擇器也放不進去，略過並計數：否則一個這樣的 id 會讓每一次開啟都失敗、表裡其他標記都搬不上去（協調者的決定） |
+| D9：呼叫位置 | `startProject` 在 `bindDBEngagement` 之後、`startProjectResources` 之前，用開啟時的身分（`opening.engagementId`、`opening.operatorId`），在自己的 `try` 裡：失敗時 `noteDbError('delivery-carry-over', …)`，表留著，下次開啟再試，不讓開啟失敗。`ingest` 寫 `system` 列在那個時間點需要的（綁定的 engagement、入口、暫停狀態對 `system` 列不適用、事件匯流排）都已就緒；寫入者讀程式回報；協調者只讀了 `ingest` 開頭的 engagement 檢查；沒有在真的開啟流程裡跑過 |
+| D9：測試（`test/delivery/carry-over.test.ts`，17 案） | D7b 凍結的六個集合（指令成對兩案、`operationKey` 四種角色）把列放進舊表再搬，期望值是同一組字面值；一列表 → 一筆註記，`MAX_MARK_IDS + 1` 列 → 兩筆、依 `rowid`、同一個 `batch`；搬過一次表就不在、第二次 `null` 不寫；空表刪掉不寫；沒有表 `null`；另一個專案的 `who` 讓寫入被拒：丟錯、沒有註記、表完整、換對的 `who` 再搬；第二筆註記在資料庫被 `TEMP` trigger 拒絕：第一筆一起回滾、表的 5,001 列都在，拿掉 trigger 再搬，鏈驗證通過；`''` 與 `NULL`；匯出計畫把搬過的指令扣下、算進已排除、不在選取裡 |
+| D9：RED | 寫入者回報：拿掉略過的篩選，兩個略過的案例失敗、其餘的通過；還原後與備份比對沒有差異。協調者沒有重做這個突變 |
+| D9：開啟順序 | `stop-project-order` 的特徵測試與 golden 多一行 `carryOverDoNotExport(...)`（三處，手改，測試以手改的 golden 通過）；另一案讀 `src/main/index.ts`，確認呼叫在 `try` 裡、`catch` 呼叫 `noteDbError`。`single-exit` 把 `carry-over.ts` 登記為 `delivery` 讀取者，`EXIT_BASELINE` 不變 |
+| D9（沙箱外，疊在 D8 上） | 四個 gate（504 個原始檔，allowlist 8 項）；256 個測試檔：1 個失敗，`engagement-is-the-project`：它規定 `startProject` 只在兩處讀 `config.engagement.id`，第一版的呼叫多了一處；改用 `opening` 的身分後，讀 `src/main/index.ts` 的 45 個檔加 D9 的檔：42 個檔，566 個測試通過、7 個預期失敗、0 個失敗 |
+
+#### Q19：沒有設範圍的專案匯出什麼（合併條件第 4 項）
+
+探針（暫時的檔，複製進 `test/`、跑一次、刪掉；沙箱外，假的 `HOME`，不開連接埠：直接呼叫 API 的 handler），`5dfa355f`（D8）的樹。合成的 866 列：400 列有主機的 shell（200 個指令的開始與結束，`target_via: explicit`）、200 列沒有目標的 shell（`ls -la`，`none`）、150 列 logged 的 HTTP（`extracted`）、50 列 DNS（`none`）、50 列 AI 工具呼叫（`none`）、10 列標記、6 列 `system`（錄製開始與結束）。三種設定，各對 json、ndjson、timeline、HAR、bundle 解析計畫（全部），再讀 `GET /api/events?limit=1000` 與 `/api/events/search?q=nmap`：
+
+| 設定 | json／ndjson／timeline／bundle | HAR | `GET /api/events` | 搜尋 `nmap` |
+|---|---|---|---|---|
+| 沒有 `scope` 鍵（新專案） | 866 列中交付 16、待確認 850 | 150 列中交付 0、待確認 150 | `count` 16（標記 10、`system` 6）、`excluded` 850 | `count` 0、`excluded` 400 |
+| `scope` 的兩個清單都是空的 | 同上 | 同上 | 同上 | 同上 |
+| 設了範圍 `10.10.11.0/24`（對照） | 交付 566、待確認 300 | 交付 150 | `count` 566、`excluded` 300 | `count` 400、`excluded` 0 |
+
+結果：沒有設範圍時，**擷取到的列沒有一列交出去**（shell、HTTP、DNS、工具呼叫，850／850 待確認；HAR 0 列；搜尋 0 列）。交出去的 16 列是操作者的標記與錄製開始、結束的 `system` 列：FR-021 表的末列「標記、`system:*`」是 `deliver`／`in-scope`，不看範圍。所以 Q19 的推論「0 列」對擷取的列成立，對整個專案不是字面的 0：多出的 16 列照 FR-021 交付，不是缺陷。五種格式的數字相同；三處的 `deliveredByDecision` 都是 0（沒有回答）。對照組的 300 列待確認是沒有目標的 200 列 shell、50 列 DNS、50 列工具呼叫（FR-021「沒有確定的目標」→ `ask`）。
+
+#### CHK037：計畫解析的時間，交錯量測（合併條件第 5 項）
+
+同一支探針（6 萬列：5 萬列鏈上的 shell、1 萬列 logged 的 HTTP，列都帶戳記；範圍 `10.10.11.0/24`、`*.megacorp.htb`；json／全部；每次執行在行程內解析三次），沙箱外，`maxWorkers=1`。兩邊交錯跑三輪：`main`（`efc361d5`，切換之前）一次、分支頭（`2a023cf2`，D9）一次，再來一輪，讓兩邊在同樣的負載下。每一次執行前記 `uptime` 的負載（1／5／15 分鐘）：
+
+| 輪 | `main` 負載 | `main`（ms） | 分支頭負載 | 分支頭（ms） |
+|---|---|---|---|---|
+| 1 | 3.97／3.72／5.89 | 885／832／847 | 4.27／3.80／5.88 | 1,691／1,580／1,543 |
+| 2 | 6.01／4.19／5.97 | 877／815／840 | 5.34／4.13／5.92 | 1,593／1,572／1,591 |
+| 3 | 4.75／4.06／5.86 | 881／836／842 | 4.42／4.02／5.82 | 1,563／1,536／1,562 |
+
+| | 次數 | 中位數 | 最小–最大 | 語句執行次數 | 全表掃描 | 結果 |
+|---|---|---|---|---|---|---|
+| `main`（`efc361d5`） | 9 | 842 ms | 815–885 | 60,121 | 0 | 交出 60,000 列，其中 5,000 列遮蔽 |
+| 分支頭（`2a023cf2`） | 9 | 1,572 ms | 1,536–1,691 | 45,357 | 0 | 交出 45,000 列；扣下 5,000 列範圍外、10,000 列待確認 |
+
+每次解析多約 0.73 秒（約 1.87 倍），語句少 25%（逐列查詢只查交出的列）。多出來的是兩次走訪：判斷用的快照（D2，前一節量到約 +0.22 秒）與待確認時的問題組（D6，只在有待確認的列時走）；這是讀語句清單得到的，沒有逐片二分。T013 的註記要求：變慢到操作者看得出來時，先回報再合併。這組數字放進給擁有者的最終驗收結果。第一次交錯量測（同一天稍早）`main` 那一側缺 `out/main/export-worker.js`，三次都沒有跑起來，那一輪的分支頭數字（1,507–1,745 ms）不拿來比。
+
+#### 每個出口用同一個 `deliver()`（合併條件第 6 項）
+
+證據都是會失敗的測試，CI 每次都跑：
+
+- `test/delivery/single-exit.test.ts`：每一條 API 路由、每一個回傳事件內容的 IPC 頻道、每一個 CLI 子指令都有標籤；標 `deliver` 的處理區塊必須呼叫 `deliver()`，「尚未經 `deliver()`」的清單是空的（D5）。讀取原語只能出現在登記過的讀取者裡（`EXIT_BASELINE` 11、`EXIT_SERIALIZER_BASELINE` 8）。
+- `test/delivery/no-withheld.property.test.ts`：五種格式經 IPC 匯出，與 oracle 比對，被扣下的列一列都不在輸出裡。
+- `test/delivery/no-withheld-api.property.test.ts`：API 的五個出口同樣比對（D5 起都是一般的 `it`）。
+- `test/delivery/operation-unit.test.ts`：指令、HTTP 往返、WebSocket 連線、AI 工具呼叫各是一筆操作，扣下任一列整筆扣下，不會一半交付。
+- `test/delivery/closure.property.test.ts`：讀取只把閉包交給 `deliver`，結果與對整個專案相同（D5b）。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
@@ -1098,8 +1191,8 @@ Phase 1 全部合併之後的預期，還不是結果：
 | User-visible | yes（匯出對話框的包含區段、活動紀錄的一個鍵） |
 | Breaking | yes（`do_not_export` 表與相關 IPC 刪除；匯出請求的欄位改名；沒有相容層） |
 | Packaging affected | no（Phase 3 才是） |
-| CHANGELOG updated | no |
-| Upgrade note required | 待定（T020 刪表時決定） |
+| CHANGELOG updated | yes（2026-12-05，切換的那一則，含升級說明） |
+| Upgrade note required | yes：沒有設範圍的專案、2026-11-15 以前錄的列、沒有主機的指令，回答之前不交出；舊的「不匯出」標記第一次開啟時搬上鏈（裁定 31） |
 | Packaged smoke required | no（Phase 3 才是） |
 
 ## Gates

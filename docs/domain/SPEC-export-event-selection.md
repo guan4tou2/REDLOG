@@ -245,9 +245,13 @@ under this contract (unchanged by Spec 077).
 
 Until Spec 077's switch the mark was a row in a `do_not_export` side table, one
 per Event, paired only for shell commands, and the read routes returned marked
-Events. Slice D7b deleted the table and `src/core/db/do-not-export.ts`. A
-project made by an older build keeps its table, unread; the marks in it were
-not carried over (ruling 28).
+Events. Slice D7b deleted the table and `src/core/db/do-not-export.ts`. The
+first time the new build opens a project made by an older build, the marks in
+its table are written to the chain as `withhold` marks with the reason
+`operator-excluded` and an `ids` selector, the mark the inspector writes, and
+the table is dropped in the same transaction. A failed write keeps the table,
+and the next open tries again (ruling 31, slice D9; it replaces ruling 28's
+"not carried over").
 
 
 ## Projection verification boundary
