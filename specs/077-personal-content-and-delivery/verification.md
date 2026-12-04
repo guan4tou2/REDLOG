@@ -402,6 +402,58 @@ C1、C2 一次套上，一次執行：2 個失敗、41 個通過、3 個預期�
 4. **原始 grep 與量測的差距有來由。** `grep 'JSON.stringify('` 是 142 行、75 個檔；量測是 155 個呼叫點、76 個檔。差距：1 行在註解裡；7 行各有兩個呼叫；`canonicalStringify(` 6 個、`jsonStringify(` 1 個；第 76 個檔是只呼叫 `canonicalStringify(` 的 `bundle-verify.ts`。
 5. **FR-090 的這一句只有一句。** 量測單位（三個名字的呼叫點，按檔計數）與五種標籤是協調者定的，不是裁定；記在 tasks T001 的註記。
 
+### 切片 6：T010 的前半，`system:delivery_mark` 的列、寫入與讀取（[#1012](https://github.com/guan4tou2/REDLOG/pull/1012)，提交 `f7ef6835`）
+
+擁有者對 Q14 回覆「上鏈並交付」（[2026-12-04 的決定 §1](../../docs/records/2026-12-04/DECISIONS.md)，裁定 17）之後的第一片。新的正式碼檔是 `src/core/delivery/marks.ts`（`writeDeliveryMark`、`readDeliveryMarks`）；`state.ts` 與 `selectors.ts` 各改一處。兩個函式沒有呼叫者，沒有「舊行為」可以紅。RED 以突變為準，另加協調者的三支探針。
+
+寫手自己的 14 個突變各有案例失敗（抄自寫手的報告）。其中 4 個與下表的 C4、C15、C18、C20 相同，協調者跑過；另外 10 個沒有照報告重跑。
+
+協調者的 22 個。一次一個，各執行 `marks.test.ts` 與 `state.test.ts`，跑完從備份還原並比對雜湊：
+
+| 編號 | 突變 | 結果 |
+|---|---|---|
+| C1 | 讀取不加 `tier: 'chained'` | **存活**：今天沒有方法寫出一列 logged 層的註記，等價 |
+| C2 | 讀取倒著排 | 5 個案例失敗 |
+| C3 | 讀取不排序 | 3 個 |
+| C4 | 讀取先依 `createdAt` 排 | 2 個：兩個時鐘倒退的案例 |
+| C5 | 讀取只讀第一頁 | 1 個：`more than one page` |
+| C6 | 每一筆註記的 `order` 都是 0 | 6 個 |
+| C7 | 每一種決定都拿掉 `query` | 2 個 |
+| C8 | `withhold` 留著 `query` | 2 個 |
+| C9 | 拿掉 `query` 時連 `batch` 一起拿掉 | 1 個 |
+| C10 | id 上限差一（`>=`） | 1 個：`writes MAX_MARK_IDS ids` |
+| C11 | 寫成 `marker` 而不是 `system` | 18 個 |
+| C12 | 跳過「讀回去看得懂才寫」的檢查 | 1 個 |
+| C13 | 接受空的 `flow_ids` | 1 個 |
+| C14 | 接受空的 `ids` | 1 個 |
+| C15 | 沒有寫入時不丟例外 | 第一次**存活**；補一格之後 1 個失敗（下面第 4 點） |
+| C16 | 存呼叫者的選擇器物件，不存解析後的那一份 | **存活**：`parseSelector` 是封閉形狀的檢查加複製，兩者內容相同，等價 |
+| C17 | 每一列 `system` 都不問註記 | 2 個 |
+| C18 | 拿掉「註記列不問註記」 | 4 個 |
+| C19 | 已清除的註記列不算已清除 | **存活**：沒有案例。規格沒有說這兩條誰先（GREEN「沒有涵蓋的」） |
+| C20 | `isDeliveryMark` 不看 `agentType` | 1 個 |
+| C21 | `isDeliveryMark` 不看 subtype | 3 個 |
+| C22 | 讀取留下不是註記的列 | 1 個 |
+
+C1–C6、C15、C22 是在讀取函式最後一次改動之後跑的。C7–C14、C16–C21 是在那之前跑的；之後寫入函式只改了一段註解，`state.ts` 與 `selectors.ts` 沒有動，測試檔換了一個查詢字串（第 8 點）。
+
+三支探針（一個暫時的測試檔，跑完刪除，沒有提交）：
+
+- **P1，時鐘倒退。** 10:00 寫一筆 `withhold`，把系統時鐘調回 09:00，再寫一筆 `clear`。第一版讀回 `clear, withhold`，兩列的 `rowId` 是 1、2。改後讀回 `withhold, clear`。
+- **P2，真實形狀的值。** 隨機的 64 位十六進位主機雜湊與 UUID 形狀的 id 經過 `ingest` 之後與寫入時相同。
+- **P3，讀取的時間。** 5 萬列上鏈的 `system` 列加 100 筆註記，`readDeliveryMarks()` 連續三次：第一版 990、1187、1250 毫秒；最後的版本 471、608、635 毫秒。
+
+這一片發現的事：
+
+1. **讀取順序依賴時鐘。** 第一版讀兩層、依 `createdAt` 再 `rowId` 排序（P1）。「最新一筆註記為準」會選到較早寫的那一筆；反方向時，操作者最後扣下的列會被交付。改成只讀上鏈的那一層、只依 `rowId` 排序，兩格測試釘住。
+2. **一筆註記扣得下另一筆註記。** spec Edge Cases 寫 `system:delivery_mark` 一律交付；`deliveryOf` 沒有做（切片 3c 的 tasks T013 註記記過這個洞）。`ownState` 改成不拿任何註記問這一種列，四格測試在 `state.test.ts`。同一句條文列的另外兩種列今天沒有寫入者，沒有動。
+3. **一個種類比對藏在模組常數後面。** brief 只准多一個 `subtype === 'delivery_mark'`；讀取需要第二個，寫手改成比對常數，kind 字面值的棘輪數不到。寫手有回報。改成 `selectors.ts` 的 `isDeliveryMark`，讀取與狀態函式共用，棘輪照實計數（subtype 309 → 311，agent type 279 → 280）。
+4. **沒有寫入時的例外沒有測試。** C15 第一次存活。同一處的註解列了三個原因（重複、暫停、關閉的專案），對 `system` 列都不成立：`system` 不受暫停影響，2 秒的重複視窗只看帶 `command` 的 `shell` 與 `agent` 列。今天唯一的情況是 `who` 指的專案不是目前開啟的那一個（`ingest` 拒絕）。註解改成這一句，補一格測試。
+5. **讀取把每一列 `system` 列留在記憶體裡。** 改成逐頁篩掉不是註記的列。時間見 P3；它仍然跟著 `system` 列的總數走。
+6. **掃樹測試擋下一份清單。** `test/db/tier-classifier.test.ts` 列出每一種被寫入的列與它的 tier，新的這一種不在裡面。寫手只跑了被點名的檔，brief 也沒有點名這個檔；協調者跑掃樹測試時看到。全庫只有這個檔與 `test/kinds/` 讀種類盤點。
+7. **三處註解。** 一處把 plan D1 的理由接在擁有者的裁定後面，讀起來像裁定的內容；一處提到 brief；一處把讀取函式的呼叫者寫成 T018 的。都改了。
+8. **測試裡的查詢字串。** 三處用 `password` 當查詢字串。它不是憑證的形狀；換成 `login`，因為秘密掃描讀每一個提交，擋下一次的代價是換一個 PR。
+
 ## GREEN
 
 ### 切片一：T006–T008
@@ -633,6 +685,32 @@ CI 失敗的那兩次與這個變更無關，兩次的 log 相同（開檔讀到
 - 檔頭「這個掃描看不到的」那一段列的每一項：不用這三個名字組出的文字、別名與 callback、SQL 裡組的 JSON、把別人交來的值序列化的共用函式、`cli/`、`plugins/`、`hooks/`、`tools/`。
 - 這 9 個 `exit` 呼叫點要怎麼處理：T014、T016。
 - Windows 上的路徑：測試用 `repoRelative` 與正斜線，本機沒有在 Windows 上跑，由 CI 的 Windows 那一格驗證。
+
+### 切片 6：T010 的前半，`system:delivery_mark` 的列、寫入與讀取
+
+合併：[#1012](https://github.com/guan4tou2/REDLOG/pull/1012)，2026-12-04，merge commit `cbefed2f`。一個提交 `f7ef6835`（42 個檔，+1026／−21）。正式碼：新檔 `src/core/delivery/marks.ts`；`selectors.ts` 多 `isDeliveryMark`；`state.ts` 的 `ownState` 改一行；`eventTitle.ts` 一個分支，兩個語系各三個字串。其餘是測試、20 個 golden 與 `sql-answers.json`、allowlist、spec 的 Q14 列、tasks T010 與 T013 的註記、`docs/records/2026-12-04/DECISIONS.md` 與 records 索引的一列。兩個函式沒有呼叫者：今天的「不匯出」開關、每一種匯出、API 讀取都沒有變。
+
+| 檢查 | 結果 |
+|---|---|
+| 四個 gate | 通過（497 個原始檔，11 項 allowlist） |
+| `marks.test.ts`、`state.test.ts` | 36 個案例；63 個通過、4 個預期失敗 |
+| `test/db/tier-classifier.test.ts` | 20 個案例（138 種、22 logged、116 chained） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/`（本機，一次執行） | 153 個檔：148 個通過、5 個略過；2189 個測試通過、146 個預期失敗、28 個略過 |
+| 計數 | `KIND_COUNT` 137 → 138；subtype 比對 309 → 311；agent type 比對 279 → 280；golden 57 行新增、0 行刪除 |
+| CI | 9 個檢查全部通過，第一次執行：三格 unit、三格 e2e、兩個 install-smoke、秘密掃描 |
+
+沒有涵蓋的：
+
+- 呼叫者。沒有 IPC、沒有 preload、沒有介面寫註記（T018）；匯出與 API 讀取不讀註記（T013 的載入層、T014–T017）。切換的那一步與回答畫面一起合併：Q19 在這一片合併的同一天裁定（[2026-12-04 的決定 §2](../../docs/records/2026-12-04/DECISIONS.md)，裁定 18）。
+- `system:delivery_rule`：tasks T010 同一行列的另一種列。Q14 沒有問它，等它自己的問題。
+- 072 的登記表：還不存在。這一片做的是讓 `test/kinds/` 的盤點與 `tier-classifier` 的清單認得這一種列。
+- **讀取的成本**：`readDeliveryMarks` 走過每一列上鏈的 `system` 列（RED 的 P3）。接上呼叫者之前要有依 subtype 篩的讀取，或 FR-005 的投影。
+- 已清除的註記列（C19）：`ownState` 裡 FR-004 (1) 先於「一律交付」，沒有案例釘住；規格沒有說誰先，這一片沒有替它決定。
+- 分列：超過 5000 個 id 的選擇器被拒絕，FR-003 的 `batch` 分列沒有做（協調者定的，不是裁定；tasks T010）。
+- 寫手報告的突變裡有 10 個沒有重跑。
+- 探針的列是合成的；沒有對真的專案資料庫量。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+- 一處過時的註解：`deliver.ts` 檔頭的「Not in this slice」還寫三種系統列今天都不存在。`system:delivery_mark` 這一種已經有寫入函式，「一律交付」也做在 `state.ts`。合併後才看到；下一個動到那個檔的切片改。
 
 ## Operational Verification
 
