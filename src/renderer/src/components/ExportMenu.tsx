@@ -304,6 +304,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
   return (
     <div data-testid="export-inclusion">
       <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always testId="export-inclusion-inScope" />
+      <PreviewRow label={t('export.inclusion.byDecision')} value={counts.deliveredByDecision} testId="export-inclusion-byDecision" />
       {counts.outOfScope > 0 && (
         <div className="flex items-center justify-between gap-3 text-xs px-3 py-0.5">
           <span className="text-amber-500">{t('export.inclusion.outOfScope')}</span>

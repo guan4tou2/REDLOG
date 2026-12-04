@@ -24,7 +24,7 @@ const snapshot: ExportSnapshot = { chainedMaxRowId: 12, loggedMaxRowId: 7, taken
 const withheldNone = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
 const delivery: DeliverySummary = {
   kind: 'summary', delivered: 15, withheld: { ...withheldNone, operatorExcluded: 1, outOfScope: 2, unanswered: 1 },
-  includedOutOfScope: 0, redacted: 3,
+  includedOutOfScope: 0, deliveredByDecision: 0, redacted: 3,
   tiers: { chained: { delivered: 15, withheld: withheldNone }, logged: { delivered: 0, withheld: withheldNone } },
   marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 },
   selectedIdsSha256: 'a'.repeat(64), stubIdsSha256: 'b'.repeat(64)
@@ -35,6 +35,7 @@ const counts: ExportCounts = {
   inScope: 15,
   outOfScope: 2,
   includedOutOfScope: 0,
+  deliveredByDecision: 0,
   unanswered: 1,
   operatorExcluded: 1,
   cleared: 0,

@@ -122,10 +122,16 @@ sqlite.describe('question groups and the answer mark (Spec 077 T032)', () => {
     expect(planOf().questions).toEqual([])
   })
 
-  it('deliver writes one answer mark over the group, and the rows move from unanswered to in scope', () => {
+  /** The inclusion rows, which are disjoint and add up to what was examined (FR-031, ruling 30). */
+  const partition = (c: Plan['counts']): number =>
+    c.inScope + c.deliveredByDecision + c.outOfScope + c.unanswered + c.operatorExcluded + c.cleared
+
+  it('deliver writes one answer mark over the group, and the rows move from unanswered to Deliver, not to In scope', () => {
     seed()
     const before = planOf()
     const cd = group(before, 'cmd:cd').ids
+    expect(partition(before.counts)).toBe(before.counts.examined)
+    expect(before.counts.deliveredByDecision).toBe(0)
 
     expect(writeAnswerMarks(cd, 'deliver', who)).toBe(1)
     const rows = markRows()
@@ -135,17 +141,24 @@ sqlite.describe('question groups and the answer mark (Spec 077 T032)', () => {
     expect(rows[0].data.selector).not.toHaveProperty('batch')
 
     const after = planOf()
+    // US2 (c): Unanswered falls by the group's size, Deliver rises by the same
+    // number, and Excluded and Out of scope do not move.
     expect(after.counts.unanswered).toBe(before.counts.unanswered - cd.length)
-    // The mark is a chained row of the project, and it is delivered with the
-    // rows it answers for: one more row examined, one more in scope.
+    expect(after.counts.deliveredByDecision).toBe(before.counts.deliveredByDecision + cd.length)
+    expect(after.counts.operatorExcluded).toBe(before.counts.operatorExcluded)
+    expect(after.counts.outOfScope).toBe(before.counts.outOfScope)
+    // The mark is a chained `system` row of the project, delivered in scope with
+    // the rows it answers for: one more row examined, and the one row In scope
+    // gains. The answered rows themselves are not In scope.
     expect(after.selectedEventIds).toContain(rows[0].id)
     expect(after.counts.examined).toBe(before.counts.examined + 1)
-    expect(after.counts.inScope).toBe(before.counts.inScope + cd.length + 1)
+    expect(after.counts.inScope).toBe(before.counts.inScope + 1)
+    expect(partition(after.counts)).toBe(after.counts.examined)
     for (const id of cd) expect(after.selectedEventIds).toContain(id)
     expect(after.questions.map((q) => q.key)).toEqual(['cmd:ls'])
   })
 
-  it('not delivering the other group raises the excluded count by its rows', () => {
+  it('not delivering the other group raises the excluded count by its rows, and moves neither In scope nor Deliver', () => {
     seed()
     const before = planOf()
     const ls = group(before, 'cmd:ls').ids
@@ -153,7 +166,24 @@ sqlite.describe('question groups and the answer mark (Spec 077 T032)', () => {
     const after = planOf()
     expect(after.counts.operatorExcluded).toBe(before.counts.operatorExcluded + ls.length)
     expect(after.counts.unanswered).toBe(before.counts.unanswered - ls.length)
+    expect(after.counts.deliveredByDecision).toBe(before.counts.deliveredByDecision)
+    // The one row In scope gains is the withhold mark's own, as above.
+    expect(after.counts.inScope).toBe(before.counts.inScope + 1)
+    expect(partition(after.counts)).toBe(after.counts.examined)
     for (const id of ls) expect(after.selectedEventIds).not.toContain(id)
+  })
+
+  it('answering one group Deliver and the other not: each row stands in exactly one of the inclusion rows', () => {
+    seed()
+    const before = planOf()
+    expect(writeAnswerMarks(group(before, 'cmd:cd').ids, 'deliver', who)).toBe(1)
+    const middle = planOf()
+    expect(writeAnswerMarks(group(middle, 'cmd:ls').ids, 'withhold', who)).toBe(1)
+    const after = planOf()
+    expect(after.counts.unanswered).toBe(0)
+    expect(after.counts.deliveredByDecision).toBe(10)
+    expect(after.counts.operatorExcluded).toBe(before.counts.operatorExcluded + 4)
+    expect(partition(after.counts)).toBe(after.counts.examined)
   })
 
   it('a command recorded after the answer is asked about again, and only that one', () => {

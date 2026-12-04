@@ -70,13 +70,18 @@ export interface ExportCounts {
   exchanges?: number
   examined: number
   included: number
-  /** Delivered rows that are in scope, or were answered or ruled in. */
+  /** Delivered rows that are in scope by `deliver`'s own judgement: not the
+   *  rows the operator answered or ruled in (`deliveredByDecision`) and not the
+   *  out-of-scope rows included this time (`includedOutOfScope`). */
   inScope: number
   /** Rows out of scope, delivered or not: the same number whether or not the
    *  operator ticked "include out of scope". */
   outOfScope: number
   /** Out-of-scope rows delivered because this export includes them. */
   includedOutOfScope: number
+  /** Delivered rows the operator said yes to: a `deliver` answer, or a rule
+   *  (ruling 30). Disjoint from `inScope` and `includedOutOfScope`. */
+  deliveredByDecision: number
   /** Rows withheld because nobody has answered for them yet. */
   unanswered: number
   /** Rows withheld because the operator excluded them. */

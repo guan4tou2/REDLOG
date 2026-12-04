@@ -235,6 +235,7 @@ describe('the stream: rows in the order given, one summary at the end', () => {
       delivered: 0,
       withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 },
       includedOutOfScope: 0,
+      deliveredByDecision: 0,
       redacted: 0,
       tiers: {
         chained: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } },
@@ -554,6 +555,25 @@ describe('the summary counts what `deliveryOf` says, reason by reason (T009, FR-
     expect(summary.withheld.outOfScope).toBeGreaterThan(0)
     expect(summary.withheld.cleared).toBeGreaterThan(0)
     expect(summary.delivered).toBeGreaterThan(0)
+  })
+
+  it('`deliveredByDecision` counts the rows the operator answered or ruled in, and no other delivered row (ruling 30)', () => {
+    const t = mixedTable()
+    const summary = summaryOf(drain({ rows: t.rows, snapshot: t.snapshot, marks: t.marks, cleared: t.cleared }))
+    const counts = tally(t.rows, t.snapshot, t.marks, t.cleared)
+    expect(summary.deliveredByDecision).toBe(count(counts, 'deliver:answer') + count(counts, 'deliver:rule'))
+    // Not a comparison of zero with zero, and not the other reasons that deliver: the in-scope rows are
+    // delivered and are not in it, and neither are out-of-scope rows included this time.
+    expect(summary.deliveredByDecision).toBeGreaterThan(0)
+    expect(count(counts, 'deliver:in-scope')).toBeGreaterThan(0)
+    expect(summary.deliveredByDecision).toBeLessThan(summary.delivered)
+    const included = summaryOf(drain({ rows: t.rows, snapshot: t.snapshot, marks: t.marks, cleared: t.cleared, includeOutOfScope: true }))
+    expect(included.includedOutOfScope).toBeGreaterThan(0)
+    expect(included.deliveredByDecision).toBe(summary.deliveredByDecision)
+    // The three kinds of delivered row are disjoint and add up to `delivered`.
+    expect(included.delivered).toBe(
+      count(tally(t.rows, t.snapshot, t.marks, t.cleared, true), 'deliver:in-scope') + included.deliveredByDecision + included.includedOutOfScope
+    )
   })
 
   it('conserves every asked-for row, and the totals are the sums of the two tiers', () => {

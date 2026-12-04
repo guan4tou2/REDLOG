@@ -55,7 +55,7 @@ function installBridge(): void {
             capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: false, attachments: true },
             request: { ...request, format: 'bundle', subset: { kind: 'all' }, scopeOnly: false, scrubPii: false, includeOutOfScope: false },
             counts: {
-              examined: 6 + unanswered, included: 6, inScope: 6, outOfScope: 0, includedOutOfScope: 0,
+              examined: 6 + unanswered, included: 6, inScope: 6, outOfScope: 0, includedOutOfScope: 0, deliveredByDecision: 0,
               unanswered, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0,
               attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0
             },

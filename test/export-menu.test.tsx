@@ -13,7 +13,7 @@ function plan(included: number): ResolvedExportPlan {
     capabilities: { snapshot: true, boundedSubset: false, piiScrubbing: true, attachments: false },
     request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: false, scrubPii: true, excludeAttachments: [], includeAttachments: [] },
     counts: {
-      examined: included, included, inScope: included, outOfScope: 0, includedOutOfScope: 0,
+      examined: included, included, inScope: included, outOfScope: 0, includedOutOfScope: 0, deliveredByDecision: 0,
       unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0,
       attachmentsIncluded: 0, attachmentsMissing: 0,
       attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0

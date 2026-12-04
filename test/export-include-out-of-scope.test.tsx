@@ -31,7 +31,7 @@ function installBridge(outOfScope = 2, failResolve = false): void {
             request: { ...request, format: 'bundle', subset: { kind: 'all' }, scopeOnly: false, scrubPii: false, includeOutOfScope: request.includeOutOfScope === true },
             counts: {
               examined: 6 + outOfScope, included, inScope: 6, outOfScope,
-              includedOutOfScope: request.includeOutOfScope ? outOfScope : 0,
+              includedOutOfScope: request.includeOutOfScope ? outOfScope : 0, deliveredByDecision: 0,
               unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0,
               attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0
             }

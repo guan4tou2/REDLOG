@@ -1231,6 +1231,7 @@
   "export.preview.personalDropped": "Dropped (personal/local)",
   "export.preview.sanitized": "Events with content changed",
   "export.inclusion.inScope": "In scope",
+  "export.inclusion.byDecision": "Deliver",
   "export.inclusion.outOfScope": "Out of scope",
   "export.inclusion.includeThisTime": "Include this time",
   "export.inclusion.unanswered": "Unanswered",

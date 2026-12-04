@@ -16,7 +16,7 @@ function plan(request: ExportRequest, id = 'latest'): ResolvedExportPlan {
     scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['corp.test'], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 500, loggedMaxRowId: 400, takenAt: 1000 },
-    counts: { examined: 600, included: 600, inScope: 600, outOfScope: 0, includedOutOfScope: 0, unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0 },
+    counts: { examined: 600, included: 600, inScope: 600, outOfScope: 0, includedOutOfScope: 0, deliveredByDecision: 0, unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0 },
     attachments: []
   }
 }

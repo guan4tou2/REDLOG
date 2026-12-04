@@ -24,7 +24,7 @@ const plan = (over: Partial<ResolvedExportPlan> = {}): ResolvedExportPlan => ({
   capabilities: { snapshot: true, boundedSubset: false, piiScrubbing: true, attachments: false },
   request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: false, scrubPii: false, excludeAttachments: [], includeAttachments: [] },
   counts: {
-    examined: 120, included: 100, inScope: 100, outOfScope: 5, includedOutOfScope: 0,
+    examined: 120, included: 100, inScope: 100, outOfScope: 5, includedOutOfScope: 0, deliveredByDecision: 0,
     unanswered: 3, operatorExcluded: 12, cleared: 0, reclassified: 0, redacted: 2,
     attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0
   },
@@ -178,6 +178,24 @@ describe('the export preview shows only what the plan measured', () => {
     expect(full).toMatch(/Excluded\s*12/)
     expect(full).toMatch(/Cleared\s*4/)
     expect(full).toMatch(/Reclassified\s*1/)
+  })
+
+  // Ruling 30: rows the operator answered 交付 are their own row, not part of
+  // In scope, and the rows still add up to what was examined.
+  it('shows the Deliver row with its number when it has rows, after In scope, and not at 0', async () => {
+    await draw(plan({ counts: { ...plan().counts, examined: 120, included: 100, inScope: 92, deliveredByDecision: 8, outOfScope: 5, unanswered: 3, operatorExcluded: 12 } }))
+    const section = screen.getByTestId('export-inclusion').textContent ?? ''
+    expect(screen.getByTestId('export-inclusion-byDecision').textContent).toBe('8')
+    expect(screen.getByTestId('export-inclusion-inScope').textContent).toBe('92')
+    expect(section).toMatch(/In scope\s*92\s*Deliver\s*8/)
+    // The rows that are counted add up to what was examined: in scope + deliver + out of scope + unanswered + excluded.
+    const total = ['inScope', 'byDecision', 'outOfScope', 'unanswered', 'operatorExcluded']
+      .map((key) => Number(screen.getByTestId(`export-inclusion-${key}`).textContent)).reduce((a, b) => a + b, 0)
+    expect(total).toBe(120)
+    cleanup()
+    await draw(plan({ counts: { ...plan().counts, deliveredByDecision: 0 } }))
+    expect(screen.queryByTestId('export-inclusion-byDecision')).toBeNull()
+    expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
   })
 
   it('has no masking vocabulary left', async () => {

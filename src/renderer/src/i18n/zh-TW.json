@@ -1231,6 +1231,7 @@
   "export.preview.personalDropped": "丟棄（私人/本機）",
   "export.preview.sanitized": "內容已改寫的事件",
   "export.inclusion.inScope": "範圍內",
+  "export.inclusion.byDecision": "交付",
   "export.inclusion.outOfScope": "範圍外",
   "export.inclusion.includeThisTime": "這次包含",
   "export.inclusion.unanswered": "待確認",
