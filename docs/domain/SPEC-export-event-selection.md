@@ -203,54 +203,51 @@ for delivery. This preserves the byte offsets referenced by command events.
 An unsupported requested protection is an explicit preview failure. It must not
 fall back to a legacy export or produce a success state.
 
-### Exports through the local API (2026-12-03)
+### Exports and reads through the local API (Spec 077, 2026-12-05)
 
-Three API routes export without a plan. Each leaves out the Events a plan would
-leave out: the ones marked do-not-export, and the ones on a personal domain.
+Every export, planned or not, and the local API's reads hand out only what
+`deliver()` delivers (`src/core/delivery/`; `test/delivery/single-exit.test.ts`
+holds that no exit goes around it). The API side:
 
-- `POST /api/export/bundle` is the direct bundle path described above.
-- `GET /api/export/har` carries no do-not-export Event and none of its body.
-- `GET /api/http-body/<sha>` answers as the HAR export would deliver: a body is
-  served only when an Event that references it is delivered. A body that only
-  do-not-export, out-of-scope or personal Events reference answers 404, the
-  same response as a body that does not exist. A body shared with a delivered
-  Event is served.
+- `POST /api/export/bundle` is the direct bundle path described above, and
+  `GET /api/export/har` uses the planned HAR's writer. Both leave a
+  `system:export_sealed` row carrying the delivery record (ruling 29).
+- `GET /api/events`, `GET /api/events/search`, `GET /api/http-body/<sha>` and
+  `POST /api/terminal/replay` are reads: they answer with what is delivered,
+  an `excluded` count and the delivery record, and write nothing to the chain.
+  A withheld body or `command_end` answers 404, the same response as one that
+  does not exist; a body shared with a delivered Event is served.
+  `docs/api-reference.md` ("What the API hands out") has the answers.
 
-The mark is stored per Event, on the Event the operator pressed on. Three
-kinds of operation are more than one Event:
+The operator's exclusion is a `system:delivery_mark` on the chain with the
+reason `operator-excluded`. The inspector's 「不匯出」 switch writes a `withhold`
+mark when it is turned on and a `clear` mark when it is turned off (ruling 28).
+A mark is resolved per operation, not per Event (FR-008: `resolveMarks` in
+`src/core/delivery/state.ts`, keyed by `operationKey` in
+`src/core/activity-projection.ts`). Three kinds of operation are more than one
+Event:
 
-- **A shell command** is a `command_start` and a `command_end` with one
-  `command_id`, and both carry the command text. A mark on either leaves both
-  out of every export (owner ruling 9, 2026-12-03, record §9). The command's
-  output rows (`command_output` flagged `late` or `streamed`) go with them,
-  whether or not the command has finished; until 2026-12-03 they were left
-  out only once a marked `command_end` declared them, so a command marked
-  while it ran exported what it had already printed. The rows are found by
-  `command_id` alone: rows that share an id are left out together. The switch
-  follows the command, not the Event: it reads excluded on either Event when
-  either is marked, and pressing it then removes the mark from both. Until
-  that ruling the Timeline marked the `command_end` only and the
-  `command_start`, with the same text, was still exported.
-- **An HTTP exchange** is a request and a response with one `flow_id`, with
-  any streamed chunks and WebSocket messages on the same flow. A mark on one
-  leaves the others in every export, and the HAR keeps an entry for the flow
-  built from the Events that remain. The owner ruled on 2026-12-03 (record
-  §11, ruling 13) that the whole exchange is to be left out together, a
-  WebSocket connection included. That ruling is written into Spec 077
-  (FR-008) and is not implemented: this paragraph describes the code as it
-  is.
-- **An AI tool call** is a `tool_call` and a `tool_result` with one
-  `tool_use_id` inside one agent session. The mark is per Event here too
-  (read from the code: `getDoNotExportIds()` adds other rows only for a shell
-  command; not measured). The same record rules that the
-  call and its result are left out together (ruling 14), with the same
-  status: in Spec 077, not implemented.
+- **A shell command**: every shell row of the command's `command_id` —
+  `command_start`, `command_end` and its `command_output` rows, whether or not
+  the command has finished (owner ruling 9, 2026-12-03, record §9). A mark on
+  either row leaves the whole command out, and a `clear` on either row takes
+  the whole command back.
+- **An HTTP exchange**: the rows of one flow, streamed chunks and WebSocket
+  messages included (ruling 13).
+- **An AI tool call**: the `tool_call` and `tool_result` of one `tool_use_id`
+  (ruling 14).
 
-These are not exports under this contract, and they return do-not-export
-Events today: the read routes (`GET /api/events`, `GET /api/events/search`),
-`POST /api/terminal/replay`, and copying or saving the content of one Event
-from the window. Spec 077 FR-040 names the read routes and the replay as exits
-and routes them through delivery; that is not built.
+Any other row, and a row that lacks the identity its pairing needs, is an
+operation of its own.
+
+Copying or saving the content of one Event from the window is not an export
+under this contract (unchanged by Spec 077).
+
+Until Spec 077's switch the mark was a row in a `do_not_export` side table, one
+per Event, paired only for shell commands, and the read routes returned marked
+Events. Slice D7b deleted the table and `src/core/db/do-not-export.ts`. A
+project made by an older build keeps its table, unread; the marks in it were
+not carried over (ruling 28).
 
 
 ## Projection verification boundary

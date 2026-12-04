@@ -234,7 +234,7 @@
   5. `body_coverage`：body 與檔案搜尋的涵蓋計數（併入進行中的增量化，見 FR-046）。
   6. `kind_totals`：每層、每個種類、是否 housekeeping 的列數與首末時間；「已記錄總數」依 072 的 `counts.total` 加總，不另訂哪些種類計入。
   7. `target_totals`：每個正規化目標的列數、首末時間與顯示值（取代每次全表的 `aggregateTargets`）。
-- **FR-032** 存放：`body_coverage` 在 `http-body-index.db`；其他全部在 `derived.db`。既有的證據表（`events`、`events_logged`、`sanitized_events`、`do_not_export`、`event_notes`、`chain_anchors`、`operators`、`bookmarks`）不加欄位、不加 trigger、不被投影寫入。
+- **FR-032** 存放：`body_coverage` 在 `http-body-index.db`；其他全部在 `derived.db`。既有的證據表（`events`、`events_logged`、`sanitized_events`、`do_not_export`（2026-12-05 已隨規格 077 切片 D7b 刪除）、`event_notes`、`chain_anchors`、`operators`、`bookmarks`）不加欄位、不加 trigger、不被投影寫入。
 - **FR-033** 每個衍生檔與衍生表都可整個刪除而不損失證據：刪除後在背景依序重建，結果與刪除前相同。`derived.db` 不進 bundle、NDJSON、HAR 或任何匯出，也不進打包資源（測試斷言）。
 - **FR-034** `derived.db` 有一張 `projection_state(name, version, chained_cursor, chained_cursor_id, logged_cursor, logged_cursor_id, status, rebuilt_at)`。開啟時：某投影的 `version` 不符 → 只丟棄並重建該投影；檔案的 `user_version` 不符或無法開啟 → 整檔刪除重建。
 - **FR-035** 推進：寫入者每次 commit 後把 `CommitReceipt` 送給讀取服務（同一輪事件迴圈內的多個合併為一個）。`heavy` 執行緒在請求之間以有界切片推進投影：每片最多處理 2000 列或一個交易，推進與 `projection_state` 更新在同一個交易內。切片不得讓 chained 層的範圍判定在它判定的 logged 層列之前定案（plan D6 第 6 步）。
