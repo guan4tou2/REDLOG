@@ -11,8 +11,8 @@ import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { getProjectDir, getReadonlyDB } from '../../core/db/index'
 import { createHash } from 'node:crypto'
 import type { EventFileMetadata } from '../../core/export-events-file'
-import { ExportPlanRegistry, fingerprintValue, planSelectsAny, type ExportPlan, type ExportRequest } from '../../core/export-plan'
-import { getDoNotExportIds } from '../../core/db/do-not-export'
+import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
+import { deliveryMarkSince } from '../../core/delivery/marks'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
 
@@ -32,7 +32,7 @@ async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, pla
   if (ctx.getActiveProject()?.id !== project.id) throw new Error('project-changed')
   if (sanitizationRevision() !== revision) throw new Error('source-unavailable')
   if (fingerprintValue(loadConfig(getProjectPath(project))) !== plan.policyFingerprint) throw new Error('policy-changed')
-  if (planSelectsAny(plan, getDoNotExportIds())) throw new Error('policy-changed')
+  if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
   plans.put(plan)
   return plan
 }
@@ -133,7 +133,7 @@ export function registerDataExportIpc(
     // test that fails once in fourteen needs to know which of the three
     // source-unavailable checks it was (#344).
     try {
-      if (planSelectsAny(plan, getDoNotExportIds())) return { ok: false as const, error: 'policy-changed', check: 'do-not-export' }
+      if (deliveryMarkSince(plan.snapshot)) return { ok: false as const, error: 'policy-changed', check: 'delivery-mark' }
       const checked = await runTask({ kind: 'validate', project, plan }, () => ctx.getActiveProject()?.id === project.id)
       if (!('validation' in checked)) throw new Error('Invalid export validation result')
       if (!checked.validation.ok) return checked.validation
@@ -143,7 +143,7 @@ export function registerDataExportIpc(
       const deliveryAllowed = (completed = false) => {
         if (ctx.getActiveProject()?.id !== project.id) return false
         if (!completed) return true
-        if (planSelectsAny(plan, getDoNotExportIds())) throw new Error('policy-changed')
+        if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
         if (fingerprintValue(loadConfig(getProjectPath(project))) !== plan.policyFingerprint) throw new Error('policy-changed')
         if (sanitizationRevision() !== redactionRevision) throw new Error('source-unavailable')
         return true
@@ -165,7 +165,7 @@ export function registerDataExportIpc(
         const cfg = loadConfig(getProjectPath(project))
         const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: cfg.engagement.id, options: {
           scope: plan.scopeSnapshot,
-          maskOutOfScope: plan.request.maskOutOfScope,
+          maskOutOfScope: false,
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },

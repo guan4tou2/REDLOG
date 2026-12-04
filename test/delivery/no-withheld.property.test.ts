@@ -6,8 +6,9 @@
 // what is and is not modelled.
 //
 // RED today, each an `it.fails` that names the task which turns it:
-//   - T014: the five formats do not go through `deliver()` yet, so each one
-//     carries withheld rows.
+//   - T014 (the planned path of the five formats): green since slice D2, which
+//     sends the export plan through `deliver()`. The API's direct paths are
+//     `no-withheld-api.property.test.ts`.
 //   - T041: a bundle writes no stub for a withheld chained row yet.
 //
 // Attachments on the file bundle, three cases:
@@ -267,15 +268,15 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
     }
 
     for (const format of FORMATS) {
-      it.fails(`T014: ${format} carries no withheld row`, async () => {
-        await failsOnlyWith(WithheldLeak, async () => {
+      it(`T014: ${format} carries no withheld row`, async () => {
+        {
           await fc.assert(fc.asyncProperty(worldArb(true), async (world) => {
             const rows = buildRows(world)
             const own = oracle(world, rows)
             const result = await exportBytes(world, format)
             assertNoLeak(format, world, rows, own, result.bytes)
           }), { numRuns: 10, seed: 20261204, endOnFailure: true })
-        })
+        }
       }, 300_000)
     }
 

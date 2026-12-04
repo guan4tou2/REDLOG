@@ -52,6 +52,8 @@ async function seed(): Promise<Seen> {
     subtype: 'http_response',
     targetId: HOST,
     data: {
+      // `deliver` reads the target from the stamp ingest leaves on a row.
+      _ingest: { target_via: 'explicit' },
       flow_id: 'flow-1',
       status: 200,
       url: `https://${HOST}/page`,

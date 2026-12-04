@@ -1,6 +1,5 @@
 import { capturedContentIsPartial } from './content-contract'
 import { APP_INFERRED_SOURCE } from './interrupted-commands'
-import { classifyScope } from './scope-evaluator'
 import type { ActivitySnapshot } from './activity-contract'
 import { parseQuery } from './query/contract'
 import type { EventFilter, HttpFlowQueryOptions } from './db/events'
@@ -15,6 +14,8 @@ import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachm
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import type { ScopeInForce } from './config'
+import type { DeliverySummary } from './delivery/deliver'
+import type { ChainHead } from './delivery/record'
 
 /**
  * A point-in-time snapshot of both DB tiers' max rowid.
@@ -37,7 +38,8 @@ export type ExportSubset =
 export interface ExportRequest {
   format: ExportFormat
   subset?: ExportSubset
-  maskOutOfScope?: boolean
+  /** Deliver out-of-scope rows as recorded instead of withholding them. */
+  includeOutOfScope?: boolean
   scopeOnly?: boolean
   scrubPii?: boolean
   /** Attachments the operator left out, by bundle-relative path (#222). */
@@ -48,7 +50,7 @@ export interface ExportRequest {
 export interface NormalizedExportRequest {
   format: ExportFormat
   subset: ExportSubset
-  maskOutOfScope: boolean
+  includeOutOfScope: boolean
   scopeOnly: boolean
   scrubPii: boolean
   excludeAttachments: readonly string[]
@@ -68,15 +70,23 @@ export interface ExportCounts {
   exchanges?: number
   examined: number
   included: number
-  excludedDoNotExport: number
-  excludedPersonal: number
-  outOfScopeHttpFlows?: number
-  maskedOutOfScope: number
-  /** Events with no target whose content the mask replaced: a scope with
-   *  targets was set and masking was on. Absent when zero. */
-  maskedUnclassified?: number
-  /** Events whose data was changed for delivery, by any redaction. */
-  sanitized: number
+  /** Delivered rows that are in scope, or were answered or ruled in. */
+  inScope: number
+  /** Rows out of scope, delivered or not: the same number whether or not the
+   *  operator ticked "include out of scope". */
+  outOfScope: number
+  /** Out-of-scope rows delivered because this export includes them. */
+  includedOutOfScope: number
+  /** Rows withheld because nobody has answered for them yet. */
+  unanswered: number
+  /** Rows withheld because the operator excluded them. */
+  operatorExcluded: number
+  /** Rows withheld because their content was cleared. */
+  cleared: number
+  /** Rows reclassified for this export. Always 0: FR-106 is not built. */
+  reclassified: number
+  /** Delivered rows whose value the operator's sanitize action replaced. */
+  redacted: number
   attachmentsIncluded: number
   attachmentsMissing: number
   attachmentsUnattributed: number
@@ -401,6 +411,10 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   counts: ExportCounts
   /** One row per file the bundle would carry, for the preview (#222). */
   attachments: readonly ExportAttachment[]
+  /** What `deliver` said about the selection, as yielded. */
+  delivery: DeliverySummary
+  /** The last chained row at the plan's basis; the seal needs it. */
+  chainHead: ChainHead | null
   selectedEventIds: readonly string[]
   selectedEvidenceDigest: string
   attachmentDigest: string
@@ -460,7 +474,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     subset: Object.freeze({ ...subset }),
     // A format that always masks says so in its plan, so the digest, the
     // validation and the delivered manifest describe the masked bytes it writes.
-    maskOutOfScope: capabilitiesFor(request.format).scopeMasking === 'always' || request.maskOutOfScope !== false,
+    includeOutOfScope: request.includeOutOfScope === true,
     scopeOnly: request.scopeOnly === true,
     scrubPii: request.scrubPii === true,
     excludeAttachments: Object.freeze([...new Set((request.excludeAttachments ?? []).filter(isAttachmentId))].sort()),
@@ -474,6 +488,8 @@ interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeF
   snapshot: ExportSnapshot
   scopeSnapshot: ExportScopeSnapshot
   counts: ExportCounts
+  delivery: DeliverySummary
+  chainHead: ChainHead | null
   attachments?: readonly ExportAttachment[]
   selectedEventIds: string[] | readonly string[]
   selectedEvidenceDigest?: string
@@ -500,6 +516,8 @@ export function createExportPlan(
     scopeFileState: input.scopeFileState,
     scopeSnapshot,
     counts: input.counts,
+    delivery: input.delivery,
+    chainHead: input.chainHead,
     selectedEventIds,
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
     attachmentDigest: input.attachmentDigest ?? '',
@@ -522,6 +540,8 @@ export function createExportPlan(
     }),
     capabilities: Object.freeze(capabilitiesFor(input.request.format)),
     counts: Object.freeze({ ...input.counts }),
+    delivery: input.delivery,
+    chainHead: input.chainHead,
     attachments: Object.freeze([...(input.attachments ?? [])]),
     selectedEventIds: Object.freeze(selectedEventIds),
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
@@ -530,24 +550,6 @@ export function createExportPlan(
     fingerprint: createHash('sha256').update(evidence).digest('hex')
   }
   return Object.freeze(plan)
-}
-
-/** Whether any of `ids` is approved by the plan. `createExportPlan` stores the
- * ids sorted, so membership is a binary search over the frozen array: the main
- * thread never builds a Set of every approved id to answer it. */
-export function planSelectsAny(plan: Pick<ExportPlan, 'selectedEventIds'>, ids: Iterable<string>): boolean {
-  const selected = plan.selectedEventIds
-  for (const id of ids) {
-    let low = 0, high = selected.length - 1
-    while (low <= high) {
-      const mid = (low + high) >>> 1
-      const value = selected[mid]
-      if (value === id) return true
-      if (value < id) low = mid + 1
-      else high = mid - 1
-    }
-  }
-  return false
 }
 
 /** The JSON-array digest without materializing the array or its serialized
@@ -621,23 +623,5 @@ export function takeExportSnapshot(): ExportSnapshot {
     chainedMaxRowId: chained?.m ?? 0,
     loggedMaxRowId: logged?.m ?? 0,
     takenAt: Date.now()
-  }
-}
-
-/** Count exchanges, not request+response rows, against the frozen policy. */
-export function outOfScopeHttpFlowsFold(scope: { targets: string[]; excludeTargets: string[] }): EventFold<number> {
-  const flows = new Set<string>()
-  return {
-    add: event => {
-      const d = event.data
-      if (!['http_request_start', 'http_response', 'http_response_chunk'].includes(String(d.subtype)) || typeof d.flow_id !== 'string' || typeof d.url !== 'string') return
-      try {
-        const url = new URL(d.url)
-        if (!['http:', 'https:'].includes(url.protocol)) return
-        const state = classifyScope(url.hostname, scope).status
-        if (state === 'out-of-scope' || state === 'excluded') flows.add(d.flow_id)
-      } catch { /* malformed target is unknown, not outside scope */ }
-    },
-    done: () => flows.size
   }
 }

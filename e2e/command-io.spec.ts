@@ -185,7 +185,7 @@ test.describe.serial('command I/O capture', () => {
     expect(end.data.castSegments.length).toBeGreaterThan(1)
     const exported = await page.evaluate(async () => {
       const api = (window as any).redlog
-      const resolved = await api.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' }, maskOutOfScope: false })
+      const resolved = await api.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' }, includeOutOfScope: true })
       if (!resolved.ok) throw new Error(JSON.stringify(resolved))
       return api.data.executeExportPlan({ planId: resolved.plan.id })
     })

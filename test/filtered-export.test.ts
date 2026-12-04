@@ -13,15 +13,25 @@ import { parseQuery } from '../src/core/query/contract'
 import { closeHttpBodyIndex } from '../src/core/http-body-index'
 import { registerEventsIpc } from '../src/main/ipc/events'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
-import { addExportEvent as insertFixture } from './helpers/export-fixtures'
+import { addExportEvent as insertRaw } from './helpers/export-fixtures'
+// `deliver` reads a row's target from the stamp ingest leaves on it.
+const insertFixture: typeof insertRaw = (table, id, ts, options = {}) => insertRaw(table, id, ts, {
+ ...options, data: { _ingest: { target_via: options.targetId === null ? 'none' : 'explicit' }, ...(options.data ?? {}) } })
 import { storeBody } from '../src/core/http-body-store'
 import { exportBundle } from '../src/core/bundle-export'
 import crypto from 'node:crypto'
+import { writeDeliveryMark } from '../src/core/delivery/marks'
 function addExportEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string, data: Record<string, unknown> = {}): void {
  // `agentType` is the row's kind, not part of its data: a screenshot row is
  // `agentType: 'screenshot'`, which is how the listing and the counts find one.
  const { agentType, ...rest } = data as { agentType?: string }
  insertFixture(table, id, ts, { targetId, agentType: agentType ?? (String(data.subtype ?? '').startsWith('http_') ? 'scanner' : 'shell'), subtype: String(data.subtype ?? 'command_end'), data: rest })
+}
+// The operator's "do not include": one chained delivery mark the planned path
+// reads, plus the side-table row the direct paths (no plan) still read.
+function markWithheld(...ids: string[]): void {
+ writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids } }, { engagementId: 'eng-1', operatorId: 'op' })
+ for (const id of ids) getDB().prepare('INSERT OR IGNORE INTO do_not_export(event_id,created_at) VALUES(?,?)').run(id,Date.now())
 }
 let dir: string
 let handlers: Map<string, (...args: any[]) => any>
@@ -32,6 +42,8 @@ function registerBridge(runTask?: ExportTaskRunner): void {
 }
 beforeEach(() => {
  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'filtered-export-')); initDB(dir)
+ // A scope that covers the targets these cases name, so their rows are answered.
+ fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', ...['a.test', 'b.test', 'example.com', 'work.test', 'in.test', 'client.example'].map(t => `    - ${t}`)].join('\n'))
  handlers = new Map()
  registry = new ExportPlanRegistry()
  registerBridge()
@@ -65,7 +77,7 @@ it('HTTP predicates select complete exchanges before pagination and response-tim
  }
  })()
  addExportEvent('events_logged','unrelated',1200,'example.com',{subtype:'http_request_start',flow_id:'no',method:'POST',url:'https://example.com/needle'})
- const r=await resolve({format:'har',maskOutOfScope:true,subset:{kind:'selection',projection:'http',filter:{since:1000,before:1600},http:{method:'GET',statusPrefix:'4',host:'example.com',text:'needle'}}})
+ const r=await resolve({format:'har',subset:{kind:'selection',projection:'http',filter:{since:1000,before:1600},http:{method:'GET',statusPrefix:'4',host:'example.com',text:'needle'}}})
  expect(r.ok).toBe(true); expect(r.plan.counts.included).toBe(1010)
  const result=(await execute(r.plan.id)); expect(result.ok).toBe(true)
  const entries=JSON.parse(fs.readFileSync(result.artifactPath,'utf8')).log.entries
@@ -127,18 +139,18 @@ function activityFixture() {
 it('exports an Activity with all companions, freezing late arrivals before preview', async () =>{
  const selected=activityFixture()
  addExportEvent('events','after-list',5,'a.test',{shell:'zsh',terminalId:'term-one',command_id:'command-one',subtype:'command_output',stdout:'not reviewed'})
- const r=await resolve({format:'json',maskOutOfScope:false,subset:{kind:'activity',...selected}})
+ const r=await resolve({format:'json',includeOutOfScope:true,subset:{kind:'activity',...selected}})
  expect(r.ok).toBe(true); expect(r.plan.counts.included).toBe(3)
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
  expect(JSON.parse(fs.readFileSync(out.artifactPath,'utf8')).events.map((e:any)=>e.id).sort()).toEqual(['begin','chunk','end'])
 })
 it('exports only the anchored source Session within the capture namespace', async () =>{
  const selected=activityFixture()
- const r=await resolve({format:'json',maskOutOfScope:false,subset:{kind:'session',...selected}})
+ const r=await resolve({format:'json',includeOutOfScope:true,subset:{kind:'session',...selected}})
  expect(r.ok).toBe(true); expect(r.plan.counts.included).toBe(4)
  const out=(await execute(r.plan.id));expect(out.ok).toBe(true)
  expect(JSON.parse(fs.readFileSync(out.artifactPath,'utf8')).events.some((e:any)=>e.id==='other-session')).toBe(false)
- const nd=await resolve({format:'ndjson',maskOutOfScope:false,subset:{kind:'session',...selected}})
+ const nd=await resolve({format:'ndjson',includeOutOfScope:true,subset:{kind:'session',...selected}})
  const ndOut=(await execute(nd.plan.id)); expect(ndOut.ok).toBe(true)
  const lines=fs.readFileSync(ndOut.artifactPath,'utf8').trim().split('\n').map(line=>JSON.parse(line))
  expect(lines.map(e=>e.id).sort()).toEqual(['begin','chunk','end','same-session'])
@@ -160,7 +172,7 @@ function verdictFixture() {
 }
 it('exports an Activity with the clean scope verdict it judged, and not an excluded one', async () =>{
  const selected=verdictFixture()
- const r=await resolve({format:'json',maskOutOfScope:false,subset:{kind:'activity',...selected}})
+ const r=await resolve({format:'json',includeOutOfScope:true,subset:{kind:'activity',...selected}})
  expect(r.ok).toBe(true)
  expect([r.plan.counts.examined,r.plan.counts.included]).toEqual([4,4])
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
@@ -168,7 +180,7 @@ it('exports an Activity with the clean scope verdict it judged, and not an exclu
 })
 it('exports a source Session with the clean verdicts of its rows', async () =>{
  const selected=verdictFixture()
- const r=await resolve({format:'ndjson',maskOutOfScope:false,subset:{kind:'session',...selected}})
+ const r=await resolve({format:'ndjson',includeOutOfScope:true,subset:{kind:'session',...selected}})
  expect(r.ok).toBe(true)
  expect([r.plan.counts.examined,r.plan.counts.included]).toEqual([6,6])
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
@@ -182,11 +194,11 @@ it('does not silently add cross-target casts or unrelated screenshots to a bound
  fs.writeFileSync(path.join(dir,'screenshots','private.jpg'),'unrelated')
  // The capture reference was present when the operator opened the operation.
  const subset={kind:'activity',...selected}
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.some((a:any)=>a.id==='screenshots/private.jpg')).toBe(false)
  expect(r.plan.attachments.find((a:any)=>a.kind==='cast')).toMatchObject({status:'excluded-by-policy',attribution:'cross-target',targets:['a.test','b.test']})
- const explicit=await resolve({format:'bundle',maskOutOfScope:false,subset,includeAttachments:['casts/session.cast']})
+ const explicit=await resolve({format:'bundle',includeOutOfScope:true,subset,includeAttachments:['casts/session.cast']})
  expect(explicit.ok).toBe(true)
  expect(explicit.plan.attachments.find((a:any)=>a.kind==='cast').status).toBe('included')
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
@@ -196,7 +208,7 @@ it('does not silently add cross-target casts or unrelated screenshots to a bound
 // Spec 077 FR-046: an attachment follows the rows an export leaves out. A
 // recording that holds a marked command does not travel, and the manifest says
 // why; a marked screenshot's file is not copied either.
-function recordedTerminalFixture(): void {
+function recordedTerminalFixture(markTerminalRow = true): void {
  addExportEvent('events','term-session',10,'a.test',{subtype:'session_end',terminalId:'term-one',castPath:'casts/session.cast'})
  addExportEvent('events','term-clean',20,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'clean-command',command:'ls'})
  addExportEvent('events','term-marked',30,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'marked-command',command:'secret-op'})
@@ -205,12 +217,12 @@ function recordedTerminalFixture(): void {
  fs.mkdirSync(path.join(dir,'screenshots'),{recursive:true})
  fs.writeFileSync(path.join(dir,'screenshots','marked.jpg'),'marked-image')
  addExportEvent('events','shot-marked',40,'a.test',{agentType:'screenshot',subtype:'screenshot',filename:'marked.jpg'})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-marked',Date.now())
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('shot-marked',Date.now())
+ if (markTerminalRow) markWithheld('term-marked')
+ markWithheld('shot-marked')
 }
 it('holds back the recording and the screenshot of a marked row, and declares the recording', async () =>{
  recordedTerminalFixture()
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
  expect(r.plan.attachments.some((a:any)=>a.id==='screenshots/marked.jpg')).toBe(false)
@@ -241,9 +253,9 @@ it('lists the body of a marked row nowhere, and keeps one another delivered row 
  addExportEvent('events_logged','marked-response',1000,'a.test',{subtype:'http_response',flow_id:'f1',status:200,response_body_ref:ref})
  addExportEvent('events_logged','kept-response',1001,'a.test',{subtype:'http_response',flow_id:'f2',status:200,response_body_ref:shared})
  addExportEvent('events_logged','also-refs',1002,'a.test',{subtype:'http_response',flow_id:'f3',status:200,response_body_ref:shared})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-response',Date.now())
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('also-refs',Date.now())
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ markWithheld('marked-response')
+ markWithheld('also-refs')
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.some((a:any)=>a.id===`http-bodies/${ref.file}`)).toBe(false)
  expect(r.plan.attachments.find((a:any)=>a.id===`http-bodies/${shared.file}`)).toMatchObject({status:'included'})
@@ -264,7 +276,7 @@ for (const [label,opts] of [
  const kept=storeBody({data:Buffer.from('delivered body').toString('base64'),encoding:'base64',size:14,sha256:''})!
  addExportEvent('events_logged','marked-response',1000,'a.test',{subtype:'http_response',flow_id:'f1',status:200,response_body_ref:marked})
  addExportEvent('events_logged','kept-response',1001,'a.test',{subtype:'http_response',flow_id:'f2',status:200,response_body_ref:kept})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-response',Date.now())
+ markWithheld('marked-response')
  const out=exportBundle('eng-1',{outRoot:path.join(dir,'direct'),...opts})
  expect(fs.existsSync(path.join(out.outDir,'http-bodies',marked.file))).toBe(false)
  expect(fs.existsSync(path.join(out.outDir,'http-bodies',kept.file))).toBe(true)
@@ -294,10 +306,10 @@ it('does not declare a recording a bounded export never listed', async () =>{
  fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
  fs.writeFileSync(path.join(dir,'casts','a.cast'),'{}\n[0,"o","unique-op"]\n')
  fs.writeFileSync(path.join(dir,'casts','b.cast'),'{}\n[0,"o","ls"]\n[1,"o","secret-op"]\n')
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('b-marked',Date.now())
+ markWithheld('b-marked')
  const parsed=parseQuery('unique-op'); if(!parsed.ok) throw new Error('query')
  const page=queryActivityPage({projectId:'eng-1',parsed:parsed.parsed})
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'a-begin',projectId:'eng-1'}})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'a-begin',projectId:'eng-1'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.some((a:any)=>a.id==='casts/b.cast')).toBe(false)
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
@@ -314,8 +326,8 @@ it('declares a recording whose own session row is the marked row', async () =>{
  addExportEvent('events','term-clean',20,'a.test',{subtype:'command_end',terminalId:'term-one',command_id:'clean-command',command:'ls'})
  fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
  fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","ls"]\n')
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-session',Date.now())
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ markWithheld('term-session')
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
@@ -341,12 +353,12 @@ function twoRecordingsFixture(markedIn: 'first' | 'second'): void {
  fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
  fs.writeFileSync(path.join(dir,'casts','first.cast'),'{}\n[0,"o","secret-op"]\n')
  fs.writeFileSync(path.join(dir,'casts','second.cast'),'{}\n[0,"o","ls"]\n')
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('marked-start',Date.now())
+ markWithheld('marked-start')
 }
 for (const [markedIn,held,kept] of [['first','first.cast','second.cast'],['second','second.cast','first.cast']] as const)
  it(`holds back the recording a marked command was typed into, not the pane's other one (${markedIn})`, async () =>{
  twoRecordingsFixture(markedIn)
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id===`casts/${held}`)).toMatchObject({status:'contains-withheld',withheldRows:1})
  expect(r.plan.attachments.find((a:any)=>a.id===`casts/${kept}`)).toMatchObject({status:'included'})
@@ -357,11 +369,9 @@ for (const [markedIn,held,kept] of [['first','first.cast','second.cast'],['secon
  expect(manifest.omittedAttachments).toContainEqual({path:`casts/${held}`,reason:'contains-withheld'})
 })
 
-// The default configuration. `scope.personalDomains` defaults to loopback, so
-// a command such as `curl http://127.0.0.1:8000/admin` sits on a personal
-// domain in every project that never touched the setting. That row is left out
-// of the export, as it always was, and the recording it was typed into still
-// travels: only a do-not-export mark holds a recording back.
+// A command on a host the scope does not list (`curl http://127.0.0.1:8000/admin`)
+// is out of scope and left out of the export, and the recording it was typed
+// into still travels: only a withhold mark holds a recording back.
 function defaultScopeTerminalFixture(): void {
  addExportEvent('events','term-session',10,'client.example',{subtype:'session_end',terminalId:'term-one',castPath:'casts/t.cast'})
  addExportEvent('events','term-client',20,'client.example',{subtype:'command_end',terminalId:'term-one',command_id:'client-command',command:'ls'})
@@ -369,13 +379,13 @@ function defaultScopeTerminalFixture(): void {
  fs.mkdirSync(path.join(dir,'casts'),{recursive:true})
  fs.writeFileSync(path.join(dir,'casts','t.cast'),'{}\n[0,"o","ls"]\n[1,"o","curl http://127.0.0.1:8000/admin"]\n')
 }
-it('carries the recording of a terminal that also ran a command on a personal domain', async () =>{
+it('carries the recording of a terminal that also ran an out-of-scope command', async () =>{
  defaultScopeTerminalFixture()
- // No config.yaml: the default personal-domain list applies.
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ // 127.0.0.1 is not in the scope's targets: its command is out of scope and withheld.
+ const r=await resolve({format:'bundle',subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/t.cast')).toMatchObject({status:'included'})
- expect(r.plan.counts.excludedPersonal).toBe(1)
+ expect(r.plan.counts.outOfScope).toBe(1)
  const out=(await execute(r.plan.id)); expect(out.ok).toBe(true)
  expect(fs.existsSync(path.join(out.artifactPath,'casts','t.cast'))).toBe(true)
  const manifest=JSON.parse(fs.readFileSync(path.join(out.artifactPath,'manifest.json'),'utf8'))
@@ -384,8 +394,8 @@ it('carries the recording of a terminal that also ran a command on a personal do
 
 it('counts only the marked command of a terminal that also ran one on a personal domain', async () =>{
  defaultScopeTerminalFixture()
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-client',Date.now())
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+ markWithheld('term-client')
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/t.cast')).toMatchObject({status:'contains-withheld',withheldRows:1})
 })
@@ -394,17 +404,16 @@ it('counts only the marked command of a terminal that also ran one on a personal
 // for what it is. It used to surface as `attachment-content`, which names the
 // wrong cause.
 //
-// This case is the marked row being itself in the selection, which the first
-// line of `validateExportSources` refuses. The case the recording rule exists
+// This case is the marked row being itself in the selection; a delivery mark
+// written after the plan's basis is refused before anything is re-delivered. The case the recording rule exists
 // for — a mark on a row the selection never reached — is the test below.
-it('refuses with policy-changed/do-not-export when a mark lands inside an approved recording', async () =>{
- recordedTerminalFixture()
- getDB().prepare('DELETE FROM do_not_export WHERE event_id = ?').run('term-marked')
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'all'}})
+it('refuses with policy-changed/delivery-mark when a mark lands inside an approved recording', async () =>{
+ recordedTerminalFixture(false)
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'all'}})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'included'})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('term-marked',Date.now())
- expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'do-not-export'})
+ markWithheld('term-marked')
+ expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'delivery-mark'})
 })
 
 // A bounded export can add a recording explicitly, and that recording holds
@@ -412,7 +421,7 @@ it('refuses with policy-changed/do-not-export when a mark lands inside an approv
 // reached. A mark on that one is still a mark inside a recording the plan
 // approved as included, so it is refused for that reason and not as a changed
 // attachment.
-it('refuses with policy-changed/do-not-export when a mark lands inside a recording the plan included', async () =>{
+it('refuses with policy-changed/delivery-mark when a mark lands inside a recording the plan included', async () =>{
  const payload={shell:'zsh',terminalId:'term-one',command_id:'clean-command',command:'unique-op'}
  addExportEvent('events','begin',10,'a.test',{...payload,subtype:'command_start'})
  addExportEvent('events','term-session',11,'a.test',{subtype:'session_end',terminalId:'term-one',castPath:'casts/session.cast'})
@@ -423,18 +432,18 @@ it('refuses with policy-changed/do-not-export when a mark lands inside a recordi
  fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","unique-op"]\n')
  const parsed=parseQuery('unique-op'); if(!parsed.ok) throw new Error('query')
  const page=queryActivityPage({projectId:'eng-1',parsed:parsed.parsed})
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'begin',projectId:'eng-1'},includeAttachments:['casts/session.cast']})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'activity',snapshot:page.snapshot,anchorEventId:'begin',projectId:'eng-1'},includeAttachments:['casts/session.cast']})
  expect(r.ok).toBe(true)
  expect(r.plan.attachments.find((a:any)=>a.id==='casts/session.cast')).toMatchObject({status:'included'})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('other-command',Date.now())
- expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'do-not-export'})
+ markWithheld('other-command')
+ expect(await execute(r.plan.id)).toMatchObject({ok:false,error:'policy-changed',check:'delivery-mark'})
 })
 
 it('invalidates a reviewed operation when an event is marked private before execution', async () =>{
  const selected=activityFixture()
  const r=await resolve({format:'json',subset:{kind:'activity',...selected}})
  expect(r.ok).toBe(true)
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('end',Date.now())
+ markWithheld('end')
  expect((await execute(r.plan.id))).toMatchObject({ok:false,error:'policy-changed'})
 })
 it('freezes selected cast prefixes and parts while a source session keeps recording', async () =>{
@@ -443,7 +452,7 @@ it('freezes selected cast prefixes and parts while a source session keeps record
  const first=path.join(dir,'casts','session.cast')
  fs.writeFileSync(first,'{}\n[0,"o","reviewed"]\n')
  const reviewed=fs.readFileSync(first,'utf8')
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'session',...selected},includeAttachments:['casts/session.cast']})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'session',...selected},includeAttachments:['casts/session.cast']})
  expect(r.ok).toBe(true)
  fs.appendFileSync(first,'[1,"o","not reviewed"]\n')
  fs.writeFileSync(path.join(dir,'casts','session.part000001.cast'),'{}\n[2,"o","new part"]\n')
@@ -456,7 +465,7 @@ it('rejects bytes changed during bundle copying rather than declaring a successf
  const selected=activityFixture()
  fs.mkdirSync(path.join(dir,'casts'))
  fs.writeFileSync(path.join(dir,'casts','session.cast'),'{}\n[0,"o","reviewed"]\n')
- const r=await resolve({format:'bundle',maskOutOfScope:false,subset:{kind:'activity',...selected},includeAttachments:['casts/session.cast']})
+ const r=await resolve({format:'bundle',includeOutOfScope:true,subset:{kind:'activity',...selected},includeAttachments:['casts/session.cast']})
  expect(r.ok).toBe(true)
  // Corrupt the copy at the core kernel seam; mocks cannot cross a Worker.
  registerBridge(async task => executeExportTask(task))
@@ -472,7 +481,7 @@ it('rejects bytes changed during bundle copying rather than declaring a successf
 it('keeps Claude Code and Codex sessions separate even when their session names collide', async () =>{
  for(const [id,provider,subtype] of [
   ['claude-prompt','claude-code','user_message'],['claude-answer','claude-code','assistant_message'],['codex-prompt','codex','user_message']
- ]) insertFixture('events',id,10,{agentType:'agent',subtype,data:{agent:provider,session_id:'shared-name',message:'synthetic'}})
+ ]) insertFixture('events',id,10,{agentType:'agent',subtype,targetId:'a.test',data:{agent:provider,session_id:'shared-name',message:'synthetic'}})
  const parsed=parseQuery('');if(!parsed.ok) throw new Error('query')
  const snapshot=queryActivityPage({projectId:'eng-1',parsed:parsed.parsed}).snapshot
  const r=await resolve({format:'json',subset:{kind:'session',projectId:'eng-1',anchorEventId:'claude-prompt',snapshot}})
@@ -505,7 +514,7 @@ it('keeps the response pair reachable after more than ten SSE segments', async (
 it('delivers a stream-only flow in the HAR it previewed, and nothing saved after', async () => {
  addExportEvent('events_logged','lone-1',1000,'example.com',{subtype:'http_response_chunk',flow_id:'lone',seq:1,offset:0,url:'https://example.com/events',response_body:{data:'ZGF0YQ==',encoding:'base64',size:4}})
  insertFixture('events_logged','lone-ws',1001,{targetId:'example.com',agentType:'scanner',subtype:'ws_message',data:{flow_id:'lone-socket',message_count:1,direction:'server',message_type:'binary',size:2,ws_body:{data:'AP8=',encoding:'base64',size:2}}})
- const r=await resolve({format:'har',maskOutOfScope:true,subset:{kind:'time-range',since:900,before:2000}})
+ const r=await resolve({format:'har',subset:{kind:'time-range',since:900,before:2000}})
  expect(r.ok).toBe(true); expect(r.plan.counts.included).toBe(2)
  addExportEvent('events_logged','lone-2',1002,'example.com',{subtype:'http_response_chunk',flow_id:'lone',seq:2,offset:4,response_body:{data:'eA==',encoding:'base64',size:1}})
  const result=(await execute(r.plan.id)); expect(result.ok).toBe(true)
@@ -516,25 +525,29 @@ it('delivers a stream-only flow in the HAR it previewed, and nothing saved after
  expect(Buffer.from(flows['lone-socket'].webSocketMessages[0].body.text,'base64')).toEqual(Buffer.from([0,255]))
 })
 // #461: the preview of such a HAR names the stream-only flows, and the same
-// exclusions hold for them as for any exchange — do-not-export removes a
-// segment, scope masking replaces an out-of-scope segment's bytes.
-it('previews stream-only flows and applies do-not-export and scope masking to them', async () => {
+// exclusions hold for them as for any exchange — a withheld segment is not in
+// the file, and neither is an out-of-scope one.
+it('previews stream-only flows and leaves out a marked segment and an out-of-scope one', async () => {
  fs.writeFileSync(path.join(dir,'config.yaml'),'scope:\n  targets: [in.test]\n')
  const chunk=(id:string,ts:number,flow:string,host:string,seq:number,data:string)=>insertFixture('events_logged',id,ts,{targetId:host,agentType:'scanner',subtype:'http_response_chunk',
   data:{flow_id:flow,seq,offset:0,url:`https://${host}/events`,response_body:{data,encoding:'base64',size:3}}})
  chunk('in-1',1000,'in-flow','in.test',1,'aW4x')
  chunk('in-2',1001,'in-flow','in.test',2,'aW4y')
  chunk('out-1',1002,'out-flow','out.test',1,'T1VU')
+ chunk('kept-1',1004,'kept-flow','in.test',1,'a2VwdA==')
  addExportEvent('events_logged','req',1003,'in.test',{subtype:'http_request_start',flow_id:'whole',method:'GET',url:'https://in.test/'})
- getDB().prepare('INSERT INTO do_not_export(event_id,created_at) VALUES(?,?)').run('in-2',Date.now())
- const r=await resolve({format:'har',maskOutOfScope:true,subset:{kind:'time-range',since:900,before:2000}})
+ markWithheld('in-2')
+ const r=await resolve({format:'har',subset:{kind:'time-range',since:900,before:2000}})
  expect(r.ok).toBe(true)
- expect(r.plan.counts).toMatchObject({included:3,excludedDoNotExport:1,partialHttpFlows:2})
+ // A mark on one segment withholds its whole flow (FR-008): in-1 and in-2 both.
+ expect(r.plan.counts).toMatchObject({examined:5,included:2,operatorExcluded:2,outOfScope:1,partialHttpFlows:1})
  const log=JSON.parse(fs.readFileSync((await execute(r.plan.id)).artifactPath,'utf8')).log
  const flows=Object.fromEntries(log._redlog.partialFlows.map((f:any)=>[f.flowId,f]))
- expect(flows['in-flow'].streamChunks.map((c:any)=>c.eventId)).toEqual(['in-1'])
- expect(flows['in-flow'].streamChunks[0].body.text).toBe('aW4x')
- expect(JSON.stringify(flows['out-flow'])).not.toContain('T1VU')
+ expect(flows['in-flow']).toBeUndefined()
+ expect(flows['kept-flow'].streamChunks.map((c:any)=>c.eventId)).toEqual(['kept-1'])
+ expect(flows['kept-flow'].streamChunks[0].body.text).toBe('a2VwdA==')
+ expect(flows['out-flow']).toBeUndefined()
+ expect(JSON.stringify(log)).not.toContain('T1VU')
  expect(log.entries).toHaveLength(1)
 })
 // #461: the HAR the HTTP view offers is built from requests and responses, so
@@ -561,11 +574,11 @@ it('delivers sidecar stream segments by their recorded hash, and refuses changed
  const ref=storeBody({data:bytes.toString('base64'),encoding:'base64',size:bytes.length,sha256:''})!
  insertFixture('events_logged','big-1',1000,{targetId:'example.com',agentType:'scanner',subtype:'http_response_chunk',
   data:{flow_id:'big',seq:1,offset:0,url:'https://example.com/stream',response_body_ref:ref}})
- const intact=await resolve({format:'har',maskOutOfScope:true,subset:{kind:'time-range',since:900,before:2000}})
+ const intact=await resolve({format:'har',subset:{kind:'time-range',since:900,before:2000}})
  const delivered=JSON.parse(fs.readFileSync((await execute(intact.plan.id)).artifactPath,'utf8')).log._redlog.partialFlows[0].streamChunks[0]
  expect(delivered.eventId).toBe('big-1')
  expect(crypto.createHash('sha256').update(Buffer.from(delivered.body.text,'base64')).digest('hex')).toBe(ref.sha256)
- const changed=await resolve({format:'har',maskOutOfScope:true,subset:{kind:'time-range',since:900,before:2000}})
+ const changed=await resolve({format:'har',subset:{kind:'time-range',since:900,before:2000}})
  const sidecar=path.join(dir,'http-bodies',ref.file)
  fs.chmodSync(sidecar,0o644); fs.writeFileSync(sidecar,Buffer.alloc(bytes.length))
  const result=(await execute(changed.plan.id))
@@ -576,7 +589,7 @@ it('delivers sidecar stream segments by their recorded hash, and refuses changed
 // #291 R14: the capture gaps inside the exported selection are in the plan's
 // counts and so in the manifest beside the artifact; one outside it is not.
 it('counts the capture gaps inside the selection, and carries them into the manifest', async () => {
- const gap=(id:string,ts:number,agentType:string,data:Record<string,unknown>)=>insertFixture('events_logged',id,ts,{agentType,subtype:'capture_gap',data})
+ const gap=(id:string,ts:number,agentType:string,data:Record<string,unknown>)=>insertFixture('events_logged',id,ts,{agentType,subtype:'capture_gap',targetId:'a.test',data})
  gap('in-full',1000,'scanner',{reason:'queue-full',skipped_units:12})
  gap('in-unconfirmed',1001,'scanner',{reason:'delivery-unconfirmed',capture_delivery:'unknown'})
  gap('in-nocount',1002,'scanner',{reason:'project-switched'})
@@ -650,7 +663,7 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
  }
 })
 
-it.each(['unreadable', 'invalid'] as const)('keeps loopback visible and exportable when the scope file is %s', async state => {
+it.each(['unreadable', 'invalid'] as const)('keeps loopback visible, and delivers nothing but the mark, when the scope file is %s', async state => {
  const scopeFile = path.join(dir, 'scope.json')
  fs.writeFileSync(scopeFile, '["127.0.0.1"]')
  fs.writeFileSync(path.join(dir, 'config.yaml'), JSON.stringify({
@@ -662,31 +675,34 @@ it.each(['unreadable', 'invalid'] as const)('keeps loopback visible and exportab
  registerEventsIpc({ handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } as never,
   { getActiveProject: () => ({ id: 'eng-1', path: dir }) } as never)
  const call = (channel: string, request: unknown) => handlers.get(channel)!({}, request)
- call('events:toggleDoNotExport', 'withheld')
+ markWithheld('withheld')
 
  const request = { format: 'json', subset: { kind: 'all' } }
  const readable = await resolve(request)
  expect(readable).toMatchObject({
-  ok: true, plan: { scopeFile, scopeFileState: 'ok', counts: { included: 1, excludedPersonal: 1, excludedDoNotExport: 1 } }
+  ok: true, plan: { scopeFile, scopeFileState: 'ok', counts: { included: 2, outOfScope: 1, operatorExcluded: 1 } }
  })
 
  if (state === 'unreadable') fs.unlinkSync(scopeFile)
  else fs.writeFileSync(scopeFile, '{')
  const filter = { hidePersonal: true }
- expect(call('events:queryPage', filter).items.map((event: { id: string }) => event.id).sort()).toEqual(['loopback', 'withheld'])
- expect(call('events:count', { filter })).toBe(2)
+ // The screen's own rows: the mark is a system row beside them.
+ expect(call('events:queryPage', filter).items.filter((event: { agentType: string }) => event.agentType !== 'system').map((event: { id: string }) => event.id).sort()).toEqual(['loopback', 'withheld'])
+ expect(call('events:count', { filter })).toBe(3)
 
  const failed = await resolve(request)
  expect(failed).toMatchObject({
-  ok: true, plan: { scopeFile, scopeFileState: state, counts: { included: 1, excludedPersonal: 1, excludedDoNotExport: 1 } }
+  // No scope is in force: no row is in scope, so both are asked about and withheld.
+  ok: true, plan: { scopeFile, scopeFileState: state, counts: { included: 1, unanswered: 2, outOfScope: 0, operatorExcluded: 1 } }
  })
  const selection = await resolve({ ...request, subset: { kind: 'selection', projection: 'events', filter } })
  expect(selection).toMatchObject({
-  ok: true, plan: { scopeFileState: state, counts: { included: 1, excludedPersonal: 0, excludedDoNotExport: 1 } }
+  // the screen filter hides the personal-domain row before delivery sees it
+  ok: true, plan: { scopeFileState: state, counts: { included: 1, unanswered: 1, operatorExcluded: 1 } }
  })
  for (const result of [failed, selection]) {
   const written = await execute(result.plan.id)
   expect(written.ok).toBe(true)
-  expect(JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((event: { id: string }) => event.id)).toEqual(['loopback'])
+  expect(JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((event: { agentType: string }) => event.agentType)).toEqual(['system'])
  }
 })

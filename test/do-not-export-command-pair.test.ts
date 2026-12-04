@@ -201,12 +201,19 @@ sqlite.describe('a do-not-export mark covers the command', () => {
     expect(commands).not.toContain('cat /root/DNE-TOKEN-7f3a.txt')
   })
 
-  it('counts both rows of a marked command as excluded in the export plan', async () => {
-    start('s11', 'c11', 'curl https://client.example/status', 1000)
-    end('e11', 'c11', 'curl https://client.example/status', 1100)
-    start('s12', 'c12', 'id', 1200)
-    end('e12', 'c12', 'id', 1300)
-    dne.toggleDoNotExport('e11')
+  it('a withhold delivery mark on one row of a command leaves both rows out of the export plan (FR-008)', async () => {
+    // The planned path reads delivery marks, not the side table. The rows carry
+    // the stamp and a target the scope covers, so `deliver` answers them.
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - client.example'].join('\n'))
+    const stamped = (id: string, subtype: string, ts: number, data: Record<string, unknown>): void =>
+      fixture.insertFixtureRow({ table: 'events', id, timestamp: ts, agentType: 'shell', subtype, operatorId: 'op', targetId: 'client.example',
+        data: { _ingest: { target_via: 'explicit' }, ...data } })
+    stamped('s11', 'command_start', 1000, { command_id: 'c11', command: 'curl https://client.example/status' })
+    stamped('e11', 'command_end', 1100, { command_id: 'c11', command: 'curl https://client.example/status', exit_code: 0 })
+    stamped('s12', 'command_start', 1200, { command_id: 'c12', command: 'id' })
+    stamped('e12', 'command_end', 1300, { command_id: 'c12', command: 'id', exit_code: 0 })
+    const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+    writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['e11'] } }, { engagementId: 'eng-1', operatorId: 'op' })
 
     const handlers = new Map<string, (...args: never[]) => unknown>()
     exportIpc.registerDataExportIpc(
@@ -217,10 +224,11 @@ sqlite.describe('a do-not-export mark covers the command', () => {
       { planRegistry: new planMod.ExportPlanRegistry(), runTask: async (task) => exportTask.executeExportTask(task) }
     )
     const resolved = await handlers.get('data:resolveExportPlan')!({} as never, { format: 'bundle', subset: { kind: 'all' } } as never) as
-      { ok: boolean; plan?: { counts: { excludedDoNotExport: number; included: number } } }
+      { ok: boolean; plan?: { counts: { operatorExcluded: number; included: number } } }
     expect(resolved.ok).toBe(true)
-    expect(resolved.plan!.counts.excludedDoNotExport).toBe(2)
-    expect(resolved.plan!.counts.included).toBe(2)
+    expect(resolved.plan!.counts.operatorExcluded).toBe(2)
+    // The command that was not marked, and the mark itself (a system row always leaves).
+    expect(resolved.plan!.counts.included).toBe(3)
   })
 
   it('finds the command’s rows and its output on idx_events_shell_command, explaining the statements production prepares', () => {

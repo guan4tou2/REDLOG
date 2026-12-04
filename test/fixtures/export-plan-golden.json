@@ -1,19 +1,22 @@
 {
  "json-all": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 0,
-   "sanitized": 4,
+   "examined": 255,
+   "included": 229,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 131,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 4,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 6,
-   "truncatedOutputs": 28,
+   "truncatedOutputs": 27,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -45,29 +48,31 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
+   "n": 229,
+   "sha": "f1106f74b6f4976d829cda6c7a42a29b1c008fb65fe020f757dd41069087909e"
   },
-  "evidence": "f415a97e2154f06eb910c4bacd7f29fdd37d8a3f2fb08b83e40e485931ecdc66",
+  "evidence": "201c8242903d52d8fa36ac93589e2d64c41d20f40551ca72330fdb41303c126c",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "json-masked": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 93,
-   "maskedUnclassified": 19,
-   "sanitized": 66,
+   "examined": 255,
+   "included": 98,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
-   "unsupported": 5,
-   "truncatedOutputs": 28,
+   "unsupported": 3,
+   "truncatedOutputs": 11,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -99,29 +104,31 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
+   "n": 98,
+   "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
   },
-  "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
+  "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "json-scrub": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 93,
-   "maskedUnclassified": 19,
-   "sanitized": 66,
+   "examined": 255,
+   "included": 98,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
-   "unsupported": 5,
-   "truncatedOutputs": 28,
+   "unsupported": 3,
+   "truncatedOutputs": 11,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -153,28 +160,31 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
+   "n": 98,
+   "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
   },
-  "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
+  "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "ndjson-all": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 0,
-   "sanitized": 4,
+   "examined": 255,
+   "included": 229,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 131,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 4,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 6,
-   "truncatedOutputs": 28,
+   "truncatedOutputs": 27,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -206,29 +216,31 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
+   "n": 229,
+   "sha": "f1106f74b6f4976d829cda6c7a42a29b1c008fb65fe020f757dd41069087909e"
   },
-  "evidence": "f415a97e2154f06eb910c4bacd7f29fdd37d8a3f2fb08b83e40e485931ecdc66",
+  "evidence": "201c8242903d52d8fa36ac93589e2d64c41d20f40551ca72330fdb41303c126c",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "ndjson-masked": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 93,
-   "maskedUnclassified": 19,
-   "sanitized": 66,
+   "examined": 255,
+   "included": 98,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
-   "unsupported": 5,
-   "truncatedOutputs": 28,
+   "unsupported": 3,
+   "truncatedOutputs": 11,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -260,29 +272,31 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
+   "n": 98,
+   "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
   },
-  "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
+  "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "timeline-range": {
   "counts": {
    "examined": 161,
-   "included": 133,
-   "excludedDoNotExport": 2,
-   "excludedPersonal": 26,
-   "outOfScopeHttpFlows": 13,
-   "maskedOutOfScope": 54,
-   "maskedUnclassified": 15,
-   "sanitized": 46,
+   "included": 63,
+   "inScope": 63,
+   "outOfScope": 78,
+   "includedOutOfScope": 0,
+   "unanswered": 15,
+   "operatorExcluded": 5,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 1,
-   "truncatedOutputs": 21,
+   "truncatedOutputs": 9,
    "pauseWindows": 4,
    "captureGaps": [
     {
@@ -314,22 +328,25 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 133,
-   "sha": "33a5b2811504856eb050c16e2fd1907ea437c7f86c91420f96a3b677124e3979"
+   "n": 63,
+   "sha": "4b40332c009f5c197a783dbc529878ea2e5194508f4c80cf62f278efd004d479"
   },
-  "evidence": "1ddabd3bf89d7c03cdd3cbba49d02eb4ee29ca293b9bb586cf67def20a2c49c3",
+  "evidence": "11370fa00fa0738c7d1efa0068e2441c3b801f13edeed6ef71e3e0c4d921ebf7",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "json-range-target": {
   "counts": {
    "examined": 93,
-   "included": 91,
-   "excludedDoNotExport": 2,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "included": 90,
+   "inScope": 90,
+   "outOfScope": 0,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 3,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -367,10 +384,10 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 91,
-   "sha": "84e23a2cf05cfecbb2532b3818d75e2ef1c18c05a40f08af5a49293867e891f6"
+   "n": 90,
+   "sha": "282c390e85c86b88aa6ff3c3e83425881f2935af575e437c03b87f42f46fef53"
   },
-  "evidence": "502b160ac467e19f3465db39660fad685183e76d3b15c9b26c390d2fdd658a48",
+  "evidence": "0527e6ee4806151d53666afc6673f1a7c7d0d8969f62031eae4a2faf89ccbbd5",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
@@ -378,11 +395,14 @@
   "counts": {
    "examined": 0,
    "included": 0,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "inScope": 0,
+   "outOfScope": 0,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -404,14 +424,17 @@
  },
  "har-all": {
   "counts": {
-   "exchanges": 30,
+   "exchanges": 9,
    "examined": 98,
-   "included": 76,
-   "excludedDoNotExport": 2,
-   "excludedPersonal": 20,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 48,
-   "sanitized": 5,
+   "included": 27,
+   "inScope": 27,
+   "outOfScope": 66,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 5,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -422,26 +445,29 @@
    "captureGaps": [],
    "interruptedRecordings": 0,
    "interruptedCommands": 0,
-   "partialHttpFlows": 6
+   "partialHttpFlows": 5
   },
   "ids": {
-   "n": 76,
-   "sha": "5f9b12bd290c534aedbccb7187ce2c292ecd9b51c662ecfb0a1f7cbfafd98bf0"
+   "n": 27,
+   "sha": "7ff6123151c65f3e9587a43ea80371782512a1d1e7fd33bc2dffc35cdfd06dcf"
   },
-  "evidence": "e3fdd4f07c25afab312abea5e9f049ebe834a340c34246b7b5d32418eb5c0948",
+  "evidence": "4b7201015b9771a956bee3385f5dba6d3eadadf94bb27e47bb4465729bb579c4",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "har-range": {
   "counts": {
-   "exchanges": 20,
+   "exchanges": 6,
    "examined": 56,
-   "included": 42,
-   "excludedDoNotExport": 2,
-   "excludedPersonal": 12,
-   "outOfScopeHttpFlows": 13,
-   "maskedOutOfScope": 26,
-   "sanitized": 3,
+   "included": 15,
+   "inScope": 15,
+   "outOfScope": 36,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 5,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -455,39 +481,41 @@
    "partialHttpFlows": 0
   },
   "ids": {
-   "n": 42,
-   "sha": "24bb6bfbcd9c1531da3f2cef6494c5abcfc00f2f103fffe9f46bcca84114a04c"
+   "n": 15,
+   "sha": "bc08d47ffff5b642c6e50782de45cdb19bfc6f15cc36eebd340a524d36dc1ef4"
   },
-  "evidence": "fb059d315e044cd2bca2e5e25130e7693b9b772b6cde4ab44f78cb0aa858eae0",
+  "evidence": "9630f515d44ca18c2841d4bdde12ae7782f1c3a6eac428d593d06a206518a68d",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "json-selection-query": {
   "counts": {
    "examined": 31,
-   "included": 26,
-   "excludedDoNotExport": 1,
-   "excludedPersonal": 4,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 10,
-   "maskedUnclassified": 6,
-   "sanitized": 16,
+   "included": 10,
+   "inScope": 10,
+   "outOfScope": 14,
+   "includedOutOfScope": 0,
+   "unanswered": 6,
+   "operatorExcluded": 1,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
-   "truncatedOutputs": 5,
+   "truncatedOutputs": 1,
    "pauseWindows": 0,
    "captureGaps": [],
    "interruptedRecordings": 0,
    "interruptedCommands": 0
   },
   "ids": {
-   "n": 26,
-   "sha": "9378d67b8a4498b8427e52d8fb9bca13eec66b024544f984af9cd14ca1a19a9b"
+   "n": 10,
+   "sha": "034e74fd055d28e0c4b18f9867059696f8cda3ee286ce5f82110734ba6ce5685"
   },
-  "evidence": "1a42607163410086d6fa4ba16c6baaf89f7415177660efcd7785356ee9f3d2f6",
+  "evidence": "bc086f073c44d6caaad357d99a358e01a087089b0b142f31ff47b94a44870c47",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
@@ -495,16 +523,19 @@
   "counts": {
    "examined": 48,
    "included": 48,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 10,
-   "maskedOutOfScope": 48,
-   "sanitized": 25,
+   "inScope": 0,
+   "outOfScope": 48,
+   "includedOutOfScope": 48,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 3,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
    "attachmentsExcludedByOperator": 0,
-   "unsupported": 2,
+   "unsupported": 3,
    "truncatedOutputs": 4,
    "pauseWindows": 0,
    "captureGaps": [],
@@ -515,20 +546,23 @@
    "n": 48,
    "sha": "05f2da52559dd486a9764ab0845a82645e2b3acc68ff6a3dc2c11a147418cd9c"
   },
-  "evidence": "85882194411a8d9e18627209850e01dc48585aa06e1b41f287771b34884dd14d",
+  "evidence": "8f4faa97c350c9c7a1f4f5063e126e203fa0ecf38f85c90cb70b4b8b76759e82",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "har-selection-http": {
   "counts": {
-   "exchanges": 10,
+   "exchanges": 4,
    "examined": 35,
-   "included": 26,
-   "excludedDoNotExport": 1,
-   "excludedPersonal": 8,
-   "outOfScopeHttpFlows": 6,
-   "maskedOutOfScope": 14,
-   "sanitized": 1,
+   "included": 12,
+   "inScope": 12,
+   "outOfScope": 20,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 3,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -543,23 +577,26 @@
    "partialHttpFlowsOutside": 0
   },
   "ids": {
-   "n": 26,
-   "sha": "777e56449dfbdbd93f74f7d5b63cfbf8011feca0d2df4d1f2e04a9b8ea0771b1"
+   "n": 12,
+   "sha": "0fddf38b3513e2007dd73212b72ef0dd7e4037b5572600c416df213d5da3fd02"
   },
-  "evidence": "3f6eb1bd99ffcb46abce5ca00ff704aa16bb56c7a5572ff134b026860788bb8d",
+  "evidence": "b72205d42a2230fbfeaa2655ee4eef25635935a18ca480ca8a1bb23e69fbf8d2",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "har-selection-http-host": {
   "counts": {
-   "exchanges": 10,
+   "exchanges": 9,
    "examined": 24,
-   "included": 23,
-   "excludedDoNotExport": 1,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "included": 22,
+   "inScope": 22,
+   "outOfScope": 0,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 2,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -574,10 +611,10 @@
    "partialHttpFlowsOutside": 0
   },
   "ids": {
-   "n": 23,
-   "sha": "867de674a8deef519e823624079f0ec7bd6c5bb50a4881fbd4cc0bc75da673be"
+   "n": 22,
+   "sha": "e183e87eff84018128985fe528f9fb5af406399163837177560cf87edffef15b"
   },
-  "evidence": "2f6ce3908c1fa952c8d7cb663525fdaaee8ba07c3a778039fe6354bcfc010f9f",
+  "evidence": "ca51e210a38679737678b9b303343b61f9168b2730cdaf0510fe5e5eca053704",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
@@ -586,11 +623,14 @@
    "exchanges": 0,
    "examined": 0,
    "included": 0,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "inScope": 0,
+   "outOfScope": 0,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -602,7 +642,7 @@
    "interruptedRecordings": 0,
    "interruptedCommands": 0,
    "partialHttpFlows": 0,
-   "partialHttpFlowsOutside": 6
+   "partialHttpFlowsOutside": 5
   },
   "ids": {
    "n": 0,
@@ -617,11 +657,14 @@
    "exchanges": 0,
    "examined": 0,
    "included": 0,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "inScope": 0,
+   "outOfScope": 0,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -645,14 +688,17 @@
  },
  "har-selection-http-text": {
   "counts": {
-   "exchanges": 8,
+   "exchanges": 2,
    "examined": 24,
-   "included": 18,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 6,
-   "outOfScopeHttpFlows": 6,
-   "maskedOutOfScope": 13,
-   "sanitized": 2,
+   "included": 5,
+   "inScope": 5,
+   "outOfScope": 19,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -667,23 +713,26 @@
    "partialHttpFlowsOutside": 0
   },
   "ids": {
-   "n": 18,
-   "sha": "c844ed3dd28fafd08fff6ec895b2e9b0b67ef34f2b253147e69c62c74378b3f6"
+   "n": 5,
+   "sha": "99c1c2d3b77362230b5c565b3041a3fd1a5446129cb9ac32abbae6be78143773"
   },
-  "evidence": "78d080f9336483a56dec3ba7118362d79f74d20566c13a413417e701bb188e49",
+  "evidence": "36726741c96482f9ec137260748f4cb69332b7c480258b60ae68bf3204107c7c",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "json-selection-http": {
   "counts": {
-   "exchanges": 30,
+   "exchanges": 38,
    "examined": 87,
-   "included": 65,
-   "excludedDoNotExport": 2,
-   "excludedPersonal": 20,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 0,
-   "sanitized": 1,
+   "included": 82,
+   "inScope": 22,
+   "outOfScope": 60,
+   "includedOutOfScope": 60,
+   "unanswered": 0,
+   "operatorExcluded": 5,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 1,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -696,10 +745,10 @@
    "interruptedCommands": 0
   },
   "ids": {
-   "n": 65,
-   "sha": "341909c73c7de20a56bdb06b0689060a536461b00f3c86fd276150da93247fc3"
+   "n": 82,
+   "sha": "fcdaf5e1c55cca6a5423cfdadd55dd776ec6871ab6cdd8500692002015d5eac8"
   },
-  "evidence": "4cf99c884ffa7dc400551d59b8e1b275831dbb7cfdc2ae9ff8defe5cfc51f6d7",
+  "evidence": "b9a8942470bfe85e03bac79a776c53094332c900ffebd4e083d180f563195d8b",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
@@ -707,11 +756,14 @@
   "counts": {
    "examined": 3,
    "included": 3,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "inScope": 2,
+   "outOfScope": 1,
+   "includedOutOfScope": 1,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -727,19 +779,22 @@
    "n": 3,
    "sha": "73b942d6f557a5808ddef7eb8bfee062a8915057ebca3c9e480e88ca1cd723bf"
   },
-  "evidence": "50771c5961bc2090c4f262adf8bd77dfcbd8878fb7722115145a51cfa8b9cb74",
+  "evidence": "4435aa96d3c75368a5976470d15bcc5de4c881670ac0c4423152b3bd950eb62c",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "ndjson-session": {
   "counts": {
    "examined": 4,
-   "included": 4,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 1,
-   "sanitized": 1,
+   "included": 3,
+   "inScope": 3,
+   "outOfScope": 1,
+   "includedOutOfScope": 0,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 0,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -752,187 +807,28 @@
    "interruptedCommands": 0
   },
   "ids": {
-   "n": 4,
-   "sha": "ed0a19ebd248838c911fad50223b9ad7ae017378e4aca66609aaef38d07fcd2e"
+   "n": 3,
+   "sha": "8591d2a7312dfc7efcbc89943179d463cab085abcb7c86918af03f57292345e0"
   },
-  "evidence": "f4e105d27591af5a30bfc5f25792da39430d0420672195390f1e6760673faa94",
+  "evidence": "af4db1805e566c8f99ff2517c1e900234ead6c1db9b67ff3938765e7cc7ea624",
   "attachmentDigest": "",
   "attachments": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
  },
  "bundle-all": {
   "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 0,
-   "sanitized": 4,
+   "examined": 255,
+   "included": 229,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 131,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 4,
    "attachmentsIncluded": 9,
    "attachmentsMissing": 4,
    "attachmentsUnattributed": 4,
-   "attachmentsExcludedByOperator": 0,
-   "unsupported": 0,
-   "truncatedOutputs": 28,
-   "pauseWindows": 4,
-   "captureGaps": [
-    {
-     "reason": "delivery-unconfirmed",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "queue-full",
-     "gaps": 2,
-     "skippedUnits": 4,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "spool",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "unspecified",
-     "gaps": 1,
-     "skippedUnits": 2,
-     "unknownAmount": 0
-    }
-   ],
-   "interruptedRecordings": 2,
-   "interruptedCommands": 2
-  },
-  "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
-  },
-  "evidence": "f415a97e2154f06eb910c4bacd7f29fdd37d8a3f2fb08b83e40e485931ecdc66",
-  "attachmentDigest": "23cbee8b34b2d4ac9014ab71d28d2cba9550619206c4b1541736044b2c28edc4",
-  "attachments": "658bc215ccdeabd56e1aaacb323716d460563c93ce43165ce205cb4150767e83"
- },
- "bundle-masked": {
-  "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 93,
-   "maskedUnclassified": 19,
-   "sanitized": 66,
-   "attachmentsIncluded": 8,
-   "attachmentsMissing": 2,
-   "attachmentsUnattributed": 5,
-   "attachmentsExcludedByOperator": 0,
-   "unsupported": 0,
-   "truncatedOutputs": 28,
-   "pauseWindows": 4,
-   "captureGaps": [
-    {
-     "reason": "delivery-unconfirmed",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "queue-full",
-     "gaps": 2,
-     "skippedUnits": 4,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "spool",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "unspecified",
-     "gaps": 1,
-     "skippedUnits": 2,
-     "unknownAmount": 0
-    }
-   ],
-   "interruptedRecordings": 2,
-   "interruptedCommands": 2
-  },
-  "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
-  },
-  "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
-  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
-  "attachments": "cf985388ba7a71b984dd8a897a8613722848a53575ef700caeee47bac4445316"
- },
- "bundle-exclude": {
-  "counts": {
-   "examined": 254,
-   "included": 210,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 93,
-   "maskedUnclassified": 19,
-   "sanitized": 66,
-   "attachmentsIncluded": 5,
-   "attachmentsMissing": 2,
-   "attachmentsUnattributed": 3,
-   "attachmentsExcludedByOperator": 3,
-   "unsupported": 0,
-   "truncatedOutputs": 28,
-   "pauseWindows": 4,
-   "captureGaps": [
-    {
-     "reason": "delivery-unconfirmed",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "queue-full",
-     "gaps": 2,
-     "skippedUnits": 4,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "spool",
-     "gaps": 1,
-     "skippedUnits": 0,
-     "unknownAmount": 1
-    },
-    {
-     "reason": "unspecified",
-     "gaps": 1,
-     "skippedUnits": 2,
-     "unknownAmount": 0
-    }
-   ],
-   "interruptedRecordings": 2,
-   "interruptedCommands": 2
-  },
-  "ids": {
-   "n": 210,
-   "sha": "f5165602fd2a0c38f22f69b6142b11e0f27f979cba957ded049b46ce4fead065"
-  },
-  "evidence": "3db5770268d9d276853d12998007a4ebfeb1cf9f432362eab385e8559d486d38",
-  "attachmentDigest": "0b359b1db9f37b564b1873434324745eb7761ccd3ef1e0140460556437e4249c",
-  "attachments": "c60634b34613e5229ede9f612cecdfab6cb3a886fc8a45b53bb65c3f93780f0b"
- },
- "bundle-range": {
-  "counts": {
-   "examined": 244,
-   "included": 200,
-   "excludedDoNotExport": 4,
-   "excludedPersonal": 40,
-   "outOfScopeHttpFlows": 20,
-   "maskedOutOfScope": 91,
-   "maskedUnclassified": 19,
-   "sanitized": 65,
-   "attachmentsIncluded": 8,
-   "attachmentsMissing": 1,
-   "attachmentsUnattributed": 5,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 27,
@@ -967,22 +863,193 @@
    "interruptedCommands": 2
   },
   "ids": {
-   "n": 200,
-   "sha": "cf4889053f739e461bdc1471a88c2f4e569d227d00b2280957af9e846c47ae97"
+   "n": 229,
+   "sha": "f1106f74b6f4976d829cda6c7a42a29b1c008fb65fe020f757dd41069087909e"
   },
-  "evidence": "74dedfd627489db0b9959ed8b6219e47d039394440284bed34ff7cac41568acd",
-  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
-  "attachments": "c01cff126c4626dd8a90a63fc18fda145d82e2657bd00e4cbe6b7e051d4c3500"
+  "evidence": "201c8242903d52d8fa36ac93589e2d64c41d20f40551ca72330fdb41303c126c",
+  "attachmentDigest": "23cbee8b34b2d4ac9014ab71d28d2cba9550619206c4b1541736044b2c28edc4",
+  "attachments": "af6cae8cb344e4d4e4b16f80b1f17e52be77bbb770cc95710346e4c88900328d"
+ },
+ "bundle-masked": {
+  "counts": {
+   "examined": 255,
+   "included": 98,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
+   "attachmentsIncluded": 8,
+   "attachmentsMissing": 2,
+   "attachmentsUnattributed": 5,
+   "attachmentsExcludedByOperator": 0,
+   "unsupported": 0,
+   "truncatedOutputs": 11,
+   "pauseWindows": 4,
+   "captureGaps": [
+    {
+     "reason": "delivery-unconfirmed",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "queue-full",
+     "gaps": 2,
+     "skippedUnits": 4,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "spool",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "unspecified",
+     "gaps": 1,
+     "skippedUnits": 2,
+     "unknownAmount": 0
+    }
+   ],
+   "interruptedRecordings": 2,
+   "interruptedCommands": 2
+  },
+  "ids": {
+   "n": 98,
+   "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
+  },
+  "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
+  "attachmentDigest": "198f99fd6b474ace3dabd6659cf94c9485723d8dc752da0b3c589384a44962d2",
+  "attachments": "c028cc8bafb56bcde9650ffd0e9c4bfd6d3af3f4c0c45d4a5cc262378c599ed8"
+ },
+ "bundle-exclude": {
+  "counts": {
+   "examined": 255,
+   "included": 98,
+   "inScope": 98,
+   "outOfScope": 131,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
+   "attachmentsIncluded": 5,
+   "attachmentsMissing": 2,
+   "attachmentsUnattributed": 3,
+   "attachmentsExcludedByOperator": 3,
+   "unsupported": 0,
+   "truncatedOutputs": 11,
+   "pauseWindows": 4,
+   "captureGaps": [
+    {
+     "reason": "delivery-unconfirmed",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "queue-full",
+     "gaps": 2,
+     "skippedUnits": 4,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "spool",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "unspecified",
+     "gaps": 1,
+     "skippedUnits": 2,
+     "unknownAmount": 0
+    }
+   ],
+   "interruptedRecordings": 2,
+   "interruptedCommands": 2
+  },
+  "ids": {
+   "n": 98,
+   "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
+  },
+  "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
+  "attachmentDigest": "0399e6af4d27fe2d1ba79e10bfa9b8eaad8c7796e0ae4db040bcb22a78da7466",
+  "attachments": "6c8a6e55bf61cc29ba6ad4c07ec47ae3971c1a57483a6b956c852f73f7de6ffa"
+ },
+ "bundle-range": {
+  "counts": {
+   "examined": 244,
+   "included": 89,
+   "inScope": 89,
+   "outOfScope": 129,
+   "includedOutOfScope": 0,
+   "unanswered": 19,
+   "operatorExcluded": 7,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
+   "attachmentsIncluded": 8,
+   "attachmentsMissing": 1,
+   "attachmentsUnattributed": 5,
+   "attachmentsExcludedByOperator": 0,
+   "unsupported": 0,
+   "truncatedOutputs": 10,
+   "pauseWindows": 4,
+   "captureGaps": [
+    {
+     "reason": "delivery-unconfirmed",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "queue-full",
+     "gaps": 2,
+     "skippedUnits": 4,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "spool",
+     "gaps": 1,
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    },
+    {
+     "reason": "unspecified",
+     "gaps": 1,
+     "skippedUnits": 2,
+     "unknownAmount": 0
+    }
+   ],
+   "interruptedRecordings": 2,
+   "interruptedCommands": 2
+  },
+  "ids": {
+   "n": 89,
+   "sha": "0462741381f8faa2064fe153647159d4ed81d3cbb0f43cc7cc07ebe048a78903"
+  },
+  "evidence": "727a4be278b830f73aa5d4179be5bd7ce87453758cc4af5ba55dac1ff51512d5",
+  "attachmentDigest": "198f99fd6b474ace3dabd6659cf94c9485723d8dc752da0b3c589384a44962d2",
+  "attachments": "c74858265acbe96297e20bb6821ca6a371db8184b4cbbb0ad1495450dcd88ff7"
  },
  "bundle-session": {
   "counts": {
    "examined": 4,
    "included": 4,
-   "excludedDoNotExport": 0,
-   "excludedPersonal": 0,
-   "outOfScopeHttpFlows": 0,
-   "maskedOutOfScope": 0,
-   "sanitized": 0,
+   "inScope": 3,
+   "outOfScope": 1,
+   "includedOutOfScope": 1,
+   "unanswered": 0,
+   "operatorExcluded": 0,
+   "cleared": 0,
+   "reclassified": 0,
+   "redacted": 0,
    "attachmentsIncluded": 1,
    "attachmentsMissing": 0,
    "attachmentsUnattributed": 0,
@@ -998,7 +1065,7 @@
    "n": 4,
    "sha": "ed0a19ebd248838c911fad50223b9ad7ae017378e4aca66609aaef38d07fcd2e"
   },
-  "evidence": "a90ee00b57221005be26512196ca993627f0a71ab8b3409b836d9b3839247b10",
+  "evidence": "b3a31e34c6e383a7e44f80f7413aac4d52a341f8db54a550f2bedeb25f95e43f",
   "attachmentDigest": "b9737aa3da1d307a11980057c6b6e84b413998cf72999a5e37ef320b2040421e",
   "attachments": "10a9845ca7c247b583064a54ee8bf7e1c9edfbc1295fb0403f8f4c7921f8bc94"
  }

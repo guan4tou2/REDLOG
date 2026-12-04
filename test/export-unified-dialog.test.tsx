@@ -12,11 +12,12 @@ function View({ value }: { value: ViewExport }): null { useContributeExport(valu
 function plan(request: ExportRequest, id = 'latest'): ResolvedExportPlan {
   return {
     id, fingerprint: id, expiresAt: Date.now() + 60_000,
-    request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    request: { ...request, subset: request.subset ?? { kind: 'all' }, includeOutOfScope: !!request.includeOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false, excludeAttachments: request.excludeAttachments ?? [], includeAttachments: request.includeAttachments ?? [] },
     scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['corp.test'], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 500, loggedMaxRowId: 400, takenAt: 1000 },
-    counts: { examined: 600, included: 600, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }
+    counts: { examined: 600, included: 600, inScope: 600, outOfScope: 0, includedOutOfScope: 0, unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0 },
+    attachments: []
   }
 }
 let resolve: ReturnType<typeof vi.fn>
@@ -50,7 +51,8 @@ describe('one export dialog', () => {
     range('current'); await ready()
     expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', subset: selection })
     expect(screen.getByTestId('export-preview-subset').textContent).toContain('needle')
-    expect(screen.getAllByText('600')).toHaveLength(2)
+    // Total events, In scope and Included.
+    expect(screen.getAllByText('600')).toHaveLength(3)
   })
   it('changes format without changing range, and all-project range without changing format', async () => {
     draw(); open(); await ready(); range('current'); await ready()
@@ -73,32 +75,23 @@ describe('one export dialog', () => {
     range('current'); await ready()
     expect(resolve.mock.lastCall?.[0].subset).toEqual(next.request.subset)
   })
-  it('preserves HTTP predicates and offers no masking toggle for HAR; the Policy row says what is masked', async () => {
+  it('preserves HTTP predicates and does not include out-of-scope rows unless asked', async () => {
     const subset: ExportSubset = { kind: 'selection', projection: 'http', filter: { targetId: 'corp.test' }, http: { method: 'POST', statusPrefix: '4', text: 'login' } }
     draw({ label: 'HTTP', request: { format: 'har', subset } }); open(); await ready(); range('current'); await ready()
-    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'har', subset, maskOutOfScope: true, scrubPii: false })
-    expect(screen.queryByLabelText(/mask out-of-scope content using web scope/i)).toBeNull()
-    expect(screen.queryByLabelText(/including out-of-scope content raw/i)).toBeNull()
-    expect(screen.getByTestId('export-preview-policy').textContent).toContain('out-of-scope masked')
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'har', subset, includeOutOfScope: false, scrubPii: false })
+    expect(screen.queryByTestId('export-preview-policy')).toBeNull()
     format('json'); await ready()
-    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', subset, maskOutOfScope: true })
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', subset, includeOutOfScope: false })
   })
-  it('says nothing is masked in the Policy row of a HAR export when no scope is set', async () => {
-    resolve.mockImplementation(async (request: ExportRequest) => ({ ok: true, plan: { ...plan(request), scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } } }))
-    draw({ label: 'HTTP', request: { format: 'har', subset: { kind: 'all' } } }); open(); await ready()
-    expect(screen.getByTestId('export-preview-policy').textContent).toContain('no web scope set, nothing masked')
-  })
-  it('masks a HAR export after masking was turned off on another format, and keeps that choice for the other format', async () => {
-    // An HTTP view: the only one that offers HAR beside the other formats.
+  it('keeps the include-this-time choice when the format changes', async () => {
+    resolve.mockImplementation(async (request: ExportRequest) => ({ ok: true, plan: { ...plan(request), counts: { ...plan(request).counts, outOfScope: 2, includedOutOfScope: request.includeOutOfScope ? 2 : 0 } } }))
     draw({ label: 'HTTP', request: { format: 'har', subset: { kind: 'selection', projection: 'http', filter: {}, http: {} } } }); open(); await ready()
     format('json'); await ready()
-    fireEvent.click(screen.getByLabelText(/mask out-of-scope content using web scope/i)); await ready()
-    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', maskOutOfScope: false })
+    fireEvent.click(screen.getByLabelText('Include this time')); await ready()
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', includeOutOfScope: true })
     format('har'); await ready()
-    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'har', maskOutOfScope: true })
-    expect(screen.getByTestId('export-preview-policy').textContent).toContain('out-of-scope masked')
-    format('json'); await ready()
-    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', maskOutOfScope: false })
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'har', includeOutOfScope: true })
+    expect((screen.getByLabelText('Include this time') as HTMLInputElement).checked).toBe(true)
   })
   it('retains the timeline format supplied by the view', async () => {
     draw({ label: 'Timeline', request: { format: 'timeline', subset: selection } }); open(); await ready()

@@ -63,7 +63,7 @@ export class EventFileWriter {
  * one the operator approved. Nothing here runs on the UI thread. */
 export function writeApprovedEvents(plan: ExportPlan, format: EventFileFormat, metadata: EventFileMetadata | null, fd: number): void {
   const selectedIds = new Set(plan.selectedEventIds)
-  const redaction = { scope: plan.request.maskOutOfScope ? plan.scopeSnapshot : undefined }
+  const redaction = {}
   const writer = new EventFileWriter(fd, format, metadata, plan.request.scrubPii)
   const digest = createHash('sha256').update('[')
   let count = 0

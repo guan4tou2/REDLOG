@@ -227,18 +227,20 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     expect(spawnSync(pythonBin!, [verifierPath, bundle.outDir], { encoding: 'utf8' }).status).not.toBe(0)
   })
 
-  it('reports policy exclusions from an approved plan instead of resetting them to zero', () => {
+  it('reports the rows an approved plan withheld instead of resetting them to zero', () => {
     const a = events.insertEvent('shell', { subtype: 'command_start', command: 'public' }, { operatorId: 'op', targetId: '192.0.2.1' })!
-    events.insertEvent('shell', { subtype: 'command_start', command: 'private' }, { operatorId: 'op', targetId: '127.0.0.1' })
+    events.insertEvent('shell', { subtype: 'command_start', command: 'private' }, { operatorId: 'op', targetId: '192.0.2.1' })
     const bundle = bundleExport.exportBundle('default', {
       includeEventIds: new Set([a.id]),
       exportPlan: { id: 'plan', fingerprint: 'fingerprint', counts: {
-        examined: 2, included: 1, excludedPersonal: 1, excludedDoNotExport: 0, 
-        maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0,
+        examined: 2, included: 1, inScope: 1, outOfScope: 0, includedOutOfScope: 0, unanswered: 0, operatorExcluded: 1,
+        cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0,
         attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0
       } }
     })
-    expect(bundle.manifest.personalDropped).toBe(1)
+    expect(bundle.manifest.doNotExportDropped).toBe(1)
+    // A planned export has no personal-domain exclusion any more.
+    expect(bundle.manifest.personalDropped).toBe(0)
   })
 
   it('rejects changed projection manifest metadata even when event bytes are unchanged', { timeout: 30_000 }, () => {

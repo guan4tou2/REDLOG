@@ -904,8 +904,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     sanitizedOutOfScope: outOfScopeMasked,
     // Planned policy counts describe the approved candidate population, not
     // every omitted source row (a filtered subset can omit unrelated rows).
-    personalDropped: opts.includeEventIds && opts.exportPlan ? opts.exportPlan.counts.excludedPersonal : personalDropped,
-    doNotExportDropped: opts.includeEventIds && opts.exportPlan ? opts.exportPlan.counts.excludedDoNotExport : doNotExportDropped,
+    personalDropped: opts.includeEventIds && opts.exportPlan ? 0 : personalDropped,
+    doNotExportDropped: opts.includeEventIds && opts.exportPlan ? opts.exportPlan.counts.operatorExcluded : doNotExportDropped,
     exportPlan: opts.exportPlan,
     attachments: {
       excludedByOperator: [...excluded].sort(),

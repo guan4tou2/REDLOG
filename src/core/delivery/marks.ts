@@ -53,6 +53,7 @@
 
 import { ingestEvent } from '../ingest'
 import { queryEventsPage } from '../db/event-queries'
+import { getReadonlyDB } from '../db/index'
 import type { ExportSnapshot } from '../export-plan'
 import type { RedLogEvent } from '../db/event-types'
 import {
@@ -206,4 +207,19 @@ export function readDeliveryMarks(basis?: ExportSnapshot): ParsedMark[] {
 
   rows.sort((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))
   return rows.map((row, order) => parseMark(row.data, order))
+}
+
+/** Whether a delivery mark was written after `basis`: a chained
+ *  `system:delivery_mark` row whose rowid is above `basis.chainedMaxRowId`. An
+ *  export plan is worked out at its basis, so a decision made since then means
+ *  the plan no longer describes what would leave. One indexed probe,
+ *  not a read of the chain: SQLite answers the agent type and the rowid bound
+ *  from `idx_events_type` (the index carries the rowid) and filters the few
+ *  `system` rows above the basis on `subtype`, the denormalized copy of
+ *  `data.subtype` that `isDeliveryMark` reads. */
+export function deliveryMarkSince(basis: ExportSnapshot): boolean {
+  const row = getReadonlyDB().prepare(
+    'SELECT 1 AS found FROM events WHERE agent_type = ? AND subtype = ? AND rowid > ? LIMIT 1'
+  ).get('system', 'delivery_mark', basis.chainedMaxRowId)
+  return row !== undefined
 }

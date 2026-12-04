@@ -15,7 +15,7 @@ export function writeApprovedHar(file: string, opts: NonNullable<Parameters<type
   const requests = new Map<string, Meta>(), responses = new Map<string, Meta>()
   const chunks = new Map<string, Meta>(), messages = new Map<string, Meta>()
   const metadata = new Map<string, Meta>()
-  const redaction = { scope: opts.scope, doNotExportIds: opts.doNotExportIds }
+  const redaction = { doNotExportIds: opts.doNotExportIds }
   for (const raw of iterateSnapshotEvents(opts.snapshot, { agentType: 'scanner', tier: 'logged', since: opts.since, before: opts.before, targetId: opts.targetId })) {
     if (!opts.includeEventIds.has(raw.id)) continue
     const event = redactEventForExport(raw, redaction)

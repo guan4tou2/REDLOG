@@ -10,7 +10,15 @@ import { registerDataExportIpc } from '../src/main/ipc/data-export'
 import type { IpcContext } from '../src/main/ipc/types'
 import type { ProjectMeta } from '../src/core/project-manager'
 import { ExportPlanRegistry } from '../src/core/export-plan'
-import { addExportEvent as addEvent, addExportAttachment } from './helpers/export-fixtures'
+import { addExportEvent, addExportAttachment } from './helpers/export-fixtures'
+
+// `deliver` reads a row's target from the stamp ingest leaves on it, and asks
+// about a row of a project with no scope. These rows carry the stamp, and the
+// project's scope (written in beforeEach) covers the targets they name.
+const addEvent: typeof addExportEvent = (table, id, timestamp, options = {}) => addExportEvent(table, id, timestamp, {
+  ...options,
+  data: { _ingest: { target_via: 'explicit' }, ...(options.data ?? {}) }
+})
 
 type Handler = (_event: unknown, input?: never) => unknown
 
@@ -23,6 +31,8 @@ describe('export plan IPC contract', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-plan-ipc-'))
     initDB(dir)
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:',
+      '    - example.test', '    - other.test', '    - a.test', '    - b.test'].join('\n'))
     active = { id: 'eng-1', name: 'Test', path: dir, createdAt: 1, lastOpened: 1 }
     handlers = new Map()
     now = Date.now()
@@ -276,12 +286,12 @@ describe('export plan IPC contract', () => {
     expect(manifest.exportPlan).toMatchObject({ id: resolved.plan.id, fingerprint: resolved.plan.fingerprint })
   })
 
-  it.each([true, false])('drops a non-work screenshot from the bundle with scope masking %s', async maskOutOfScope => {
+  it.each([true, false])('leaves an out-of-scope screenshot out of the bundle unless includeOutOfScope is %s', async includeOutOfScope => {
     addExportAttachment(dir, 'screenshots/local.jpg')
     addEvent('events', 'local-screenshot', 1000, {
       agentType: 'screenshot', targetId: '127.0.0.1', data: { filename: 'local.jpg' }
     })
-    const resolved = await handlers.get('data:resolveExportPlan')?.({}, { format: 'bundle', maskOutOfScope } as never) as {
+    const resolved = await handlers.get('data:resolveExportPlan')?.({}, { format: 'bundle', includeOutOfScope } as never) as {
       ok: true; plan: { id: string; counts: unknown; attachments: unknown[] }
     }
     expect(resolved.ok).toBe(true)
@@ -290,17 +300,13 @@ describe('export plan IPC contract', () => {
     }
     expect(executed).toMatchObject({
       ok: true,
-      counts: { included: 0, excludedPersonal: 1, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0 }
+      counts: { included: includeOutOfScope ? 1 : 0, outOfScope: 1, includedOutOfScope: includeOutOfScope ? 1 : 0, unanswered: 0 }
     })
     expect(resolved.plan.counts).toEqual(executed.counts)
-    expect(resolved.plan.attachments).toEqual([])
-    expect(fs.readFileSync(path.join(executed.artifactPath, 'events.jsonl'), 'utf8')).not.toContain('local-screenshot')
+    const events = fs.readFileSync(path.join(executed.artifactPath, 'events.jsonl'), 'utf8')
+    expect(events.includes('local-screenshot')).toBe(includeOutOfScope)
+    // The bundle writer still decides the file (slice D3 rewrites it): it does not carry this one in either case.
     expect(fs.existsSync(path.join(executed.artifactPath, 'screenshots', 'local.jpg'))).toBe(false)
-    const manifest = JSON.parse(fs.readFileSync(path.join(executed.artifactPath, 'manifest.json'), 'utf8'))
-    expect(manifest.files).not.toContainEqual(expect.objectContaining({ path: 'screenshots/local.jpg' }))
-    if (maskOutOfScope) {
-      expect(manifest.attachmentScopePolicy.screenshots).toEqual({ included: 0, excludedOutOfScope: 1, unattributed: 0 })
-    }
   })
 
   // #222: a session that moved between two targets. Exporting only target A
@@ -439,9 +445,9 @@ describe('export plan IPC contract', () => {
     })
 
     const resolved = await handlers.get('data:resolveExportPlan')?.({}, {
-      format: 'bundle', maskOutOfScope: false
-    } as never) as { ok: true; plan: { id: string; counts: { maskedOutOfScope: number } } }
-    expect(resolved.plan.counts.maskedOutOfScope).toBe(0)
+      format: 'bundle', includeOutOfScope: true
+    } as never) as { ok: true; plan: { id: string; counts: { outOfScope: number; includedOutOfScope: number } } }
+    expect(resolved.plan.counts).toMatchObject({ outOfScope: 1, includedOutOfScope: 1 })
 
     const executed = await handlers.get('data:executeExportPlan')?.({}, {
       planId: resolved.plan.id

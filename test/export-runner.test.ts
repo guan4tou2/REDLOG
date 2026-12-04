@@ -16,8 +16,11 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-real-worker-'))
   initDB(dir); bindDBEngagement('p')
   project = { id: 'p', name: 'worker', path: dir, createdAt: 1, lastOpened: 1 }
-  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at)
-    VALUES ('request',1,'p','s','op','scanner','http_request_start','host',?,1)`).run(JSON.stringify({ subtype: 'http_request_start', flow_id: 'flow', url: 'http://example.test/', method: 'GET' }))
+  // The planned path asks `deliver()`: the row carries the stamp it reads a
+  // target from, and the project's scope covers that target.
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: p', 'scope:', '  targets:', '    - example.test'].join('\n'))
+  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,target_id,data,created_at)
+    VALUES ('request',1,'p','s','op','scanner','http_request_start','host','example.test',?,1)`).run(JSON.stringify({ subtype: 'http_request_start', _ingest: { target_via: 'explicit' }, flow_id: 'flow', url: 'http://example.test/', method: 'GET' }))
   fs.rmSync(path.join(dir, 'screenshots'), { recursive: true, force: true })
   getDB().pragma('wal_checkpoint(TRUNCATE)')
 })

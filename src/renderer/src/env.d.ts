@@ -51,7 +51,6 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
   capabilities: {
     snapshot: boolean
     boundedSubset: boolean
-    scopeMasking: 'optional' | 'always'
     piiScrubbing: boolean
     attachments: boolean
   }
@@ -59,12 +58,14 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
     exchanges?: number
     examined: number
     included: number
-    excludedDoNotExport: number
-    excludedPersonal: number
-    outOfScopeHttpFlows?: number
-    maskedOutOfScope: number
-    maskedUnclassified?: number
-    sanitized: number
+    inScope: number
+    outOfScope: number
+    includedOutOfScope: number
+    unanswered: number
+    operatorExcluded: number
+    cleared: number
+    reclassified: number
+    redacted: number
     attachmentsIncluded: number
     attachmentsMissing: number
     attachmentsUnattributed: number

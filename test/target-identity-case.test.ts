@@ -58,7 +58,10 @@ describe('one case-insensitive target predicate', () => {
       row('events_logged', 'Example.COM', { agentType: 'scanner', subtype: 'http_request_start', data: { flow_id: 'f1', host: 'Example.COM' } }),
       row('events_logged', 'example.com', { agentType: 'scanner', subtype: 'http_request_start', data: { flow_id: 'f2', host: 'example.com' } })
     ]
-    for (const r of rows) insertFixtureRow(r)
+    // The export case asks `deliver()`: rows carry the stamp it reads a target
+    // from, and the scope covers the target.
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - example.com'].join('\n'))
+    for (const r of rows) insertFixtureRow({ ...r, data: { _ingest: { target_via: r.targetId ? 'explicit' : 'none' }, ...r.data } })
 
     const active: ProjectMeta = { id: 'eng-1', name: 'Test', path: dir, createdAt: 1, lastOpened: 1 }
     handlers = new Map()

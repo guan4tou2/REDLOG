@@ -12,7 +12,7 @@ const receipt = (artifactPath: string) => ({ artifactPath, format: 'json' as con
 it('persists only one completed artifact per project/root on this machine', () => {
   const storeDir = path.join(dir, 'machine-data')
   const file = path.join(dir, 'evidence.json'); fs.writeFileSync(file, '{}')
-  const counts = { included: 8, excludedDoNotExport: 2, excludedPersonal: 1, maskedOutOfScope: 3, attachmentsIncluded: 1 }
+  const counts = { included: 8, operatorExcluded: 2, unanswered: 1, outOfScope: 3, includedOutOfScope: 1, cleared: 0, attachmentsIncluded: 1 }
   new RecentExportStore(storeDir).remember('p', dir, { ...receipt(file), counts })
   const reopened = new RecentExportStore(storeDir)
   expect(reopened.get('p', dir)).toEqual({ ...receipt(file), counts, availability: 'available' })

@@ -15,6 +15,9 @@ import GOLDEN from './fixtures/export-plan-golden.json'
 // the attachment listing must stay byte-identical across any change to how the
 // plan is computed. Regenerate only for a deliberate contract change:
 //   REDLOG_PRINT_GOLDEN=1 npx vitest run test/export-plan-golden.test.ts
+// Regenerated for Spec 077 T015 (the plan asks `deliver()`): see the changes
+// listed in the report of that change; the counts have new names, rows the scope
+// does not answer are withheld, and the fixture's rows carry the `_ingest` stamp.
 let fixture: PlanFixture
 beforeEach(() => { fixture = createPlanFixture() })
 afterEach(() => { closeDB(); closeHttpBodyIndex(); fs.rmSync(fixture.dir, { recursive: true, force: true }) })
@@ -49,11 +52,18 @@ describe('buildExportPlan', () => {
   })
 
   it('exercises every counter the plan reports, so the pin is not trivially zero', () => {
-    const seen = observePlan(fixture.dir, { format: 'json', maskOutOfScope: true })
-    expect(seen.counts).toMatchObject({ excludedDoNotExport: 4, excludedPersonal: expect.any(Number) })
-    for (const key of ['excludedPersonal', 'outOfScopeHttpFlows', 'maskedOutOfScope', 'maskedUnclassified', 'sanitized', 'unsupported', 'truncatedOutputs', 'pauseWindows', 'interruptedRecordings', 'interruptedCommands'] as const) {
+    const seen = observePlan(fixture.dir, { format: 'json' })
+    // The mark names 4 rows; it withholds the rest of their flows with them
+    // (req-6 takes res-6 and chunk-6, res-8 takes req-8): 7.
+    expect(seen.counts).toMatchObject({ operatorExcluded: 7, includedOutOfScope: 0, cleared: 0, reclassified: 0 })
+    for (const key of ['inScope', 'outOfScope', 'unanswered', 'unsupported', 'truncatedOutputs', 'pauseWindows', 'interruptedRecordings', 'interruptedCommands'] as const) {
       expect(seen.counts[key], key).toBeGreaterThan(0)
     }
+    // Every row the operator sanitized is out of scope, so they are redacted only when out-of-scope rows are included.
+    expect(seen.counts.redacted).toBe(0)
+    const open = observePlan(fixture.dir, { format: 'json', includeOutOfScope: true }).counts
+    expect(open.includedOutOfScope).toBeGreaterThan(0)
+    expect(open.redacted).toBeGreaterThan(0)
     expect(seen.counts.captureGaps!.length).toBeGreaterThan(1)
     expect(observePlan(fixture.dir, { format: 'har' }).counts.partialHttpFlows).toBeGreaterThan(0)
     const outside = observePlan(fixture.dir, { format: 'har', subset: { kind: 'selection', projection: 'http', filter: { since: 3400, before: 3700 } } }).counts

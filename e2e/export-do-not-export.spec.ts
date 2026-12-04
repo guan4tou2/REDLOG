@@ -208,9 +208,9 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
       await expect(page.getByLabel('Export format', { exact: true })).toHaveValue('bundle')
       await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
 
-      // Both rows of the marked command are dropped, and the preview says so
-      // (src/renderer/src/i18n/en.json:1233).
-      await expect(page.getByText('Dropped (do-not-export)', { exact: true })).toBeVisible()
+      // Both rows of the marked command are withheld, and the inclusion section
+      // says so on its Excluded row (en.json "export.inclusion.operatorExcluded").
+      await expect(page.getByTestId('export-inclusion')).toContainText(/Excluded\s*[1-9]/)
 
       // Recording A holds the mark: listed, not selectable, and saying how many
       // events it holds (src/renderer/src/components/ExportMenu.tsx:111-134;

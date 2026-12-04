@@ -10,14 +10,15 @@ function plan(included: number): ResolvedExportPlan {
     snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1_700_000_000_000 },
     scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['10.0.0.0/24'], excludeTargets: [], personalDomains: [] },
-    capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
-    request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: true },
+    capabilities: { snapshot: true, boundedSubset: false, piiScrubbing: true, attachments: false },
+    request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: false, scrubPii: true, excludeAttachments: [], includeAttachments: [] },
     counts: {
-      examined: included, included, excludedDoNotExport: 0, excludedPersonal: 0,
-      maskedOutOfScope: 0, sanitized: 0,
+      examined: included, included, inScope: included, outOfScope: 0, includedOutOfScope: 0,
+      unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0,
       attachmentsIncluded: 0, attachmentsMissing: 0,
-      attachmentsUnattributed: 0, unsupported: 0
-    }
+      attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0
+    },
+    attachments: []
   }
 }
 
@@ -45,11 +46,11 @@ describe('ExportMenu plan preview', () => {
     install(async () => ({ ok: true, plan: selected }))
     const { container } = render(<I18nProvider><ExportMenu totalCount={2} /></I18nProvider>)
     openJson()
-    await screen.findByTestId('export-commands-note')
+    await screen.findByTestId('export-inclusion')
     expect(screen.getByTestId('export-preview-no-attachments').textContent).toContain('Attachments')
     expect(screen.getByTestId('export-projection-notice').textContent).toContain('not proof of the complete source chain')
     expect(container.textContent).not.toMatch(/attachments are chosen individually|Entire recording attachments|HTTP bodies/)
-    expect(screen.getByTestId('export-commands-note').textContent).toContain('Command text is kept')
+    expect(screen.queryByTestId('export-commands-note')).toBeNull()
   })
 
   afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
@@ -77,8 +78,7 @@ describe('ExportMenu plan preview', () => {
     // description was wrong about two of the three things it claimed.
     const policy = screen.getByTestId('export-preview-policy').textContent ?? ''
     expect(policy).not.toContain('For sharing')
-    expect(policy).toContain('out-of-scope masked')
-    expect(policy).toContain('PII scrubbed')
+    expect(policy).toBe('PII scrubbed')
     // And the boundary it was resolved against, which the menu used to
     // hardcode as `hasScope: false`.
     expect(screen.getByTestId('export-preview-scope').textContent).toContain('10.0.0.0/24')
@@ -86,19 +86,14 @@ describe('ExportMenu plan preview', () => {
     expect(screen.getByText('Data snapshot')).toBeTruthy()
   })
 
-  // Spec 060 FR-009: masking an empty scope masks nothing, and the preview
-  // must not say it did while also saying the web traffic is unfiltered.
-  it('does not claim out-of-scope masking when no web scope is set', async () => {
+  it('says nothing is marked in or out of scope when no web scope is set', async () => {
     const empty = plan(3)
     install(async () => ({ ok: true, plan: { ...empty, scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } } }))
     render(<I18nProvider><ExportMenu totalCount={1} /></I18nProvider>)
     openJson()
     await screen.findByText('Plan fingerprint')
-    const policy = screen.getByTestId('export-preview-policy').textContent ?? ''
-    expect(policy).not.toContain('out-of-scope masked')
-    expect(policy).toContain('no web scope set')
-    expect(screen.getByTestId('export-scope-unset')).toBeTruthy()
-    expect(screen.queryByText('Out of scope (masked)')).toBeNull()
+    expect(screen.getByTestId('export-scope-unset').textContent).toContain('nothing is marked in or out of scope')
+    expect(screen.queryByText(/masked/i)).toBeNull()
   })
 })
 

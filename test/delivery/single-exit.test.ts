@@ -419,10 +419,6 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'exit',
     why: 'takes the export snapshot (rowid bounds, counts) that the preview and the execution are built on; called by data-export, export-planning and bundle-export'
   },
-  'src/core/export-planning.ts': {
-    role: 'exit',
-    why: 'walks the snapshot to count and select what the export will contain, applying the do-not-export marks; called by export-task'
-  },
   'src/core/export-selection.ts': {
     role: 'exit',
     why: 'iterates the snapshot rows the export writers stream out; called by export-events-file, har-export-stream, export-planning and bundle-export'
@@ -554,7 +550,7 @@ const READERS: Record<string, ReaderEntry> = {
 }
 
 /** The number of `exit` entries. A ratchet: it may only fall. */
-const EXIT_BASELINE = 12
+const EXIT_BASELINE = 11
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {

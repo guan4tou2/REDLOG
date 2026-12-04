@@ -527,6 +527,19 @@ sqlite.describe('a delivery mark (Spec 077 T010): through deliveryOf', () => {
     const context = contextOf(rows, M.readDeliveryMarks())
     expect(S.deliveryOf(start, context)).toEqual({ state: 'withhold', reason: 'operator-excluded' })
   })
+
+  it('deliveryMarkSince is true only for a mark written after the basis', async () => {
+    const { takeExportSnapshot } = await import('../../src/core/export-plan')
+    const first = I.ingestEvent('shell', { subtype: 'command_end', command: 'a' }, { ...OP, targetId: TARGET } as never)
+    expect(first).not.toBeNull()
+    const basis = takeExportSnapshot()
+    expect(M.deliveryMarkSince(basis)).toBe(false)
+
+    M.writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: [first!.id] } }, OP)
+    expect(M.deliveryMarkSince(basis)).toBe(true)
+    // A basis taken after the mark does not see it as new.
+    expect(M.deliveryMarkSince(takeExportSnapshot())).toBe(false)
+  })
 })
 
 // ── outside doors ───────────────────────────────────────────────────────────
