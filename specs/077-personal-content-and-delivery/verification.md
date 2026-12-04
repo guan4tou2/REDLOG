@@ -960,6 +960,31 @@ PR：[#1026](https://github.com/guan4tou2/REDLOG/pull/1026)，2026-12-04，疊�
 - **只含範圍外或待確認指令的錄影照常附上**（R30）：這一案不問它，也沒有反向的斷言。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 切片 14：T030，問題數的量測（SC-003）
+
+PR：[#1027](https://github.com/guan4tou2/REDLOG/pull/1027)，2026-12-04。這一節寫在合併之前。測試的提交 `b0a75d31`：`test/fixtures/delivery/generate-engagement-a.mjs` 與它寫出的三個檔、`test/delivery/question-measure.test.ts`、`scripts/measure-delivery-questions.mjs`；`0cdc5c6f` 讓測試把三個數字印進每一次的 CI 紀錄。紀錄在 spec 修訂 S40、Q24，plan D15，`tasks.md` 的 T030、T104 與 Phase 2 的 Gate，[DECISIONS §11](../../docs/records/2026-12-04/DECISIONS.md) 裁定 27。
+
+**樣本的組成**（協調者在量測前寫進任務說明，寫入者沒有改）：第一天 260 條範圍內的指令、230 次範圍內的 HTTP 交換、60 組範圍內的 DNS、3 段 `nc -lvnp` 反向 shell、70 條沒有主機的工作指令（10 種，各 7 條）、15 條目標在範圍外的工作指令（`msfvenom`、`chisel client`、`proxychains`）、160 條雜事指令（15 種，`cd`、`ls`、`vim ~/notes`、`brew` 等）、3 個 AI 工作階段（兩個工作、一個私人；工作的那個裡有一則私人提問）、30 組工具的 DNS、25 次瀏覽（7 個網站，每次是那個網站各名稱的 DNS 加一次 HTTP），不足 2,000 列的部分補範圍內的 `dns_query`。第二天同樣的種類，另加 `responder`、一個新的 AI 工作階段、兩個新網站。模板輪流取，不是隨機挑，所以每種的數量是確定的；PRNG（種子 20261204）只決定順序、主機、間隔與反向 shell 的長度。
+
+| 檢查 | 結果 |
+|---|---|
+| 產生器 | 寫入者跑三次、協調者再跑一次，`shasum` 都相同；2,000 列與 500 列 |
+| 第一次量測（裁定 27 之前；寫入者量，協調者用腳本重跑，數字相同，腳本本身的退出碼 1） | 第一次匯出 42 組：`cmd:` 20、`host:` 17、`ai:` 3、`kind:` 2；第二次 6 組新的；分錯 50 列；沒有目標的列 31%（D15 的前提是約 30%，測試守 25%–35%） |
+| 協調者的探針（暫時的檔，跑一次後刪掉）：三組的列是什麼 | `cmd:python3` 的 35 列「交付」裡 7 列是管線為 `python3 -m http.server` 寫的 `file_transfer:upload` 伴隨列，測試讓伴隨列跟著產生它的列的標註。`kind:other` 的 8 列是 `credential_use:password_flag` 伴隨列，來源是 `msfvenom -p windows/…`：`src/core/credential-detector.ts` 的 `fromCommand` 把不是數字的 `-p` 值都當密碼，這是誤判，不屬於 T030。`kind:command` 的 35 列是反向 shell 的 `session_output`（32）與 `session_end`（3）：`operationKey` 的 `SHELL` 集合沒有 `session_*`，所以它們沒有跟 `nc` 指令（`cmd:nc` 的 9 列）同組，多出一題 |
+| 裁定 27 之後（`node scripts/measure-delivery-questions.mjs`） | 第一次 25（17 組每一列都是 `dns` 列，不計；含它們 42），通過；第二次 6（其中 4 組是 DNS），通過；分錯 50，超過，退出碼 1 |
+| `question-measure.test.ts` | 1 案通過、1 案預期失敗（`T104`） |
+| 型別（拋棄式 tsconfig，新的測試檔） | 4 個已知檔以外沒有錯誤 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加新測試（沙箱外，一次執行） | 162 個檔：157 個通過、5 個略過；2,270 個測試通過、159 個預期失敗、28 個略過（比 #1026 多 1 個通過、1 個預期失敗，就是新的兩案） |
+
+沒有涵蓋的：
+
+- **擁有者自己的樣本**：沒有量。腳本可以用 `--day1`、`--day2`、`--scope` 量，樣本不進 repo。
+- **規則**：第二次的「以後一律」用組的鍵模擬（FR-013），規則在 T033 才有。T033 落地後，這個量測要改用真的規則。
+- **組成決定數字**：程式重疊的比例、瀏覽的網站數都是協調者選的。換一個組成，三個數字會跟著動；這一節只說這一個樣本上量到什麼。
+- **`split`（依工作階段拆組）**：沒有量。
+- Windows 與 Linux 上的耗時：本機 macOS 上量測本身約 1 秒；另外兩個由 CI 跑。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
