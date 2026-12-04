@@ -837,6 +837,25 @@ PR：[#1018](https://github.com/guan4tou2/REDLOG/pull/1018)，2026-12-04。這�
 - 寫手是 Sonnet worker。協調者讀完整份修改後找到四件事：`ids` 是一筆操作接一筆、不是照給定的順序；`classifyCommand` 變成走兩次 wrapper；不是位址的字串被當成名稱切到最後兩段（`10.0.0.0/16` 變成 `0.0/16`）；案例 16 的標題寫的比它驗的多。修正由 Sonnet worker 依精確的替換文字套用，兩輪，共 18 處。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 裁定 21 的修改：範圍重算的摘要列只留數量
+
+PR：[#1019](https://github.com/guan4tou2/REDLOG/pull/1019)，2026-12-04。這一節寫在合併之前。程式的提交 `47b2bb6a`（4 個檔，+26／−5）：`src/core/scope-recompute-run.ts` 拿掉兩行，三個測試檔。紀錄在 [2026-12-04 DECISIONS §5](../../docs/records/2026-12-04/DECISIONS.md) 與 spec 修訂 S30。
+
+| 檢查 | 結果 |
+|---|---|
+| 修改之前的探針（同一個情境，修改前的程式） | 兩列摘要都寫出 `10.0.0.9`：標出時在 `newly_flagged_targets`，撤回時在 `cleared_targets` |
+| 三個相關測試檔 | 205 案通過：`scope-recompute-run.test.ts` 21（新 1）、`in-process-door-equivalence.test.ts` 117、`delivery/state.test.ts` 67 |
+| 協調者的突變（7 個，每個套用後復原） | 7 個都讓新案例失敗：兩個欄位各自放回、主機換一個欄位名稱寫、撤回的主機寫進 `description`、第一個標出的主機寫進 `description`、拿掉標出的數量、拿掉撤回的數量 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與兩個相關測試檔（本機，一次執行） | 159 個檔：154 個通過、5 個略過；2335 個測試通過、145 個預期失敗、28 個略過 |
+
+沒有涵蓋的：
+
+- **`scope_violation` 與 `scope_cleared` 列照舊寫出主機**。裁定 21 只回答了摘要列（DECISIONS §5「不涵蓋」）。`scope_cleared` 列照 FR-021 一律交付；`state.test.ts` 的那一案仍標「today:」。
+- **既有的列**：不回填。
+- **畫面**：範圍頁橫幅與時間軸標題沒有在執行中的 app 上看；`src/renderer` 沒有讀這兩個欄位的程式（grep），時間軸標題讀的是只有數量的 `description`。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging

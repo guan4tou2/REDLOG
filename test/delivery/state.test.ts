@@ -446,11 +446,12 @@ describe('a derived row takes its source row’s state (FR-022 item 5)', () => {
   })
 
   it('today: a `system:scope_cleared` row is delivered', () => {
-    // Pinned, not promised: an open question to the owner covers the summary row.
+    // Pinned, not promised. Ruling 21 (Q17) answered for the summary row only;
+    // a `scope_cleared` row names its host, and that has not been asked.
     expect(stateOf(systemRow('e1', 'scope_cleared', OUTSIDE))).toEqual(deliver('in-scope'))
   })
 
-  it('today: a `system:scope_recomputed` row is delivered', () => {
+  it('a `system:scope_recomputed` row is delivered: ruling 21 (Q17) keeps it and takes the host names out', () => {
     expect(stateOf(systemRow('e1', 'scope_recomputed', OUTSIDE))).toEqual(deliver('in-scope'))
   })
 
