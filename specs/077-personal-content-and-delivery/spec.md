@@ -204,6 +204,14 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 |---|---|---|
 | S25 | (1) **`GET /api/scope` 的回應是 `{ configured, targets, violationCount }`。** `violations`（每一筆不在範圍內的判定的主機、指令文字、時間、距離）不再回傳。這條路由回到 `no-event-content`，不在「尚未經 `deliver()`」的清單裡：七條 → 六條。S20 第 2 項的問題到此結束。 (2) **`targets` 留著**：它是設定檔宣告的範圍，不是觀察到的東西；Q15 問的是後者。IPC 的 `scope:getObservations`（操作者自己的畫面，讀資料庫）與 `/api/status` 的 `scopeViolations`（本來就是數量）沒有動。 (3) **記憶體裡的清單拿掉了。** `ObservationLog` 的清單只有這條路由在讀；它現在只留一個計數，算法與之前相同。 (4) **量到的現況，沒有改**：這個計數到 500 就停，app 啟動與切換專案時歸零；它不是範圍畫面顯示的數字，畫面數的是資料庫裡仍然成立的觀察（`scope:getObservationCount`）。API 文件寫明了這一點 | FR-113 第 1 項與它的 S20 修訂；tasks T021；`docs/api-reference.md` |
 
+### 修訂（2026-12-04，Phase 1 切片 7 的實作；不是裁定）
+
+讀取層：從專案組出 `deliver` 的 request。下面一列全部是協調者定的，擁有者可以推翻。
+
+| # | 修訂 | 落點 |
+|---|---|---|
+| S26 | (1) **快照裡的列只帶判斷會讀的欄位。** `deliver` 的 `snapshot` 要同時放整個專案的列，完整的列太大（量測見 tasks T013）。`judging-row.ts` 列出 `data` 的 12 個鍵：`subtype`、`command_id`、`tool_use_id`、`agent`、`shell`、`session_id`、`terminalId`、`flow_id`、`source`、`transcript_uuid`、`_ingest`、`_causes`。少帶一個鍵不會出錯，只會讓答案改變，所以有兩道擋：`src/core/delivery/` 內由型別擋（讀別的鍵編譯不過）；`activity-projection.ts` 與 `operation-pair-key.ts` 讀的是沒有型別的 `data`，由 `test/delivery/judging-row.test.ts` 擋（完整的列與判斷用的列答案相同；記錄這兩個檔實際讀的鍵；每一個鍵都有一列的答案取決於它）。 (2) **`source` 留在清單裡。** 今天這個 repo 的寫入者沒有在 HTTP 列上寫它；但 `activityKey` 只要列上有就會讀，別的 producer 經 API 送來的列可以帶。測試裡那一列是手寫的，註解寫明了。 (3) **一次交付在一個位置上算。** 列與註記都讀到同一個 `basis`；之後寫入的列不在快照裡，被問到時是待確認，不是猜。註記的 `order` 在有沒有後面的註記時都相同。 (4) **讀不完就丟錯，不回傳短的結果。** 少讀一筆註記等於多交付一列。 (5) **`basis` 沒有凍結兩件事**，留給交付紀錄（T022），這裡沒有決定：遮蔽的替代值來自側表 `sanitized_events`，沒有鏈位置，`basis` 之後的遮蔽會改變同一個 `basis` 的重跑結果；`basis` 之後被保留期限移除的 logged 列不在重跑的快照裡。 | FR-040、FR-112；tasks T013、T022；plan D33 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **交付狀態是投影，決定是註記**：操作者的每一個決定是一列上鏈的 `system:delivery_mark`，從不修改被指到的列；撤回是另一列（plan D1）。
