@@ -190,6 +190,8 @@ sqlite.describe('question count on a labelled sample (Spec 077 T030, SC-003)', (
       day2NewGroups
     }
     if (env.REDLOG_MEASURE_OUT) fs.writeFileSync(env.REDLOG_MEASURE_OUT, JSON.stringify(m, null, 2))
+    // SC-003: the three numbers appear in every CI log, not only when one fails.
+    console.log(`[SC-003] first ${m.first} (${m.dnsGroups.day1} DNS-only groups not counted, ${m.firstWithDns} with them), second ${m.second}, misgrouped ${m.misgrouped}`)
   }, 300_000)
 
   afterAll(() => {
