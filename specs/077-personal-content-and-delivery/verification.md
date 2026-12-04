@@ -874,6 +874,28 @@ PR：[#1021](https://github.com/guan4tou2/REDLOG/pull/1021)，2026-12-04。這�
 - **別的 `system:*` 列**：照舊一律交付。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 切片 10：T002 的切片 A，沒有出口帶出被扣下的列（屬性測試）
+
+PR：[#1022](https://github.com/guan4tou2/REDLOG/pull/1022)，2026-12-04。這一節寫在合併之前。兩個提交：`88de91dd` 加 `fast-check` 4.11.0（`package.json`，`package-lock.json` 只加 `fast-check` 與它的相依 `pure-rand` 8.4.2 兩筆，其餘不動）；`f8498015` 加 `test/delivery/no-withheld.property.test.ts`（+662）。分支也含 #1021（裁定 24），因為 oracle 模擬它。紀錄在 spec 修訂 S34、`tasks.md` 的 T002 與 T009。
+
+| 檢查 | 結果 |
+|---|---|
+| 這個檔 | 8 案通過、6 案預期失敗：五種格式各一個 `it.fails`（T014），bundle 的 stub 數一個（T041） |
+| 預期失敗的原因 | 每個 `it.fails` 只在 `WithheldLeak` 或 `StubCountMismatch` 丟出時才算預期失敗（協調者讀了 `failsOnlyWith`：別的錯誤記下後吞掉，案例因此變紅） |
+| 協調者的突變（12 個，`deliver.ts`、`state.ts`，每個套用後逐位元組復原） | 12 個都讓至少兩案失敗：放回 `scope_cleared` 的系統列通行；推導列不承接來源；來源的扣下註記被忽略；扣下註記被忽略；範圍外交付；不明目標交付；已清除被忽略；「這次包含範圍外」被忽略；`ask` 計為 `out-of-scope`；`ask` 計為 `operator-excluded`；`logged` 列給 stub；扣下的列當成列交出去 |
+| 型別 | 專案的 `typecheck` 只涵蓋 `src/`；用拋棄式 tsconfig 單獨檢查這個檔，沒有錯誤 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與這個檔（本機，一次執行） | 160 個檔：155 個通過、5 個略過；2261 個測試通過、151 個預期失敗、28 個略過 |
+
+寫入者第一版的三個問題，協調者審查時找到，提交之前改掉：推導列的比例寫成四分之三（`fc.option` 的 `freq` 是「四次一次是空」），改成四分之一；oracle 沒有模擬裁定 24；`harCarried` 有兩個型別錯誤，專案的 `typecheck` 看不到測試檔。
+
+沒有涵蓋的：
+
+- **API 的六個出口與附件**：切片 B（T016、T043）。
+- **SC-001 的 10,000 次**：DB 出口在紅的時候每個只跑 10 次、固定種子；翻綠時再加。
+- **規則、共用操作、對應、清理**：產生器不產生它們（修訂 S34 第 8 項）。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
