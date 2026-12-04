@@ -896,6 +896,27 @@ PR：[#1022](https://github.com/guan4tou2/REDLOG/pull/1022)，2026-12-04。這�
 - **規則、共用操作、對應、清理**：產生器不產生它們（修訂 S34 第 8 項）。
 - Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。
 
+### 切片 11：T002 的切片 B1，API 的五個出口（屬性測試）
+
+PR：[#1024](https://github.com/guan4tou2/REDLOG/pull/1024)，2026-12-04。這一節寫在合併之前。測試的提交 `6982e5fa`：新增 `test/delivery/no-withheld-world.ts` 與 `test/delivery/no-withheld-api.property.test.ts`，`test/delivery/no-withheld.property.test.ts` 改成匯入共用模組。紀錄在 spec 修訂 S37 與 `tasks.md` 的 T002。
+
+| 檢查 | 結果 |
+|---|---|
+| API 檔（沙箱外，真的 HTTP，埠 0，假的 HOME） | 5 案通過（五個正向對照）、5 案預期失敗（五個 `it.fails`，T016） |
+| 切片 A 的檔，搬移之後 | 8 案通過、6 案預期失敗，與搬移前相同 |
+| 協調者的探針（暫時的檔，跑一次後刪掉）：同一個種子的 10 個世界，每個出口帶出幾列被扣下的列，依 oracle 的理由分 | events 38（待確認 21、範圍外 9、操作者排除 8）；search 38（同上）；bundle 38（同上）；HAR 14（待確認 8、操作者排除 4、範圍外 2）；http-body 用過濾過的世界 3（操作者排除 2、待確認 1） |
+| 第一版在沙箱外跑出的兩個問題（協調者找到原因，寫入者照協調者寫的改） | `http-body` 的正向對照失敗：`/api/http-body` 只經 body 索引找 body，`seedProject` 用 `addExportEvent` 直接寫 SQL，索引是空的，每個 body 都回 404。改成每一列都 `linkHttpBodyEvent`（真的寫入路徑 `ingest.ts` 也這樣做）。之後 `http-body` 的 `it.fails` 在 10 個世界裡沒有帶出任何列（探針數到 0）：改用至少有一個被扣下的 sidecar body 的世界 |
+| 協調者的突變（12 個，`deliver.ts`、`state.ts`，對切片 A 的檔重跑） | 12 個都讓切片 A 的檔失敗，搬移沒有改到 oracle。API 的出口今天不經 `deliver()`，所以這些突變不影響它們 |
+| 型別 | 用拋棄式 tsconfig 檢查三個測試檔，沒有錯誤 |
+| 四個 gate | 通過（501 個原始檔，12 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy，不變） |
+| 掃樹測試加 `test/delivery/`、`test/kinds/` 與兩個屬性測試檔（本機，一次執行） | 161 個檔：156 個通過、5 個略過；2266 個測試通過、156 個預期失敗、28 個略過 |
+
+沒有涵蓋的：
+
+- **切片 B2**：`POST /api/terminal/replay` 與附件跟著列走（T043）。
+- **API 回應的 `excluded` 與 `delivery` 欄**（FR-045、FR-113）：T016 翻綠時一起寫。
+- Windows 與 Linux：本機只在 macOS 上跑；另外兩個由 CI 驗證。API 檔在 CI 需要 `listen`，`test/capabilities.json` 在三個作業系統都標 `required`，所以不會增加略過數。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
