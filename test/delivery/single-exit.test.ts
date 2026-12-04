@@ -25,9 +25,10 @@
 //
 // The roles, defined once:
 //
-//   delivery     a file under src/core/delivery/. One today: marks.ts, which
-//                reads the project's marks. A file under that path must have
-//                this role, and no file outside it may.
+//   delivery     a file under src/core/delivery/. Two today: marks.ts, which
+//                reads the project's marks, and load.ts, which reads every row
+//                at a basis to build `deliver`'s request. A file under that
+//                path must have this role, and no file outside it may.
 //   exit         reads evidence in order to hand it to something outside the
 //                app: an export file, an API response, an extension. These are
 //                FR-090's violations: a number that may only fall, and is 0
@@ -395,6 +396,10 @@ const READERS: Record<string, ReaderEntry> = {
   'src/core/delivery/marks.ts': {
     role: 'delivery',
     why: 'reads the project\'s `system:delivery_mark` rows (queryEventsPage, the chained tier, paged to the end) so `deliver` can resolve the operator\'s marks before asking `deliveryOf` about any row; the writer in the same file goes through ingestEvent'
+  },
+  'src/core/delivery/load.ts': {
+    role: 'delivery',
+    why: 'reads every row at a basis (queryEventsPage, both tiers, paged to the end) and the marks at the same basis, so `deliver` has the snapshot its answers are worked out from; the rows are cut down to what the judging code reads (judging-row.ts)'
   },
 
   // ── exit: reads evidence to hand it to something outside the app ──────────

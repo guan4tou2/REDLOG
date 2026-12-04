@@ -53,6 +53,7 @@
 
 import { ingestEvent } from '../ingest'
 import { queryEventsPage } from '../db/event-queries'
+import type { ExportSnapshot } from '../export-plan'
 import type { RedLogEvent } from '../db/event-types'
 import {
   isDeliveryMark, parseMark, parseSelector,
@@ -177,16 +178,29 @@ export function writeDeliveryMark(
  *  A row this build cannot read is returned as `understood: false` with whatever
  *  of it could be read, never dropped: a mark nobody understands is a decision
  *  that was made, and the rows it may cover are asked about (`state.ts`).
+ *
+ *  `basis` bounds the read to the marks at or before that position, so a
+ *  delivery worked out at a basis sees the decisions that existed then and not
+ *  the ones made after. `order` is the mark's index after sorting by `rowId`,
+ *  so a mark's `order` is the same number with and without the marks that come
+ *  after it: the delivery record (T022) depends on that.
+ *
+ *  A read that does not finish throws. A page that says there is more and hands
+ *  back no cursor, or the same cursor again, used to end the loop quietly — and
+ *  a mark that is not read is a row that leaves.
  */
-export function readDeliveryMarks(): ParsedMark[] {
+export function readDeliveryMarks(basis?: ExportSnapshot): ParsedMark[] {
   const rows: RedLogEvent[] = []
   let cursor: string | null = null
   for (;;) {
-    const page = queryEventsPage({ agentType: 'system', tier: 'chained', cursor })
+    const page = queryEventsPage({ agentType: 'system', tier: 'chained', cursor, snapshot: basis })
     for (const row of page.items) {
       if (isDeliveryMark(row)) rows.push(row)
     }
-    if (!page.hasMore || page.nextCursor === null || page.nextCursor === cursor) break
+    if (!page.hasMore) break
+    if (page.nextCursor === null || page.nextCursor === cursor) {
+      throw new Error('readDeliveryMarks: the read did not finish')
+    }
     cursor = page.nextCursor
   }
 
