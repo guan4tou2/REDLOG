@@ -21,7 +21,7 @@ import { dbEngagement, dbGeneration } from './db/index'
 import { eventBus } from './event-bus'
 import { isCapturePlumbing } from './capture-plumbing'
 import { commandIdOf, relatedCommandCandidates, resolveIncomingCauses, noteStartEvent, resetCausesResolver, type StoredLinks } from './causes-resolver'
-import { storedCommand, storedHighestSeq, storedLastFinal, storedOpenFlowStart, storedSeqSeen, type StoredCommand } from './db/stored-links'
+import { storedCommand, storedHighestSeq, storedLastFinal, storedOpenFlowStart, storedSessionStart, storedSeqSeen, type StoredCommand } from './db/stored-links'
 import { socketCausesFor, noteCommandPid } from './socket-attribution'
 import { scopeSignalFor } from './alert/scope-signal'
 import { detectCredentialUse } from './credential-detector'
@@ -300,7 +300,8 @@ export function ingest(input: IngestInput): IngestResult {
   //    How the row got its target (`_ingest.target_via`), first non-empty
   //    wins: the writer's own (explicit, or operator-selected from an in-app
   //    action — in-process only, held by insertEvent), then a host the extractor read from the
-  //    command, then the target a background job's command was filed under.
+  //    command, then the target a background job's command was filed under,
+  //    then the target the row's session was opened against.
   //    Nothing else gives a row a target: not the terminal it came from, not
   //    the engagement's selected target.
   let targetVia: TargetVia = 'none'
@@ -319,6 +320,23 @@ export function ingest(input: IngestInput): IngestResult {
   //     to was filed under a target when it ended; the chunk goes to the same.
   //     A command filed under none gives a chunk none.
   if (!targetId && late?.filed && late.target) { targetId = late.target; targetVia = 'command' }
+  // 2c. An interactive session's output and end have no command text to read a
+  //     target from. The session's `session_start` does — it carries the
+  //     command the session was started for, expanded — and the row is stored
+  //     with whatever target that command gave it. The rows after it go to the
+  //     same, stamped `command` as a late chunk is (Spec 077 FR-022 item 3). The session
+  //     is the row's own terminal id; a session whose start row was stored with
+  //     no target gives its rows none. Read from the rows every time, never
+  //     remembered: a live row and one after a restart take the same path and
+  //     cannot disagree.
+  if (!targetId && agentType === 'shell'
+      && (data.subtype === 'session_output' || data.subtype === 'session_end')) {
+    const sessionTerminal = terminalIdentity(data)
+    if (sessionTerminal !== null) {
+      const startTarget = stored.guard(() => storedSessionStart(sessionTerminal), null)
+      if (startTarget) { targetId = startTarget; targetVia = 'command' }
+    }
+  }
 
   // 4. Redaction spans (docs/redaction-design.md layer 2). Detect only; the
   //    bytes stay so the chain closes over the true text. UI masks, export

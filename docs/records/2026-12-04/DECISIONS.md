@@ -157,3 +157,69 @@ Q15 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 - 路由的兩個案例走真的 HTTP server（`test/api-server.test.ts`）：回應的鍵恰好是三個；交給 server 的 runtime 多帶一個會回傳主機與指令的方法，路由沒有呼叫它，回應文字裡也沒有那兩個字串。
 - 協調者的 12 個突變各自讓至少一個案例失敗：路由回傳清單、留一個空的 `violations`、拿掉計數、拿掉 `targets`；計數把範圍內的判定算進去、把別種判定算進去、沒有上限、上限差一、`reset()` 不歸零、類別又長出 `list()`；出口表標回 `deliver`、留在「尚未經 `deliver()`」的清單。
 - 四個 gate 通過。掃樹測試加 `test/delivery/`、`test/kinds/`、`test/alert/` 與兩個 API 測試檔（本機，一次執行）：154 個檔，149 個通過、5 個略過；2327 個測試通過。
+
+
+## 4. 裁定 20：規格 077 的 Q16，互動工作階段的輸出列提前承接目標
+
+### 背景
+
+Q16 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-delivery/spec.md)，T004 量測時新增。`hooks/redlog-session.py` 把一段互動工作階段（`ssh host` 之後的整段輸出）記成三種列：`session_start` 帶指令文字，目標擷取得到主機；`session_output`（每一段輸出一列）與 `session_end` 不帶指令，存下來是 `target_via: none`、沒有目標。沒有目標的列在交付時是待確認，所以每一段 `ssh` 工作階段都要問一次。
+
+FR-022 第 3 項要這些列承接那條指令的目標，tasks 把它排在 Phase 5（T061）。
+
+**今天的行為是量到的**：`test/delivery/session-target.test.ts`（T004）經真的 `ingest()` 寫入，斷言這三種列存下的值。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文：
+
+> **Q16**：你 `ssh host` 進去之後，那一整段輸出列今天沒有目標，所以匯出時每一段 ssh 工作階段都要你回答一次（這是 T004 測試量到的）。規格要它們承接那條 `ssh` 指令的目標，排在 Phase 5。提前到 Phase 1 的話，新寫入的輸出列存下的 `target_via`、`target_id` 會與今天不同，既有的列不動。選「提前」（建議）或「照原順序」。
+
+擁有者回覆（約 10:51）：「提前」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 20 | 規格 077 Q16 選 (A)：互動工作階段的輸出列承接目標這一件事，從 Phase 5 提前到 Phase 1 | 擁有者，對 Q16 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- `session_output` 與 `session_end` 列承接目標。之後寫入的列存下的 `target_id`、`target_via` 與今天不同；既有的列不動，不回填。
+
+不涵蓋，仍在 T061：
+
+- **跳板**。`ssh -J`、`-o ProxyJump`、`ProxyCommand` 指名的主機是跳轉、不是目標（FR-022 第 3 項的後半）。今天的擷取規則怎麼讀這些指令，這一次沒有動；T004 的那個案例仍然標為預期失敗。
+- **樞紐**（pivot）的改動。
+- **`target_basis: session-command` 的標示**。這一次存下的是既有的 `target_via: command`；交付時讀到的依據是 `command`。要區分時，可以從 `target_via: command` 加上列的 `subtype` 在讀取時推出來，不需要改已存的列。
+- Q17、Q18、Q20 與 `fast-check` 的下載：都還沒有回答。
+
+### 怎麼做的（協調者定的，不是裁定；擁有者可以推翻）
+
+1. **承接的來源是同一個工作階段的 `session_start` 列，不是 `command_id` 指到的那一列 `command_start`。** FR-022 寫「承接該指令擷取的目標」。兩種列都帶那條指令，但文字不同：操作者打 `ssh admin@$IP` 時，`command_start` 存的是沒有展開的文字，擷取不到主機；`session_start` 存的是 helper 收到的 argv（展開後）。手動啟動的工作階段（`redlog-session ssh host`）也沒有 `command_id`。這兩點是讀 `hooks/redlog-session.py` 與 `hooks/shell-zsh-hook.zsh` 得到的。
+2. **`target_via` 沿用既有的值 `command`，不加新值。** 它是已存的契約：Spec 071 FR-010 寫明「`_ingest.target_via` 只有這五個值」；`command` 原本的意思是「承接它所屬指令的目標」。Spec 071 FR-010 第 3 項補了一句。寫手第一版存的是新值 `session-command`，審查時退回。
+3. **每一列都讀已存的 `session_start` 列，不在記憶體裡記。** Spec 071 FR-010 要目標的決定「不論是否重啟、經哪個入口、何時送達，結果相同」；只有一條路就不會不一致。另一個理由是 `scripts/module-state.mjs` 的 ratchet：`ingest.ts` 新增一個模組層的 `Map` 會讓 `project-legacy` 的數量上升，那個數字只能降。
+4. **加一個部分索引** `idx_events_shell_session_start`，讓那次讀取是一次索引查找。它只含 shell 的 `session_start` 列。既有專案在下一次開啟時建立它。
+5. **工作階段的 `session_start` 沒有目標時，輸出列照舊沒有目標。** 內建終端機的 `session_start` 不帶目標，所以它不受影響；它的 `session_end` 會多做一次索引查找（查到的那一列沒有目標）。這一次查找的成本沒有量。
+6. **只有 shell 的列會問。** 別種列也有叫 `session_end` 的（`tailer-host.ts` 寫的 `agent` 列），所以規則同時看種類與 subtype。
+7. **`test/kinds/kind-literal-ratchet.test.ts` 的兩個基準上升**：種類 280→283、subtype 311→315。規則、讀取、部分索引三處各自要寫出種類名稱（SQLite 要查詢寫出索引的條件才會用它）。那個檔的規矩是上升要寫理由；Spec 071 SC-003 的讀取當時也是這樣升的。
+
+### 會看得到的改變
+
+- 之後錄下的 `ssh` 工作階段，輸出列存下的 `target_id` 是那台主機。凡是依 `target_id` 分組或篩選的地方會多出這些列。**後半句是從欄位推出來的，沒有逐一在畫面上執行。**
+- 匯出時，目標在範圍內的工作階段不再逐段待確認。**這一點要等匯出改讀 `deliver()` 之後才看得到**（裁定 18：那一步與回答畫面一起合併）；今天的匯出不讀這個欄位。
+- 從工作階段輸出裡找到的 loot 列，目標跟著來源列走（`ingest.ts` 把衍生列的目標交給它的來源列存下的值；背景輸出的 loot 今天就是這樣）。**這一點是讀程式得到的，沒有測試案例。**
+- 範圍的判定與計數沒有變：`scopeSignalFor` 只看種類與列的內容，不看 `target_id`；範圍重算依判定時的運算式分組，也不讀 `target_id`（讀 `ingest.ts`、`scope-recompute-run.ts` 得到的）。測試斷言了這三種列不觸發範圍判定、不多出別的列。
+
+### 沒有動的
+
+- 既有的列。沒有回填。
+- 擷取規則本身（哪些指令讀得出主機）。
+
+### 怎麼驗證的
+
+- 規則的案例都經真的 `ingest()` 寫入：`test/target-via.test.ts` 新增 11 案（基本情形、指令沒有主機、來源是 `session_start` 而不是 `command_start`、沒有 `command_id`、兩個工作階段交錯、列自己有目標、重啟之後與結束之後才到的一段、別的專案、只有兩個欄位改變、讀取丟錯、別種列不會問）；`test/delivery/session-target.test.ts` 把原本斷言 `none` 的案例改成新的值、把預期失敗的那一案翻正、加一案內建終端機。讀取與索引在 `test/stored-links.test.ts`：查詢計畫是在新索引上的一次查找，另外 7 案。
+- 協調者的 15 個突變（最後的程式，一次套一個、跑完還原）：14 個各自讓至少一個案例失敗——規則拿掉、套到每一種 shell 列、套到每一個種類、只套一種 subtype、蓋掉列自己的目標、`target_via` 換成別的值、改用 `command_id` 找工作階段、取最舊的 `session_start`、讀取不限 `session_start`、讀取不限 shell、讀取一律回答沒有、沒有索引、沒有 guard。1 個是等價的：沒有目標時仍記 `command`，結果不變，因為 `targetViaOf` 對沒有目標的列一律記 `none`。
+- 寫手第一版退回的五件事：存了新值 `session-command`（brief 寫的是沿用 `command`）；guard 包了兩層；兩個條件是死碼（`!input.derived`、一個 `json_type` 子句）；種類的檢查沒有案例，報告卻寫有；內建終端機的案例用了一列產品不會寫的 `session_output`。
+- 四個 gate 通過（併入 `main` `48ce0998` 之後的樹：499 個原始檔，11 項 allowlist；模組狀態 334 個宣告、134 個 project-legacy）。掃樹測試加 `test/delivery/`、`test/kinds/` 與六個相關測試檔（本機，一次執行）：157 個檔，152 個通過、5 個略過；2185 個測試通過、145 個預期失敗、28 個略過。預期失敗比上一片少 1：翻正的那一案。
+- 沒有執行：e2e（CI 跑）。沒有在執行中的 app 上錄一段真的 `ssh` 工作階段；案例送的是 `hooks/redlog-session.py` 會送的列的形狀。

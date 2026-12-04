@@ -5,6 +5,14 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- The output of an interactive session recorded by `redlog-session` (for
+  example `ssh host`) is now filed under the host the session was opened
+  against. The session's start event already carried that target, read from
+  its command; the output and the end carried none. From now on they take
+  the target their session's start was stored with (`target_via: command`).
+  Events already recorded are unchanged. A session whose command names no
+  host is unchanged, and so is the built-in terminal. A jump host
+  (`ssh -J`) is still read as before (ruling 20, 2026-12-04).
 - `GET /api/scope` no longer returns `violations`, the list of out-of-scope
   observations with the host and the first 200 characters of the command of
   each. The response is `{ configured, targets, violationCount }`. The list
