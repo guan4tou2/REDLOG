@@ -589,3 +589,56 @@ T030 的樣本是合成的：`test/fixtures/delivery/generate-engagement-a.mjs` 
 ### 怎麼做的
 
 整合分支 `feat/077-delivery-switch` 的切片 D7（PLAN §90）。spec 加 Q25 與修訂 S41；tasks 的 T018、T020 各加一則註記。
+
+## 13. 裁定 29：規格 077 的 Q26，經 API 的匯出也在鏈上寫交付紀錄
+
+### 背景
+
+裁定 25（§9）與 26（§10）讓 app 的匯出在鏈上留交付紀錄：json、ndjson、timeline、HAR 各寫一列 `system:export_sealed`，bundle 的 seal 帶 `delivery` 欄。兩個裁定都把 `/api/export/*`、CLI 匯出、Exporter 批次列為之後單獨問。切換分支的切片 D4（`fdd7f550`）照這個範圍做：經 API 的兩個匯出沒有動。
+
+**今天的行為，讀自程式碼、沒有執行**（`feat/077-delivery-switch@fdd7f550`）：
+
+- `GET /api/export/har`（`src/core/api-server.ts:539`）在記憶體裡組出整份 HAR，放進回應本文，不寫檔、不寫任何列。
+- `POST /api/export/bundle`（`:823`）在專案目錄寫一份 bundle，它的 seal 不帶 `delivery`（D4 只給計畫匯出的 bundle 加上）。
+- CLI 唯一的匯出子指令 `export bundle` 呼叫 `POST /api/export/bundle`（`cli/redlog-cli.js:434`）。CLI 的請求只帶 `Authorization` 與 `Content-Type`（`:60-68`），伺服器分不出它與其他 API 呼叫者。
+- Exporter 批次是 Phase 8 的東西，今天不存在。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（推送 `fdd7f550` 之後，22:08 前後）。下一步方塊的問題是：
+
+> 經 API 的匯出（/api/export/bundle、/api/export/har，CLI 也走這裡）也要在鏈上寫交付紀錄嗎？
+
+兩個按鈕是「照 FR-113 上鏈」與「只放在回應裡」。回合最後一段的同一題：
+
+> 經 API 的匯出（`/api/export/bundle`、`/api/export/har`，CLI 的匯出也走這裡）也要在鏈上寫交付紀錄嗎？可以照 FR-113 上鏈（我建議這個），或只把紀錄放在 API 的回應裡、不上鏈。
+
+同一段前面寫了 Exporter 批次還沒做（Phase 8），這次先不談。
+
+擁有者回覆（23:31 之前）：「照 FR-113 上鏈」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 29 | 規格 077 Q26 選 (A)：`/api/export/bundle` 與 `/api/export/har` 照 FR-113 第 3 項在鏈上寫交付紀錄；CLI 的 `export bundle` 經前者，一併涵蓋 | 擁有者，對 Q26 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- **`POST /api/export/bundle`**：它的 seal 帶 `delivery` 欄，與計畫匯出的 bundle 相同（裁定 26）。
+- **`GET /api/export/har`**：每次回應寫一列 `system:export_sealed`，帶 `delivery`。FR-113 的 S19 註記 (a) 的順序套到回應上：HAR 組好、算出雜湊 → seal 上鏈 → 回應送出。seal 寫不進去，回應是錯誤，HAR 不送出；送出失敗時 seal 留著。`artifactSha256` 是回應本文的雜湊。
+- **CLI 的 `export bundle`**：經 `POST /api/export/bundle`，同一列 seal。
+
+協調者自己定的，不是裁定：
+
+- **`destination` 一律是 `'api'`**。伺服器分不出 CLI 與其他呼叫者（見上）；要分就得讓 CLI 自報身分，那是新的介面，這一題沒有問。D4 在型別裡留的 `'cli'` 沒有任何程式會產生，在 D5 刪掉。
+- **`GET /api/export/har` 是一個會寫鏈的 GET**。plan D24 說讀取不上鏈，是因為讀取可以每秒數次；這條路由在 FR-113 的「產生檔案的交付」那一句裡，照 FR-113 上鏈。腳本若反覆呼叫它，每次都多一列。
+
+不涵蓋，照舊：
+
+- **串流式的讀取**：`GET /api/events`、`/api/events/search`、`/api/http-body/:sha`、`POST /api/terminal/replay`。FR-113 第 3 項與 plan D24 已寫明：回應帶 `delivery` 的 `basis` 與 `result`，不逐次上鏈。這一題沒有問它們。
+- **Exporter 批次**：Phase 8，今天不存在。到時候照 FR-113 再對一次裁定依據。
+
+### 怎麼做的
+
+這一次只改紀錄：spec 新增 Q26 的列並記上裁定，FR-113 的註記下再加一則，修訂表加 S42，tasks 的 T016、T022 各加一則註記。實作在整合分支的切片 D5（T016）。
