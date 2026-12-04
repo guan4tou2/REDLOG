@@ -47,7 +47,8 @@ const run = (marks: readonly ParsedMark[]): Run => {
     marks,
     scope: SCOPED,
     includeOutOfScope: false,
-    isCleared: () => false
+    isCleared: () => false,
+    replacementsOf: () => ({})
   })]
   return {
     items,
