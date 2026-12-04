@@ -108,7 +108,7 @@ const ROOT = path.join(__dirname, '..', '..')
 //   target), db/stored-links.ts's probe, and the partial index in db/index.ts
 //   that the probe has to name for SQLite to use it (stored-links.test.ts
 //   asserts the plan). agent +3, 280 -> 283; subtype +4, 311 -> 315.
-const AGENT_BASELINE = 283
+const AGENT_BASELINE = 282
 const SUBTYPE_BASELINE = 315
 const TABLE_BASELINE = 31
 

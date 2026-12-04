@@ -41,7 +41,8 @@
 
 import { isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
-import { candidateRows, compileSelector, indexRows, isDeliveryMark, isMarkerOrSystem, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { isScopeClearedRecord } from '../scope-observation-standing'
+import { candidateRows, compileSelector, indexRows, isDeliveryMark, isMarkerOrSystem, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 
 /** FR-001's three states and their reasons. `rule` and `rule-scope-conflict`
@@ -301,6 +302,16 @@ function isDerived(row: DeliveryRow): boolean {
   return isDerivedRow(row) || isScopeVerdict(row)
 }
 
+/** A `system:scope_cleared` row: the recompute withdrawing a violation. It
+ *  names the host whose flag was withdrawn (`target`, `description`), so it
+ *  goes with that host — delivered in scope, withheld out of it, included when
+ *  this export includes out-of-scope rows — and not with the `system:*` rows
+ *  that always leave. Ruling 24 (spec 077 Q21). The violation it withdraws
+ *  already goes with its source command, as a derived row. */
+function isScopeCleared(row: DeliveryRow): boolean {
+  return isSystemRow(row) && isScopeClearedRecord(row.data)
+}
+
 /** The row a derived row was made from, when it has one this module may follow:
  *  `_causes[0]` names a row the caller can supply, and that row is not a marker
  *  or a `system:*` row. */
@@ -323,7 +334,7 @@ function sourceOf(row: DeliveryRow, context: DeliveryContext): DeliveryRow | und
  *  reading, recorded as spec S22; the spec's own text says only that a derived
  *  row has its source's state. */
 export function deliveryOf(row: DeliveryRow, context: DeliveryContext): DeliveryState {
-  if (!isDerived(row)) return ownState(row, true, context)
+  if (!isDerived(row)) return ownState(row, !isScopeCleared(row), context)
 
   const source = sourceOf(row, context)
   // No source: judged by its own target, and never as "a system row is

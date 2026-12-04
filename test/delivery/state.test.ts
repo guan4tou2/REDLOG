@@ -445,10 +445,18 @@ describe('a derived row takes its source row’s state (FR-022 item 5)', () => {
     expect(withSource(command, derived, { includeOutOfScope: true })).toEqual(deliver('included-this-export'))
   })
 
-  it('today: a `system:scope_cleared` row is delivered', () => {
-    // Pinned, not promised. Ruling 21 (Q17) answered for the summary row only;
-    // a `scope_cleared` row names its host, and that has not been asked.
-    expect(stateOf(systemRow('e1', 'scope_cleared', OUTSIDE))).toEqual(deliver('in-scope'))
+  it('a `system:scope_cleared` row goes with the host it names: ruling 24 (spec 077 Q21)', () => {
+    expect(stateOf(systemRow('e1', 'scope_cleared', OUTSIDE))).toEqual(withhold('out-of-scope'))
+    expect(stateOf(systemRow('e2', 'scope_cleared', EXCLUDED))).toEqual(withhold('out-of-scope'))
+    expect(stateOf(systemRow('e3', 'scope_cleared', IN))).toEqual(deliver('in-scope'))
+    expect(stateOf(systemRow('e4', 'scope_cleared', OUTSIDE), { includeOutOfScope: true })).toEqual(deliver('included-this-export'))
+    expect(stateOf(systemRow('e5', 'scope_cleared', IN), { scope: NO_SCOPE })).toEqual(ask())
+  })
+
+  it('a marker that carries the `scope_cleared` subtype is still a marker, and is delivered', () => {
+    // Ruling 24 is about the recompute's own `system` row. A marker an outside
+    // tool posts is judged as a marker (FR-021).
+    expect(stateOf(row({ id: 'm1', agentType: 'marker', targetId: OUTSIDE, via: 'explicit', data: { subtype: 'scope_cleared' } }))).toEqual(deliver('in-scope'))
   })
 
   it('a `system:scope_recomputed` row is delivered: ruling 21 (Q17) keeps it and takes the host names out', () => {
