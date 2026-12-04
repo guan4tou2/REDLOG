@@ -386,3 +386,53 @@ Q20 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 ### 怎麼做的
 
 `src/core/delivery/state.ts` 的 `deliveryOf`：不是推導列的列，若是 `system:scope_cleared`，就不給「系統列一律交付」的通行。判斷 `scope_cleared` 的比較從 `scope-observation-standing.ts` 原有的一處抽成 `isScopeClearedRecord`，判斷 `system` 的比較從 `selectors.ts` 原有的一處抽成 `isSystemRow`，所以種類字面值的計數沒有增加（`agentType` 的比較少一個）。spec 的 FR-021 表下加註記，新增 Q21 的列並記上裁定，修訂表加 S33。
+
+## 9. 裁定 25：規格 077 的 Q22，非 bundle 的匯出也在鏈上寫一列 seal
+
+### 背景
+
+規格 077 FR-113 第 3 項寫：產生檔案的每一次交付，把交付紀錄（`DeliveryRecord`，依據 `basis` 與結果 `result`）寫進一列上鏈的 `system:export_sealed`。bundle 用它既有的 seal 列；其他格式在檔案寫完後寫一列同種類的 seal（帶 `artifactSha256`，不在檔案內）。tasks T022 的 S19 註記第 5 點要求：這是鏈上的新內容，實作前逐項對出裁定依據，對不出來的先問擁有者。2026-12-03 DECISIONS §13 也把它列為「開始 Phase 1」**不**涵蓋的第 3 項。
+
+協調者找到的依據只有一條：2026-11-13 DECISIONS §12（擁有者的架構決策）的不變條件 4，「交付政策集中執行……並保留政策版本與結果」。它沒有寫保留在哪裡，所以「非 bundle 格式在鏈上寫一列」對不出裁定。
+
+**今天的行為，讀自程式碼、沒有執行**：
+
+- 只有 bundle 在專案的鏈上寫列。`writeExportSeal`（`src/core/bundle-export.ts`）只由 bundle 的路徑呼叫（`src/core/export-task.ts`、`src/main/services/export-runner.ts`）；`export-task.ts` 的註解寫「A bundle's seal is the one chained write an export makes」。
+- json、ndjson、timeline、HAR 在匯出檔旁寫 `<檔名>.manifest.json`（`src/main/ipc/data-export.ts:199-211`）：計畫的 id、指紋、請求、快照、範圍快照，數量與完成時間。這個檔不在鏈上。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（#1021、#1022 開了之後，14:26 前後）：
+
+> **下一題 Q22**：今天只有 bundle 會在專案的鏈上寫一列 seal。json、ndjson、timeline、HAR 只在匯出檔旁邊寫一個 `.manifest.json`，內容是計畫、範圍快照與數量。這是我讀程式碼得到的，沒有實際執行。2026-11-13 的不變條件 4 要求「保留政策版本與結果」，但沒有說要保留在哪裡。
+>
+> 我建議「也寫 seal」：這樣每一次匯出交出了什麼，專案的鏈上都留一列無法事後竄改的紀錄。如果選「只限 bundle」，旁邊那個 manifest 檔可能跟著匯出檔一起被刪掉。
+>
+> json、ndjson、timeline、HAR 匯出，要「也寫 seal」還是「只限 bundle」？
+
+下一步方塊的問題是「json、ndjson、timeline、HAR 匯出，也要在專案的鏈上寫一列 seal 嗎？」，兩個按鈕是「也寫 seal」與「只限 bundle」。
+
+擁有者回覆（14:49 之前）：「也寫 seal」。
+
+建議裡的「無法事後竄改」寫得比實際強：鏈上的列被改過，驗證查得出來，不是改不了。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 25 | 規格 077 Q22 選 (A)：json、ndjson、timeline、HAR 的匯出也在專案的鏈上寫一列 `system:export_sealed`，照 FR-113 第 3 項 | 擁有者，對 Q22 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- app 的匯出（匯出計畫的執行）產生 json、ndjson、timeline、HAR 檔時，每一次在鏈上寫一列 `system:export_sealed`。它照 FR-113 第 3 項帶交付紀錄與 `artifactSha256`，寫入順序照 FR-113 的 S19 註記 (a)：檔案寫到暫存位置並算出雜湊 → seal 上鏈 → 檔案移到目的地。seal 寫不進去時，匯出失敗，檔案不移過去。
+
+不涵蓋，之後單獨問：
+
+- **bundle 既有的 seal 加 `delivery` 欄。** 這也是鏈上的新內容（「seal 多一個欄位」），而且兩個 verifier 的白名單（`bundle-verify.ts` 與 `tools/redlog-verify.py` 的 `SEAL_DATA_KEYS`）要一起改。Q22 沒有問到它。
+- **`/api/export/*`、CLI 匯出、Exporter 批次。** FR-113 把它們和 app 的匯出列在同一句，但 Q22 問的是 app 的匯出；接上它們時再問。
+
+### 怎麼做的
+
+這一次只改紀錄：spec 新增 Q22 的列並記上裁定，FR-113 的 S19 註記下加一則註記，修訂表加 S35，tasks 的 T022 加一則註記。
+
+還沒有實作。seal 的內容是交付紀錄，交付紀錄要 `deliver()` 的摘要，而匯出還沒有接上 `deliver()`（裁定 18：那一步與回答畫面一起合併）。所以非 bundle 的 seal 跟 T014 一起做；這是協調者排的順序，不是裁定。
