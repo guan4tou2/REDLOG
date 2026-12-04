@@ -1055,6 +1055,34 @@ PR：[#1029](https://github.com/guan4tou2/REDLOG/pull/1029)，草稿，2026-12-0
 - **CHK037 要重量**：D6 在有待確認時多走一次選取範圍。
 - **`writeAnswerMarks` 的發布**：`ingestEvent` 在交易裡就把列發布到事件匯流排；第二塊以後被拒而回滾時，已發布的第一塊不存在。今天每一塊通過的檢查跟第一塊相同，這種情況走不到；沒有做「提交後才發布」。
 
+### 切換：切片 E、E2、D4（T025、T022）
+
+提交：`5af39c5d`（E，10 檔 +298／−24）、`960fc65c`（E2）、`fdd7f550`（D4，28 檔）。
+
+| 檢查 | 結果 |
+|---|---|
+| E：紅單上的 e2e | 每個 spec 照操作者的做法，在匯出前把待確認的組答「交付」：對話框裡用 `answerPendingInDialog`，經 bridge 用 `answerPendingViaBridge`。記錄的與斷言的都沒有改，沒有加範圍。對話框加 test id：`export-unanswered`、`export-question-{deliver,withhold,split}`、每個數字的 `export-inclusion-<key>`、`export-completed-included`；完成畫面的扣下那一行帶 `data-out-of-scope`、`data-unanswered`、`data-operator-excluded` |
+| E：審查改掉的兩處 | (1) 對話框在解析計畫時卸下包含區段，`answerPendingInDialog` 在那時被呼叫會回 0，回答之後的等待也會在載入狀態就通過：改成每一輪先等計畫出現，回答後等新的計畫。(2) T025 原本斷言「範圍內」減少的數等於「已排除」增加的數；回答的註記是 `system` 列、一律交付（`state.ts:285`），改成把兩次對話框之間寫入的列加回「範圍內」 |
+| E：T025 | `e2e/export-delivery-counts.spec.ts`：一個有範圍的專案，範圍內、範圍外、沒有主機的列各有。對話框、完成畫面與檔案（json 的 `delivery`、bundle `manifest.json` 的 `exportPlan.counts`）三處數字相同，標記一個指令之前與之後各比一次 |
+| E 的 CI（`5af39c5d`） | unit 三個 OS 綠；e2e 1/3 與 3/3 綠（`evidence-views` ×2、`export-do-not-export`、`export-preview`、T025）；e2e 2/3 只剩 `http-body-search:236`；install-smoke（Linux、Windows）過了 canary，停在 `packaged-smoke:369` |
+| E2：activity／session 的計畫看不到自己的回答 | `http-body-search:236` 找到的是產品的缺陷，不是 spec 的：範圍是一個活動或一整個 session 時，計畫用檢視的快照當它的位置，註記也在那個位置讀，所以檢視畫好之後寫的回答永遠看不到；解析與執行都因 `deliveryMarkSince` 拒絕（`policy-changed`），對話框再也出不了計畫。只要檢視之後寫過任何一筆交付註記，任何 session 匯出都會這樣。改成每種範圍都取計畫自己的快照；活動與 session 的列仍以 `subset.snapshot` 為界（`iterateExportSelection` 對這兩種不讀計畫的快照）。`test/delivery/answer-groups.test.ts` 三案（session、活動、檢視之後的「不交付」）先以 `policy-changed` 失敗，改後 17／17 |
+| E2：packaged smoke | `packaged-smoke.spec.ts:369` 期待投影，因為舊政策自己省略 loopback 的證據（#329）。那個政策沒了，bridge 的回答全答「交付」，鏈是完整的，spec 不再測到省略。`answerPendingViaBridge` 接受 `{ withhold: [...] }`、回傳兩種答案各自的鍵；smoke 把 `host:127.0.0.0/24` 答「不交付」，有 mitmdump 時斷言它答了。投影的斷言不變。鍵是 `hostGroupOf('127.0.0.1')`（`scope-evaluator.ts:200`）。寫入者回報用照 proxy addon 寫法寫的一列確認過這個鍵；探針沒有留下，協調者沒有重跑 |
+| D4：非 bundle 的 seal | json、ndjson、timeline、HAR 經 `data:executeExportPlan` 匯出時，檔案發布前寫一列 `system:export_sealed`（裁定 25），`delivery` 是 FR-113 的紀錄。runner 的 `beforePublish` 在完成檢查之後、連結之前：seal 寫不進去，匯出失敗、什麼都不發布；之後發布失敗，那一列留著（S19 註記 (a)） |
+| D4：bundle 的 seal | 計畫的 bundle 的 seal 帶同一份紀錄（裁定 26；`format: 'bundle'`，沒有檔案雜湊）。寫入時收集寫出的列 id，它們的雜湊不等於計畫摘要的 `selectedIdsSha256` 就拒絕（`source-unavailable`），紀錄不會說得比交出去的多 |
+| D4：兩個 verifier | 同一個修改裡學會這個欄位：`delivery` 不是物件或 `v` 不是 1，跟未知欄位一樣回「不支援」；`exportId` 不是 seal 自己的、或 `format` 不是 `bundle`，是 seal 不符 |
+| D4：協調者定的，不是裁定 | `sealVersion` 不升，`delivery` 是可有可無的鍵：舊 verifier 對未知的鍵與未知的版本一樣回「不支援」，升版換不到什麼，而直接 bundle 的 seal 在 D4 沒有 `delivery`。`exportId` 是計畫的 id，`at` 是 ISO 字串，`destination` 是 `'folder'`（類別，不是路徑）。算不出來的欄位（`policyVersion`、`rulesDigest`、`mappingsDigest`、`scopeBasis`、`unredactable`、`reclassified`）不放。計畫指紋本來就涵蓋 `basis`（`export-plan.ts:510–522`），只加測試 |
+| D4：測試的契約改變 | 之後的每一次匯出都會交出前一次的 seal（`system` 列），所以 `scope-mask-export-paths` 與 `filtered-export` 把它分開數；`export-plan-ipc` 改讀列 id，不搜文字，因為 seal 寫著鏈頭。內嵌的 verifier 變了，三組產生的向量（depth、provenance、basic paths）重新產生：只有 verifier 的雜湊與它下游的雜湊改變 |
+| 合併後的樹（`fdd7f550`，沙箱外） | build 與 export worker；四個 gate 通過（503 個原始檔，allowlist 9 項；i18n：這條分支刪掉的 26 個字串沒有一個被斷言）；229 個測試檔（掃樹測試、`test/delivery`、`kinds`、`extensions`、`alert`、`db`、所有呼叫 `buildExportPlan`／`resolveExportPlan`／`validateExportSources`／`executeExportPlan` 的測試、所有 seal、verifier、bundle、HAR 與 door 的測試、連接埠與 PTY 檔）：224 個通過、5 個略過（pwsh ×4、效能測試），0 個失敗；3,427 個測試通過、152 個預期失敗 |
+| `fdd7f550` 的 CI | 9 項全綠：unit 三個 OS、e2e 1/3 到 3/3、install-smoke（Linux、Windows）、GitGuardian。`d49c1a59` 記下的紅單全部轉綠，這是切換分支第一次整輪綠 |
+
+沒有涵蓋的（這三片）：
+
+- **HAR 沒有比對寫出的列 id**：bundle 有（上表），計畫的 HAR 沒有；它的守門仍是執行時的 `validateExportSources`。沒有加。
+- **經 API 的匯出**：`/api/export/bundle` 的 seal 沒有 `delivery`，`/api/export/har` 不寫 seal。裁定 29（2026-12-04 深夜）之後在 D5 做。
+- **CHK037 要重量**：D6 在有待確認時多走一次選取範圍。
+- **Q19 的推論**（沒有設範圍的專案匯出 0 列）：還沒量。
+- **e2e**：只在 CI 跑，本機沒有跑。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
