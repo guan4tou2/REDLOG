@@ -1,0 +1,191 @@
+// `deliver`: the one place a row's delivery state becomes "leaves" or "does not
+// leave" (Spec 077 FR-040).
+//
+// `deliveryOf` answers what one row's state is. This is the function that turns
+// that answer into the stream an export writes: for each row it is given, the
+// row itself when the state is `deliver`, a stub when the state is `withhold`
+// and the row is chained, nothing at all when the row is logged, and one
+// summary at the end. It reads no database, no file, no clock and no config:
+// the rows, the marks and the scope are all handed to it.
+//
+// ── `ask` becomes `unanswered`, and only `unanswered` (FR-112) ──────────────
+//
+// An `ask` is the absence of a decision, and the operator can still answer it
+// on the next export. FR-112 requires that it leave as its own reason and never
+// be folded into `deliver`, `out-of-scope` or `operator-excluded`, so that every
+// place that reports what was withheld counts it separately. Both of `ask`'s
+// reasons (`undetermined` and `rule-scope-conflict`) arrive here as the one
+// withheld reason `unanswered`, so the stub's four reason codes do not grow
+// (FR-001).
+//
+// ── A logged row leaves no stub (FR-042 item 5) ─────────────────────────────
+//
+// The logged tier has no chain, so a withheld logged row has no position to
+// hold: it is counted, and that is all. A chained row's stub carries `id`,
+// `withheld`, `hash` and `prevHash`, plus `kind`, which is this stream's own
+// tag, and nothing else of the row. FR-042 item 1 gives a stub in a bundle
+// exactly the first four: no time, kind, operator, target or `data`.
+//
+// ── Why `snapshot` is not `rows` ────────────────────────────────────────────
+//
+// A mark is resolved per operation (FR-008), so a mark can reach a row through
+// another row of its operation that was not asked for: a `terminal` mark whose
+// bounds hold only a command's output chunk withholds the command. And a derived
+// row answers from its source (FR-022 item 5), which may not be asked for
+// either. `snapshot` is every row those two questions can reach; `rows` is what
+// leaves. A row that is asked for and is not in `snapshot` has not been seen by
+// the resolution, so it is asked about and leaves as `unanswered` (S22 item 8).
+//
+// ── What a delivered row is ─────────────────────────────────────────────────
+//
+// A delivered row is the row it was given, unless the operator sanitized a field
+// of it or it carried a `rowId`. Then it is a copy with the sanitized values in
+// place, the pointers of those fields gone, and no `rowId`; `redacted` says
+// whether a value was replaced. `transitional-mask.ts` does this (plan D33), and
+// `replacementsOf` is asked only for a row that is delivered.
+//
+// ── Not in this slice ──────────────────────────────────────────────────────
+//
+// - Rules (FR-004 (3a) and (3b)).
+// - The Edge Cases line that `system:delivery_mark`, `system:delivery_rule` and
+//   `system:name_resolved` are always delivered. No such rows exist yet.
+// - FR-040's other summary fields: `unredactable`, `reclassified`,
+//   `policyVersion`, `rulesDigest`, `scopeSnapshot` and `mappingsDigest`. Each
+//   arrives with the slice that can compute it.
+// - Reading rows or marks from the database. Both are handed in.
+
+import type { EventTier } from '../db/event-types'
+import type { ScopePolicy } from '../scope-evaluator'
+import type { ParsedMark } from './selectors'
+import { applyReplacements, type Replacements } from './transitional-mask'
+import { deliveryOf, resolveMarks, type DeliveryContext, type DeliveryRow, type DeliveryState, type MarkSummary } from './state'
+
+/** A row as `deliver` reads it: what the state needs, the tier, and the two
+ *  chain fields a stub copies. */
+export type DeliverableRow = DeliveryRow & { tier: EventTier; hash?: string; prevHash?: string | null; rowId?: number }
+
+export type DeliveredReason = Extract<DeliveryState, { state: 'deliver' }>['reason']
+export type WithheldReason = Extract<DeliveryState, { state: 'withhold' }>['reason'] | 'unanswered'
+
+export interface DeliveryRequest<R extends DeliverableRow> {
+  /** The rows asked for, in the order they are to leave. */
+  rows: Iterable<R>
+  /** The rows the answers are worked out from: every row asked for, the other
+   *  rows of their operations, and the rows their derived rows were made from.
+   *  The export snapshot is always enough. */
+  snapshot: readonly DeliveryRow[]
+  marks: readonly ParsedMark[]
+  scope: ScopePolicy
+  includeOutOfScope: boolean
+  isCleared: (id: string) => boolean
+  /** What the operator's sanitize action stored for a row, by field. Asked only
+   *  for rows that are delivered. */
+  replacementsOf: (id: string) => Replacements
+}
+
+export interface DeliveredRow<R> { kind: 'row'; row: R; reason: DeliveredReason; redacted: boolean }
+export interface Stub { kind: 'stub'; id: string; withheld: WithheldReason; hash: string | null; prevHash: string | null }
+export interface WithheldCounts { operatorExcluded: number; outOfScope: number; unanswered: number; cleared: number }
+export interface DeliverySummary {
+  kind: 'summary'
+  delivered: number
+  withheld: WithheldCounts
+  includedOutOfScope: number
+  redacted: number
+  tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
+  marks: MarkSummary
+}
+export type DeliveryItem<R> = DeliveredRow<R> | Stub | DeliverySummary
+
+function emptyWithheld(): WithheldCounts {
+  return { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
+}
+
+function emptyTiers(): Record<EventTier, { delivered: number; withheld: WithheldCounts }> {
+  return {
+    chained: { delivered: 0, withheld: emptyWithheld() },
+    logged: { delivered: 0, withheld: emptyWithheld() }
+  }
+}
+
+function countWithheld(counts: WithheldCounts, reason: WithheldReason): void {
+  switch (reason) {
+    case 'operator-excluded': counts.operatorExcluded += 1; break
+    case 'out-of-scope': counts.outOfScope += 1; break
+    case 'unanswered': counts.unanswered += 1; break
+    case 'cleared': counts.cleared += 1; break
+  }
+}
+
+/** The one place the totals are added up, from `tiers`, so the two cannot
+ *  disagree with what the rows were counted into. */
+function summarise(
+  tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>,
+  includedOutOfScope: number,
+  redacted: number,
+  marks: MarkSummary
+): DeliverySummary {
+  const { chained, logged } = tiers
+  return {
+    kind: 'summary',
+    delivered: chained.delivered + logged.delivered,
+    withheld: {
+      operatorExcluded: chained.withheld.operatorExcluded + logged.withheld.operatorExcluded,
+      outOfScope: chained.withheld.outOfScope + logged.withheld.outOfScope,
+      unanswered: chained.withheld.unanswered + logged.withheld.unanswered,
+      cleared: chained.withheld.cleared + logged.withheld.cleared
+    },
+    includedOutOfScope,
+    redacted,
+    tiers,
+    marks
+  }
+}
+
+export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>): Generator<DeliveryItem<R>, void, void> {
+  // Once, before the first row: the marks resolved against every row they can
+  // reach, and the one context every row is asked about.
+  const resolution = resolveMarks(request.marks, request.snapshot)
+  const byId = new Map<string, DeliveryRow>()
+  for (const row of request.snapshot) byId.set(row.id, row)
+  const context: DeliveryContext = {
+    scope: request.scope,
+    includeOutOfScope: request.includeOutOfScope,
+    isCleared: request.isCleared,
+    marks: resolution,
+    sourceOf: (id) => byId.get(id)
+  }
+
+  const tiers = emptyTiers()
+  let includedOutOfScope = 0
+  let redacted = 0
+
+  for (const row of request.rows) {
+    const state = deliveryOf(row, context)
+
+    if (state.state === 'deliver') {
+      tiers[row.tier].delivered += 1
+      if (state.reason === 'included-this-export') includedOutOfScope += 1
+      const masked = applyReplacements(row, request.replacementsOf(row.id))
+      if (masked.changed) redacted += 1
+      const item: DeliveredRow<R> = { kind: 'row', row: masked.row, reason: state.reason, redacted: masked.changed }
+      yield item
+      continue
+    }
+
+    const withheld: WithheldReason = state.state === 'withhold' ? state.reason : 'unanswered'
+    countWithheld(tiers[row.tier].withheld, withheld)
+    // A logged row has no chain position to hold (FR-042 item 5).
+    if (row.tier === 'logged') continue
+    const stub: Stub = {
+      kind: 'stub',
+      id: row.id,
+      withheld,
+      hash: row.hash ?? null,
+      prevHash: row.prevHash ?? null
+    }
+    yield stub
+  }
+
+  yield summarise(tiers, includedOutOfScope, redacted, resolution.summary)
+}
