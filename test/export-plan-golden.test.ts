@@ -18,6 +18,8 @@ import GOLDEN from './fixtures/export-plan-golden.json'
 // Regenerated for Spec 077 T015 (the plan asks `deliver()`): see the changes
 // listed in the report of that change; the counts have new names, rows the scope
 // does not answer are withheld, and the fixture's rows carry the `_ingest` stamp.
+// Regenerated again for T014 part 2 (FR-046): a screenshot whose rows are all
+// withheld no longer travels; the three bundle cases list s1.png no more.
 let fixture: PlanFixture
 beforeEach(() => { fixture = createPlanFixture() })
 afterEach(() => { closeDB(); closeHttpBodyIndex(); fs.rmSync(fixture.dir, { recursive: true, force: true }) })

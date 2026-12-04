@@ -882,9 +882,9 @@
    "cleared": 0,
    "reclassified": 0,
    "redacted": 0,
-   "attachmentsIncluded": 8,
+   "attachmentsIncluded": 7,
    "attachmentsMissing": 2,
-   "attachmentsUnattributed": 5,
+   "attachmentsUnattributed": 4,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 11,
@@ -923,8 +923,8 @@
    "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
   },
   "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
-  "attachmentDigest": "198f99fd6b474ace3dabd6659cf94c9485723d8dc752da0b3c589384a44962d2",
-  "attachments": "c028cc8bafb56bcde9650ffd0e9c4bfd6d3af3f4c0c45d4a5cc262378c599ed8"
+  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
+  "attachments": "0b18763df1af27ddd688bff29d28506578dbcaf3a0347d5550c2fb35231006de"
  },
  "bundle-exclude": {
   "counts": {
@@ -938,9 +938,9 @@
    "cleared": 0,
    "reclassified": 0,
    "redacted": 0,
-   "attachmentsIncluded": 5,
+   "attachmentsIncluded": 4,
    "attachmentsMissing": 2,
-   "attachmentsUnattributed": 3,
+   "attachmentsUnattributed": 2,
    "attachmentsExcludedByOperator": 3,
    "unsupported": 0,
    "truncatedOutputs": 11,
@@ -979,8 +979,8 @@
    "sha": "1cfad2c1cc5b4de8b86e29e10dd3236fdba2ebacfacd51da5331087fb29ec89d"
   },
   "evidence": "a1cee6d63ba15cf184550985597713f61c83c7db2456c5d6aa9b336a143677fd",
-  "attachmentDigest": "0399e6af4d27fe2d1ba79e10bfa9b8eaad8c7796e0ae4db040bcb22a78da7466",
-  "attachments": "6c8a6e55bf61cc29ba6ad4c07ec47ae3971c1a57483a6b956c852f73f7de6ffa"
+  "attachmentDigest": "0b359b1db9f37b564b1873434324745eb7761ccd3ef1e0140460556437e4249c",
+  "attachments": "1774d3b7ed133e0352f2e4b3899921a5ee56d6d83411b3d2fdf7f3efe9fe2f89"
  },
  "bundle-range": {
   "counts": {
@@ -994,9 +994,9 @@
    "cleared": 0,
    "reclassified": 0,
    "redacted": 0,
-   "attachmentsIncluded": 8,
+   "attachmentsIncluded": 7,
    "attachmentsMissing": 1,
-   "attachmentsUnattributed": 5,
+   "attachmentsUnattributed": 4,
    "attachmentsExcludedByOperator": 0,
    "unsupported": 0,
    "truncatedOutputs": 10,
@@ -1035,8 +1035,8 @@
    "sha": "0462741381f8faa2064fe153647159d4ed81d3cbb0f43cc7cc07ebe048a78903"
   },
   "evidence": "727a4be278b830f73aa5d4179be5bd7ce87453758cc4af5ba55dac1ff51512d5",
-  "attachmentDigest": "198f99fd6b474ace3dabd6659cf94c9485723d8dc752da0b3c589384a44962d2",
-  "attachments": "c74858265acbe96297e20bb6821ca6a371db8184b4cbbb0ad1495450dcd88ff7"
+  "attachmentDigest": "2394f41acb68ddcc455c0ec03bfd98e372bc28bd2f61e77a7a8b61b4377279be",
+  "attachments": "f34128e72e00e9651801fa99c184de92ed262cb6200a865501f9d1c1bdf79f63"
  },
  "bundle-session": {
   "counts": {
