@@ -1481,6 +1481,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:delivery_mark": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:export_sealed": {
    "gaps": [],
    "interrupted": {

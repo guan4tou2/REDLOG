@@ -337,6 +337,16 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'ip_verdict') return t('eventTitle.ipVerdict', { verdict: t(IP_VERDICT_KEY[String(d.ip_verdict_kind)] ?? 'ip.unknownIp') })
       if (d.subtype === 'session_start') return t('eventTitle.sessionStart')
       if (d.subtype === 'chain_sample_broken') return t('eventTitle.chainSampleBroken')
+      // The operator's own decision about what leaves the app (Spec 077 FR-002).
+      // The title says which decision it was and nothing about the rows it
+      // covers: the selector is the operator's search, and a mark is always
+      // delivered.
+      if (d.subtype === 'delivery_mark') {
+        if (d.decision === 'withhold') return t('eventTitle.deliveryMarkWithhold')
+        if (d.decision === 'deliver') return t('eventTitle.deliveryMarkDeliver')
+        if (d.decision === 'clear') return t('eventTitle.deliveryMarkClear')
+        return t('eventTitle.systemOther', { name: String(d.subtype) })
+      }
       return t('eventTitle.systemOther', { name: String(d.subtype || '') })
     default:
       return `${event.agentType}: ${d.subtype || ''}`

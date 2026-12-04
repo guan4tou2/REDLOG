@@ -584,6 +584,10 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:delivery_mark": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:export_sealed": {
    "band": "signals",
    "lane": "system"

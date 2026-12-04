@@ -178,7 +178,8 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:process_monitor_saturated': { dropped: 10 },
   'system:process_monitor_ps_unavailable': {},
   'system:connection_capture_started': {},
-  'system:connection_monitor_saturated': { dropped: 10 }
+  'system:connection_monitor_saturated': { dropped: 10 },
+  'system:delivery_mark': { v: 1, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['ex-0001'] } }
 }
 
 /** The rows that carry no subtype at all. */

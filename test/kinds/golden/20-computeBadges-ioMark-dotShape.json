@@ -1762,6 +1762,18 @@
     "io": null
    }
   },
+  "system:delivery_mark": {
+   "badges": [],
+   "commandOutputState": null,
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": null
+   }
+  },
   "system:export_sealed": {
    "badges": [],
    "commandOutputState": null,

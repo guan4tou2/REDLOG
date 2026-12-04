@@ -137,7 +137,10 @@ export function expectedReader(kind: string): ReaderId {
     case 'marker': return 'note'
     case 'screenshot': return 'image'
     case 'file_transfer': return sub === 'upload' || sub === 'download' ? 'fields' : 'file'
-    case 'system': return 'record-fact'
+    // Spec 077 T010 names this kind's reader: `fields`. It is the one `system`
+    // kind whose expected reader exists today; the others wait for
+    // `record-fact`, which has no dispatch value yet.
+    case 'system': return sub === 'delivery_mark' ? 'fields' : 'record-fact'
     default: return 'fields'
   }
 }

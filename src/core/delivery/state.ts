@@ -41,7 +41,7 @@
 
 import { isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
-import { candidateRows, compileSelector, indexRows, isMarkerOrSystem, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { candidateRows, compileSelector, indexRows, isDeliveryMark, isMarkerOrSystem, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 
 /** FR-001's three states and their reasons. `rule` and `rule-scope-conflict`
@@ -281,7 +281,11 @@ function scopeState(row: DeliveryRow, systemPass: boolean, context: DeliveryCont
  *  effect, then the scope. */
 function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContext): DeliveryState {
   if (context.isCleared(row.id)) return { state: 'withhold', reason: 'cleared' }
-  const effect = context.marks.effectOn(row)
+  // Spec Edge Cases: a `system:delivery_mark` row is always delivered. It says
+  // what was withheld and when that was withdrawn, and it copies none of the
+  // content. So no mark changes a mark's own state, whatever selector names
+  // it: it is judged as the `system` row it is.
+  const effect = isDeliveryMark(row) ? 'none' : context.marks.effectOn(row)
   if (effect === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
   if (effect === 'ask') return { state: 'ask', reason: 'undetermined' }
   if (effect === 'deliver') return { state: 'deliver', reason: 'answer' }

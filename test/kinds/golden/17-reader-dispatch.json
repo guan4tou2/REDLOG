@@ -584,6 +584,10 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:delivery_mark": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:export_sealed": {
    "hasContentReader": true,
    "reader": "generic"

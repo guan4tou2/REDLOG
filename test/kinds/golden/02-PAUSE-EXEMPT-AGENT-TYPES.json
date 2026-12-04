@@ -146,6 +146,7 @@
   "system:config_changed": true,
   "system:connection_capture_started": true,
   "system:connection_monitor_saturated": true,
+  "system:delivery_mark": true,
   "system:export_sealed": true,
   "system:http_body_pruned": true,
   "system:http_proxy_failed": true,
