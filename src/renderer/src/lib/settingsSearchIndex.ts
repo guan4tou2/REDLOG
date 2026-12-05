@@ -467,6 +467,9 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
   general: [
     'settings.language',
     'settings.uiScale',
+    'settings.startupGroup',
+    'settings.startupLoginPath',
+    'settings.startupShortcuts',
     'settings.displayZone',
     'settings.displayZoneHint'
   ],

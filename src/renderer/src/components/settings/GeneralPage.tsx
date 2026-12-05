@@ -6,6 +6,8 @@ import { useDisplayZone, setDisplayZone } from '../../lib/time'
 import { applyDensity, resolveDensity, storedDensity } from '../../lib/density'
 import { UI_SCALE_KEY, UI_SCALE_OPTIONS, DEFAULT_UI_SCALE, parseUiScale, zoomFor } from '../../lib/uiScale'
 import { FieldGroup } from './SettingsShared'
+import { isMac, isWindows } from '../../lib/platform'
+import { formatAccelerator, QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../../lib/shortcuts'
 
 const LOCALE_LABELS: Record<Locale, string> = {
   'en': 'English',
@@ -36,6 +38,16 @@ export default function GeneralPage(): JSX.Element {
       </FieldGroup>
       <FieldGroup title={t('settings.uiScale')}>
         <UiScaleControl t={t} />
+      </FieldGroup>
+      <FieldGroup title={t('settings.startupGroup')}>
+        <div className="space-y-1.5">
+          {/* The login-shell PATH probe is a no-op on Windows (login-path.ts). */}
+          {!isWindows && <p className="text-xs text-redlog-text-dim">{t('settings.startupLoginPath')}</p>}
+          <p className="text-xs text-redlog-text-dim">{t('settings.startupShortcuts', {
+            mark: formatAccelerator(QUICK_MARK_ACCELERATOR, isMac),
+            shot: formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)
+          })}</p>
+        </div>
       </FieldGroup>
     </>
   )
