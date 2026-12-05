@@ -24,6 +24,14 @@
 //     `(['bash','zsh'] as const)`); they are recorded here so they get
 //     folded with the rest. Types (`'bash' | 'zsh'`) are not lists and are
 //     not counted. Text-based, like test/mutation-guard.test.ts.
+//
+// PAUSED 2026-12-05 (owner decision D24, #872). Every `describe` below is
+// `describe.skip`: none of the nine lists has been folded, so for now the
+// count guards a migration that has not started. #872 records four CI
+// failures in six days from caps of this kind, on changes that folded nothing.
+// Resume in the change that starts Spec 075 Phase 2: remove the `.skip`s, fix
+// the anchors and re-measure the baselines against that tree, and take this
+// file's cases back out of test/skip-baseline.json on all three platforms.
 import { describe, expect, it } from 'vitest'
 import fs from 'fs'
 import path from 'path'
@@ -53,7 +61,7 @@ const BASELINE = 9 // counted 2026-11-13 on origin/main 984a73a2: all nine ancho
 
 const stillThere = (s: Site): boolean => s.files.every((f) => f.anchor.test(read(f.file)))
 
-describe('G5: shell lists (Spec 075)', () => {
+describe.skip('G5: shell lists (Spec 075)', () => {
   it('every named list is either still there or recorded as folded', () => {
     const lost = SITES.filter((s) => !stillThere(s) && !FOLDED.has(s.id))
     expect(lost.map((s) => `${s.id} ${s.what}`),
@@ -98,7 +106,7 @@ function literals(): Record<string, { count: number; lines: string[] }> {
   return out
 }
 
-describe('G5: no new shell-name list literal in src/', () => {
+describe.skip('G5: no new shell-name list literal in src/', () => {
   it('no file holds more shell-name list literals than its baseline', () => {
     const over = Object.entries(literals())
       .filter(([f, e]) => e.count > (LITERAL_BASELINE[f] ?? 0))

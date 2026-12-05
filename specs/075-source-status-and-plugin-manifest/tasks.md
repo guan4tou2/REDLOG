@@ -32,6 +32,8 @@
 
 ## Phase 2 — 模型進核心，介面不變
 
+> **開始本階段前先恢復兩支 ratchet（2026-12-05，D24，#872）。** T006 的 `test/source-status-boundary.test.ts` 與 T007 的 `test/shell-list-boundary.test.ts` 目前是 `describe.skip`：Phase 2–6 的收攏還沒開始，#872 記錄這些計數 6 天內造成 4 次 CI 失敗，都不是收攏造成的。本階段第一個變更要做三件事：拿掉 `.skip`；依當時的程式碼修正 anchor、重新量基準；把 `test/skip-baseline.json` 三個平台的 `skippedCases` 各降 7，並移除這兩個檔在 `skippedFiles` 的條目。暫停期間新增的判斷與清單不會被擋下，恢復時要一併清點。
+
 - [ ] T020 [P] `src/core/sources/vocabulary.ts`：8＋4 個狀態碼、理由碼（41 個，含 073 要求的 `project-archived`、`bound-elsewhere`、`consent-scope-changed`、`hook-file-missing`）、動作碼（plan「理由與動作」）。
 - [ ] T021 [P] `src/core/sources/descriptor.ts`：型別與 `BUILTIN_SOURCES`（涵蓋今天 capture-health 的每一列，加上每個 shell adapter）；`descriptorFromManifest` 先接今天的 v1 capture 形狀。G5 的「每個收集到事實的來源都有描述」轉綠。
 - [ ] T022 [US1] [US3] RED → GREEN：`src/core/sources/status.ts` 與 `test/source-status-table.test.ts`（決策表每列至少一案例，G1）。
