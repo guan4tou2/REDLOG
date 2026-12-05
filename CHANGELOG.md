@@ -131,6 +131,12 @@ for full commit body + generated notes.
   does unasked when it starts: it asks the login shell for its PATH once
   (macOS and Linux), and it registers two global shortcuts, for a mark and for
   a screenshot (#867).
+- The target being worked on can be cleared: on the Targets page its "Working
+  on this target" badge is now a "Stop working on this" button. Until now the
+  selection could only be moved to another target, so every later mark,
+  screenshot and added file kept being recorded against one. The mark row
+  shows that target while the mark cites no event; a mark that cites an event
+  takes that event's target, and the row then names none (#870).
 
 ## v0.19.0 — 2026-11-17
 

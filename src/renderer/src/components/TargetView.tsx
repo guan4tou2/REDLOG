@@ -217,7 +217,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
   }
 
   // The badge says "working now" only for a target the main process recorded.
-  function workOn(target: string): void {
+  function setWorkingTarget(target: string | null): void {
     const failed = (detail?: string): void => { toast(t('activeTarget.setFailed'), { type: 'error', detail }) }
     window.redlog.targetContext.set(target)
       .then((res) => {
@@ -226,6 +226,8 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
       })
       .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
   }
+  const workOn = (target: string): void => setWorkingTarget(target)
+  const stopWork = (): void => setWorkingTarget(null)
 
   async function addToScope(tgt: TargetEntry): Promise<void> {
     // One-click round-trip to Settings ▸ Scope: append
@@ -423,7 +425,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
                       <Button size="compact" data-testid="target-locate" onClick={() => jumpToTimeline(tgt)}>{t('targets.openInTimeline')}</Button>
                     )}
                     {activeTarget === tgt.target ? (
-                      <span className="text-xs text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded">{t('targets.viewingThis')}</span>
+                      <Button size="compact" data-testid="target-stop-work" onClick={stopWork}>{t('activeTarget.stop')}</Button>
                     ) : (
                       <Button size="compact" data-testid="target-work-on" onClick={() => workOn(tgt.target)}>{t('activeTarget.workOn')}</Button>
                     )}

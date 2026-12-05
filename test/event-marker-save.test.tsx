@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   ;(window as unknown as { redlog: unknown }).redlog = {
     cdp: { getTab: vi.fn().mockResolvedValue(null) },
+    targetContext: { get: async () => null, set: async () => ({ ok: true, target: null }), onChange: () => () => {} },
     marker: { create },
     screenshot: { capture }
   }

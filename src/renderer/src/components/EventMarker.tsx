@@ -74,6 +74,14 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
   const [moreOpen, setMoreOpen] = useState(() => (draft?.notes ?? '').trim() !== '')
   const [saving, setSaving] = useState(false)
   const { t } = useI18n()
+  // A mark that cites a selected event takes that row's target in the main
+  // process; only one that cites nothing is recorded against the operator's.
+  const cites = !contentAnchor && !atTimestamp && anchor ? anchor : null
+  const [target, setTarget] = useState<string | null>(null)
+  useEffect(() => {
+    window.redlog.targetContext.get().then(setTarget).catch(() => { /* none selected */ })
+    return window.redlog.targetContext.onChange(setTarget)
+  }, [])
 
   // The page's address is offered when the options are opened, where it can be
   // seen, and once: a poll would overwrite what the operator came to record.
@@ -111,7 +119,6 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
     // A fragment of content, then a time the operator pointed at, then the
     // selected event, else now. Only the selected event is cited as a cause;
     // a fragment already carries its event.
-    const cites = !contentAnchor && !atTimestamp && anchor ? anchor : null
     const placedAt = atTimestamp ?? cites?.ts
     try {
       markerEvent = await window.redlog.marker.create({
@@ -177,6 +184,9 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
       <div className="flex items-center gap-2">
         <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
         <MarkAnchorLabel anchor={anchor} atTimestamp={atTimestamp} content={!!contentAnchor} />
+        {cites === null && target && (
+          <span data-testid="mark-target" title={t('marker.targetWhy')} className="max-w-[30%] shrink-0 truncate font-mono text-redlog-text-dim">{t('marker.target', { target })}</span>
+        )}
         <input
           ref={titleRef}
           type="text"

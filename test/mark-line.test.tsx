@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn() }))
-vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, string | number>) => (v?.time ? `${k} ${v.time}` : k) }) }))
+vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, string | number>) => (v?.time ? `${k} ${v.time}` : v?.target ? `${k} ${v.target}` : k) }) }))
 
 import EventMarker from '../src/renderer/src/components/EventMarker'
 
 const create = vi.fn()
 const capture = vi.fn()
+const getTarget = vi.fn()
 const T = 1_700_000_000_000
 const selected = { id: 'evt-1', ts: T, title: '$ gobuster dir -u http://10.10.10.5' }
 
@@ -19,8 +20,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   create.mockResolvedValue({ id: 'm1' })
   capture.mockResolvedValue({})
+  getTarget.mockResolvedValue(null)
   ;(window as unknown as { redlog: unknown }).redlog = {
     cdp: { getTab: vi.fn().mockResolvedValue(null) },
+    targetContext: { get: getTarget, set: async () => ({ ok: true, target: null }), onChange: () => () => {} },
     marker: { create },
     screenshot: { capture }
   }
@@ -89,6 +92,27 @@ describe('the mark row', () => {
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect(create.mock.calls[0][0].atTimestamp).toBe(T + 5000)
     expect(create.mock.calls[0][0]).not.toHaveProperty('causes')
+  })
+
+  it('says which target a mark that cites nothing is recorded against, and claims none otherwise', async () => {
+    getTarget.mockResolvedValue('10.10.11.24')
+    const first = render(<EventMarker onClose={vi.fn()} />)
+    expect((await screen.findByTestId('mark-target')).textContent).toContain('10.10.11.24')
+    first.unmount()
+
+    // Citing a selected event: the main process uses that row's target, which
+    // this row does not know, so it names none.
+    render(<EventMarker onClose={vi.fn()} anchor={selected} />)
+    await waitFor(() => expect(getTarget).toHaveBeenCalledTimes(2))
+    await getTarget.mock.results[1].value
+    expect(screen.queryByTestId('mark-target')).toBeNull()
+    cleanup()
+
+    getTarget.mockResolvedValue(null)
+    render(<EventMarker onClose={vi.fn()} />)
+    await waitFor(() => expect(getTarget).toHaveBeenCalledTimes(3))
+    await getTarget.mock.results[2].value
+    expect(screen.queryByTestId('mark-target')).toBeNull()
   })
 
   it('Escape closes and keeps the draft', () => {
