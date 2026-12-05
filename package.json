@@ -21,6 +21,7 @@
     "verify:package-resources:smoke": "node scripts/verify-packaged-resources.mjs --smoke",
     "verify:specs": "node scripts/verify-specs.mjs",
     "typecheck": "tsc -p tsconfig.check.json",
+    "verify": "npm run typecheck && npm run verify:specs && npm run verify:architecture && npm run verify:i18n && npm test",
     "preview": "electron-vite preview",
     "rebuild": "electron-rebuild -f",
     "pretest": "npm run build:ai-plugins && npm run build:export-worker",

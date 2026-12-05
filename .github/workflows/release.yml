@@ -19,7 +19,8 @@ on:
 jobs:
   # A tag is only built if its commit is on main and CI passed on exactly that
   # commit (see scripts/verify-release-ci.mjs). The build below then does not
-  # repeat typecheck or the verify:* gates: CI already ran them on this sha.
+  # repeat typecheck, the verify:* gates or the unit suite: CI already ran them
+  # on this sha, on all three platforms.
   gate:
     runs-on: ubuntu-latest
     permissions:
@@ -89,15 +90,8 @@ jobs:
         # via the lock, just tolerant of the optional-platform-entry drift
         # between different npm majors.
         # Not `--ignore-scripts`: better-sqlite3 and node-pty are built by their
-        # install scripts, and `npm test` and electron-builder run on top of them.
+        # install scripts, and electron-builder runs on top of them.
         run: npm install --no-audit --no-fund
-
-      - name: Install cryptography (verifier signature checks)
-        # As in ci.yml, exercise both the native and built-in signature verifiers.
-        run: python -m pip install --quiet cryptography
-
-      - name: Run tests (Node ABI)
-        run: npm test
 
       - name: Build renderer + main
         run: npm run build
