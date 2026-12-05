@@ -119,6 +119,10 @@ for full commit body + generated notes.
 - On the Targets page a target that matches an exclusion rule reads "Excluded"
   (已排除), the word the scope tester already uses; "Out of scope" is left for
   a target no rule lists (#868).
+- Settings ▸ General ends with an "At startup" group that says what RedLog
+  does unasked when it starts: it asks the login shell for its PATH once
+  (macOS and Linux), and it registers two global shortcuts, for a mark and for
+  a screenshot (#867).
 
 ## v0.19.0 — 2026-11-17
 
