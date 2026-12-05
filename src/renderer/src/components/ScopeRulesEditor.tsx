@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { diffConfig } from '../../../core/config-patch'
 import { useI18n } from '../i18n'
 import { isComposing } from '../lib/ime'
-import { isProseLine, parseScopeInput } from '../lib/scopeInput'
+import { isProseLine, parseScopeInput, splitRejected } from '../lib/scopeInput'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 
@@ -131,6 +131,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     setNote(saved.ok ? null : { kind: 'notSaved' })
   }
 
+  const { withPort: rejectedWithPort, other: rejectedOther } = splitRejected(rejected)
   return <>
     {all.length > 0 && <ul className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-0.5 font-mono text-xs">
       {shown.map(({ rule, kind }) => (
@@ -165,7 +166,9 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
       className={`mt-2 block w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1 font-mono text-xs text-redlog-text placeholder:text-redlog-text-faint ${FIELD_FOCUS_RING}`}
     />
     {rejected.length > 0 && <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="mt-1 font-mono text-xs text-redlog-warn">
-      {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+      {rejectedOther.length > 0 && t('settings.scopeRejected', { entries: rejectedOther.join(', ') })}
+      {rejectedOther.length > 0 && rejectedWithPort.length > 0 && ' '}
+      {rejectedWithPort.length > 0 && t('settings.scopeRejectedPort', { entries: rejectedWithPort.join(', ') })}
     </p>}
     {proseCount > 0 && <p data-testid="list-field-prose" role="status" className="mt-1 text-xs text-redlog-warn">
       {t('settings.scopeProse', { count: proseCount })}

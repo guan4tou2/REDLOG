@@ -114,6 +114,11 @@ for full commit body + generated notes.
   and says how many saved items are done. One saved body is still indexed in
   one piece, so a single very large one can hold the app for as long as it
   takes to read (#881).
+- A scope entry typed with a port (`10.0.0.5:8443`) is still not added, and
+  the message now says why: an entry covers every port on its host (#868).
+- On the Targets page a target that matches an exclusion rule reads "Excluded"
+  (已排除), the word the scope tester already uses; "Out of scope" is left for
+  a target no rule lists (#868).
 
 ## v0.19.0 — 2026-11-17
 

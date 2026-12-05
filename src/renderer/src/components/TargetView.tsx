@@ -22,6 +22,8 @@ interface TargetEntry {
   firstSeen: number
   lastSeen: number
   inScope: boolean | null
+  /** Matches an exclusion rule; false when the scope could not be read. */
+  excluded: boolean
   eventCount: number
 }
 
@@ -59,13 +61,14 @@ function MatchedRule({ target, rules }: { target: string; rules: { targets: stri
 /** The target's relation to the scope: four states, each with its own shape
  *  as well as its word, never colour alone. Out of scope is the loud one, in
  *  scope the quiet one; not set (no rule declared) and unknown (the rules
- *  could not be read) are different facts. */
-function Relation({ inScope, scopeFailed }: { inScope: boolean | null; scopeFailed: boolean }): JSX.Element {
+ *  could not be read) are different facts. An excluded target is out of scope
+ *  and says which kind in its word. */
+function Relation({ inScope, excluded, scopeFailed }: { inScope: boolean | null; excluded: boolean; scopeFailed: boolean }): JSX.Element {
   const { t } = useI18n()
   const [glyph, word, tone] = inScope === true
     ? ['●', t('targets.inScopeBadge'), 'text-redlog-text-dim']
     : inScope === false
-      ? ['▲', t('targets.out'), 'font-medium text-amber-300']
+      ? ['▲', t(excluded ? 'targets.excluded' : 'targets.out'), 'font-medium text-amber-300']
       : scopeFailed
         ? ['○', t('targets.scopeUnknown'), 'text-amber-300']
         : ['–', t('targets.scopeUnset'), 'text-redlog-text-faint']
@@ -78,7 +81,7 @@ const eventKey = (event: RedLogEvent): string => event.id
 
 export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps = {}): JSX.Element {
   const { setTargetId } = useSharedFilter()
-  const [rows, setRows] = useState<Omit<TargetEntry, 'inScope'>[]>([])
+  const [rows, setRows] = useState<Omit<TargetEntry, 'inScope' | 'excluded'>[]>([])
   // §5.4: distinguish "still loading" from "genuinely empty" so a project that
   // has targets doesn't flash the no-targets empty state on the initial async.
   const [loading, setLoading] = useState(true)
@@ -118,7 +121,9 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
   // be read, and also when no target is allowed (core's rule): exclusions
   // alone draw no boundary to be inside of.
   const targets = useMemo<TargetEntry[]>(() => rows.map((r) => ({
-    ...r, inScope: scopeFailed ? null : targetInScope(r.target, { targets: scopeTargets, excludeTargets })
+    ...r,
+    inScope: scopeFailed ? null : targetInScope(r.target, { targets: scopeTargets, excludeTargets }),
+    excluded: !scopeFailed && classifyScope(r.target, { targets: scopeTargets, excludeTargets }).status === 'excluded'
   })), [rows, scopeTargets, excludeTargets, scopeFailed])
   // The aggregate is a whole-project scan over both tiers and a recording sends
   // batches faster than it answers: live batches share one read in flight and
@@ -390,7 +395,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
                     aria-expanded={open}
                     className={`${ROW_GRID} ${listRow.box} ${listRow.focus} cursor-pointer`}
                   >
-                    <Relation inScope={tgt.inScope} scopeFailed={scopeFailed} />
+                    <Relation inScope={tgt.inScope} excluded={tgt.excluded} scopeFailed={scopeFailed} />
                     <span className="flex min-w-0 items-center gap-2">
                       <span title={tgt.target} className={listRow.primary}>{tgt.target}</span>
                       {activeTarget === tgt.target && <span className="shrink-0 whitespace-nowrap text-xs text-redlog-accent">{t('activeTarget.current')}</span>}

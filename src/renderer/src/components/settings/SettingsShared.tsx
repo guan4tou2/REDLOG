@@ -4,6 +4,7 @@ import { SectionLabel } from '../SectionLabel'
 import { useI18n } from '../../i18n'
 import { IconButton } from '../IconButton'
 import { isComposing } from '../../lib/ime'
+import { splitRejected } from '../../lib/scopeInput'
 
 // The Wi-Fi-name toggle only means anything on macOS (where the SSID is gated
 // behind Location Services). Windows/Linux read the SSID directly, so the
@@ -261,6 +262,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
     setInput([...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n'))
   }
 
+  const { withPort: rejectedWithPort, other: rejectedOther } = splitRejected(rejected)
   return (
     <div>
       <label htmlFor={id} className="text-xs text-redlog-text-dim block mb-1">{label}</label>
@@ -297,7 +299,9 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       </div>
       {rejected.length > 0 && (
         <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="text-xs text-redlog-warn mb-1 font-mono">
-          {t('settings.scopeRejected', { entries: rejected.join(', ') })}
+          {rejectedOther.length > 0 && t('settings.scopeRejected', { entries: rejectedOther.join(', ') })}
+          {rejectedOther.length > 0 && rejectedWithPort.length > 0 && ' '}
+          {rejectedWithPort.length > 0 && t('settings.scopeRejectedPort', { entries: rejectedWithPort.join(', ') })}
         </p>
       )}
       {proseCount > 0 && !proseReportedByOwner && (
