@@ -24,7 +24,7 @@ import { commandIdOf, relatedCommandCandidates, resolveIncomingCauses, noteStart
 import { storedCommand, storedHighestSeq, storedLastFinal, storedOpenFlowStart, storedSessionStart, storedSeqSeen, type StoredCommand } from './db/stored-links'
 import { socketCausesFor, noteCommandPid } from './socket-attribution'
 import { scopeSignalFor } from './alert/scope-signal'
-import { detectCredentialUse } from './credential-detector'
+import { detectCredentialUse, type CredentialUse } from './credential-detector'
 import { extractTargetWithProvenance } from './target-extractor'
 import { detectPivot } from './pivot-detector'
 import { detectCleanup, detectFileTransfer } from './technique-tagger'
@@ -341,7 +341,7 @@ export function ingest(input: IngestInput): IngestResult {
   // 4. Redaction spans (docs/redaction-design.md layer 2). Detect only; the
   //    bytes stay so the chain closes over the true text. UI masks, export
   //    sanitises.
-  detectRedactions(data, plan.lootValues)
+  detectRedactions(data, plan.lootValues, plan.commandCreds)
 
   // 5. Write. insertEvent stores the raw bytes and hashes the envelope.
   const event = insertEvent(agentType, data, {
@@ -512,7 +512,7 @@ interface Plan {
   cleanup: ReturnType<typeof detectCleanup>
   fileXfer: ReturnType<typeof detectFileTransfer>
   httpCred: { method: string; target: string; detail: string } | null
-  commandCreds: ReturnType<typeof detectCredentialUse>
+  commandCreds: CredentialUse[]
 }
 
 /** Last characters of each live PTY session's output, joined to its next
@@ -856,7 +856,7 @@ function detectHttpCredential(data: Record<string, unknown>): Plan['httpCred'] {
 
 const REDACTED_FIELDS = ['output', 'output_preview', 'command', 'stdout', 'stderr', 'request_body_preview', 'response_preview', 'ws_preview', 'tcp_preview'] as const
 
-function detectRedactions(data: Record<string, unknown>, lootValues: string[]): void {
+function detectRedactions(data: Record<string, unknown>, lootValues: string[], commandCreds: CredentialUse[]): void {
   const baseRules = getRules()
   const rules = lootValues.length > 0 ? { ...baseRules, denylist: [...baseRules.denylist, ...lootValues] } : baseRules
   for (const field of REDACTED_FIELDS) {
@@ -868,6 +868,23 @@ function detectRedactions(data: Record<string, unknown>, lootValues: string[]): 
         // (spreading it would throw).
         const redactions = Array.isArray(data.redactions) ? data.redactions as unknown[] : []
         data.redactions = [...redactions, ...result.redacted.map((r) => ({ ...r, field }))]
+      }
+      if (field === 'command') {
+        // A secret the command-line detector found: one span, unless a span
+        // already added for `command` covers it. The offsets are into `command`.
+        const covered = (Array.isArray(data.redactions) ? data.redactions as Array<{ field?: unknown; start?: unknown; end?: unknown }> : [])
+          .filter((r) => r.field === 'command' && typeof r.start === 'number' && typeof r.end === 'number')
+        const added: unknown[] = []
+        for (const cred of commandCreds) {
+          const span = cred.span
+          if (!span || span.end > v.length) continue
+          if (covered.some((r) => (r.start as number) <= span.start && span.end <= (r.end as number))) continue
+          added.push({ pattern: 'credential', hint: `${span.end - span.start} chars`, start: span.start, end: span.end, field })
+        }
+        if (added.length > 0) {
+          const redactions = Array.isArray(data.redactions) ? data.redactions as unknown[] : []
+          data.redactions = [...redactions, ...added]
+        }
       }
     }
   }
