@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseScopeInput } from '../src/renderer/src/lib/scopeInput'
+import { isHostPortEntry, parseScopeInput } from '../src/renderer/src/lib/scopeInput'
 import { matchPattern } from '../src/core/scope-evaluator'
 
 // Spec 037: the create card takes a pasted scope. The parser decides what
@@ -103,5 +103,15 @@ describe('parseScopeInput', () => {
       const r = parseScopeInput('web01\nsee the web01 and dc01\nweb01 dc01')
       expect(r.valid).toEqual(['web01', 'dc01'])
     })
+  })
+})
+
+describe('isHostPortEntry', () => {
+  it.each(['10.0.0.5:8443', 'web01:443', '!db.corp.example:5432', '[::1]:8443'])('%s names a port', (entry) => {
+    expect(isHostPortEntry(entry)).toBe(true)
+  })
+
+  it.each(['::1', 'fe80::1', '10.0.0.0/24', 'web01', '*.corp.example', 'a:b'])('%s does not', (entry) => {
+    expect(isHostPortEntry(entry)).toBe(false)
   })
 })

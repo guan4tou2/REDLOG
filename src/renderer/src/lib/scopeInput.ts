@@ -40,6 +40,18 @@ export function isProseLine(line: string): boolean {
   return words >= 3
 }
 
+/** `host:port`, `1.2.3.4:443`, `[::1]:8443` (a leading "!" allowed): an entry
+ *  rejected because it names a port. A bare IPv6 address has two or more
+ *  colons and is not this. */
+export function isHostPortEntry(entry: string): boolean {
+  return /^!?(\[[0-9a-f:.]+\]|[^\s:/[\]]+):\d{1,5}$/i.test(entry)
+}
+
+/** Rejected entries split by the reason worth naming: a port, or anything else. */
+export function splitRejected(rejected: string[]): { withPort: string[]; other: string[] } {
+  return { withPort: rejected.filter(isHostPortEntry), other: rejected.filter((e) => !isHostPortEntry(e)) }
+}
+
 export function parseScopeInput(text: string): { valid: string[]; invalid: string[]; prose: string[] } {
   const valid: string[] = []
   const invalid: string[] = []

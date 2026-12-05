@@ -108,13 +108,15 @@ describe('G2: a target is one line', () => {
   it('each of the four relations has its own shape and its own word', async () => {
     installTargets([
       { target: 'in.test', eventCount: 1, firstSeen: NOW, lastSeen: NOW },
-      { target: 'out.test', eventCount: 1, firstSeen: NOW, lastSeen: NOW }
-    ], { targets: ['in.test'], excludeTargets: [] })
+      { target: 'out.test', eventCount: 1, firstSeen: NOW, lastSeen: NOW },
+      { target: 'skip.test', eventCount: 1, firstSeen: NOW, lastSeen: NOW }
+    ], { targets: ['in.test', 'skip.test'], excludeTargets: ['skip.test'] })
     mountTargets()
     await waitFor(() => expect(rowOf('out.test').textContent).toContain('Out of scope'))
     const relation = (name: string): Element | null => rowOf(name).querySelector('[data-testid="target-relation"]')
     expect(relation('in.test')?.textContent).toBe('●In scope')
     expect(relation('out.test')?.textContent).toBe('▲Out of scope')
+    expect(relation('skip.test')?.textContent).toBe('▲Excluded')
     cleanup()
 
     installTargets([{ target: 'any.test', eventCount: 1, firstSeen: NOW, lastSeen: NOW }])

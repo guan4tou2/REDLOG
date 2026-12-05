@@ -108,6 +108,27 @@ describe('ListField validation wiring', () => {
     expect(field.getAttribute('aria-invalid')).not.toBe('true')
     expect(screen.queryByTestId('list-field-rejected')).toBeNull()
   })
+
+  it('names the port when a host:port entry is rejected, and the general reason for the rest', () => {
+    render(
+      <I18nProvider>
+        <ListField label="Targets" items={[]} onChange={vi.fn()} placeholder="p" parse={parseScopeInput} />
+      </I18nProvider>
+    )
+    const field = screen.getByLabelText('Targets')
+    fireEvent.change(field, { target: { value: '10.0.0.5:8443' } })
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
+    const portOnly = screen.getByTestId('list-field-rejected').textContent ?? ''
+    expect(portOnly).toContain('10.0.0.5:8443')
+    expect(portOnly).toContain('every port')
+    expect(portOnly).not.toContain('Enter an IP address')
+
+    fireEvent.change(field, { target: { value: '10.0.0.5:8443 a$b' } })
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
+    const mixed = screen.getByTestId('list-field-rejected').textContent ?? ''
+    expect(mixed).toContain('Not added: a$b. Enter an IP address')
+    expect(mixed).toContain('Not added: 10.0.0.5:8443. A scope entry covers every port')
+  })
 })
 
 describe('ListField draft state', () => {
