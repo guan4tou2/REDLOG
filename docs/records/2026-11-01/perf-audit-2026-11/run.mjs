@@ -3,18 +3,20 @@
 //
 //   node docs/records/2026-11-01/perf-audit-2026-11/run.mjs <bench.ts> [--prof] [--heap] [-- bench args]
 //
-// Bundles a bench entry with esbuild (the same toolchain Vite uses, already in
-// node_modules), then runs it under plain Node in a throwaway HOME so nothing
-// touches the operator's real ~/.redlog. `--prof` adds `--cpu-prof` and writes
-// the .cpuprofile next to the bench output (`--heap` does the same with
-// `--heap-prof`); summarise it with
-// `profile-summary.mjs`.
+// Bundles a bench entry with Vite — the bundler this repository's own build
+// uses (`scripts/build-ai-plugins.mjs`), so the runner breaks when `npm run
+// build` breaks rather than drifting on a tool nothing else needs — then runs
+// it under plain Node in a throwaway HOME so nothing touches the operator's
+// real ~/.redlog. `--prof` adds `--cpu-prof` and writes the .cpuprofile next
+// to the bench output (`--heap` does the same with `--heap-prof`); summarise
+// it with `profile-summary.mjs`.
 //
 // The bundle keeps names and a source map, so the profile names real
 // functions and profile-summary.mjs can attribute them to src/ files.
 
-import { build } from 'esbuild'
+import { build } from 'vite'
 import { spawnSync } from 'node:child_process'
+import { builtinModules } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -43,22 +45,49 @@ fs.mkdirSync(path.join(home, 'AppData', 'Roaming'), { recursive: true })
 // Bundled into out/perf-audit/ (gitignored with the rest of out/), not the
 // temp dir: core resolves shipped assets relative to its own file — e.g.
 // plugins/official-agents.ts looks for ../optional-ai beside out/main.
-fs.mkdirSync(path.join(repo, 'out', 'perf-audit'), { recursive: true })
-const outfile = path.join(repo, 'out', 'perf-audit', path.basename(entry).replace(/\.ts$/, '.cjs'))
+const outDirBundle = path.join(repo, 'out', 'perf-audit')
+fs.mkdirSync(outDirBundle, { recursive: true })
+const bundleName = path.basename(entry).replace(/\.ts$/, '.cjs')
+const outfile = path.join(outDirBundle, bundleName)
 
 await build({
-  entryPoints: [path.resolve(here, entry)],
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  target: 'node22',
-  outfile,
-  sourcemap: 'linked',
-  sourcesContent: false,
-  keepNames: true,
-  external: ['better-sqlite3', 'electron', 'node-pty'],
+  configFile: false,
+  root: repo,
+  // out/ is the app's build output. This build writes one file into
+  // out/perf-audit/ and must not be able to empty anything else, so the
+  // "empty the output directory" switch stays off.
+  publicDir: false,
+  logLevel: 'warn',
   define: { __APP_VERSION__: '"perf-audit"', __APP_BUILD__: '"perf-audit"' },
-  logLevel: 'warning'
+  build: {
+    ssr: true,
+    target: 'node22',
+    outDir: outDirBundle,
+    emptyOutDir: false,
+    copyPublicDir: false,
+    minify: false,
+    sourcemap: true,
+    rolldownOptions: {
+      input: path.resolve(here, entry),
+      // Loaded from node_modules at run time through NODE_PATH, which the
+      // child gets below; node built-ins are the runtime's own.
+      external: [
+        'better-sqlite3', 'electron', 'node-pty',
+        ...builtinModules, ...builtinModules.map((name) => `node:${name}`)
+      ],
+      output: {
+        format: 'cjs',
+        entryFileNames: bundleName,
+        codeSplitting: false,
+        strict: true,
+        // Function names a CPU profile can show.
+        keepNames: true,
+        // The map carries paths, not the source: same as before.
+        sourcemapExcludeSources: true
+      }
+    }
+  },
+  ssr: { noExternal: true }
 })
 
 const outDir = process.env.PERF_OUT ?? path.join(work, 'out')
