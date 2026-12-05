@@ -314,7 +314,11 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
-    "src/core/credential-detector.ts#SHORT_P_NOT_A_PASSWORD": {
+    "src/core/credential-detector.ts#SHORT_P_IS_A_PASSWORD": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/credential-detector.ts#TOKEN_SHAPES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },

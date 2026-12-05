@@ -114,6 +114,14 @@ for full commit body + generated notes.
   and says how many saved items are done. One saved body is still indexed in
   one piece, so a single very large one can hold the app for as long as it
   takes to read (#881).
+- A short `-p` is recorded as a credential only for the programs where it is
+  a password (mysql, sshpass, hydra, nxc, evil-winrm and others). `mkdir -p`,
+  `docker run -p 8080:80`, `sqlmap -p id` and `curl -p` no longer leave a
+  false `credential_use` row. `curl -u user:password` is now recorded, and so
+  is a GitHub, GitLab, Slack, npm, Hugging Face or AWS token written on the
+  command line. The stored command keeps its text, and gains a redaction span
+  over each secret found, which `POST /api/sanitize` applies when asked for
+  the `command` field. No screen masks a command yet (#866).
 - A scope entry typed with a port (`10.0.0.5:8443`) is still not added, and
   the message now says why: an entry covers every port on its host (#868).
 - On the Targets page a target that matches an exclusion rule reads "Excluded"
