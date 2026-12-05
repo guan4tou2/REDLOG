@@ -19,14 +19,13 @@ Before either phase, a `gate` job refuses the tag unless its commit is reachable
 The workflow has two phases:
 
 **build** (matrix macOS + Windows + Linux, in parallel):
-1. Run unit tests on each runner
-2. Build renderer + main via `electron-vite build`
-3. Package with `electron-builder --publish never` — it prepares native dependencies for the target during packaging, using prebuilt binaries where available:
+1. Build renderer + main via `electron-vite build` (the unit suite is not run again here: the `gate` job has already required a green `CI` run on this commit)
+2. Package with `electron-builder --publish never` — it prepares native dependencies for the target during packaging, using prebuilt binaries where available:
    - **macOS**: `dmg` and `zip` for arm64 only — `electron-builder.yml` has said Apple Silicon only since v0.9.4, and says why in its own comment
    - **Windows**: `nsis` installer for x64 (no portable build)
    - **Linux**: `deb` for x64
-4. Run `npm run verify:package-resources` against the packaged output (release mode; see [Build variants](#build-variants))
-5. Upload the installers as workflow artifacts
+3. Run `npm run verify:package-resources` against the packaged output (release mode; see [Build variants](#build-variants))
+4. Upload the installers as workflow artifacts
 
 **release** (single job, after all builds):
 6. Download every platform's artifacts and create **one** GitHub Release with all of them via `softprops/action-gh-release`

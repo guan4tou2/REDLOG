@@ -14,17 +14,17 @@ reuse `e2e/` against an actual executable. Historical results are not new runs.
 
 ## Commands
 
-Run the repository gates in this order before pushing:
+Run the repository gates before pushing:
 
 ```sh
 git fetch origin main
-npm run typecheck
-npm run verify:specs
-npm run verify:architecture
-npm run verify:i18n
 npm run build
-npm test
+npm run verify
 ```
+
+`npm run verify` runs the five gates in CI's order — `typecheck`,
+`verify:specs`, `verify:architecture`, `verify:i18n`, `npm test` — and stops at
+the first that fails. `CLAUDE.md` §"Before you push" says why the order matters.
 
 `npm run build` produces the app bundles for `csp-production` and
 `bundle-requires` and prepares the optional AI packages and export worker.

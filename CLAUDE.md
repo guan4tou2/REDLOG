@@ -7,12 +7,12 @@ The single global UI/UX standard is `docs/UIUX-STANDARD.md`; `AGENTS.md`
 
 ## Before you push
 
-Run all five, in this order. `npm test` passing is not the bar — CI runs three
-gates that Vitest does not, and each has caught a real problem that a green
-suite did not.
+Run all five, in this order: `npm run verify` is this one line and nothing
+else. `npm test` passing is not the bar — CI runs three gates that Vitest does
+not, and each has caught a real problem that a green suite did not.
 
 ```bash
-npm run typecheck && npm run verify:specs && npm run verify:architecture && npm run verify:i18n && npm test
+npm run verify   # typecheck && verify:specs && verify:architecture && verify:i18n && npm test
 ```
 
 The order is CI's, and it is deliberate:
