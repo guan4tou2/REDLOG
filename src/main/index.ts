@@ -68,8 +68,6 @@ import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state
 import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, type QuitText } from './quit-guard'
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
-import { shouldAutoStartHttpCapture } from '../core/http-autostart'
-import { isOnPath } from '../core/command-lookup'
 import { installDependency } from './services/dependency-installer'
 import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
 import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
@@ -224,9 +222,9 @@ function publishManagedProxyEvent(subtype: 'http_proxy_started' | 'http_proxy_st
   }, open)
 }
 
-// One start at a time. Opening a project auto-starts capture, and a start from
-// the operator or the capture browser can arrive while that one is still
-// probing the port. The probe binds the port to test it, so two at once each
+// One start at a time. A start from the operator and one from the capture
+// browser can arrive while the other is still probing the port. The probe
+// binds the port to test it, so two at once each
 // found the port held — by the other's probe — and both failed with no holder
 // named. Queued, the second finds the first's proxy up and returns it.
 let managedStartQueue: Promise<unknown> = Promise.resolve()
@@ -243,10 +241,9 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
   // dashboard, the capture card and the status strip all reported "not
   // running" for an attempt that had been made and had a reason.
   //
-  // It was survivable while starting capture was a button — press it, see
-  // nothing happen, press it again. It stopped being survivable when capture
-  // began taking itself up at project open: a port already in use now means
-  // an engagement that records no HTTP and never says why.
+  // It matters most for the start no button is behind: the capture browser
+  // launching the proxy. A port already in use would otherwise mean a browser
+  // that records no HTTP and never says why.
   const projectDir = openProjectDir()
   if (!projectDir) return managedHttpProxy.noteStartFailure('No project open')
   // Each await below can outlast the project that asked: mitmdump takes
@@ -257,8 +254,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
   const stillOpen = (): boolean => opening !== null && projectRuntime.isCurrent(opening)
   // mitmdump is spawned by bare name; look it up on the operator's PATH.
   await loginPathReady
-  // A proxy just stopped — closing the last project stops it, and opening the
-  // next one auto-starts this — can still hold the port for a few hundred
+  // A proxy just stopped — closing a project stops it, and the next project
+  // may start one at once — can still hold the port for a few hundred
   // milliseconds, and the probe below would report our own outgoing process
   // as the holder.
   await managedHttpProxy.released()
@@ -1234,34 +1231,9 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   applyHudPrefs()
   if (tray) setTrayRecording(tray, !eventBus.paused)
 
-  // Capture starts with the project.
-  //
-  // This line used to read "capture starts only through an explicit operator
-  // action", and that rule only ever applied to HTTP: the shell hook records
-  // from the moment a project is open and has never asked. HTTP asked because
-  // starting it spawns mitmdump and binds a port — a cost to RedLog and to
-  // nothing else, because the system proxy settings are never touched. No
-  // traffic on this machine moves until the operator launches the capture
-  // browser or opts their terminals in. docs/UIUX-CONTROLS-AND-COPY.md §5.
-  //
-  // One attempt per open, after the login PATH lands (a Dock-launched app
-  // cannot see ~/.local/bin before then, and would call mitmproxy missing).
-  // A failure publishes its event and shows on the card; repeating it on every
-  // open would report the same thing to an operator who has already read it.
-  {
-    // By open, not by project id: after A → B → A the first A's attempt is
-    // not the second A's, and "one attempt per open" counts opens.
-    void loginPathReady
-      .then(() => {
-        if (!projectRuntime.isCurrent(opening)) return
-        if (!shouldAutoStartHttpCapture({
-          mitmdumpOnPath: isOnPath('mitmdump'),
-          state: managedHttpProxy.status().state
-        })) return
-        return startManagedHttpCapture().then(() => undefined)
-      })
-      .catch((e) => console.error('[http-capture] auto-start failed:', e))
-  }
+  // Opening a project starts no HTTP capture. mitmdump is spawned only by the
+  // `httpCapture:start` handler or by launching the capture browser (Spec 019,
+  // owner decision D7).
   // Bring the recording index up to date in the background. Idempotent and
   // cheap when nothing changed — it hashes each cast and skips matches — so
   // running it on every open is what keeps a project that was recorded by an

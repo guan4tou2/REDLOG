@@ -43,7 +43,8 @@ export default function BrowserPanel({
   const [staleTerminals, setStaleTerminals] = useState(0)
 
   useRevalidateOnFocus(() => { if (!proxyBusy) proxyRead.retry() })
-  // Opening Settings may catch an auto-start already in progress. Recheck
+  // Opening Settings may catch a start already in progress (the first-run card,
+  // the capture browser). Recheck
   // that transition rather than leaving its disabled button stuck forever.
   useEffect(() => {
     if (!proxyKnown || proxyBusy || proxyStatus.state !== 'starting') return

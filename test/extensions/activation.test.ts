@@ -3,15 +3,13 @@
 //
 // US2's independent test: new install, new project, and nothing is running that
 // the operator did not start — no mitmdump child, no CDP poll timer. Two sources
-// are named; what main does with each today is not the same, and this file says
-// which is which rather than marking both as broken.
+// are named; what main does with each is not the same, and this file says
+// which is which.
 //
-//   #23 managed mitmdump   BROKEN. Opening a project starts mitmdump whenever it
-//        is on PATH and the proxy is stopped (index.ts, once per open), with no
-//        operator action. A fresh state and a machine that has mitmdump is the
-//        whole condition. The correct answer under FR-032 is "no start event
-//        holds, so do not start": `it.fails` below. Phase 3 makes the proxy
-//        start on `project-open` only when machine-enabled (default off).
+//   #23 managed mitmdump   PASSING PIN. Opening a project starts nothing: mitmdump
+//        is spawned only by the `httpCapture:start` handler and by launching the
+//        capture browser (Spec 019, owner decision D7). These pins keep a project
+//        open from growing a start again.
 //
 //   #19 CDP poll timer     NOT BROKEN AT PROJECT OPEN, today. The timer is
 //        registered by `configureCdpMonitor({ enabled: true })`, and index.ts
@@ -26,31 +24,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { shouldAutoStartHttpCapture } from '../../src/core/http-autostart'
 import { managedHttpProxy } from '../../src/main/services/managed-http-proxy'
 import { startCdpMonitor, stopCdpMonitor, configureCdpMonitor } from '../../src/main/services/cdp-connector'
 
 const MAIN_INDEX = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'index.ts'), 'utf8')
 const code = MAIN_INDEX.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
 
-describe('#23 managed mitmdump: what a new project does today', () => {
-  it('a fresh proxy is stopped, so a new project is exactly the state the auto-start acts on', () => {
+describe('#23 managed mitmdump: what a new project does', () => {
+  it('a fresh proxy is stopped', () => {
     expect(managedHttpProxy.status().state).toBe('stopped')
   })
 
-  it('today: mitmdump on PATH and a stopped proxy is enough to start it, with no operator action', () => {
-    expect(shouldAutoStartHttpCapture({ mitmdumpOnPath: true, state: managedHttpProxy.status().state })).toBe(true)
+  it('index.ts has no project-open decision to start it', () => {
+    expect(code).not.toContain('shouldAutoStartHttpCapture')
+    expect(fs.existsSync(path.join(__dirname, '..', '..', 'src', 'core', 'http-autostart.ts'))).toBe(false)
   })
 
-  it('today: the only caller of that decision is the project-open path, once', () => {
-    expect(code.match(/shouldAutoStartHttpCapture\(/g)).toHaveLength(1)
-    // ...and it starts the proxy right there.
-    expect(code).toMatch(/shouldAutoStartHttpCapture\(\{[\s\S]{0,200}?\}\)\) return\s+return startManagedHttpCapture\(\)/)
-  })
-
-  // Correct behaviour (FR-032): no start event holds on a new machine, so no mitmdump.
-  it.fails('a new project on a machine with mitmdump starts no mitmdump', () => {
-    expect(shouldAutoStartHttpCapture({ mitmdumpOnPath: true, state: managedHttpProxy.status().state })).toBe(false)
+  it('index.ts calls startManagedHttpCapture() only where the operator asks', () => {
+    // Four matches: the function declaration, the config-apply dependency (it
+    // restarts a proxy that is already running), the `httpCapture:start`
+    // handler, and `launchCaptureBrowser`. A fifth is a start nobody asked for.
+    expect(code.match(/startManagedHttpCapture\(\)/g)).toHaveLength(4)
   })
 })
 

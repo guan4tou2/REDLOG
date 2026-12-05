@@ -228,7 +228,7 @@ async function launch(home?: string): Promise<{ app: ElectronApplication; page: 
   return launched
 }
 
-/** The managed proxy, started by the project's open (auto-start) or asked for. */
+/** The managed proxy, started here unless it is already running. */
 async function captureRunning(page: Page): Promise<{ proxy: URL; pid: number }> {
   await page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state === 'running' ? s : window.redlog.httpCapture.start()))
   // A start that fails says why: the state alone named nothing.

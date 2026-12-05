@@ -55,7 +55,7 @@ const ROWS: Row[] = [
   {
     id: 'managed-http-proxy',
     modules: ['src/main/services/managed-http-proxy.ts'],
-    importers: ['src/core/http-autostart.ts (type)', 'src/main/index.ts'],
+    importers: ['src/main/index.ts'],
     primitives: []
   },
   {

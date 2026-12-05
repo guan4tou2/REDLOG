@@ -6,14 +6,11 @@ import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, openView, openSet
 test('REDLOG owns HTTP capture and exposes its real state', async () => {
   // The fixture below is a POSIX Python script standing in for mitmdump, so
   // this has always been a POSIX test — it just never said so, because CI
-  // runs e2e on ubuntu. It matters now: capture starts with the project when
-  // mitmdump is on PATH, and on Windows the fake one cannot run, so the
-  // assertion would fail on the fixture rather than on the behaviour.
+  // runs e2e on ubuntu. On Windows the fake one cannot run, so the explicit
+  // start would fail on the fixture rather than on the behaviour.
   test.skip(process.platform === 'win32', 'the mitmdump stand-in is a shell script')
-  // Three proxy transitions now, not two: capture starts with the project, so
-  // this asserts that, stops it, and then exercises the explicit start the
-  // rest of the spec is about. The old 120s budget was the sum of the polls
-  // below and left nothing for the work between them.
+  // A 120s budget was the sum of the polls below and left nothing for the
+  // work between them.
   test.setTimeout(180_000)
   const tmpHome = makeTempHome('redlog-managed-http-')
   writeFileSync(join(tmpHome, '.zshrc'), '# Isolated test shell\n')
@@ -58,32 +55,16 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'managed-http')
 
-    // Capture now starts with the project when mitmdump is on PATH, which it
-    // is here — the fake one. The old contract was that a fresh project opens
-    // stopped and waits for a button, and that was the wrong default: an
-    // operator who opened a project and started working had no HTTP in the
-    // record and nothing said so.
-    // Auto-start runs at project open; the owned fixture must answer the probe.
-    await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()),
-      { timeout: 20_000, message: 'opening the project did not start capture' })
-      .toMatchObject({ state: 'running' })
-
-    // The control lives in Settings ▸ Browser. It used to be on the first-run
-    // card as well, which is what this spec reached for — that copy went when
-    // the card stopped carrying a manual, and the spec kept pointing at a
-    // testid no source file had.
+    // Opening a project starts no capture, with mitmdump on PATH (the fake
+    // one is) or without. Starting is the operator's action: this toggle, the
+    // first-run card, or launching the capture browser (Spec 019).
+    // The control lives in Settings ▸ Browser.
     await openView(page, 'settings')
     await openSettingsPage(page, 'browser')
     const toggle = page.getByTestId('http-capture-toggle')
-    await expect(toggle).toHaveText('Stop HTTP capture')
-
-    // Stop it, so the rest of this spec still exercises the explicit start —
-    // the operator's own action, and the only thing that can bring a stopped
-    // source back.
-    await toggle.click()
-    // Stopping is a kill, not a spawn — it does not need a cold-start budget.
-    await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()),
-      { timeout: 15_000 }).toMatchObject({ state: 'stopped', url: null })
+    await expect(toggle).toHaveText('Start HTTP capture')
+    expect(await page.evaluate(() => window.redlog.httpCapture.status()))
+      .toMatchObject({ state: 'stopped', url: null })
 
     // Editing capture settings cannot start a stopped source.
     await page.evaluate(async () => {

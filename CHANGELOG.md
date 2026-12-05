@@ -137,6 +137,13 @@ for full commit body + generated notes.
   screenshot and added file kept being recorded against one. The mark row
   shows that target while the mark cites no event; a mark that cites an event
   takes that event's target, and the row then names none (#870).
+- Opening a project no longer starts `mitmdump`. Until now a project open
+  started RedLog's HTTP capture proxy once whenever `mitmdump` was on PATH,
+  which also created the mitmproxy CA under `~/.mitmproxy` on a machine that
+  had none. HTTP capture now starts when you start it: "Start HTTP capture" in
+  Settings ▸ Browser or on the capture setup card, or launching the capture
+  browser. A project opened without doing either records no HTTP, and Capture
+  Health says the proxy is not started (#867).
 
 ## v0.19.0 — 2026-11-17
 

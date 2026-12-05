@@ -311,7 +311,7 @@ describe('managed HTTP proxy', () => {
     expect(child.killed).toBe(true)
   })
 
-  // A project switch stops A's proxy and auto-starts B's within milliseconds.
+  // A project switch stops A's proxy, and a start for B can follow within milliseconds.
   // mitmdump holds the port until it has exited, so the start's port preflight
   // found it held — by our own outgoing process — and B recorded no HTTP.
   it('is released only once the stopped child has exited', async () => {
@@ -543,9 +543,9 @@ describe('the capture endpoint is host and port', () => {
 // has been tried". The operator acts on those differently.
 //
 // It was survivable while starting capture was a button. It stopped being
-// survivable when capture began taking itself up at project open, because a
-// port already in use then means an engagement that records no HTTP and never
-// says why — observed on a real run, where auto-start returned
+// survivable when capture took itself up at project open (since removed), because
+// a port already in use then meant an engagement that records no HTTP and never
+// said why — observed on a real run, where that start returned
 // `127.0.0.1:6661 is already in use` and the strip said stopped for the rest
 // of the session.
 describe('a failure that never reached start()', () => {

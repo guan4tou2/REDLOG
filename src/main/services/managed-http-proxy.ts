@@ -154,8 +154,8 @@ export class ManagedHttpProxy {
   // The child last told to stop, until it has exited. A kill is a request:
   // mitmdump takes a few hundred milliseconds to let go of its port, and a
   // start inside that window found the port held — by the process it had just
-  // replaced. A project switch is exactly that: close stops A's proxy, open
-  // auto-starts B's, and B reported the port in use.
+  // replaced. A project switch followed by a start is exactly that: close
+  // stops A's proxy, and B's start reported the port in use.
   private exiting: Promise<void> | null = null
   // How to ask the running child to stop itself. Its own secret, not the
   // readiness token: the addon hands that one to anyone who asks for it.
@@ -209,9 +209,9 @@ export class ManagedHttpProxy {
    * "nothing has been tried". Those are different facts and the operator acts
    * on them differently, which is the whole of §VI.
    *
-   * It became reachable without anyone pressing a button when capture started
-   * taking itself up at project open — so a port already in use now means an
-   * engagement that quietly records no HTTP while the strip says stopped.
+   * A start the operator did not press the button for — the capture browser
+   * launching the proxy — fails the same way: a port already in use would
+   * mean a browser that quietly records no HTTP while the strip says stopped.
    *
    * A running proxy is never overwritten: a preflight that fails while the
    * thing is up is the preflight being wrong, not the proxy stopping.
