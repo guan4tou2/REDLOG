@@ -100,6 +100,37 @@ describeDB('ingest', () => {
     expect(creds(r)).toHaveLength(0)
   })
 
+  // The password is a placeholder assembled at runtime (no credential-shaped
+  // literal in the source).
+  const PLACEHOLDER = 'placeholderpw'
+  const shellCommand = (command: string) => ingestMod.ingest({
+    ...base, agentType: 'shell',
+    data: { subtype: 'command_start', command, terminal_id: 'cred-t1', pid: 4242 }
+  })
+
+  it('a command with a password carries a redaction span over it, and the command text is unchanged', () => {
+    const command = `sshpass ${'-' + 'p'} ${PLACEHOLDER} ssh admin@10.10.11.24`
+    const r = shellCommand(command)
+    const stored = r.event!.data as Record<string, unknown>
+    expect(stored.command).toBe(command)
+    const spans = (stored.redactions as Array<{ field: string; pattern: string; hint: string; start: number; end: number }>)
+      .filter((x) => x.field === 'command' && x.pattern === 'credential')
+    expect(spans).toHaveLength(1)
+    expect(command.slice(spans[0].start, spans[0].end)).toBe(PLACEHOLDER)
+    expect(spans[0].hint).toBe(`${PLACEHOLDER.length} chars`)
+    const found = creds(r)
+    expect(found).toHaveLength(1)
+    expect(Object.keys(found[0].data)).not.toContain('span')
+    expect(JSON.stringify(found[0].data)).not.toContain(PLACEHOLDER)
+  })
+
+  it('a command whose -p is not a password gets no credential companion and no credential span', () => {
+    const r = shellCommand('mkdir -p x')
+    expect(creds(r)).toHaveLength(0)
+    const redactions = ((r.event!.data as Record<string, unknown>).redactions ?? []) as Array<{ pattern: string }>
+    expect(redactions.filter((x) => x.pattern === 'credential')).toHaveLength(0)
+  })
+
   it('a shell command_start derives its companion pivot exactly once', () => {
     const r = ingestMod.ingest({
       ...base, agentType: 'shell',

@@ -4,7 +4,8 @@
 // review asks most, and the `credential_use` lane had no built-in producer —
 // it only ever filled if an external agent posted to it, so by default it was
 // always empty. This derives credential use from capture that already runs:
-// a `-p` / `--password` on a command line, `user:pass@host` in a URL, an
+// a `--password` flag, a `-p` of a program whose `-p` is a password, `curl -u
+// user:pass`, a token of a known issuer's shape, `user:pass@host` in a URL, an
 // `Authorization` header.
 //
 // ── What it records, and what it must never record ──────────────────────────
@@ -27,11 +28,13 @@
 
 import { simpleCommands } from './target-extractor'
 import { programName } from './terminal-class'
+import { compileShape, type SecretShapeId } from './secret-patterns'
 
 export type CredentialKind =
-  | 'password_flag'   // -p / --password on a command line
+  | 'password_flag'   // a password flag on a command line (--password, -p of some programs, curl -u)
   | 'url_userinfo'    // scheme://user:pass@host
   | 'auth_header'     // Authorization: Basic/Bearer/...
+  | 'token_literal'   // a token of a known issuer's shape written on the command line
 
 export interface CredentialUse {
   kind: CredentialKind
@@ -43,6 +46,10 @@ export interface CredentialUse {
   destHost?: string
   /** The username / principal, when visible alongside the secret. */
   userContext?: string
+  /** Where the secret sits in the text that was scanned (end exclusive; for a
+   *  quoted value, without the quotes). Offsets, not the secret. Absent when a
+   *  segment could not be located in the original text. */
+  span?: { start: number; end: number }
 }
 
 /** Replace a secret with a length-preserving mask, keeping at most a 1-char
@@ -56,71 +63,150 @@ function mask(secret: string): string {
   return `${secret[0]}${'•'.repeat(n - 2)}${secret[n - 1]} (${n})`
 }
 
+type Range = [number, number]
+
+/** The span of a match group, shifted by `base` (where the scanned segment
+ *  starts in the whole input; null = unknown, so no span rather than a wrong one). */
+function spanOf(base: number | null, range: Range | undefined): CredentialUse['span'] {
+  return base === null || !range ? undefined : { start: base + range[0], end: base + range[1] }
+}
+
+/** The first group among `groups` that took part in the match. */
+function firstGroup(m: RegExpExecArray, groups: number[]): { value: string; range: Range } | null {
+  for (const g of groups) {
+    const range = m.indices?.[g]
+    if (m[g] !== undefined && range) return { value: m[g], range: range as Range }
+  }
+  return null
+}
+
 // Long password/secret flags across the tools a red-teamer actually runs. Matched with a hard boundary after the flag
 // name (`=` or whitespace) so `--pass` cannot match inside `--password` via
 // alternation backtracking and walk off with the rest of the word as a value.
 const LONG_FLAGS = ['password', 'passwd', 'pass', 'pw', 'secret', 'api-key', 'apikey', 'token']
 
-// Programs whose short `-p` is not a password, by the name `programName` reads
+// Programs whose short `-p` IS a password, by the name `programName` reads
 // (past `sudo`/`env`/`proxychains`, basename) — the same reading the export's
-// `cmd:` question groups use. msfvenom's `-p` is the payload: Spec 077 T030
-// found every `msfvenom -p <payload>` in its sample stored as a password.
-const SHORT_P_NOT_A_PASSWORD = new Set(['msfvenom'])
+// `cmd:` question groups use. An allowlist, because for most programs `-p` is a
+// port, a path flag or a parameter name (`mkdir -p`, `docker run -p`,
+// `sqlmap -p`, `msfvenom -p <payload>`, `cp -p`).
+const SHORT_P_IS_A_PASSWORD = new Set([
+  'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'mariadb-dump',
+  'mongo', 'mongosh', 'mongodump', 'mongorestore',
+  'sshpass', 'hydra', 'medusa',
+  'crackmapexec', 'cme', 'nxc', 'netexec', 'evil-winrm', 'smbmap',
+  'enum4linux', 'enum4linux-ng', 'ldapdomaindump', 'bloodhound-python',
+  'certipy', 'certipy-ad', 'bloodyAD', 'rdesktop',
+  '7z', '7za', '7zz'
+])
 
 const VALUE = `(?:"([^"]+)"|'([^']+)'|([^\\s]+))`
 
 /** Short `-p`: either `-p VALUE` (space) or `-pVALUE` (mysql, no space). */
-function fromShortP(text: string, out: CredentialUse[]): void {
-  const shortRe = new RegExp(`(?:^|\\s)-p(?:\\s+${VALUE}|([^\\s-][^\\s]*))`, 'g')
+function fromShortP(text: string, base: number | null, out: CredentialUse[]): void {
+  const shortRe = new RegExp(`(?:^|\\s)-p(?:\\s+${VALUE}|([^\\s-][^\\s]*))`, 'gd')
   let m: RegExpExecArray | null
   while ((m = shortRe.exec(text)) !== null) {
-    const value = m[1] ?? m[2] ?? m[3] ?? m[4] ?? ''
-    if (!value || value.startsWith('-')) continue
-    // `-p 445` / `-p 80,443` / `-p-` is an nmap port spec, not a password.
-    if (/^[\d,\-]+$/.test(value)) continue
-    out.push({ kind: 'password_flag', masked: mask(value) })
+    const got = firstGroup(m, [1, 2, 3, 4])
+    if (!got || got.value.startsWith('-')) continue
+    // `-p 445` / `-p 80,443` / `-p-` is a port spec, not a password.
+    if (/^[\d,\-]+$/.test(got.value)) continue
+    const span = spanOf(base, got.range)
+    out.push({ kind: 'password_flag', masked: mask(got.value), ...(span ? { span } : {}) })
+  }
+}
+
+/** curl's `user:password` argument: `-u`, a short cluster ending in `u`
+ *  (`-sku`), `--user`, `--proxy-user`, each with `=` or a space. A value
+ *  without a colon has no password in it (curl would prompt), and
+ *  `--user-agent` is not `--user`. */
+function fromCurlUser(text: string, base: number | null, out: CredentialUse[]): void {
+  const re = new RegExp(`(?:^|\\s)(?:-[A-Za-z]*u\\s+|--(?:proxy-)?user(?:=|\\s+))${VALUE}`, 'gd')
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const got = firstGroup(m, [1, 2, 3])
+    if (!got) continue
+    const colon = got.value.indexOf(':')
+    if (colon === -1 || colon === got.value.length - 1) continue
+    const secret = got.value.slice(colon + 1)
+    const user = got.value.slice(0, colon)
+    const span = spanOf(base, [got.range[0] + colon + 1, got.range[1]])
+    out.push({
+      kind: 'password_flag',
+      masked: mask(secret),
+      ...(user ? { userContext: user } : {}),
+      ...(span ? { span } : {})
+    })
   }
 }
 
 /** Password/secret arguments on a command line:
- *   --password VALUE | --password=VALUE | -p VALUE | -pVALUE (mysql idiom).
+ *   --password VALUE | --password=VALUE      (any program)
+ *   -p VALUE | -pVALUE                       (programs in SHORT_P_IS_A_PASSWORD)
+ *   -u user:pass and its long forms          (curl)
  *
  *  Only lowercase `-p` is a short password flag: mysql uses `-p` for the
- *  password and `-P` for the port, and nmap's `-Pn` / `-p` are not passwords,
- *  so `-P` is deliberately excluded and a `-p` whose value is a port spec is
- *  skipped. A `-p` of a program in `SHORT_P_NOT_A_PASSWORD` is skipped too. */
+ *  password and `-P` for the port, so `-P` is deliberately excluded and a `-p`
+ *  whose value is a port spec is skipped. The short forms are read one simple
+ *  command at a time, so a line of several commands is covered command by
+ *  command, up to the first token `simpleCommands` cannot read: nothing after
+ *  that token is scanned for a short `-p` or a curl `-u`. There is no
+ *  whole-line fallback. */
 function fromCommand(command: string): CredentialUse[] {
   const out: CredentialUse[] = []
 
   const longAlt = LONG_FLAGS.join('|')
-  const longRe = new RegExp(`(?:^|\\s)--(?:${longAlt})(?:=|\\s+)${VALUE}`, 'g')
+  const longRe = new RegExp(`(?:^|\\s)--(?:${longAlt})(?:=|\\s+)${VALUE}`, 'gd')
   let m: RegExpExecArray | null
   while ((m = longRe.exec(command)) !== null) {
-    const value = m[1] ?? m[2] ?? m[3] ?? ''
-    if (!value || value.startsWith('-')) continue
-    out.push({ kind: 'password_flag', masked: mask(value) })
+    const got = firstGroup(m, [1, 2, 3])
+    if (!got || got.value.startsWith('-')) continue
+    out.push({ kind: 'password_flag', masked: mask(got.value), span: spanOf(0, got.range) })
   }
 
-  // A line that runs one of those programs is read one simple command at a
-  // time, so a `-p` of another command on the same line still counts. Every
-  // other line, an unreadable one included, is read whole, as before.
-  const segments = [...simpleCommands(command)]
-  const kept = segments.filter((s) => !SHORT_P_NOT_A_PASSWORD.has(programName(s.split(/\s+/).filter((w) => w !== ''))))
-  for (const text of kept.length === segments.length ? [command] : kept) fromShortP(text, out)
+  // Segments come back as text without positions: find each in the original,
+  // in order. One that cannot be found is still read, with no span.
+  let cursor = 0
+  for (const text of simpleCommands(command)) {
+    const at = command.indexOf(text, cursor)
+    if (at !== -1) cursor = at + text.length
+    const base = at === -1 ? null : at
+    const program = programName(text.split(/\s+/).filter((w) => w !== ''))
+    if (SHORT_P_IS_A_PASSWORD.has(program)) fromShortP(text, base, out)
+    else if (program === 'curl') fromCurlUser(text, base, out)
+  }
+  return out
+}
+
+// Shapes of a known issuer's token, found wherever they sit in the text.
+const TOKEN_SHAPES: SecretShapeId[] = [
+  'aws_access_key', 'github_pat', 'gitlab_pat', 'slack_token', 'npm_token', 'huggingface_token'
+]
+
+function fromTokenLiteral(text: string): CredentialUse[] {
+  const out: CredentialUse[] = []
+  for (const id of TOKEN_SHAPES) {
+    const re = compileShape(id)   // a fresh global instance; every shape here is /g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null) {
+      out.push({ kind: 'token_literal', masked: mask(m[0]), span: { start: m.index, end: m.index + m[0].length } })
+    }
+  }
   return out
 }
 
 /** `scheme://user:pass@host[:port]` anywhere in the text. */
 function fromUrlUserinfo(text: string): CredentialUse[] {
   const out: CredentialUse[] = []
-  const re = /([a-z][a-z0-9+.-]*):\/\/([^\s:@/]+):([^\s@/]+)@([^\s/:]+)/gi
+  const re = /([a-z][a-z0-9+.-]*):\/\/([^\s:@/]+):([^\s@/]+)@([^\s/:]+)/gid
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     out.push({
       kind: 'url_userinfo',
       masked: mask(m[3]),
       destHost: m[4],
-      userContext: m[2]
+      userContext: m[2],
+      span: spanOf(0, m.indices?.[3] as Range | undefined)
     })
   }
   return out
@@ -131,7 +217,7 @@ function fromUrlUserinfo(text: string): CredentialUse[] {
  *  still mask the secret half. */
 function fromAuthHeader(text: string, destHost?: string): CredentialUse[] {
   const out: CredentialUse[] = []
-  const re = /(?:Authorization|Proxy-Authorization)\s*:\s*([A-Za-z]+)\s+([^\s]+)/gi
+  const re = /(?:Authorization|Proxy-Authorization)\s*:\s*([A-Za-z]+)\s+([^\s]+)/gid
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     const scheme = m[1]
@@ -144,7 +230,7 @@ function fromAuthHeader(text: string, destHost?: string): CredentialUse[] {
         if (i > 0 && /^[\x20-\x7e]+$/.test(decoded)) userContext = decoded.slice(0, i)
       } catch { /* not valid base64 — leave userContext undefined */ }
     }
-    out.push({ kind: 'auth_header', scheme, masked: mask(token), destHost, userContext })
+    out.push({ kind: 'auth_header', scheme, masked: mask(token), destHost, userContext, span: spanOf(0, m.indices?.[2] as Range | undefined) })
   }
   return out
 }
@@ -168,5 +254,14 @@ export function detectCredentialUse(text: string, opts: DetectOptions = {}): Cre
   if (!want || want.has('password_flag')) out.push(...fromCommand(text))
   if (!want || want.has('url_userinfo')) out.push(...fromUrlUserinfo(text))
   if (!want || want.has('auth_header')) out.push(...fromAuthHeader(text, opts.destHost))
+  if (!want || want.has('token_literal')) {
+    // A token already reported by another detector (inside a bearer header, a
+    // URL's password, a --token value) is one credential, not two.
+    const reported = out.filter((u) => u.span)
+    for (const t of fromTokenLiteral(text)) {
+      const { start, end } = t.span as { start: number; end: number }
+      if (!reported.some((u) => (u.span as { start: number; end: number }).start <= start && end <= (u.span as { start: number; end: number }).end)) out.push(t)
+    }
+  }
   return out
 }
