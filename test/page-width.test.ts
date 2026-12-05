@@ -32,6 +32,7 @@ const ALLOWED: Allowed[] = [
   { file: C + 'ErrorBoundary.tsx', snippet: "t('fatal.why')", kind: 'state' },
   { file: C + 'ErrorBoundary.tsx', snippet: '{error.message}', kind: 'state' },
   { file: C + 'ErrorBoundary.tsx', snippet: 'w-full max-w-xl text-left mt-1', kind: 'state' },
+  { file: C + 'EventMarker.tsx', snippet: 'max-w-[30%] shrink-0 truncate', kind: 'control' },
   { file: C + 'FirstRunView.tsx', snippet: 'sm:max-w-sm', kind: 'control' },
   { file: C + 'HttpHistoryPanel.tsx', snippet: 'max-w-[200px]', kind: 'control' },
   { file: C + 'MarkerDetail.tsx', snippet: 'shrink-0 max-w-[100px] truncate', kind: 'control' },

@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import { ToastContainer } from '../src/renderer/src/components/Toast'
 import { TargetView } from '../src/renderer/src/components/TargetView'
 import { TargetsScopeHeader } from '../src/renderer/src/components/TargetsScopeHeader'
 import { ScopeStatus } from '../src/renderer/src/components/ScopeStatus'
@@ -291,6 +292,38 @@ describe('G5: the expanded target', () => {
     mountTargets()
     await expand('10.0.0.5')
     expect(screen.queryByTestId('target-matched-rule')).toBeNull()
+  })
+})
+
+describe('G5: the working target can be cleared', () => {
+  const setup = async (set: (t: string | null) => Promise<{ ok: boolean; target: string | null }>): Promise<void> => {
+    installTargets([{ target: 'a.test', eventCount: 1, firstSeen: 1, lastSeen: 1 }])
+    redlog().targetContext = { get: async () => 'a.test', set, onChange: () => noop }
+    render(<I18nProvider><FilterProvider><TargetView onOpenInTimeline={noop} /><ToastContainer /></FilterProvider></I18nProvider>)
+    fireEvent.click(await screen.findByText('a.test'))
+    await screen.findByTestId('target-actions')
+  }
+
+  it('swaps "Work on this" for "Stop working on this", and clearing returns the row to idle', async () => {
+    const set = vi.fn(async () => ({ ok: true, target: null as string | null }))
+    await setup(set)
+    await waitFor(() => expect(screen.getByTestId('target-stop-work')).toBeTruthy())
+    expect(screen.queryByTestId('target-work-on')).toBeNull()
+    expect(document.body.textContent).toContain('Working now')
+    fireEvent.click(screen.getByTestId('target-stop-work'))
+    await waitFor(() => expect(screen.getByTestId('target-work-on')).toBeTruthy())
+    expect(set).toHaveBeenCalledWith(null)
+    expect(screen.queryByTestId('target-stop-work')).toBeNull()
+    expect(document.body.textContent).not.toContain('Working now')
+  })
+
+  it('keeps the selection and says so when clearing it fails', async () => {
+    const set = vi.fn(async () => ({ ok: false, target: null as string | null }))
+    await setup(set)
+    fireEvent.click(await screen.findByTestId('target-stop-work'))
+    expect(await screen.findByText('Could not switch the working target')).toBeTruthy()
+    expect(screen.getByTestId('target-stop-work')).toBeTruthy()
+    expect(document.body.textContent).toContain('Working now')
   })
 })
 

@@ -577,6 +577,9 @@ test.describe.serial('active-target-context: active target context', () => {
     // The Targets page is now the control, so this is the case that matters
     // most: the one surface that can still set it, still does.
     await expect.poll(activeTarget).toBe('10.10.11.99')
+    // And the same surface can clear it again (D12): the selection is not one-way.
+    await page.getByRole('button', { name: 'Stop working on this' }).click()
+    await expect.poll(activeTarget).toBeNull()
   })
 })
 
