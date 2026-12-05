@@ -1176,6 +1176,23 @@ D5、D5b、D5c 對同一個專案回傳相同的 `count` 與 `excluded`。加了
 - `test/delivery/operation-unit.test.ts`：指令、HTTP 往返、WebSocket 連線、AI 工具呼叫各是一筆操作，扣下任一列整筆扣下，不會一半交付。
 - `test/delivery/closure.property.test.ts`：讀取只把閉包交給 `deliver`，結果與對整個專案相同（D5b）。
 
+#### 合併（2026-12-05）
+
+擁有者的審查文字列了八項合併條件（[DECISIONS 2026-12-05 §2](../../docs/records/2026-12-05/DECISIONS.md)）。合併當下各項的狀態：
+
+| # | 條件 | 狀態 |
+|---|---|---|
+| 1 | 最新提交的 CI 全部通過 | `f56f1050`：9 項全綠（unit 三個 OS、e2e 1/3 到 3/3、install-smoke 的 Linux 與 Windows、GitGuardian） |
+| 2 | 完整建置後 `bundle-requires.test.ts` 正常執行 | 三個 OS 的 unit 記錄都有 `✓ test/bundle-requires.test.ts (1 test)`，能力表的 `built-main` 一行：1 個檔、執行 1、略過 0、`required`。略過數等於基準：linux 30／30、darwin 34／34、win32 819／819（921 個檔） |
+| 3 | 舊專案升級後不交付狀態不失效 | D9（裁定 31），上一節。沒有用真的舊版專案在 app 裡開過 |
+| 4 | Q19 | 上面「Q19」一節：擷取的列 0 列交出；16 列標記與 `system` 列照 FR-021 交付 |
+| 5 | CHK037 | 上面「CHK037」一節：中位數 842 ms → 1,572 ms |
+| 6 | 所有出口同一個 `deliver()` | 上面列的五支測試 |
+| 7 | `verification.md` | 這個檔 |
+| 8 | `tasks.md` 與 PLAN | T013–T017、T025、T031、T032 打勾；T020、T022 留著並寫明還剩什麼 |
+
+第 4、5 項的結果交給擁有者決定：裁定 32（[DECISIONS 2026-12-05 §4](../../docs/records/2026-12-05/DECISIONS.md)），「CI 綠就合併」。PR [#1029](https://github.com/guan4tou2/REDLOG/pull/1029) 於 2026-12-05 12:25 以合併提交 `050137bb` 進 `main`：T014–T017 與 T031、T032 在同一次合併（裁定 18）。
+
 ## Operational Verification
 
 Risk surface: capture / packaging
@@ -1184,7 +1201,7 @@ Risk surface: capture / packaging
 
 ## Release Impact
 
-Phase 1 全部合併之後的預期，還不是結果：
+Phase 1 全部合併之後的預期，還不是結果。切換（T014–T017、T031、T032）已於 2026-12-05 合併（`050137bb`），下表的「Breaking」「CHANGELOG」「Upgrade note」三行對它是結果：
 
 | | |
 |---|---|
