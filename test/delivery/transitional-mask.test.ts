@@ -2,16 +2,14 @@
 // to a delivered row until the masking engine of Phase 4 replaces it.
 //
 // Rows are hand-built, so the file says what the function does without a
-// database. The last block holds it against `redactEventForExport` called
-// without a scope — the behaviour this file carries over — on rows a real
-// project database stored.
+// database. The last block holds it on rows a real project database stored.
 
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyReplacements } from '../../src/core/delivery/transitional-mask'
-import { BODY_REF_FOR } from '../../src/core/redact-export'
+import { BODY_REF_FOR } from '../../src/core/delivery/body-refs'
 import { requires } from '../helpers/requires'
 
 const sqlite = requires('better-sqlite3')
@@ -152,7 +150,7 @@ describe('purity', () => {
   })
 })
 
-sqlite.describe('against `redactEventForExport` on rows a project stored', () => {
+sqlite.describe('on rows a project stored', () => {
   let dir = ''
   let closeDB: () => void
   let closeBodyIndex: () => void
@@ -166,11 +164,10 @@ sqlite.describe('against `redactEventForExport` on rows a project stored', () =>
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('every row comes out the same, whichever function made it', async () => {
+  it('takes the rowId off every row, swaps the sanitized values in, and leaves an unsanitized row as it was', async () => {
     const dbMod = await import('../../src/core/db/index')
     const { ingest } = await import('../../src/core/ingest')
     const { sanitize, getSanitizedFields } = await import('../../src/core/sanitize')
-    const { redactEventForExport } = await import('../../src/core/redact-export')
     type Ev = import('../../src/core/db/events').RedLogEvent
     closeDB = dbMod.closeDB
     closeBodyIndex = (await import('../../src/core/http-body-index')).closeHttpBodyIndex
@@ -223,9 +220,15 @@ sqlite.describe('against `redactEventForExport` on rows a project stored', () =>
     expect(applyReplacements(rows[0], getSanitizedFields(cmd.id)).row.data.output_body_ref).toBeUndefined()
 
     for (const row of rows) {
-      const today = redactEventForExport(row)
-      expect(today, row.id).not.toBeNull()
-      expect(applyReplacements(row, getSanitizedFields(row.id)).row, row.id).toEqual(today)
+      const out = applyReplacements(row, getSanitizedFields(row.id)).row
+      expect(out.id, row.id).toBe(row.id)
+      expect(out.rowId, row.id).toBeUndefined()
     }
+    // A row with nothing sanitized comes out as stored, bar the rowId.
+    const { rowId: _rowId, ...asStored } = rows[2]
+    expect(applyReplacements(rows[2], getSanitizedFields(plain.id)).row).toEqual(asStored)
+    // The two sanitized rows carry the replacement the operator's action stored.
+    expect(applyReplacements(rows[0], getSanitizedFields(cmd.id)).row.data.stdout).toBe(getSanitizedFields(cmd.id).stdout)
+    expect(applyReplacements(rows[1], getSanitizedFields(http.id)).row.data.response_body).toBe('Bearer [redacted]')
   })
 })

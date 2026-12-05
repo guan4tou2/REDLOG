@@ -355,3 +355,71 @@ export async function pickSourceSession(page: Page, which: number | string): Pro
   }
   await expect(page.getByRole('listbox')).toHaveCount(0)
 }
+
+/**
+ * Spec 077 FR-027: a row `deliver` cannot place is pending and an export leaves
+ * it out until someone answers. Answers every pending group 交付, as an
+ * operator would. It may be called while a plan is still resolving (right after
+ * a format change, or after an answer): it waits for a plan to be shown before
+ * it looks, and waits for the NEW plan after each answer. Test ids only, so the
+ * same spec runs in en and zh-TW. Returns how many groups it answered.
+ */
+export async function answerPendingInDialog(page: Page): Promise<number> {
+  const inclusion = page.getByTestId('export-inclusion')
+  const toggle = page.getByTestId('export-unanswered')
+  const number = page.getByTestId('export-inclusion-unanswered')
+  let answered = 0
+  for (let round = 0; round < 40; round++) {
+    // The inclusion section is unmounted while a plan resolves.
+    await expect(inclusion).toBeVisible({ timeout: 30_000 })
+    if (!(await toggle.isVisible())) return answered
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+    const before = (await number.textContent())?.trim() ?? ''
+    await page.getByTestId('export-question-deliver').first().click()
+    answered++
+    await expect(async () => {
+      // Loading state between the two plans: not an answer to wait for.
+      expect(await inclusion.isVisible()).toBe(true)
+      const gone = !(await toggle.isVisible())
+      const now = gone ? '' : ((await number.textContent({ timeout: 500 }).catch(() => null))?.trim() ?? before)
+      expect(gone || now !== before).toBe(true)
+    }).toPass({ timeout: 30_000 })
+  }
+  throw new Error(`answerPendingInDialog: still pending after ${answered} answers in 40 rounds`)
+}
+
+/**
+ * The bridge form of the same step, for a spec that resolves and executes a
+ * plan itself: answer every pending group 交付, then resolve again until
+ * nothing is pending. The caller then resolves its own plan and executes it.
+ * A group whose key is in `options.withhold` is answered 不交付 instead. The
+ * reply names the keys answered each way.
+ */
+export async function answerPendingViaBridge(
+  page: Page,
+  request: Record<string, unknown>,
+  options: { withhold?: string[] } = {}
+): Promise<{ delivered: string[]; withheld: string[] }> {
+  return await page.evaluate(async ({ req, withhold }) => {
+    const api = (window as unknown as {
+      redlog: {
+        data: { resolveExportPlan: (r: unknown) => Promise<{ ok: true; plan: { id: string; counts: { unanswered: number }; questions: Array<{ key: string }> } } | { ok: false; error: string }> }
+        delivery: { answer: (i: { planId: string; key: string; decision: 'deliver' | 'withhold' }) => Promise<{ ok: true } | { ok: false; error: string }> }
+      }
+    }).redlog
+    const delivered: string[] = []
+    const withheld: string[] = []
+    for (let round = 0; round < 5; round++) {
+      const resolved = await api.data.resolveExportPlan(req)
+      if (!resolved.ok) throw new Error(`answerPendingViaBridge: resolve failed: ${resolved.error}`)
+      if (resolved.plan.counts.unanswered === 0) return { delivered, withheld }
+      for (const q of resolved.plan.questions) {
+        const decision = withhold.includes(q.key) ? 'withhold' : 'deliver'
+        const done = await api.delivery.answer({ planId: resolved.plan.id, key: q.key, decision })
+        if (!done.ok) throw new Error(`answerPendingViaBridge: answer failed for ${q.key}: ${done.error}`)
+        ;(decision === 'withhold' ? withheld : delivered).push(q.key)
+      }
+    }
+    throw new Error('answerPendingViaBridge: still pending after 5 rounds')
+  }, { req: request, withhold: options.withhold ?? [] })
+}

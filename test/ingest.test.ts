@@ -455,17 +455,14 @@ describeDB('ingest', () => {
       })
 
       it('carries a do-not-export flag on the command to its background output', async () => {
-        const dne = await import('../src/core/db/do-not-export')
+        const { excludeRow, excludedAmong } = await import('./helpers/operator-exclusion')
         start('cmd-dne', 'nmap -p- 10.0.0.10 &')
         const end = endLate('cmd-dne', 'nmap -p- 10.0.0.10 &')
         const a = chunk({ command_id: 'cmd-dne', seq: 1, late: true, stdout: 'secret\n' })
         const other = chunk({ command_id: 'cmd-other', seq: 1, late: true, stdout: 'unrelated\n' })
-        dne.toggleDoNotExport(end.id)
-        const ids = dne.getDoNotExportIds()
-        expect(ids.has(end.id)).toBe(true)
-        expect(ids.has(a.id)).toBe(true)
-        expect(ids.has(other.id)).toBe(false)
-        dne.toggleDoNotExport(end.id)
+        excludeRow(end.id, 'withhold', { engagementId: 'eng-1', operatorId: opId })
+        expect(excludedAmong([end.id, a.id, other.id])).toEqual([end.id, a.id].sort())
+        excludeRow(end.id, 'clear', { engagementId: 'eng-1', operatorId: opId })
       })
 
       it('files the chunks under the target the command was filed under', () => {

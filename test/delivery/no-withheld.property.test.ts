@@ -6,20 +6,21 @@
 // what is and is not modelled.
 //
 // RED today, each an `it.fails` that names the task which turns it:
-//   - T014: the five formats do not go through `deliver()` yet, so each one
-//     carries withheld rows.
+//   - T014 (the planned path of the five formats): green since slice D2, which
+//     sends the export plan through `deliver()`. The API's direct paths are
+//     `no-withheld-api.property.test.ts`.
 //   - T041: a bundle writes no stub for a withheld chained row yet.
 //
 // Attachments on the file bundle, three cases:
 //   - a positive control: with every row in scope, every screenshot file and
 //     every recorded command is in the bundle;
-//   - #988, green: today's `do_not_export` mark (`toggleDoNotExport`, what the
-//     app writes) keeps the row's screenshot and its recording out;
-//   - T043, RED: `withheldAttachments` reads only `do_not_export`, so a
-//     screenshot or a recording that a delivery mark withholds travels, and so
-//     does the screenshot of an unanswered row. A recording that holds only
-//     out-of-scope or unanswered commands travels by ruling (R30, FR-046), and
-//     the case does not ask about it.
+//   - #988, green: the operator's exclusion mark (`excludeRow`, what the app's
+//     toggle writes) keeps the row's screenshot and its recording out;
+//   - T043, green: the bundle's attachments follow their rows. A screenshot
+//     travels with a delivered row only; a recording holding a command the
+//     operator excluded stays out. A recording that holds only out-of-scope or
+//     unanswered commands travels by ruling (R30, FR-046), and the case does
+//     not ask about it.
 //
 // The API exits are in `no-withheld-api.property.test.ts` (T016).
 //
@@ -267,15 +268,15 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
     }
 
     for (const format of FORMATS) {
-      it.fails(`T014: ${format} carries no withheld row`, async () => {
-        await failsOnlyWith(WithheldLeak, async () => {
+      it(`T014: ${format} carries no withheld row`, async () => {
+        {
           await fc.assert(fc.asyncProperty(worldArb(true), async (world) => {
             const rows = buildRows(world)
             const own = oracle(world, rows)
             const result = await exportBytes(world, format)
             assertNoLeak(format, world, rows, own, result.bytes)
           }), { numRuns: 10, seed: 20261204, endOnFailure: true })
-        })
+        }
       }, 300_000)
     }
 
@@ -320,18 +321,18 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
         attachmentWorldArb.filter((w) => w.rows.some((_, i) => (isScreenshot(w, i) || isRecorded(w, i)) && holds(w, i))),
         async (world) => {
           const rows = buildRows(world)
-          const { toggleDoNotExport } = await import('../../src/core/db/do-not-export')
+          const { excludeRow } = await import('../helpers/operator-exclusion')
           const result = await exportBytes(world, 'bundle', (w, dir) => {
             seedAttachments(w, dir)
-            w.rows.forEach((_, i) => { if (holds(w, i)) toggleDoNotExport(`r${i}`) })
+            w.rows.forEach((_, i) => { if (holds(w, i)) excludeRow(`r${i}`, 'withhold', { engagementId: 'eng-1', operatorId: 'op' }) })
           })
           assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => holds(world, i), recording: (i) => holds(world, i) })
         }
       ), { numRuns: 10, seed: 20261204 })
     }, 300_000)
 
-    it.fails('T043: attachments follow their rows', async () => {
-      await failsOnlyWith(WithheldLeak, async () => {
+    it('T043: attachments follow their rows', async () => {
+      {
         const heldShot = (own: Own[], i: number): boolean => isWithheld(own[i])
         const heldCast = (own: Own[], i: number): boolean => { const o = own[i]; return o.s === 'withhold' && o.reason === 'operator-excluded' }
         await fc.assert(fc.asyncProperty(
@@ -346,7 +347,7 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
             assertAttachmentsFollow(world, rows, result.files, { screenshot: (i) => heldShot(own, i), recording: (i) => heldCast(own, i) })
           }
         ), { numRuns: 10, seed: 20261204, endOnFailure: true })
-      })
+      }
     }, 300_000)
   }
 })

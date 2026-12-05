@@ -1,6 +1,5 @@
 import { capturedContentIsPartial } from './content-contract'
 import { APP_INFERRED_SOURCE } from './interrupted-commands'
-import { classifyScope } from './scope-evaluator'
 import type { ActivitySnapshot } from './activity-contract'
 import { parseQuery } from './query/contract'
 import type { EventFilter, HttpFlowQueryOptions } from './db/events'
@@ -9,12 +8,14 @@ import { createHash, randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { RedLogEvent } from './db/event-types'
-import { isOutOfScope, type ScopeForSanitize } from './scope-sanitize'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
 import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachment, type WithheldAttachments } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import type { ScopeInForce } from './config'
+import type { DeliverySummary } from './delivery/deliver'
+import type { QuestionGroup } from './delivery/groups'
+import type { ChainHead } from './delivery/record'
 
 /**
  * A point-in-time snapshot of both DB tiers' max rowid.
@@ -37,7 +38,8 @@ export type ExportSubset =
 export interface ExportRequest {
   format: ExportFormat
   subset?: ExportSubset
-  maskOutOfScope?: boolean
+  /** Deliver out-of-scope rows as recorded instead of withholding them. */
+  includeOutOfScope?: boolean
   scopeOnly?: boolean
   scrubPii?: boolean
   /** Attachments the operator left out, by bundle-relative path (#222). */
@@ -48,7 +50,7 @@ export interface ExportRequest {
 export interface NormalizedExportRequest {
   format: ExportFormat
   subset: ExportSubset
-  maskOutOfScope: boolean
+  includeOutOfScope: boolean
   scopeOnly: boolean
   scrubPii: boolean
   excludeAttachments: readonly string[]
@@ -68,15 +70,28 @@ export interface ExportCounts {
   exchanges?: number
   examined: number
   included: number
-  excludedDoNotExport: number
-  excludedPersonal: number
-  outOfScopeHttpFlows?: number
-  maskedOutOfScope: number
-  /** Events with no target whose content the mask replaced: a scope with
-   *  targets was set and masking was on. Absent when zero. */
-  maskedUnclassified?: number
-  /** Events whose data was changed for delivery, by any redaction. */
-  sanitized: number
+  /** Delivered rows that are in scope by `deliver`'s own judgement: not the
+   *  rows the operator answered or ruled in (`deliveredByDecision`) and not the
+   *  out-of-scope rows included this time (`includedOutOfScope`). */
+  inScope: number
+  /** Rows out of scope, delivered or not: the same number whether or not the
+   *  operator ticked "include out of scope". */
+  outOfScope: number
+  /** Out-of-scope rows delivered because this export includes them. */
+  includedOutOfScope: number
+  /** Delivered rows the operator said yes to: a `deliver` answer, or a rule
+   *  (ruling 30). Disjoint from `inScope` and `includedOutOfScope`. */
+  deliveredByDecision: number
+  /** Rows withheld because nobody has answered for them yet. */
+  unanswered: number
+  /** Rows withheld because the operator excluded them. */
+  operatorExcluded: number
+  /** Rows withheld because their content was cleared. */
+  cleared: number
+  /** Rows reclassified for this export. Always 0: FR-106 is not built. */
+  reclassified: number
+  /** Delivered rows whose value the operator's sanitize action replaced. */
+  redacted: number
   attachmentsIncluded: number
   attachmentsMissing: number
   attachmentsUnattributed: number
@@ -287,17 +302,12 @@ export function referencedAttachmentsFold(): EventFold<number> {
 
 /** Resolve the bundle's filesystem attachments from the already-approved,
  * already-redacted Events. Counts files, not Events carrying references. */
-/** Bundle paths of the operator-added artifacts these events carry, minus
- *  those whose event scope masking drops. */
-export function referencedArtifacts(
-  events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean } = {}
-): Set<string> {
+/** Bundle paths of the operator-added artifacts these events carry. */
+export function referencedArtifacts(events: Iterable<RedLogEvent>): Set<string> {
   const out = new Set<string>()
   for (const event of events) {
     const stored = storedArtifactOf(event)
     if (!stored) continue
-    if (options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope)) continue
     out.add(stored)
   }
   return out
@@ -306,7 +316,7 @@ export function referencedArtifacts(
 export function countExportAttachments(
   projectDir: string,
   events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
+  options: { exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
 ): ExportAttachmentCounts {
   const referencedScreenshots = new Set<string>()
   const bodyHashes = new Set<string>()
@@ -323,8 +333,7 @@ export function countExportAttachments(
   for (const event of events) {
     if (event.agentType === 'screenshot') {
       const filename = typeof event.data.filename === 'string' ? event.data.filename : null
-      if (filename && !options.withheld?.screenshots.has(filename)
-        && !(options.maskOutOfScope !== false && options.scope && isOutOfScope(event.targetId, options.scope))) {
+      if (filename && !options.withheld?.screenshots.has(filename)) {
         referencedScreenshots.add(filename)
       }
     }
@@ -375,7 +384,7 @@ export function countExportAttachments(
   }
 
   // Operator-added artifacts (#221) travel only with their own event.
-  for (const stored of referencedArtifacts(events, options)) {
+  for (const stored of referencedArtifacts(events)) {
     if (!fs.existsSync(path.join(projectDir, stored))) missing++
     else if (!dropped(stored)) included++
   }
@@ -401,7 +410,14 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   counts: ExportCounts
   /** One row per file the bundle would carry, for the preview (#222). */
   attachments: readonly ExportAttachment[]
+  /** What `deliver` said about the selection, as yielded. */
+  delivery: DeliverySummary
+  /** The last chained row at the plan's basis; the seal needs it. */
+  chainHead: ChainHead | null
   selectedEventIds: readonly string[]
+  /** The rows nobody has answered for, in the groups they are put in (FR-026).
+   *  Main-side only: the ids stay behind, and the fingerprint does not cover it. */
+  questions: readonly QuestionGroup[]
   selectedEvidenceDigest: string
   attachmentDigest: string
   policyFingerprint: string
@@ -460,7 +476,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     subset: Object.freeze({ ...subset }),
     // A format that always masks says so in its plan, so the digest, the
     // validation and the delivered manifest describe the masked bytes it writes.
-    maskOutOfScope: capabilitiesFor(request.format).scopeMasking === 'always' || request.maskOutOfScope !== false,
+    includeOutOfScope: request.includeOutOfScope === true,
     scopeOnly: request.scopeOnly === true,
     scrubPii: request.scrubPii === true,
     excludeAttachments: Object.freeze([...new Set((request.excludeAttachments ?? []).filter(isAttachmentId))].sort()),
@@ -474,8 +490,11 @@ interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeF
   snapshot: ExportSnapshot
   scopeSnapshot: ExportScopeSnapshot
   counts: ExportCounts
+  delivery: DeliverySummary
+  chainHead: ChainHead | null
   attachments?: readonly ExportAttachment[]
   selectedEventIds: string[] | readonly string[]
+  questions?: readonly QuestionGroup[]
   selectedEvidenceDigest?: string
   attachmentDigest?: string
   policyFingerprint?: string
@@ -500,6 +519,8 @@ export function createExportPlan(
     scopeFileState: input.scopeFileState,
     scopeSnapshot,
     counts: input.counts,
+    delivery: input.delivery,
+    chainHead: input.chainHead,
     selectedEventIds,
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
     attachmentDigest: input.attachmentDigest ?? '',
@@ -522,32 +543,17 @@ export function createExportPlan(
     }),
     capabilities: Object.freeze(capabilitiesFor(input.request.format)),
     counts: Object.freeze({ ...input.counts }),
+    delivery: input.delivery,
+    chainHead: input.chainHead,
     attachments: Object.freeze([...(input.attachments ?? [])]),
     selectedEventIds: Object.freeze(selectedEventIds),
+    questions: Object.freeze([...(input.questions ?? [])]),
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
     attachmentDigest: input.attachmentDigest ?? '',
     policyFingerprint: input.policyFingerprint ?? '',
     fingerprint: createHash('sha256').update(evidence).digest('hex')
   }
   return Object.freeze(plan)
-}
-
-/** Whether any of `ids` is approved by the plan. `createExportPlan` stores the
- * ids sorted, so membership is a binary search over the frozen array: the main
- * thread never builds a Set of every approved id to answer it. */
-export function planSelectsAny(plan: Pick<ExportPlan, 'selectedEventIds'>, ids: Iterable<string>): boolean {
-  const selected = plan.selectedEventIds
-  for (const id of ids) {
-    let low = 0, high = selected.length - 1
-    while (low <= high) {
-      const mid = (low + high) >>> 1
-      const value = selected[mid]
-      if (value === id) return true
-      if (value < id) low = mid + 1
-      else high = mid - 1
-    }
-  }
-  return false
 }
 
 /** The JSON-array digest without materializing the array or its serialized
@@ -598,14 +604,21 @@ export class ExportPlanRegistry {
     }
   }
 
-  claim(planId: string, projectId: string): ExportPlanClaim {
+  /** The checks of `claim`, without spending the plan: answering a question
+   *  reads the plan and leaves it for the export that follows. */
+  peek(planId: string, projectId: string): ExportPlanClaim {
     const entry = this.plans.get(planId)
     if (!entry) return { ok: false, error: 'plan-not-found' }
     if (this.now() > entry.plan.expiresAt) return { ok: false, error: 'plan-expired' }
     if (entry.plan.projectId !== projectId) return { ok: false, error: 'project-changed' }
     if (entry.used) return { ok: false, error: 'plan-already-used' }
-    entry.used = true
     return { ok: true, plan: entry.plan }
+  }
+
+  claim(planId: string, projectId: string): ExportPlanClaim {
+    const peeked = this.peek(planId, projectId)
+    if (peeked.ok) this.plans.get(planId)!.used = true
+    return peeked
   }
 
   clear(): void {
@@ -621,23 +634,5 @@ export function takeExportSnapshot(): ExportSnapshot {
     chainedMaxRowId: chained?.m ?? 0,
     loggedMaxRowId: logged?.m ?? 0,
     takenAt: Date.now()
-  }
-}
-
-/** Count exchanges, not request+response rows, against the frozen policy. */
-export function outOfScopeHttpFlowsFold(scope: { targets: string[]; excludeTargets: string[] }): EventFold<number> {
-  const flows = new Set<string>()
-  return {
-    add: event => {
-      const d = event.data
-      if (!['http_request_start', 'http_response', 'http_response_chunk'].includes(String(d.subtype)) || typeof d.flow_id !== 'string' || typeof d.url !== 'string') return
-      try {
-        const url = new URL(d.url)
-        if (!['http:', 'https:'].includes(url.protocol)) return
-        const state = classifyScope(url.hostname, scope).status
-        if (state === 'out-of-scope' || state === 'excluded') flows.add(d.flow_id)
-      } catch { /* malformed target is unknown, not outside scope */ }
-    },
-    done: () => flows.size
   }
 }

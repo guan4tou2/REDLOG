@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -13,19 +13,38 @@ import {
   type ExportSnapshot
 } from '../src/core/export-plan'
 import { capabilitiesFor } from '../src/core/export-capabilities'
+import { closeDB, initDB } from '../src/core/db/index'
+import { closeHttpBodyIndex } from '../src/core/http-body-index'
+import { buildExportPlan } from '../src/core/export-planning'
+import { addExportEvent } from './helpers/export-fixtures'
 import { withheldAttachments } from '../src/core/export-attachments'
+import type { DeliverySummary } from '../src/core/delivery/deliver'
 
 const snapshot: ExportSnapshot = { chainedMaxRowId: 12, loggedMaxRowId: 7, takenAt: 1000 }
+const withheldNone = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
+const delivery: DeliverySummary = {
+  kind: 'summary', delivered: 15, withheld: { ...withheldNone, operatorExcluded: 1, outOfScope: 2, unanswered: 1 },
+  includedOutOfScope: 0, deliveredByDecision: 0, redacted: 3,
+  tiers: { chained: { delivered: 15, withheld: withheldNone }, logged: { delivered: 0, withheld: withheldNone } },
+  marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 },
+  selectedIdsSha256: 'a'.repeat(64), stubIdsSha256: 'b'.repeat(64)
+}
 const counts: ExportCounts = {
   examined: 19,
   included: 15,
-  excludedDoNotExport: 1,
-  excludedPersonal: 1,
-  maskedOutOfScope: 2,
-  sanitized: 3,
+  inScope: 15,
+  outOfScope: 2,
+  includedOutOfScope: 0,
+  deliveredByDecision: 0,
+  unanswered: 1,
+  operatorExcluded: 1,
+  cleared: 0,
+  reclassified: 0,
+  redacted: 3,
   attachmentsIncluded: 2,
   attachmentsMissing: 1,
   attachmentsUnattributed: 0,
+  attachmentsExcludedByOperator: 0,
   unsupported: 0
 }
 
@@ -42,18 +61,19 @@ describe('ExportPlan domain contract', () => {
     })).toThrow(/time range/i)
   })
 
-  it('declares format capability gaps instead of implying protections', () => {
-    expect(capabilitiesFor('bundle')).toMatchObject({ attachments: true, snapshot: true, scopeMasking: 'optional' })
-    expect(capabilitiesFor('har')).toMatchObject({ attachments: false, snapshot: true, scopeMasking: 'always' })
+  it('declares what each format can do, with no scope-masking choice', () => {
+    expect(capabilitiesFor('bundle')).toMatchObject({ attachments: true, snapshot: true })
+    expect(capabilitiesFor('har')).toMatchObject({ attachments: false, snapshot: true })
+    for (const format of ['json', 'ndjson', 'bundle', 'har', 'timeline'] as const) {
+      expect(capabilitiesFor(format)).not.toHaveProperty('scopeMasking')
+    }
   })
 
-  it('masks a format whose masking is always on even when the request turns it off; an optional format keeps the choice', () => {
-    expect(normalizeExportRequest({ format: 'har', maskOutOfScope: false }).maskOutOfScope).toBe(true)
-    expect(normalizeExportRequest({ format: 'har' }).maskOutOfScope).toBe(true)
-    for (const format of ['json', 'ndjson', 'bundle', 'timeline'] as const) {
-      expect(capabilitiesFor(format).scopeMasking).toBe('optional')
-      expect(normalizeExportRequest({ format, maskOutOfScope: false }).maskOutOfScope).toBe(false)
-      expect(normalizeExportRequest({ format, maskOutOfScope: true }).maskOutOfScope).toBe(true)
+  it('does not include out-of-scope rows unless the request says so', () => {
+    for (const format of ['json', 'ndjson', 'bundle', 'har', 'timeline'] as const) {
+      expect(normalizeExportRequest({ format }).includeOutOfScope).toBe(false)
+      expect(normalizeExportRequest({ format, includeOutOfScope: false }).includeOutOfScope).toBe(false)
+      expect(normalizeExportRequest({ format, includeOutOfScope: true }).includeOutOfScope).toBe(true)
     }
   })
 
@@ -64,7 +84,7 @@ describe('ExportPlan domain contract', () => {
       snapshot,
       scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: ['example.test'], excludeTargets: [], personalDomains: [] },
-      counts,
+      counts, delivery, chainHead: null,
       selectedEventIds: ['b', 'a']
     }
     const first = createExportPlan(input, { id: 'plan-a', now: 2000, ttlMs: 5000 })
@@ -77,6 +97,27 @@ describe('ExportPlan domain contract', () => {
     expect(Object.isFrozen(first.request)).toBe(true)
   })
 
+  // FR-041: the fingerprint covers the delivery's basis. A plan worked out at
+  // another chain head, or with another "include out of scope this time", is
+  // another plan.
+  it('gives plans that differ only in their chain head, or only in includeOutOfScope, other fingerprints', () => {
+    const input = {
+      projectId: 'eng-1',
+      request: normalizeExportRequest({ format: 'json' }),
+      snapshot,
+      scopeFile: null, scopeFileState: 'none' as const,
+      scopeSnapshot: { targets: ['example.test'], excludeTargets: [], personalDomains: [] },
+      counts, delivery, chainHead: { id: 'row-1', hash: 'a'.repeat(64) },
+      selectedEventIds: ['a']
+    }
+    const fingerprint = (changes: Partial<typeof input>) => createExportPlan({ ...input, ...changes }, { id: 'p', now: 2000 }).fingerprint
+    expect(fingerprint({})).toBe(fingerprint({ chainHead: { id: 'row-1', hash: 'a'.repeat(64) } }))
+    expect(fingerprint({ chainHead: { id: 'row-2', hash: 'a'.repeat(64) } })).not.toBe(fingerprint({}))
+    expect(fingerprint({ chainHead: { id: 'row-1', hash: 'b'.repeat(64) } })).not.toBe(fingerprint({}))
+    expect(fingerprint({ chainHead: null })).not.toBe(fingerprint({}))
+    expect(fingerprint({ request: normalizeExportRequest({ format: 'json', includeOutOfScope: true }) })).not.toBe(fingerprint({}))
+  })
+
   it('expires plans, binds them to a project and permits one successful claim', () => {
     let now = 2000
     const registry = new ExportPlanRegistry({ now: () => now, maxPlans: 2 })
@@ -86,7 +127,7 @@ describe('ExportPlan domain contract', () => {
       snapshot,
       scopeFile: null, scopeFileState: 'none',
       scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
-      counts,
+      counts, delivery, chainHead: null,
       selectedEventIds: ['a']
     }, { id: 'plan-a', now, ttlMs: 100 })
 
@@ -141,9 +182,32 @@ describe('ExportPlan domain contract', () => {
       { ...base, id: 'session', agentType: 'shell', data: { subtype: 'session_end', terminalId: 't1', castPath: 'casts/held.cast' } },
       { ...base, id: 'marked', agentType: 'shell', data: { subtype: 'command_end', terminalId: 't1', command_id: 'c1' } }
     ]
-    const withheld = withheldAttachments(() => events as never, { doNotExportIds: new Set(['shot-marked', 'marked']) })
+    const withheld = withheldAttachments(() => events as never, { verdict: (row) => (['shot-marked', 'marked'].includes(row.id) ? 'do-not-export' : null), anyDoNotExport: true })
     expect(countExportAttachments(dir, events, { withheld }))
       .toEqual({ included: 2, missing: 0, unattributed: 1, excludedByOperator: 0 })
     fs.rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('the plan asks deliver() about every selected row', () => {
+  let dir = ''
+  afterEach(() => { closeDB(); closeHttpBodyIndex(); fs.rmSync(dir, { recursive: true, force: true }) })
+
+  it('withholds out-of-scope and targetless rows, and delivers the out-of-scope one only when asked', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-plan-deliver-'))
+    initDB(dir)
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - in.test'].join('\n'))
+    addExportEvent('events', 'row-in', 1000, { targetId: 'in.test', data: { _ingest: { target_via: 'explicit' } } })
+    addExportEvent('events', 'row-out', 1001, { targetId: 'out.test', data: { _ingest: { target_via: 'explicit' } } })
+    addExportEvent('events', 'row-none', 1002, { targetId: null, data: { _ingest: { target_via: 'none' } } })
+    const project = { id: 'eng-1', name: 'plan', path: dir, createdAt: 1, lastOpened: 1 } as never
+
+    const closed = buildExportPlan(project, { format: 'json' })
+    expect(closed.counts).toMatchObject({ examined: 3, inScope: 1, outOfScope: 1, includedOutOfScope: 0, unanswered: 1, included: 1 })
+    expect([...closed.selectedEventIds]).toEqual(['row-in'])
+
+    const open = buildExportPlan(project, { format: 'json', includeOutOfScope: true })
+    expect(open.counts).toMatchObject({ examined: 3, inScope: 1, outOfScope: 1, includedOutOfScope: 1, unanswered: 1, included: 2 })
+    expect([...open.selectedEventIds]).toEqual(['row-in', 'row-out'])
   })
 })

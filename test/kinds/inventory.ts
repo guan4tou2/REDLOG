@@ -375,6 +375,7 @@ export const ANNOTATED: Annotation[] = [
     cast_pruned: "'cast_pruned',\n", screenshot_pruned: "'screenshot_pruned',\n",
     agent_transcript_pruned: "'agent_transcript_pruned',\n", http_body_pruned: "'http_body_pruned',\n" } },
   { site: 'src/core/bundle-export.ts', agentType: 'system', subtypes: { export_sealed: 'subtype: SEAL_SUBTYPE' } },
+  { site: 'src/core/export-file-seal.ts', agentType: 'system', subtypes: { export_sealed: 'subtype: SEAL_SUBTYPE' } },
   { site: 'src/main/index.ts', agentType: 'system', subtypes: {
     recording_paused: "'recording_paused' as const", recording_resumed: "'recording_resumed' as const" } },
   { site: 'src/main/index.ts', file: 'src/main/config-apply.ts', agentType: 'system', subtypes: { opsec_airgap: "subtype: 'opsec_airgap'," } },

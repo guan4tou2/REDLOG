@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject } from './helpers'
+import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, answerPendingViaBridge } from './helpers'
 
 // v0.9.6 (T2): a built-in-terminal command_end carries `io: {ref, off, len}`
 // bracketing its own output inside the session .cast. Needs a real pty — the
@@ -21,9 +21,13 @@ interface TermBridge {
   kill: (id: string) => void
 }
 
+// The subject here is capture, so the rows are read the way the app reads them.
+// The REST API withholds a row nobody has answered for (Spec 077 FR-112); the
+// app's own query does not.
 const events = async (): Promise<Array<{ id: string; data?: Record<string, unknown> }>> =>
-  fetch(`${base}/api/events?agent_type=shell&limit=200`, { headers: { authorization: `Bearer ${token}` } })
-    .then((r) => r.json()).then((j: { events: Array<{ id: string; data?: Record<string, unknown> }> }) => j.events)
+  page.evaluate(() => (window as unknown as {
+    redlog: { events: { query: (o: { agentType: string; limit: number }) => Promise<Array<{ id: string; data?: Record<string, unknown> }>> } }
+  }).redlog.events.query({ agentType: 'shell', limit: 200 }))
 
 test.describe.serial('command I/O capture', () => {
   test.beforeAll(async () => {
@@ -142,6 +146,8 @@ test.describe.serial('command I/O capture', () => {
     const marker = (await events()).find(
       (e) => e.data?.subtype === 'command_end' && String(e.data?.command ?? '').includes('REDLOG_IO_MARKER_OUTPUT')
     )
+    // Replay is an API exit: answer the pending groups first, as an operator does.
+    await answerPendingViaBridge(page, { format: 'json' })
     const res = await fetch(`${base}/api/terminal/replay`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
@@ -167,6 +173,7 @@ test.describe.serial('command I/O capture', () => {
       command = (await events()).find(e => e.data?.subtype === 'command_end' && e.data?.terminalId === 'segmented-io' && String(e.data.command).includes('SEGMENT_BEGIN'))
       return Boolean(command)
     }, { timeout: 30_000 }).toBe(true)
+    await answerPendingViaBridge(page, { format: 'json' })
     const response = await fetch(`${base}/api/terminal/replay`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify({ eventId: command!.id })
@@ -185,7 +192,7 @@ test.describe.serial('command I/O capture', () => {
     expect(end.data.castSegments.length).toBeGreaterThan(1)
     const exported = await page.evaluate(async () => {
       const api = (window as any).redlog
-      const resolved = await api.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' }, maskOutOfScope: false })
+      const resolved = await api.data.resolveExportPlan({ format: 'bundle', subset: { kind: 'all' }, includeOutOfScope: true })
       if (!resolved.ok) throw new Error(JSON.stringify(resolved))
       return api.data.executeExportPlan({ planId: resolved.plan.id })
     })

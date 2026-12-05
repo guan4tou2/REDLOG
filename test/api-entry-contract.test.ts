@@ -105,7 +105,6 @@ const ROUTES: RouteRow[] = [
   { method: 'GET', source: '/api/events', probe: '/api/events?limit=1', authed: 200 },
   { method: 'GET', source: '/api/events/search', probe: '/api/events/search?q=zzznomatch', authed: 200 },
   { method: 'GET', source: '/api/events/count', probe: '/api/events/count', authed: 200 },
-  { method: 'GET', source: '/api/export/har', probe: '/api/export/har?limit=1', authed: 200 },
   { method: 'GET', source: String.raw`^\/api\/http-body\/([a-f0-9]{64})$`, probe: `/api/http-body/${HEX64}`, authed: 404 },
   { method: 'POST', source: '/api/marker', probe: '/api/marker', body: NOT_JSON, authed: 400 },
   { method: 'POST', source: '/api/loot/scan', probe: '/api/loot/scan', body: NOT_JSON, authed: 400 },
@@ -128,6 +127,9 @@ const ROUTES: RouteRow[] = [
   // public OpenTimestamps calendars. The sweep refuses to send it otherwise.
   { method: 'POST', source: '/api/anchors', probe: '/api/anchors', authed: 400 },
   { method: 'POST', source: '/api/export/bundle', probe: '/api/export/bundle', authed: 201 },
+  // Seals the HAR it answers with: one chained row (ruling 29). Below the anchor
+  // route on purpose: that row needs the chain empty.
+  { method: 'GET', source: '/api/export/har', probe: '/api/export/har?limit=1', authed: 200 },
   { method: 'POST', source: '/api/sanitize', probe: '/api/sanitize', body: NOT_JSON, authed: 400 },
   { method: 'GET', source: '/api/clock', probe: '/api/clock', authed: 200 },
   { method: 'GET', source: '/api/anchors/verify', probe: '/api/anchors/verify', authed: 200 },

@@ -193,6 +193,14 @@ export async function generateProvenanceVectors(out: string): Promise<Provenance
     const drained = drainSpoolAsMain(spoolDir, who)
     if (!drained || drained.replayed !== 1) throw new Error(`vectors: spool replay ${JSON.stringify(drained)}`)
 
+    // A row `deliver` cannot place by a target is asked about, and an export
+    // leaves it out (FR-112). The operator answers for every row written above:
+    // one chained delivery mark delivering them as recorded, so the bundle carries
+    // the rows these vectors are about.
+    const { writeDeliveryMark } = await import('../../src/core/delivery/marks')
+    const answered = ['events', 'events_logged'].flatMap((t) => (db.getDB().prepare(`SELECT id FROM ${t}`).all() as Array<{ id: string }>).map((r) => r.id))
+    step()
+    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: answered } }, who)
     step()
     const bundle = exportBundle(ENG, { outRoot: path.join(work, 'export') })
 

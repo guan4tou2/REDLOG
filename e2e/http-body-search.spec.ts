@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession } from './helpers'
+import { launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
 
 test('Search opens indexed Activity output and returns from original evidence without losing the query', async ({}, testInfo) => {
   test.setTimeout(120_000)
@@ -152,6 +152,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
       await expect(page.getByTestId('export-preview-subset')).toContainText('shell-e2e-input')
       await page.getByLabel('Export format',{exact:true}).selectOption('other')
       await page.getByLabel('Other formats',{exact:true}).selectOption('json')
+      await answerPendingInDialog(page)
       await page.getByTestId('export-confirm').click()
       await expect(page.getByTestId('export-completed')).toBeVisible()
       const delivery=await page.evaluate(async()=>{
@@ -232,6 +233,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(page.getByTestId('export-preview-subset')).toContainText('Entire source session')
     await page.getByLabel('Export format',{exact:true}).selectOption('other')
     await page.getByLabel('Other formats',{exact:true}).selectOption('json')
+    await answerPendingInDialog(page)
     await page.getByTestId('export-confirm').click()
     await expect(page.getByTestId('export-completed')).toBeVisible()
     const sessionArtifact=await page.evaluate(async()=>{const result=await window.redlog.data.recentExport();if(!result.ok||!result.delivery)throw new Error('missing export');return result.delivery.artifactPath})

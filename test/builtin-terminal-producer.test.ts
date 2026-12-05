@@ -46,6 +46,7 @@ vi.spyOn(http, 'createServer').mockImplementation(((h: Handler) => {
 const { initDB, closeDB, getDB } = await import('../src/core/db/index')
 const api = await import('../src/core/api-server')
 const { ingestEvent, _resetIngest } = await import('../src/core/ingest')
+const { writeDeliveryMark } = await import('../src/core/delivery/marks')
 const { queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessions } = await import('../src/core/db/events')
 const { registerTerminalIpc } = await import('../src/main/ipc/terminal')
 const { configureTerminal, recoverOrphanSessions } = await import('../src/main/terminal-manager')
@@ -56,6 +57,8 @@ const ids = { engagementId: ENG, operatorId: OP }
 let token = ''
 let project = ''
 let casts = ''
+/** The operator answers `deliver` for these rows: an unplaced row is withheld (FR-112) and the replay route answers like a missing one. */
+const answer = (...rowIds: string[]): void => { writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: rowIds } }, ids) }
 const ipc = new Map<string, (_e: unknown, ...args: unknown[]) => Promise<Record<string, unknown>>>()
 
 function call(url: string, body: Record<string, unknown>): Promise<{ status: number; json: Record<string, unknown> }> {
@@ -168,6 +171,7 @@ describe('POST /api/terminal/replay and IPC terminal:replay read the terminal\'s
     ingestEvent('shell', sessionStart('rec-c', cast('genuine-c.cast', 'GENUINE-C')), ids)
     await viaApi(sessionStart('rec-c', cast('forged-c.cast', 'FORGED-C')))
     const end = await viaApi(commandEnd('rec-c'))
+    answer(end)
     const viaRoute = await call('/api/terminal/replay', { eventId: end })
     expect(viaRoute.status).toBe(200)
     expect(viaRoute.json.text).toBe('GENUINE-C')
@@ -178,6 +182,7 @@ describe('POST /api/terminal/replay and IPC terminal:replay read the terminal\'s
   it('a forged session_start alone: no cast for this recording', async () => {
     await viaApi(sessionStart('rec-d', cast('forged-d.cast', 'FORGED-D')))
     const end = await viaApi(commandEnd('rec-d'))
+    answer(end)
     expect(await call('/api/terminal/replay', { eventId: end })).toEqual({ status: 404, json: { error: 'no cast file for this recording' } })
     expect(await ipc.get('terminal:replay')!(null, end)).toEqual({ ok: false, error: 'no cast file for this recording' })
   })
@@ -185,6 +190,7 @@ describe('POST /api/terminal/replay and IPC terminal:replay read the terminal\'s
   it('rows written before 071 replay as they always did', async () => {
     preStamp(sessionStart('rec-e', cast('old-e.cast', 'OLD-E')))
     const end = preStamp(commandEnd('rec-e'))
+    answer(end)
     expect((await call('/api/terminal/replay', { eventId: end })).json.text).toBe('OLD-E')
     expect(await ipc.get('terminal:replay')!(null, end)).toMatchObject({ ok: true, text: 'OLD-E' })
   })

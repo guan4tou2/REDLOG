@@ -19,10 +19,22 @@ const post = (agent_type: string, data: Record<string, unknown>): Promise<Respon
     body: JSON.stringify({ agent_type, data })
   })
 
-const count = async (): Promise<number> =>
-  fetch(`${base}/api/events?limit=1000`, { headers: { authorization: `Bearer ${token}` } })
-    .then((r) => r.json())
-    .then((j: { events: unknown[] }) => j.events.length)
+// Captured rows are read through the app's own query: the REST API withholds a
+// row nobody has answered for (Spec 077 FR-112), and these specs are about what
+// capture recorded, not about what the API delivers.
+const allEvents = <T>(): Promise<T[]> =>
+  page.evaluate(() => (window as unknown as {
+    redlog: { events: { query: (o: { limit: number }) => Promise<unknown[]> } }
+  }).redlog.events.query({ limit: 1000 })) as Promise<T[]>
+
+// A derived row (scope_violation) takes the answer of the row it judged, so even
+// system rows are read through the app's query.
+const systemRows = (): Promise<Array<{ data?: Record<string, unknown> }>> =>
+  page.evaluate(() => (window as unknown as {
+    redlog: { events: { query: (o: { agentType: string; limit: number }) => Promise<unknown[]> } }
+  }).redlog.events.query({ agentType: 'system', limit: 200 })) as Promise<Array<{ data?: Record<string, unknown> }>>
+
+const count = async (): Promise<number> => (await allEvents<unknown>()).length
 
 const setRecording = async (on: boolean): Promise<void> => {
   await page.evaluate(async (want) => {
@@ -67,8 +79,7 @@ test.describe.serial('recording pause semantics', () => {
   })
 
   test('nothing from the paused window reached the DB', async () => {
-    const all = await fetch(`${base}/api/events?limit=1000`, { headers: { authorization: `Bearer ${token}` } })
-      .then((r) => r.json()) as { events: Array<{ data?: Record<string, unknown> }> }
+    const all = { events: await allEvents<{ data?: Record<string, unknown> }>() }
     const leaked = all.events.filter((e) => JSON.stringify(e.data ?? {}).includes('secret-while-paused'))
     expect(leaked, 'the paused command must not appear anywhere').toEqual([])
     expect(existsSync(join(tmpHome, '.redlog', 'pending')) ? readdirSync(join(tmpHome, '.redlog', 'pending')) : [])
@@ -120,8 +131,7 @@ test.describe.serial('recording pause semantics', () => {
     expect(res.status).toBe(201)
     await page.waitForTimeout(400)
 
-    const all = await fetch(`${base}/api/events?limit=1000`, { headers: { authorization: `Bearer ${token}` } })
-      .then((r) => r.json()) as { events: Array<{ agentType?: string; data?: Record<string, unknown> }> }
+    const all = { events: await allEvents<{ agentType?: string; data?: Record<string, unknown> }>() }
     const subs = all.events.map((e) => e.data?.subtype)
     expect(subs).toContain('recording_paused')
     expect(subs).toContain('recording_resumed')
@@ -132,17 +142,14 @@ test.describe.serial('recording pause semantics', () => {
     // host, now that recording is on, does raise the scope row.
     await post('shell', { subtype: 'command_start', command: 'curl https://out-of-scope.example.com' })
     await expect.poll(async () => {
-      const now = await fetch(`${base}/api/events?agent_type=system&limit=200`, { headers: { authorization: `Bearer ${token}` } })
-        .then((r) => r.json()) as { events: Array<{ data?: Record<string, unknown> }> }
+      const now = { events: await systemRows() }
       return now.events.filter((e) => e.data?.subtype === 'scope_violation').map((e) => e.data?.distance)
     }, { timeout: 5000 }).toEqual(['excluded'])
   })
 
   test('the pause/resume rows name their origin', async () => {
     // UI path (the toggle above went through the preload bridge).
-    const rows = async (): Promise<Array<{ data?: Record<string, unknown> }>> =>
-      fetch(`${base}/api/events?agent_type=system&limit=200`, { headers: { authorization: `Bearer ${token}` } })
-        .then((r) => r.json()).then((j: { events: Array<{ data?: Record<string, unknown> }> }) => j.events)
+    const rows = systemRows
 
     const uiToggles = (await rows()).filter((e) => String(e.data?.subtype).startsWith('recording_'))
     expect(uiToggles.length, 'the earlier UI toggles should be logged').toBeGreaterThan(0)

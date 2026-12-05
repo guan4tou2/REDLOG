@@ -6,15 +6,15 @@ import { exportAttachmentDigest } from './export-attachments'
 import { buildExportPlan, validateExportSources } from './export-planning'
 import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWriter } from './bundle-export'
 import { loggedTierDigest } from './db/events'
-import type { exportHar } from './har-export'
-import { writeApprovedHar } from './har-export-stream'
+import { writeApprovedHar, type HarWriteOptions } from './har-export-stream'
+import { deliveryBasis } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
 export type ExportTask =
-  | { kind: 'plan'; project: ProjectMeta; request: ExportRequest }
+  | { kind: 'plan'; project: ProjectMeta; request: ExportRequest; splitGroups?: readonly string[] }
   | { kind: 'validate'; project: ProjectMeta; plan: ExportPlan }
   | { kind: 'bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts; approvedPlan?: ExportPlan; attachmentDigest: string }
-  | { kind: 'har'; project: ProjectMeta; outDir: string; options: NonNullable<Parameters<typeof exportHar>[0]>; approvedPlan?: ExportPlan }
+  | { kind: 'har'; project: ProjectMeta; outDir: string; options: HarWriteOptions; approvedPlan?: ExportPlan }
   /** JSON / NDJSON / Timeline slice: selection, redaction, digest and file writing
    * all happen inside the worker. `outDir` is the final folder; the runner swaps
    * in the private staging file (`file`, already open as `fd`) before dispatch. */
@@ -26,10 +26,12 @@ export type ExportTaskResult = { plan: ExportPlan } | { validation: ReturnType<t
 
 /** Core-only kernel: production runs this against a worker-owned read-only DB.
  * Tests may inject this same kernel at the IPC seam without changing policy.
- * A bundle's seal is the one chained write an export makes; the worker passes
- * `sealWriter` to have main make it. In-process the default writes it here. */
+ * A bundle's seal is the one chained write the worker asks for; it passes
+ * `sealWriter` to have main make it, and in-process the default writes it here.
+ * A json / ndjson / timeline / HAR export is sealed by main after the worker has
+ * finished (export-runner.ts `beforePublish`), not by the kernel. */
 export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWriter } = {}): ExportTaskResult {
-  if (task.kind === 'plan') return { plan: buildExportPlan(task.project, task.request) }
+  if (task.kind === 'plan') return { plan: buildExportPlan(task.project, task.request, { splitGroups: task.splitGroups }) }
   if (task.kind === 'validate') return { validation: validateExportSources(task.project, task.plan) }
   if (task.kind === 'logged-digest') return { loggedDigest: loggedTierDigest(task.loggedMaxRowId) }
   if (task.kind === 'direct-bundle') {
@@ -54,6 +56,8 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     return { artifactPath }
   }
   const artifactPath = path.join(task.outDir, `redlog-${randomUUID()}.har`)
-  writeApprovedHar(artifactPath, task.options)
+  if (!task.approvedPlan) throw new Error('HAR requires an approved plan')
+  const { delivery, chainHead, request } = task.approvedPlan
+  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead, includeOutOfScope: request.includeOutOfScope }) })
   return { artifactPath }
 }

@@ -37,8 +37,8 @@ export class RecentExportStore {
     }
     const { counts } = receipt
     if (counts !== undefined && (!counts || typeof counts !== 'object'
-        || [counts.included, counts.excludedDoNotExport, counts.excludedPersonal, counts.maskedOutOfScope,
-          counts.maskedUnclassified ?? 0, counts.exchanges ?? 0, counts.attachmentsIncluded].some(
+        || [counts.included, counts.operatorExcluded, counts.outOfScope,
+          counts.includedOutOfScope, counts.unanswered, counts.cleared, counts.exchanges ?? 0, counts.attachmentsIncluded].some(
           count => !Number.isSafeInteger(count) || count < 0
         ))) throw new Error('recent-export-invalid')
     let availability: ExportDelivery['availability'] = 'available'

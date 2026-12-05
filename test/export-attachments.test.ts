@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { isAttachmentId, listExportAttachments, withheldAttachments, withheldCastCount } from '../src/core/export-attachments'
+import { isAttachmentId, listExportAttachments, withheldAttachments, withheldCastCount, type DeliveryVerdict } from '../src/core/export-attachments'
 import { normalizeExportRequest } from '../src/core/export-plan'
 
 const base = { timestamp: 1, engagementId: 'e', sessionId: 's', operatorId: 'o', hostname: '', sourceIP: null, hash: null, prevHash: null, signature: null, createdAt: 1 }
@@ -41,7 +41,7 @@ describe('listExportAttachments', () => {
   ]
 
   it('says which targets each cast spans, and never scope-drops a cast', () => {
-    const rows = listExportAttachments(dir, events() as never, { scope: { targets: ['10.0.0.1', '10.0.0.2'], excludeTargets: [], personalDomains: [] }, maskOutOfScope: true })
+    const rows = listExportAttachments(dir, events() as never)
     const byId = new Map(rows.map((r) => [r.id, r]))
     expect(byId.get('casts/term-1.cast')).toMatchObject({ kind: 'cast', targets: ['10.0.0.1', '10.0.0.2'], attribution: 'cross-target', status: 'included', source: 't1', bytes: 10 })
     expect(byId.get('casts/term-2.cast')).toMatchObject({ targets: ['10.0.0.1'], attribution: 'target' })
@@ -73,11 +73,16 @@ describe('listExportAttachments', () => {
     expect(rows.find(r => r.id === 'http-bodies/raw-stream.body')).toMatchObject({ status: 'included', bytes: 4, targets: ['10.0.0.1'] })
   })
 
-  it('drops an out-of-scope screenshot, and reports a missing body as missing', () => {
-    const rows = listExportAttachments(dir, events() as never, { scope: { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: [] }, maskOutOfScope: true })
+  // The listing judges no scope: a screenshot whose row `deliver` withholds is in
+  // `withheld.screenshots` and is not listed.
+  it('does not list a screenshot whose row is withheld, and reports a missing body as missing', () => {
+    const withheld = withheldAttachments(() => events() as never, {
+      verdict: (row) => (row.targetId === '203.0.113.9' ? 'out-of-scope' : null), anyDoNotExport: false
+    })
+    const rows = listExportAttachments(dir, events() as never, { withheld })
     const byId = new Map(rows.map((r) => [r.id, r]))
     expect(byId.get('screenshots/a.jpg')?.status).toBe('included')
-    expect(byId.get('screenshots/b.jpg')?.status).toBe('excluded-out-of-scope')
+    expect(byId.has('screenshots/b.jpg')).toBe(false)
     expect(byId.get('http-bodies/h1.body')?.status).toBe('included')
     expect(byId.get('http-bodies/gone.body')).toMatchObject({ status: 'missing', bytes: null })
   })
@@ -97,9 +102,7 @@ describe('listExportAttachments', () => {
         stdout_ref: { sha256: 'scan', size: 60_000, file: 'scan.body', encoding: 'text' }
       })
     ]
-    const rows = listExportAttachments(dir, withScan as never, {
-      scope: { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: [] }, maskOutOfScope: true
-    })
+    const rows = listExportAttachments(dir, withScan as never)
     const row = rows.find((r) => r.id === 'http-bodies/scan.body')
     expect(row, 'the command body is not in the bundle').toBeTruthy()
     expect(row).toMatchObject({ status: 'included', bytes: 60_000, targets: ['10.0.0.1'] })
@@ -136,8 +139,9 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   /** The rows an export leaves out, by the two tests the plan applies. The
    *  function decides how much of the snapshot to read, so the reader here
    *  records what it was asked for. */
+  const markedVerdict = (marked: string[]): DeliveryVerdict => (row) => (marked.includes(row.id) ? 'do-not-export' : null)
   const held = (rows: unknown[], marked: string[] = [], scope?: Record<string, unknown>): ReturnType<typeof withheldAttachments> =>
-    withheldAttachments(() => rows as never, { doNotExportIds: new Set(marked), scope: scope as never })
+    withheldAttachments(() => rows as never, { verdict: markedVerdict(marked), anyDoNotExport: marked.length > 0, scope: scope as never })
 
   // A pane outlives a project switch, so it can hold two recordings under one
   // `terminalId` (test/terminal-session-rotation.test.ts). A marked row that
@@ -283,20 +287,16 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
     const calls: Array<{ agentType: 'screenshot' } | undefined> = []
     const read = (filter?: { agentType: 'screenshot' }): Iterable<unknown> => { calls.push(filter); return rows }
     const empty = { screenshots: new Map(), casts: new Map() }
+    const none: DeliveryVerdict = () => null
 
-    // Nothing can be withheld: the reader is never called.
-    expect(withheldAttachments(read as never, { doNotExportIds: new Set() })).toEqual(empty)
-    expect(withheldAttachments(read as never)).toEqual(empty)
-    expect(withheldAttachments(read as never, { scope: { targets: [], excludeTargets: [], personalDomains: [] } })).toEqual(empty)
-    expect(calls).toEqual([])
-
-    // Personal domains only: the screenshot rows, once.
-    withheldAttachments(read as never, { scope: { targets: [], excludeTargets: [], personalDomains: ['personal.test'] } })
+    // Nothing excluded by the operator: the screenshot rows, once. Any reason can
+    // withhold a screenshot, so they are always asked.
+    expect(withheldAttachments(read as never, { verdict: none, anyDoNotExport: false })).toEqual(empty)
     expect(calls).toEqual([{ agentType: 'screenshot' }])
 
-    // A mark: every row, once, unfiltered.
+    // The operator excluded a row: every row, once, unfiltered.
     calls.length = 0
-    withheldAttachments(read as never, { doNotExportIds: new Set(['w1']) })
+    withheldAttachments(read as never, { verdict: markedVerdict(['w1']), anyDoNotExport: true })
     expect(calls).toEqual([undefined])
   })
 
@@ -309,7 +309,7 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
       ev('shot-ok', 'screenshot', '10.0.0.1', { filename: 'b.jpg' }),
       { ...(command('w1', 't1') as object), targetId: 'personal.test' }]
     const calls: Array<{ agentType: 'screenshot' } | undefined> = []
-    const withheld = withheldAttachments((filter) => { calls.push(filter); return rows as never }, { scope })
+    const withheld = withheldAttachments((filter) => { calls.push(filter); return rows as never }, { scope, verdict: () => null, anyDoNotExport: false })
     expect([...withheld.screenshots.entries()]).toEqual([['a.jpg', 'personal-domain']])
     expect(withheld.casts.size).toBe(0)
     expect(calls).toEqual([{ agentType: 'screenshot' }])
@@ -370,5 +370,31 @@ describe('excluding attachments from an export request', () => {
     expect(req.excludeAttachments).toEqual(['casts/a.cast', 'casts/b.cast', 'screenshots/s.jpg'])
     expect(isAttachmentId('http-bodies/abc.body')).toBe(true)
     expect(isAttachmentId('manifest.json')).toBe(false)
+  })
+})
+
+// A screenshot follows its own row, for that row's reason; when two rows naming
+// one file disagree the first of do-not-export, cleared, out-of-scope,
+// unanswered wins, and a personal domain loses to all four.
+describe('withheldAttachments, screenshot reasons', () => {
+  const shot = (id: string, target: string): unknown => ev(id, 'screenshot', target, { filename: 'a.jpg' })
+  const reasons: Record<string, 'do-not-export' | 'cleared' | 'out-of-scope' | 'unanswered'> = {
+    dne: 'do-not-export', clr: 'cleared', oos: 'out-of-scope', ask: 'unanswered'
+  }
+  const verdict: DeliveryVerdict = (row) => reasons[row.id] ?? null
+  const of = (...ids: string[]): string | undefined => withheldAttachments(
+    () => ids.map((id) => shot(id, 'personal.test')) as never,
+    { verdict, anyDoNotExport: false, scope: { targets: [], excludeTargets: [], personalDomains: ['personal.test'] } }
+  ).screenshots.get('a.jpg')
+
+  it('takes the first of the four reasons when rows disagree, whatever the order', () => {
+    expect(of('ask', 'oos')).toBe('out-of-scope')
+    expect(of('oos', 'ask')).toBe('out-of-scope')
+    expect(of('ask', 'clr', 'oos')).toBe('cleared')
+    expect(of('ask', 'oos', 'clr', 'dne')).toBe('do-not-export')
+  })
+  it('lets a personal domain lose to any of them, and withhold a delivered row on one', () => {
+    expect(of('plain', 'ask')).toBe('unanswered')
+    expect(of('plain')).toBe('personal-domain')
   })
 })

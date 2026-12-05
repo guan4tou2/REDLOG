@@ -74,7 +74,7 @@
 
 ## Phase 6 — 匯出與外掛
 
-- [ ] T060 [P] 匯出：`export-plan.ts` 的摘要計數、`export-attachments.ts` 的附件、`export-selection.ts` 的 HTTP 伴隨列、`do-not-export.ts` 的串連改讀 `export` 與 `INTERVALS` 的 `members`。golden 不變；071 T002 的匯出位元組不變。
+- [ ] T060 [P] 匯出：`export-plan.ts` 的摘要計數、`export-attachments.ts` 的附件、`export-selection.ts` 的 HTTP 伴隨列、`do-not-export.ts` 的串連改讀 `export` 與 `INTERVALS` 的 `members`。golden 不變；071 T002 的匯出位元組不變。（2026-12-05：`do-not-export.ts` 已隨規格 077 切片 D7b 刪除，這一項不再含它。）
 - [ ] T061 [US5] 外掛：`validatePluginKind` 取代 `event-registry.ts`；075 的 manifest v2 載入時呼叫它，拒絕原因由 075 呈現；`color`、`icon` 不再接受。依賴 075 的 manifest v2。
 - [ ] T062 capture-health 的來源探測（#28）改由 075 的來源描述列出 `KindId`（075 的任務；本任務只確認 `KindId` 型別被使用）。
 - [ ] T063 [P] [US8] RED（修訂 D1）：`test/kinds/export-companions.test.ts`：`kindsJsonFor(rows, plugins)` 的形狀（FR-061）、只列交付的完整列中出現的種類、外掛種類帶 `source: plugin:<id>`、未登記的種類 `role: null`、同一組列兩次產生逐位元組相同；並在 `test/evidence-vectors.test.ts` 加入 plan D12 的向量 a–i，兩個 verifier 都以 `it.fails` 標示（今天的 verifier 不認得這兩個檔）。

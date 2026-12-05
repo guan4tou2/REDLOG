@@ -312,19 +312,10 @@ function applySchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_sanitized_source ON sanitized_events(source_event_id);
 
-    -- Operator assertion: "this event must not leave the local DB".
-    -- A side table (not a column) because events rows are immutable.
-    -- INSERT = mark; DELETE = unmark. Both tiers share the same table.
-    CREATE TABLE IF NOT EXISTS do_not_export (
-      event_id   TEXT PRIMARY KEY,
-      created_at INTEGER NOT NULL
-    );
-
     -- Operator commentary on one event: "this 404 is the interesting one",
-    -- "ran this twice by mistake". A side table for the same reason as
-    -- do_not_export -- events rows are immutable and hashed, and a note
-    -- written an hour later must not change the row it is about or the
-    -- chain would no longer verify.
+    -- "ran this twice by mistake". A side table because events rows are
+    -- immutable and hashed, and a note written an hour later must not change
+    -- the row it is about or the chain would no longer verify.
     --
     -- It is an ANNOTATION, not evidence. The event says what happened; the
     -- note says what the operator made of it, and it carries its own

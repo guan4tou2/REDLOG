@@ -223,20 +223,16 @@ const SITES: Record<string, SiteEntry> = {
     why: 'A digest over attachment ids, file hashes and sizes; no attachment bytes.'
   },
   'src/core/export-events-file.ts': {
-    exit: 1, internal: 1, notEvents: 1,
-    why: '`row()` writes each approved event into the export file (exit); the digest over each redacted event stays inside; the one `notEvents` site writes the file envelope (config, export time, plan id and fingerprint), with an empty events array.'
+    exit: 1, internal: 1, notEvents: 3,
+    why: '`row()` writes each approved event into the export file (exit); the digest over each delivered event stays inside; the three `notEvents` sites write the file envelope (config, export time, plan id and fingerprint), with an empty events array, and the delivery summary (counts and id-list hashes, FR-045) as JSON and as the NDJSON last line.'
   },
   'src/core/export-plan.ts': {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
   },
   'src/core/har-export-stream.ts': {
-    exit: 1,
-    why: 'Writes each HAR entry, built from stored HTTP events, to the HAR export file one entry at a time.'
-  },
-  'src/core/har-export.ts': {
-    exit: 1,
-    why: 'Returns the HAR document built from stored HTTP events as text, to the API route and the export task.'
+    exit: 1, notEvents: 1,
+    why: 'Writes each HAR entry, built from stored HTTP events, to the HAR export file one entry at a time (exit); the `notEvents` site writes `log.comment`, the delivery counts as one string (FR-045).'
   },
   'src/core/hooks-manager.ts': {
     notEvents: 2,
@@ -260,7 +256,7 @@ const SITES: Record<string, SiteEntry> = {
   },
   'src/core/ndjson-export.ts': {
     exit: 1,
-    why: 'Writes each redacted event row as one NDJSON line, for the export file and for the API route that returns NDJSON.'
+    why: 'Writes each delivered event row as one NDJSON line, for the export file.'
   },
   'src/core/operation-pair-key.ts': {
     internal: 2,
@@ -461,7 +457,7 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 9
+const EXIT_SERIALIZER_BASELINE = 8
 
 // ─────────────────────────────────────────────────────────────────────────────
 

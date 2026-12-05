@@ -16,7 +16,8 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import type { RedLogEvent } from './db/event-types'
-import { isOutOfScope, type ScopeForSanitize } from './scope-sanitize'
+import type { ScopeForSanitize } from './scope-sanitize'
+import type { DeliveryRow } from './delivery/state'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import { isPersonalDomain } from './scope-evaluator'
@@ -29,8 +30,6 @@ export type ExportAttachmentStatus =
   /** the operator left it out */
   | 'excluded-by-operator'
   | 'excluded-by-policy'
-  /** scope masking drops it (a screenshot of an out-of-scope target) */
-  | 'excluded-out-of-scope'
   /** an event refers to it and the file is gone */
   | 'missing'
   /** a recording that holds a do-not-export command (Spec 077 FR-046) */
@@ -144,8 +143,19 @@ function sizeOf(p: string): number | null {
   try { const s = fs.statSync(p); return s.isFile() ? s.size : null } catch { return null }
 }
 
-/** Why a file follows a withheld row out of the export. */
-export type WithheldReason = 'do-not-export' | 'personal-domain'
+/** Why a file follows a withheld row out of the export. `do-not-export` is the
+ *  v4 manifest's label for the operator's own exclusion. */
+export type WithheldReason = 'do-not-export' | 'out-of-scope' | 'unanswered' | 'cleared' | 'personal-domain'
+
+/** `deliver`'s verdict on one row: why it is withheld, or null when it is
+ *  delivered. Built once from the request's `deliveryContext`. */
+export type DeliveryVerdict = (row: DeliveryRow) => WithheldReason | null
+
+/** The order a screenshot file's reason is taken in when two rows naming it
+ *  disagree; `personal-domain` loses to all four. */
+function reasonRank(reason: WithheldReason): number {
+  return ['do-not-export', 'cleared', 'out-of-scope', 'unanswered', 'personal-domain'].indexOf(reason)
+}
 
 /** A row the export leaves out, and why. */
 export interface WithheldRow {
@@ -190,17 +200,20 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
 
 /**
  * The one place that answers "which attachments belong to withheld rows"
- * (Spec 077 FR-046). A screenshot a withheld row names does not travel, and a
- * recording that holds a **do-not-export** command does not travel at all —
- * RedLog never trims one.
+ * (Spec 077 FR-046). `verdict` is `deliver`'s answer for a row. A screenshot
+ * file is withheld when ANY screenshot row naming it is withheld, for that
+ * row's reason (first of do-not-export, cleared, out-of-scope, unanswered when
+ * they disagree). A recording that holds a **do-not-export** command does not
+ * travel at all — RedLog never trims one. Out-of-scope and unanswered rows in a
+ * recording do not stop it (Q11 (B)).
  *
- * Only a mark holds a recording back. A command on a personal domain is left
- * out as a row, as it always was, and the recording it was typed into still
- * travels: `scope.personalDomains` defaults to loopback, so one
- * `curl http://127.0.0.1:8000/admin` would otherwise cost every default project
- * its recording. `casts` therefore counts do-not-export commands only. The one
- * thing a personal domain still withholds is a screenshot, whose own row is
- * left out and whose file would otherwise travel unattributed.
+ * A command on a personal domain is left out as a row, as it always was, and
+ * the recording it was typed into still travels: `scope.personalDomains`
+ * defaults to loopback, so one `curl http://127.0.0.1:8000/admin` would
+ * otherwise cost every default project its recording. The one thing a personal
+ * domain still withholds is a screenshot, whose own row is left out and whose
+ * file would otherwise travel unattributed; that verdict loses to the four
+ * above.
  *
  * A row belongs to a recording one of three ways. Its `data.io.ref` names the
  * file, and only a `command_end` ever carries one. Failing that, its
@@ -221,26 +234,18 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
  * itself.
  *
  * How much of the snapshot this reads is decided here, from what can be
- * withheld:
- *
- * - nothing — no marks and no personal domains: `read` is never called;
- * - personal domains only: the screenshot rows, once, because a screenshot is
- *   the only attachment a personal domain withholds;
- * - any mark: every row, once, unfiltered.
- *
- * The middle case is what the plan's cost depends on. The plan resolves again
- * on every checkbox toggle in the preview, and the default personal-domain list
- * is not empty, so a project with no marks must read no more than it did before
- * this rule: the screenshot rows only.
+ * withheld: the screenshot rows, once, always (any reason can withhold one);
+ * every row, once, unfiltered, only when `anyDoNotExport` says the operator
+ * excluded something, because only that holds a recording back. The plan
+ * resolves again on every checkbox toggle, so a project with nothing excluded
+ * reads the screenshot rows only.
  */
 export function withheldAttachments(
   read: WithheldRead,
-  options: { scope?: ScopeForSanitize; doNotExportIds?: ReadonlySet<string> } = {}
+  options: { scope?: ScopeForSanitize; verdict: DeliveryVerdict; anyDoNotExport: boolean }
 ): WithheldAttachments {
   const screenshots = new Map<string, WithheldReason>()
   const casts = new Map<string, number>()
-  const marks = options.doNotExportIds
-  if (!marks?.size && !options.scope?.personalDomains?.length) return { screenshots, casts }
 
   // A screenshot row is `agentType === 'screenshot'` with a `filename`, the
   // same test the listing and the counts apply. A marked command that happens
@@ -249,14 +254,17 @@ export function withheldAttachments(
   // counts every literal comparison in `src/`.
   const isScreenshotRow = (row: { agentType: string; data: Record<string, unknown> }): boolean =>
     row.agentType === 'screenshot' && typeof row.data.filename === 'string'
+  const noteScreenshot = (event: RedLogEvent): void => {
+    const verdict = options.verdict(event)
+    const reason = verdict ?? (isPersonalDomain(event.targetId, options.scope) ? 'personal-domain' : null)
+    if (!reason) return
+    const filename = event.data.filename as string
+    const held = screenshots.get(filename)
+    if (held === undefined || reasonRank(reason) < reasonRank(held)) screenshots.set(filename, reason)
+  }
 
-  // No marks: a personal domain withholds a screenshot and nothing else, so
-  // the screenshot rows answer the whole question.
-  if (!marks?.size) {
-    for (const event of read({ agentType: 'screenshot' })) {
-      if (!isScreenshotRow(event) || !isPersonalDomain(event.targetId, options.scope)) continue
-      screenshots.set(event.data.filename as string, 'personal-domain')
-    }
+  if (!options.anyDoNotExport) {
+    for (const event of read({ agentType: 'screenshot' })) if (isScreenshotRow(event)) noteScreenshot(event)
     return { screenshots, casts }
   }
 
@@ -276,22 +284,12 @@ export function withheldAttachments(
         castsOfTerminal.set(terminal, set)
       }
     }
-    const reason: WithheldReason | null = marks.has(event.id) ? 'do-not-export'
-      : isPersonalDomain(event.targetId, options.scope) ? 'personal-domain' : null
-    if (reason) withheld.push({ id: event.id, agentType: event.agentType, data: event.data, reason })
+    if (isScreenshotRow(event)) { noteScreenshot(event); continue }
+    if (options.verdict(event) === 'do-not-export') withheld.push({ id: event.id, agentType: event.agentType, data: event.data, reason: 'do-not-export' })
   }
 
   const commands = new Map<string, Set<string>>()
   for (const row of withheld) {
-    if (isScreenshotRow(row)) {
-      const filename = row.data.filename as string
-      // The operator's own mark outranks a personal-domain verdict on the same file.
-      if (row.reason === 'do-not-export' || !screenshots.has(filename)) screenshots.set(filename, row.reason)
-      continue
-    }
-    // A command on a personal domain is left out as a row and takes nothing
-    // with it: only a mark holds its recording back.
-    if (row.reason !== 'do-not-export') continue
     const io = row.data.io as { ref?: unknown } | undefined
     const recording = typeof row.data.recordingId === 'string' ? castOfRecording.get(row.data.recordingId) : undefined
     const terminal = typeof row.data.terminalId === 'string' ? row.data.terminalId : null
@@ -316,7 +314,7 @@ export function withheldAttachments(
 export function listExportAttachments(
   projectDir: string,
   events: Iterable<RedLogEvent>,
-  options: { scope?: ScopeForSanitize; maskOutOfScope?: boolean; exclude?: ReadonlySet<string>; bounded?: boolean; include?: ReadonlySet<string>; context?: Iterable<RedLogEvent>; withheld?: WithheldAttachments } = {}
+  options: { exclude?: ReadonlySet<string>; bounded?: boolean; include?: ReadonlySet<string>; context?: Iterable<RedLogEvent>; withheld?: WithheldAttachments } = {}
 ): ExportAttachment[] {
   const exclude = options.exclude ?? new Set<string>()
   const out: ExportAttachment[] = []
@@ -339,11 +337,9 @@ export function listExportAttachments(
     const targets = shotTargets.get(name) ?? new Set<string>()
     const bytes = sizeOf(path.join(shotsDir, name))
     if (bytes === null && !shotTargets.has(name)) continue
-    const outOfScope = options.maskOutOfScope !== false && options.scope && targets.size > 0
-      && [...targets].every((t) => isOutOfScope(t, options.scope as ScopeForSanitize))
     out.push({
       id, kind: 'screenshot', bytes, targets: [...targets].sort(), attribution: attribution(targets),
-      status: bytes === null ? 'missing' : status(id, outOfScope ? 'excluded-out-of-scope' : 'included')
+      status: bytes === null ? 'missing' : status(id, 'included')
     })
   }
 
@@ -447,11 +443,9 @@ export function listExportAttachments(
   }
   for (const [id, targets] of artifactTargets) {
     const bytes = sizeOf(path.join(projectDir, id))
-    const outOfScope = options.maskOutOfScope !== false && options.scope && targets.size > 0
-      && [...targets].every((t) => isOutOfScope(t, options.scope as ScopeForSanitize))
     out.push({
       id, kind: 'artifact', bytes, targets: [...targets].sort(), attribution: attribution(targets),
-      status: bytes === null ? 'missing' : status(id, outOfScope ? 'excluded-out-of-scope' : 'included')
+      status: bytes === null ? 'missing' : status(id, 'included')
     })
   }
 

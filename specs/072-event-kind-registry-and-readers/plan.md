@@ -85,6 +85,8 @@
 | 32 | 配對後隱藏 start | `src/renderer/src/components/Timeline.tsx:178`、`timelineIncremental.ts:112-165` | `IntervalDef('command')`；繪製屬於時間軸改版 | 5 |
 | 33 | 「範圍／設定已變更」集合 | `ScopeStatus.tsx:14`、`TargetView.tsx:118`、`HttpHistoryPanel.tsx:142`、`timeline/TimelineDetailBar.tsx:36` | `invalidates`；訂閱由 074 的變更通知取代 | 3 |
 
+> **指標（2026-12-05）**：表 27 的 `src/core/db/do-not-export.ts` 已隨規格 077 切片 D7b（裁定 28）刪除：不得匯出改為鏈上的 `system:delivery_mark`，以操作為單位。`test/kinds/golden-tables.ts` 移除表 27，`test/kinds/kind-literal-ratchet.test.ts` 把 27 列入 `FOLDED`。
+
 摺疊後表數：純呈現 15 張（Phase 3）→ 行為 8 張（Phase 4）→ 宣告 3 張（Phase 5）→ 匯出與外掛 5 張（Phase 6），共 31 張；2 張不摺；計數只減不增（T005 的 ratchet）。
 
 同時是「種類表」的文件：`docs/event-schema.md`（85 行表格）與 DESIGN-two-tier-chain §2.2–2.3。它們在 Phase 7 改為指向登記表或由它產生（T071、T072）。

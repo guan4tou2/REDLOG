@@ -14,6 +14,8 @@
 //
 //   writeDeliveryMark  one row, refused unless the reader will understand it
 //                      exactly as written
+//   writeAnswerMarks   the rows of one answer to a question group, in one
+//                      transaction
 //   readDeliveryMarks  every such row of the open project, in chain order
 //
 // It does not decide what a mark means (`state.ts`), does not resolve a selector
@@ -36,29 +38,32 @@
 // A mark that covers nothing, or that names more rows than one row may carry,
 // is not written at all rather than written and ignored: the chain is the
 // evidence, and a row that says nothing is a row a reviewer has to explain.
-// FR-003's split into several rows linked by `batch` is the answer for a
-// selector that is too large, and it is not built here — it arrives with the
-// first caller that can produce that many: T018's "every row of the current
-// filter" selection.
+// FR-003's split into several rows linked by `batch` is `writeAnswerMarks`,
+// the answer to a question group; `writeDeliveryMark` itself still refuses a
+// selector that is too large.
 //
-// ── Nothing here is wired to a surface ─────────────────────────────────────
+// ── Where it is called from ────────────────────────────────────────────────
 //
-// No IPC channel, no preload method, no UI control calls either function yet.
-// The transitional answer (tasks T010) is that the mark is written by the main
-// process through the same write point the operator's markers use
-// (`src/main/ipc/markers.ts`, `ingestEvent`), which is the door below. Both
-// names are in `scripts/architecture-allowlist.json` until their callers land:
-// the exclusion control (T018) for the writer, and the loader that builds
-// `deliver`'s request (T013, T014) for the reader.
+// The inspector's 「不匯出」 toggle (ruling 28, Q25) writes through
+// `writeDeliveryMark` and asks `isExcluded` for its state, both over the
+// `delivery:*` IPC channels in `src/main/ipc/data-export.ts`. The mark is
+// written through the same write point the operator's markers use
+// (`src/main/ipc/markers.ts`, `ingestEvent`), which is the door below. The
+// reader's other caller is the loader that builds `deliver`'s request (T013,
+// T014); its name is in `scripts/architecture-allowlist.json` until that lands.
 
+import { randomUUID } from 'node:crypto'
 import { ingestEvent } from '../ingest'
-import { queryEventsPage } from '../db/event-queries'
+import { getDB, getReadonlyDB } from '../db/index'
+import { invalidateChainHeadCache, resetEventCountCache } from '../db/events'
 import type { ExportSnapshot } from '../export-plan'
-import type { RedLogEvent } from '../db/event-types'
+import { rowToEvent, type RedLogEvent } from '../db/event-types'
+import { judgingRow, type JudgingRow } from './judging-row'
 import {
   isDeliveryMark, parseMark, parseSelector,
   type MarkDecision, type MarkReason, type ParsedMark, type Selector
 } from './selectors'
+import { deliveryOf, resolveMarks, type DeliveryRow } from './state'
 
 /** What a caller asks for. The stored row is built from this and from nothing
  *  else: there is no `note`, because nothing in Phase 1 or 2 writes one. */
@@ -69,9 +74,9 @@ export interface DeliveryMarkInput {
 }
 
 /** The most ids one mark row may name (FR-003). A selector over more rows is
- *  split into several rows linked by `batch`; that split is T018's, and until it
- *  exists the writer refuses rather than writing a row the reader would accept
- *  but the spec does not. */
+ *  split into several rows linked by `batch` (`writeAnswerMarks`); the writer
+ *  itself refuses one, rather than writing a row the reader would accept but the
+ *  spec does not. */
 export const MAX_MARK_IDS = 5000
 
 /** An `ids` selector as S14 requires it stored: no `query`. The query string is
@@ -146,6 +151,43 @@ export function writeDeliveryMark(
   return event
 }
 
+/** The operator's answer to one question group (FR-026): one `answer` mark over
+ *  the group's ids, or — past `MAX_MARK_IDS` — several, in the order the ids
+ *  were given, each carrying the same `batch` (FR-003). One chunk carries no
+ *  `batch`. Returns how many mark rows were written, or null when a write was
+ *  refused, in which case none is kept.
+ *
+ *  The writes are one better-sqlite3 transaction: `ingestEvent` is synchronous,
+ *  so a refusal part-way rolls the earlier chunks back instead of leaving half
+ *  an answer. A rollback is not seen by `insertEvent`'s chain-head and count
+ *  caches, so both are dropped on that path, as `scope-recompute-run.ts` does. */
+export function writeAnswerMarks(
+  ids: readonly string[],
+  decision: 'deliver' | 'withhold',
+  who: { engagementId: string; operatorId: string }
+): number | null {
+  if (ids.length === 0) return null
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += MAX_MARK_IDS) chunks.push(ids.slice(i, i + MAX_MARK_IDS))
+  const batch = chunks.length > 1 ? randomUUID() : undefined
+  try {
+    getDB().transaction(() => {
+      for (const chunk of chunks) {
+        writeDeliveryMark({
+          decision,
+          reason: 'answer',
+          selector: { t: 'ids', ids: chunk, ...(batch === undefined ? {} : { batch }) }
+        }, who)
+      }
+    })()
+    return chunks.length
+  } catch {
+    invalidateChainHeadCache()
+    resetEventCountCache()
+    return null
+  }
+}
+
 /** Every `system:delivery_mark` row of the open project, in chain order, as
  *  `parseMark` reads it.
  *
@@ -164,16 +206,22 @@ export function writeDeliveryMark(
  *  that must not exist, and would order two tables' `rowId`s against each other,
  *  which is not a chain position at all.
  *
- *  `queryEventsPage` is the read, so this file adds no SQL. Its page size is
- *  `limit`, 200 by default, and it stops there: so this pages until the read
- *  says there is no more. A project with more marks than one page must not lose
- *  the older ones, and `test/delivery/marks.test.ts` stores more than a page to
- *  prove it does not.
+ *  One statement reads them: the chained rows whose `agent_type` is `system` and
+ *  whose `subtype` column is `delivery_mark`. The kinds are bound parameters, as
+ *  `deliveryMarkSince` binds them, and the `(agent_type, subtype)` index answers
+ *  it, so the read costs the number of marks and not the number of `system` rows
+ *  (a project holds one scope verdict per flagged row). The basis is applied to
+ *  the rows after, not in the statement: with `rowid <= ?` in it (or an ORDER BY
+ *  rowid) the planner prefers `idx_events_type` and walks every `system` row up
+ *  to the basis, which is the read this replaces. The marks are few; the ones
+ *  above the basis are read and dropped.
  *
- *  Rows that are not marks are dropped as each page arrives, so what is held is
- *  the marks and not every `system` row of the project. The read itself still
- *  visits every chained `system` row; a read that asks for one subtype is not
- *  built here.
+ *  The column is a copy of `data.subtype` written by the one insert
+ *  (`event-write.ts`, from the same object whose JSON is stored) and by
+ *  the backfill of an older project (`db/index.ts`, `json_extract(data,
+ *  '$.subtype')`), and the append-only trigger forbids an UPDATE of either, so a
+ *  row has `data.subtype === 'delivery_mark'` exactly when its column says so.
+ *  `isDeliveryMark` still asks each row it gets back, on `data`.
  *
  *  A row this build cannot read is returned as `understood: false` with whatever
  *  of it could be read, never dropped: a mark nobody understands is a decision
@@ -185,25 +233,99 @@ export function writeDeliveryMark(
  *  so a mark's `order` is the same number with and without the marks that come
  *  after it: the delivery record (T022) depends on that.
  *
- *  A read that does not finish throws. A page that says there is more and hands
- *  back no cursor, or the same cursor again, used to end the loop quietly — and
- *  a mark that is not read is a row that leaves.
+ *  A read that fails throws and is not caught here: a mark that is not read is
+ *  a row that leaves.
  */
 export function readDeliveryMarks(basis?: ExportSnapshot): ParsedMark[] {
+  const found = getReadonlyDB().prepare(
+    'SELECT *, rowid AS _row FROM events WHERE agent_type = ? AND subtype = ?'
+  ).all('system', 'delivery_mark') as Array<Record<string, unknown>>
   const rows: RedLogEvent[] = []
-  let cursor: string | null = null
-  for (;;) {
-    const page = queryEventsPage({ agentType: 'system', tier: 'chained', cursor, snapshot: basis })
-    for (const row of page.items) {
-      if (isDeliveryMark(row)) rows.push(row)
-    }
-    if (!page.hasMore) break
-    if (page.nextCursor === null || page.nextCursor === cursor) {
-      throw new Error('readDeliveryMarks: the read did not finish')
-    }
-    cursor = page.nextCursor
+  for (const raw of found) {
+    if (basis !== undefined && Number(raw._row) > basis.chainedMaxRowId) continue
+    const row = rowToEvent({ ...raw, tier: 'chained' })
+    if (isDeliveryMark(row)) rows.push(row)
   }
 
   rows.sort((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))
   return rows.map((row, order) => parseMark(row.data, order))
+}
+
+/** Whether a delivery mark was written after `basis`: a chained
+ *  `system:delivery_mark` row whose rowid is above `basis.chainedMaxRowId`. An
+ *  export plan is worked out at its basis, so a decision made since then means
+ *  the plan no longer describes what would leave. One indexed probe,
+ *  not a read of the chain: SQLite answers the agent type and the rowid bound
+ *  from `idx_events_type` (the index carries the rowid) and filters the few
+ *  `system` rows above the basis on `subtype`, the denormalized copy of
+ *  `data.subtype` that `isDeliveryMark` reads. */
+export function deliveryMarkSince(basis: ExportSnapshot): boolean {
+  const row = getReadonlyDB().prepare(
+    'SELECT 1 AS found FROM events WHERE agent_type = ? AND subtype = ? AND rowid > ? LIMIT 1'
+  ).get('system', 'delivery_mark', basis.chainedMaxRowId)
+  return row !== undefined
+}
+
+/** Rows per `IN (...)` list. SQLite's variable limit is far higher; this keeps
+ *  one statement small. */
+const ID_CHUNK = 500
+
+/** The rows with these ids, either tier, cut down to what the judging code
+ *  reads. Two statements per chunk of ids (chained, then logged), each an
+ *  `id` primary-key lookup. */
+function judgingRowsById(ids: readonly string[]): JudgingRow[] {
+  const db = getReadonlyDB()
+  const out: JudgingRow[] = []
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const chunk = ids.slice(i, i + ID_CHUNK)
+    const list = chunk.map(() => '?').join(',')
+    for (const [table, tier] of [['events', 'chained'], ['events_logged', 'logged']] as const) {
+      const rows = db.prepare(`SELECT *, rowid AS _row FROM ${table} WHERE id IN (${list})`)
+        .all(...chunk) as Array<Record<string, unknown>>
+      for (const row of rows) out.push(judgingRow(rowToEvent({ ...row, tier })))
+    }
+  }
+  return out
+}
+
+/** Whether the marks, as they stand now, withhold this row as
+ *  `operator-excluded` (FR-008): the answer `deliveryOf` gives, so a `withhold`
+ *  on a command's `command_end` is also the answer for its `command_start`.
+ *
+ *  It reads the marks and the rows they can reach the asked row through, and
+ *  nothing else: the system marks (`readDeliveryMarks`), then in one pass by
+ *  `id` the asked row and every row an `ids` selector names, then — only when
+ *  the asked row is a derived row — its source. A selector that matches on the
+ *  row's own fields (`command_id`, `flow_ids`, `terminal`, …) is asked about the
+ *  asked row itself. No statement scans `events` whole, and the project is never
+ *  loaded: one click stays cheap on a large project.
+ *
+ *  Scope plays no part: only `operator-excluded` is reported, and a row that is
+ *  withheld for another reason, or not withheld, is `false`. */
+export function isExcluded(eventId: string): boolean {
+  const marks = readDeliveryMarks()
+  const named = new Set<string>([eventId])
+  for (const entry of marks) {
+    const selector = entry.understood ? entry.mark.selector : entry.selector
+    if (selector?.t === 'ids') for (const id of selector.ids) named.add(id)
+  }
+  const rows = judgingRowsById([...named])
+  const asked = rows.find((row) => row.id === eventId)
+  if (asked === undefined) return false
+
+  const byId = new Map<string, DeliveryRow>(rows.map((row) => [row.id, row]))
+  const causes = asked.data._causes
+  const sourceId = Array.isArray(causes) && typeof causes[0] === 'string' ? causes[0] : undefined
+  if (sourceId !== undefined && !byId.has(sourceId)) {
+    for (const row of judgingRowsById([sourceId])) byId.set(row.id, row)
+  }
+
+  const answer = deliveryOf(asked, {
+    scope: { targets: [], excludeTargets: [] },
+    includeOutOfScope: false,
+    isCleared: () => false,
+    marks: resolveMarks(marks, [...byId.values()]),
+    sourceOf: (id) => byId.get(id)
+  })
+  return answer.state === 'withhold' && answer.reason === 'operator-excluded'
 }

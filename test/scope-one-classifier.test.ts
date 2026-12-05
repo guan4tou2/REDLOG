@@ -15,7 +15,6 @@ import fs from 'fs'
 import path from 'path'
 import { evaluateScope } from '../src/core/scope-evaluator'
 import { classifyScopeTarget } from '../src/core/alert/policies'
-import { isOutOfScope } from '../src/core/scope-sanitize'
 import { isPersonalDomain } from '../src/core/scope-evaluator'
 
 const ROOT = path.join(__dirname, '..')
@@ -67,15 +66,8 @@ describe('a project with exclusions but no allowlist (T002)', () => {
     expect(classifyScopeTarget('shop.example.com', excludeOnly).authority).toBe('unknown')
   })
 
-  it('masks an explicitly excluded target on export, and nothing else', () => {
-    // `isOutOfScope` returned false for any project without an allowlist
-    // before checking exclusions, so an exclude-only project exported its
-    // explicitly excluded targets unmasked — against the interface's own
-    // contract that excludes always count as out of scope.
-    const sanitizeScope = { targets: [], excludeTargets: ['admin.example.com'] }
-    expect(isOutOfScope('shop.example.com', sanitizeScope)).toBe(false)
+  it('reports a non-excluded target as no-scope in the filter view', () => {
     expect(evaluateScope('shop.example.com', excludeOnly).status).toBe('no-scope')
-    expect(isOutOfScope('admin.example.com', sanitizeScope)).toBe(true)
   })
 
   it('keeps personal-domain membership exact', () => {
@@ -134,10 +126,6 @@ describe('scope classification has one home (T004)', () => {
     // run the rungs itself.
     expect(policies).not.toMatch(/matchPattern\(/)
     expect(policies).not.toMatch(/function registrableDomain|function subnetOf/)
-  })
-
-  it('keeps export masking free of the alert subsystem', () => {
-    expect(read('src/core/scope-sanitize.ts')).not.toMatch(/from '\.\/alert/)
   })
 
   it('declares ScopeSnapshot once', () => {

@@ -17,7 +17,11 @@ Reads `manifest.json`, `events.jsonl`, `events_logged.jsonl` and
      and to the manifest (all of it except its `seal` block and the
      events.jsonl entry). A version 4 bundle without its seal FAILS. Earlier
      versions predate seals; they are reported "not sealed" and otherwise
-     verify as they always did.
+     verify as they always did. The seal may also carry `delivery`, the record
+     of what the export delivered (Spec 077 FR-113): this verifier reads its
+     version 1 only (another version is UNSUPPORTED and the seal is not
+     checked), and a record that names another export or a format other than
+     `bundle` is a seal mismatch. Nothing else in the record is checked here.
   5. Receiver provenance, counted and reported, never part of the verdict or
      the exit code: a row is proven when it and the system.session_start of
      its session carry the receiver's `_ingest` stamp under checked hashes,
@@ -489,9 +493,10 @@ V4_MANIFEST_KEYS = {
 #   - `_clock_anomaly`: added to any chained row written while the clock is off.
 # No other: `_raw` comes only with an envelope's raw bytes and
 # `_source_time_rejected` only with a producer-supplied time, and the seal has
-# neither. Same set as src/core/bundle-verify.ts.
+# neither. Same set as src/core/bundle-verify.ts. `delivery` is the optional
+# delivery record (Spec 077 FR-113); a planned bundle's seal carries it.
 SEAL_DATA_KEYS = {"subtype", "sealVersion", "exportId", "bundleVersion", "manifestSha256", "events", "description",
-                  "_ingest", "_clock_anomaly"}
+                  "delivery", "_ingest", "_clock_anomaly"}
 SEAL_EVENTS_KEYS = {"count", "bytes", "sha256", "headHash"}
 
 
@@ -1096,14 +1101,24 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             ev = d.get("events") if isinstance(d.get("events"), dict) else {}
             unknown = [k for k in d if k not in SEAL_DATA_KEYS]
             unknown_ev = [k for k in ev if k not in SEAL_EVENTS_KEYS]
-            if d.get("sealVersion") != SEAL_VERSION or unknown or unknown_ev:
-                extra = f" with field(s) {', '.join(unknown + unknown_ev)}" if unknown or unknown_ev else ""
+            # `delivery` (Spec 077 FR-113) is the optional record of what the
+            # export delivered. This verifier reads version 1 of it and no other.
+            delivery = d.get("delivery")
+            delivery_object = delivery if isinstance(delivery, dict) else None
+            delivery_unsupported = "delivery" in d and (delivery_object is None or delivery_object.get("v") != 1
+                                                        or isinstance(delivery_object.get("v"), bool))
+            if d.get("sealVersion") != SEAL_VERSION or unknown or unknown_ev or delivery_unsupported:
+                extra_fields = unknown + unknown_ev + (["delivery.v"] if delivery_unsupported else [])
+                extra = f" with field(s) {', '.join(extra_fields)}" if extra_fields else ""
                 unavailable.append(f"unsupported seal version {d.get('sealVersion')}{extra}")
             else:
                 if seal_row.get("id") in transformed:
                     seal_failures.append("the seal row is declared transformed")
                 if d.get("bundleVersion") != bundle_version:
                     seal_failures.append("bundle version differs from the sealed one")
+                if delivery_object is not None and (delivery_object.get("exportId") != d.get("exportId")
+                                                    or delivery_object.get("format") != "bundle"):
+                    seal_failures.append("the delivery record names another export")
                 manifest_checkable = not (unknown_manifest_keys or malformed)
                 if manifest_checkable and d.get("manifestSha256") != sealed_manifest_digest(manifest):
                     seal_failures.append("manifest differs from the one the export sealed")

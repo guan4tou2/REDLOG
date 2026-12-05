@@ -5,7 +5,7 @@ import path from 'path'
 import { initDB, closeDB } from '../src/core/db/index'
 import { takeExportSnapshot } from '../src/core/export-plan'
 import { queryCommandOutput, queryEventsPage } from '../src/core/db/events'
-import { getDoNotExportIds, toggleDoNotExport } from '../src/core/db/do-not-export'
+import { excludeRow, excludedAmong } from './helpers/operator-exclusion'
 import { insertFixtureRow } from './helpers/timeline-query-fixture'
 
 // Background output is stored as rows of its own and read back by the command
@@ -45,8 +45,8 @@ describe('queryCommandOutput', () => {
       data: { command_id: 'stream', subtype: 'command_end', output_streamed: true, command: 'tool' } })
     chunk('stream-chunk', 2, { command_id: 'stream', subtype: 'command_output', streamed: true, late: false, seq: 1, stdout: 'private' })
     expect(queryEventsPage({ excludeHousekeeping: true }).items.map(row => row.id)).toEqual(['end'])
-    toggleDoNotExport('end')
-    expect(getDoNotExportIds().has('stream-chunk')).toBe(true)
+    excludeRow('end')
+    expect(excludedAmong(['end', 'stream-chunk'])).toEqual(['end', 'stream-chunk'])
   })
 
   it('applies the export snapshot before deduplicating a later backdated resend', () => {

@@ -3,6 +3,7 @@ import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { directScope } from './helpers/delivered-fixtures'
 
 // v0.13.0 (docs/design/DESIGN-two-tier-chain.md §7 + §11.4): the bundle carries
 // both `events.jsonl` (chained tier) and `events_logged.jsonl`
@@ -36,6 +37,11 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   let outDir: string
   let operatorId: string
 
+  // `deliver` judges a row by the target ingest stamped on it and the scope the export is handed.
+  const ins = (type: string, data: Record<string, unknown>): void => {
+    events.insertEvent(type, { _ingest: { target_via: 'explicit' }, ...data }, { operatorId, targetId: 'example.test' })
+  }
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bundle-tier-'))
     outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bundle-tier-out-'))
@@ -51,11 +57,11 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   })
 
   it('bundle contains events.jsonl AND events_logged.jsonl', () => {
-    events.insertEvent('shell', { subtype: 'command_start', command: 'ls' }, { operatorId })
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'example.test' }, { operatorId })
-    events.insertEvent('scanner', { subtype: 'http_request_start', host: 'api.example.com', method: 'GET' }, { operatorId })
+    ins('shell', { subtype: 'command_start', command: 'ls' })
+    ins('dns', { subtype: 'dns_query', query_name: 'example.test' })
+    ins('scanner', { subtype: 'http_request_start', host: 'api.example.com', method: 'GET' })
 
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     expect(fs.existsSync(path.join(bundleDir, 'events.jsonl'))).toBe(true)
     expect(fs.existsSync(path.join(bundleDir, 'events_logged.jsonl'))).toBe(true)
 
@@ -72,13 +78,13 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   })
 
   it('manifest bundleVersion === 4 and tiers has correct counts', () => {
-    events.insertEvent('shell', { subtype: 'command_start', command: 'a' }, { operatorId })
-    events.insertEvent('shell', { subtype: 'command_end', command: 'a', duration_sec: 1 }, { operatorId })
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'x.test' }, { operatorId })
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'y.test' }, { operatorId })
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'z.test' }, { operatorId })
+    ins('shell', { subtype: 'command_start', command: 'a' })
+    ins('shell', { subtype: 'command_end', command: 'a', duration_sec: 1 })
+    ins('dns', { subtype: 'dns_query', query_name: 'x.test' })
+    ins('dns', { subtype: 'dns_query', query_name: 'y.test' })
+    ins('dns', { subtype: 'dns_query', query_name: 'z.test' })
 
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const manifest = JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf-8'))
     // v3 dropped quickmarks.json; v4 added the export seal. The tier split
     // is unchanged.
@@ -92,8 +98,8 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   })
 
   it('events_logged.jsonl rows have no chain columns', () => {
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'a.test' }, { operatorId })
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    ins('dns', { subtype: 'dns_query', query_name: 'a.test' })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const logged = fs.readFileSync(path.join(bundleDir, 'events_logged.jsonl'), 'utf-8')
       .split('\n').filter(Boolean)
       .map((l) => JSON.parse(l) as Record<string, unknown>)
@@ -114,7 +120,7 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
     // No events inserted → both tables empty. Bundle should still be
     // written; manifest.tiers should show 0/0 apart from the seal, which an
     // empty chain gets too; empty events_logged.jsonl.
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const manifest = JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf-8'))
     expect(manifest.tiers.chained).toBe(1)
     expect(manifest.chainHead).toBeNull()
@@ -124,7 +130,7 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   })
 
   it('bundle README explains the tier split', () => {
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const readme = fs.readFileSync(path.join(bundleDir, 'README.md'), 'utf-8')
     expect(readme).toContain('events.jsonl')
     expect(readme).toContain('events_logged.jsonl')
@@ -133,8 +139,8 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
   })
 
   it('bundle files entry lists events_logged.jsonl with sha256', () => {
-    events.insertEvent('dns', { subtype: 'dns_query', query_name: 'a.test' }, { operatorId })
-    const { outDir: bundleDir } = exportBundle('test-engagement', { outRoot: outDir })
+    ins('dns', { subtype: 'dns_query', query_name: 'a.test' })
+    const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const manifest = JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf-8'))
     const loggedFile = (manifest.files as Array<{ path: string; sha256: string; bytes: number }>)
       .find((f) => f.path === 'events_logged.jsonl')

@@ -35,6 +35,7 @@ const { getEventCount } = await import('../src/core/db/events')
 const { listBookmarks } = await import('../src/core/db/bookmarks')
 const { eventBus } = await import('../src/core/event-bus')
 const { insertEvent } = await import('../src/core/db/events')
+const { writeDeliveryMark } = await import('../src/core/delivery/marks')
 
 let projectDir: string
 let token: string
@@ -168,9 +169,13 @@ it.each([
   expect(r.json()).toEqual({ error: `Unknown field(s): ${fields}` })
 })
 
+/** The operator answers `deliver` for these rows: an unplaced row is withheld (FR-112), and a read leaves it out. */
+const answerRows = (...ids: string[]): void => { writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids } }, { engagementId: 'eng-1', operatorId: 'op-primary' }) }
+
 it('rejects unsupported search conditions and accepts literal text', async () => {
   const saved = await call('POST', '/api/events', JSON.stringify({ data: { command: 'sample status:500 log line' } }))
   expect(saved.status).toBe(201)
+  answerRows(saved.json().id)
   const search = (q: string) => call('GET', `/api/events/search?q=${encodeURIComponent(q)}`)
   const unsupported = await search('status:500')
   expect(unsupported.status).toBe(400)
@@ -181,6 +186,7 @@ it('rejects unsupported search conditions and accepts literal text', async () =>
   })
   // Any other word before a colon is text: credentials and host:port are searched for like this.
   const pair = await call('POST', '/api/events', JSON.stringify({ data: { command: 'grep root:x /etc/passwd' } }))
+  answerRows(pair.json().id)
   const pairHit = await search('root:x')
   expect(pairHit.status).toBe(200)
   expect(pairHit.json().events).toEqual(expect.arrayContaining([expect.objectContaining({ id: pair.json().id })]))
@@ -273,6 +279,7 @@ describe('POST /api/terminal/replay', () => {
       const rec = `rec-${name}`
       insertEvent('shell', { subtype: 'session_start', source: 'builtin-terminal', terminalId: 't1', recordingId: rec, castPath }, ids)
       const end = insertEvent('shell', { subtype: 'command_end', source: 'builtin-terminal', terminalId: 't1', recordingId: rec, command: `id ${name}`, duration_sec: 1, io: { off: 0, len: 200 } }, ids)!
+      answerRows(end.id)
       const r = await call('POST', '/api/terminal/replay', JSON.stringify({ eventId: end.id }))
       expect(r.body).not.toContain('OUTSIDE-CANARY')
       expect(r.status).toBe(403)

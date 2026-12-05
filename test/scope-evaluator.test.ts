@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import { classifyScope, evaluateScope, hostGroupOf, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
-import { isOutOfScope, scopeMaskReplacements } from '../src/core/scope-sanitize'
 
 describe('normalizeSubject', () => {
   it('lowercases', () => {
@@ -343,14 +342,13 @@ describe('loopback: 127.0.0.1, localhost and ::1 are one machine', () => {
     }
   })
 
-  // Point 5: export masking reads the same decision, so a host that is now in
-  // scope keeps its bytes. The control line keeps the assertion from passing
-  // because masking is off altogether.
-  it('does not mask localhost when 127.0.0.1 is in scope', () => {
+  // Point 5: delivery reads the same decision, so a host that is now in scope is
+  // delivered. The control line keeps the assertion from passing because
+  // everything is in scope.
+  it('places localhost in scope when 127.0.0.1 is in scope', () => {
     const scope = { targets: ['127.0.0.1'], excludeTargets: [] }
-    expect(isOutOfScope('localhost', scope)).toBe(false)
-    expect(scopeMaskReplacements({ output: 'secret' }, 'localhost', scope)).toBeNull()
-    expect(isOutOfScope('example.com', scope)).toBe(true)
+    expect(classifyScope('localhost', scope).distance).toBe('in_scope')
+    expect(classifyScope('example.com', scope).distance).not.toBe('in_scope')
   })
 })
 

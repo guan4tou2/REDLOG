@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession, answerPendingInDialog } from './helpers'
 
 // The evidence readers (HTTP history, Search/Activity, Transcript, filtered
 // export, scope) driven from seeded projects. One Electron launch for the file;
@@ -572,6 +572,7 @@ test.describe('filtered-export', () => {
      await expect(page.getByTestId('export-preview-subset')).toContainText('needle')
      await page.getByLabel(otherLabel,{exact:true}).selectOption('json')
      await expect(page.getByTestId('export-projection-notice')).toBeVisible()
+     await answerPendingInDialog(page)
      await expect(page.getByTestId('export-confirm')).toBeEnabled()
      // A matching event received after the operator saw the preview must not
      // enter the confirmed artifact, even though it appears in the live search.

@@ -1,16 +1,30 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Worker, MessageChannel } from 'node:worker_threads'
 import type { ExportTask, ExportTaskResult } from '../../core/export-task'
 import { writeExportSeal } from '../../core/bundle-export'
 
-export type ExportTaskRunner = (task: ExportTask, isAllowed?: (completed?: boolean) => boolean) => Promise<ExportTaskResult>
+/** What a json / ndjson / timeline / HAR export hands over before the file is
+ *  published: the SHA-256 of the staged file. */
+export type BeforePublish = (artifact: { sha256: string }) => void
+
+export type ExportTaskRunner = (task: ExportTask, isAllowed?: (completed?: boolean) => boolean, beforePublish?: BeforePublish) => Promise<ExportTaskResult>
+
+function sha256OfFile(file: string): string {
+  const hash = createHash('sha256')
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(1 << 20)
+    for (let n = fs.readSync(fd, buffer, 0, buffer.length, null); n > 0; n = fs.readSync(fd, buffer, 0, buffer.length, null)) hash.update(buffer.subarray(0, n))
+  } finally { fs.closeSync(fd) }
+  return hash.digest('hex')
+}
 
 /** Only plan metadata crosses back into main. Payloads and expensive bundle/HAR
  * work stay in a read-only worker; unpublished outputs belong to one private
  * staging directory until the main thread rechecks current project/policy. */
-export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => true) => {
+export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => true, beforePublish) => {
   const outDir = input.kind === 'plan' || input.kind === 'validate' || input.kind === 'logged-digest' ? null
     : input.kind === 'bundle' || input.kind === 'direct-bundle' ? input.options.outRoot : input.outDir
   let stagedFd: number | undefined
@@ -48,9 +62,10 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
     const task: ExportTask = input.kind === 'bundle' || input.kind === 'direct-bundle' ? { ...input, options: { ...input.options, outRoot: stage } }
       : input.kind === 'har' ? { ...input, outDir: stage! }
       : input.kind === 'events' ? { ...input, outDir: stage!, ...stagedEventFile() } : input
-    // A bundle's seal is the one chained row an export writes. The worker's
-    // database is read-only, so it asks here and blocks until the row comes
-    // back on `sealChannel` (export-worker.ts).
+    // A bundle's seal is the one chained row the worker asks main for. The
+    // worker's database is read-only, so it asks here and blocks until the row
+    // comes back on `sealChannel` (export-worker.ts). A json / ndjson / timeline
+    // / HAR export is sealed here too, but by `beforePublish`, not by the worker.
     const sealChannel = new MessageChannel()
     const sealSignal = new SharedArrayBuffer(4)
     channel = sealChannel
@@ -89,6 +104,14 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
     const artifact = path.resolve(reply.artifactPath)
     const relative = path.relative(stage, artifact)
     if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || fs.lstatSync(artifact).isSymbolicLink()) throw new Error('Invalid export artifact path')
+    // Sealed after the completion checks above and before anything is published
+    // (Spec 077 S19 a): a seal that cannot be written fails the export and the
+    // `finally` removes the stage; a publication that fails after it leaves the
+    // row, which is not undone.
+    if (beforePublish && (input.kind === 'events' || input.kind === 'har')) {
+      if (!isAllowed()) throw new Error('project-changed')
+      beforePublish({ sha256: sha256OfFile(artifact) })
+    }
     if (input.kind === 'events') {
       // Same names the in-process writer used: second-resolution timestamp, a
       // numeric suffix on collision, and never a name an earlier export's

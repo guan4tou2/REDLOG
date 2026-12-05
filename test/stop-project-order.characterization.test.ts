@@ -81,10 +81,25 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
     const at = (s: string): number => calls.findIndex((c) => c.startsWith(s))
     expect(at('initDB(')).toBeLessThan(at('bindDBEngagement('))
     expect(at('bindDBEngagement(')).toBeLessThan(at('  apply.step wifiName'))
+    // The old do-not-export marks move onto the chain once the engagement is
+    // bound and before the project's resources start (Spec 077 ruling 31).
+    expect(at('bindDBEngagement(')).toBeLessThan(at('carryOverDoNotExport('))
+    expect(at('carryOverDoNotExport(')).toBeLessThan(at('openHudPrefs('))
     expect(at('  apply.step agentTailer')).toBeLessThan(at('configureApi('))
     expect(at('configureApi(')).toBeLessThan(at('onApiProjectOpen('))
     expect(at('writeSpoolIdentity(')).toBeGreaterThan(at('onApiProjectOpen('))
     expect(calls.at(-1)).toBe('projectRuntime.activate(<projectRuntime.begin()>)')
+  })
+
+  it('the carry-over call is in its own try, after bindDBEngagement and before startProjectResources, and does not fail the open', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.ts'), 'utf8')
+    const from = source.indexOf('bindDBEngagement(config.engagement.id)')
+    const to = source.indexOf('startProjectResources(project, projectDir, config, opening)', from)
+    expect(from).toBeGreaterThan(-1)
+    expect(to).toBeGreaterThan(from)
+    const between = source.slice(from, to)
+    expect(between).toMatch(/try \{[\s\S]*carryOverDoNotExport\([\s\S]*\} catch \([a-zA-Z]+\) \{[\s\S]*noteDbError\('delivery-carry-over'/)
+    expect(between).not.toContain('throw')
   })
 
   it('the open sequence hooks run at the places OPEN_SEQUENCE gives them', () => {

@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { idListSha256, recordDelivery, type ChainHead } from '../../src/core/delivery/record'
+import { deliveryBasis, deliveryRecord, idListSha256, recordDelivery, type ChainHead } from '../../src/core/delivery/record'
 import type { DeliverySummary } from '../../src/core/delivery/deliver'
 
 const SHA256_OF_NOTHING = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
@@ -187,5 +187,25 @@ describe('`recordDelivery`: the record shares no mutable state with its inputs',
     const before = JSON.stringify(s)
     expect(recordDelivery(loaded(), s)).toEqual(recordDelivery(loaded(), s))
     expect(JSON.stringify(s)).toBe(before)
+  })
+})
+
+describe('`deliveryRecord`: the two halves with what the caller knows', () => {
+  const parts = { exportId: 'export-1', at: '2026-12-04T00:00:00.000Z', format: 'json', destination: 'folder' as const }
+
+  it('is the two halves of `recordDelivery` under `v` 1 and the caller\'s own fields', () => {
+    const { basis, result } = recordDelivery(loaded(), summary())
+    expect(deliveryRecord(parts, loaded(), summary())).toEqual({ v: 1, ...parts, basis, result })
+  })
+
+  it('leaves `artifactSha256` out of `result` unless it is given, and puts it inside `result` when it is', () => {
+    expect(deliveryRecord(parts, loaded(), summary()).result).not.toHaveProperty('artifactSha256')
+    const withFile = deliveryRecord({ ...parts, artifactSha256: 'f'.repeat(64) }, loaded(), summary())
+    expect(withFile.result.artifactSha256).toBe('f'.repeat(64))
+    expect(withFile).not.toHaveProperty('artifactSha256')
+  })
+
+  it('`deliveryBasis` is the record\'s basis', () => {
+    expect(deliveryBasis(loaded())).toEqual(deliveryRecord(parts, loaded(), summary()).basis)
   })
 })

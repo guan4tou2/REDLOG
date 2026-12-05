@@ -1,4 +1,4 @@
-import { runExportTask, type ExportTaskRunner } from '../services/export-runner'
+import { runExportTask, type BeforePublish, type ExportTaskRunner } from '../services/export-runner'
 import { dialog, shell, type IpcMain } from 'electron'
 import { RecentExportStore } from '../services/recent-export'
 import type { ExportDelivery } from '../../core/export-delivery'
@@ -11,10 +11,11 @@ import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { getProjectDir, getReadonlyDB } from '../../core/db/index'
 import { createHash } from 'node:crypto'
 import type { EventFileMetadata } from '../../core/export-events-file'
-import { ExportPlanRegistry, fingerprintValue, planSelectsAny, type ExportPlan, type ExportRequest } from '../../core/export-plan'
-import { getDoNotExportIds } from '../../core/db/do-not-export'
+import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
+import { deliveryMarkSince, isExcluded, writeAnswerMarks, writeDeliveryMark } from '../../core/delivery/marks'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
+import { sealExportedFile } from '../../core/export-file-seal'
 
 function sanitizationRevision(): string {
   const hash = createHash('sha256')
@@ -22,17 +23,17 @@ function sanitizationRevision(): string {
   return hash.digest('hex')
 }
 
-async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, plans: ExportPlanRegistry, runTask: ExportTaskRunner): Promise<ExportPlan> {
+async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, splitGroups: string[], plans: ExportPlanRegistry, runTask: ExportTaskRunner): Promise<ExportPlan> {
   const project = ctx.getActiveProject()
   if (!project) throw new Error('no-active-project')
   const revision = sanitizationRevision()
-  const result = await runTask({ kind: 'plan', project, request: rawRequest }, () => ctx.getActiveProject()?.id === project.id)
+  const result = await runTask({ kind: 'plan', project, request: rawRequest, splitGroups }, () => ctx.getActiveProject()?.id === project.id)
   if (!('plan' in result)) throw new Error('Invalid export plan result')
   const plan = result.plan
   if (ctx.getActiveProject()?.id !== project.id) throw new Error('project-changed')
   if (sanitizationRevision() !== revision) throw new Error('source-unavailable')
   if (fingerprintValue(loadConfig(getProjectPath(project))) !== plan.policyFingerprint) throw new Error('policy-changed')
-  if (planSelectsAny(plan, getDoNotExportIds())) throw new Error('policy-changed')
+  if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
   plans.put(plan)
   return plan
 }
@@ -42,11 +43,15 @@ async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, pla
 // only say whether masking was on, which is a policy, not the scope — and it
 // filled the gap with `hasScope: false`, a value it had simply made up.
 // `selectedEventIds` and the digests stay behind; the renderer confirms by
-// planId and never needs them.
+// planId and never needs them. The question groups go without their ids: an
+// answer names a group by key and main looks its rows up in the plan.
 function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
   'id' | 'fingerprint' | 'expiresAt' | 'request' | 'snapshot' | 'capabilities' | 'counts' | 'scopeSnapshot'
-  | 'scopeFile' | 'scopeFileState' | 'attachments'> {
+  | 'scopeFile' | 'scopeFileState' | 'attachments'> & {
+  questions: Array<{ key: string; count: number; sessions: number; hint: string | null }>
+} {
   return {
+    questions: plan.questions.map((q) => ({ key: q.key, count: q.ids.length, sessions: q.sessions, hint: q.hint })),
     attachments: plan.attachments,
     id: plan.id,
     fingerprint: plan.fingerprint,
@@ -79,6 +84,49 @@ export function registerDataExportIpc(
   // can be named as an export destination.
   const approvedDestinations = new Set<string>()
 
+  // The inspector's 「不匯出」 toggle (ruling 28): on writes a `withhold` mark for
+  // the row, off writes a `clear`. The reply is the state the marks now give,
+  // not the one asked for; null when nothing was written.
+  ipcMain.handle('delivery:setExcluded', (_e, eventId: unknown, excluded: unknown) => {
+    const engagementId = ctx.getCurrentEngagementId()
+    const operatorId = ctx.getCurrentOperatorId()
+    if (!ctx.getActiveProject() || !engagementId || !operatorId
+      || typeof eventId !== 'string' || eventId === '' || typeof excluded !== 'boolean') return null
+    try {
+      writeDeliveryMark({
+        decision: excluded ? 'withhold' : 'clear',
+        reason: 'operator-excluded',
+        selector: { t: 'ids', ids: [eventId] }
+      }, { engagementId, operatorId })
+      return isExcluded(eventId)
+    } catch {
+      return null
+    }
+  })
+
+  // The operator's answer to one question group of a resolved plan (FR-026).
+  // The plan is read, not claimed: it is stale now (`deliveryMarkSince`), and
+  // the dialog resolves a new one.
+  ipcMain.handle('delivery:answer', (_e, input: unknown) => {
+    const project = ctx.getActiveProject()
+    const engagementId = ctx.getCurrentEngagementId()
+    const operatorId = ctx.getCurrentOperatorId()
+    const { planId, key, decision } = (input ?? {}) as { planId?: unknown; key?: unknown; decision?: unknown }
+    if (!project || !engagementId || !operatorId || typeof planId !== 'string' || typeof key !== 'string'
+      || (decision !== 'deliver' && decision !== 'withhold')) return { ok: false as const, error: 'invalid-request' }
+    const peeked = exportPlans.peek(planId, project.id)
+    if (!peeked.ok) return peeked
+    const group = peeked.plan.questions.find((q) => q.key === key)
+    if (!group) return { ok: false as const, error: 'unknown-group' }
+    const marks = writeAnswerMarks(group.ids, decision, { engagementId, operatorId })
+    return marks === null ? { ok: false as const, error: 'refused' } : { ok: true as const, marks }
+  })
+
+  ipcMain.handle('delivery:isExcluded', (_e, eventId: unknown) => {
+    if (!ctx.getActiveProject() || typeof eventId !== 'string' || eventId === '') return false
+    try { return isExcluded(eventId) } catch { return false }
+  })
+
   ipcMain.handle('data:exportDestination', () => {
     const project = ctx.getActiveProject()
     return project ? defaultExportDir(getProjectPath(project)) : null
@@ -93,9 +141,11 @@ export function registerDataExportIpc(
     approvedDestinations.add(dir)
     return dir
   })
-  ipcMain.handle('data:resolveExportPlan', async (_e, request: ExportRequest) => {
+  ipcMain.handle('data:resolveExportPlan', async (_e, request: ExportRequest, options?: { splitGroups?: unknown }) => {
+    const splitGroups = Array.isArray(options?.splitGroups) && options.splitGroups.every((key) => typeof key === 'string')
+      ? options.splitGroups as string[] : []
     try {
-      return { ok: true as const, plan: exportPlanPreview(await resolveExportPlan(ctx, request, exportPlans, runTask)) }
+      return { ok: true as const, plan: exportPlanPreview(await resolveExportPlan(ctx, request, splitGroups, exportPlans, runTask)) }
     } catch (error) {
       return { ok: false as const, error: (error as Error)?.message ?? String(error) }
     }
@@ -133,7 +183,7 @@ export function registerDataExportIpc(
     // test that fails once in fourteen needs to know which of the three
     // source-unavailable checks it was (#344).
     try {
-      if (planSelectsAny(plan, getDoNotExportIds())) return { ok: false as const, error: 'policy-changed', check: 'do-not-export' }
+      if (deliveryMarkSince(plan.snapshot)) return { ok: false as const, error: 'policy-changed', check: 'delivery-mark' }
       const checked = await runTask({ kind: 'validate', project, plan }, () => ctx.getActiveProject()?.id === project.id)
       if (!('validation' in checked)) throw new Error('Invalid export validation result')
       if (!checked.validation.ok) return checked.validation
@@ -143,15 +193,27 @@ export function registerDataExportIpc(
       const deliveryAllowed = (completed = false) => {
         if (ctx.getActiveProject()?.id !== project.id) return false
         if (!completed) return true
-        if (planSelectsAny(plan, getDoNotExportIds())) throw new Error('policy-changed')
+        if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
         if (fingerprintValue(loadConfig(getProjectPath(project))) !== plan.policyFingerprint) throw new Error('policy-changed')
         if (sanitizationRevision() !== redactionRevision) throw new Error('source-unavailable')
         return true
       }
+      // The engagement the seal row is written under, for a bundle and for the
+      // record of a file export alike.
+      const engagementId = loadConfig(getProjectPath(project)).engagement.id
+      // The record of a json, ndjson, timeline or HAR export (ruling 25): the
+      // runner calls this once the file is complete and checked, before it is
+      // published.
+      const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(
+        engagementId,
+        { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
+        { chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope },
+        plan.delivery
+      )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
       // written inside the read-only worker; only the artifact path comes back.
       const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline', metadata: EventFileMetadata | null): Promise<string> => {
-        const result = await runTask({ kind: 'events', project, plan, format, metadata, outDir: destination.dir }, deliveryAllowed)
+        const result = await runTask({ kind: 'events', project, plan, format, metadata, outDir: destination.dir }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid export result')
         return result.artifactPath
       }
@@ -162,13 +224,12 @@ export function registerDataExportIpc(
       } else if (plan.request.format === 'ndjson') {
         artifactPath = await deliverEvents('ndjson', null)
       } else if (plan.request.format === 'bundle') {
-        const cfg = loadConfig(getProjectPath(project))
-        const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: cfg.engagement.id, options: {
+        const result = await runTask({ kind: 'bundle', project, approvedPlan: plan, engagementId, options: {
           scope: plan.scopeSnapshot,
-          maskOutOfScope: plan.request.maskOutOfScope,
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+          delivery: { summary: plan.delivery, chainHead: plan.chainHead },
           excludeAttachments: new Set(plan.request.excludeAttachments),
           attachments: plan.attachments,
           outRoot: destination.dir
@@ -180,10 +241,8 @@ export function registerDataExportIpc(
         const result = await runTask({ kind: 'har', project, approvedPlan: plan, outDir: destination.dir, options: {
           ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),
           snapshot: plan.snapshot,
-          scope: plan.scopeSnapshot,
-          includeEventIds: new Set(plan.selectedEventIds),
-          doNotExportIds: new Set()
-        } }, deliveryAllowed)
+          includeEventIds: new Set(plan.selectedEventIds)
+        } }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid HAR result')
         artifactPath = result.artifactPath
       } else if (plan.request.format === 'timeline') {

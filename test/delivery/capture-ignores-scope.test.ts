@@ -67,7 +67,6 @@ const CAPTURE_PATH = [
 /** Every name bound from these modules is watched. */
 const WATCHED_MODULES = [
   'src/core/scope-evaluator.ts',
-  'src/core/scope-sanitize.ts',
   'src/core/alert/scope-signal.ts'
 ]
 
@@ -97,7 +96,25 @@ const BASELINE: Binding[] = [
     file: 'src/core/api-server.ts',
     name: 'snapshotScope',
     from: 'src/core/config.ts',
-    reason: 'exportScopePolicy() for the export routes; not on the POST /api/events or POST /api/marker path. Goes away when the API exits go through deliver() (T016).'
+    reason: 'exportScopePolicy() for the export routes and the five reads; not on the POST /api/events or POST /api/marker path.'
+  },
+  {
+    file: 'src/core/api-server.ts',
+    name: 'deliver',
+    from: 'src/core/delivery/deliver.ts',
+    reason: 'called in the route blocks of the five API reads (T016), after the rows were read; the write routes (POST /api/events, /api/marker) never reach it.'
+  },
+  {
+    file: 'src/core/api-server.ts',
+    name: 'requestForRows',
+    from: 'src/core/delivery/read-answer.ts',
+    reason: 'builds the delivery request for rows a read already fetched; used only by the five API reads.'
+  },
+  {
+    file: 'src/core/api-server.ts',
+    name: 'collectDelivery',
+    from: 'src/core/delivery/read-answer.ts',
+    reason: 'drains what deliver yields into the read answer; used only by the five API reads.'
   }
 ]
 

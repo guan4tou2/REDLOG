@@ -61,12 +61,15 @@ function call(method: string, url: string): Promise<{ status: number; json: () =
     handler!(req, res)
   })
 }
+// `deliver` judges a row by the target ingest stamped on it and the project's
+// scope (`config.yaml`, written in beforeAll): these rows name example.test.
+const STAMP = { _ingest: { target_via: 'explicit' } }
 function logged(id: string): void {
-  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at)
-    VALUES (?,?,'eng','s','op-primary','scanner','http_request_start','host',?,?)`).run(id, Date.now(), JSON.stringify({ subtype: 'http_request_start', url: `http://example.test/${id}` }), Date.now())
+  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,target_id,data,created_at)
+    VALUES (?,?,'eng','s','op-primary','scanner','http_request_start','host','example.test',?,?)`).run(id, Date.now(), JSON.stringify({ ...STAMP, subtype: 'http_request_start', url: `http://example.test/${id}` }), Date.now())
 }
 function chained(command: string): string {
-  return events.insertEvent('shell', { subtype: 'command_start', command }, { engagementId: 'eng', operatorId: 'op-primary' })!.id
+  return events.insertEvent('shell', { ...STAMP, subtype: 'command_start', command }, { engagementId: 'eng', operatorId: 'op-primary', targetId: 'example.test' })!.id
 }
 function lines(file: string): Array<Record<string, unknown>> {
   return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
@@ -94,6 +97,7 @@ const API_DOOR = { door: 'legacy-api', producer: 'legacy', auth: 'bearer' }
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-apibundle-db-'))
   initDB(dir)
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng', 'scope:', '  targets:', '    - example.test'].join('\n'))
   ops.createOperator({ id: 'op-primary', name: 'Primary', token: ops.generateToken(), isPrimary: true })
   for (let i = 0; i < 4; i++) chained(`echo ${i}`)
   for (let i = 0; i < 5; i++) logged(`logged-${i}`)
@@ -177,6 +181,15 @@ describe('POST /api/export/bundle', () => {
     expect(exportStamps(outDir)).toEqual([
       expect.objectContaining({ subtype: 'logged_tier_digest', ...API_DOOR }), expect.objectContaining({ subtype: 'export_sealed', ...API_DOOR })])
 
+    // Ruling 29: the seal of an API bundle carries FR-113's record, destination
+    // `api`, with no artifact digest (the seal is inside the bundle), and both
+    // verifiers accept a seal that has one.
+    const seal = JSON.parse(sealRow.data as string) as { exportId: string; delivery: { exportId: string; result: Record<string, unknown> } }
+    expect(seal.delivery).toMatchObject({ v: 1, exportId: seal.exportId, format: 'bundle', destination: 'api' })
+    expect(seal.delivery.result).not.toHaveProperty('artifactSha256')
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    expect(verifyBundleDir(outDir, { hashOnly: true }).seal).toBe('sealed')
+
     if (python) {
       const v = spawnSync(python, [path.resolve('tools/redlog-verify.py'), '--hash-only', outDir], { encoding: 'utf8' })
       expect(v.status, v.stdout + v.stderr).toBe(0)
@@ -212,7 +225,7 @@ describe('POST /api/export/bundle', () => {
     }
   }, 60_000)
 
-  it('drops personal flows from HAR and worker bundles unless they are in scope', async () => {
+  it('leaves personal flows out of HAR and worker bundles unless they are in scope', async () => {
     const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
     const personal = 'personal.export.test', work = 'work.export.test'
     saveConfig(dir, { ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, targets: [work], personalDomains: ['*.export.test'] } })
@@ -220,7 +233,7 @@ describe('POST /api/export/bundle', () => {
       const ids = new Map<string, string>()
       for (const targetId of [personal, work]) {
         const row = events.insertEvent('scanner', {
-          subtype: 'http_request_start', flow_id: targetId, method: 'GET', url: `https://${targetId}/request`
+          ...STAMP, subtype: 'http_request_start', flow_id: targetId, method: 'GET', url: `https://${targetId}/request`
         }, { targetId, engagementId: 'eng', operatorId: 'op-primary' })
         expect(row).not.toBeNull()
         ids.set(targetId, row!.id)
@@ -237,7 +250,9 @@ describe('POST /api/export/bundle', () => {
       const exported = lines(path.join(outDir, 'events_logged.jsonl')).map(row => row.id)
       expect(exported).not.toContain(ids.get(personal))
       expect(exported).toContain(ids.get(work))
-      expect(manifest).toMatchObject({ personalDropped: 1, evidence: { kind: 'projection' } })
+      // The bundle no longer counts personal rows: they are out of scope, and
+      // the delivery leaves out-of-scope rows out.
+      expect(manifest).toMatchObject({ personalDropped: 0, evidence: { kind: 'projection' } })
     } finally { fs.rmSync(path.join(dir, 'config.yaml'), { force: true }) }
   }, 60_000)
 

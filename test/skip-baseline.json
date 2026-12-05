@@ -1,7 +1,7 @@
 {
   "$comment": "Skipped Vitest cases per CI unit leg, checked by scripts/verify-skip-baseline.mjs after Vitest. More skipped cases than skippedCases, or skips in a file not listed under skippedFiles, fails the leg; so does any skip in a mustRun file. Fewer prints a notice: lower the numbers in the same change. Counts start from main run 43160639864 (2026-11-12), minus csp-production's 3 cases, which run now that CI builds before Vitest.",
   "linux": {
-    "skippedCases": 31,
+    "skippedCases": 30,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -26,7 +26,7 @@
     }
   },
   "darwin": {
-    "skippedCases": 35,
+    "skippedCases": 34,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -52,7 +52,7 @@
     }
   },
   "win32": {
-    "skippedCases": 821,
+    "skippedCases": 819,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",

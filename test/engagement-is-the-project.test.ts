@@ -144,12 +144,14 @@ describe('a project whose config names no engagement of its own is its project i
 })
 
 describe('the rows a `default` project already holds', () => {
+  // `deliver` judges a row by the target ingest stamped on it and the scope the export is handed.
+  const STAMP = { _ingest: { target_via: 'explicit' } }
   const OLD = 3
   function seedOld(dir: string): Array<Record<string, unknown>> {
     initDB(dir); bindDBEngagement('default')
     ops.createOperator({ id: 'op', name: 'op', token: ops.generateToken(), isPrimary: true })
     getDB().transaction(() => {
-      for (let i = 0; i < OLD; i++) events.insertEvent('shell', { subtype: 'command_start', command: `old-${i}` }, { operatorId: 'op' })
+      for (let i = 0; i < OLD; i++) events.insertEvent('shell', { ...STAMP, subtype: 'command_start', command: `old-${i}` }, { operatorId: 'op', targetId: 'client.example' })
     })()
     const rows = getDB().prepare('SELECT * FROM events ORDER BY rowid').all() as Array<Record<string, unknown>>
     closeDB()
@@ -162,7 +164,7 @@ describe('the rows a `default` project already holds', () => {
     expect(before.filter((r) => r.engagement_id === 'default').length).toBeGreaterThanOrEqual(OLD)
 
     expect(open(dir)).toBe('gamma-m1x2')
-    const fresh = events.insertEvent('shell', { subtype: 'command_start', command: 'new' }, { operatorId: 'op' })!
+    const fresh = events.insertEvent('shell', { ...STAMP, subtype: 'command_start', command: 'new' }, { operatorId: 'op', targetId: 'client.example' })!
     expect(fresh.engagementId).toBe('gamma-m1x2')
 
     const after = getDB().prepare('SELECT * FROM events ORDER BY rowid').all() as Array<Record<string, unknown>>
@@ -173,7 +175,7 @@ describe('the rows a `default` project already holds', () => {
     expect(chain.ok, chain.brokenReason ?? '').toBe(true)
     expect(chain.walked).toBe(after.length)
 
-    const bundle = exportBundle('gamma-m1x2', { outRoot: path.join(root, 'out'), scope: { targets: [], excludeTargets: [] } }).outDir
+    const bundle = exportBundle('gamma-m1x2', { outRoot: path.join(root, 'out'), scope: { targets: ['client.example'], excludeTargets: [] } }).outDir
     const delivered = fs.readFileSync(path.join(bundle, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>)
     for (const r of before) expect(delivered.find((d) => d.id === r.id)).toMatchObject({ engagement_id: 'default', hash: r.hash })
     expect(delivered.find((d) => d.id === fresh.id)).toMatchObject({ engagement_id: 'gamma-m1x2' })

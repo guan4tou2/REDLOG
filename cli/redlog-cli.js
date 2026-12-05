@@ -92,6 +92,11 @@ function request(method, path, body) {
   })
 }
 
+// The count line says how many rows the delivery policy kept out of an answer.
+function withheldNote(data) {
+  return data.excluded > 0 ? ` (${data.excluded} withheld by the delivery policy)` : ''
+}
+
 function parseArgs(args) {
   const flags = {}
   const positional = []
@@ -205,7 +210,7 @@ Examples:
       const limit = flags.limit || 20
       const res = await request('GET', `/api/events/search?q=${encodeURIComponent(query)}&limit=${limit}`)
       if (res.status === 200) {
-        console.log(`${res.data.count} results for "${query}":`)
+        console.log(`${res.data.count} results for "${query}"${withheldNote(res.data)}:`)
         for (const e of res.data.events) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           const target = e.targetId ? ` → ${e.targetId}` : ''
@@ -225,7 +230,7 @@ Examples:
       if (flags.target) params.set('target_id', flags.target)
       const res = await request('GET', `/api/events?${params}`)
       if (res.status === 200) {
-        console.log(`${res.data.count} events:`)
+        console.log(`${res.data.count} events${withheldNote(res.data)}:`)
         for (const e of res.data.events.slice(0, 30)) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
