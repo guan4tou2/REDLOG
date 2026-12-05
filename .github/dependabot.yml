@@ -34,6 +34,14 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: node-pty
         update-types: ["version-update:semver-major"]
+      # TypeScript 7.0 ships without the JavaScript compiler API. Two scripts
+      # (scripts/verify-architecture.mjs, scripts/module-state.mjs) and fourteen
+      # files under test/ import it from `typescript`, so the bump fails
+      # `verify:architecture` before Vitest starts. A new and different API
+      # arrives with 7.1; until those files move to it, a major bump stays a
+      # deliberate manual upgrade. Minor and patch updates still arrive.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   # Workflow action versions (actions/checkout@v5 and the like).
   - package-ecosystem: github-actions
