@@ -51,7 +51,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `events` | append-only、hash chain 的證據事件；不改歷史 hash inputs |
 | `events_logged` | 較高流量的 logged tier，與 chained tier 一起納入查詢／固定選取；不能假裝每列都上鏈 |
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
-| `sanitized_events`／`do_not_export` | 交付轉換與排除政策，保留原件 |
+| `sanitized_events` | 交付時的遮蔽替代值，保留原件。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `bookmarks`／`event_notes` | 可編輯的私有書籤／註記，不能與原始 Event 混為同一證據承諾 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 

@@ -8,7 +8,7 @@ import { initDB, closeDB, getDB, bindDBEngagement } from '../src/core/db/index'
 import { runExportTask } from '../src/main/services/export-runner'
 import type { ExportTask } from '../src/core/export-task'
 import type { ProjectMeta } from '../src/core/project-manager'
-import { takeExportSnapshot, type ExportPlan } from '../src/core/export-plan'
+import type { ExportPlan } from '../src/core/export-plan'
 import { buildExportPlan } from '../src/core/export-planning'
 
 let dir: string, project: ProjectMeta
@@ -16,15 +16,20 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-real-worker-'))
   initDB(dir); bindDBEngagement('p')
   project = { id: 'p', name: 'worker', path: dir, createdAt: 1, lastOpened: 1 }
-  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at)
-    VALUES ('request',1,'p','s','op','scanner','http_request_start','host',?,1)`).run(JSON.stringify({ subtype: 'http_request_start', flow_id: 'flow', url: 'http://example.test/', method: 'GET' }))
+  // The planned path asks `deliver()`: the row carries the stamp it reads a
+  // target from, and the project's scope covers that target.
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: p', 'scope:', '  targets:', '    - example.test'].join('\n'))
+  getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,target_id,data,created_at)
+    VALUES ('request',1,'p','s','op','scanner','http_request_start','host','example.test',?,1)`).run(JSON.stringify({ subtype: 'http_request_start', _ingest: { target_via: 'explicit' }, flow_id: 'flow', url: 'http://example.test/', method: 'GET' }))
   fs.rmSync(path.join(dir, 'screenshots'), { recursive: true, force: true })
   getDB().pragma('wal_checkpoint(TRUNCATE)')
 })
 afterEach(() => { closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 const digest = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 function har(): ExportTask {
-  return { kind: 'har', project, outDir: path.join(dir, 'exports'), options: { snapshot: takeExportSnapshot(), includeEventIds: new Set(['request']) } }
+  // The HAR carries the plan's delivery summary, so the task has the approved plan.
+  const plan = buildExportPlan(project, { format: 'har' })
+  return { kind: 'har', project, approvedPlan: plan, outDir: path.join(dir, 'exports'), options: { snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds) } }
 }
 it('runs the production worker read-only, publishes complete HAR and removes its private staging directory', async () => {
   const before = digest(path.join(dir, 'timeline.db'))
@@ -76,7 +81,9 @@ it('delivers an event file from the worker under the timestamped name and leaves
   const result = await runExportTask(events())
   if (!('artifactPath' in result)) throw new Error('artifact missing')
   expect(path.basename(result.artifactPath)).toMatch(/^redlog-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d(-\d+)?\.ndjson$/)
-  expect(JSON.parse(fs.readFileSync(result.artifactPath, 'utf8').trim()).id).toBe('request')
+  const lines = fs.readFileSync(result.artifactPath, 'utf8').trim().split('\n')
+  expect(JSON.parse(lines[0]).id).toBe('request')
+  expect(JSON.parse(lines.at(-1)!)._delivery.delivered).toBe(1)
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([path.basename(result.artifactPath)])
   const again = await runExportTask(events())
   if (!('artifactPath' in again)) throw new Error('artifact missing')
@@ -92,9 +99,9 @@ it('refuses an event file when the approved row count no longer matches', async 
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
 })
 // The planned bundle path (Export menu → data:executeExportPlan). The worker's
-// database is read-only and its snapshot is fixed, so the seal — the one
-// chained row an export writes — is inserted here, on main, at the worker's
-// request, and comes back as the bundle's last line.
+// database is read-only and its snapshot is fixed, so the seal — the chained row
+// a bundle export writes — is inserted here, on main, at the worker's request,
+// and comes back as the bundle's last line.
 it('seals a planned bundle built in the production worker, through main, and the recipient verifier accepts it', async () => {
   const before = (getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n
   const plan = buildExportPlan(project, { format: 'bundle' })
@@ -104,12 +111,19 @@ it('seals a planned bundle built in the production worker, through main, and the
   const result = await runExportTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: 'p', options: {
     snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds), attachments: plan.attachments,
     exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead },
     outRoot: path.join(dir, 'exports')
   }, attachmentDigest: plan.attachmentDigest })
   if (!('artifactPath' in result)) throw new Error('artifact missing')
   const lines = fs.readFileSync(path.join(result.artifactPath, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   const seal = lines.at(-1)
   expect(JSON.parse(seal.data).subtype).toBe('export_sealed')
+  // The planned bundle's seal carries the delivery record (ruling 26): the plan's
+  // own digests, the bundle's own export id, and no digest of a file outside it.
+  const sealed = JSON.parse(seal.data)
+  expect(sealed.delivery).toMatchObject({ v: 1, exportId: sealed.exportId, format: 'bundle', destination: 'folder',
+    result: { selectedIdsSha256: plan.delivery.selectedIdsSha256, stubIdsSha256: plan.delivery.stubIdsSha256 } })
+  expect(sealed.delivery.result).not.toHaveProperty('artifactSha256')
   expect(lines.map((r) => r.id)).not.toContain(late.id)
   // Main wrote exactly the seal (and the late row); the worker wrote nothing.
   expect((getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n).toBe(before + 2)
@@ -130,4 +144,62 @@ it('cancels a running event file after project switch and refuses it on a comple
   try { await expect(running).rejects.toThrow('project-changed') } finally { clearInterval(pulse) }
   await expect(runExportTask(events(), completed => { if (completed) throw new Error('policy-changed'); return true })).rejects.toThrow('policy-changed')
   expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+
+// A bundle that wrote other rows than the plan's summary names is refused before
+// its seal is written (ruling 26): the record never says more than what left.
+it('refuses a planned bundle whose written rows are not the ones the plan\'s summary names, and seals nothing', async () => {
+  const before = (getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n
+  const plan = buildExportPlan(project, { format: 'bundle' })
+  expect(plan.selectedEventIds).toContain('request')
+  await expect(runExportTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: 'p', options: {
+    snapshot: plan.snapshot, includeEventIds: new Set(), attachments: plan.attachments,
+    exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead },
+    outRoot: path.join(dir, 'exports')
+  }, attachmentDigest: plan.attachmentDigest })).rejects.toThrow('source-unavailable')
+  expect((getDB().prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n).toBe(before)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+
+// The seal of a json / ndjson / timeline / HAR export is written by the caller
+// through `beforePublish`, between the completion checks and publication
+// (Spec 077 S19 a).
+it('hands the staged file\'s digest to beforePublish once, before it is published, and publishes the same bytes', async () => {
+  const seen: Array<{ sha256: string; published: string[] }> = []
+  const result = await runExportTask(events(), undefined, ({ sha256 }) => {
+    seen.push({ sha256, published: fs.readdirSync(path.join(dir, 'exports')).filter((name) => !name.startsWith('.redlog-export-')) })
+  })
+  if (!('artifactPath' in result)) throw new Error('artifact missing')
+  expect(seen).toHaveLength(1)
+  expect(seen[0].published).toEqual([])
+  expect(seen[0].sha256).toBe(digest(result.artifactPath))
+})
+it('publishes nothing when beforePublish throws', async () => {
+  await expect(runExportTask(events(), undefined, () => { throw new Error('seal-failed') })).rejects.toThrow('seal-failed')
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('does not call beforePublish for a completion it refuses', async () => {
+  let calls = 0
+  await expect(runExportTask(events(), (completed) => { if (completed) throw new Error('policy-changed'); return true }, () => { calls++ })).rejects.toThrow('policy-changed')
+  await expect(runExportTask(har(), (completed) => !completed, () => { calls++ })).rejects.toThrow('project-changed')
+  expect(calls).toBe(0)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('fails when publication fails after the seal, and does not take the seal back', async () => {
+  let sealed = 0
+  await expect(runExportTask(events(), undefined, () => {
+    sealed++
+    // The staged file goes missing between the seal and the link.
+    const stage = fs.readdirSync(path.join(dir, 'exports')).find((name) => name.startsWith('.redlog-export-'))!
+    fs.rmSync(path.join(dir, 'exports', stage, 'events.part'))
+  })).rejects.toThrow()
+  expect(sealed).toBe(1)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([])
+})
+it('hands a HAR\'s digest to beforePublish too', async () => {
+  let sha = ''
+  const result = await runExportTask(har(), undefined, (artifact) => { sha = artifact.sha256 })
+  if (!('artifactPath' in result)) throw new Error('artifact missing')
+  expect(sha).toBe(digest(result.artifactPath))
 })

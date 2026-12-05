@@ -315,11 +315,18 @@ sqlite.describe('loadDeliveryRequest (Spec 077 T013 (a))', () => {
     }
   })
 
-  it('throws when the marks read says there is more and hands back no cursor', () => {
+  it('throws when the marks statement fails, and returns no marks', async () => {
+    // The marks are read in one statement now, not paged: there is no cursor to
+    // go wrong, and a read that fails must still not read as "no marks".
     M.writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['e-1'] } }, OP)
-    const spy = vi.spyOn(Q, 'queryEventsPage').mockReturnValue({ items: [], hasMore: true, nextCursor: null })
+    const db = (await import('../../src/core/db/index')).getReadonlyDB()
+    const real = db.prepare.bind(db)
+    const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      if (/delivery_mark|subtype\s*=\s*\?/.test(sql) || /FROM\s+events\b/i.test(sql)) throw new Error('disk I/O error')
+      return real(sql)
+    }) as never)
     try {
-      expect(() => M.readDeliveryMarks()).toThrow('readDeliveryMarks: the read did not finish')
+      expect(() => M.readDeliveryMarks()).toThrow('disk I/O error')
     } finally {
       spy.mockRestore()
     }
@@ -337,19 +344,6 @@ sqlite.describe('loadDeliveryRequest (Spec 077 T013 (a))', () => {
     try {
       expect(() => L.loadDeliveryRequest({ rows: [], basis, scope: SCOPED, includeOutOfScope: false }))
         .toThrow('loadDeliveryRequest: the read did not finish')
-      expect(spy).toHaveBeenCalledTimes(2)
-    } finally {
-      spy.mockRestore()
-    }
-  })
-
-  it('throws when the marks read says there is more and hands back the same cursor', () => {
-    const spy = vi.spyOn(Q, 'queryEventsPage')
-      .mockReturnValueOnce({ items: [], hasMore: true, nextCursor: 'c-1' })
-      .mockReturnValueOnce({ items: [], hasMore: true, nextCursor: 'c-1' })
-      .mockReturnValue({ items: [], hasMore: false, nextCursor: null })
-    try {
-      expect(() => M.readDeliveryMarks()).toThrow('readDeliveryMarks: the read did not finish')
       expect(spy).toHaveBeenCalledTimes(2)
     } finally {
       spy.mockRestore()

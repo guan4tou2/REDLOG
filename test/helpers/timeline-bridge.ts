@@ -50,12 +50,14 @@ export function installTimelineBridge(opts: { timelineMode?: 'lanes' | 'standard
     aggregateTargets: async () => [],
     distinctAgentTypes: async () => [],
     causalChain: async () => ({ anchorFound: false, events: [], edges: [], truncated: false, unavailable: 0 }),
-    isDoNotExport: async () => false,
-    toggleDoNotExport: async () => false,
     getNote: async () => null,
     setNote: async () => null,
     annotatedIds: async () => [],
     attributionStats: async () => ({ attempted: 0, resolved: 0 })
+  }
+  const delivery = {
+    isExcluded: async () => false,
+    setExcluded: async () => false
   }
   const fallback = (): unknown => new Proxy({}, {
     get: (_t, prop: string) => prop.startsWith('on')
@@ -65,6 +67,7 @@ export function installTimelineBridge(opts: { timelineMode?: 'lanes' | 'standard
   const known: Record<string, unknown> = {
     platform: 'darwin',
     events,
+    delivery,
     config: { get: async () => ({ scope: { targets: [], excludeTargets: [], personalDomains: [] } }), save: async () => true },
     // The Timeline opens in standard mode (Spec 069); every consumer of this
     // bridge asserts on the swim-lane dots and bands. The preference is written

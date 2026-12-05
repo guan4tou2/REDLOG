@@ -1,20 +1,20 @@
 // The transitional masking step inside `deliver` (Spec 077 plan D33).
 //
 // Until the masking engine of Phase 4 replaces it, a delivered row carries what
-// `redactEventForExport` does today when it is called without a scope: the
-// operator's sanitized replacements, the `*_ref` pointers of the fields they
-// replaced, and no `rowId`. Only `deliver` calls this file.
+// `redactEventForExport` did when it was called without a scope (that file is
+// gone, with the scope mask): the operator's sanitized replacements, the `*_ref`
+// pointers of the fields they replaced, and no `rowId`. Only `deliver` calls this
+// file.
 //
-// Not carried here: the scope mask (`scopeMaskReplacements`,
-// `scopeBodyRefsToDrop`), and the operator-information scrub (`scrubPii`),
+// Not carried here: the operator-information scrub (`scrubPii`),
 // which works on written text in `EventFileWriter.write` and stays with the
 // writers.
 //
 // Pure: no database, no file, no clock. It never writes to the row, its `data`
 // or the replacements it is given.
 
-// The table stays where its other readers are until the task that deletes that file moves it.
-import { BODY_REF_FOR } from '../redact-export'
+// The body-store pointer of each body field (`body-refs.ts`).
+import { BODY_REF_FOR } from './body-refs'
 
 /** What the operator's sanitize action stored for one row: field → replacement. */
 export type Replacements = Readonly<Record<string, unknown>>

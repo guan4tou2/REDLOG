@@ -5,19 +5,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // itself from inside its own module, which a spy on the export cannot see.
 // Every walk of the snapshot starts with one `queryEventsPage` call that has
 // no cursor, and every further page of it carries one.
-// `filtered` counts the starts that asked for one kind of row: a walk that
-// narrows the query is not the whole snapshot, and the difference is what a
-// default project pays for the withheld-row question (Spec 077 FR-046).
-const walks = vi.hoisted(() => ({ starts: 0, pages: 0, filtered: 0 }))
-vi.mock('../src/core/db/events', async importOriginal => {
-  const original = await importOriginal<typeof import('../src/core/db/events')>()
+//
+// The page query is mocked where it is DEFINED (`db/event-queries`), so every
+// reader sees the count: `db/events` re-exports it for the selection and the
+// writers, and `delivery/load.ts` imports it directly (`deliver()`'s judging
+// snapshot). A mock of the re-export alone missed that one. Since slice D5c the
+// delivery marks are not read through the page query: `delivery/marks.ts` asks
+// one statement on the `(agent_type, subtype)` index, which
+// `test/delivery/marks.test.ts` pins. The `marks` class stays, and is asserted
+// to be 0, so a marks read that goes back to paging fails here. A walk is
+// classified by what it asked:
+//   marks    - the delivery marks: `agentType: 'system'`, chained tier
+//   narrowed - any other walk that asked for one kind of row (the withheld-row
+//              question of Spec 077 FR-046 for a project with no marks)
+//   full     - a walk of the whole snapshot or of the selection
+const walks = vi.hoisted(() => ({ starts: 0, pages: 0, marks: 0, narrowed: 0 }))
+vi.mock('../src/core/db/event-queries', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/core/db/event-queries')>()
   return {
     ...original,
     queryEventsPage: ((opts: Parameters<typeof original.queryEventsPage>[0]) => {
       walks.pages++
       if (!opts.cursor) {
         walks.starts++
-        if (opts.agentType) walks.filtered++
+        if (opts.agentType === 'system' && opts.tier === 'chained') walks.marks++
+        else if (opts.agentType) walks.narrowed++
       }
       return original.queryEventsPage(opts)
     }) as typeof original.queryEventsPage
@@ -41,22 +53,38 @@ afterEach(() => { closeDB(); closeHttpBodyIndex(); fs.rmSync(fixture.dir, { recu
 function measured(request: ExportRequest) {
   walks.starts = 0
   walks.pages = 0
-  walks.filtered = 0
+  walks.marks = 0
+  walks.narrowed = 0
   const plan = buildExportPlan(planProject(fixture.dir) as never, request)
-  return { starts: walks.starts, pages: walks.pages, filtered: walks.filtered, included: plan.counts.included, examined: plan.counts.examined }
+  return { starts: walks.starts, pages: walks.pages, marks: walks.marks, narrowed: walks.narrowed, full: walks.starts - walks.marks - walks.narrowed, included: plan.counts.included, examined: plan.counts.examined, unanswered: plan.counts.unanswered }
 }
 
-describe('the export plan reads the snapshot once for the event formats', () => {
+describe('the export plan reads the snapshot a fixed number of times for the event formats', () => {
   it.each([
     ['json', { format: 'json' }],
-    ['ndjson, masked', { format: 'ndjson', maskOutOfScope: true }],
+    ['ndjson, masked', { format: 'ndjson', includeOutOfScope: false }],
     ['timeline, range', { format: 'timeline', subset: { kind: 'time-range', since: 1000, before: 3000 } }],
-    ['har', { format: 'har' }],
     ['json, scrubbed', { format: 'json', scrubPii: true }]
-  ] satisfies Array<[string, ExportRequest]>)('%s: one walk', (_name, request) => {
-    const { starts, included } = measured(request)
+  ] satisfies Array<[string, ExportRequest]>)('%s: two walks, one more for the question groups, and every figure rides the selection walk', (_name, request) => {
+    const { starts, marks, included, unanswered } = measured(request)
     expect(included).toBeGreaterThan(0)
-    expect(starts).toBe(1)
+    // 1. `deliver()`'s judging snapshot: every row at the basis, cut down
+    //    (`loadDeliveryRequest`)
+    // 2. the selection, which every figure and the digest fold into
+    // 3. the selection again, for the question groups (Spec 077 FR-025): the
+    //    rows of walk 2 are spent, and only a plan with rows nobody has
+    //    answered for asks. This fixture has such rows (targetless commands).
+    // The figures themselves add no walk.
+    expect(unanswered).toBeGreaterThan(0)
+    expect(starts).toBe(3)
+    expect(marks).toBe(0)
+  })
+
+  it('har: two walks, because the plan has nothing unanswered to put in groups', () => {
+    const { starts, marks, unanswered } = measured({ format: 'har' })
+    expect(unanswered).toBe(0)
+    expect(starts).toBe(2)
+    expect(marks).toBe(0)
   })
 
   it('pages the snapshot once, however many pages it spans', () => {
@@ -65,8 +93,11 @@ describe('the export plan reads the snapshot once for the event formats', () => 
     })()
     const { starts, pages, included, examined } = measured({ format: 'ndjson' })
     expect(included).toBeGreaterThan(1300)
-    expect(starts).toBe(1)
-    expect(pages).toBe(Math.ceil(examined / 512))
+    expect(starts).toBe(3)
+    // The judging snapshot, the selection and the selection again for the
+    // question groups each page the same rows at 512 a page (this project has no
+    // row outside the selection).
+    expect(pages).toBe(3 * Math.ceil(examined / 512))
   })
 
   it('a HAR of the HTTP view adds only the walk its stream-only-flow count needs', () => {
@@ -84,16 +115,20 @@ describe('the export plan reads the snapshot once for the event formats', () => 
     const ndjson = measured({ format: 'ndjson' })
     // selection + figures are one walk, as for any format; the rest is
     // listExportAttachments and countExportAttachments.
-    // Measured: 1 (selection and every figure) + 1 read that finds the rows
+    // Measured: 1 for `deliver()`'s judging snapshot
+    // + 1 (selection and every figure) + 1 read that finds the rows
     // this export leaves out, so an attachment can follow them (Spec 077
-    // FR-046) + 5 reads of the selected events by the attachment listing
-    // (screenshots, cast attribution, cast references, body refs, artifacts) +
-    // 2 by the counts (screenshot/body refs, then artifacts). The withheld read
+    // FR-046) + 6 reads of the selected events by the attachment listing
+    // (screenshot targets, cast sources, cast attribution, cast references,
+    // body refs, artifacts; found by naming each caller, `export-attachments.ts`
+    // :328 :357 :373 :383 :419 :441) + 2 by the counts (screenshot/body refs,
+    // then artifacts) + 1 for the question groups (the fixture has rows
+    // nobody has answered for) = 12. The withheld read
     // replaced the screenshot-only one it used to make, so the total did not
     // move; the fixture has marks, so that read is the whole snapshot here and
     // the case below pins what a project without marks pays instead. The old
     // plan made 15 here.
-    expect(bundle.starts).toBe(10)
+    expect(bundle.starts).toBe(12)
     expect(bundle.starts).toBeGreaterThan(ndjson.starts)
   })
 
@@ -103,12 +138,14 @@ describe('the export plan reads the snapshot once for the event formats', () => 
   // total does not move and the whole-snapshot walk is not paid for.
   it('a bundle with no marks reads the screenshot rows, not the whole snapshot, for withheld rows', () => {
     const marked = measured({ format: 'bundle' })
-    expect(marked.filtered).toBe(0)
-    getDB().prepare('DELETE FROM do_not_export').run()
+    expect(marked.narrowed).toBe(0)
+    // Below the normal append-only guard: the fixture's one delivery mark goes.
+    getDB().exec('DROP TRIGGER no_delete_events')
+    getDB().prepare("DELETE FROM events WHERE id = 'mark-1'").run()
     const clean = measured({ format: 'bundle' })
     // Same number of walks, one of them narrowed: the four marked rows now
-    // travel, so `included` moves by four and is not part of this pin.
+    // travel, so `included` moves and is not part of this pin.
     expect(clean.starts).toBe(marked.starts)
-    expect(clean.filtered).toBe(1)
+    expect(clean.narrowed).toBe(1)
   })
 })

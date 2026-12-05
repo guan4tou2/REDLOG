@@ -51,7 +51,6 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
   capabilities: {
     snapshot: boolean
     boundedSubset: boolean
-    scopeMasking: 'optional' | 'always'
     piiScrubbing: boolean
     attachments: boolean
   }
@@ -59,12 +58,15 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
     exchanges?: number
     examined: number
     included: number
-    excludedDoNotExport: number
-    excludedPersonal: number
-    outOfScopeHttpFlows?: number
-    maskedOutOfScope: number
-    maskedUnclassified?: number
-    sanitized: number
+    inScope: number
+    outOfScope: number
+    includedOutOfScope: number
+    deliveredByDecision: number
+    unanswered: number
+    operatorExcluded: number
+    cleared: number
+    reclassified: number
+    redacted: number
     attachmentsIncluded: number
     attachmentsMissing: number
     attachmentsUnattributed: number
@@ -79,6 +81,8 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
     partialHttpFlowsOutside?: number
   }
   attachments: ExportAttachmentRow[]
+  /** The rows nobody has answered for, in groups; no ids. */
+  questions: Array<{ key: string; count: number; sessions: number; hint: string | null }>
 }
 type ExportPlanResponse = { ok: true; plan: ResolvedExportPlan } | { ok: false; error: string }
 type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifactPath: string; counts: ResolvedExportPlan['counts']; warnings: string[]; delivery: import('../../core/export-delivery').ExportDelivery } | { ok: false; error: string; check?: string; planId?: string; fingerprint?: string }
@@ -296,12 +300,20 @@ interface RedLogAPI {
     getById: (ids: string[]) => Promise<RedLogEvent[]>
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) => Promise<import('../../core/db/events').EventCausalChain>
     onNewBatch: (cb: (events: RedLogEvent[]) => void) => () => void
-    toggleDoNotExport: (eventId: string) => Promise<boolean | null>
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
-    isDoNotExport: (eventId: string) => Promise<boolean>
+  }
+  delivery: {
+    /** Answers one question group of a resolved plan with a delivery mark. The
+     *  plan is stale afterwards: resolve a new one. */
+    answer: (input: { planId: string; key: string; decision: 'deliver' | 'withhold' }) =>
+      Promise<{ ok: true; marks: number } | { ok: false; error: string }>
+    /** Writes a delivery mark for the row: `true` withholds it, `false` clears.
+     *  Resolves to the state the marks now give, or null when nothing was written. */
+    setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
+    isExcluded: (eventId: string) => Promise<boolean>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>
@@ -389,7 +401,7 @@ interface RedLogAPI {
     onVerify: (cb: (report: import('../../core/http-verify').HttpVerifyReport) => void) => () => void
   }
   data: {
-    resolveExportPlan: (request: ExportRequest) => Promise<ExportPlanResponse>
+    resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
     executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
     /** The project's default exports folder, or null with no project open. */

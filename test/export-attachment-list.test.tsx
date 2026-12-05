@@ -62,7 +62,7 @@ describe('bundle preview: per-attachment selection (#222)', () => {
     const checkbox = within(list).getByLabelText('casts/term-1.cast')
     checkbox.focus()
     fireEvent.click(checkbox)
-    await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({ excludeAttachments: ['casts/term-1.cast'] })))
+    await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({ excludeAttachments: ['casts/term-1.cast'] }), { splitGroups: [] }))
     const after = await screen.findByTestId('export-attachment-casts/term-1.cast')
     expect(after.getAttribute('data-status')).toBe('excluded-by-operator')
     const excluded = within(after).getByLabelText('casts/term-1.cast') as HTMLInputElement
@@ -72,7 +72,7 @@ describe('bundle preview: per-attachment selection (#222)', () => {
 
     // Ticking it again puts it back.
     fireEvent.click(within(after).getByLabelText('casts/term-1.cast'))
-    await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({ excludeAttachments: [] })))
+    await waitFor(() => expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({ excludeAttachments: [] }), { splitGroups: [] }))
   })
 })
 
@@ -124,6 +124,6 @@ it('allows explicitly adding a recording excluded by the bounded-selection polic
  const checkbox=await screen.findByLabelText('casts/term-1.cast') as HTMLInputElement
  expect(checkbox.checked).toBe(false); expect(checkbox.disabled).toBe(false)
  fireEvent.click(checkbox)
- await waitFor(()=>expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({includeAttachments:['casts/term-1.cast'],excludeAttachments:[]})))
+ await waitFor(()=>expect(resolve).toHaveBeenLastCalledWith(expect.objectContaining({includeAttachments:['casts/term-1.cast'],excludeAttachments:[]}), { splitGroups: [] }))
  await waitFor(()=>expect((screen.getByLabelText('casts/term-1.cast') as HTMLInputElement).checked).toBe(true))
 })

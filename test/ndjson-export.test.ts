@@ -46,7 +46,6 @@ let closeDB: typeof import('../src/core/db/index').closeDB
 let events: typeof import('../src/core/db/events')
 let ops: typeof import('../src/core/db/operators')
 let ndjson: typeof import('../src/core/ndjson-export')
-let redact: typeof import('../src/core/redact-export')
 let dbIndex: typeof import('../src/core/db/index')
 let dbAvailable = false
 if (requires('better-sqlite3').ok) {
@@ -54,7 +53,6 @@ if (requires('better-sqlite3').ok) {
   events = await import('../src/core/db/events')
   ops = await import('../src/core/db/operators')
   ndjson = await import('../src/core/ndjson-export')
-  redact = await import('../src/core/redact-export')
   dbIndex = dbMod
   initDB = dbMod.initDB; bindDBEngagement = dbMod.bindDBEngagement; closeDB = dbMod.closeDB
   dbAvailable = true
@@ -88,32 +86,36 @@ describeDB('ndjson-export — eventsToNdjson', () => {
     expect(typeof chained.hash).toBe('string')
   })
 
-  // Export redacts once, verifies that result against the plan, then writes
-  // those same rows (data-export.ts passes alreadyRedacted). The bytes must be
-  // exactly what the writer produced when it redacted for itself.
-  it('writes already-redacted rows byte-for-byte as it would redact them itself', () => {
-    const plain = events.insertEvent('shell', { subtype: 'command_end', command: 'ls', stdout: 'ok' }, { operatorId })!
-    const secret = events.insertEvent('shell', { subtype: 'command_end', command: 'cat k', stdout: 'AKIA-SECRET', stdout_ref: 'sha256:abc', output_body: 'AKIA-SECRET' }, { operatorId })!
-    const masked = events.insertEvent('scanner', { subtype: 'http_request_start', url: 'https://other.test/', request_body: 'payload', request_body_ref: 'sha256:def' }, { operatorId, targetId: 'other.test' })!
+  // What leaves, and which masks apply, is decided by `deliver` before the rows
+  // reach this serialiser (Spec 077 T016). It writes the rows it is given: it
+  // neither swaps a sanitized value in nor masks an out-of-scope row of its own.
+  it('writes the rows it is given as they are, without masking them itself', () => {
+    const secret = events.insertEvent('shell', { subtype: 'command_end', command: 'cat k', stdout: 'plain-secret-text' }, { operatorId })!
+    const other = events.insertEvent('scanner', { subtype: 'http_request_start', url: 'https://other.test/', request_body: 'payload' }, { operatorId, targetId: 'other.test' })!
     dbIndex.getDB().prepare(
       `INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
        VALUES (?, 'stdout', '[redacted]', 'x', 1, ?)`
-    ).run(secret.id, plain.id)
-    const scope = { targets: ['in-scope.test'] }
+    ).run(secret.id, other.id)
     const all = events.queryEvents({ limit: -1 })
-    for (const opts of [{}, { scope }]) {
-      const own = ndjson.eventsToNdjson(all, opts)
-      const pre = ndjson.eventsToNdjson(redact.redactEventsForExport(all, opts), { ...opts, alreadyRedacted: true })
-      expect(pre).toBe(own)
+    const out = ndjson.eventsToNdjson(all)
+    const byId = new Map(out.trimEnd().split('\n').map((l) => [JSON.parse(l).id as string, JSON.parse(l)]))
+    expect(byId.get(secret.id).data.stdout).toBe('plain-secret-text')
+    expect(byId.get(other.id).data.request_body).toBe('payload')
+  })
+
+  it('scrubs the operator identity from each line when asked', () => {
+    const home = os.homedir()
+    const row = events.insertEvent('shell', { subtype: 'command_start', command: `cat ${home}/notes` }, { operatorId })
+    const all = events.queryEvents({ limit: 100 })
+    // Read the parsed value: a serialised line escapes a Windows path's backslashes.
+    const commandOf = (text: string): string => {
+      const line = text.trimEnd().split('\n').map((l) => JSON.parse(l) as { id: string; data: { command: string } }).find((e) => e.id === row.id)
+      return line!.data.command
     }
-    // The fixture really exercised both kinds of redaction.
-    const swapped = ndjson.eventsToNdjson(all)
-    expect(swapped).toContain('"stdout":"[redacted]"')
-    expect(swapped).not.toContain('AKIA-SECRET')
-    const scoped = ndjson.eventsToNdjson(all, { scope })
-    const maskedRow = JSON.parse(scoped.split('\n').find((l) => l.includes(masked.id))!)
-    expect(maskedRow.data.request_body).toMatch(/^\[redacted: out of scope/)
-    expect(maskedRow.data.request_body_ref).toBeUndefined()
+    expect(commandOf(ndjson.eventsToNdjson(all))).toContain(home)
+    const scrubbed = commandOf(ndjson.eventsToNdjson(all, { scrubOperatorPii: true }))
+    expect(scrubbed).not.toContain(home)
+    expect(scrubbed).toContain('<home>')
   })
 
   it('empty input yields an empty string (no stray newline)', () => {

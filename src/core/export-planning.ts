@@ -1,18 +1,85 @@
-import { isPersonalDomain } from './scope-evaluator'
 import type { ProjectMeta } from './project-manager'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
-import { getDoNotExportIds } from './db/do-not-export'
-import { isOutOfScope, isUnclassifiedScope } from './scope-sanitize'
-import { redactEventForExport, scopeMaskChanges, type RedactExportOpts } from './redact-export'
+import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
+import { loadDeliveryRequest } from './delivery/load'
+import { deliveryMarkSince } from './delivery/marks'
+import { questionGroups } from './delivery/groups'
+import { deliveryOf } from './delivery/state'
+import type { RedLogEvent } from './db/event-types'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
 import { capabilitiesFor } from './export-capabilities'
-import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes } from './export-attachments'
+import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes, type DeliveryVerdict } from './export-attachments'
 import { countExportAttachments, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
-  captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, outOfScopeHttpFlowsFold, sequenceFingerprint,
-  createExportPlan, fingerprintValue, fingerprintSequence, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
+  captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, sequenceFingerprint,
+  createExportPlan, fingerprintValue, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
-export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest): ExportPlan {
+type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null }
+
+/** `deliver`'s verdict on a row, as the attachment reader asks it: why the row
+ *  is withheld, or null when it is delivered. One `deliveryContext` for every
+ *  row asked. `anyDoNotExport` says whether the operator excluded at least one
+ *  row of the whole project snapshot (a recording explicitly added to a bounded
+ *  export holds everything typed in that terminal, selected or not); it is
+ *  worked out over the in-memory judging snapshot, no read. */
+export function attachmentVerdict(loaded: Loaded): { verdict: DeliveryVerdict; anyDoNotExport: boolean } {
+  const context = deliveryContext(loaded)
+  const verdict: DeliveryVerdict = (row) => {
+    const state = deliveryOf(row, context)
+    if (state.state === 'deliver') return null
+    if (state.state === 'ask') return 'unanswered'
+    return state.reason === 'operator-excluded' ? 'do-not-export' : state.reason
+  }
+  let anyDoNotExport = false
+  for (const row of loaded.snapshot) if (verdict(row) === 'do-not-export') { anyDoNotExport = true; break }
+  return { verdict, anyDoNotExport }
+}
+
+/** The rows of `request`'s selection that `deliver` lets leave, as delivered. */
+function* deliveredRows(loaded: Loaded, rows: Iterable<RedLogEvent>): Generator<RedLogEvent> {
+  for (const item of deliver({ ...loaded, rows })) {
+    if (item.kind === 'row') yield item.row
+  }
+}
+
+export function deliverySelection(
+  request: ReturnType<typeof normalizeExportRequest>,
+  snapshot: ExportPlan['snapshot'],
+  scope: ExportPlan['scopeSnapshot']
+): Loaded {
+  return loadDeliveryRequest({
+    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, includeOutOfScope: request.includeOutOfScope
+  })
+}
+
+/** What `deliver` lets leave when nothing narrows the project: every row of both
+ *  tiers at `snapshot`, judged by `scope`, out-of-scope rows not included. The
+ *  caller hands over the project's scope as the session holds it
+ *  (`exportScopePolicy(snapshotScope(config))`); this reads no config file.
+ *  Only ids are kept — the direct bundle writes the rows itself — plus the
+ *  verdict the attachment reader asks, the summary and the chain head the request
+ *  was loaded at (the seal's `basis`).
+ *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
+ *  own walk of the rows. */
+export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
+  ids: Set<string>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
+} {
+  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
+  const ids = new Set<string>()
+  let summary: DeliverySummary | null = null
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'row') ids.add(item.row.id)
+    else if (item.kind === 'summary') summary = item
+  }
+  if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
+  return { ids, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
+}
+
+/** `options.splitGroups` is how the question groups are put to the operator
+ *  (FR-026), not part of the request: the request travels in the manifest and
+ *  the fingerprint, and a split key must reach neither. Strings only,
+ *  de-duplicated by the set. */
+export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest, options: { splitGroups?: readonly string[] } = {}): ExportPlan {
   const request = normalizeExportRequest(rawRequest)
   const capabilities = capabilitiesFor(request.format)
   if (request.scrubPii && !capabilities.piiScrubbing) {
@@ -24,30 +91,24 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   const cfg = loadConfig(project.path)
   const scopeSnap = snapshotScope(cfg)
   const scope = exportScopePolicy(scopeSnap)
-  const doNotExportIds = getDoNotExportIds()
   const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
   const bounded = operation !== null
   if (operation && operation.projectId !== project.id) throw new Error('project-changed')
-  const snapshot = operation ? operation.snapshot : takeExportSnapshot()
-  const events = iterateExportSelection(request, snapshot, scope)
-  const rOpts: RedactExportOpts = {
-    scope: request.maskOutOfScope ? scope : undefined,
-    doNotExportIds
-  }
-  let excludedDoNotExport = 0
-  let excludedPersonal = 0
-  let maskedOutOfScope = 0
-  let maskedUnclassified = 0
-  let sanitized = 0
+  // The plan's own position, for every subset. The rows of an activity or a
+  // session are bounded by `subset.snapshot` inside `iterateExportSelection`; the
+  // marks and the judging rows are read here, so an answer written after the
+  // view drew its list is in the plan, and `deliveryMarkSince(plan.snapshot)`
+  // refuses only a mark written after the plan.
+  const snapshot = takeExportSnapshot()
+  const loaded = deliverySelection(request, snapshot, scope)
+  let delivery: DeliverySummary | null = null
   const selectedEventIds: string[] = []
   const selectedIdSet = new Set<string>()
-  let examined = 0
   // Everything the plan says about the selected Events is measured here, on the
   // Events as they will be exported, in the one walk that selects them. This
   // used to be eight walks of the whole snapshot, one per figure and one more
   // for the digest, each re-reading and re-redacting every Event. Nothing is
   // retained but the counters and the digest state; Events are not collected.
-  const outOfScopeHttpFlows = outOfScopeHttpFlowsFold(scope)
   const referencedAttachments = capabilities.attachments ? null : referencedAttachmentsFold()
   const truncatedOutputs = truncatedOutputsFold()
   const pauseWindows = pauseWindowsFold()
@@ -58,21 +119,12 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
   const httpView = request.subset.kind === 'selection' && request.subset.projection === 'http'
   // Exchanges, not rows, for the HTTP view's plan and for HAR from any selection.
   const exchanges = httpView || request.format === 'har' ? httpExchangesFold() : null
-  for (const event of events) {
-    examined++
-    if (doNotExportIds.has(event.id)) { excludedDoNotExport++; continue }
-    if (isPersonalDomain(event.targetId, scope)) { excludedPersonal++; continue }
-    const redacted = redactEventForExport(event, rOpts)
-    if (!redacted) continue
-    selectedEventIds.push(event.id)
-    selectedIdSet.add(event.id)
-    if (request.maskOutOfScope && isOutOfScope(event.targetId, scope)) maskedOutOfScope++
-    // A row with no target is masked like an out-of-scope one when the scope
-    // has targets. Counted only when the mask changed it: a targetless row with
-    // nothing maskable is delivered as recorded.
-    if (request.maskOutOfScope && isUnclassifiedScope(event.targetId, scope) && scopeMaskChanges(event.data, event.targetId, scope)) maskedUnclassified++
-    if (redacted.data !== event.data) sanitized++
-    outOfScopeHttpFlows.add(redacted)
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'summary') { delivery = item; continue }
+    if (item.kind !== 'row') continue
+    const redacted = item.row
+    selectedEventIds.push(redacted.id)
+    selectedIdSet.add(redacted.id)
     referencedAttachments?.add(redacted)
     truncatedOutputs.add(redacted)
     pauseWindows.add(redacted)
@@ -82,25 +134,32 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     exchanges?.add(redacted)
     evidence.add(redacted)
   }
+  if (!delivery) throw new Error('buildExportPlan: delivery gave no summary')
+  const summary: DeliverySummary = delivery
+  // The rows nobody has answered for, put to the operator in groups (FR-025).
+  // `loaded.rows` is spent by the walk above, so this reads the selection once
+  // more with the same snapshot, marks and scope — and only when something is
+  // unanswered.
+  const questions = summary.withheld.unanswered > 0
+    ? questionGroups({ ...loaded, rows: iterateExportSelection(request, snapshot, scope) },
+      { split: new Set((options.splitGroups ?? []).filter((key) => typeof key === 'string')) })
+    : []
   // The bundle's attachment listing still reads the selected Events more than
   // once (it resolves casts from one pass before attributing them in another),
   // so only the bundle keeps this re-walk.
-  const selectedEvents: Iterable<import('./db/events').RedLogEvent> = { *[Symbol.iterator]() {
-    for (const event of iterateSnapshotEvents(snapshot)) {
-      if (!selectedIdSet.has(event.id)) continue
-      const redacted = redactEventForExport(event, rOpts)
-      if (redacted) yield redacted
-    }
-  } }
+  const selectedEvents: Iterable<RedLogEvent> = { [Symbol.iterator]: () =>
+    deliveredRows(loaded, iterateExportSelection(request, snapshot, scope)) }
+  let deliveryCtx: ReturnType<typeof deliveryContext> | null = null
+  const httpContext = () => deliveryCtx ??= deliveryContext(loaded)
   const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
-  // The withheld rows come from the whole snapshot, not the selection: a
-  // recording explicitly added to a bounded export holds everything typed in
-  // that terminal, including a do-not-export command outside the selection.
+  // The withheld files come from the same verdict `deliver` gave the rows: a
+  // screenshot follows its own row, and a recording holds every do-not-export
+  // command typed in it, selected or not.
   const withheld = request.format === 'bundle'
-    ? withheldAttachments((filter) => iterateSnapshotEvents(snapshot, filter), { scope, doNotExportIds })
+    ? withheldAttachments((filter) => iterateSnapshotEvents(snapshot, filter), { scope, ...attachmentVerdict(loaded) })
     : undefined
   const attachmentOptions = {
-    scope, maskOutOfScope: request.maskOutOfScope, exclude: new Set(request.excludeAttachments),
+    exclude: new Set(request.excludeAttachments),
     ...(withheld ? { withheld } : {})
   }
   const attachments = request.format === 'bundle'
@@ -127,16 +186,18 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
     },
     counts: {
       ...(exchanges ? { exchanges: exchanges.done() } : {}),
-      examined,
-      included: selectedEventIds.length,
-      excludedDoNotExport,
-      excludedPersonal,
-      outOfScopeHttpFlows: outOfScopeHttpFlows.done(),
-      maskedOutOfScope,
-      // Present only when non-zero, so a plan with nothing unclassified keeps
-      // the counts, fingerprint and manifest it had before this was counted.
-      ...(maskedUnclassified > 0 ? { maskedUnclassified } : {}),
-      sanitized,
+      examined: summary.delivered + summary.withheld.operatorExcluded + summary.withheld.outOfScope
+        + summary.withheld.unanswered + summary.withheld.cleared,
+      included: summary.delivered,
+      inScope: summary.delivered - summary.includedOutOfScope - summary.deliveredByDecision,
+      outOfScope: summary.withheld.outOfScope + summary.includedOutOfScope,
+      includedOutOfScope: summary.includedOutOfScope,
+      deliveredByDecision: summary.deliveredByDecision,
+      unanswered: summary.withheld.unanswered,
+      operatorExcluded: summary.withheld.operatorExcluded,
+      cleared: summary.withheld.cleared,
+      reclassified: 0,
+      redacted: summary.redacted,
       attachmentsIncluded: attachmentCounts.included,
       attachmentsMissing: attachmentCounts.missing,
       attachmentsUnattributed: attachmentCounts.unattributed,
@@ -152,12 +213,17 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
           partialHttpFlowsOutside: countPartialHttpFlowsOutside(
             iterateSnapshotEvents(snapshot, { agentType: 'scanner', tier: 'logged' }), selectedIdSet,
             { ...request.subset.filter, http: request.subset.http },
-            event => doNotExportIds.has(event.id) || isPersonalDomain(event.targetId, scope))
+            // Withheld, not merely unselected: a flow no segment of which was
+            // selected would otherwise always read as wholly excluded.
+            (event => deliveryOf(event, httpContext()).state !== 'deliver'))
         } : {})
       } : {})
     },
+    delivery: summary,
+    chainHead: loaded.chainHead,
     attachments,
     selectedEventIds,
+    questions,
     selectedEvidenceDigest: evidence.done().digest,
     attachmentDigest: request.format === 'bundle' ? exportAttachmentDigest(project.path, attachments) : '',
     policyFingerprint: fingerprintValue(cfg)
@@ -169,23 +235,38 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest)
 /** Recheck the approved evidence on a worker-owned, consistent read snapshot. */
 export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
   const refused = (error: 'source-unavailable' | 'policy-changed', check: string) => ({ ok: false as const, error, check })
-  const selectedIds = new Set(plan.selectedEventIds)
-  if ([...getDoNotExportIds()].some(id => selectedIds.has(id))) return refused('policy-changed', 'do-not-export')
-  const approvedNow = { *[Symbol.iterator]() {
-    for (const event of iterateSnapshotEvents(plan.snapshot)) {
-      if (!selectedIds.has(event.id)) continue
-      const redacted = redactEventForExport(event, { scope: plan.request.maskOutOfScope ? plan.scopeSnapshot : undefined })
-      if (redacted) yield redacted
-    }
-  } }
-  const currentEvidence = fingerprintSequence(approvedNow)
-  if (currentEvidence.count !== plan.selectedEventIds.length) return refused('source-unavailable', 'event-count')
-  if (currentEvidence.digest !== plan.selectedEvidenceDigest) return refused('source-unavailable', 'event-content')
+  // A decision written after the plan's basis is not in the plan, and the
+  // basis-bounded read below cannot see it.
+  if (deliveryMarkSince(plan.snapshot)) return refused('policy-changed', 'delivery-mark')
+  let loaded: Loaded
+  try { loaded = deliverySelection(plan.request, plan.snapshot, plan.scopeSnapshot) }
+  catch { return refused('source-unavailable', 'event-count') }
+  const evidence = sequenceFingerprint()
+  let delivery: DeliverySummary | null = null
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'row') evidence.add(item.row)
+    else if (item.kind === 'summary') delivery = item
+  }
+  if (!delivery) return refused('source-unavailable', 'event-count')
+  const now = evidence.done()
+  const before = plan.delivery
+  if (now.count !== plan.selectedEventIds.length
+    || delivery.delivered !== before.delivered
+    || now.digest !== plan.selectedEvidenceDigest
+    || delivery.selectedIdsSha256 !== before.selectedIdsSha256
+    || delivery.stubIdsSha256 !== before.stubIdsSha256
+    || delivery.withheld.operatorExcluded !== before.withheld.operatorExcluded
+    || delivery.withheld.outOfScope !== before.withheld.outOfScope
+    || delivery.withheld.unanswered !== before.withheld.unanswered
+    || delivery.withheld.cleared !== before.withheld.cleared) {
+    return refused('policy-changed', 'delivery')
+  }
+  const approvedNow = { [Symbol.iterator]: () => deliveredRows(loaded, iterateExportSelection(plan.request, plan.snapshot, plan.scopeSnapshot)) }
   if (fingerprintValue(loadConfig(project.path)) !== plan.policyFingerprint) return refused('policy-changed', 'config')
   if (plan.request.format === 'bundle') {
     const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
     const withheld = withheldAttachments((filter) => iterateSnapshotEvents(plan.snapshot, filter), {
-      scope: plan.scopeSnapshot, doNotExportIds: getDoNotExportIds()
+      scope: plan.scopeSnapshot, ...attachmentVerdict(loaded)
     })
     // A mark that landed inside a recording the plan approved as `included`
     // after the preview is refused for what it is. The digest would differ too,
@@ -194,10 +275,7 @@ export function validateExportSources(project: ProjectMeta, plan: ExportPlan) {
       && withheldCastCount(withheld, approved.id) > 0)) {
       return refused('policy-changed', 'do-not-export')
     }
-    const attachmentOptions = {
-      scope: plan.scopeSnapshot, maskOutOfScope: plan.request.maskOutOfScope,
-      exclude: new Set(plan.request.excludeAttachments), withheld
-    }
+    const attachmentOptions = { exclude: new Set(plan.request.excludeAttachments), withheld }
     const currentFiles = listExportAttachments(project.path, approvedNow, {
       ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments),
       context:bounded ? { [Symbol.iterator]: () => iterateSnapshotEvents(plan.snapshot) } : undefined

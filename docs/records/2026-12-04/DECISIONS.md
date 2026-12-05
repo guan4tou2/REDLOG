@@ -386,3 +386,259 @@ Q20 寫在 [spec 的 Open Questions](../../../specs/077-personal-content-and-del
 ### 怎麼做的
 
 `src/core/delivery/state.ts` 的 `deliveryOf`：不是推導列的列，若是 `system:scope_cleared`，就不給「系統列一律交付」的通行。判斷 `scope_cleared` 的比較從 `scope-observation-standing.ts` 原有的一處抽成 `isScopeClearedRecord`，判斷 `system` 的比較從 `selectors.ts` 原有的一處抽成 `isSystemRow`，所以種類字面值的計數沒有增加（`agentType` 的比較少一個）。spec 的 FR-021 表下加註記，新增 Q21 的列並記上裁定，修訂表加 S33。
+
+## 9. 裁定 25：規格 077 的 Q22，非 bundle 的匯出也在鏈上寫一列 seal
+
+### 背景
+
+規格 077 FR-113 第 3 項寫：產生檔案的每一次交付，把交付紀錄（`DeliveryRecord`，依據 `basis` 與結果 `result`）寫進一列上鏈的 `system:export_sealed`。bundle 用它既有的 seal 列；其他格式在檔案寫完後寫一列同種類的 seal（帶 `artifactSha256`，不在檔案內）。tasks T022 的 S19 註記第 5 點要求：這是鏈上的新內容，實作前逐項對出裁定依據，對不出來的先問擁有者。2026-12-03 DECISIONS §13 也把它列為「開始 Phase 1」**不**涵蓋的第 3 項。
+
+協調者找到的依據只有一條：2026-11-13 DECISIONS §12（擁有者的架構決策）的不變條件 4，「交付政策集中執行……並保留政策版本與結果」。它沒有寫保留在哪裡，所以「非 bundle 格式在鏈上寫一列」對不出裁定。
+
+**今天的行為，讀自程式碼、沒有執行**：
+
+- 只有 bundle 在專案的鏈上寫列。`writeExportSeal`（`src/core/bundle-export.ts`）只由 bundle 的路徑呼叫（`src/core/export-task.ts`、`src/main/services/export-runner.ts`）；`export-task.ts` 的註解寫「A bundle's seal is the one chained write an export makes」。
+- json、ndjson、timeline、HAR 在匯出檔旁寫 `<檔名>.manifest.json`（`src/main/ipc/data-export.ts:199-211`）：計畫的 id、指紋、請求、快照、範圍快照，數量與完成時間。這個檔不在鏈上。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（#1021、#1022 開了之後，14:26 前後）：
+
+> **下一題 Q22**：今天只有 bundle 會在專案的鏈上寫一列 seal。json、ndjson、timeline、HAR 只在匯出檔旁邊寫一個 `.manifest.json`，內容是計畫、範圍快照與數量。這是我讀程式碼得到的，沒有實際執行。2026-11-13 的不變條件 4 要求「保留政策版本與結果」，但沒有說要保留在哪裡。
+>
+> 我建議「也寫 seal」：這樣每一次匯出交出了什麼，專案的鏈上都留一列無法事後竄改的紀錄。如果選「只限 bundle」，旁邊那個 manifest 檔可能跟著匯出檔一起被刪掉。
+>
+> json、ndjson、timeline、HAR 匯出，要「也寫 seal」還是「只限 bundle」？
+
+下一步方塊的問題是「json、ndjson、timeline、HAR 匯出，也要在專案的鏈上寫一列 seal 嗎？」，兩個按鈕是「也寫 seal」與「只限 bundle」。
+
+擁有者回覆（14:49 之前）：「也寫 seal」。
+
+建議裡的「無法事後竄改」寫得比實際強：鏈上的列被改過，驗證查得出來，不是改不了。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 25 | 規格 077 Q22 選 (A)：json、ndjson、timeline、HAR 的匯出也在專案的鏈上寫一列 `system:export_sealed`，照 FR-113 第 3 項 | 擁有者，對 Q22 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- app 的匯出（匯出計畫的執行）產生 json、ndjson、timeline、HAR 檔時，每一次在鏈上寫一列 `system:export_sealed`。它照 FR-113 第 3 項帶交付紀錄與 `artifactSha256`，寫入順序照 FR-113 的 S19 註記 (a)：檔案寫到暫存位置並算出雜湊 → seal 上鏈 → 檔案移到目的地。seal 寫不進去時，匯出失敗，檔案不移過去。
+
+不涵蓋，之後單獨問：
+
+- **bundle 既有的 seal 加 `delivery` 欄。** 這也是鏈上的新內容（「seal 多一個欄位」），而且兩個 verifier 的白名單（`bundle-verify.ts` 與 `tools/redlog-verify.py` 的 `SEAL_DATA_KEYS`）要一起改。Q22 沒有問到它。
+- **`/api/export/*`、CLI 匯出、Exporter 批次。** FR-113 把它們和 app 的匯出列在同一句，但 Q22 問的是 app 的匯出；接上它們時再問。
+
+### 怎麼做的
+
+這一次只改紀錄：spec 新增 Q22 的列並記上裁定，FR-113 的 S19 註記下加一則註記，修訂表加 S35，tasks 的 T022 加一則註記。
+
+還沒有實作。seal 的內容是交付紀錄，交付紀錄要 `deliver()` 的摘要，而匯出還沒有接上 `deliver()`（裁定 18：那一步與回答畫面一起合併）。所以非 bundle 的 seal 跟 T014 一起做；這是協調者排的順序，不是裁定。
+
+## 10. 裁定 26：規格 077 的 Q23，bundle 的 seal 也帶交付紀錄
+
+### 背景
+
+裁定 25（§9）只回答了非 bundle 格式要不要寫 seal 列。FR-113 第 3 項同時要 bundle「用它既有的 seal 列」帶交付紀錄（`delivery` 欄）。這也是鏈上的新內容（tasks T022 的 S19 註記第 5 點：「seal 多一個欄位」），§9 把它列為之後單獨問。
+
+**今天的行為，讀自程式碼、沒有執行**：
+
+- bundle 的 seal 記 `exportId`、`bundleVersion`、`manifestSha256`、`events`（列數、位元組數、雜湊、最後一列的雜湊）與 `description`（`src/core/bundle-export.ts:950-958`），不記交付紀錄。
+- seal 的資料有不在 `SEAL_DATA_KEYS` 裡的欄位時，兩個 verifier 都回「不支援」、不檢查 seal（`src/core/bundle-verify.ts:66`、`:319-323`；`tools/redlog-verify.py:493`、`:1097-1101`）。向量測試（`test/evidence-vectors.test.ts`）釘了「未知的 seal 版本」與「manifest 的未知欄位」，沒有釘「seal 的未知欄位」。
+- 每個 bundle 都複製一份 `redlog-verify.py`（`bundle-export.ts:717-720`），打包時也帶著它（`electron-builder.yml:38-39`）。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（#1023 開了之後，14:53 之後）：
+
+> **下一題 Q23**：bundle 的 seal 今天只記事件數與 manifest 的雜湊，不記交付紀錄。以下是我讀程式碼得到的，沒有實際執行：
+> - seal 出現兩個 verifier 不認得的欄位時，兩個都會回「不支援」，不檢查 seal。
+> - 所以 seal 加 `delivery` 欄，兩個 verifier 必須在同一個修改裡一起更新。
+> - 加了之後做的 bundle，拿舊版 RedLog 驗會得到「不支援」。bundle 自帶的驗證腳本是新的，不受影響。
+>
+> 另一個做法是把交付紀錄放進 bundle 的 manifest。manifest 有被 seal 的雜湊封住，但專案的鏈上就只剩那個雜湊，看不到紀錄內容。
+>
+> 我建議「seal 也帶」：這樣每一種格式的交付紀錄，都能直接在專案自己的鏈上讀到，讀法也只有一種。
+>
+> bundle 的交付紀錄要「seal 也帶」，還是「放在 manifest」？
+
+下一步方塊的問題是「bundle 既有的 seal 也要多帶 delivery 欄嗎？」，兩個按鈕是「seal 也帶」與「放在 manifest」。
+
+擁有者回覆（15:40 之前）：「seal 也帶」。
+
+問題的第一句「只記事件數與 manifest 的雜湊」是簡化：seal 還記事件的位元組數、雜湊與最後一列的雜湊（見上）。「bundle 自帶的驗證腳本」這一點，協調者在問之後、記錄之前回頭查過打包設定（上面第三點）。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 26 | 規格 077 Q23 選 (A)：bundle 既有的 seal 列也帶交付紀錄（`delivery` 欄），照 FR-113 第 3 項 | 擁有者，對 Q23 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- bundle 的 seal 多一個 `delivery` 欄，內容與非 bundle 的 seal 相同（FR-113 第 3 項的 `DeliveryRecord`）。兩個 verifier 的 `SEAL_DATA_KEYS` 在同一個修改裡加入它，並有一個測試用新的 seal 跑兩個 verifier（T022 的 S19 註記第 1 點）。
+- 加了之後做的 bundle，用不認得這個欄位的舊版 RedLog 驗，結果是「不支援」。擁有者在問題裡看到這一點後選了 (A)。
+
+不涵蓋，照舊：
+
+- **manifest 的計數**：T022 的 S19 註記第 2 點，Phase 1 的 bundle 把計數放在 manifest 既有的 `exportPlan.counts`，給對話框數字對 bundle 的比對讀。這一點不變。
+- **`sealVersion` 要不要升**：問題沒有問。實作時照 FR-113 與 plan 的寫法決定，寫進那次修改的紀錄。
+- **`/api/export/*`、CLI 匯出、Exporter 批次**：§9 列為之後單獨問，這一題也沒有問。
+
+### 怎麼做的
+
+這一次只改紀錄，加進 #1023：spec 新增 Q23 的列並記上裁定，FR-113 的註記下再加一則，修訂表加 S36，tasks 的 T022 加一則註記。
+
+還沒有實作，理由與 §9 相同：交付紀錄要 `deliver()` 的摘要，匯出跟 T014 一起接上 `deliver()`。
+
+## 11. 裁定 27：規格 077 的 Q24，SC-003 的門檻照第一次量測調整
+
+### 背景
+
+plan D15 的「量測」（修訂 S9）寫「門檻是否需要調整由 T030 的第一次量測決定並記在本節」。R23（Q6 (B)）寫範圍外的 DNS 列改為待確認、依主機分組詢問，「代價（匯出時要回答的組變多）由擁有者接受」。R23 沒有說第一次匯出的門檻 30 要不要算這些組。
+
+T030 的樣本是合成的：`test/fixtures/delivery/generate-engagement-a.mjs` 產生第一天 2,000 列、第二天 500 列。組成（每種模板的數量、哪些程式同時用在工作與雜事、瀏覽哪些網站）由協調者在量測之前寫進給寫入者的任務說明，並且告訴寫入者不可以為了門檻改組成。每一列都經過真正的 `ingest()` 與 `questionGroups`，操作者用 D15 的方式模擬：每組依多數標註回答，「以後一律」用組的鍵模擬（規則是 T033，還不存在）。
+
+第一次量測（寫入者量的；協調者用腳本自己重跑一次，數字相同，腳本的退出碼是 1）：
+
+| 數字 | 量到 | SC-003 |
+|---|---|---|
+| 第一次匯出的問題數 | 42：`cmd:` 20 組、`host:` 17 組（都只含範圍外的 DNS 列）、`ai:` 3 組、`kind:` 2 組 | ≤ 30 |
+| 第二次匯出的新問題數 | 6：`ai:s-work-3`、`cmd:responder`、四個新網域的 `host:` 組 | ≤ 10 |
+| 分錯的列 | 50：`cmd:python3` 20、`cmd:cat` 14、`cmd:vim` 14、`ai:s-work-1` 2。照多數回答，22 列標「不納入」被交付，28 列標「交付」被扣下 | ≤ 20 |
+
+### 擁有者的回覆
+
+協調者用問題框問的原文（18:00 前後）：
+
+> T030 第一次量測（我在量測前定好的合成樣本，2,000＋500 列）：第一次匯出 42 個問題（SC-003 門檻 30；其中 17 組是範圍外 DNS 的 host: 組，就是 R23 你接受的「組變多」，不算它們是 25）；第二次 6（門檻 10，通過）；分錯 50 列（門檻 20；48 列來自 python3、cat、vim 同時用在工作與雜事，2 列是 AI 工作階段裡的一則私人提問；50 列裡 22 列標「不納入」卻被交付，28 列標「交付」卻被扣下）。SC-003 的門檻怎麼處理？
+
+三個選項：
+
+- 「DNS 組不計，分錯標紅（建議）」：第一次的門檻不計只含範圍外 DNS 列的 `host:` 組（R23 已接受的代價），量到 25，綠；DNS 組數另外印出來。分錯維持 ≤ 20，測試標 `it.fails`，tasks.md 加一個降低分錯的任務。情境：開了 DNS 擷取的操作者照樣看到 42 題，但 CI 只在「非 DNS 的分組」變差時擋。
+- 「兩個都維持，標紅」：第一次 ≤ 30、分錯 ≤ 20 都不動，測試標 `it.fails`，加任務同時降低 DNS 組數與分錯。情境：R23 的「每個網域一組」要重新設計，才能讓開 DNS 擷取的專案第一次 ≤ 30 題。
+- 「改成量到的數字」：SC-003 改成護欄：第一次 ≤ 42、第二次 ≤ 10、分錯 ≤ 50，測試綠，CI 只擋變差。情境：今天每次匯出會有 22 列私人內容因為多數決被交付，這個數字被接受為基準。
+
+擁有者回覆：「DNS 組不計，分錯標紅」。
+
+問題裡的「不算它們是 25」是協調者在問之前算的（42 − 17）。改好的測試自己數「每一列都是 `dns` 列的組」，量到的數字記在 `verification.md` 的切片 14。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 27 | 規格 077 Q24 選第一項：SC-003 第一次匯出的門檻 30 不計每一列都是 `dns` 列的組，那些組的數目另外印出；第二次匯出的門檻不變；分錯的門檻 20 不變，案例標 `it.fails`，等新任務 T104 | 擁有者，對 Q24 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- 第一次匯出的數字：只在算門檻時不計 DNS 組。腳本印出不計的組數與含它們的總數，紀錄照實寫 42。
+- 分錯：門檻仍是 20 列，測試用 `it.fails('T104: …')` 寫下今天的 50 列。T104 做到之後，那一案會從「預期失敗」變成失敗，強迫改回一般案例。
+
+不涵蓋，照舊：
+
+- **第二次匯出**：選項只說第一次。第二次的 6 個新問題裡有 4 個是 DNS 組，照舊算進去；門檻 10 仍然通過。
+- **T104 怎麼做**：沒有問。任務只寫目標（同一個樣本上分錯 ≤ 20）與量到的成因；分組怎麼改要另外設計，改動會讓 FR-025 的鍵不同，屆時再問。
+- **R23 的分組方式**：選第二項才會動它，擁有者沒有選。
+
+### 怎麼做的
+
+測試 `test/delivery/question-measure.test.ts` 一次量測、兩個案例：第一次（不計 DNS 組）與第二次的門檻是一般案例；分錯是 `it.fails`，標 T104。腳本 `scripts/measure-delivery-questions.mjs` 印出三個數字與不計的 DNS 組數。spec 加 Q24、SC-003 下加註記、修訂 S40；plan D15 記下第一次量測；tasks 的 T030 打勾、新增 T104、Phase 2 的 Gate 加註記。
+
+## 12. 裁定 28：規格 077 的 Q25，切換時檢查器的「不匯出」開關改寫交付註記
+
+### 背景
+
+裁定 18 讓匯出與 API 讀取改接 `deliver()` 的那一步（T014–T017）與回答畫面（T031、T032）一起合併。切換之後，交付只讀鏈上的 `system:delivery_mark`（裁定 17）。
+
+協調者在切片時讀程式（沒有執行）看到：時間軸檢查器的「不匯出」開關（`src/renderer/src/components/Timeline.tsx:3138`，`TimelineEventInspector` 的 `onToggleDoNotExport`）經 IPC `events:toggleDoNotExport` 寫的是 `do_not_export` 側表，讀的是 `events:isDoNotExport`；`writeDeliveryMark` 在 `src/` 裡沒有任何呼叫者。所以照 tasks 的範圍切換，這個開關會留著，但對匯出不再有作用。T018（活動紀錄的鍵、右鍵選單、列上符號）與 T020（刪除側表）都不在裁定 18 的「一起合併」裡。
+
+### 擁有者的回覆
+
+協調者用問題框問的原文（18:49 前後）：
+
+> 切換之後，匯出只讀鏈上的 delivery_mark。時間軸檢查器的「不匯出」開關今天寫的是 do_not_export 側表（我讀 Timeline.tsx:3138 得知，沒有執行），所以切換後它不再影響匯出，側表裡既有的標記也不會搬過去。整合分支要怎麼處理這個開關？
+
+三個選項：
+
+- 「改寫註記，側表刪掉（建議）」：開關改成寫 delivery_mark（開＝不交付，關＝撤回），同一次合併刪掉側表與它的兩個 IPC（T020 的交付側）。T018 的快捷鍵、右鍵選單、列上符號之後再做。
+- 「整個 T018 一起做」：快捷鍵、右鍵選單、列上的「不交付」符號、閱讀器第一行都做完，再合併。合併時間會往後延。
+- 「照原樣合併」：開關暫時失效，等 T018 再接上。合併後到 T018 之前，標「不匯出」對匯出沒有作用。
+
+擁有者回覆：「改寫註記，側表刪掉」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 28 | 規格 077 Q25 選第一項：切換的那一次合併裡，檢查器的「不匯出」開關改成寫 `system:delivery_mark`（開＝不交付，關＝撤回），`do_not_export` 側表、`db/do-not-export.ts` 與 IPC `events:toggleDoNotExport`、`events:isDoNotExport` 在同一次合併刪除；側表裡既有的標記不搬 | 擁有者，對 Q25 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- **檢查器的那一個開關**：留在原位，改寫註記。單位照 FR-008（一筆操作）；開關顯示的狀態由交付狀態決定，不再讀側表。
+- **側表與它的兩個 IPC**：與切換同一次合併刪除。交付這一側的其他讀者（`export-planning.ts`、`bundle-export.ts`、`data-export.ts`、`api-server.ts` 的 `getDoNotExportIds`）本來就由 T014–T016 改掉。
+- **既有的標記**：不搬。選項的問題裡寫了「不會搬過去」，擁有者選了這一項。
+
+不涵蓋，照舊：
+
+- **T018 的其餘部分**：活動紀錄的鍵、右鍵選單的選取延伸、列上的符號、閱讀器第一行、目標頁的符號。照 tasks 之後做。
+- **T020 的其餘部分**：`scope.personalDomains` 設定鍵與規格 021 的檢視篩選（T020 的 S19 註記：問過擁有者之前不刪），以及開關之外的 i18n 鍵。
+- **開關的文字**：這一題沒有問改不改字。
+
+### 怎麼做的
+
+整合分支 `feat/077-delivery-switch` 的切片 D7（PLAN §90）。spec 加 Q25 與修訂 S41；tasks 的 T018、T020 各加一則註記。
+
+## 13. 裁定 29：規格 077 的 Q26，經 API 的匯出也在鏈上寫交付紀錄
+
+### 背景
+
+裁定 25（§9）與 26（§10）讓 app 的匯出在鏈上留交付紀錄：json、ndjson、timeline、HAR 各寫一列 `system:export_sealed`，bundle 的 seal 帶 `delivery` 欄。兩個裁定都把 `/api/export/*`、CLI 匯出、Exporter 批次列為之後單獨問。切換分支的切片 D4（`fdd7f550`）照這個範圍做：經 API 的兩個匯出沒有動。
+
+**今天的行為，讀自程式碼、沒有執行**（`feat/077-delivery-switch@fdd7f550`）：
+
+- `GET /api/export/har`（`src/core/api-server.ts:539`）在記憶體裡組出整份 HAR，放進回應本文，不寫檔、不寫任何列。
+- `POST /api/export/bundle`（`:823`）在專案目錄寫一份 bundle，它的 seal 不帶 `delivery`（D4 只給計畫匯出的 bundle 加上）。
+- CLI 唯一的匯出子指令 `export bundle` 呼叫 `POST /api/export/bundle`（`cli/redlog-cli.js:434`）。CLI 的請求只帶 `Authorization` 與 `Content-Type`（`:60-68`），伺服器分不出它與其他 API 呼叫者。
+- Exporter 批次是 Phase 8 的東西，今天不存在。
+
+### 擁有者的回覆
+
+協調者在回合結尾問的原文（推送 `fdd7f550` 之後，22:08 前後）。下一步方塊的問題是：
+
+> 經 API 的匯出（/api/export/bundle、/api/export/har，CLI 也走這裡）也要在鏈上寫交付紀錄嗎？
+
+兩個按鈕是「照 FR-113 上鏈」與「只放在回應裡」。回合最後一段的同一題：
+
+> 經 API 的匯出（`/api/export/bundle`、`/api/export/har`，CLI 的匯出也走這裡）也要在鏈上寫交付紀錄嗎？可以照 FR-113 上鏈（我建議這個），或只把紀錄放在 API 的回應裡、不上鏈。
+
+同一段前面寫了 Exporter 批次還沒做（Phase 8），這次先不談。
+
+擁有者回覆（23:31 之前）：「照 FR-113 上鏈」。
+
+| # | 裁定 | 來源 |
+|---|---|---|
+| 29 | 規格 077 Q26 選 (A)：`/api/export/bundle` 與 `/api/export/har` 照 FR-113 第 3 項在鏈上寫交付紀錄；CLI 的 `export bundle` 經前者，一併涵蓋 | 擁有者，對 Q26 的回覆 |
+
+### 這個裁定涵蓋什麼（協調者的讀法）
+
+涵蓋：
+
+- **`POST /api/export/bundle`**：它的 seal 帶 `delivery` 欄，與計畫匯出的 bundle 相同（裁定 26）。
+- **`GET /api/export/har`**：每次回應寫一列 `system:export_sealed`，帶 `delivery`。FR-113 的 S19 註記 (a) 的順序套到回應上：HAR 組好、算出雜湊 → seal 上鏈 → 回應送出。seal 寫不進去，回應是錯誤，HAR 不送出；送出失敗時 seal 留著。`artifactSha256` 是回應本文的雜湊。
+- **CLI 的 `export bundle`**：經 `POST /api/export/bundle`，同一列 seal。
+
+協調者自己定的，不是裁定：
+
+- **`destination` 一律是 `'api'`**。伺服器分不出 CLI 與其他呼叫者（見上）；要分就得讓 CLI 自報身分，那是新的介面，這一題沒有問。D4 在型別裡留的 `'cli'` 沒有任何程式會產生，在 D5 刪掉。
+- **`GET /api/export/har` 是一個會寫鏈的 GET**。plan D24 說讀取不上鏈，是因為讀取可以每秒數次；這條路由在 FR-113 的「產生檔案的交付」那一句裡，照 FR-113 上鏈。腳本若反覆呼叫它，每次都多一列。
+
+不涵蓋，照舊：
+
+- **串流式的讀取**：`GET /api/events`、`/api/events/search`、`/api/http-body/:sha`、`POST /api/terminal/replay`。FR-113 第 3 項與 plan D24 已寫明：回應帶 `delivery` 的 `basis` 與 `result`，不逐次上鏈。這一題沒有問它們。
+- **Exporter 批次**：Phase 8，今天不存在。到時候照 FR-113 再對一次裁定依據。
+
+### 怎麼做的
+
+這一次只改紀錄：spec 新增 Q26 的列並記上裁定，FR-113 的註記下再加一則，修訂表加 S42，tasks 的 T016、T022 各加一則註記。實作在整合分支的切片 D5（T016）。

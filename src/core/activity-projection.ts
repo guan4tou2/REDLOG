@@ -43,8 +43,8 @@ export function activityKey(event: Source): string {
  *  `http` and `tool` arms, returned unchanged, so search, the Activity page and
  *  a withhold cannot disagree about which rows are one thing. A command's key is
  *  `command_id` alone rather than `activityKey`'s `command` arm, because FR-008
- *  forbids withholding less than today's `command_id` pairing in
- *  `db/do-not-export.ts` (#992) and that arm also needs `engagementId`,
+ *  forbids withholding less than the `command_id` pairing the removed
+ *  do_not_export table had (#992, slice D7b) and that arm also needs `engagementId`,
  *  `sessionId`, `data.shell` and `data.terminalId`; a `command_output` row that
  *  lacks one of them would fall out of its own command. Rows that share the
  *  arm's pair key always share a `command_id`, so `command_id` alone is the

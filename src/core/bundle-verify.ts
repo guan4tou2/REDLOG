@@ -62,9 +62,11 @@ const V4_MANIFEST_KEYS = new Set([
  *  No other: insertEvent adds `_raw` only for an envelope carrying raw bytes
  *  and `_source_time_rejected` only for a producer-supplied time, and
  *  writeExportSeal passes neither. Anything else is a seal format this
- *  verifier does not know. tools/redlog-verify.py holds the same set. */
+ *  verifier does not know. tools/redlog-verify.py holds the same set.
+ *  `delivery` is the delivery record (Spec 077 FR-113) a planned bundle's seal
+ *  carries; version 1 is the only one read. */
 const SEAL_DATA_KEYS = new Set(['subtype', 'sealVersion', 'exportId', 'bundleVersion', 'manifestSha256', 'events', 'description',
-  '_ingest', '_clock_anomaly'])
+  'delivery', '_ingest', '_clock_anomaly'])
 const SEAL_EVENTS_KEYS = new Set(['count', 'bytes', 'sha256', 'headHash'])
 
 type Row = Record<string, unknown>
@@ -319,11 +321,18 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       const unknown = Object.keys(d).filter((k) => !SEAL_DATA_KEYS.has(k))
       const ev = (d.events && typeof d.events === 'object' && !Array.isArray(d.events) ? d.events : {}) as Record<string, unknown>
       const unknownEv = Object.keys(ev).filter((k) => !SEAL_EVENTS_KEYS.has(k))
-      if (d.sealVersion !== SEAL_VERSION || unknown.length || unknownEv.length) {
-        return verdict('malformed', [`UNSUPPORTED: seal version ${String(d.sealVersion)}${unknown.length || unknownEv.length ? ` with field(s) ${[...unknown, ...unknownEv].join(', ')}` : ''} is not one this verifier understands; the seal was not checked`])
+      // `delivery` (Spec 077 FR-113) is the optional record of what the export
+      // delivered. This verifier reads version 1 of it and no other.
+      const delivery = d.delivery
+      const deliveryObject = delivery !== null && typeof delivery === 'object' && !Array.isArray(delivery) ? delivery as Record<string, unknown> : null
+      const deliveryUnsupported = 'delivery' in d && (deliveryObject === null || deliveryObject.v !== 1)
+      if (d.sealVersion !== SEAL_VERSION || unknown.length || unknownEv.length || deliveryUnsupported) {
+        const extra = [...unknown, ...unknownEv, ...(deliveryUnsupported ? ['delivery.v'] : [])]
+        return verdict('malformed', [`UNSUPPORTED: seal version ${String(d.sealVersion)}${extra.length ? ` with field(s) ${extra.join(', ')}` : ''} is not one this verifier understands; the seal was not checked`])
       }
       if (transformed.has(String(sealLine.row.id))) sealFail('the seal row is declared transformed')
       if (d.bundleVersion !== version) sealFail('bundle version differs from the sealed one')
+      if (deliveryObject && (deliveryObject.exportId !== d.exportId || deliveryObject.format !== 'bundle')) sealFail('the delivery record names another export')
       if (d.manifestSha256 !== sealedManifestDigest(manifest)) sealFail('manifest differs from the one the export sealed')
       const prefix = hashFile(eventsPath, sealLine.offset)
       if (ev.count !== beforeSeal || ev.bytes !== sealLine.offset || ev.sha256 !== prefix.sha256 || (ev.headHash ?? null) !== (headLast ?? null)) {

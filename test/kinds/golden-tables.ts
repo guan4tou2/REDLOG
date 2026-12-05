@@ -4,8 +4,9 @@
 // plan.md "表的清點" lists 33 tables; #11 (`TOOL_ACTIONS`, keyed on tool_name)
 // and #28 (capture-health probes, Spec 075's) are not kind tables and are not
 // here, and #4 (`ACTIVE_TARGET_FALLBACK_TYPES`) went with the global active
-// target (Spec 071: ingest applies no engagement-wide target to any row), which
-// leaves the 30 below. Each has one of two shapes, because not
+// target (Spec 071: ingest applies no engagement-wide target to any row), and
+// #27 (the do-not-export chain) went with its side table (Spec 077 slice D7b),
+// which leaves the 29 below. Each has one of two shapes, because not
 // every table is a function a test can call:
 //
 //   evaluated — a function (or exported constant) that today's code exports is
@@ -227,14 +228,6 @@ export const TABLES: TableSpec[] = [
   { n: 25, name: 'export attachments', location: 'src/core/export-attachments.ts', evaluate: (e) => storedArtifactOf(e.row),
     extract: { listExportAttachments: { file: 'src/core/export-attachments.ts', name: 'listExportAttachments' } } },
   { n: 26, name: 'HTTP export companions', location: 'src/core/export-selection.ts', extract: { iterateExportSelection: { file: 'src/core/export-selection.ts', name: 'iterateExportSelection' } } },
-  { n: 27, name: 'do-not-export chain', location: 'src/core/db/do-not-export.ts', extract: {
-    // The tiers this chain reads are named in outputChunksOf, where a marked
-    // command's background output is looked for in both. The kind predicates
-    // themselves are SQL text in module constants, which this word-level
-    // extractor cannot read; the behaviour they decide is covered by
-    // test/do-not-export-command-pair.test.ts.
-    getDoNotExportIds: { file: 'src/core/db/do-not-export.ts', name: 'getDoNotExportIds' },
-    outputChunksOf: { file: 'src/core/db/do-not-export.ts', name: 'outputChunksOf' } } },
   { n: 29, name: 'knownLists housekeeping', location: 'src/renderer/src/lib/knownLists.ts',
     // isHousekeeping is private: ask it through the one function that uses it. A row that comes back is not housekeeping.
     evaluate: (e) => mergeKnownTargets([], [{ ...e.row, targetId: 'probe-target' }]).length === 1,

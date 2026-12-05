@@ -175,17 +175,21 @@ const api: RedLogAPI = {
       ipcRenderer.on('events:new-batch', handler)
       return () => ipcRenderer.removeListener('events:new-batch', handler)
     },
-    toggleDoNotExport: (eventId: string) =>
-      ipcRenderer.invoke('events:toggleDoNotExport', eventId) as Promise<boolean | null>,
     setNote: (eventId: string, note: string) =>
       ipcRenderer.invoke('events:setNote', eventId, note) as Promise<EventNote | null>,
     getNote: (eventId: string) =>
       ipcRenderer.invoke('events:getNote', eventId) as Promise<EventNote | null>,
     annotatedIds: () => ipcRenderer.invoke('events:annotatedIds') as Promise<string[]>,
     attributionStats: () =>
-      ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>,
-    isDoNotExport: (eventId: string) =>
-      ipcRenderer.invoke('events:isDoNotExport', eventId) as Promise<boolean>
+      ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>
+  },
+  delivery: {
+    answer: (input: { planId: string; key: string; decision: 'deliver' | 'withhold' }) =>
+      ipcRenderer.invoke('delivery:answer', input) as Promise<{ ok: true; marks: number } | { ok: false; error: string }>,
+    setExcluded: (eventId: string, excluded: boolean) =>
+      ipcRenderer.invoke('delivery:setExcluded', eventId, excluded) as Promise<boolean | null>,
+    isExcluded: (eventId: string) =>
+      ipcRenderer.invoke('delivery:isExcluded', eventId) as Promise<boolean>
   },
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) =>
@@ -274,7 +278,7 @@ const api: RedLogAPI = {
     }
   },
   data: {
-    resolveExportPlan: (request: ExportRequest) => ipcRenderer.invoke('data:resolveExportPlan', request),
+    resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => ipcRenderer.invoke('data:resolveExportPlan', request, options),
     executeExportPlan: (input: { planId: string; destDir?: string }) => ipcRenderer.invoke('data:executeExportPlan', input),
     recentExport: () => ipcRenderer.invoke('data:recentExport'),
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,

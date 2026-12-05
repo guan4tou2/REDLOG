@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelineMode } from './helpers'
+import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelineMode, answerPendingInDialog } from './helpers'
 
 // Spec 077 FR-046: a mark set in the window keeps the event AND the recording
 // that holds it out of the evidence bundle. The unit tests cover the plan and
@@ -19,7 +19,7 @@ import { launchWithTempHome, openTestProject, openView, setTimelineMode, timelin
 // into ONE mark whose anchor is the END row
 // (src/renderer/src/lib/timelineIntervals.ts:220), and the switch is written on
 // that row — but the mark is a statement about the command, so both rows are
-// left out of the bundle (src/core/db/do-not-export.ts). "The token is in no
+// left out of the bundle (src/core/delivery/marks.ts). "The token is in no
 // file" therefore also proves the `command_start` — which carries the same
 // command text — was left out, which is exactly what an unfinished start could
 // not show.
@@ -208,9 +208,9 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
       await expect(page.getByLabel('Export format', { exact: true })).toHaveValue('bundle')
       await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
 
-      // Both rows of the marked command are dropped, and the preview says so
-      // (src/renderer/src/i18n/en.json:1233).
-      await expect(page.getByText('Dropped (do-not-export)', { exact: true })).toBeVisible()
+      // Both rows of the marked command are withheld, and the inclusion section
+      // says so on its Excluded row (en.json "export.inclusion.operatorExcluded").
+      await expect(page.getByTestId('export-inclusion')).toContainText(/Excluded\s*[1-9]/)
 
       // Recording A holds the mark: listed, not selectable, and saying how many
       // events it holds (src/renderer/src/components/ExportMenu.tsx:111-134;
@@ -234,6 +234,10 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
   test('the bundle carries the control recording and neither the mark nor its recording', async () => {
     test.setTimeout(180_000)
     await attempt(async () => {
+      // FR-027: the rows with no target are pending, and the operator answers
+      // them 交付 first. The marked command is excluded, not pending, so this
+      // does not deliver it.
+      await answerPendingInDialog(page)
       await page.getByTestId('export-confirm').click()
       await expect(page.getByTestId('export-completed')).toBeVisible({ timeout: 120_000 })
       const delivery = await page.evaluate(async () => {

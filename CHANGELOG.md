@@ -5,6 +5,34 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Exports and the local API now hand out only what is decided to leave
+  (Spec 077).** One decision covers every exit: the export dialog's json,
+  ndjson, timeline, HAR and bundle, and `GET /api/events`, the search, HTTP
+  bodies, terminal replay and the two API exports. A row leaves when its
+  target is in the project's scope or the operator answered 交付 for it. It
+  stays behind when it is out of scope, marked 不匯出, or not yet answered.
+  Operator markers and RedLog's own `system` rows leave whatever the scope,
+  apart from the few that are about a host or about another row.
+  - **Upgrade note:** a project with no scope exports none of its captured
+    rows until they are answered. The same holds for rows recorded before
+    2026-11-15, which carry no target stamp, and for commands with no host.
+    The export dialog asks about them in groups (answer 交付 or 不交付),
+    and an answer is a row on the chain.
+  - Out-of-scope rows are no longer masked. They stay behind unless
+    「這次包含」 is ticked for that export, and then they leave unmasked.
+  - The dialog's inclusion section shows 範圍內, 交付, 範圍外, 待確認,
+    已排除, 已清除 and 分類改變. The mask toggle and the old rows are gone.
+    The completion screen says how many rows stayed behind and why.
+  - Every file carries the delivery's counts. Each app export, and each
+    `/api/export/har` and `/api/export/bundle` call, leaves an
+    `export_sealed` row on the chain with the delivery record. API reads
+    answer with `excluded` and `delivery`, and a withheld HTTP body answers
+    404, as a missing one does.
+  - The inspector's 不匯出 toggle writes a delivery mark on the chain. The
+    first time this build opens a project, the marks an older build kept in
+    its `do_not_export` table are written to the chain the same way, and the
+    table is dropped (rulings 28 and 31, 2026-12-04 and 2026-12-05).
+
 - The output of an interactive session recorded by `redlog-session` (for
   example `ssh host`) is now filed under the host the session was opened
   against. The session's start event already carried that target, read from

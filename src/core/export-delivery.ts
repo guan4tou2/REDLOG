@@ -5,6 +5,6 @@ export interface ExportDelivery {
   artifactPath: string
   format: 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
   completedAt: number
-  counts?: Pick<ExportCounts, 'included' | 'excludedDoNotExport' | 'excludedPersonal' | 'maskedOutOfScope' | 'maskedUnclassified' | 'exchanges' | 'attachmentsIncluded'>
+  counts?: Pick<ExportCounts, 'included' | 'operatorExcluded' | 'outOfScope' | 'includedOutOfScope' | 'unanswered' | 'cleared' | 'exchanges' | 'attachmentsIncluded'>
   availability: 'available' | 'missing' | 'unavailable'
 }

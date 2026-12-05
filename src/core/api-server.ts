@@ -2,6 +2,7 @@ import http from 'http'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { createHash, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { isExternalEventAllowed } from './external-event-policy'
 import { mkdirPrivate } from './private-fs'
@@ -35,8 +36,11 @@ import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
-import { exportHar, bodyDeliverableForExport } from './har-export'
-import { getDoNotExportIds } from './db/do-not-export'
+import { writeApprovedHar } from './har-export-stream'
+import { sealExportedFile } from './export-file-seal'
+import { deliver } from './delivery/deliver'
+import { collectDelivery, requestForRows } from './delivery/read-answer'
+import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
 import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
@@ -46,7 +50,7 @@ import { LEGACY_API, withEntrance } from './ingest/stamp'
 import { bodyTargetId } from './ingest/body-target'
 import { isInsideDir } from './paths'
 import { getProjectDir } from './db/index'
-import { extractBodyToSidecar, readBody as readHttpBody, type BodyRef } from './http-body-store'
+import { BODY_REF_FIELDS, extractBodyToSidecar, readBody as readHttpBody, type BodyRef } from './http-body-store'
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
@@ -472,7 +476,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       for (const p of [limit, since, before]) if (!p.ok) { json(res, 400, { error: p.error }); return }
       const targetId = url.searchParams.get('target_id') || undefined
       const events = queryEvents({ agentType, limit: limit.ok ? limit.value : undefined, since: since.ok ? since.value : undefined, before: before.ok ? before.value : undefined, targetId })
-      json(res, 200, { count: events.length, events: events.map(withoutRowId) })
+      // What leaves is what `deliver` lets leave, judged at a snapshot taken after
+      // the read. `limit` bounds the rows read, so an answer can hold fewer.
+      const loaded = requestForRows(events, activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery })
       return
     }
 
@@ -517,9 +525,15 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       try {
         const page = executeEventQuery({ parsed: outcome.parsed, limit, cursor })
+        // Paging is over the rows read; `deliver` judges them at a snapshot taken
+        // after the query, which a search is not bounded by.
+        const loaded = requestForRows(page.items, activeExportScope())
+        const answer = collectDelivery(loaded, deliver(loaded))
         json(res, 200, {
-          count: page.items.length,
-          events: page.items.map(withoutRowId),
+          count: answer.rows.length,
+          events: answer.rows.map(withoutRowId),
+          excluded: answer.excluded,
+          delivery: answer.delivery,
           hasMore: page.hasMore,
           nextCursor: page.nextCursor,
           ...(page.bodyCoverage?.behind ? { behind: page.bodyCoverage.behind } : {}),
@@ -547,13 +561,40 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       const since = sinceP.value, before = beforeP.value, limit = limitP.value
       const targetId = url.searchParams.get('target_id') || undefined
-      // Redaction: the layer-4 sanitize swap always applies inside exportHar;
-      // pass scope so an API token holder can't pull out-of-scope bodies either,
-      // and the project's do-not-export marks, which every other export applies.
+      // The rows an ad-hoc HAR has always read (scanner, logged tier, the same cap),
+      // judged by `deliver` at a snapshot taken after the read. The file is then
+      // written by the planned HAR's own writer from the delivered ids, sealed
+      // (one `system:export_sealed` row, destination `api`, ruling 29) and only
+      // then sent. A seal that cannot be written sends nothing.
+      const requestEngagement = engagementId
       const scope = activeExportScope()
-      const harJson = exportHar({ since, before, targetId, limit, scope, doNotExportIds: getDoNotExportIds() })
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="redlog-export.har"' })
-      res.end(harJson)
+      const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
+      // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
+      const loaded = requestForRows(rows, scope, { snapshot: 'whole' })
+      const answer = collectDelivery(loaded, deliver(loaded))
+      // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
+      try {
+        const file = path.join(workDir, 'redlog-export.har')
+        writeApprovedHar(file, { since, before, targetId, snapshot: loaded.basis, includeEventIds: new Set(answer.rows.map((row) => row.id)) },
+          { ...answer.summary, basis: answer.delivery.basis })
+        // The file as it was written, read once: the digest the seal names is of
+        // these bytes, and these bytes are what is sent.
+        const bytes = fs.readFileSync(file)
+        if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; export refused' }); return }
+        withEntrance(LEGACY_API, () => sealExportedFile(engagementId,
+          { exportId: randomUUID(), format: 'har', destination: 'api', artifactSha256: createHash('sha256').update(bytes).digest('hex') },
+          loaded, answer.summary))
+        // A send that fails from here on leaves the seal: the row records that the file was made.
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="redlog-export.har"' })
+        res.end(bytes)
+      } catch (e) {
+        console.error('[export/har] failed:', (e as Error).stack || (e as Error).message)
+        if (res.headersSent) res.end()
+        else json(res, 500, { error: 'export failed' })
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true })
+      }
       return
     }
 
@@ -563,14 +604,17 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const encodingParam = url.searchParams.get('encoding') || 'text'
       if (encodingParam !== 'text' && encodingParam !== 'base64') { json(res, 400, { error: 'encoding must be text or base64' }); return }
       const encoding: 'text' | 'base64' = encodingParam
-      // The scope and the do-not-export marks the HAR export applies, so a hash
-      // read from an event cannot fetch what the export withholds. Same answer
+      // The rows that reference the body go through `deliver`, and the body is
+      // served only when a delivered row still carries the reference, so a hash
+      // read from an event cannot fetch what the delivery withholds. Same answer
       // as a missing body.
-      const scope = activeExportScope()
-      const content = bodyDeliverableForExport(bodyMatch[1], scope, getDoNotExportIds())
-        ? readHttpBody({ sha256: '', size: 0, file, encoding }) : null
+      const referencing = eventIdsReferencingBody(bodyMatch[1]).flatMap((id) => queryEventById(id) ?? [])
+      const loaded = requestForRows(referencing, activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      const reachable = answer.rows.some((row) => BODY_REF_FIELDS.some((field) => (row.data[field] as BodyRef | undefined)?.file === file))
+      const content = reachable ? readHttpBody({ sha256: '', size: 0, file, encoding }) : null
       if (content === null) { json(res, 404, { error: 'body not found' }); return }
-      json(res, 200, { data: content, encoding, file })
+      json(res, 200, { data: content, encoding, file, delivery: answer.delivery })
       return
     }
 
@@ -739,13 +783,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!body) return
       const eventId = body.eventId
       if (typeof eventId !== 'string' || !eventId) { json(res, 400, { error: 'eventId required' }); return }
-      const target = queryEventById(eventId)
-      if (!target) { json(res, 404, { error: 'event not found' }); return }
-      const td = target.data as Record<string, unknown>
-      const tid = td.terminalId as string | undefined
-      if (target.agentType !== 'shell' || td.subtype !== 'command_end' || td.source !== 'builtin-terminal' || !tid) {
+      const found = queryEventById(eventId)
+      if (!found) { json(res, 404, { error: 'event not found' }); return }
+      const fd = found.data as Record<string, unknown>
+      if (found.agentType !== 'shell' || fd.subtype !== 'command_end' || fd.source !== 'builtin-terminal' || !fd.terminalId) {
         json(res, 400, { error: 'not a builtin-terminal command_end event' }); return
       }
+      // The command_end row goes through `deliver`. A withheld row answers like a
+      // missing one, and what is read out of it below is the row as delivered.
+      const loaded = requestForRows([found], activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      const target = answer.rows[0]
+      if (!target) { json(res, 404, { error: 'event not found' }); return }
+      const td = target.data as Record<string, unknown>
       const sess = typeof td.recordingId === 'string' ? queryBuiltinTerminalSessionStart(td.recordingId) : null
       const castPath = sess?.data?.castPath as string | undefined
       if (!castPath) { json(res, 404, { error: 'no cast file for this recording' }); return }
@@ -795,7 +845,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         endMs: target.timestamp,
         bytes: slice.bytes,
         text: slice.text,
-        truncated: slice.truncated
+        truncated: slice.truncated,
+        delivery: answer.delivery
       })
       return
     }

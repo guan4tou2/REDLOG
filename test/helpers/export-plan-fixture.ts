@@ -18,7 +18,9 @@ const HASH_B = 'b'.repeat(64)
 export type PlanFixture = { dir: string; activity: { snapshot: ReturnType<typeof queryActivityPage>['snapshot']; anchorEventId: string; projectId: string } }
 
 export function addPlanFixtureEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string | null, agentType: string, subtype: string, data: Record<string, unknown> = {}): void {
-  addExportEvent(table, id, ts, { agentType, subtype, targetId, data })
+  // `deliver` reads a row's target from the stamp ingest leaves on it; a row
+  // without one is not understood and is asked about, never delivered.
+  addExportEvent(table, id, ts, { agentType, subtype, targetId, data: { _ingest: { target_via: targetId ? 'explicit' : 'none' }, ...data } })
 }
 const ev = addPlanFixtureEvent
 
@@ -80,7 +82,10 @@ export function createPlanFixture(): PlanFixture {
     ev('events', 'op-same-session', 4003, 'in.test', 'shell', 'command_end', { ...op, command_id: 'cmd-op-2', io: { ref: 'casts/t0.cast' } })
     ev('events', 'op-other-session', 4004, 'in.test', 'shell', 'command_end', { ...op, terminalId: 'term-other' })
     const db = getDB()
-    for (const id of ['shell-004', 'shell-011', 'req-6', 'res-8']) db.prepare('INSERT INTO do_not_export (event_id, created_at) VALUES (?, 1)').run(id)
+    // The operator's exclusions, as one delivery mark (a chained system row).
+    ev('events', 'mark-1', 4100, null, 'system', 'delivery_mark', {
+      v: 1, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['shell-004', 'shell-011', 'req-6', 'res-8'] }
+    })
     for (const id of ['shell-001', 'shell-002', 'res-1', 'shot-1']) {
       db.prepare("INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id) VALUES (?, 'stdout', '[redacted]', 'x', 1, 'san')").run(id)
     }
@@ -102,30 +107,30 @@ export function createPlanFixture(): PlanFixture {
 export const planProject = (dir: string) => ({ id: 'eng-1', name: 'plan', path: dir, createdAt: 1, lastOpened: 1 })
 
 export const planCases = (activity: PlanFixture['activity']): Array<[string, ExportRequest]> => [
-  ['json-all', { format: 'json', maskOutOfScope: false }],
-  ['json-masked', { format: 'json', maskOutOfScope: true }],
-  ['json-scrub', { format: 'json', maskOutOfScope: true, scrubPii: true }],
-  ['ndjson-all', { format: 'ndjson', maskOutOfScope: false }],
-  ['ndjson-masked', { format: 'ndjson', maskOutOfScope: true }],
-  ['timeline-range', { format: 'timeline', maskOutOfScope: true, subset: { kind: 'time-range', since: 1100, before: 3100 } }],
-  ['json-range-target', { format: 'json', maskOutOfScope: false, subset: { kind: 'time-range', since: 1000, before: 4000, targetId: 'in.test' } }],
+  ['json-all', { format: 'json', includeOutOfScope: true }],
+  ['json-masked', { format: 'json', includeOutOfScope: false }],
+  ['json-scrub', { format: 'json', includeOutOfScope: false, scrubPii: true }],
+  ['ndjson-all', { format: 'ndjson', includeOutOfScope: true }],
+  ['ndjson-masked', { format: 'ndjson', includeOutOfScope: false }],
+  ['timeline-range', { format: 'timeline', includeOutOfScope: false, subset: { kind: 'time-range', since: 1100, before: 3100 } }],
+  ['json-range-target', { format: 'json', includeOutOfScope: true, subset: { kind: 'time-range', since: 1000, before: 4000, targetId: 'in.test' } }],
   ['json-empty', { format: 'json', subset: { kind: 'time-range', since: 5, before: 6 } }],
   ['har-all', { format: 'har' }],
   ['har-range', { format: 'har', subset: { kind: 'time-range', since: 3000, before: 3100 } }],
-  ['json-selection-query', { format: 'json', maskOutOfScope: true, subset: { kind: 'selection', projection: 'events', filter: {}, query: 'run-1' } }],
-  ['json-selection-filter', { format: 'ndjson', subset: { kind: 'selection', projection: 'events', filter: { targetId: 'out.test' } } }],
+  ['json-selection-query', { format: 'json', includeOutOfScope: false, subset: { kind: 'selection', projection: 'events', filter: {}, query: 'run-1' } }],
+  ['json-selection-filter', { format: 'ndjson', includeOutOfScope: true, subset: { kind: 'selection', projection: 'events', filter: { targetId: 'out.test' } } }],
   ['har-selection-http', { format: 'har', subset: { kind: 'selection', projection: 'http', filter: {}, http: { statusPrefix: '4' } } }],
   ['har-selection-http-host', { format: 'har', subset: { kind: 'selection', projection: 'http', filter: { since: 3000, before: 3200 }, http: { host: 'in.test' } } }],
   // Stream-only flows (ws, chunk-only) the HTTP view leaves out: the one count that needs a second look at flows the selection did not pick.
   ['har-selection-http-window', { format: 'har', subset: { kind: 'selection', projection: 'http', filter: { since: 3400, before: 3700 } } }],
   ['har-selection-http-window-host', { format: 'har', subset: { kind: 'selection', projection: 'http', filter: { since: 3400, before: 3700 }, http: { host: 'in.test' } } }],
   ['har-selection-http-text', { format: 'har', subset: { kind: 'selection', projection: 'http', filter: {}, http: { text: 'p1' } } }],
-  ['json-selection-http', { format: 'json', maskOutOfScope: false, subset: { kind: 'selection', projection: 'http', filter: {} } }],
-  ['json-activity', { format: 'json', maskOutOfScope: false, subset: { kind: 'activity', ...activity } }],
-  ['ndjson-session', { format: 'ndjson', maskOutOfScope: true, subset: { kind: 'session', ...activity } }],
-  ['bundle-all', { format: 'bundle', maskOutOfScope: false }],
-  ['bundle-masked', { format: 'bundle', maskOutOfScope: true }],
-  ['bundle-exclude', { format: 'bundle', maskOutOfScope: true, excludeAttachments: ['casts/t1.cast', `http-bodies/${HASH_A}.body`, 'screenshots/loose.png'] }],
-  ['bundle-range', { format: 'bundle', maskOutOfScope: true, subset: { kind: 'time-range', since: 1000, before: 3800 } }],
-  ['bundle-session', { format: 'bundle', maskOutOfScope: false, subset: { kind: 'session', ...activity }, includeAttachments: ['casts/t0.cast'] }],
+  ['json-selection-http', { format: 'json', includeOutOfScope: true, subset: { kind: 'selection', projection: 'http', filter: {} } }],
+  ['json-activity', { format: 'json', includeOutOfScope: true, subset: { kind: 'activity', ...activity } }],
+  ['ndjson-session', { format: 'ndjson', includeOutOfScope: false, subset: { kind: 'session', ...activity } }],
+  ['bundle-all', { format: 'bundle', includeOutOfScope: true }],
+  ['bundle-masked', { format: 'bundle', includeOutOfScope: false }],
+  ['bundle-exclude', { format: 'bundle', includeOutOfScope: false, excludeAttachments: ['casts/t1.cast', `http-bodies/${HASH_A}.body`, 'screenshots/loose.png'] }],
+  ['bundle-range', { format: 'bundle', includeOutOfScope: false, subset: { kind: 'time-range', since: 1000, before: 3800 } }],
+  ['bundle-session', { format: 'bundle', includeOutOfScope: true, subset: { kind: 'session', ...activity }, includeAttachments: ['casts/t0.cast'] }],
 ]

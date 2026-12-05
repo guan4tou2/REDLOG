@@ -105,6 +105,10 @@ export interface DeliverySummary {
   delivered: number
   withheld: WithheldCounts
   includedOutOfScope: number
+  /** Delivered rows whose answer is the operator's: a `deliver` mark (`answer`) or
+   *  a rule (`rule`). Both tiers. Not in `in-scope`, and not in
+   *  `includedOutOfScope`: the three are disjoint (ruling 30). */
+  deliveredByDecision: number
   redacted: number
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
   marks: MarkSummary
@@ -142,6 +146,7 @@ function countWithheld(counts: WithheldCounts, reason: WithheldReason): void {
 function summarise(
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>,
   includedOutOfScope: number,
+  deliveredByDecision: number,
   redacted: number,
   marks: MarkSummary,
   deliveredIds: readonly string[],
@@ -158,6 +163,7 @@ function summarise(
       cleared: chained.withheld.cleared + logged.withheld.cleared
     },
     includedOutOfScope,
+    deliveredByDecision,
     redacted,
     tiers,
     marks,
@@ -188,6 +194,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
 
   const tiers = emptyTiers()
   let includedOutOfScope = 0
+  let deliveredByDecision = 0
   let redacted = 0
   // The two lists the record's digests are taken over. Ids, not rows: the rows
   // themselves are yielded and must not be held on to.
@@ -201,6 +208,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
       tiers[row.tier].delivered += 1
       deliveredIds.push(row.id)
       if (state.reason === 'included-this-export') includedOutOfScope += 1
+      else if (state.reason === 'answer' || state.reason === 'rule') deliveredByDecision += 1
       const masked = applyReplacements(row, request.replacementsOf(row.id))
       if (masked.changed) redacted += 1
       const item: DeliveredRow<R> = { kind: 'row', row: masked.row, reason: state.reason, redacted: masked.changed }
@@ -223,5 +231,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, redacted, context.marks.summary, deliveredIds, stubIds)
+  yield summarise(tiers, includedOutOfScope, deliveredByDecision, redacted, context.marks.summary, deliveredIds, stubIds)
 }

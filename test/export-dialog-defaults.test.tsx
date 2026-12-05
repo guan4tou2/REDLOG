@@ -25,11 +25,12 @@ function View({ value }: { value: ViewExport }): null { useContributeExport(valu
 function plan(request: ExportRequest): ResolvedExportPlan {
   return {
     id: 'p', fingerprint: `fp-${request.subset?.kind ?? 'all'}`, expiresAt: Date.now() + 60_000,
-    request: { ...request, subset: request.subset ?? { kind: 'all' }, maskOutOfScope: !!request.maskOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false },
+    request: { ...request, subset: request.subset ?? { kind: 'all' }, includeOutOfScope: !!request.includeOutOfScope, scrubPii: !!request.scrubPii, scopeOnly: false, excludeAttachments: request.excludeAttachments ?? [], includeAttachments: request.includeAttachments ?? [] },
     scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: ['corp.test'], excludeTargets: [], personalDomains: [] },
     capabilities: capabilitiesFor(request.format), snapshot: { chainedMaxRowId: 5, loggedMaxRowId: 4, takenAt: 1000 },
-    counts: { ...(request.format === 'har' ? { exchanges: 7 } : {}), examined: 9, included: 9, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }
+    counts: { ...(request.format === 'har' ? { exchanges: 7 } : {}), examined: 9, included: 9, inScope: 9, outOfScope: 0, includedOutOfScope: 0, deliveredByDecision: 0, unanswered: 0, operatorExcluded: 0, cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0 },
+    attachments: []
   }
 }
 let resolve: ReturnType<typeof vi.fn>
@@ -129,7 +130,7 @@ describe('B. each fact said once', () => {
     expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', scrubPii: true })
     format('bundle'); await ready()
     expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'bundle', scrubPii: false })
-    expect(screen.getByTestId('export-preview-policy').textContent).not.toContain('PII scrubbed')
+    expect(screen.queryByTestId('export-preview-policy')).toBeNull()
     format('json'); await ready()
     expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'json', scrubPii: true })
   })

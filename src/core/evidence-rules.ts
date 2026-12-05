@@ -38,7 +38,7 @@ export type VerifyCategory = keyof typeof VERIFY_EXIT
 export const ATTACHMENT_DIRS = ['screenshots/', 'casts/', 'http-bodies/', 'artifacts/', 'agent-transcripts/'] as const
 
 /** Body-store pointers whose `sha256` names `http-bodies/<sha256>.body`.
- *  The union of content-contract's BODY_REF_FIELDS and redact-export's
+ *  The union of content-contract's BODY_REF_FIELDS and delivery/body-refs's
  *  BODY_REF_FOR values; test/evidence-vectors.test.ts keeps all three equal. */
 export const BODY_REF_KEYS = [
   'request_body_ref', 'response_body_ref', 'ws_body_ref', 'tcp_body_ref',

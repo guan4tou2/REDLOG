@@ -331,6 +331,13 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
       expect(rows.map((x) => door(x.stamp))).toEqual(rows.map(() => LEGACY_API))
     })
   }
+  // GET /api/export/har seals the HAR it answers with: one `export_sealed` row,
+  // caused by the request (Spec 077 ruling 29).
+  it('/api/export/har: its seal row is legacy-api', async () => {
+    const rows = await newRows(() => fetch(`${base}/api/export/har`, { headers: { Authorization: `Bearer ${token}` } }), 200)
+    expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'export_sealed']])
+    expect(rows.map((x) => door(x.stamp))).toEqual([LEGACY_API])
+  })
   it('/api/sanitize: its system.sanitized row is legacy-api', async () => {
     // sanitize() masks only spans redaction recorded at write time, and
     // answers a request with nothing to mask as a dry run (200, no row). A

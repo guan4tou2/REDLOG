@@ -265,17 +265,21 @@ describe('operationKey: the identity is shared with activityKey, not copied', ()
 
 // ── The floor, on rows the pipeline really stored ──────────────────────────
 //
-// FR-008: a withhold must never cover less than today's pairing in
-// db/do-not-export.ts. That pairing is `command_id` alone, and it is what
-// `toggleDoNotExport` writes. So for every shape that file sets up, every id it
-// then reports as withheld must belong to a row whose operationKey equals the
-// marked row's — otherwise a mark set today would leak a row tomorrow.
+// FR-008: a withhold must never cover less than the pairing the do_not_export
+// side table had. That table paired rows by `command_id` alone (db/do-not-export.ts,
+// removed in slice D7b), and what it reported as withheld for each of the shapes
+// below was printed from the last build that had it and is frozen here as its
+// answers: the ids a mark on the named row left out. The mark is now the
+// delivery mark the inspector's toggle writes, and every id the table withheld
+// must still be `isExcluded`. So for every shape: the frozen rows are all
+// excluded, and every row that is excluded shares the marked row's
+// operationKey — otherwise a mark set today would leak a row tomorrow.
 
 if (sqlite.ok) {
   const dbMod = await import('../../src/core/db/index')
-  const dne = await import('../../src/core/db/do-not-export')
   const write = await import('../../src/core/db/event-write')
   const queries = await import('../../src/core/db/event-queries')
+  const { excludeRow, excludedAmong } = await import('../helpers/operator-exclusion')
 
   sqlite.describe('a mark set today withholds rows that share one operationKey', () => {
     let dir = ''
@@ -295,13 +299,17 @@ if (sqlite.ok) {
       return event!.id
     }
 
-    /** Every withheld id shares the marked row's operationKey. */
-    const expectOneOperation = (markedId: string): void => {
+    /** The mark on `markedId` leaves out exactly the frozen `floor` (the rows
+     *  the side table withheld, which `candidates` includes), and every one of
+     *  them shares the marked row's operationKey. */
+    const expectOneOperation = (markedId: string, floor: string[], candidates: string[]): void => {
+      excludeRow(markedId)
       const marked = queries.queryEventById(markedId)
       expect(marked, markedId).not.toBeNull()
       const key = operationKey(marked!)
-      const withheld = [...dne.getDoNotExportIds()]
+      const withheld = excludedAmong(candidates)
       expect(withheld.length, 'the mark withheld nothing').toBeGreaterThan(0)
+      expect(withheld, 'the mark covers less than the side table did').toEqual([...floor].sort())
       for (const id of withheld) {
         const event = queries.queryEventById(id)
         expect(event, id).not.toBeNull()
@@ -310,33 +318,33 @@ if (sqlite.ok) {
     }
 
     it('a command marked on its end row: start, end and output are one operation', () => {
-      ins({ subtype: 'command_start', command: 'nmap -sV client.example', command_id: 'c1', shell: 'zsh', terminalId: 't1' })
+      const start = ins({ subtype: 'command_start', command: 'nmap -sV client.example', command_id: 'c1', shell: 'zsh', terminalId: 't1' })
       const end = ins({ subtype: 'command_end', command: 'nmap -sV client.example', command_id: 'c1', shell: 'zsh', terminalId: 't1', exit_code: 0 })
-      ins({ subtype: 'command_output', command_id: 'c1', streamed: true, seq: 1, stdout: 'open 22\n' })
-      expect(dne.toggleDoNotExport(end)).toBe(true)
-      expectOneOperation(end)
+      const output = ins({ subtype: 'command_output', command_id: 'c1', streamed: true, seq: 1, stdout: 'open 22\n' })
+      // Frozen: the table withheld three rows, start, end and the output.
+      expectOneOperation(end, [start, end, output], [start, end, output])
     })
 
     it('a command marked while it ran: the output written before the end is one operation', () => {
       const start = ins({ subtype: 'command_start', command: 'nmap -p- 10.0.0.9 &', command_id: 'c2', shell: 'zsh', terminalId: 't1' })
-      ins({ subtype: 'command_output', command_id: 'c2', streamed: true, seq: 1, stdout: 'open 22\n' })
-      expect(dne.toggleDoNotExport(start)).toBe(true)
-      expectOneOperation(start)
+      const output = ins({ subtype: 'command_output', command_id: 'c2', streamed: true, seq: 1, stdout: 'open 22\n' })
+      // Frozen: two rows, the start and the output.
+      expectOneOperation(start, [start, output], [start, output])
     })
 
     it('a command whose output row names no terminal: still one operation', () => {
       // The shape that decides this slice's command key: the chunk is written
       // by hooks/redlog-relay.py with the command id and no terminalId.
       const start = ins({ subtype: 'command_start', command: 'cat /root/secret.txt', command_id: 'c3', shell: 'zsh', terminalId: 't1' })
-      ins({ subtype: 'command_output', command_id: 'c3', streamed: true, seq: 1, stdout: 'token\n' })
-      expect(dne.toggleDoNotExport(start)).toBe(true)
-      expectOneOperation(start)
+      const output = ins({ subtype: 'command_output', command_id: 'c3', streamed: true, seq: 1, stdout: 'token\n' })
+      // Frozen: two rows, the start and the output.
+      expectOneOperation(start, [start, output], [start, output])
     })
 
     it('a command row with no command_id: the mark is one row, and one operation', () => {
       const start = ins({ subtype: 'command_start', command: 'pwd', shell: 'zsh', terminalId: 't1' })
-      expect(dne.toggleDoNotExport(start)).toBe(true)
-      expectOneOperation(start)
+      // Frozen: the marked row alone.
+      expectOneOperation(start, [start], [start])
     })
   })
 }

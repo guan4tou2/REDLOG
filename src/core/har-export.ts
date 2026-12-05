@@ -1,10 +1,6 @@
 import { capturedContentIsPartial } from './content-contract'
-import { queryEvents, queryEventById, type RedLogEvent } from './db/events'
-import { BODY_REF_FIELDS, readBodyForDelivery, type BodyRef } from './http-body-store'
-import { eventIdsReferencingBody } from './http-body-index'
-import { redactEventForExport, redactEventsForExport, type RedactExportOpts } from './redact-export'
-import { isOutOfScope, isUnclassifiedScope, type ScopeForSanitize } from './scope-sanitize'
-import type { ExportSnapshot } from './export-plan'
+import type { RedLogEvent } from './db/events'
+import { readBodyForDelivery, type BodyRef } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 
 interface HarWebSocketMessage {
@@ -175,41 +171,6 @@ function parseQueryString(url: string): { name: string; value: string }[] {
   }
 }
 
-export function exportHar(opts?: {
-  since?: number
-  before?: number
-  targetId?: string
-  limit?: number
-  /** When set, out-of-scope hosts' bodies are masked; the layer-4 sanitize
-   *  swap applies regardless (see redact-export.ts). */
-  scope?: ScopeForSanitize
-  doNotExportIds?: Set<string>
-  snapshot?: ExportSnapshot
-  /** The plan's approved events. A selection's predicates (method, status,
-   *  text) cannot be expressed as since/before/targetId, so without this the
-   *  HAR would carry every flow in the snapshot — which is the widening
-   *  spec 056 exists to stop. */
-  includeEventIds?: ReadonlySet<string>
-}): string {
-  const rOpts: RedactExportOpts = { scope: opts?.scope, doNotExportIds: opts?.doNotExportIds }
-  const selected = opts?.includeEventIds
-  const events = redactEventsForExport(queryEvents({
-    agentType: 'scanner',
-    tier: 'logged',
-    // A plan has already decided which events are in the export, and its
-    // preview reports that full count. A default cap here dropped the oldest
-    // events silently — scanner rows include DNS, connections and C2 check-ins,
-    // which spend the same budget as HTTP. Only the ad-hoc call keeps a cap.
-    limit: opts?.limit ?? (selected ? -1 : 50000),
-    since: opts?.since,
-    before: opts?.before,
-    snapshot: opts?.snapshot,
-    ...(opts?.targetId ? { targetId: opts.targetId } : {})
-  }).filter((event) => !selected || selected.has(event.id)), rOpts)
-
-  return JSON.stringify(createHarDocument(events), null, 2)
-}
-
 export function createHarDocument(events: readonly RedLogEvent[]) {
   const requests = new Map<string, RedLogEvent>()
   const responses = new Map<string, RedLogEvent>()
@@ -325,27 +286,4 @@ export function createHarDocument(events: readonly RedLogEvent[]) {
   }
 
   return har
-}
-
-/** Whether the HAR export would deliver this body-store file under `scope`
- *  and the project's do-not-export marks: true when at least one event that
- *  references it is unmarked and survives the export's own redaction with the
- *  reference intact. `/api/http-body/<sha>` asks this so a hash read from an
- *  event cannot fetch what the export withholds.
- *
- *  The scope predicates are checked directly as well as through the redaction:
- *  a reference with no preview field beside it is not masked by
- *  `redactEventForExport`, so its out-of-scope row would otherwise pass. A
- *  marked row is dropped by the redaction itself, so a body only a marked row
- *  references is not deliverable, and one an unmarked row also references is
- *  (the HAR delivers it through that row). */
-export function bodyDeliverableForExport(sha256: string, scope: ScopeForSanitize, doNotExportIds: Set<string>): boolean {
-  const file = `${sha256}.body`
-  for (const id of eventIdsReferencingBody(sha256)) {
-    const event = queryEventById(id)
-    if (!event || isOutOfScope(event.targetId, scope) || isUnclassifiedScope(event.targetId, scope)) continue
-    const exported = redactEventForExport(event, { scope, doNotExportIds })
-    if (exported && BODY_REF_FIELDS.some(field => (exported.data[field] as BodyRef | undefined)?.file === file)) return true
-  }
-  return false
 }

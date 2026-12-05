@@ -11,7 +11,7 @@ import { compareEventOrder, eventOrderAfter, eventOrderBy, type EventOrderFields
 import type { ActivityRequest } from '../src/core/activity-contract'
 import { insertEvent } from '../src/core/db/event-write'
 import { withoutRowId } from '../src/core/db/event-types'
-import { redactEventForExport } from '../src/core/redact-export'
+import { applyReplacements } from '../src/core/delivery/transitional-mask'
 
 // Events recorded in the same millisecond must come back in the order they
 // were ingested. They used to tie on a random UUID: e2e/evidence-views showed a
@@ -189,7 +189,7 @@ describe('same-millisecond events read in ingestion order', () => {
     add({ id: 'z-call', ts: T, type: 'marker', data: { title: 'x' } })
     const [read] = queryEvents({ limit: 1 })
     expect(read.rowId).toBe(1)
-    const exported = redactEventForExport(read)!
+    const exported = applyReplacements(read, {}).row
     expect('rowId' in exported).toBe(false)
     const { rowId: _rowId, ...record } = read
     expect(JSON.stringify(exported)).toBe(JSON.stringify(record))

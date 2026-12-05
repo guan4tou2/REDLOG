@@ -227,6 +227,7 @@ row written by the exporting app for this export. Its `data`:
 | `events.count`, `events.headHash` | how many rows precede it in `events.jsonl` and the last one's hash |
 | `events.bytes`, `events.sha256` | the exact bytes of `events.jsonl` before the seal line |
 | `manifestSha256` | sha256 of the canonical JSON (keys sorted, as the chain hashes rows) of `manifest.json` **without** its `seal` block and **without** the `events.jsonl` entry of `files` |
+| `delivery` (optional) | the delivery record (Spec 077 FR-113): what the export was worked out from (`basis`) and what left and what was held back (`result`). Every bundle carries it, with `v` 1, `format` `bundle` and the seal's own `exportId`: one the Export menu plans with `destination` `folder`, the direct bundle of `POST /api/export/bundle` (and `redlog-cli export bundle`, which calls it) with `api`. A verifier that does not understand `delivery.v` does not check the seal; one that finds another `exportId` or format in it reports a seal mismatch |
 
 **Circularity.** The seal is inside the bundle it describes, so it cannot
 commit to the two things written after it: its own line in `events.jsonl`, and
@@ -238,8 +239,16 @@ kind and transformed ids, the export plan, scope policy counts — is in
 `manifestSha256`. Rows appended after the seal make it no longer the last line,
 which fails.
 
-**Where it is written.** The seal is the one chained row an export writes,
-and only main writes the chain. In-process (`exportBundle` on main) it is
+**Where it is written.** The seal is the one chained row a bundle export writes,
+and only main writes the chain. (A json, ndjson, timeline or HAR export from the
+Export menu writes one `system.export_sealed` row too, with `exportId`,
+`description` and a `delivery` that carries `result.artifactSha256`, the digest
+of the file it published, and none of the bundle fields; no bundle verifier reads
+it. It is written before the file is published, and a publication that then fails
+leaves it. `GET /api/export/har` writes the same row, `destination` `api`, for
+every HAR it answers with, before it sends it: the digest is of the bytes sent.
+The API reads — events, search, a body, a replay — write nothing to the chain;
+their answers carry `delivery`'s `basis` and `result` instead.) In-process (`exportBundle` on main) it is
 inserted directly. In the export worker — the Export menu's planned bundle and
 `POST /api/export/bundle`'s third stage alike — the worker's database is
 read-only and its read transaction cannot see new rows, so the worker asks main

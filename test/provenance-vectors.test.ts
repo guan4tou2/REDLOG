@@ -110,9 +110,11 @@ python.it('tools/redlog-verify.py accepts the bundle, and says what it said', ()
 // FR-022–024: every row here carries the stamp and its session's start is
 // stamped, so every chained row — the seal too — is proven; the logged row is
 // stamped and self-described, never proven. Both verifiers say so.
+// Sixteen: the rows the vectors write, the operator's delivery mark answering for
+// them (a row with no determined target is asked about, not delivered), and the seal.
 python.it('both verifiers count every chained row proven and the logged row self-described, for both bundles', async () => {
   const { verifyBundleDir } = await import('../src/core/bundle-verify')
-  for (const [name, chained] of [[BUNDLE, 15], [CLOCK_BUNDLE, 17]] as const) {
+  for (const [name, chained] of [[BUNDLE, 16], [CLOCK_BUNDLE, 18]] as const) {
     const dir = committed(name)
     expect(lines(path.join(dir, 'events.jsonl')).length, name).toBe(chained)
     const ts = verifyBundleDir(dir)

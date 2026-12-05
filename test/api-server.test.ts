@@ -88,6 +88,13 @@ describeDB('api-server', () => {
     method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   })
   const get = (route: string) => fetch(`${base}${route}`, { headers: authHeaders })
+  // A read answers with what `deliver` lets leave (Spec 077 T016), and a row with
+  // no determined target is a question until the operator answers it. These
+  // cases read rows back, so they answer for the rows they wrote.
+  const answerDeliver = async (...ids: string[]): Promise<void> => {
+    const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids } }, { engagementId: 'eng-1', operatorId: 'op-primary' })
+  }
 
   it('answers unknown route for a valid session registration request', async () => {
     const r = await post('/api/session/register', { session_id: 'ordinary-session' })
@@ -175,7 +182,9 @@ describeDB('api-server', () => {
       const logged = fs.readFileSync(path.join(outDir, 'events_logged.jsonl'), 'utf8')
       expect(logged).not.toContain(eventIds[0])
       expect(logged).toContain(eventIds[1])
-      expect(manifest).toMatchObject({ personalDropped: 1 })
+      // The personal flow is outside the scope, so it is not delivered; the
+      // bundle counts no personal drop any more.
+      expect(manifest).toMatchObject({ personalDropped: 0 })
     } finally { fs.rmSync(path.join(tmpDir, 'config.yaml'), { force: true }) }
   })
 
@@ -183,6 +192,7 @@ describeDB('api-server', () => {
     const saved = await post('/api/events', { data: { command: 'example status:500 literal token' } })
     expect(saved.status).toBe(201)
     const { id } = await saved.json()
+    await answerDeliver(id)
     for (const token of ['status:500', 'STATUS:5xx']) {
       const response = await get(`/api/events/search?q=${encodeURIComponent(token)}`)
       expect(response.status).toBe(400)
@@ -437,8 +447,9 @@ describeDB('api-server', () => {
     const { insertEvent } = await import('../src/core/db/event-write')
     const owner = insertEvent('agent', { subtype: 'assistant_message', session_id: 'API-S1', full: 'alpha' },
       { operatorId: 'op-primary', engagementId: 'eng-1' })!
-    insertEvent('agent', { subtype: 'assistant_message', session_id: 'API-S2', full: 'this one only mentions API-S1' },
-      { operatorId: 'op-primary', engagementId: 'eng-1' })
+    const other = insertEvent('agent', { subtype: 'assistant_message', session_id: 'API-S2', full: 'this one only mentions API-S1' },
+      { operatorId: 'op-primary', engagementId: 'eng-1' })!
+    await answerDeliver(owner.id, other.id)
     const r = await fetch(`${base}/api/events/search?q=${encodeURIComponent('session:API-S1')}`, { headers: authHeaders })
     expect(r.status).toBe(200)
     const body = await r.json() as { events: Array<{ id: string }> }
@@ -449,10 +460,9 @@ describeDB('api-server', () => {
   // script asking for 2 of 3 matches cannot tell a full page from the answer.
   it('says when there is more, and pages with the cursor', async () => {
     const { insertEvent } = await import('../src/core/db/event-write')
-    for (const n of [1, 2, 3]) {
-      insertEvent('agent', { subtype: 'assistant_message', session_id: 'PAGE', full: `pagingterm ${n}` },
-        { operatorId: 'op-primary', engagementId: 'eng-1' })
-    }
+    const paged = [1, 2, 3].map((n) => insertEvent('agent', { subtype: 'assistant_message', session_id: 'PAGE', full: `pagingterm ${n}` },
+      { operatorId: 'op-primary', engagementId: 'eng-1' })!.id)
+    await answerDeliver(...paged)
     type Page = { events: Array<{ id: string }>; hasMore: boolean; nextCursor: string | null }
     const first = await (await fetch(`${base}/api/events/search?q=pagingterm&limit=2`, { headers: authHeaders })).json() as Page
     expect(first.events).toHaveLength(2)
@@ -489,6 +499,7 @@ describeDB('api-server', () => {
         subtype: 'http_response', url: 'http://local.test/', response_body_ref: savedBody(tmpDir, word)
       }, { engagementId: 'eng-1', operatorId: 'op-primary' })!)
 
+    await answerDeliver(...inserted.map((row) => row.id))
     const queue: Array<() => void> = []
     let now = 0
     startHttpBodyIndexCatchUp(tmpDir, {

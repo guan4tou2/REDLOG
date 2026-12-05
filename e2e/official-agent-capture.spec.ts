@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins, answerPendingInDialog } from './helpers'
 
 type AgentKind = 'claude-code' | 'codex'
 
@@ -151,6 +151,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
     await page.getByLabel('Export format', { exact: true }).selectOption('other')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
+    await answerPendingInDialog(page)
     await expect(page.getByTestId('export-confirm')).toBeEnabled()
     await page.getByTestId('export-confirm').click()
     await expect(page.getByTestId('export-completed')).toBeVisible()

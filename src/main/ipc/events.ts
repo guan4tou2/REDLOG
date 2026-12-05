@@ -19,7 +19,6 @@ import {
 } from '../../core/db/events'
 import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
-import { toggleDoNotExport, isDoNotExport } from '../../core/db/do-not-export'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
@@ -190,11 +189,6 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
       ? queryEventCausalChain(anchorId, opts ?? {})
       : { anchorId, anchorFound: false, events: [], edges: [], unavailableCauseIds: [], truncated: false })
 
-  ipcMain.handle('events:toggleDoNotExport', (_e, eventId: string) => {
-    if (!ctx.getActiveProject() || typeof eventId !== 'string') return null
-    return toggleDoNotExport(eventId)
-  })
-
   // An annotation, never a change to the event: the row is hashed and
   // immutable, and a note written an hour later must not touch it.
   ipcMain.handle('events:setNote', (_e, eventId: string, note: unknown) => {
@@ -220,11 +214,6 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:getNote', (_e, eventId: string) => {
     if (!ctx.getActiveProject() || typeof eventId !== 'string') return null
     return getEventNote(eventId)
-  })
-
-  ipcMain.handle('events:isDoNotExport', (_e, eventId: string) => {
-    if (!ctx.getActiveProject() || typeof eventId !== 'string') return false
-    return isDoNotExport(eventId)
   })
 
   ipcMain.handle('httpBody:read', (_e, ref: BodyRef) => {

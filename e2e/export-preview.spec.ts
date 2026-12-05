@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { mkdirSync, writeFileSync, readFileSync, chmodSync, statSync, readdirSync, renameSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkSourceRecovery } from './source-recovery'
-import { launchWithTempHome, openTestProject } from './helpers'
+import { launchWithTempHome, openTestProject, answerPendingInDialog } from './helpers'
 
 test.describe.serial('approved export plan', () => {
   let app: ElectronApplication
@@ -110,6 +110,9 @@ test.describe.serial('approved export plan', () => {
     await win.evaluate(w => w.setSize(800, 850))
     await page.getByLabel('Export', { exact: true }).click()
     await page.getByLabel('Export format', { exact: true }).selectOption('bundle')
+    // FR-027: the artifact's row has no target, so its file is listed only
+    // once the operator has answered for it.
+    await answerPendingInDialog(page)
     const checkbox = page.getByLabel('artifacts/focus.txt', { exact: true })
     await checkbox.focus()
     await page.keyboard.press('Space')

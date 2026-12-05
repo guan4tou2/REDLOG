@@ -51,7 +51,8 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
     process.env.REDLOG_KEYS_DIR = tmp('keys')
     const projectDir = path.join(tmp('project'), 'project')
     fs.cpSync(GOLDEN, projectDir, { recursive: true })
-    fs.writeFileSync(path.join(projectDir, 'config.yaml'), `engagement:\n  id: ${ENG}\n`)
+    // The scope covers the host the new rows name, so `deliver` answers them.
+    fs.writeFileSync(path.join(projectDir, 'config.yaml'), `engagement:\n  id: ${ENG}\nscope:\n  targets:\n    - 10.0.0.9\n`)
     const db = await import('../src/core/db/index')
     const events = await import('../src/core/db/events')
     const ingestMod = await import('../src/core/ingest')
@@ -86,6 +87,13 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
     // The session the exports write their own rows in.
     events.resetSession()
     events.insertEvent('system', { subtype: 'session_start' }, who)
+    // Most of these rows carry no determined target (the golden rows predate the
+    // stamp, and a command or request without a host has none), so `deliver` asks
+    // about them. One `deliver` mark answers every row so far, as the operator
+    // would, so each export carries what it carried before and the mark itself.
+    const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+    const answered = ['events', 'events_logged'].flatMap((t) => (db.getDB().prepare(`SELECT id FROM ${t}`).all() as { id: string }[]).map((r) => r.id))
+    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: answered } }, who)
     const before = Date.now() + 1
 
     const handlers = new Map<string, (...args: unknown[]) => unknown>()
@@ -103,7 +111,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
       'source session': { kind: 'session', projectId: ENG, anchorEventId: anchor, snapshot }
     }
     for (const name of PATHS) {
-      const plan = await handlers.get('data:resolveExportPlan')!({}, { format: 'bundle', maskOutOfScope: false, subset: requests[name] }) as { ok: boolean; plan: { id: string }; error?: string }
+      const plan = await handlers.get('data:resolveExportPlan')!({}, { format: 'bundle', subset: requests[name] }) as { ok: boolean; plan: { id: string }; error?: string }
       if (!plan.ok) throw new Error(`${name}: ${JSON.stringify(plan)}`)
       const done = await handlers.get('data:executeExportPlan')!({}, { planId: plan.plan.id }) as { ok: boolean; artifactPath: string }
       if (!done.ok) throw new Error(`${name}: ${JSON.stringify(done)}`)
@@ -124,17 +132,23 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
   // event-queries.ts HOUSEKEEPING_SQL counts system.session_start), one
   // activity and one source session carry none, so every row in them cannot
   // be determined (FR-022 for a bundle that lacks the start).
-  //   pre-071 rows (20 chained, 3 logged): their session's start has no stamp
+  //   pre-071 rows (21 chained, 3 logged): their session's start has no stamp.
+  //     One of the 21 is a command on 127.0.0.1: the old export left it out as a
+  //     personal-domain row; the `deliver` mark below answers it like the rest.
+  //   the delivery mark: one stamped chained row in the exports' session, so one
+  //     more proven wherever that session's start travels, one more that cannot
+  //     be determined in the current-results selection (housekeeping is excluded, and
+  //     with it the session start); a search and an activity do not select it
   //   the stamped session: start, a command, a logged request
   //   the session without a start: a command, a logged request
   //   the exports' session: start, then each export's seal
   const c = (proven: number, selfDescribed: number, undetermined: number, logged: [number, number, number]): ProvenanceCounts =>
     ({ chained: { proven, selfDescribed, undetermined }, logged: { selfDescribed: logged[0], stamped: logged[1], undetermined: logged[2] } })
   const EXPECTED: Record<ExportPath, ProvenanceCounts> = {
-    'whole project': c(4, 20, 1, [4, 1, 1]),
-    'time range': c(4, 0, 1, [1, 1, 1]),
-    'selection, all rows': c(6, 20, 1, [4, 1, 1]),
-    'selection, current results': c(0, 0, 25, [0, 0, 5]),
+    'whole project': c(5, 21, 1, [4, 1, 1]),
+    'time range': c(5, 0, 1, [1, 1, 1]),
+    'selection, all rows': c(7, 21, 1, [4, 1, 1]),
+    'selection, current results': c(0, 0, 26, [0, 0, 5]),
     'selection, a search': c(0, 0, 4, [0, 0, 0]),
     activity: c(0, 0, 2, [0, 0, 0]),
     'source session': c(0, 0, 2, [0, 0, 0])
@@ -155,7 +169,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
   python.it('the block as printed, for a whole bundle and for one without its session starts', () => {
     const block = (name: ExportPath): string[] => pythonProvenanceBlock(judge(bundles.get(name)!).py!.out)
     expect(block('whole project')).toEqual([
-      'Receiver stamp   : events.jsonl: 4 proven, 20 self-described, 1 cannot be determined',
+      'Receiver stamp   : events.jsonl: 5 proven, 21 self-described, 1 cannot be determined',
       '                   events_logged.jsonl: 4 self-described (1 stamped, not protected row by row), 1 cannot be determined',
       '                   proven: the row and its session\'s session_start both carry _ingest, under checked hashes',
       '                   self-described: no stamp, a session_start without one, or a row not hashed one by one',
@@ -163,7 +177,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
       '                   these counts do not change the verdict or the exit code'
     ])
     expect(block('selection, current results')).toEqual([
-      'Receiver stamp   : events.jsonl: 0 proven, 0 self-described, 25 cannot be determined',
+      'Receiver stamp   : events.jsonl: 0 proven, 0 self-described, 26 cannot be determined',
       '                   events_logged.jsonl: 0 self-described, 5 cannot be determined',
       '                   proven: the row and its session\'s session_start both carry _ingest, under checked hashes',
       '                   cannot be determined: the bundle holds no session_start of that session (an export of selected rows can leave it out)',
@@ -207,7 +221,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
     const { ts, py } = judge(dir)
     expect(ts.problems).toContain('logged tier differs from its recorded digest')
     expect({ category: ts.category, exitCode: ts.exitCode }).toEqual({ category: 'failed', exitCode: 1 })
-    expect(ts.provenance).toEqual(c(4, 20, 1, [4, 2, 1]))
+    expect(ts.provenance).toEqual(c(5, 21, 1, [4, 2, 1]))
     if (py) {
       expect(py.status).toBe(1)
       expect(py.out).toContain('FAILED           : logged tier differs from its recorded digest')

@@ -37,6 +37,8 @@ type Handlers = Map<string, (_event: unknown, input?: any) => any>
 function seeded(rows: number): { dir: string; handlers: Handlers } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-export-stall-'))
   initDB(dir)
+  // A scope that covers the rows' target, so `deliver` answers them.
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - example.test'].join('\n'))
   const project = { id: 'eng-1', name: 'stall', path: dir, createdAt: 1, lastOpened: 1 }
   const handlers: Handlers = new Map()
   registerDataExportIpc({ handle: (name: string, fn: any) => handlers.set(name, fn) } as never,
@@ -44,7 +46,7 @@ function seeded(rows: number): { dir: string; handlers: Handlers } {
   const insert = getDB().prepare(`INSERT INTO events_logged (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,source_ip,target_id,data,created_at)
     VALUES (?,?,'eng-1','s','op','shell','command_end','','','example.test',?,?)`)
   getDB().transaction(() => {
-    for (let n = 0; n < rows; n++) insert.run(`event-${n}`, 10_000 + n, JSON.stringify({ subtype: 'command_end', command: `cmd-${n}`, stdout: 'x'.repeat(200) }), n)
+    for (let n = 0; n < rows; n++) insert.run(`event-${n}`, 10_000 + n, JSON.stringify({ subtype: 'command_end', _ingest: { target_via: 'explicit' }, command: `cmd-${n}`, stdout: 'x'.repeat(200) }), n)
   })()
   return { dir, handlers }
 }
@@ -55,7 +57,7 @@ async function executeSparse(rows: number, onMain?: () => void): Promise<{ work:
   const { dir, handlers } = seeded(rows)
   try {
     const middle = 10_000 + Math.floor(rows / 2)
-    const resolved = await handlers.get('data:resolveExportPlan')!({}, { format: 'json', maskOutOfScope: false, subset: { kind: 'time-range', since: middle, before: middle + 9 } })
+    const resolved = await handlers.get('data:resolveExportPlan')!({}, { format: 'json', subset: { kind: 'time-range', since: middle, before: middle + 9 } })
     expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
     expect(resolved.plan.counts.included).toBe(10)
     const { result: executed, work, scanStatements } = await measureWorkAsync(async () => {

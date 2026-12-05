@@ -1,13 +1,12 @@
-// The two parts of a delivery's record that can be computed today (Spec 077
-// FR-113 item 3, T022 first half).
+// A delivery's record (Spec 077 FR-113 item 3, T022).
 //
 // FR-113 gives every delivery — a file export and a streamed read alike — a
 // record with two halves: `basis`, the state of the project it was worked out
 // from, and `result`, what left and what was held back. This module composes
 // those two halves from what the delivery already knows: the chain head the
-// request was loaded at, and the summary `deliver` ended with. It writes the
-// record nowhere; the callers that produce a file or a response add the rest of
-// the fields and put it where it belongs.
+// request was loaded at, and the summary `deliver` ended with, and adds what
+// the caller knows (which export, when, in what format, to what kind of place).
+// It writes the record nowhere; see "Where the record is written".
 //
 // ── The two id digests ─────────────────────────────────────────────────────
 //
@@ -40,19 +39,38 @@
 // limit: a string holding an unpaired surrogate has no UTF-8 form, and
 // `Buffer.from` writes U+FFFD in its place, so two such ids hash alike.
 //
-// ── Not in this slice ──────────────────────────────────────────────────────
+// ── Where the record is written ────────────────────────────────────────────
 //
-// - Writing the record anywhere: no `system:export_sealed` field, no new row,
-//   no verifier change, no API response field, no export-plan fingerprint.
-// - `v`, `exportId`, `at`, `format`, `destination` and `artifactSha256`: the
-//   callers add them when they exist.
-// - The fields nothing can compute yet: `policyVersion`, `rulesDigest`,
-//   `mappingsDigest`, `scopeBasis`, `unredactable` and `reclassified`. They are
-//   left out, not set to `0`, `''` or `null`: a field that is always zero reads
-//   as a measurement (spec revision S23 item 5). `scopeVersion` is the one
-//   exception, because S19 says what it is before Phase 10: `null`.
+// `deliveryRecord` puts the two halves together with `v`, `exportId`, `at`,
+// `format`, `destination` and an optional `artifactSha256` (inside `result`).
+// Four places carry it:
+//
+// - a json, ndjson, timeline or HAR export through `data:executeExportPlan`
+//   writes it as the `delivery` of a `system:export_sealed` row, between the end
+//   of the worker and the publication of the file (`export-file-seal.ts`,
+//   Spec 077 ruling 25);
+// - the HAR `GET /api/export/har` answers with is sealed the same way, with
+//   destination `api`, before it is sent (ruling 29);
+// - a bundle's own seal carries it, without `artifactSha256` because the seal is
+//   inside the bundle (`bundle-export.ts`, rulings 26 and 29): the planned bundle
+//   with destination `folder`, the direct bundle of `POST /api/export/bundle`
+//   with `api`;
+// - each file's own summary carries the record's `basis` (`export-events-file.ts`,
+//   `har-export-stream.ts`).
+//
+// An API read (`read-answer.ts`) carries the same two halves in its answer and
+// writes nothing to the chain (plan D24).
+//
+// ── Not in the record ──────────────────────────────────────────────────────
+//
+// The fields nothing can compute yet: `policyVersion`, `rulesDigest`,
+// `mappingsDigest`, `scopeBasis`, `unredactable` and `reclassified`. They are
+// left out, not set to `0`, `''` or `null`: a field that is always zero reads
+// as a measurement (spec revision S23 item 5). `scopeVersion` is the one
+// exception, because S19 says what it is before Phase 10: `null`.
 //
 // Pure: no database, no file, no clock, no module state, no `JSON.stringify`.
+// The caller reads the clock and gives `at`.
 
 import { createHash } from 'node:crypto'
 import type { DeliverySummary, WithheldCounts } from './deliver'
@@ -91,6 +109,16 @@ export interface DeliveryBasis {
   includeOutOfScope: boolean
 }
 
+/** The basis alone, for a caller that has no summary to put beside it. Copies
+ *  the head, so it shares nothing mutable with `loaded`. */
+export function deliveryBasis(loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean }): DeliveryBasis {
+  return {
+    chainHead: loaded.chainHead === null ? null : { id: loaded.chainHead.id, hash: loaded.chainHead.hash },
+    scopeVersion: null,
+    includeOutOfScope: loaded.includeOutOfScope
+  }
+}
+
 /** What left and what was held back (FR-113 `result`), from the summary. */
 export interface DeliveryResult {
   delivered: { chained: number; logged: number }
@@ -113,11 +141,7 @@ export function recordDelivery(
 ): { basis: DeliveryBasis; result: DeliveryResult } {
   const { chained, logged } = summary.tiers
   return {
-    basis: {
-      chainHead: loaded.chainHead === null ? null : { id: loaded.chainHead.id, hash: loaded.chainHead.hash },
-      scopeVersion: null,
-      includeOutOfScope: loaded.includeOutOfScope
-    },
+    basis: deliveryBasis(loaded),
     result: {
       delivered: { chained: chained.delivered, logged: logged.delivered },
       withheld: {
@@ -128,5 +152,48 @@ export function recordDelivery(
       selectedIdsSha256: summary.selectedIdsSha256,
       stubIdsSha256: summary.stubIdsSha256
     }
+  }
+}
+
+/** Where a delivery went, as a category and never a path: a path is the
+ *  operator's, and a record that leaves the machine must not carry it. */
+export type DeliveryDestination = 'folder' | 'api' | `exporter:${string}`
+
+/** FR-113's `delivery`: one delivery's whole record. `result.artifactSha256` is
+ *  the SHA-256 of the file that was published, when there is one outside the
+ *  record. */
+export interface DeliveryRecord {
+  v: 1
+  exportId: string
+  /** ISO 8601, UTC. */
+  at: string
+  format: string
+  destination: DeliveryDestination
+  basis: DeliveryBasis
+  result: DeliveryResult & { artifactSha256?: string }
+}
+
+/** The whole record of a delivery that has an id, a time, a format and a kind of
+ *  destination. `artifactSha256` is left out of `result` when it is not given. */
+export function deliveryRecord(
+  parts: {
+    exportId: string
+    at: string
+    format: string
+    destination: DeliveryDestination
+    artifactSha256?: string
+  },
+  loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean },
+  summary: DeliverySummary
+): DeliveryRecord {
+  const { basis, result } = recordDelivery(loaded, summary)
+  return {
+    v: 1,
+    exportId: parts.exportId,
+    at: parts.at,
+    format: parts.format,
+    destination: parts.destination,
+    basis,
+    result: parts.artifactSha256 === undefined ? result : { ...result, artifactSha256: parts.artifactSha256 }
   }
 }

@@ -108,7 +108,22 @@ const ROOT = path.join(__dirname, '..', '..')
 //   target), db/stored-links.ts's probe, and the partial index in db/index.ts
 //   that the probe has to name for SQLite to use it (stored-links.test.ts
 //   asserts the plan). agent +3, 280 -> 283; subtype +4, 311 -> 315.
-const AGENT_BASELINE = 282
+// 2026-12-05, Spec 077 T016 slice D5b: the API reads load the closure of the
+//   rows they answer about, and delivery/load.ts (`loadClosureRequest`) reads an
+//   operation's rows by the id that operation is keyed by. Each probe names its
+//   kind so that SQLite uses the partial index built for it (db/index.ts): a
+//   command's rows `agent_type = 'shell'` (idx_events_shell_command), a flow's
+//   logged rows `agent_type = 'scanner'` with the two `subtype IN (...)` lists
+//   (idx_events_logged_http_flow, idx_events_logged_stream_flows, repeated
+//   verbatim as har-export-stream.ts does), and a tool call's rows
+//   `agent_type = 'agent'` on the logged tier; the same word is read on the other
+//   tier of a command and of a flow, because the closure must not assume which
+//   tier an operation's rows sit in. The kinds are an access path and
+//   closure.ts filters what comes back by operationKey, but there is no registry
+//   yet to ask. agent +6, 282 -> 288; subtype +2, 315 -> 317.
+// 2026-12-05, Spec 077 slice D7b: deleting db/do-not-export.ts removed its
+//   comparisons (measured, not computed). agent -2, 288 -> 286; subtype -2, 317 -> 315.
+const AGENT_BASELINE = 286
 const SUBTYPE_BASELINE = 315
 const TABLE_BASELINE = 31
 
@@ -240,8 +255,10 @@ const TABLES: Array<{ id: number; file: string; anchor: RegExp; what: string }> 
 /** Table ids folded into the registry, or deleted with the behaviour they served.
  *  Add the id here when the declaration goes; TABLE_BASELINE stays the plan's 31.
  *  #4 ACTIVE_TARGET_FALLBACK_TYPES: Spec 071 removed the global active target
- *  from ingest, so no row's target is decided by its kind any more. */
-const FOLDED: number[] = [4]
+ *  from ingest, so no row's target is decided by its kind any more.
+ *  #27 the do-not-export chain: Spec 077 slice D7b deleted db/do-not-export.ts
+ *  and its table; the operator's exclusion is a delivery mark now. */
+const FOLDED: number[] = [4, 27]
 
 describe('kind-keyed tables (Spec 072 T005)', () => {
   const live = TABLES.filter((t) => fs.existsSync(path.join(ROOT, t.file)) && t.anchor.test(fs.readFileSync(path.join(ROOT, t.file), 'utf8')))

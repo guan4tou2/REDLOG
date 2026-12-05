@@ -42,6 +42,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { vi } from 'vitest'
 import { clockMock, clockControl, T_START, pythonBin } from '../fixtures/golden-pre071-generate'
+import { directScope } from '../helpers/delivered-fixtures'
 
 export const ENG = 'eng-basic-paths'
 export const OP = 'op-basic-paths'
@@ -357,17 +358,32 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
 
     // Exports of the rows so far, byte for byte. The bundle writes two rows of its own into the chain.
     const ndjsonMod = await import('../../src/core/ndjson-export')
-    const redactMod = await import('../../src/core/redact-export')
+    const maskMod = await import('../../src/core/delivery/transitional-mask')
+    const sanitizeMod = await import('../../src/core/sanitize')
     const fileMod = await import('../../src/core/export-events-file')
+    const recordMod = await import('../../src/core/delivery/record')
     const bundleMod = await import('../../src/core/bundle-export')
     /** The JSON envelope and NDJSON of `all`, with their digests. */
     const exportRows = (all: ReturnType<typeof events.queryEvents>, alias: (s: string) => string, label: string): { json: ExportRecord; ndjson: ExportRecord } => {
-      const ndjson = ndjsonMod.eventsToNdjson(all)
+      // The rows as `deliver` yields them: the operator's replacements in, no rowId.
+      const delivered = all.map((e) => maskMod.applyReplacements(e, sanitizeMod.getSanitizedFields(e.id)).row)
+      const ndjson = ndjsonMod.eventsToNdjson(delivered)
       const jsonPath = path.join(work, `events-${label}.json`)
       const fd = fs.openSync(jsonPath, 'w')
       const writer = new fileMod.EventFileWriter(fd, 'json', { config: {}, exportedAt: '2026-11-13T10:00:00.000Z', exportPlan: { id: 'plan-basic', fingerprint: 'fp-basic' } }, false)
-      for (const e of redactMod.redactEventsForExport(all, {})) writer.row(e)
-      writer.end()
+      for (const e of delivered) writer.row(e)
+      // The file ends with the delivery summary (FR-045). This fixture writes rows directly and withholds none, so every count is 0
+      // and the rows are split into the tiers they carry.
+      const none = { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }
+      writer.end({
+        delivered: all.length, withheld: { ...none }, includedOutOfScope: 0, redacted: 0,
+        tiers: {
+          chained: { delivered: all.filter((e) => e.tier === 'chained').length, withheld: { ...none } },
+          logged: { delivered: all.filter((e) => e.tier === 'logged').length, withheld: { ...none } }
+        },
+        marks: { marksNotUnderstood: 0, selectorsNotUnderstood: 0, selectorsUnresolvable: 0 },
+        selectedIdsSha256: recordMod.idListSha256(all.map((e) => e.id)), stubIdsSha256: recordMod.idListSha256([])
+      })
       fs.closeSync(fd)
       const jsonText = fs.readFileSync(jsonPath, 'utf8')
       const doc = JSON.parse(jsonText) as { events: Array<Record<string, unknown>> }
@@ -384,7 +400,8 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     const earlyIds = new Map(earlyAll.map((e, i) => [e.id, `<row ${i}>`] as const))
     const earlyAlias = (t: string): string => { let o = t; for (const [id, a] of earlyIds) o = o.split(id).join(a); return o }
     const earlyRows = exportRows(earlyAll, earlyAlias, 'early')
-    const bundle = bundleMod.exportBundle(ENG, { outRoot: path.join(work, 'bundles') })
+    // The scope names the one target the paths write, so `deliver` answers the rows that have it.
+    const bundle = bundleMod.exportBundle(ENG, { ...directScope('10.0.0.5'), outRoot: path.join(work, 'bundles') })
     const listFiles = (dir: string, rel = ''): string[] => fs.readdirSync(path.join(dir, rel), { withFileTypes: true })
       .flatMap((e) => e.isDirectory() ? listFiles(dir, `${rel}${e.name}/`) : [`${rel}${e.name}`]).sort()
     const readBundle = (name: string): string => fs.readFileSync(path.join(bundle.outDir, name), 'utf8')

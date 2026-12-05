@@ -2,8 +2,8 @@
 //
 // `deliver` is pure: it is handed the rows asked for, the snapshot its answers
 // are worked out from, the marks and the scope. Nothing built that request from
-// the database. This module does, and it is the only file under
-// `src/core/delivery/` that reads the database.
+// the database. This module does: it reads the rows of a request. `marks.ts`
+// reads the delivery marks, and the rows a mark names or a row's source.
 //
 // It has no caller yet. The export planning and the API reads are its callers
 // (T014–T016), and they merge together with the answering screen; until then
@@ -51,9 +51,12 @@
 // `JSON.stringify`.
 
 import { queryEventsPage } from '../db/event-queries'
+import { rowToEvent } from '../db/event-types'
+import { getReadonlyDB } from '../db/index'
 import type { ExportSnapshot } from '../export-plan'
 import { getSanitizedFields } from '../sanitize'
 import type { ScopePolicy } from '../scope-evaluator'
+import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closure'
 import type { DeliverableRow, DeliveryRequest } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
@@ -128,5 +131,125 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     isCleared: () => false,
     replacementsOf: (id) => getSanitizedFields(id),
     chainHead
+  }
+}
+
+// ── The closure read (Spec 077 T016, slice D5b) ───────────────────────────
+//
+// `loadDeliveryRequest` walks the whole project. An API read asks about a few
+// rows, and `closure.ts` says which rows its answers can depend on; this reads
+// those and nothing else. Every row is bounded by `basis` (each tier's max
+// rowid) and cut down by `judgingRow`, as in the whole read.
+//
+// Statements, per read (a chunk is 500 ids; each is `id`-keyed or keyed by the
+// operation's own id):
+//   asked rows       events, events_logged            `id` primary key
+//   sources          events, events_logged            `id` primary key (only when a row names one)
+//   command rows     events        idx_events_shell_command (`command_id`, partial index terms repeated)
+//                    events_logged idx_events_logged_type_ts (`agent_type`) — NOT on a `command_id` index:
+//                                  shell rows are all chained, so this finds none; it is read anyway
+//   HTTP flow rows   events_logged idx_events_logged_http_flow, idx_events_logged_stream_flows
+//                                  (the subtype lists repeated verbatim, as `har-export-stream.ts` does)
+//                    events        idx_events_type (`agent_type`) — NOT on a `flow_id` index: scanner rows
+//                                  are logged, so this filters few rows; it is read anyway
+//   tool-call rows   events        idx_events_tool_use (`tool_use_id`, partial index term repeated)
+//                    events_logged idx_events_logged_agent_subtype_ts (`agent_type`, `subtype`) — NOT on
+//                                  a `tool_use_id` index (db/index.ts: deliberately none on this tier)
+//   chain head       events        `rowid`
+//
+// A statement above that is not keyed by an id reads more rows than it keeps:
+// the closure filters what it returns by `operationKey`, so the rows of an
+// operation are exactly the ones `operationKey` groups together and not the
+// ones a looser SQL key happens to match.
+
+/** Ids per `IN (...)` list. */
+const ID_CHUNK = 500
+
+type Tier = 'chained' | 'logged'
+const TABLE: Record<Tier, string> = { chained: 'events', logged: 'events_logged' }
+
+function chunks<T>(list: readonly T[]): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < list.length; i += ID_CHUNK) out.push(list.slice(i, i + ID_CHUNK))
+  return out
+}
+
+/** The judging rows these statements return, bounded by `basis`. */
+function closureLookup(basis: ExportSnapshot): ClosureLookup {
+  const db = getReadonlyDB()
+  const max: Record<Tier, number> = { chained: basis.chainedMaxRowId, logged: basis.loggedMaxRowId }
+  const read = (tier: Tier, where: string, params: unknown[]): JudgingRow[] => {
+    const rows = db.prepare(`SELECT *, rowid AS _row FROM ${TABLE[tier]} WHERE rowid <= ? AND ${where}`)
+      .all(max[tier], ...params) as Array<Record<string, unknown>>
+    return rows.map((row) => judgingRow(rowToEvent({ ...row, tier })))
+  }
+  const marks = (list: readonly unknown[]): string => list.map(() => '?').join(',')
+
+  return {
+    rowsById(ids) {
+      const out: JudgingRow[] = []
+      for (const chunk of chunks(ids)) {
+        for (const tier of ['chained', 'logged'] as const) out.push(...read(tier, `id IN (${marks(chunk)})`, chunk))
+      }
+      return out
+    },
+    rowsOfOperations(refs: OperationRefs) {
+      const out: JudgingRow[] = []
+      for (const chunk of chunks(refs.commandIds)) {
+        const list = marks(chunk)
+        out.push(...read('chained', `agent_type = 'shell' AND json_extract(data, '$.command_id') IS NOT NULL AND json_extract(data, '$.command_id') IN (${list})`, chunk))
+        out.push(...read('logged', `agent_type = 'shell' AND json_extract(data, '$.command_id') IN (${list})`, chunk))
+      }
+      for (const chunk of chunks(refs.flowIds)) {
+        const list = marks(chunk)
+        // The two lists repeat the partial indexes' own terms (db/index.ts), or
+        // SQLite does not use them.
+        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_request_start', 'http_response') AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
+        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_response_chunk', 'ws_message', 'websocket_end', 'http_error', 'tcp_message', 'tcp_end') AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
+        out.push(...read('chained', `agent_type = 'scanner' AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
+      }
+      for (const chunk of chunks(refs.toolUseIds)) {
+        const list = marks(chunk)
+        out.push(...read('chained', `json_extract(data, '$.tool_use_id') IS NOT NULL AND json_extract(data, '$.tool_use_id') IN (${list})`, chunk))
+        out.push(...read('logged', `agent_type = 'agent' AND json_extract(data, '$.tool_use_id') IN (${list})`, chunk))
+      }
+      return out
+    }
+  }
+}
+
+/** The chained row at `basis.chainedMaxRowId`, read directly. The whole read
+ *  found it while paging; this is one statement. The same two throws. */
+function readChainHead(basis: ExportSnapshot): ChainHead | null {
+  if (!(basis.chainedMaxRowId > 0)) return null
+  const row = getReadonlyDB().prepare('SELECT id, hash FROM events WHERE rowid = ?').get(basis.chainedMaxRowId) as
+    { id: string; hash: unknown } | undefined
+  if (row === undefined || typeof row.hash !== 'string') {
+    throw new Error('loadClosureRequest: the basis names no chained row')
+  }
+  return { id: row.id, hash: row.hash }
+}
+
+/** `loadDeliveryRequest`'s answer with a snapshot of the closure of the rows
+ *  asked for (`closure.ts`) instead of the whole project. For a read that
+ *  carries nothing of the snapshot's whole-project counts: see the note in
+ *  `closure.ts` on `selectorsUnresolvable`. */
+export function loadClosureRequest<R extends DeliverableRow>(
+  input: DeliveryLoadInput<R>
+): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+  const rows = [...input.rows]
+  const lookup = closureLookup(input.basis)
+  // (a) as the project holds them at the basis: a row asked for that is not
+  // there leaves as `unanswered`, as it does over the whole read.
+  const asked = lookup.rowsById(rows.map((row) => row.id))
+  return {
+    rows,
+    snapshot: deliveryClosure(asked, lookup),
+    marks: readDeliveryMarks(input.basis),
+    scope: input.scope,
+    includeOutOfScope: input.includeOutOfScope,
+    isCleared: () => false,
+    replacementsOf: (id) => getSanitizedFields(id),
+    chainHead: readChainHead(input.basis)
   }
 }

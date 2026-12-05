@@ -25,6 +25,7 @@ import { requires } from './helpers/requires'
 import { attachmentRefs } from '../src/core/evidence-rules'
 import { DERIVED, IN_PROCESS, LEGACY_API, LEGACY_HANDOFF, ingestStamp, type IngestEntrance } from '../src/core/ingest/stamp'
 import { VERIFIER, pythonBin, runPythonVerifier } from './fixtures/golden-pre071-generate'
+import { directScope } from './helpers/delivered-fixtures'
 
 const sqlite = requires('better-sqlite3')
 const python = requires('python-cryptography')
@@ -95,19 +96,21 @@ sqlite.describe('an exported bundle with a posted session_end', () => {
     const { exportBundle } = await import('../src/core/bundle-export')
     db.initDB(dir)
     db.bindDBEngagement('eng')
-    const ids = { engagementId: 'eng', operatorId: 'op' }
+    // `deliver` judges a row by the target ingest stamped on it and the scope the export is handed.
+    const ids = { engagementId: 'eng', operatorId: 'op', targetId: 'client.example' }
+    const stamp = { _ingest: { target_via: 'explicit' } }
     fs.mkdirSync(path.join(dir, 'casts'), { recursive: true })
     const cast = path.join(dir, 'casts', 'rec-genuine.cast')
     fs.writeFileSync(cast, '{"version":2,"timestamp":1}\n[0.5,"o","genuine"]\n')
     const digest = crypto.createHash('sha256').update(fs.readFileSync(cast)).digest('hex')
     const bytes = fs.statSync(cast).size
-    insertEvent('shell', { subtype: 'session_start', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine', castPath: cast }, ids)
-    insertEvent('shell', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine', castPath: cast,
+    insertEvent('shell', { ...stamp, subtype: 'session_start', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine', castPath: cast }, ids)
+    insertEvent('shell', { ...stamp, subtype: 'session_end', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine', castPath: cast,
       castSha256: digest, castSegments: [{ path: cast, bytes, sha256: digest }], castBytes: bytes }, ids)
     // What POST /api/events writes for a token holder.
-    insertEvent('shell', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine',
+    insertEvent('shell', { ...stamp, subtype: 'session_end', source: 'builtin-terminal', terminalId: 't', recordingId: 'rec-genuine',
       castSegments: [{ path: cast, bytes, sha256: 'f'.repeat(64) }] }, { ...ids, entrance: LEGACY_API })
-    return exportBundle('eng', {}).outDir
+    return exportBundle('eng', directScope()).outDir
   }
 
   it('the app\'s verifier binds the genuine cast and reports no mismatch', async () => {

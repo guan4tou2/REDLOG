@@ -35,6 +35,7 @@ import {
   ENG, OP, T_START, BUNDLES, dumpRows, digestRows, appVerifyView, runPythonVerifier, unpackTo, type GoldenExpected
 } from './fixtures/golden-pre071-generate'
 import { pythonProvenance } from './helpers/provenance-report'
+import { directScope } from './helpers/delivered-fixtures'
 
 const sqlite = requires('better-sqlite3')
 const python = requires('python-cryptography')
@@ -162,7 +163,13 @@ sqlite.describe('rows written before Spec 071', () => {
       newRows = (dbMod.getDB().prepare('SELECT (SELECT COUNT(*) FROM events) + (SELECT COUNT(*) FROM events_logged) AS n').get() as { n: number }).n - before
       ops.listOperators()
 
-      step(); complete = exportBundle(ENG, { outRoot: tmp('reexport-complete') }).outDir
+      // A row written before the stamp has no determined target, so `deliver`
+      // asks about it and an export leaves it out (FR-112). The operator answers
+      // for the old rows: one chained delivery mark delivering them as recorded.
+      const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+      const answered = Object.values(expected.rows).flatMap((list) => list.map((r) => String(r.id)))
+      step(); writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: answered } }, who)
+      step(); complete = exportBundle(ENG, { ...directScope(), outRoot: tmp('reexport-complete') }).outDir
       step(); projection = exportBundle(ENG, { outRoot: tmp('reexport-projection'), scope: { targets: ['10.0.0.0/24'], personalDomains: ['127.0.0.0/8'] } }).outDir
 
       verifyAfter = appVerifyView(await verifyChainFullAsync() as unknown as Record<string, unknown>)
@@ -215,7 +222,16 @@ sqlite.describe('rows written before Spec 071', () => {
         const committed = jsonl(path.join(committedBundle(name), file))
         const now = byId(jsonl(path.join(name === 'complete' ? complete : projection, file)))
         expect(committed.length).toBeGreaterThan(0)
-        const want = name === 'complete' ? committed.map(afterSanitize) : committed
+        // The committed projection was made when an out-of-scope row was delivered
+        // masked. A row is not masked by scope any more: the row is delivered as
+        // recorded or not at all, and these old rows were answered, so each line
+        // the old mask rewrote now carries the stored bytes, as the complete
+        // export's line for it does.
+        const scopeMasked = (line: string): boolean => String((JSON.parse(line) as { data: string }).data).match(/\[redacted: (out of scope|no target)/) !== null
+        const asRecorded = byId(jsonl(path.join(complete, file)))
+        const want = name === 'complete' ? committed.map(afterSanitize)
+          : committed.map((line) => (scopeMasked(line) ? asRecorded.get(String((JSON.parse(line) as { id: string }).id)) ?? line : line))
+        if (name === 'projection') expect(committed.filter(scopeMasked).length, 'the committed projection has masked rows to compare').toBeGreaterThan(0)
         if (name === 'complete' && file === 'events.jsonl') expect(want.filter((l, i) => l !== committed[i])).toHaveLength(1)
         const differ = want.filter((line) => now.get(String((JSON.parse(line) as { id: string }).id)) !== line)
         expect(differ, `${differ.length} of ${committed.length} old lines differ or are missing`).toEqual([])

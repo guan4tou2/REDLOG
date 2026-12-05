@@ -191,7 +191,7 @@
 **Acceptance Scenarios**：
 
 1. **Given** 擴充功能只宣告 `meta`，**When** 查詢含指令輸出的事件，**Then** 回應不含 `command`、輸出或任何內容欄位。
-2. **Given** 被標為不得匯出（`do_not_export`）的列，**Then** 讀取 API 不回傳它，回應帶「排除 N 筆」。
+2. **Given** 被標為不得匯出（`do_not_export`）的列，**Then** 讀取 API 不回傳它，回應帶「排除 N 筆」。（2026-12-05：不得匯出改為鏈上的 `system:delivery_mark`，見規格 077 裁定 28；`do_not_export` 側表已刪除。）
 3. **Given** `redlog://event/<不存在的 id>` 或格式錯誤，**Then** RedLog 只顯示「找不到這筆事件」，不做其他事。
 
 ### User Story 10 — 上傳外掛把對齊的資料送到 app 之外（P3）

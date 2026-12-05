@@ -4,9 +4,9 @@ import { getDB, getReadonlyDB } from './index'
 //
 // The event says what happened. A note says what they concluded, or meant to
 // come back to — "this 404 is the interesting one", "ran this twice by
-// mistake". It lives in a side table for the same reason do_not_export does:
-// events rows are immutable and hashed, and a note written an hour later must
-// not change the row it is about, or the chain stops verifying.
+// mistake". It lives in a side table because events rows are immutable and
+// hashed, and a note written an hour later must not change the row it is
+// about, or the chain stops verifying.
 //
 // It is an annotation and never evidence, which is why it carries its own
 // timestamps: a reader can see it was written after the fact, and when.
