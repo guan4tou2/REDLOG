@@ -56,6 +56,17 @@ describe('i18n keys', () => {
     expect([...zh].filter((k) => !en.includes(k)), 'in zh-TW, missing from en').toEqual([])
   })
 
+  // Sorted keys put a new string at its own place in the file instead of at the
+  // end, where every branch that adds one collides with every other (16 of 51
+  // merge conflicts came from these two files).
+  it('keeps the keys of each locale file in sorted order', () => {
+    for (const locale of ['en', 'zh-TW']) {
+      const keys = Object.keys(load(locale))
+      const firstOutOfPlace = keys.find((k, i) => i > 0 && keys[i - 1] > k)
+      expect(firstOutOfPlace, `${locale}.json: first key out of order`).toBeUndefined()
+    }
+  })
+
   it('keeps interpolation placeholders identical across locales', () => {
     // `{{port}}` present in one locale and misspelled in the other renders the
     // literal `{{prot}}` to whoever reads that language.
