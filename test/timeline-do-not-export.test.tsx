@@ -18,14 +18,14 @@ const switchButton = (): HTMLElement =>
 // showing one event's flag on another.
 describe('the do-not-export switch', () => {
   let b: TimelineBridge
-  let events: Record<string, unknown>
+  let delivery: Record<string, unknown>
   const mount = (focusEventId: string): ReturnType<typeof render> =>
     render(<I18nProvider><FilterProvider><ToastContainer /><TimelinePanel focusEventId={focusEventId} /></FilterProvider></I18nProvider>)
 
   beforeEach(() => {
     b = installTimelineBridge()
     try { localStorage.clear() } catch { /* ignore */ }
-    events = (window as unknown as { redlog: { events: Record<string, unknown> } }).redlog.events
+    delivery = (window as unknown as { redlog: { delivery: Record<string, unknown> } }).redlog.delivery
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0), makeEvent('e2', T0 + 1000)]))
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -34,7 +34,7 @@ describe('the do-not-export switch', () => {
     const toggle = vi.fn()
       .mockResolvedValueOnce(null)
       .mockRejectedValueOnce(new Error('locked'))
-    events.toggleDoNotExport = toggle
+    delivery.setExcluded = toggle
     mount('e1')
     await waitFor(() => expect(switchButton()).toBeTruthy())
     fireEvent.click(switchButton())
@@ -47,7 +47,7 @@ describe('the do-not-export switch', () => {
   })
 
   it('flips on the written value', async () => {
-    events.toggleDoNotExport = vi.fn(async () => true)
+    delivery.setExcluded = vi.fn(async () => true)
     mount('e1')
     await waitFor(() => expect(switchButton()).toBeTruthy())
     fireEvent.click(switchButton())
@@ -57,9 +57,9 @@ describe('the do-not-export switch', () => {
 
   it('ignores a reply for an event that is no longer selected', async () => {
     const reads: Record<string, ReturnType<typeof deferred<boolean>>> = {}
-    events.isDoNotExport = vi.fn((id: string) => { reads[id] = deferred<boolean>(); return reads[id].promise })
+    delivery.isExcluded = vi.fn((id: string) => { reads[id] = deferred<boolean>(); return reads[id].promise })
     const write = deferred<boolean | null>()
-    events.toggleDoNotExport = vi.fn(() => write.promise)
+    delivery.setExcluded = vi.fn(() => write.promise)
     const view = mount('e1')
     await waitFor(() => expect(reads.e1).toBeTruthy())
     fireEvent.click(switchButton())

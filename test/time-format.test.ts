@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { repoRelative } from './helpers/repo-path'
 import glob from 'fast-glob'
-import { formatTime, formatDateTime, formatFreshness } from '../src/renderer/src/lib/time'
+import { formatTime, formatDateTime, formatFreshness, formatWhen } from '../src/renderer/src/lib/time'
 
 const ROOT = path.join(__dirname, '..')
 const at = (iso: string): number => new Date(iso).getTime()
@@ -23,6 +23,14 @@ describe('time formatting', () => {
   it('pads every field so times line up in a column', () => {
     expect(formatTime(at('2026-08-20T09:07:03'), { seconds: true })).toBe('09:07:03')
     expect(formatDateTime(at('2026-01-02T09:07:03'))).toBe('2026-01-02 09:07')
+  })
+
+  it('omits the year on compact dates only after the calendar day changes', () => {
+    const now = at('2026-11-30T00:00:00')
+    const opts = { now, seconds: true, year: false }
+    expect(formatWhen(now, opts)).toBe('00:00:00')
+    expect(formatWhen(now - 1000, opts)).toBe('11-29 23:59:59')
+    expect(formatWhen(now - 1000, { now, seconds: true })).toBe('2026-11-29 23:59:59')
   })
 
   it('orders date parts big-endian, so text sort is chronological sort', () => {
@@ -48,6 +56,9 @@ describe('time formatting', () => {
     expect(ago(30)).toBe('time.sAgo{"s":30}')
     expect(ago(90)).toBe('time.mAgo{"m":1}')
     expect(ago(3 * 3600)).toBe('time.hAgo{"h":3}')
+    expect(ago(24 * 3600 - 1)).toBe('time.hAgo{"h":23}')
+    expect(ago(24 * 3600)).toBe('time.dAgo{"d":1}')
+    expect(formatFreshness(now - 86_400_000 + 1, t, now)).toBe('time.hAgo{"h":23}')
     expect(ago(50 * 3600)).toBe('time.dAgo{"d":2}')
     // A clock that jumped backwards must not render "-4s ago".
     expect(formatFreshness(now + 4000, t, now)).toBe('time.justNow')

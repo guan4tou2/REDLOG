@@ -1,4 +1,4 @@
-import { DASHBOARD_COLUMN } from '../lib/pageColumn'
+import { PAGE_BODY } from '../lib/pageLayout'
 // The first screen of a new engagement (docs/UIUX-STANDARD.md §22, design turn
 // 9a).
 //
@@ -86,6 +86,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   const preparationRequested = useRef(false)
   const activeDependencyInstalls = useRef(new Set<string>())
   const [showBuiltin, setShowBuiltin] = useState(false)
+  // The terminal opens under both steps. In a window where that is below the
+  // fold the click showed the operator nothing, and xterm draws no row while
+  // its screen is outside the viewport. Opening it is asking to see it.
+  const builtinPane = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (showBuiltin) builtinPane.current?.scrollIntoView?.({ block: 'nearest' }) }, [showBuiltin])
   const onHttpVerified = useCallback((verified: boolean) => setHttpVerified(verified), [])
 
   // "The check failed" is not "everything is fine". Swallowing the rejection
@@ -207,10 +212,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     : null
 
   const preparation = preparing ? (
-    <div className="h-full overflow-auto p-pad"><div className={`${DASHBOARD_COLUMN} space-y-4`}>
+    <div className="h-full overflow-auto p-pad"><div className={`${PAGE_BODY} space-y-4`}>
       <div>
         <h2 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h2>
-        <p className="text-xs text-redlog-text-dim mt-1">{t('firstRun.hint')}</p>
       </div>
       <CapturePreparation onInstalling={(id, pending) => {
         if (pending) activeDependencyInstalls.current.add(id); else activeDependencyInstalls.current.delete(id)
@@ -223,12 +227,10 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   return (
     <>
     {preparation}
-    <div hidden={preparing} className="h-full p-pad overflow-auto"><div className={`${DASHBOARD_COLUMN} flex flex-col gap-gap`}>
+    <div hidden={preparing} className="h-full p-pad overflow-auto"><div className={`${PAGE_BODY} flex flex-col gap-gap`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold tracking-[0.15em] text-redlog-accent">{t('firstRun.eyebrow')}</p>
           <h2 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h2>
-          <p className="text-xs text-redlog-text-dim mt-1">{t('firstRun.hint')}</p>
         </div>
         <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
           {commands !== 'none' && (
@@ -283,7 +285,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-read-failed" role="status" className="space-y-2">
                     <p className="font-semibold text-redlog-text">{t('firstRun.readFailedTitle')}</p>
                     <p className="text-redlog-text-dim">{t('firstRun.readFailedWhy')}</p>
-                    <Button level="secondary" onClick={loadRows}>{t('firstRun.recheck')}</Button>
+                    <Button level="secondary" onClick={loadRows}>{t('common.retry')}</Button>
                   </div>
                 ) : commands !== 'none' ? (
                   <div data-testid="first-run-commands-verified" className="space-y-1">
@@ -310,7 +312,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-preflight-failed" role="status" className="space-y-2">
                     <p className="font-semibold text-redlog-text">{t('firstRun.preflightFailedTitle')}</p>
                     <p className="text-redlog-text-dim">{t('firstRun.preflightFailedWhy')}</p>
-                    <Button level="secondary" onClick={checkRuntime}>{t('firstRun.recheck')}</Button>
+                    <Button level="secondary" onClick={checkRuntime}>{t('common.retry')}</Button>
                   </div>
                 ) : blockers.length > 0 ? (
                   <div data-testid="first-run-blocked" className="space-y-2">
@@ -335,7 +337,6 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                 {/* Two independent ways to record commands, side by side: RedLog's
                     own terminal needs nothing installed; the operator's own
                     terminal needs the hook. Either one proves command capture. */}
-                <p className="text-redlog-text-dim">{t('firstRun.paths.intro')}</p>
                 <div data-testid="first-run-paths" className="space-y-2">
                   <div data-testid="first-run-path-builtin" className="flex flex-wrap items-center justify-between gap-2 rounded border border-redlog-border-subtle bg-redlog-bg px-3 py-2">
                     <div className="min-w-0 flex-1">
@@ -374,30 +375,31 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   )}
                 </div>
               </section>
-              {rows.length > 0 && (
-                <div data-testid="first-run-recent">
-                  <p className="text-xs font-semibold text-redlog-accent uppercase tracking-wider mb-2">
-                    {t('firstRun.recording')}
-                  </p>
-                  <ul className="space-y-1">
-                    {rows.slice(0, 8).map((e) => (
-                      <li key={e.id} className="flex items-baseline gap-2 text-xs">
-                        <span className="text-redlog-text-faint font-mono tabular-nums shrink-0">
-                          {formatTime(e.timestamp, { seconds: true })}
-                        </span>
-                        <span className="text-redlog-text-dim truncate" title={eventTitle(e, t)}>{eventTitle(e, t)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
             {!preparingFor('web') && <HttpCaptureStep onVerified={onHttpVerified} onPrepare={() => openPreparation('web')} paused={recordingOn === false} />}
+            {/* After both steps: in one column, rows between 01 and 02 split the setup in two. */}
+            {rows.length > 0 && (
+              <div data-testid="first-run-recent">
+                <p className="text-xs font-semibold text-redlog-accent uppercase tracking-wider mb-2">
+                  {t('firstRun.recording')}
+                </p>
+                <ul className="space-y-1">
+                  {rows.slice(0, 8).map((e) => (
+                    <li key={e.id} className="flex items-baseline gap-2 text-xs">
+                      <span className="text-redlog-text-faint font-mono tabular-nums shrink-0">
+                        {formatTime(e.timestamp, { seconds: true })}
+                      </span>
+                      <span className="text-redlog-text-dim truncate" title={eventTitle(e, t)}>{eventTitle(e, t)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
         <div className="w-full space-y-2">
           {showBuiltin && (
-            <div className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
+            <div ref={builtinPane} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
               <Suspense fallback={<div className="h-full bg-redlog-surface animate-pulse" />}><TerminalView /></Suspense>
             </div>
           )}

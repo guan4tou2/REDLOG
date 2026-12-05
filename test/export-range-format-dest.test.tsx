@@ -17,8 +17,9 @@ function plan(): ResolvedExportPlan {
   return {
     id: 'plan-1', fingerprint: '1234567890abcdef', expiresAt: Date.now() + 1000,
     snapshot: { chainedMaxRowId: 1, loggedMaxRowId: 1, takenAt: 1_700_000_000_000 },
+    scopeFile: null, scopeFileState: 'none',
     scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
-    capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: true, attachments: false },
+    capabilities: { snapshot: true, boundedSubset: false, scopeMasking: 'optional', piiScrubbing: true, attachments: false },
     request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false },
     counts: { examined: 3, included: 3, excludedDoNotExport: 0, excludedPersonal: 0, maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0 }
   }
@@ -72,13 +73,13 @@ describe('Export menu: range, remembered format, destination', () => {
   const open = (): void => { fireEvent.click(screen.getByLabelText('Export')) }
   const draw = (): void => { render(<I18nProvider><ExportMenu totalCount={1} /></I18nProvider>) }
 
-  it('says what the current view covers before anything is chosen', () => {
+  it('opens on the whole project when nothing narrows the view, with no line about a filter it is not applying', () => {
     draw(); open()
-    // The default view already hides personal traffic, and the line says so rather
-    // than calling it "no filter".
-    expect(screen.getByTestId('export-range-current').textContent).toMatch(/Current view covers: .*Hide personal traffic/)
-    fireEvent.change(screen.getByLabelText('Export range'), { target: { value: 'all' } })
-    expect(screen.getByTestId('export-range-current').textContent).toBe('The whole project; the current filter is not applied')
+    expect((screen.getByLabelText('Export range') as HTMLSelectElement).value).toBe('all')
+    expect(screen.queryByTestId('export-range-current')).toBeNull()
+    // What "current" covers is said by the preview's Selection row, not here.
+    fireEvent.change(screen.getByLabelText('Export range'), { target: { value: 'current' } })
+    expect(screen.queryByTestId('export-range-current')).toBeNull()
   })
 
   it('remembers the format picked in the dropdown', () => {

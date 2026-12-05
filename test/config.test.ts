@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { loadConfig, saveConfig, loadScopeFile, snapshotScope, type RedLogConfig } from '../src/core/config'
+import { loadConfig, saveConfig, readScopeFile, snapshotScope, type RedLogConfig } from '../src/core/config'
 
 let tmpDir: string
 
@@ -15,9 +15,9 @@ afterEach(() => {
 })
 
 describe('loadConfig', () => {
-  it('returns defaults when no config file exists', () => {
+  it('returns defaults when no config file exists, with the project directory\'s name as engagement (Spec 071 FR-007)', () => {
     const config = loadConfig(tmpDir)
-    expect(config.engagement.id).toBe('default')
+    expect(config.engagement.id).toBe(path.basename(tmpDir))
     expect(config.network.whitelist).toEqual([])
     expect(config.network.blacklist).toEqual([])
     expect(config.network.checkInterval).toBe(60)
@@ -32,7 +32,8 @@ describe('loadConfig', () => {
     expect(config.scope.scopeFile).toBeNull()
     expect(config.scope.warnOnViolation).toBe(false)
     expect(config.screenshot.quality).toBeNull()
-    expect(config.screenshot.captureOnCommand).toBe(true)
+    // A key nothing reads any more (ruling 7) is still read as a value.
+    expect((config.screenshot as Record<string, unknown>).captureOnCommand).toBe(true)
     expect(config.httpCapture.port).toBe(6661)
   })
 
@@ -82,8 +83,8 @@ describe('loadConfig hands each caller its own defaults', () => {
   afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
 
   // The documented defaults (docs/TESTING.md Part 2) for what the cases touch.
-  const expectDefaults = (config: RedLogConfig): void => {
-    expect(config.engagement.id).toBe('default')
+  const expectDefaults = (config: RedLogConfig, dir: string): void => {
+    expect(config.engagement.id).toBe(path.basename(dir))
     expect(config.engagement.activeTarget).toBeNull()
     expect(config.network.whitelist).toEqual([])
     expect(config.scope.targets).toEqual([])
@@ -96,10 +97,12 @@ describe('loadConfig hands each caller its own defaults', () => {
     first.scope.targets.push('10.10.11.0/24')
     first.engagement.activeTarget = '10.10.11.24'
     first.engagement.id = 'project-a'
-    expectDefaults(load(newDir()))
-    const partial = load(newDir('operator:\n  id: op-b\n'))
+    const fresh = newDir()
+    expectDefaults(load(fresh), fresh)
+    const partialDir = newDir('operator:\n  id: op-b\n')
+    const partial = load(partialDir)
     expect(partial.operator.id).toBe('op-b')
-    expectDefaults(partial)
+    expectDefaults(partial, partialDir)
   })
 
   it('a change to a section the file left unset reaches no later load', async () => {
@@ -107,8 +110,10 @@ describe('loadConfig hands each caller its own defaults', () => {
     const first = load(newDir('operator:\n  id: op-a\n'))
     first.network.whitelist.push('198.51.100.7')
     first.engagement.activeTarget = '10.10.11.24'
-    expectDefaults(load(newDir()))
-    expectDefaults(load(newDir('operator:\n  id: op-b\n')))
+    const fresh = newDir()
+    expectDefaults(load(fresh), fresh)
+    const partialDir = newDir('operator:\n  id: op-b\n')
+    expectDefaults(load(partialDir), partialDir)
   })
 })
 
@@ -122,23 +127,17 @@ describe('agent capture project configuration', () => {
   })
 })
 
-describe('loadScopeFile', () => {
+describe('readScopeFile', () => {
   it('loads plain text file with one target per line', () => {
     const scopePath = path.join(tmpDir, 'scope.txt')
     fs.writeFileSync(scopePath, '# comment\n192.168.1.0/24\n*.example.com\n\n')
-    const targets = loadScopeFile(scopePath)
-    expect(targets).toEqual(['192.168.1.0/24', '*.example.com'])
+    expect(readScopeFile(scopePath)).toEqual({ ok: true, entries: ['192.168.1.0/24', '*.example.com'] })
   })
 
   it('loads JSON array', () => {
     const scopePath = path.join(tmpDir, 'scope.json')
     fs.writeFileSync(scopePath, JSON.stringify(['10.0.0.1', 'target.com']))
-    const targets = loadScopeFile(scopePath)
-    expect(targets).toEqual(['10.0.0.1', 'target.com'])
-  })
-
-  it('returns empty array for nonexistent file', () => {
-    expect(loadScopeFile('/nonexistent/scope.txt')).toEqual([])
+    expect(readScopeFile(scopePath)).toEqual({ ok: true, entries: ['10.0.0.1', 'target.com'] })
   })
 })
 
@@ -158,6 +157,7 @@ describe('snapshotScope — the scope actually in force', () => {
     const file = path.join(dir, 'scope.txt')
     fs.writeFileSync(file, 'b.example\n# a comment\na.example\nb.example\n')
     const s = snapshotScope(cfg({ targets: ['a.example'], excludeTargets: ['x.example'], scopeFile: file }))
+    expect(s.scopeFileState).toBe('ok')
     expect(s.targets).toEqual(['a.example', 'b.example'])
     expect(s.excludeTargets).toEqual(['x.example'])
     // The count is what the FILE listed, before deduping against the config
@@ -177,16 +177,24 @@ describe('snapshotScope — the scope actually in force', () => {
     expect(after).not.toBe(before)
   })
 
-  it('treats a missing or unreadable file as contributing nothing', () => {
+  it('reports a missing file as unreadable and keeps the config targets', () => {
     const s = snapshotScope(cfg({ targets: ['a.example'], scopeFile: path.join(dir, 'nope.txt') }))
-    expect(s.targets).toEqual(['a.example'])
-    expect(s.scopeFileSha256).toBeNull()
-    expect(s.scopeFileEntries).toBe(0)
+    expect(s).toMatchObject({
+      scopeFileState: 'unreadable', targets: ['a.example'], scopeFileSha256: null, scopeFileEntries: 0
+    })
+  })
+
+  it.each([['{bad JSON', 'invalid'], ['[]', 'ok']])('reports the state of a scope file containing %s', (body, state) => {
+    const file = path.join(dir, 'scope.json')
+    fs.writeFileSync(file, body)
+    expect(snapshotScope(cfg({ targets: ['a.example'], scopeFile: file }))).toMatchObject({
+      scopeFileState: state, targets: ['a.example'], scopeFileSha256: null, scopeFileEntries: 0
+    })
   })
 
   it('handles a project with no scope block at all', () => {
     expect(snapshotScope({} as RedLogConfig)).toMatchObject({
-      targets: [], excludeTargets: [], scopeFile: null, scopeFileSha256: null
+      targets: [], excludeTargets: [], scopeFile: null, scopeFileState: 'none', scopeFileSha256: null
     })
   })
 })

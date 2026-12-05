@@ -8,9 +8,11 @@
     "bash": "required",
     "zsh": "required",
     "pwsh": "required",
+    "python": "required",
     "python-cryptography": "required",
     "pty": "required",
-    "listen": "required"
+    "listen": "required",
+    "electron-runtime": "unknown"
   },
   "darwin": {
     "better-sqlite3": "required",
@@ -20,9 +22,11 @@
     "bash": "required",
     "zsh": "required",
     "pwsh": "required",
+    "python": "required",
     "python-cryptography": "required",
     "pty": "required",
-    "listen": "required"
+    "listen": "required",
+    "electron-runtime": "unknown"
   },
   "win32": {
     "better-sqlite3": "required",
@@ -32,8 +36,10 @@
     "bash": "unknown",
     "zsh": "absent",
     "pwsh": "required",
+    "python": "required",
     "python-cryptography": "required",
     "pty": "absent",
-    "listen": "required"
+    "listen": "required",
+    "electron-runtime": "unknown"
   }
 }

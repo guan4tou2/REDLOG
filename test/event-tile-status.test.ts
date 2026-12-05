@@ -26,9 +26,20 @@ describe('the event tile sub-line', () => {
   it('names a stale anchor: amber from 2h, red from a day', () => {
     expect(eventTileStatus({ ...base, lastAnchor: { createdAt: now - 1.9 * H, status: 'confirmed' } }, t).sub).toBeUndefined()
     expect(eventTileStatus({ ...base, lastAnchor: { createdAt: now - 3 * H, status: 'confirmed' } }, t))
-      .toEqual({ sub: 'dashboard.anchorStale(3h)', tone: 'amber' })
+      .toEqual({ sub: 'dashboard.anchorStale(time.hAgo(3))', tone: 'amber' })
     expect(eventTileStatus({ ...base, lastAnchor: { createdAt: now - 50 * H, status: 'confirmed' } }, t))
-      .toEqual({ sub: 'dashboard.anchorStale(2d)', tone: 'red' })
+      .toEqual({ sub: 'dashboard.anchorStale(time.dAgo(2))', tone: 'red' })
+  })
+
+  it.each([
+    [24 * H - 1000, 'time.hAgo(23)', 'amber'],
+    [24 * H, 'time.dAgo(1)', 'red']
+  ])('uses the same day boundary for anchor and sample ages (%i ms)', (age, expected, tone) => {
+    const timestamp = now - age
+    expect(eventTileStatus({ ...base, lastAnchor: { createdAt: timestamp, status: 'confirmed' } }, t))
+      .toEqual({ sub: `dashboard.anchorStale(${expected})`, tone })
+    expect(eventTileStatus({ ...base, sampleBroken: { eventTimestamp: timestamp } }, t))
+      .toEqual({ sub: `dashboard.sampleBrokenAt(${expected})`, tone: 'red' })
   })
 
   it('names a failed anchor however recent', () => {
@@ -39,12 +50,12 @@ describe('the event tile sub-line', () => {
   it('a stale anchor does not soften a drift back to amber', () => {
     const r = eventTileStatus({ ...base, chainLen: 1, lastAnchor: { createdAt: now - 3 * H, status: 'confirmed' } }, t)
     expect(r.tone).toBe('red')
-    expect(r.sub).toBe('dashboard.chainDrift(1,1154) · dashboard.anchorStale(3h)')
+    expect(r.sub).toBe('dashboard.chainDrift(1,1154) · dashboard.anchorStale(time.hAgo(3))')
   })
 
   it('names a broken sample with the broken row’s age', () => {
     expect(eventTileStatus({ ...base, sampleBroken: { eventTimestamp: now - 3 * 86_400_000 } }, t))
-      .toEqual({ sub: 'dashboard.sampleBroken dashboard.sampleAgeDays(3)', tone: 'red' })
+      .toEqual({ sub: 'dashboard.sampleBrokenAt(time.dAgo(3))', tone: 'red' })
     expect(eventTileStatus({ ...base, sampleBroken: {} }, t).sub).toBe('dashboard.sampleBroken')
   })
 })

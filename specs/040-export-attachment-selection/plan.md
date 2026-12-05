@@ -3,7 +3,10 @@
 ## Canonical module interfaces
 
 - `src/core/export-attachments.ts`: `listExportAttachments()`, one row per
-  file, and `isAttachmentId()`.
+  file, and `isAttachmentId()`. Since the 2026-12-03 amendment also
+  `withheldAttachments()`, the one answer to which files belong to Events the
+  export leaves out, and `withheldCastCount()`, which every caller asks so that
+  a bare file name, a `casts/` id and a segment all read the same recording.
 - `src/core/export-plan.ts`: `ExportRequest.excludeAttachments`, normalised
   (valid paths, sorted, unique); `countExportAttachments` honours it and
   reports `excludedByOperator`.

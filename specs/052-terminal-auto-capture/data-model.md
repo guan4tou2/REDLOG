@@ -61,7 +61,7 @@ are different facts and the timeline must not merge them.
 |---|---|
 | `sessionId`, `commandId` | correlation, by identifier only — never by text in the stream (FR-002) |
 | `seq` | ordering within the command; the receiver orders by this, not by arrival |
-| `stream` | `stdout` \| `stderr` — kept separate, as `redlog-run` already does |
+| `stream` | `merged` (#849: one pty, `stdout_stderr: "merged"`, text in `stdout`) \| `stdout` \| `stderr` — rows recorded before #849 keep the two apart, as `redlog-run` still does |
 | `bytes` | raw as captured (FR-003) |
 | `truncated`, `bytesTotal` | what was dropped and how much there was |
 

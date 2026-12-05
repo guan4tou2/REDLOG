@@ -38,7 +38,8 @@ type ArtifactAddOutcome =
   | { ok: true; stored: string; sha256: string; bytes: number; originalPath: string; mtime: number; duplicate: boolean; eventId: string | null; relatedCommands: number }
   | { ok: false; error: 'not-a-file' | 'unreadable' | 'too-large' | 'no-space' | 'copy-failed'; originalPath: string; bytes?: number; detail?: string }
 interface ArtifactAddResponse { canceled: boolean; results: ArtifactAddOutcome[] }
-interface ResolvedExportPlan {
+type ExportPlanScopeFile = Pick<import('../../core/export-plan').ExportPlan, 'scopeFile' | 'scopeFileState'>
+interface ResolvedExportPlan extends ExportPlanScopeFile {
   id: string
   fingerprint: string
   expiresAt: number
@@ -50,7 +51,6 @@ interface ResolvedExportPlan {
   capabilities: {
     snapshot: boolean
     boundedSubset: boolean
-    scopeMasking: boolean
     piiScrubbing: boolean
     attachments: boolean
   }
@@ -58,11 +58,15 @@ interface ResolvedExportPlan {
     exchanges?: number
     examined: number
     included: number
-    excludedDoNotExport: number
-    excludedPersonal: number
-    outOfScopeHttpFlows?: number
-    maskedOutOfScope: number
-    sanitized: number
+    inScope: number
+    outOfScope: number
+    includedOutOfScope: number
+    deliveredByDecision: number
+    unanswered: number
+    operatorExcluded: number
+    cleared: number
+    reclassified: number
+    redacted: number
     attachmentsIncluded: number
     attachmentsMissing: number
     attachmentsUnattributed: number
@@ -77,6 +81,8 @@ interface ResolvedExportPlan {
     partialHttpFlowsOutside?: number
   }
   attachments: ExportAttachmentRow[]
+  /** The rows nobody has answered for, in groups; no ids. */
+  questions: Array<{ key: string; count: number; sessions: number; hint: string | null }>
 }
 type ExportPlanResponse = { ok: true; plan: ResolvedExportPlan } | { ok: false; error: string }
 type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifactPath: string; counts: ResolvedExportPlan['counts']; warnings: string[]; delivery: import('../../core/export-delivery').ExportDelivery } | { ok: false; error: string; check?: string; planId?: string; fingerprint?: string }
@@ -84,6 +90,7 @@ type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifac
 
 
 interface IPStatus {
+  offline?: boolean
   externalIP: string | null
   internalIP: string | null
   ipSafety: 'safe' | 'exposed' | 'unknown'
@@ -155,7 +162,6 @@ interface RedLogAPI {
     updateStatus: () => Promise<import('../../main/services/update-status').UpdateStatus>
     cancelUpdate: () => Promise<boolean>
     installUpdate: () => Promise<void>
-    setAutoUpdateCheck: (on: boolean) => Promise<import('../../main/services/update-status').UpdateStatus>
     takeUpdateOutcome: () => Promise<import('../../main/services/update-marker').UpdateOutcome | null>
     onUpdateOutcomeReady: (cb: () => void) => () => void
     onUpdateStatus: (cb: (status: import('../../main/services/update-status').UpdateStatus) => void) => () => void
@@ -272,6 +278,7 @@ interface RedLogAPI {
     queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) => Promise<{
       items: RedLogEvent[]
       hasMore: boolean
+      deletedIds?: string[]
       nextCursor: string | null
     }>
     /** §10: distinct hosts across the timeline for ⌘K host search. */
@@ -281,6 +288,7 @@ interface RedLogAPI {
       castRel: string; tMs: number; off: number; len: number; snippet: string; version?:string
     }>>
     castIndexStatus: () => Promise<import('../../core/cast-index').BackfillStatus>
+    bodyIndexStatus: () => Promise<{ rows: number; total: number }>
     readCastRange: (castRel: string, off: number, len: number, version?:string) => Promise<{
       text: string; bytes: number; truncated: boolean
     } | null>
@@ -292,20 +300,29 @@ interface RedLogAPI {
     getById: (ids: string[]) => Promise<RedLogEvent[]>
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) => Promise<import('../../core/db/events').EventCausalChain>
     onNewBatch: (cb: (events: RedLogEvent[]) => void) => () => void
-    toggleDoNotExport: (eventId: string) => Promise<boolean | null>
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
-    isDoNotExport: (eventId: string) => Promise<boolean>
+  }
+  delivery: {
+    /** Answers one question group of a resolved plan with a delivery mark. The
+     *  plan is stale afterwards: resolve a new one. */
+    answer: (input: { planId: string; key: string; decision: 'deliver' | 'withhold' }) =>
+      Promise<{ ok: true; marks: number } | { ok: false; error: string }>
+    /** Writes a delivery mark for the row: `true` withholds it, `false` clears.
+     *  Resolves to the state the marks now give, or null when nothing was written. */
+    setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
+    isExcluded: (eventId: string) => Promise<boolean>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>
   }
   marker: {
-    create: (data: Record<string, unknown>) => Promise<RedLogEvent>
+    /** A new mark is a title and notes, with the time, address, cited step or evidence fragment it points at. It carries no severity and no category. */
+    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
     /** Append a correction. Never mutates the marker — see core/marker-amend.ts. */
-    amend: (markerId: string, changes: { title?: string; severity?: string; notes?: string }) =>
+    amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       Promise<{ ok: true; event: RedLogEvent } | { ok: false; error: string; detail?: string }>
     amendments: (ids: string[]) => Promise<RedLogEvent[]>
     /** `heldFrame`: a screen frame taken when the shortcut fired, before
@@ -384,7 +401,7 @@ interface RedLogAPI {
     onVerify: (cb: (report: import('../../core/http-verify').HttpVerifyReport) => void) => () => void
   }
   data: {
-    resolveExportPlan: (request: ExportRequest) => Promise<ExportPlanResponse>
+    resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
     executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
     /** The project's default exports folder, or null with no project open. */
@@ -428,6 +445,9 @@ interface RedLogAPI {
       /** 2b per-pane chip: open cast stream; capacity continues in the next part. */
       recording: boolean; castBytes: number; castTruncated: boolean; paused: boolean; castStartedAt: number | null
       recordingReason?: 'no-project' | 'recording-failed'; recordingError?: string
+      /** What the pane last did, so a tab adopted after navigation says it
+       *  without waiting for the next command to end. */
+      lastExit?: number; cwdFull?: string; running?: string
     }>>
     onData: (id: string, cb: (data: string) => void) => () => void
     onExit: (id: string, cb: (exitCode: number) => void) => () => void
@@ -484,7 +504,8 @@ interface RedLogAPI {
      *  profiles it read, shipped first and then the plugins'. */
     terminalPolicy: () => Promise<{ mode: 'auto' | 'manual'; app: string; profiles: import('../../core/terminal-class').TerminalProfile[] } & import('../../core/terminal-class').CompiledClassPolicy>
     setTerminalApp: (value: string) => Promise<string>
-    /** Spec 036: back up the profile, drop the retired source line(s), install the current adapter. */
+    /** #879: take the block that loads a hook file RedLog no longer ships out of this shell's rc files. */
+    removeRetiredLines: (hookId: string) => Promise<{ success: boolean; message: string; changed: string[] }>
   }
   tools: {
     /** #499 PR B: what was found where, per environment. Reads reports and the last lookup; looks nothing up. */
@@ -594,7 +615,7 @@ interface CaptureSourceInfo {
   ownShellOutputAt?: number | null
   /** `terminal` only: the shell that sent that last command. */
   ownShellName?: string | null
-  /** E3: a plugin-contributed capture producer (pcap, transparent-proxy, a c2
+  /** E3: a plugin-contributed capture producer (pcap, a c2
    *  tailer). Display only — it never drives the recording verdict and, being
    *  optional/manual, is never surfaced as a "problem" to fix. */
   informational?: boolean
@@ -608,6 +629,7 @@ interface CaptureSourceInfo {
   unrecordedActivityAt?: number
   /** E3: this plugin producer is heartbeating — the operator has it running. */
   running?: boolean
+  stalled?: boolean
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../../core/capture-health').CapturePrerequisite>
 }
@@ -708,7 +730,7 @@ interface RedLogConfigPartial {
   operator?: { id?: string; name?: string }
   network?: { whitelist?: string[]; blacklist?: string[]; checkInterval?: number; ipMode?: 'dns' | 'http' | 'auto' }
   scope?: { warnOnViolation?: boolean; targets?: string[]; excludeTargets?: string[]; scopeFile?: string | null; personalDomains?: string[] }
-  screenshot?: { quality?: number; intervalSec?: number }
+  screenshot?: { quality?: number }
 }
 
 /** A plugin-registered event type, as `plugins:eventTypes` returns it. */

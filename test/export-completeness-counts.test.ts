@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { countCaptureGaps, countInterrupted, countPauseWindows, countTruncatedOutputs } from '../src/core/export-plan'
+import { captureGapsFold, interruptedFold, pauseWindowsFold, truncatedOutputsFold, foldEvents } from '../src/core/export-plan'
 import type { RedLogEvent } from '../src/core/db/event-types'
+const countTruncatedOutputs = (events: RedLogEvent[]) => foldEvents(truncatedOutputsFold(), events)
+const countInterrupted = (events: RedLogEvent[]) => foldEvents(interruptedFold(), events)
+const countPauseWindows = (events: RedLogEvent[]) => foldEvents(pauseWindowsFold(), events)
+const countCaptureGaps = (events: RedLogEvent[]) => foldEvents(captureGapsFold(), events)
 
 // The export preview must say when what a reader sees is not all of what
 // happened: output cut short at capture, and stretches nothing was recorded.
@@ -47,8 +51,11 @@ describe('countInterrupted', () => {
       ev('shell', { subtype: 'command_boundary', reason: 'recovered-orphan', command_id: 'a' }),
       ev('shell', { subtype: 'command_boundary', reason: 'recovered-orphan', command_id: 'b' }),
       ev('shell', { subtype: 'command_boundary', reason: 'project-switched', command_id: 'c' }),
+      // #857: the app closed a hooked terminal's command whose shell was gone; the hook's own shell-exited is not that.
+      ev('shell', { subtype: 'command_boundary', reason: 'shell-exited', source: 'app-inferred', command_id: 'd' }),
+      ev('shell', { subtype: 'command_boundary', reason: 'shell-exited', source: 'auto-relay', command_id: 'e' }),
       ev('system', { subtype: 'session_end', recovered: true })
-    ])).toEqual({ recordings: 1, commands: 2 })
+    ])).toEqual({ recordings: 1, commands: 3 })
   })
 })
 

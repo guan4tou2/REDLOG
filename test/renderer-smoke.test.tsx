@@ -27,9 +27,12 @@ import { BookmarksView } from '../src/renderer/src/components/BookmarksView'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
 
 const AGENT_TYPES = [
-  'shell', 'dns', 'screenshot', 'clipboard', 'file_transfer',
+  'shell', 'dns', 'screenshot', 'file_transfer',
   'credential_use', 'c2_checkin', 'marker', 'loot', 'system',
-  'agent', 'scanner'
+  'agent', 'scanner',
+  // A kind this version does not know (a removed producer's rows, or a
+  // plugin's): it must fall back, not crash a view.
+  'retired_kind'
 ]
 
 let seq = 0
@@ -59,7 +62,7 @@ function makeEvent(agentType: string): Record<string, unknown> {
       user_context: 'root',
       bytes: 42,
       filename: 'loot.txt',
-      content: 'clipboard text'
+      content: 'some text'
     },
     hash: 'a'.repeat(64),
     prevHash: null,
@@ -124,6 +127,7 @@ function installBridge(): void {
       set: async (target: string | null) => ({ ok: true, target }),
       onChange: () => unsub
     },
+    delivery: { isExcluded: async () => false, setExcluded: async () => false },
     events: {
       query: async () => EVENTS,
       queryPage: async () => ({ items: EVENTS, hasMore: false, nextCursor: null }),
@@ -299,6 +303,7 @@ describe('renderer views render without throwing', () => {
     // is expanded. Expanding is what puts the per-lane rows on screen, and a
     // lane label appearing proves the events flowed through toLane() into
     // populatedLanes without an undefined bucket.
+    fireEvent.click(await findByTestId('timeline-more-menu'))
     fireEvent.click(await findByTestId('timeline-mode-lanes'))
     fireEvent.click(await findByTestId('timeline-band-commands'))
     const shellLabels = await findAllByText('Shell')
@@ -534,25 +539,78 @@ describe('renderer views render without throwing', () => {
   // the capture wizard — still lands on capture sources rather than nowhere.
   it('the capture-sources deep link still resolves after the restructure', async () => {
     renderView(<Settings request={{ page: 'captureControl' }} />)
-    // The group's heading and the jump link to it (#557) carry the same title.
-    expect((await screen.findAllByText('Pack: Host monitors')).length).toBe(2)
+    // The group's heading, once: the jump bar that repeated it (#557) is gone.
+    expect((await screen.findAllByText('Host monitors')).length).toBe(1)
+    expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('captureControl')
+  })
+
+  // A link to one source is written against `captureControl` wherever the
+  // source's row is. The AI tools moved to a page of their own; a warning
+  // about one of them, built before or after the move, opens that page.
+  it('a capture-sources link that names an AI tool opens the AI page', async () => {
+    renderView(<Settings request={{ page: 'captureControl', sourceId: 'agent-claude-code' }} />)
+    await waitFor(() => expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('agents'))
+    expect(await screen.findByTestId('agent-sources')).toBeTruthy()
+    expect(screen.queryByText('Host monitors')).toBeNull()
   })
 
   it('an issue that names a Settings page opens it', async () => {
     renderView(<App />)
     await screen.findByTestId('view-root')
-    act(() => { window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'settings/integrity' })) })
-    expect(await screen.findByText('Verify full chain')).toBeTruthy()
+    act(() => { window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'settings/retention' })) })
+    expect(await screen.findByText('Retention and disk budgets')).toBeTruthy()
   })
 
-  // The empty state's second action only navigates; it said "Turn on".
-  it('the screenshots empty state links to the capture settings', async () => {
+  // Ruling 6: the chain issues point at the Evidence page, whose verification
+  // block is above every tab.
+  it('the chain issues\' target opens the verification block', async () => {
+    renderView(<App />)
+    await screen.findByTestId('view-root')
+    act(() => { window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'screenshots' })) })
+    expect(await screen.findByRole('button', { name: 'Verify' })).toBeTruthy()
+  })
+
+  it('closes Timeline details after locating from the kept Activity Reader', async () => {
+    const anchor = EVENTS[0] as unknown as RedLogEvent
+    const snapshot = { chainedMaxRowId: 1, loggedMaxRowId: 0, takenAt: 1 }
+    window.redlog.events.activityPage = async () => ({
+      items: [{ id: anchor.id, kind: 'command', toolAction: 'unknown', provider: null,
+        firstAt: anchor.timestamp, anchor, matchedCount: 1, sourceCount: 1, contextCount: 0 }],
+      hasMore: false, nextCursor: null, totalGroups: 1, totalMatches: 1, snapshot
+    })
+    window.redlog.events.activityMembers = async () => ({
+      items: [{ event: anchor, matched: true }], hasMore: false, nextCursor: null,
+      sourceCount: 1, matchedCount: 1, snapshot
+    })
+    window.redlog.content = { list: async () => ({ ok: true, value: [] }) } as typeof window.redlog.content
+
+    renderView(<App />)
+    await screen.findByTestId('view-root')
+    act(() => { window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'search' })) })
+    fireEvent.click(await screen.findByTestId('activity-row'))
+    fireEvent.click(await screen.findByTestId('activity-read'))
+    const reader = await screen.findByTestId('activity-reader')
+    const locate = screen.getByTestId('reader-locate') as HTMLButtonElement
+    await waitFor(() => expect(locate.disabled).toBe(false))
+    fireEvent.click(locate)
+    expect(reader.closest('[hidden]')).toBeTruthy()
+    await screen.findByTestId('timeline-detail-body')
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByTestId('timeline-detail-body')).toBeNull()
+    expect(screen.getByTestId('timeline-detail-panel')).toBeTruthy()
+    fireEvent.click(within(screen.getByTestId('timeline-return')).getByRole('button'))
+    expect(screen.getByTestId('activity-reader')).toBe(reader)
+    expect(reader.closest('[hidden]')).toBeNull()
+  })
+
+  // Ruling 7: screenshots are taken only when asked, so the empty state has
+  // one action — take one — and no link to a timed-capture setting.
+  it('the screenshots empty state offers a capture and no settings link', async () => {
     ;(window as unknown as { redlog: { events: Record<string, unknown> } }).redlog.events.queryScreenshotPage =
       async () => ({ items: [], hasMore: false, nextCursor: null })
-    const onNavigate = vi.fn()
-    renderView(<ScreenshotsView onNavigate={onNavigate} />)
-    fireEvent.click(await screen.findByText('Periodic capture settings →'))
-    // Lands on the screenshot group, not just the page (#590).
-    expect(onNavigate).toHaveBeenCalledWith('settings/captureControl?source=screenshot')
+    renderView(<ScreenshotsView />)
+    const empty = (await screen.findByText('Screenshots will appear here when captured')).parentElement as HTMLElement
+    expect(within(empty).getAllByRole('button').map((b) => b.textContent)).toEqual(['Capture Now'])
+    expect(empty.textContent).not.toMatch(/timer|periodic/i)
   })
 })

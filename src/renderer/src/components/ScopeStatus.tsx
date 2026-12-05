@@ -1,17 +1,31 @@
-import { PAGE_COLUMN } from '../lib/pageColumn'
+import { PAGE_BODY, SCROLL_GUTTER } from '../lib/pageLayout'
+import { listRow } from '../lib/listRow'
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import { useState, useEffect } from 'react'
 import { useI18n } from '../i18n'
 import { LoadingSpinner } from './Feedback'
 import { Button } from './Button'
-import { formatTime, formatDateTime } from '../lib/time'
+import { formatDateTime } from '../lib/time'
+import { formatSeen } from '../lib/seenTime'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { useInfiniteScroll } from '../lib/useInfiniteScroll'
 import { ListFooter } from './ListFooter'
 import { useReadState } from '../lib/readState'
+import { targetInScope } from '../lib/scope'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
 const SCOPE_SUBTYPES = new Set([SCOPE_VIOLATION_SUBTYPE, 'scope_cleared', 'scope_recomputed'])
+
+/** Recorded targets the Targets tab calls out of scope. With no observation at
+ *  all, none of them produced one: the default alert floor reports excluded and
+ *  adjacent hosts, not hosts unrelated to the scope. */
+async function loadUnobservedTargets(): Promise<number> {
+  const [config, targets] = await Promise.all([
+    window.redlog.config.get() as Promise<{ scope?: { targets?: string[]; excludeTargets?: string[] } } | null>,
+    window.redlog.events.aggregateTargets()
+  ])
+  return targets.filter((row) => targetInScope(row.target, config?.scope) === false).length
+}
 
 /** What the last boundary change did to what was already recorded.
  *
@@ -81,9 +95,8 @@ interface ObservationRow {
 
 export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTimeline?: (eventId: string, ts: number) => void; onOpenSettings?: (candidate?: string) => void } = {}): JSX.Element {
   // The page is the configured state and the observations (with the standing
-  // count that decides "all in scope"). The chain length and the last
-  // recompute are read on their own: either failing leaves its part out, not
-  // the page.
+  // count that decides "nothing recorded"). The last recompute is read on its
+  // own: failing leaves the banner out, not the page.
   const loadScope = async () => {
     const [configured, result, standing] = await Promise.all([
       window.redlog.scope.isConfigured(), window.redlog.scope.getObservations(),
@@ -92,11 +105,13 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
     return { configured, observations: result.rows as ObservationRow[], truncated: result.truncated, standing }
   }
   const read = useReadState<Awaited<ReturnType<typeof loadScope>> | null>(loadScope)
-  const chainRead = useReadState<number>(() => window.redlog.chain.length())
   const recomputeRead = useReadState(() => window.redlog.scope.getLastRecompute())
   const { configured = false, observations = [], truncated = false, standing = 0 } = read.state.value ?? {}
-  const chainLen = chainRead.state.value
   const lastRecompute = recomputeRead.state.value
+  // Only the empty state needs it, and a failed read leaves the count out.
+  const nothingRecorded = read.state.value !== null && configured && standing === 0 && observations.length === 0
+  const unobservedRead = useReadState(loadUnobservedTargets, nothingRecorded, [nothingRecorded])
+  const unobserved = nothingRecorded ? unobservedRead.state.value ?? 0 : 0
 
   // Ephemeral: whether the withdrawn rows are expanded. Not persisted and not
   // navigation state — reopening the page starts from the active rows again,
@@ -154,27 +169,31 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
   const shownObservations = paged.visible
   const listNav = useListKeyboard({
     count: shownObservations.length,
-    onActivate: (i) => { const v = shownObservations[i]; if (v) void openCause(v) },
+    onActivate: (i) => { const v = shownObservations[i]; if (v) setExpandedId(previous => previous === v.id ? null : v.id) },
     onJumpToTimeline: (i) => { const v = shownObservations[i]; if (v) void openCause(v) }
   })
 
   useEffect(() => {
     let live = true
     let timer: ReturnType<typeof setTimeout> | null = null
+    let targetsTimer: ReturnType<typeof setTimeout> | null = null
     const refetch = (): void => {
       if (timer) clearTimeout(timer)
-      timer = setTimeout(() => { if (live) { read.retry(); recomputeRead.retry(); chainRead.retry() } }, 100)
+      timer = setTimeout(() => { if (live) { read.retry(); recomputeRead.retry(); unobservedRead.retry() } }, 100)
     }
     const unsub = window.redlog.events.onNewBatch((events) => {
       const affectsScope = events.some(event => event.agentType === 'system'
         && SCOPE_SUBTYPES.has(String(event.data.subtype ?? '')))
       if (affectsScope) refetch()
-      else void window.redlog.chain.length().then(chainLen => {
-        if (live) chainRead.update(() => chainLen)
-      }).catch(() => { if (live) chainRead.retry() })
+      // A new target can be out of scope without producing an observation;
+      // one read per burst, as the tab header counts targets.
+      if (!affectsScope && events.some(event => event.targetId)) {
+        if (targetsTimer) clearTimeout(targetsTimer)
+        targetsTimer = setTimeout(() => { if (live) unobservedRead.retry() }, 1500)
+      }
     })
-    return () => { live = false; if (timer) clearTimeout(timer); unsub() }
-  }, [read.retry, chainRead.retry, chainRead.update, recomputeRead.retry])
+    return () => { live = false; if (timer) clearTimeout(timer); if (targetsTimer) clearTimeout(targetsTimer); unsub() }
+  }, [read.retry, recomputeRead.retry, unobservedRead.retry])
 
   if (read.state.phase === 'failed') {
     return <div role="alert" className="p-pad space-y-2 text-sm text-red-400">
@@ -186,11 +205,11 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
   if (!read.state.value) return <LoadingSpinner />
 
   return (
-    <div className="p-pad overflow-auto h-full"><div className={`${PAGE_COLUMN} space-y-4`}>
+    <div className={`p-pad overflow-auto h-full ${SCROLL_GUTTER}`}><div className={`${PAGE_BODY} space-y-4`}>
       {lastRecompute && <RecomputeBanner summary={lastRecompute} onOpenInTimeline={onOpenInTimeline && ((ts) => onOpenInTimeline('', ts))} />}
 
-      <div className="bg-redlog-surface border border-redlog-border rounded-lg overflow-hidden">
-        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 border-b border-redlog-border">
+      <div>
+        <div className="flex flex-wrap items-start justify-between gap-3 py-3 border-b border-redlog-border">
           <div>
             <h2 className="text-sm font-semibold text-redlog-text">{t('scope.observationsTitle')}</h2>
             <p className="text-xs text-redlog-text-faint mt-0.5">{t('scope.observationsCaption')}</p>
@@ -206,20 +225,29 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
           // The digit is not red. §21 rule 6: danger colour on a number turns a
           // count into an alarm that never stops ringing on an eight-hour
           // screen — the wording carries the severity, the number stays legible.
-          <div className="flex items-baseline gap-1.5 px-4 py-2.5 text-sm border-b border-redlog-border">
+          <div className="flex items-baseline gap-1.5 py-2.5 text-sm border-b border-redlog-border">
             <span className="font-mono tabular-nums text-redlog-text">{standing}</span>
             <span className="text-redlog-text-dim">{t('scope.observationsCountLabel')}</span>
           </div>
         )}
-        {configured && standing === 0 && observations.length === 0 && (
-          <p className="px-4 py-6 text-sm text-emerald-400">{t('scope.allInScope')}</p>
+        {nothingRecorded && (
+          // "Nothing was recorded", not "everything was in scope": a target
+          // unrelated to the scope produces no observation by default.
+          <div className="py-6 space-y-1.5 text-sm">
+            <p className="text-redlog-text-dim">{t('scope.noObservations')}</p>
+            {unobserved > 0 && (
+              <p data-testid="scope-unobserved-targets" className="flex items-baseline gap-1.5">
+                <span className="font-mono tabular-nums text-redlog-text">{unobserved}</span>
+                <span className="text-redlog-text-dim">{t('scope.unobservedTargetsLabel')}</span>
+              </p>
+            )}
+          </div>
         )}
         {!configured && (
-          <p className="px-4 py-6 text-sm text-redlog-text-dim">{t('scope.hint', { page: t('settings.pageScope') })}</p>
+          <p className="py-6 text-sm text-redlog-text-dim">{t('scope.hint', { page: t('settings.pageScope') })}</p>
         )}
         {shownObservations.length > 0 && (
           <div
-            className="divide-y divide-redlog-border"
             {...listNav.containerProps}
             aria-label={t('scope.observationsLabel', { count: paged.total })}
           >
@@ -228,43 +256,47 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
             const open = expandedId === v.id
             return (
             <div key={v.id}>
-            <button
-              {...rowProps}
-              ref={(el) => rowProps.ref(el)}
-              onClick={() => { rowProps.onClick(); setExpandedId(previous => previous === v.id ? null : v.id) }}
-              aria-expanded={open}
-              className={`w-full text-left flex items-start gap-3 px-4 py-3 hover:bg-redlog-elevated/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${open ? 'bg-redlog-elevated/40' : ''}`}
-              // A live row carries no label — being judged at the time is the
-              // norm, and §5.2 reports exceptions, not the rule. The attribute
-              // is there so a test can tell the two apart.
-              data-testid={v.judged === 'retroactive' ? 'scope-judged-retroactive' : 'scope-judged-live'}
-            >
-              {open
-                ? <ChevronDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
-                : <ChevronRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className={`text-sm font-mono break-all ${v.cleared ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{v.target}</span>
-                  {v.judged === 'retroactive' && (
-                    <span
-                      className="text-xs px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-400 shrink-0"
-                      title={t('scope.judged.retroactiveHint')}
-                    >{t('scope.judged.retroactive')}</span>
-                  )}
-                  {v.cleared && (
-                    <span
-                      className="text-xs px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim shrink-0"
-                      title={t('scope.clearedHint')}
-                    >{t('scope.cleared')}</span>
-                  )}
-                </span>
-                <span title={v.command} className="mt-1 block text-redlog-text-dim text-xs font-mono truncate">{v.command}</span>
-              </span>
-              <span className="shrink-0 text-redlog-text-faint text-xs font-mono tabular-nums">
-                {formatTime(v.sourceTs ?? v.timestamp, { seconds: true })}
-              </span>
-            </button>
-            {open && <div className="ml-9 mr-4 mb-3 border-l-2 border-redlog-border pl-3 py-1 space-y-2 text-xs" data-testid="scope-observation-detail">
+            <div className={`${listRow.background} ${open || rowProps['aria-selected'] ? 'bg-redlog-elevated' : listRow.hover}`}>
+              <div className={listRow.rule}>
+                <button
+                  {...rowProps}
+                  ref={(el) => rowProps.ref(el)}
+                  onClick={() => { rowProps.onClick(); setExpandedId(previous => previous === v.id ? null : v.id) }}
+                  aria-expanded={open}
+                  className={`w-full min-h-9 text-left flex items-start gap-3 py-2 ${listRow.focus}`}
+                  // A live row carries no label — being judged at the time is the
+                  // norm, and §5.2 reports exceptions, not the rule. The attribute
+                  // is there so a test can tell the two apart.
+                  data-testid={v.judged === 'retroactive' ? 'scope-judged-retroactive' : 'scope-judged-live'}
+                >
+                  {open
+                    ? <ChevronDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
+                    : <ChevronRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className={`text-sm font-mono break-all ${v.cleared ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{v.target}</span>
+                      {v.judged === 'retroactive' && (
+                        <span
+                          className="text-xs px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-400 shrink-0"
+                          title={t('scope.judged.retroactiveHint')}
+                        >{t('scope.judged.retroactive')}</span>
+                      )}
+                      {v.cleared && (
+                        <span
+                          className="text-xs px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim shrink-0"
+                          title={t('scope.clearedHint')}
+                        >{t('scope.cleared')}</span>
+                      )}
+                    </span>
+                    <span title={v.command} className="mt-1 block text-redlog-text-dim text-xs font-mono truncate">{v.command}</span>
+                  </span>
+                  <span data-testid="scope-observation-time" className="shrink-0 text-redlog-text-faint text-xs font-mono tabular-nums">
+                    {formatSeen(v.sourceTs ?? v.timestamp)}
+                  </span>
+                </button>
+              </div>
+            </div>
+            {open && <div className="ml-9 mb-3 border-l-2 border-redlog-border pl-3 py-1 space-y-2 text-xs" data-testid="scope-observation-detail">
               {/* Stitch 02: why, by which rule, and from which event — three facts, side by side. */}
               <dl data-testid="scope-observation-facts" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <div className="min-w-0 rounded bg-redlog-bg p-2">
@@ -301,23 +333,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
         {truncated && (
           // Inside the panel but outside the list: the newest records can all be
           // withdrawn while older ones stand, and the cut has to be said either way.
-          <p data-testid="scope-truncated" className="px-4 py-2.5 text-xs text-amber-400 border-t border-redlog-border">{t('scope.truncated')}</p>
-        )}
-      </div>
-
-      <div className="bg-redlog-surface border border-redlog-border rounded-lg overflow-hidden">
-        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-          <div>
-            <h2 className="text-sm font-semibold text-redlog-text">{t('scope.integrityTitle')}</h2>
-            <p className="text-xs text-redlog-text-faint mt-0.5">{t('scope.integrityCaption')}</p>
-          </div>
-          {chainLen !== null && <span data-testid="scope-chain-entries" className="text-redlog-text-dim text-xs font-mono tabular-nums">{t('scope.entries', { count: chainLen })}</span>}
-        </div>
-        {onOpenSettings && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-redlog-border px-4 py-3 text-xs text-redlog-text-dim">
-            <span>{t('scope.rulesLiveInSettings')}</span>
-            <Button level="quiet" size="compact" onClick={() => onOpenSettings()}>{t('scope.openSettingsLink', { page: t('settings.pageScope') })}</Button>
-          </div>
+          <p data-testid="scope-truncated" className="py-2.5 text-xs text-amber-400 border-t border-redlog-border">{t('scope.truncated')}</p>
         )}
       </div>
     </div></div>

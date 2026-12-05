@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type { ConfirmOpts } from '../src/renderer/src/components/ConfirmDialog'
 import AgentsPanel from '../src/renderer/src/components/settings/AgentsPanel'
 
@@ -43,24 +43,73 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 describe('AI optional installation settings', () => {
   it('shows an uninstalled integration without an activation checkbox', async () => {
-    render(<Harness />); await screen.findByTestId('agent-manage-codex')
+    render(<Harness />); await screen.findByTestId('agent-install-codex')
     expect(screen.queryByTestId('agent-enabled-codex')).toBeNull(); expect(install).not.toHaveBeenCalled(); expect(saved).toBeUndefined()
   })
   it('says what the raw copy holds once an integration is installed, and not before', async () => {
-    const { unmount } = render(<Harness />); await screen.findByTestId('agent-manage-codex')
+    const { unmount } = render(<Harness />); await screen.findByTestId('agent-install-codex')
     expect(screen.queryByText('settings.agents.rawCopy')).toBeNull()
     unmount(); cleanup()
     catalog.mockResolvedValue([installed]); render(<Harness />)
     expect((await screen.findByTestId('agent-raw-copy')).textContent).toBe('settings.agents.rawCopy')
   })
-  // Spec 066 FR-010/011: install, update and removal moved to the Plugins page.
-  // This row points at that integration's detail and changes nothing itself.
-  it('has no install, update, restore or remove button — it points at the integration on the Plugins page', async () => {
-    render(<Harness />); fireEvent.click(await screen.findByTestId('agent-manage-codex'))
-    expect(openPlugins).toHaveBeenCalledWith('official-ai-codex')
-    expect(screen.getByTestId('agent-manage-codex').textContent).toBe('settings.agents.installOnPlugins')
-    for (const id of ['install', 'update', 'restore', 'remove']) expect(screen.queryByTestId(`agent-${id}-codex`)).toBeNull()
-    expect(install).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled(); expect(saved).toBeUndefined(); expect(shown).toHaveLength(0)
+  // Owner decision 2026-12-02: a not-installed row installs in place. Update and
+  // removal stay on the Plugins page, which the row links to.
+  it('installs a not-installed integration from its own row, once, and does not authorise the project', async () => {
+    render(<Harness />)
+    const row = await screen.findByTestId('agent-source-codex')
+    const button = within(row).getByTestId('agent-install-codex')
+    expect(button.textContent).toBe('settings.agents.installCapture')
+    expect(within(row).queryByTestId('agent-manage-codex')).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(1))
+    expect(install).toHaveBeenCalledWith('codex')
+    expect(openPlugins).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled(); expect(saved).toBeUndefined(); expect(shown).toHaveLength(0)
+  })
+  it('is busy while the install runs and cannot be pressed twice', async () => {
+    let finish: (r: unknown) => void = () => undefined
+    install.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    render(<Harness />)
+    const button = await screen.findByTestId('agent-install-codex') as HTMLButtonElement
+    fireEvent.click(button)
+    await waitFor(() => expect((screen.getByTestId('agent-install-codex') as HTMLButtonElement).disabled).toBe(true))
+    fireEvent.click(screen.getByTestId('agent-install-codex'))
+    expect(install).toHaveBeenCalledTimes(1)
+    finish({ ok: true, changed: true, pluginId: 'official-ai-codex' })
+    await waitFor(() => expect((screen.getByTestId('agent-install-codex') as HTMLButtonElement).disabled).toBe(false))
+  })
+  it('shows the installed controls in the same row once main reports it installed, with no remount', async () => {
+    render(<Harness />)
+    const button = await screen.findByTestId('agent-install-codex')
+    catalog.mockResolvedValue([installed]) // what main says once the install has happened
+    fireEvent.click(button)
+    await screen.findByTestId('agent-add-path-codex')
+    expect(screen.queryByTestId('agent-install-codex')).toBeNull()
+    expect(screen.getByTestId('agent-enabled-codex')).toBeTruthy()
+    expect((screen.getByTestId('agent-enabled-codex') as HTMLInputElement).checked).toBe(false)
+    expect(saved).toBeUndefined()
+  })
+  it('says a refused install in the row and offers the button again', async () => {
+    install.mockResolvedValue({ ok: false, error: 'disk full' })
+    render(<Harness />)
+    fireEvent.click(await screen.findByTestId('agent-install-codex'))
+    const row = screen.getByTestId('agent-source-codex')
+    await waitFor(() => expect(within(row).getByRole('alert').textContent).toContain('disk full'))
+    expect(within(row).getByRole('alert').textContent).toContain('plugins.integration.installFailed')
+    expect((within(row).getByTestId('agent-install-codex') as HTMLButtonElement).disabled).toBe(false)
+  })
+  it('says a thrown install in the row too', async () => {
+    install.mockRejectedValue(new Error('ipc closed'))
+    render(<Harness />)
+    fireEvent.click(await screen.findByTestId('agent-install-codex'))
+    const row = screen.getByTestId('agent-source-codex')
+    await waitFor(() => expect(within(row).getByRole('alert').textContent).toContain('ipc closed'))
+    expect((within(row).getByTestId('agent-install-codex') as HTMLButtonElement).disabled).toBe(false)
+  })
+  it('has no install button on an installed row', async () => {
+    catalog.mockResolvedValue([installed]); render(<Harness />)
+    await screen.findByTestId('agent-add-path-codex')
+    expect(screen.queryByTestId('agent-install-codex')).toBeNull()
   })
   it('requires a project directory and explicitly binds activation to this installation', async () => {
     catalog.mockResolvedValue([installed]); render(<Harness />)
@@ -115,7 +164,7 @@ describe('AI optional installation settings', () => {
   it('shows a source query error and offers retry instead of an empty list', async () => {
     catalog.mockRejectedValueOnce(new Error('permission denied')); render(<Harness />)
     expect((await screen.findByRole('alert')).textContent).toContain('permission denied')
-    fireEvent.click(screen.getByText('common.retry')); await screen.findByTestId('agent-manage-codex')
+    fireEvent.click(screen.getByText('common.retry')); await screen.findByTestId('agent-install-codex')
   })
   // #435: the scope moved under a source that was recording. The row has to
   // say THAT happened, not the generic "not recording" that reads the same

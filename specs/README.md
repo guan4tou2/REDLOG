@@ -41,23 +41,25 @@
 | [068 專案選擇畫面 — 搜尋與範圍狀態徽章](068-project-picker-search-scope/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 verification。 |
 | [069 活動紀錄與時間軸 — 對齊 Stitch 設計決策](069-activity-timeline-alignment/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
 | [070 截取來源、設定導航與外部工具整合](070-capture-sources-and-integrations/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
-| [071 核心蓋章的事件身分與來源、單一寫入契約](071-event-provenance-and-ingestion-contract/spec.md) | Draft | 2026-11-12 起草；Phase 1 在 #716，其餘未開始；根因審查階段 1 與 4。原五個開放問題已決定（O13–O17）；一項新決定待擁有者：耐久度（Q6，`synchronous` 實為 NORMAL）。2026-11-13 修訂：出口進每一筆事件、遠端 hook、終端機事實、來源改為機器層、第一次綁定與 `redlog private`；暫停規則（FR-080–084）在實作分支上改寫中。 |
-| [072 事件種類登記表與閱讀器契約](072-event-kind-registry-and-readers/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查 §4「擷取種類盤點的決定」（支援階段 4、6）。開放問題待擁有者（Q1–Q3）。 |
-| [073 專案執行期、設定層級與安裝帳本](073-project-runtime-and-setting-scopes/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查階段 2。開放問題待擁有者（Q1–Q5）。2026-11-13 修訂：來源啟用與 AI 同意移到機器層，AI 工作階段的選擇仍逐專案；終端機綁定適用於每一種終端機來源；擴充功能設定的兩層儲存。 |
-| [074 查詢工作執行緒、增量投影與讀取契約](074-query-worker-projections-and-read-contract/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查階段 3 與 6。沒有自己的開放問題（相關問題在 072 Q3、071 O18）。 |
-| [075 來源描述、單一狀態模型與外掛 manifest v2](075-source-status-and-plugin-manifest/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查階段 5。開放問題待擁有者（Q1）。2026-11-13 修訂：類型加回 Exporter（Q5 反轉）、內建終端機預設關閉、專案層啟用改為機器層啟用加專案層綁定、manifest 移交 076、未知從不顯示為安全（FR-025）；新開放問題 Q6（「已啟用」一詞）。 |
-| [076 擴充功能模型與機器層級的擷取來源](076-extensions-and-machine-scoped-sources/spec.md) | Draft | 2026-11-13 起草，未開始實作；擴充功能 API v1 的規範性契約在 `contracts/extension-api-v1.md`。開放問題待擁有者（Q1–Q5，含 L2 等級的一行決定 FR-096）。 |
-| [077 交付邊界、私人內容與內容生命週期](077-personal-content-and-delivery/spec.md) | Draft | 2026-11-13 起草，未開始實作；匯出面成為交付唯一被決定與看見的地方（範圍決定交付、待確認就地分組回答、個人、遮蔽、目的地），背後是單一交付點、stub、遮蔽引擎、名稱與位址的分類、清除內容。076 Q4 的前提。開放問題待擁有者（Q1–Q5）。 |
+| [071 核心蓋章的事件身分與來源、單一寫入契約](071-event-provenance-and-ingestion-contract/spec.md) | Draft | 2026-11-12 起草；Phase 1（#716）與 Phase 2（#734）已合併；Phase 3 進行中（2026-11-15：蓋章、入口等價、`target_via`、指令連結在重啟後成立、verifier 的來源狀態報告、`data` 深度上限已合併；剩 T026、T027、T032 的缺口、T033、直接寫入的遷移 T037（30 處已遷移 12 處）與 T038／T039），Phase 4–8 未開始；根因審查階段 1 與 4。原五個開放問題已決定（O13–O17）；耐久度（Q6）已定並實作：寫入連線為 `synchronous=FULL`（#725）。2026-11-13 修訂：出口進每一筆事件、遠端 hook、終端機事實、來源改為機器層、第一次綁定與 `redlog private`；暫停規則（FR-080–084）已隨 #734 合併。任務於 2026-11-13 依 `main@5b4d67b0` 對帳：T002–T005、T007、T008、T010–T016、T022 完成（T004、T022 於 #747，三個平台的 CI 都執行過）；T006、T107 部分完成；尚無 `verification.md`（T001）。2026-11-15 的裁定（`docs/records/2026-11-15/DECISIONS.md` §5–§9）：沒有主機的列不承接目標（沒有 `terminal-last`、沒有 `terminal_targets`）；`source`／`mapper` 與 `recovered_from_spool` 不再寫；`CommitReceipt` 延到 074。 |
+| [072 事件種類登記表與閱讀器契約](072-event-kind-registry-and-readers/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查 §4「擷取種類盤點的決定」（支援階段 4、6）。Q1–Q3 已裁定（2026-11-13，DECISIONS §9）；修訂 D1：bundle 附 `kinds.json` 與 `intervals.jsonl`（Q3 的答覆與建議不同），新開放問題 Q4–Q6。 Phase 1（只加測試）已合併（#757，2026-11-13）。 |
+| [073 專案執行期、設定層級與安裝帳本](073-project-runtime-and-setting-scopes/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查階段 2。Q1–Q5 已裁定（2026-11-13，DECISIONS §9）；修訂 B7：operator 只在機器層、不可覆寫（Q4 的答覆與建議不同），新開放問題 Q6、Q7。2026-11-13 修訂：來源啟用與 AI 同意移到機器層，AI 工作階段的選擇仍逐專案；終端機綁定適用於每一種終端機來源；擴充功能設定的兩層儲存。 Phase 1（只加測試）已合併（#758，2026-11-13）。 |
+| [074 查詢工作執行緒、增量投影與讀取契約](074-query-worker-projections-and-read-contract/spec.md) | Draft | 2026-11-12 起草，未開始實作；根因審查階段 3 與 6。Q1–Q5 已裁定（2026-11-13，DECISIONS §9）；修訂 E1：提供 bundle 的 `intervals.jsonl` 所用的重建函式（072 Q3）；修訂 E2：各頁篩選依專案跨重開保存（Q2 的答覆與建議不同），新開放問題 Q6、Q7。 |
+| [075 來源描述、單一狀態模型與外掛 manifest v2](075-source-status-and-plugin-manifest/spec.md) | Draft | 2026-11-12 起草；Phase 1（T004–T012，只加測試，#749）已合併，其餘未開始；根因審查階段 5。開放問題待擁有者（Q1）。2026-11-13 修訂：類型加回 Exporter（Q5 反轉）、內建終端機預設關閉、專案層啟用改為機器層啟用加專案層綁定、manifest 移交 076、未知從不顯示為安全（FR-025）；新開放問題 Q6（「已啟用」一詞）。 |
+| [076 擴充功能模型與機器層級的擷取來源](076-extensions-and-machine-scoped-sources/spec.md) | Draft | 2026-11-13 起草，未開始實作；擴充功能 API v1 的規範性契約在 `contracts/extension-api-v1.md`。開放問題待擁有者（Q1–Q5，含 L2 等級的一行決定 FR-096）。 Phase 1（只加測試）已合併（#754，2026-11-13）。 |
+| [077 交付邊界與內容生命週期](077-personal-content-and-delivery/spec.md) | Draft | 2026-11-13 起草，未開始實作；匯出面成為交付唯一被決定與看見的地方（範圍決定交付、待確認就地分組回答、操作者排除、遮蔽、目的地），背後是單一交付點、stub、遮蔽引擎、名稱與位址的分類、清除內容。076 Q4 的前提。Q1–Q5 已裁定（DECISIONS §9）。2026-11-13 深夜修訂 S1–S8（DECISIONS §12）：五條不變條件各有 gate、每次交付記下政策與範圍版本、範圍版本由鏈上重放並可查事件當時的授權；私人終端機、「個人」分類取消，改為中性的「不納入交付」，被排除的列照常可搜尋；「不記錄」一併取消（擁有者確認）；Q6–Q8 已裁定（DECISIONS §12）：範圍外的 DNS 與樞紐建立列待確認；排除規則兩層、預設本專案，機器層規則與範圍衝突時待確認；依當時範圍交付只是 API／CLI 參數。 |
+| [078 時間軸指令區間——每個終端機一條軌](078-timeline-command-intervals/spec.md) | Draft | 2026-11-18 起草；擁有者已裁定 P1「現在先做」與 Q1–Q4。S0（文件）與 S1（區間資料與軌道骨架，看得到、不能點）同一個 PR；S2–S5 未開始。與 `docs/UIUX-STANDARD.md` §6、Spec 069 FR-008 的衝突待擁有者裁定。 |
+| [079 保存內容索引以有界切片追趕，搜尋頁說明進度](079-body-index-catch-up-in-slices/spec.md) | Implemented | 2026-11-30 起草並實作（issue #881）。主行程仍是共用索引唯一的寫入者；完整走訪改為從零水位以 50 ms 的片推進，開專案後在背景進行，追趕期間搜尋回答已背書的部分並顯示進度。單次停頓的下限是一個參照；把寫入者移到 `heavy` 仍屬 074 FR-040。未標 Verified：issue 的驗收（Windows 上單次停頓不超過 1 秒）未在原機器重量。 |
 
 ### 071–075 的跨規格順序
 
 五份規格同批定稿（2026-11-12 對帳），這是它們之間**唯一**的順序；各規格的 tasks 只寫自己的 Phase 與它等待的兄弟任務，並指回這裡。每一步結束時 main 都可出貨：等待兄弟的地方都有寫明的過渡做法（括號內）。依賴只朝前，無循環。
 
 1. 各規格的 Phase 1（只加測試與 gate）全部平行；071 Phase 1 在 #716。
-2. 平行、互不等待：071 Phase 2–3（封旁路、暫停區間、蓋章、單一入口、`CommitReceipt`；tier 照今天的 `classifyTier`）；072 Phase 2–3（登記表、純呈現的摺疊）；073 Phase 2–3（session 骨架與資源清單；`query-worker` 先是 no-op 資源）；074 Phase 2–4（讀取服務、移動讀取、`derived.db`；回執先用過渡包裝，資源先接 `ProjectRuntime.onStop`）；075 Phase 2（狀態模型進核心；071／073 尚未提供的事實缺席＝unknown）。
-3. 072 Phase 4 與 071 的對應任務同 PR：072 T040＝071 T027（071 FR-113 由此生效）、T041／071 T015、T042／071 T010、T043／071 T024、T045／071 T037。需要第 2 步的 071 Phase 3。
+2. 平行、互不等待：071 Phase 2–3（封旁路、暫停區間、蓋章、單一入口；`CommitReceipt` 於 2026-11-15 改由 074 T023 實作；tier 照今天的 `classifyTier`）；072 Phase 2–3（登記表、純呈現的摺疊）；073 Phase 2–3（session 骨架與資源清單；`query-worker` 先是 no-op 資源）；074 Phase 2–4（讀取服務、移動讀取、`derived.db`；回執由 commit 原語直接產生、沒有過渡包裝（2026-11-15），資源先接 `ProjectRuntime.onStop`）；075 Phase 2（狀態模型進核心；071／073 尚未提供的事實缺席＝unknown）。
+3. 072 Phase 4 與 071 的對應任務同 PR：072 T040＝071 T027（071 FR-113 由此生效）、T041／071 T015、T042／071 T010、T043／071 T024（已於 #800 完成）、T045 在 071 T037 之後（登記表存在後才有型別可套；071 T037 不等它）。需要第 2 步的 071 Phase 3。
 4. 071 Phase 4（憑證與能力）→ 071 Phase 5（契約 1、存活、遺失帳本、第一次接受、`/api/whoami`；T051、T055 等 071 Q6 的答覆）。
-5. 平行：073 Phase 4（設定層級、`machine.yaml`）；074 Phase 5（`intervals`、`cause_counts`、`gapOverlaps`、`terminal_targets` 回填；需要 072 Phase 2 與 071 T024）；072 Phase 5 的 T051（`project_closed` 種類與過渡寫入點）→ 073 Phase 5（`lifecycle-records` 取代過渡寫入點）。072 T052 在 074 Phase 5 之後。
+5. 平行：073 Phase 4（設定層級、`machine.yaml`）；074 Phase 5（`intervals`、`cause_counts`、`gapOverlaps`；需要 072 Phase 2）；072 Phase 5 的 T051（`project_closed` 種類與過渡寫入點）→ 073 Phase 5（`lifecycle-records` 取代過渡寫入點）。072 T052 在 074 Phase 5 之後。
 6. 平行：075 Phase 3–6（各畫面改讀同一份狀態；讀第 4 步的事實）；074 Phase 6（讀取模型、變更主題；`config` 主題由 073 T043 發出）。
 7. 071 Phase 6（各來源換上契約 1），其中 071 T075 與 073 Phase 6（終端機綁定）配對。
 8. 075 Phase 7（manifest v2；用 072 Phase 2 的 `validatePluginKind`）→ 072 Phase 6（匯出與外掛的表）。
@@ -66,6 +68,10 @@
 11. 各規格的文件與驗收 Phase。
 
 未併入任何一步、需要先補的：071 O18（`REDLOG_COMMAND_ID`、proxy userinfo）的 FR 與任務；hook 自我檢查 `detached` 在 071 信封中的欄位（075 決策表 F6 的輸入）。
+
+2026-11-13 的裁定（DECISIONS §9）新增的跨規格配對，不改上面的步驟：072 T064–T066（bundle 附 `kinds.json` 與 `intervals.jsonl`）依賴 074 T056（第 5 步之後）與 077 的第 5 版 bundle（077 T040–T043），verifier 與共用向量在同一個 PR 或配對 PR（072 Q6）。
+
+2026-11-13 深夜擁有者的優先順序（DECISIONS §12）：**071 擷取完整性 → 077 交付邊界 → 範圍版本與交付重新判定 → 匯入與匯出的操作體驗**。077 的不變條件 gate（077 T006–T009、T021、T022）只讀今天的寫入與出口路徑，不等任何一步，可與第 1 步平行；077 Phase 1 的其餘部分以過渡做法先行，查詢鍵與 `delivery_state` 投影等 074 第 5–6 步；範圍版本（077 Phase 10）排在 077 Phase 1–4 之後，其 T101 與 073 Phase 4（第 5 步）協調。
 
 
 ## 交付版本、驗收與主要追蹤

@@ -91,11 +91,16 @@ function normalizePattern(raw: string): string {
   return s
 }
 
-export function matchPattern(subject: string, pattern: string): boolean {
-  const s = normalizeSubject(subject)
-  const p = normalizePattern(pattern)
-  if (!s || !p) return false
+/** Whether a NORMALISED host is the loopback interface, and nothing else: not
+ *  the rest of 127.0.0.0/8, not 0.0.0.0, not `foo.localhost`. The IPv6
+ *  spelling is decided by value, so `::1` and `0:0:0:0:0:0:0:1` are the same
+ *  host. */
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || ipv6ToBigInt(host) === 1n
+}
 
+/** The ordinary rules, over a subject and pattern already normalised. */
+function matchOrdinaryHost(s: string, p: string): boolean {
   // Wildcard *.domain
   if (p.startsWith('*.')) {
     const bare = p.slice(2)
@@ -129,6 +134,24 @@ export function matchPattern(subject: string, pattern: string): boolean {
 
   // Exact match (case already normalized)
   return s === p
+}
+
+export function matchPattern(subject: string, pattern: string): boolean {
+  const s = normalizeSubject(subject)
+  const p = normalizePattern(pattern)
+  if (!s || !p) return false
+
+  if (!isLoopbackHost(s)) return matchOrdinaryHost(s, p)
+
+  // One machine, three names. A loopback subject is judged as whichever name
+  // the pattern actually denotes, by the ordinary rules — so a CIDR containing
+  // 127.0.0.1 or ::1 covers `localhost` too. Any other spelling of the IPv6
+  // loopback is the same member, and an exact pattern naming it still matches
+  // by text, as every exact IPv6 pattern does here.
+  if (matchOrdinaryHost('127.0.0.1', p) || matchOrdinaryHost('localhost', p) || matchOrdinaryHost('::1', p)) {
+    return true
+  }
+  return !p.includes('/') && ipv6ToBigInt(p) === 1n
 }
 
 // ─── Adjacency ──────────────────────────────────────────────────────────────
@@ -167,6 +190,27 @@ function subnetOf(ip: string, prefix = 24): string | null {
   if (!isIPv4(ip)) return null
   const net = (ipv4ToLong(ip) & (~(2 ** (32 - prefix) - 1) >>> 0)) >>> 0
   return `${(net >>> 24) & 0xff}.${(net >>> 16) & 0xff}.${(net >>> 8) & 0xff}.${net & 0xff}/${prefix}`
+}
+
+/** The net a host is grouped under when a question is asked about it: an
+ *  IPv4 address by its /24, an IPv6 address by its /64, a name by its
+ *  registrable domain. Anything else is its own group: a range
+ *  (`10.0.0.0/16`), an address list (`10.0.0.1-10`), the empty string.
+ *  Reads raw or normalised input. */
+export function hostGroupOf(subject: string): string {
+  const s = normalizeSubject(subject)
+  const v4 = subnetOf(s)
+  if (v4 !== null) return v4
+  const v6 = ipv6ToBigInt(s)
+  if (v6 !== null) {
+    const groups: string[] = []
+    for (let i = 0n; i < 4n; i++) groups.push(((v6 >> (112n - 16n * i)) & 0xffffn).toString(16))
+    return `${groups.join(':')}::/64`
+  }
+  // No top-level domain starts with a digit. A last label that does is not a
+  // name, and read as one it would be cut to its last two labels (`0.0/16`).
+  if (!/^[a-z]/.test(s.slice(s.lastIndexOf('.') + 1))) return s
+  return registrableDomain(s)
 }
 
 /** The subnets and registrable domains the adjacency rungs compare against.
@@ -265,4 +309,11 @@ export function evaluateScope(subject: string, policy: ScopePolicy): ScopeDecisi
     return { status: c.status, matchedBy: c.matchedBy as string }
   }
   return { status: c.status }
+}
+
+/** Scope inclusion wins over the personal list. Explicit scope exclusions
+ *  still win over inclusion, so an excluded local address can be personal. */
+export function isPersonalDomain(subject: string | null | undefined, policy?: Partial<ScopePolicy> & { personalDomains?: string[] }): boolean {
+  if (!subject || !policy?.personalDomains?.some(rule => matchPattern(subject, rule))) return false
+  return evaluateScope(subject, { targets: policy.targets ?? [], excludeTargets: policy.excludeTargets ?? [] }).status !== 'in-scope'
 }

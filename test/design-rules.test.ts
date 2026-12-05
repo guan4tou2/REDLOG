@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'fs'
 import path from 'path'
+import { repoRelative } from './helpers/repo-path'
 
 // UIUX-STANDARD §21 source conventions. Numerical token contrast belongs in
 // design-tokens.test.ts; lane-colours.test.ts owns lane uniformity.
@@ -19,9 +20,47 @@ function rendererFiles(): string[] {
   walk(path.join(ROOT, 'src', 'renderer', 'src'))
   return out
 }
-const RENDERER = rendererFiles().map((f) => ({ f: path.relative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+// Forward slashes on every platform: the rules below find a file by the end of
+// its path, and `path.relative` writes `components\FilterBar.tsx` on Windows.
+const RENDERER = rendererFiles().map((f) => ({ f: repoRelative(ROOT, f), src: fs.readFileSync(f, 'utf-8') }))
+const RENDERER_TSX = RENDERER.filter(({ f }) => f.endsWith('.tsx'))
+
+// Existing borders on translucent/nonstandard surfaces and opacity levels
+// outside the /50 and /60 migration. Each file may only use the recorded tokens.
+const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
+  'BookmarksView.tsx': [60, 60],
+  'DashboardView.tsx': [50, 50],
+  'HttpDetail.tsx': [60, 60],
+  'ReturnTrail.tsx': [60],
+  'Sidebar.tsx': [40],
+  'StatusBar.tsx': [50],
+  'Timeline.tsx': [25, 30, 30, 30, 50, 50, 50, 60, 60, 60, 80, 80],
+  'TimelineEventDetails.tsx': [60],
+  'TranscriptView.tsx': [50, 60, 70],
+  'timeline/CausalGraph.tsx': [60, 60],
+  'timeline/TimelineDetailBar.tsx': [50],
+  'timeline/TimelineEventInspector.tsx': [60, 60],
+  'timeline/TimelineEventLog.tsx': [40, 60, 60],
+  'timeline/TimelineLanesHeader.tsx': [60, 60],
+  'timeline/TimelineToolbar.tsx': [50, 50, 50, 80]
+}
 
 describe('UIUX §21 · source rules', () => {
+  it('uses only the standard radius levels', () => {
+    const bad = RENDERER_TSX
+      .filter(({ src }) => /\brounded-(?:[a-z]{1,2}-)?(?:sm\b|md\b|2xl\b|3xl\b|\[)/.test(src))
+      .map(({ f }) => f)
+    expect(bad).toEqual([])
+  })
+
+  it('does not add opacity variants of the base border colour', () => {
+    const actual = Object.fromEntries(RENDERER_TSX.flatMap(({ f, src }) => {
+      const opacities = Array.from(src.matchAll(/\bborder-redlog-border\/(\d+)/g), ([, opacity]) => Number(opacity))
+      return opacities.length ? [[f.replace(/^src\/renderer\/src\/components\//, ''), opacities.sort((a, b) => a - b)]] : []
+    }))
+    expect(actual).toEqual(BORDER_OPACITY_BASELINE)
+  })
+
   it('no text-white anywhere in the renderer', () => {
     const bad = RENDERER.filter(({ src }) => /\btext-white\b/.test(src)).map((x) => x.f)
     expect(bad).toEqual([])
@@ -37,6 +76,71 @@ describe('UIUX §21 · source rules', () => {
       .filter(({ src }) => /text-\[([1-9]|1[0-2])px\]/.test(src))
       .map((x) => x.f)
     expect(bad).toEqual([])
+  })
+
+  // The same floor, written the other way. The rule above reads class names,
+  // and the timeline's count badge set its size in an inline style: 11px, in
+  // the one place the class rule could not see, for as long as the rule has
+  // existed. Found by measuring the rendered pages, not by reading code.
+  it('no sub-13px inline font size outside the HUD (§2 floor)', () => {
+    // xterm's own `fontSize` option is terminal content, not interface text.
+    const TERMINAL = /SessionReplayPlayer|TerminalView|terminal/i
+    const SMALL = /\bfontSize:\s*['"`]?(\d+(?:\.\d+)?)(?:px)?['"`]?\s*[,}]/g
+    const bad: string[] = []
+    for (const { f, src } of RENDERER) {
+      if (/Overlay|hud/i.test(f) || TERMINAL.test(f)) continue
+      for (const m of src.matchAll(SMALL)) if (Number(m[1]) < 13) bad.push(`${f}: fontSize ${m[1]}`)
+    }
+    expect(bad).toEqual([])
+  })
+
+  it('the inline-size rule can bite', () => {
+    const SMALL = /\bfontSize:\s*['"`]?(\d+(?:\.\d+)?)(?:px)?['"`]?\s*[,}]/g
+    const sizes = (src: string): number[] => [...src.matchAll(SMALL)].map((m) => Number(m[1]))
+    expect(sizes("style={{ fontSize: 11, fontWeight: 800 }}")).toEqual([11])
+    expect(sizes("style={{ fontSize: '12px' }}")).toEqual([12])
+    expect(sizes("style={{ fontSize: COUNT_BADGE.fontPx, lineHeight: 1 }}")).toEqual([])
+    expect(sizes("style={{ fontSize: 13 }}")).toEqual([13])
+  })
+
+  // `body { zoom: 0.9 }` draws 24 CSS px at 21.6, under the 24 a pointer
+  // target should have (WCAG 2.5.8). A control sized 24px or 20px extends what
+  // can be clicked instead of growing: HIT_AREA / HIT_AREA_20 (Button.tsx), or
+  // the same `after:-inset-*` written out. Measured on the rendered pages:
+  // the icon buttons, the status bar's and the terminal's were 22px.
+  it('a control drawn at 24px or under extends its hit area', () => {
+    const SMALL = /\b(?:w-6 h-6|h-6 w-6|min-w-6 min-h-6|w-5 h-5|h-5 w-5)\b/
+    const bad: string[] = []
+    for (const { f, src } of RENDERER) {
+      if (/Overlay|hud/i.test(f)) continue
+      src.split('\n').forEach((line, i) => {
+        if (!SMALL.test(line) || !/className/.test(line)) return
+        // A spinner is not a control.
+        if (/animate-spin/.test(line)) return
+        if (!/HIT_AREA|after:-inset-/.test(line)) bad.push(`${f}:${i + 1}`)
+      })
+    }
+    expect(bad).toEqual([])
+  })
+
+  it('uses the neutral selected chip style on the audited filters (§4)', () => {
+    const audited = [
+      ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
+      ['ScreenshotsView', /triggerFilter === chip\.id/],
+      ['LootPanel', /typeFilter === chip\.id/]
+    ] as const
+
+    for (const [component, condition] of audited) {
+      const { src } = RENDERER.find(({ f }) => f.endsWith(`/${component}.tsx`))!
+      const branches = [...src.matchAll(new RegExp(`\\$\\{\\s*(${condition.source})\\s*\\?\\s*([^\\n:]+?)\\s*:`, 'g'))]
+      expect(branches.map(([, , selected]) => selected.trim()), component)
+        .toEqual(Array<string>(component === 'FilterBar' ? 4 : 1).fill('SELECTED_CHIP'))
+    }
+
+    const { src } = RENDERER.find(({ f }) => f.endsWith('/Button.tsx'))!
+    const style = src.match(/SELECTED_CHIP = '([^']+)'/)?.[1] ?? ''
+    expect(style).not.toMatch(/red-|(?:bg|border|text)-redlog-(?:danger|accent)/)
+    expect(style.split(' ')).toEqual(expect.arrayContaining(['bg-redlog-elevated', 'border-redlog-border']))
   })
 
   it('danger red never colours numeric text (§C numeric exception)', () => {

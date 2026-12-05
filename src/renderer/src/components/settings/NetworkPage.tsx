@@ -1,9 +1,11 @@
+import { FIELD_FOCUS_RING } from '../Button'
 import { useState } from 'react'
 import { toast } from '../Toast'
 import { useI18n } from '../../i18n'
 import { IconButton } from '../IconButton'
-import { FieldGroup, Field, ListField, isMacOS, type ConfigState } from './SettingsShared'
+import { FieldGroup, NumberField, ListField, isMacOS, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { PROSE_WIDTH } from '../../lib/pageLayout'
 import { isComposing } from '../../lib/ime'
 
 const DEFAULT_VPN_ADAPTERS = [
@@ -78,7 +80,7 @@ function VpnAdaptersField({ config, setConfig }: { config: ConfigState; setConfi
             onChange={(e) => setNewName(e.target.value)}
             placeholder={t('settings.vpnNamePlaceholder')}
             aria-label={t('settings.vpnNamePlaceholder')}
-            className="min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:outline-none focus:border-red-500"
+            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:border-red-500 ${FIELD_FOCUS_RING}`}
           />
           <input
             value={newPattern}
@@ -86,7 +88,7 @@ function VpnAdaptersField({ config, setConfig }: { config: ConfigState; setConfi
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) addCustom() }}
             placeholder={t('settings.vpnPatternPlaceholder')}
             aria-label={t('settings.vpnPatternPlaceholder')}
-            className="min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500"
+            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`}
           />
           <IconButton label={t('common.addItem')} onClick={addCustom} className="px-2 py-1 bg-redlog-elevated text-redlog-text-dim text-xs hover:bg-redlog-elevated-hover">+</IconButton>
         </div>
@@ -130,6 +132,16 @@ export default function NetworkPage({
           During an engagement that is OPSEC surface, and SS1's operator
           has to be able to see it, not discover it in a packet capture. */}
       <FieldGroup title={t('settings.ownTraffic')}>
+        {/* Offline first: it turns off every request the fields under it
+            tune, so it is the one to find without reading the others. */}
+        <div>
+          <CheckRow
+            checked={config.network.offline === true}
+            onChange={(offline) => setConfig({ ...config, network: { ...config.network, offline } })}
+            label={t('settings.offline')}
+          />
+          <p className={`text-xs text-redlog-text-faint ${PROSE_WIDTH}`}>{t('settings.offlineHint')}</p>
+        </div>
         <div>
           <label className="block text-xs text-redlog-text-dim mb-1">{t('settings.ipMode')}</label>
           <div className="flex flex-wrap gap-1">
@@ -164,18 +176,22 @@ export default function NetworkPage({
           />
           {isMacOS && <p className="text-xs text-redlog-text-faint mt-1">{t('settings.showWifiNameHint')}</p>}
         </div>
-        <Field
+        <NumberField
           label={t('settings.checkInterval')}
-          value={String(config.network.checkInterval)}
-          onChange={(v) => setConfig({ ...config, network: { ...config.network, checkInterval: parseInt(v) || 60 } })}
-          type="number"
+          value={config.network.checkInterval}
+          min={1}
+          onCommit={(n) => setConfig({ ...config, network: { ...config.network, checkInterval: n } })}
+          invalid={t('settings.numberInvalidMin', { min: 1 })}
+          pending={t('settings.numberPending')}
         />
         <p className="text-xs text-amber-600/80">{t('settings.pollingOpsecHint')}</p>
-        <Field
+        <NumberField
           label={t('settings.confirmations')}
-          value={String(config.network.confirmations ?? 3)}
-          onChange={(v) => setConfig({ ...config, network: { ...config.network, confirmations: Math.max(1, parseInt(v) || 3) } })}
-          type="number"
+          value={config.network.confirmations ?? 3}
+          min={1}
+          onCommit={(n) => setConfig({ ...config, network: { ...config.network, confirmations: n } })}
+          invalid={t('settings.numberInvalidMin', { min: 1 })}
+          pending={t('settings.numberPending')}
         />
         <p className="text-xs text-redlog-text-faint">{t('settings.confirmationsHint')}</p>
         <ListField

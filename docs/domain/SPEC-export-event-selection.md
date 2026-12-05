@@ -11,7 +11,7 @@
 | Chained Event | `events` table — hash chain + signature |
 | Logged Event | `events_logged` table — high-volume, no chain |
 | Scope Target | Target within engagement authorization |
-| Personal Domain | Operator's personal traffic — always excluded from export |
+| Personal Domain | Target that matches a personal/local rule. Planned exports drop its events unless the project classifies the target as in scope. |
 | Do-Not-Export | Events explicitly excluded by policy |
 | Export Selection | The set of events included in an export operation |
 
@@ -58,12 +58,12 @@ Then:
 ```
 Given:
   chained marker event (no target_id) — whitelisted
-  chained clipboard event (no target_id) — not whitelisted
+  chained process event (no target_id) — not whitelisted
 When:
   queryScopeFilteredEvents(scopeTargets)
 Then:
   marker included
-  clipboard excluded
+  process excluded
 ```
 
 ### Scenario 4: Empty scope returns all eligible events from both tiers
@@ -167,6 +167,33 @@ are not frozen. The manifest records
 `excludedByOperator` plus, for each included cast, its targets and attribution.
 Source files are never modified.
 
+An attachment follows the Events an export leaves out (Spec 040 amendment
+2026-12-03, Spec 077 FR-046). An Event is left out when the operator marked it
+do-not-export or its target is a personal domain. `withheldAttachments` is the
+one answer to which files belong to those Events, on the planned path and on
+the direct path alike:
+
+- a cast that holds a do-not-export command does not travel at all. It is
+  listed as `contains-withheld` with the number of do-not-export commands and
+  cannot be selected; the way back is to remove the mark at the Event. A
+  recording written as several segment files answers as one. The marked row is
+  attributed by `io.ref`, else by `recordingId`, else by its terminal; a row
+  that names neither a file nor a recording holds back every recording of that
+  terminal;
+- a command on a personal domain does not hold its cast back: the row is left
+  out and the recording travels. The default personal domains are loopback,
+  and a recording is not lost for a command sent through a local tunnel;
+- the manifest declares a held-back cast in `omittedAttachments`, reason
+  `contains-withheld`, when the bundle would otherwise have carried or listed
+  it. A bounded export does not name a recording it never listed;
+- a screenshot whose own Event is left out, for either reason, is not listed
+  or copied. `attachmentScopePolicy.screenshots.excludedOutOfScope` counts the
+  personal-domain and out-of-scope ones, not the do-not-export ones;
+- an HTTP body is copied only when a delivered Event references it, whether or
+  not scope masking is on;
+- execution refuses, as `policy-changed` / `do-not-export`, a plan whose
+  approved cast came to hold a do-not-export command after the preview.
+
 Bundle does not support operator-PII scrubbing. Included casts retain the exact
 approved snapshot prefix bytes, including their header, paths and identifiers;
 they are not implicitly rewritten. Later output is outside that frozen prefix.
@@ -175,6 +202,56 @@ for delivery. This preserves the byte offsets referenced by command events.
 
 An unsupported requested protection is an explicit preview failure. It must not
 fall back to a legacy export or produce a success state.
+
+### Exports and reads through the local API (Spec 077, 2026-12-05)
+
+Every export, planned or not, and the local API's reads hand out only what
+`deliver()` delivers (`src/core/delivery/`; `test/delivery/single-exit.test.ts`
+holds that no exit goes around it). The API side:
+
+- `POST /api/export/bundle` is the direct bundle path described above, and
+  `GET /api/export/har` uses the planned HAR's writer. Both leave a
+  `system:export_sealed` row carrying the delivery record (ruling 29).
+- `GET /api/events`, `GET /api/events/search`, `GET /api/http-body/<sha>` and
+  `POST /api/terminal/replay` are reads: they answer with what is delivered,
+  an `excluded` count and the delivery record, and write nothing to the chain.
+  A withheld body or `command_end` answers 404, the same response as one that
+  does not exist; a body shared with a delivered Event is served.
+  `docs/api-reference.md` ("What the API hands out") has the answers.
+
+The operator's exclusion is a `system:delivery_mark` on the chain with the
+reason `operator-excluded`. The inspector's 「不匯出」 switch writes a `withhold`
+mark when it is turned on and a `clear` mark when it is turned off (ruling 28).
+A mark is resolved per operation, not per Event (FR-008: `resolveMarks` in
+`src/core/delivery/state.ts`, keyed by `operationKey` in
+`src/core/activity-projection.ts`). Three kinds of operation are more than one
+Event:
+
+- **A shell command**: every shell row of the command's `command_id` —
+  `command_start`, `command_end` and its `command_output` rows, whether or not
+  the command has finished (owner ruling 9, 2026-12-03, record §9). A mark on
+  either row leaves the whole command out, and a `clear` on either row takes
+  the whole command back.
+- **An HTTP exchange**: the rows of one flow, streamed chunks and WebSocket
+  messages included (ruling 13).
+- **An AI tool call**: the `tool_call` and `tool_result` of one `tool_use_id`
+  (ruling 14).
+
+Any other row, and a row that lacks the identity its pairing needs, is an
+operation of its own.
+
+Copying or saving the content of one Event from the window is not an export
+under this contract (unchanged by Spec 077).
+
+Until Spec 077's switch the mark was a row in a `do_not_export` side table, one
+per Event, paired only for shell commands, and the read routes returned marked
+Events. Slice D7b deleted the table and `src/core/db/do-not-export.ts`. The
+first time the new build opens a project made by an older build, the marks in
+its table are written to the chain as `withhold` marks with the reason
+`operator-excluded` and an `ids` selector, the mark the inspector writes, and
+the table is dropped in the same transaction. A failed write keeps the table,
+and the next open tries again (ruling 31, slice D9; it replaces ruling 28's
+"not carried over").
 
 
 ## Projection verification boundary

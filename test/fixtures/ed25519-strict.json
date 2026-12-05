@@ -1,0 +1,44 @@
+[
+  {
+    "name": "S plus L",
+    "publicKey": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    "message": "",
+    "signature": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901554c8c7872aa064e049dbb3013fbf29380d25bf5f0595bbe24655141438e7a101b",
+    "derivedFrom": "RFC 8032 TEST 1 with L added to S. The base point has order L, so the equation is unchanged."
+  },
+  {
+    "name": "small-order public key",
+    "publicKey": "0100000000000000000000000000000000000000000000000000000000000000",
+    "message": "",
+    "signature": "58666666666666666666666666666666666666666666666666666666666666660100000000000000000000000000000000000000000000000000000000000000",
+    "derivedFrom": "A is the identity, R is B, S is 1, so the challenge term vanishes."
+  },
+  {
+    "name": "noncanonical y",
+    "publicKey": "5252cc0a7f208133b620acbd4537eba2a4123bf0a8c2e4f980c3b31bb69765ea",
+    "message": "00",
+    "signature": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f6310c11b77882414be5edc36852a7c1afcf3b695f150bd41a59bd636558eeb03",
+    "derivedFrom": "Encode R of order four with y = p in place of y = 0. Use A = B + R and S = k. The selected message gives k = -1 modulo the order of R."
+  },
+  {
+    "name": "zero x with sign bit set",
+    "publicKey": "9599999999999999999999999999999999999999999999999999999999999999",
+    "message": "00",
+    "signature": "ecfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff92cee22a05eb1e0513ad4bd7b45d7b8cb008999a0e6fc36ca94f8a74975fe0e",
+    "derivedFrom": "Encode R = (0, -1) of order two with x = 0 and the sign bit set. Use A = B + R and S = k. The selected message gives k = -1 modulo the order of R."
+  },
+  {
+    "name": "undecodable R",
+    "publicKey": "5866666666666666666666666666666666666666666666666666666666666666",
+    "message": "",
+    "signature": "0200000000000000000000000000000000000000000000000000000000000000e05de108028f18489bce21d524019338cc73176e7f180b651c1f0e6e336b4408",
+    "derivedFrom": "y = 2 has no corresponding x. The equation holds only if decoding failure substitutes the identity. Use the public base point as A and set S to the challenge for these exact bytes."
+  },
+  {
+    "name": "mixed-order key",
+    "publicKey": "9599999999999999999999999999999999999999999999999999999999999999",
+    "message": "05",
+    "signature": "58666666666666666666666666666666666666666666666666666666666666667887692785f8933401845bae4a9de7af2cdc018ae8710db245712be88b4cb60f",
+    "derivedFrom": "A = B + (0, -1), R = B, and S = 1 + k. This message gives odd k, so the difference is the nonzero order-two point and multiplying by 8 hides it."
+  }
+]

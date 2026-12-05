@@ -1,21 +1,31 @@
+import { deliverWholeProject, deliverySelection, attachmentVerdict } from './export-planning'
+import { loadDeliveryRequest } from './delivery/load'
+import type { RedLogEvent } from './db/event-types'
+import { applyReplacements } from './delivery/transitional-mask'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import os from 'os'
 import { getDB, getProjectDir } from './db/index'
 import { mkdirPrivate, restrictTree } from './private-fs'
-import { queryEvents, insertEvent, loggedTierDigest } from './db/events'
+import { queryEvents, loggedTierDigest } from './db/events'
+import { ingestEvent } from './ingest'
 import type { ExportCounts, ExportSnapshot, NormalizedExportRequest } from './export-plan'
-import { eventBus } from './event-bus'
+import { takeExportSnapshot } from './export-plan'
+import { deliveryRecord, idListSha256, type ChainHead } from './delivery/record'
+import type { DeliverySummary } from './delivery/deliver'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
 import { getSanitizedFields, countSanitizedEvents } from './sanitize'
-import { isOutOfScope, isPersonalDomain, scopeMaskReplacements, type ScopeForSanitize } from './scope-sanitize'
-import { BODY_REF_FOR, scopeBodyRefsToDrop } from './redact-export'
-import { getDoNotExportIds } from './db/do-not-export'
-import { isAttachmentId, type ExportAttachment } from './export-attachments'
+import type { ScopeForSanitize } from './scope-sanitize'
+import { BODY_REF_FOR } from './delivery/body-refs'
+import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
+import { iterateSnapshotEvents } from './export-selection'
 import { BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, sealedManifestDigest, sha256Hex } from './evidence-rules'
 import { verifyBundleDir } from './bundle-verify'
+import { findBundleVerifier } from './bundle-verifier-path'
+import { compareCodeUnits } from './code-unit-order'
+import { ROW_ADDITIONS_README } from './bundle-readme-rows'
 
 interface ManifestFile {
   path: string
@@ -41,8 +51,7 @@ interface ManifestPayload {
    *  captured bytes (four-layer redaction, layer 4). Every one has a paired
    *  system.sanitized event in events.jsonl proving the swap was audited. */
   sanitized: { events: number; totalInDb: number }
-  /** PRD A2: how many events had content fields masked because their target
-   *  was out of scope (0 when no scope was supplied). */
+  /** Always 0: an out-of-scope row is not delivered, so none is masked. Kept for v4. */
   sanitizedOutOfScope: number
   personalDropped: number
   doNotExportDropped: number
@@ -100,9 +109,8 @@ export function writeExportSeal(engagementId: string, data: Record<string, unkno
   // seal is an unsigned row like the rest of its chain, so the bundle still
   // verifies as consistent and NOT AUTHENTICATED rather than as unsealed.
   const operatorId = getPrimaryOperator()?.id ?? UNATTRIBUTED_EXPORT_OPERATOR
-  const ev = insertEvent('system', data, { engagementId, operatorId })
+  const ev = ingestEvent('system', data, { engagementId, operatorId })
   if (!ev) throw new Error('Export seal could not be recorded')
-  eventBus.publish(ev)
   const row = getDB().prepare(`SELECT ${EXPORTED_EVENT_COLUMNS} FROM events WHERE id = ?`).get(ev.id) as Record<string, unknown> | undefined
   if (!row) throw new Error('Export seal could not be read back')
   return row
@@ -142,13 +150,9 @@ function writeAndHash(dest: string, contents: string | Buffer): ManifestFile {
 
 export interface ExportBundleOpts {
   outRoot?: string
-  /** PRD A2: the engagement scope. When present, out-of-scope events have
-   *  their captured content fields masked in the exported bundle (source DB
-   *  and chain hash untouched). Omit to skip scope masking entirely — the safe
-   *  default when the caller cannot supply scope. */
+  /** The engagement scope `deliver` judges rows by (and the personal domains it
+   *  names). Omit it and every row with a target is asked about, not delivered. */
   scope?: ScopeForSanitize
-  /** Turn scope masking off even when `scope` is supplied. Default on. */
-  maskOutOfScope?: boolean
   /** v0.7.2 F: include the raw Claude Code and Codex
    *  transcripts from `<projectDir>/agent-transcripts/` in the bundle.
    *  DEFAULT FALSE. The sidecar `.jsonl` files are verbatim copies of the
@@ -162,8 +166,8 @@ export interface ExportBundleOpts {
    *
    *  Refused (throws) together with `includeEventIds`: a sidecar is whole, so it
    *  cannot be trimmed to a plan-approved selection or time/session range;
-   *  and together with scope masking, a snapshot, personal domains, or any
-   *  do-not-export mark, none of which a sidecar can honour.
+   *  and together with a snapshot, personal domains, or a delivery that withholds
+   *  any row, none of which a sidecar can honour.
    *  Only `*.jsonl` transcripts are copied, and the manifest lists each under
    *  `rawAgentTranscripts` with `redacted: false`. */
   includeAgentTranscripts?: boolean
@@ -172,6 +176,14 @@ export interface ExportBundleOpts {
    * changes cannot silently widen or narrow the bundle. */
   includeEventIds?: ReadonlySet<string>
   exportPlan?: { id: string; fingerprint: string; counts: ExportCounts; request?: NormalizedExportRequest }
+  /** What `deliver` said about the approved selection, and the chain head the
+   *  plan was worked out at. Given together with `includeEventIds` by the planned
+   *  path: the seal then carries FR-113's delivery record, and the export fails
+   *  (`source-unavailable`) when the rows it wrote are not the ones the summary
+   *  names. The direct bundle gives none and its seal has no `delivery` (Spec 077
+   *  rulings 25 and 26 leave `/api/export/*` to a later owner question). Not in
+   *  the manifest: the summary is the project's, the manifest is the bundle's. */
+  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null }
   /** Files the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: ReadonlySet<string>
   /** The approved preview's attachment rows, recorded in the manifest so a
@@ -206,16 +218,18 @@ function copyPrefix(src: string, dst: string, limit: number): void {
   } finally { fs.closeSync(fd) }
 }
 
+/** The scope a direct export is judged by: the caller's, which is the project's
+ *  as the session holds it. A caller that supplies none gives `deliver` nothing to
+ *  place a row by, and every row with a target is asked about, not delivered. */
+function deliveryScope(scope: ScopeForSanitize | undefined): { targets: string[]; excludeTargets: string[]; personalDomains: string[] } {
+  return { targets: scope?.targets ?? [], excludeTargets: scope?.excludeTargets ?? [], personalDomains: scope?.personalDomains ?? [] }
+}
+
 export function exportBundle(engagementId: string, opts: ExportBundleOpts): EvidenceBundle {
   // Before anything is written. A sidecar is the whole conversation, so it
   // cannot ride along with a selection that approved exact events.
   if (opts.includeAgentTranscripts && opts.includeEventIds) {
     throw new Error('Raw agent transcripts cannot be exported with a selection: a sidecar holds the whole conversation, not only the approved events.')
-  }
-  // Nor with scope masking: an out-of-scope target masked in events.jsonl
-  // would still be in the raw transcript beside it, unmasked.
-  if (opts.includeAgentTranscripts && opts.scope && opts.maskOutOfScope !== false) {
-    throw new Error('Raw agent transcripts cannot be exported with scope masking: a sidecar is not masked, so it would carry what the events hide.')
   }
   // The rest narrow events.jsonl without a selection: a snapshot stops at the
   // approved row, personal domains and do-not-export marks drop rows. The
@@ -226,24 +240,15 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (opts.includeAgentTranscripts && opts.scope?.personalDomains?.length) {
     throw new Error('Raw agent transcripts cannot be exported with personal domains: those events are dropped, but the sidecar would still carry them.')
   }
-  if (opts.includeAgentTranscripts && getDoNotExportIds().size > 0) {
-    throw new Error('Raw agent transcripts cannot be exported while events are marked do-not-export: those events are dropped, but the sidecar would still carry them.')
+  // Nor when the delivery withholds any row, whatever the reason: the sidecar is
+  // copied whole, so it would carry what the events leave out.
+  if (opts.includeAgentTranscripts) {
+    const w = deliverWholeProject(takeExportSnapshot(), deliveryScope(opts.scope)).summary.withheld
+    if (w.operatorExcluded + w.outOfScope + w.unanswered + w.cleared > 0) {
+      throw new Error('Raw agent transcripts cannot be exported while the delivery withholds rows: those events are left out, but the sidecar would still carry them.')
+    }
   }
-  // __dirname resolves differently between dev (src/core/) and packaged
-  // builds (out/main/). Try the same two-then-three-parents pattern
-  // hooks-manager.ts uses for shipped assets, then fall back to cwd.
-  const verifierCandidates = [
-    path.join(__dirname, '..', '..', '..', 'tools', 'redlog-verify.py'),
-    path.join(__dirname, '..', '..', 'tools', 'redlog-verify.py'),
-    path.join(process.cwd(), 'tools', 'redlog-verify.py')
-  ]
-  // Resolved before anything is written: this bundle is sold as "with
-  // verifier", so a build that lost the file (it was once not packaged at all)
-  // must fail loudly here rather than ship a bundle a recipient cannot check.
-  const verifierResolved = verifierCandidates.find((p) => fs.existsSync(p))
-  if (!verifierResolved) {
-    throw new Error(`Evidence bundle verifier not found — this RedLog build is missing tools/redlog-verify.py. Tried: ${verifierCandidates.join(', ')}`)
-  }
+  const verifierResolved = findBundleVerifier(__dirname)
   const outRoot = opts.outRoot
   const projectDir = getProjectDir()
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
@@ -299,7 +304,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (opts.loggedDigest && !opts.snapshot) throw new Error('A precomputed logged-tier digest needs the snapshot it was taken under')
   const loggedDigest = opts.loggedDigest ?? loggedTierDigest(opts.snapshot?.loggedMaxRowId)
   if (!opts.snapshot && loggedDigest.count > 0 && primary) {
-    const ev = insertEvent('system', {
+    ingestEvent('system', {
       subtype: 'logged_tier_digest',
       count: loggedDigest.count,
       sha256: loggedDigest.sha256,
@@ -308,7 +313,6 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       reason: 'export',
       description: `export: logged-tier snapshot — ${loggedDigest.count} row(s), sha256 ${loggedDigest.sha256.slice(0, 12)}…`
     }, { engagementId, operatorId: primary.id })
-    if (ev) eventBus.publish(ev)
   }
 
   // 1. events.jsonl (in insertion order)
@@ -333,6 +337,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   const snap = opts.snapshot
   const chainedBound = snap ? ' WHERE rowid <= ?' : ''
   let chainedRowCount = 0
+  /** The ids of every delivered row this export wrote, both tiers. */
+  const writtenIds: string[] = []
   const transformedEventIds: string[] = []
   const rowIter = db.prepare(
     `SELECT ${EXPORTED_EVENT_COLUMNS}
@@ -345,57 +351,55 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // the original bytes; auditors verifying the chain need the source DB or
   // the paired system.sanitized event to reconcile.
   let sanitizedRowsWritten = 0
-  let outOfScopeMasked = 0
-  let personalDropped = 0
-  let doNotExportDropped = 0
-  const scope = opts.maskOutOfScope === false ? undefined : opts.scope
-  const doNotExportIds = getDoNotExportIds()
+  // What leaves is what `deliver` lets leave. An approved plan carries its ids;
+  // a direct export asks `deliver` itself, over both tiers at its snapshot (taken
+  // here, after the digest event above, when the caller gave none).
+  let deliveredIds: ReadonlySet<string>
+  // The attachments follow the same verdict (Spec 077 FR-046). The approved plan
+  // asks for its own request's context: one more judging read here.
+  let verdict: ReturnType<typeof attachmentVerdict>
+  let doNotExportDropped: number
+  // What the seal's `delivery` is worked out from when no plan gave it: the
+  // direct path's own summary and the chain head it was loaded at.
+  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null } | null = null
+  if (opts.includeEventIds) {
+    deliveredIds = opts.includeEventIds
+    doNotExportDropped = opts.exportPlan?.counts.operatorExcluded ?? 0
+    const shot = snap ?? takeExportSnapshot()
+    const planScope = { ...deliveryScope(opts.scope) }
+    verdict = attachmentVerdict(opts.exportPlan?.request
+      ? deliverySelection(opts.exportPlan.request, shot, planScope)
+      : loadDeliveryRequest({ rows: [] as RedLogEvent[], basis: shot, scope: planScope, includeOutOfScope: false }))
+  } else {
+    const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope))
+    deliveredIds = direct.ids
+    verdict = direct.attachmentVerdict
+    doNotExportDropped = direct.summary.withheld.operatorExcluded
+    directDelivery = { summary: direct.summary, chainHead: direct.chainHead }
+  }
   const survivingBodyRefs = new Set<string>()
   // Operator-added artifacts (#221) travel only with an exported event.
   const survivingArtifacts = new Set<string>()
   const sourceBreakdown: Record<string, number> = {}
   for (const row of rowIter) {
-    if (opts.includeEventIds && !opts.includeEventIds.has(row.id as string)) continue
-    if (!opts.includeEventIds && doNotExportIds.has(row.id as string)) {
-      doNotExportDropped++
-      continue
-    }
-    if (!opts.includeEventIds && isPersonalDomain(row.target_id as string | null, opts.scope)) {
-      personalDropped++
-      continue
-    }
+    if (!deliveredIds.has(row.id as string)) continue
     const eventId = row.id as string
     const agentType = (row.agent_type as string) ?? 'unknown'
     sourceBreakdown[agentType] = (sourceBreakdown[agentType] ?? 0) + 1
-    const replacements = getSanitizedFields(eventId)
     let data: Record<string, unknown> | null = null
+    const replacements = getSanitizedFields(eventId)
     if (Object.keys(replacements).length > 0) {
       try {
-        data = JSON.parse(row.data as string) as Record<string, unknown>
-        for (const [field, value] of Object.entries(replacements)) data[field] = value
-        sanitizedRowsWritten++
+        const masked = applyReplacements({ data: JSON.parse(row.data as string) as Record<string, unknown> }, replacements)
+        if (masked.changed) { data = masked.row.data; sanitizedRowsWritten++ }
       } catch { data = null }
-    }
-    if (scope) {
-      try {
-        if (!data) data = JSON.parse(row.data as string) as Record<string, unknown>
-        const scopeRepl = scopeMaskReplacements(data, row.target_id as string | null, scope)
-        // A preview-less body has only its ref; drop every ref, not just the
-        // ones whose preview was masked (#489).
-        const refsDropped = scopeBodyRefsToDrop(data, row.target_id as string | null, scope)
-        if (scopeRepl || refsDropped.length > 0) {
-          for (const [f, v] of Object.entries(scopeRepl ?? {})) data[f] = v
-          for (const ref of refsDropped) delete data[ref]
-          outOfScopeMasked++
-        }
-      } catch { /* leave row as-is */ }
     }
     if (data) {
       const delivered = JSON.stringify(data)
       if (delivered !== row.data) transformedEventIds.push(row.id as string)
       row.data = delivered
     }
-    // Collect surviving body-store refs so http-bodies/ can be scope-filtered.
+    // Collect surviving body-store refs so http-bodies/ carries only what a written row refs.
     try {
       const d = data ?? (JSON.parse(row.data as string) as Record<string, unknown>)
       for (const refKey of Object.values(BODY_REF_FOR)) {
@@ -405,12 +409,16 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         }
       }
       if (agentType === 'file_transfer' && d.subtype === 'artifact_added' && isAttachmentId(d.stored) && d.stored.startsWith('artifacts/')) {
-        if (!(scope && isOutOfScope(row.target_id as string | null, scope))) survivingArtifacts.add(d.stored)
-        else omitReason.set(d.stored, 'out-of-scope')
+        survivingArtifacts.add(d.stored)
       }
       noteRefs(agentType, d)
-    } catch { /* parse already failed above; skip */ }
+    } catch {
+      // Unreadable data: this row names no attachment and refs no body. The
+      // body rule fails closed, so a body no delivered row refs is still not
+      // copied — one unreadable row does not turn the exclusion off.
+    }
     writeEventLine(row)
+    writtenIds.push(eventId)
     lastDeliveredHash = (row.hash as string | null) ?? null
     chainedRowCount++
   }
@@ -435,38 +443,15 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   ).iterate(...(snap ? [snap.loggedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   let loggedRowCount = 0
   for (const row of loggedIter) {
-    if (opts.includeEventIds && !opts.includeEventIds.has(row.id as string)) continue
-    if (!opts.includeEventIds && doNotExportIds.has(row.id as string)) {
-      doNotExportDropped++
-      continue
-    }
-    if (!opts.includeEventIds && isPersonalDomain(row.target_id as string | null, opts.scope)) {
-      personalDropped++
-      continue
-    }
+    if (!deliveredIds.has(row.id as string)) continue
     const eventId = row.id as string
-    const replacements = getSanitizedFields(eventId)
     let data: Record<string, unknown> | null = null
+    const replacements = getSanitizedFields(eventId)
     if (Object.keys(replacements).length > 0) {
       try {
-        data = JSON.parse(row.data as string) as Record<string, unknown>
-        for (const [field, value] of Object.entries(replacements)) data[field] = value
-        sanitizedRowsWritten++
+        const masked = applyReplacements({ data: JSON.parse(row.data as string) as Record<string, unknown> }, replacements)
+        if (masked.changed) { data = masked.row.data; sanitizedRowsWritten++ }
       } catch { data = null }
-    }
-    if (scope) {
-      try {
-        if (!data) data = JSON.parse(row.data as string) as Record<string, unknown>
-        const scopeRepl = scopeMaskReplacements(data, row.target_id as string | null, scope)
-        // A preview-less body has only its ref; drop every ref, not just the
-        // ones whose preview was masked (#489).
-        const refsDropped = scopeBodyRefsToDrop(data, row.target_id as string | null, scope)
-        if (scopeRepl || refsDropped.length > 0) {
-          for (const [f, v] of Object.entries(scopeRepl ?? {})) data[f] = v
-          for (const ref of refsDropped) delete data[ref]
-          outOfScopeMasked++
-        }
-      } catch { /* leave row as-is */ }
     }
     if (data) {
       const delivered = JSON.stringify(data)
@@ -483,8 +468,12 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         }
       }
       noteRefs((row.agent_type as string) ?? 'unknown', d)
-    } catch { /* skip */ }
+    } catch {
+      // Same as the chained tier: an unreadable logged row contributes no refs,
+      // and the body rule fails closed regardless.
+    }
     fs.writeSync(loggedFd, JSON.stringify(row) + '\n')
+    writtenIds.push(eventId)
     loggedRowCount++
   }
   fs.closeSync(loggedFd)
@@ -510,10 +499,17 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     })), null, 2)
   ))
 
-  // 5. screenshots/  — copy jpegs, scope-filtering when maskOutOfScope is on.
-  // Audit 2026-09-18 §2.3: screenshot events carry `data.filename` + `target_id`;
-  // when scope masking is active, exclude files whose event target is out of scope.
-  // Files with no matching event or no target are included but counted as unattributed.
+  // 5. screenshots/ — a screenshot file follows its own row (Spec 077 FR-046):
+  // the row withheld (do-not-export, out of scope, unanswered, cleared, or a
+  // personal domain) takes its file with it, and `withheldAttachments` is the
+  // one place that says so, for the plan's listing and for this writer alike.
+  // `opts.attachments` (the approved preview) carries the same verdict as a
+  // status. Asked of every screenshot row, not only the delivered ones; the
+  // rest of the snapshot is read only when the operator excluded something,
+  // because only that holds a recording back.
+  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(snap ?? takeExportSnapshot(), filter), {
+    scope: opts.scope, ...verdict
+  })
   const srcShots = path.join(projectDir, 'screenshots')
   const dstShots = path.join(bundleDir, 'screenshots')
   let screenshotsIncluded = 0
@@ -521,39 +517,28 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let screenshotsUnattributed = 0
   if (fs.existsSync(srcShots)) {
     const shotFilenameToTarget = new Map<string, string | null>()
-    if (scope) {
-      const shotRows = db.prepare(
-        `SELECT json_extract(data, '$.filename') AS filename, target_id
-         FROM events WHERE agent_type = 'screenshot'`
-      ).all() as Array<{ filename: string | null; target_id: string | null }>
-      for (const r of shotRows) {
-        if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
-      }
+    const shotRows = db.prepare(
+      `SELECT json_extract(data, '$.filename') AS filename, target_id
+       FROM events WHERE agent_type = 'screenshot'`
+    ).all() as Array<{ filename: string | null; target_id: string | null }>
+    for (const r of shotRows) {
+      if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
     }
     let dirCreated = false
-    for (const name of fs.readdirSync(srcShots)) {
+    for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
       const s = path.join(srcShots, name)
       if (!fs.statSync(s).isFile()) continue
-      if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
-      {
-        const target = shotFilenameToTarget.get(name)
-        if (isPersonalDomain(target ?? null, opts.scope)) {
-          screenshotsExcluded++
-          omitReason.set(`screenshots/${name}`, 'personal-domain')
-          continue
-        }
-        if (scope) {
-          if (target === undefined) {
-            screenshotsUnattributed++
-          } else if (!target) {
-            screenshotsUnattributed++
-          } else if (isOutOfScope(target, scope)) {
-            screenshotsExcluded++
-            omitReason.set(`screenshots/${name}`, 'out-of-scope')
-            continue
-          }
-        }
+      if (withheld.screenshots.has(name)) {
+        const reason = withheld.screenshots.get(name) as string
+        // `excludedOutOfScope` counts what scope policy leaves out. A
+        // do-not-export screenshot is left out for the operator's mark, and an
+        // unanswered one for want of a target; neither is counted here.
+        if (reason === 'out-of-scope' || reason === 'personal-domain') screenshotsExcluded++
+        omitReason.set(`screenshots/${name}`, reason)
+        continue
       }
+      if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
+      if (!shotFilenameToTarget.get(name)) screenshotsUnattributed++
       if (!dirCreated) { fs.mkdirSync(dstShots, { recursive: true }); dirCreated = true }
       const d = path.join(dstShots, name)
       fs.copyFileSync(s, d)
@@ -574,12 +559,29 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let castsIncluded = 0
   if (fs.existsSync(srcCasts)) {
     fs.mkdirSync(dstCasts, { recursive: true })
-    for (const name of fs.readdirSync(srcCasts)) {
-      if (leftOutByOperatorOrPlan(`casts/${name}`)) continue
+    for (const name of fs.readdirSync(srcCasts).sort(compareCodeUnits)) {
+      const id = `casts/${name}`
+      // A recording is never trimmed, so one that holds a do-not-export command
+      // does not travel at all (Spec 077 FR-046). It is declared only when this
+      // bundle would otherwise have carried or listed it: the direct path carries
+      // every cast, and an approved plan lists the ones it approved. A bounded
+      // export of one activity never listed another terminal's recording, so
+      // naming it would tell the recipient it holds something withheld when the
+      // export never went near it. The skip itself is unconditional — a withheld
+      // recording never travels — and a cast the plan does not list is left out
+      // by `leftOutByOperatorOrPlan` below, as before.
+      if (withheldCastCount(withheld, name) > 0) {
+        if (!opts.attachments || opts.attachments.some((a) => a.id === id && a.status === 'contains-withheld')) {
+          referencedAttachments.add(id)
+          omitReason.set(id, 'contains-withheld')
+        }
+        continue
+      }
+      if (leftOutByOperatorOrPlan(id)) continue
       const s = path.join(srcCasts, name)
       const d = path.join(dstCasts, name)
       if (fs.statSync(s).isFile()) {
-        copyPrefix(s, d, opts.attachments?.find((a) => a.id === `casts/${name}`)?.frozenBytes ?? Infinity)
+        copyPrefix(s, d, opts.attachments?.find((a) => a.id === id)?.frozenBytes ?? Infinity)
         const info = sha256File(d)
         files.push({ path: `casts/${name}`, ...info })
         castsIncluded++
@@ -588,24 +590,23 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   }
 
   // 6a. http-bodies/ — copy referenced body files so the bundle is self-contained.
-  // When scope masking is active, only copy files whose sha256 is still
-  // referenced by a surviving *_ref pointer — bodies whose refs were dropped
-  // (because the corresponding content field was scope-masked) are excluded so
-  // a bundle consumer cannot recover the un-redacted original.
+  // A body is the bytes of the row that carries its ref, so a body no delivered
+  // row refs is not the bundle's to carry: the row it belonged to was left out.
+  // A delivered row whose data cannot be read refs nothing, so it brings no body
+  // with it and does not switch the rule off for the others. A body no written
+  // row refs is neither declared nor counted: `omittedAttachments` lists only
+  // what an event in the bundle refers to.
   const srcBodies = path.join(projectDir, 'http-bodies')
   let httpBodiesIncluded = 0
-  let httpBodiesExcluded = 0
   if (fs.existsSync(srcBodies)) {
     const dstBodies = path.join(bundleDir, 'http-bodies')
-    const bodyFiles = fs.readdirSync(srcBodies).filter((n) => n.endsWith('.body'))
+    const bodyFiles = fs.readdirSync(srcBodies).filter((n) => n.endsWith('.body')).sort(compareCodeUnits)
     if (bodyFiles.length > 0) {
       let dirCreated = false
       for (const name of bodyFiles) {
         if (leftOutByOperatorOrPlan(`http-bodies/${name}`)) continue
-        if (scope) {
-          const hash = name.replace(/\.body$/, '')
-          if (!survivingBodyRefs.has(hash)) { httpBodiesExcluded++; omitReason.set(`http-bodies/${name}`, 'out-of-scope'); continue }
-        }
+        const hash = name.replace(/\.body$/, '')
+        if (!survivingBodyRefs.has(hash)) continue
         if (!dirCreated) { fs.mkdirSync(dstBodies, { recursive: true }); dirCreated = true }
         const s = path.join(srcBodies, name)
         const d = path.join(dstBodies, name)
@@ -668,9 +669,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
 
   // v0.6.94 C: ship a standalone chain verifier inside the bundle so the
   // recipient can prove tamper-freedom without installing Node/Electron/
-  // better-sqlite3. Python 3 stdlib is enough for the hash chain; Ed25519
-  // signature verification is optional (`uv run --with cryptography`).
-  // See tools/redlog-verify.py and docs/CLOUD_SHARE_BUNDLE.md.
+  // better-sqlite3. Python's standard library can check hashes and signatures.
+  // See tools/redlog-verify.py and docs/audit-trail.md.
   // The verifier, its OS wrappers and the recipient README.
   {
     const verifierBytes = fs.readFileSync(verifierResolved)
@@ -682,14 +682,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const shWrapper = [
       '#!/usr/bin/env bash',
       '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      '# Requires: python3. Checking Ed25519 signatures also needs the',
-      '# `cryptography` package; without it a signed bundle FAILS (exit 1):',
-      '#   uv run --with cryptography redlog-verify.py .',
-      '# Exit 0 = authenticated (or --hash-only), 1 = failed,',
-      '# 3 = hash chain consistent but NOT AUTHENTICATED (no signatures),',
-      '# 4 = an attachment differs from the digest recorded at capture,',
-      '# 5 = the bundle differs from what its export sealed.',
       'set -euo pipefail',
+      'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
       'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
       'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
       ''
@@ -703,9 +697,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const cmdWrapper = [
       '@echo off',
       'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'REM Requires: python3 on PATH, plus `cryptography` to check signatures.',
-      'REM Exit 0 = authenticated (or --hash-only), 1 = failed, 3 = not authenticated,',
-      'REM 4 = attachment differs from its capture digest, 5 = differs from the export seal.',
+      'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
+      'if errorlevel 1 (',
+      '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
+      '  exit /b 2',
+      ')',
       'python "%~dp0redlog-verify.py" "%~dp0." %*',
       ''
     ].join('\r\n')
@@ -732,6 +728,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'The verifier below walks `events.jsonl` only; the logged tier is present',
       'for completeness but is not part of the audit-verified chain.',
       '',
+      ...ROW_ADDITIONS_README,
       '`manifest.evidence` declares complete-chain versus projection, and lists',
       'the transformed IDs. A projection omits records or transforms delivery',
       'fields; its original hashes are retained, not recomputed into an invented',
@@ -759,25 +756,29 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'verify.cmd',
       '```',
       '',
-      'Both wrappers invoke `python3 redlog-verify.py .` (Python 3.8+). Hashes',
-      'alone only show the bundle is consistent with itself; anyone holding it',
-      'could have rewritten and re-hashed it. Events are therefore signed, and',
-      'checking the Ed25519 signatures needs the `cryptography` package. Run the',
-      'verifier through uv, which supplies it without installing anything:',
+      'The verifier requires Python 3.8 or later. It checks Ed25519 signatures',
+      'with `cryptography` when available and uses the built-in verifier otherwise.',
+      'The built-in verifier takes roughly two seconds per 1,000 signed rows on Python 3.9, and installing `cryptography` speeds up verification.',
+      'The report identifies which verifier checked the signatures. Hashes alone',
+      'show that the bundle is consistent with itself. Compare each printed',
+      'signer public-key fingerprint with the operator out of band.',
       '',
-      '```',
-      'uv run --with cryptography redlog-verify.py .',
-      '```',
+      '| Exit | Standalone verifier | In-app bundle verifier |',
+      '| --- | --- | --- |',
+      '| 0 | Passed within the declared verification scope | `verified` |',
+      '| 1 | Integrity or authentication failed, including malformed or missing evidence, missing signer keys, or unsigned rows when signing was in use | `failed` or `malformed`, depending on the input |',
+      '| 2 | Malformed bundle metadata | `malformed` for invalid manifest JSON, seal or omissions blocks, or duplicate file entries. `sealMismatch` if the manifest file list is replaced with a non-list value in a sealed bundle |',
+      '| 2 | Cannot check because of the environment, a read error, an unsupported bundle format, or usage | `malformed` for unsupported formats |',
+      '| 3 | Hash chain consistent, nothing signed | `notAuthenticated` |',
+      '| 4 | Attachment differs from its capture digest or is absent despite being listed or required by the export | `attachmentMismatch` |',
+      '| 5 | Export seal mismatch or required seal missing, including an evidence declaration changed to an empty list | `sealMismatch` |',
       '',
-      'Exit codes: 0 authenticated, 1 failed (including an unsigned event or a',
-      'signature that cannot be checked), 3 hash chain consistent but NOT',
-      'AUTHENTICATED (nothing signed), 4 a screenshot, cast, HTTP body, artifact',
-      'or transcript differs from the sha256 its event recorded at capture (or',
-      'an event refers to one that is absent and not declared omitted), 5 the',
-      'bundle differs from what its export sealed. `--hash-only` reports the',
-      'chain without authentication and exits 0 instead of 3; it does not',
-      'accept 4 or 5. Each signer\'s public-key SHA-256 fingerprint is printed;',
-      'compare it with the operator out of band.',
+      'A failed check (1, 4 or 5) takes precedence over malformed bundle metadata or an unavailable check (2).',
+      'A signed bundle with unreadable operator keys fails authentication (1).',
+      '',
+      '`--hash-only` exits 0 for a consistent unsigned bundle and lets the chain',
+      'check proceed with unsigned rows or missing signer keys. Invalid signatures',
+      'and other verification failures still fail.',
       '',
       'The last row of `events.jsonl` is this export\'s seal',
       '(`system.export_sealed`), signed like every other row. It commits to the',
@@ -859,11 +860,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       createdAt: lastAnchor.createdAt
     } : null,
     sanitized: { events: sanitizedRowsWritten, totalInDb: countSanitizedEvents() },
-    sanitizedOutOfScope: outOfScopeMasked,
+    sanitizedOutOfScope: 0,
     // Planned policy counts describe the approved candidate population, not
     // every omitted source row (a filtered subset can omit unrelated rows).
-    personalDropped: opts.includeEventIds && opts.exportPlan ? opts.exportPlan.counts.excludedPersonal : personalDropped,
-    doNotExportDropped: opts.includeEventIds && opts.exportPlan ? opts.exportPlan.counts.excludedDoNotExport : doNotExportDropped,
+    personalDropped: 0,
+    doNotExportDropped,
     exportPlan: opts.exportPlan,
     attachments: {
       excludedByOperator: [...excluded].sort(),
@@ -872,11 +873,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         .map((a) => ({ path: a.id, targets: a.targets, attribution: a.attribution })),
       artifacts: artifactsIncluded
     },
-    attachmentScopePolicy: scope ? {
+    attachmentScopePolicy: {
       screenshots: { included: screenshotsIncluded, excludedOutOfScope: screenshotsExcluded, unattributed: screenshotsUnattributed },
       casts: { included: castsIncluded, scopeFiltered: false as const, reason: 'casts span multiple targets; automatic trimming unsafe' },
-      httpBodies: { included: httpBodiesIncluded, excludedOutOfScope: httpBodiesExcluded }
-    } : undefined,
+      httpBodies: { included: httpBodiesIncluded, excludedOutOfScope: 0 }
+    },
     eventSourceBreakdown: sourceBreakdown,
     rawAgentTranscripts,
     tiers: {
@@ -906,10 +907,33 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // worker's read transaction cannot see it. Rows recorded between this
   // export's boundary and the seal are not in the bundle; the seal is exempt
   // from linking to the row before it, and says what it follows instead.
+  //
+  // A planned bundle's seal also carries FR-113's delivery record, from the
+  // plan's summary. The rows written are checked against that summary first, so
+  // the record never says more than what left (Spec 077 ruling 26): the writer
+  // walks the plan's ids, not `deliver`, and a selection that differs from the
+  // summary's refuses here, before the seal is written.
+  //
+  // The direct path (no plan) builds the same record from its own `deliver` walk.
+  // Its destination is `api`: the only production caller of the direct path is
+  // `POST /api/export/bundle` (`api-server.ts`, through `export-direct-bundle.ts`
+  // when `main/index.ts` supplies it), and the server cannot tell the CLI from any
+  // other caller of the route (ruling 29).
+  let delivery: ReturnType<typeof deliveryRecord> | undefined
+  const sealed = opts.delivery ?? directDelivery
+  if (sealed) {
+    if (idListSha256(writtenIds) !== sealed.summary.selectedIdsSha256) throw new Error('source-unavailable')
+    delivery = deliveryRecord(
+      { exportId, at: new Date().toISOString(), format: 'bundle', destination: opts.delivery ? 'folder' : 'api' },
+      { chainHead: sealed.chainHead, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
+      sealed.summary
+    )
+  }
   const sealData = {
     subtype: SEAL_SUBTYPE,
     sealVersion: SEAL_VERSION,
     exportId,
+    ...(delivery ? { delivery } : {}),
     bundleVersion: BUNDLE_VERSION,
     manifestSha256: sealedManifestDigest(manifest as unknown as Record<string, unknown>),
     events: { count: chainedRowCount, bytes: eventsBytes, sha256: eventsHash.copy().digest('hex'), headHash: lastDeliveredHash },

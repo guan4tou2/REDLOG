@@ -13,6 +13,83 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+/** Removes the line bash 3.2 prints on a pty now and then, and nothing else.
+ *
+ *  macOS `/bin/bash` is 3.2, and on a pty it prints this on its own:
+ *
+ *    bash: child setpgid (50003 to 50003): Operation not permitted
+ *
+ *  Measured in a bare shell with no hook loaded, about once in sixty commands.
+ *  It is the shell's, not the adapter's, and not a difference to assert on, so
+ *  it is taken out of a step's `output` before comparing. Only that message: a
+ *  real `bash: ...` error in the same output must still be seen, so the match is
+ *  the whole line, pids and all, not every `bash:` line and not every line that
+ *  mentions setpgid.
+ *
+ *  Where it comes out: `runZsh`, from every step's `output` and from the
+ *  `stdout` and `stderr` of every spooled event, through the two functions
+ *  below — so no test file has to remember it. The second place was added
+ *  when the line turned up in a recorded `stdout`: the hook records what the
+ *  terminal was sent, bash's own line included, and a test comparing the
+ *  whole recorded output failed on it. On a real machine the record does
+ *  carry the line; only what the tests compare is changed here.
+ *  Two things are left whole on purpose. `raw` is the bytes the terminal was
+ *  sent, and `transcript` is what a failure message prints: a reader of a
+ *  failing test still sees the line if it was there.
+ *
+ *  The tail is not pinned to `Operation not permitted`. bash prints this
+ *  through `sys_error`, so what follows the colon is whatever `strerror(errno)`
+ *  says, and the regex this replaced (`/^bash: child setpgid.*$/gm`) took any
+ *  of them. Every recorded instance is EPERM, but nobody knows the others never
+ *  occur, and a helper narrower than the regex it replaces turns a line nobody
+ *  has seen yet into a new flake in a test that passes today. */
+const BASH_SETPGID_LINE = /^bash: child setpgid \(\d+ to \d+\): .*\r?$/
+
+export function withoutBashSetpgidLine(output: string): string {
+  // Untouched when it is not there: the common case, and it must come back
+  // byte for byte, trailing newline included.
+  if (!output.includes('child setpgid')) return output
+  // Line by line, so the removed line takes its own separator with it and no
+  // empty line is left where it stood.
+  return output.split('\n').filter((line) => !BASH_SETPGID_LINE.test(line)).join('\n')
+}
+
+/** The same removal, over a whole report: every step's `output`, nothing else.
+ *
+ *  `runZsh` returns through this, so a PTY test compares step outputs that
+ *  never carry bash's own line, whatever `shellKind` it drove — an interactive
+ *  bash started inside a zsh run prints the same line, and the pattern names
+ *  bash and nothing else. A run that never met the line comes back byte for
+ *  byte, `withoutBashSetpgidLine`'s early return doing the work.
+ *
+ *  `raw` and `transcript` are untouched: see the comment above. The generic
+ *  keeps the caller's own report type. */
+export function withoutBashSetpgidLineInSteps<T extends { steps: ZshStep[] }>(report: T): T {
+  return { ...report, steps: report.steps.map((step) => ({ ...step, output: withoutBashSetpgidLine(step.output) })) }
+}
+
+/** The same removal from what the hook recorded: the `stdout` and `stderr` of
+ *  every spooled event, nothing else.
+ *
+ *  A recorded output is the terminal's bytes for that command, so bash's line
+ *  lands in it the same way it lands in a step's `output`. Every other field
+ *  of an event comes back as it was, and a report with no spool is the same
+ *  report. */
+export function withoutBashSetpgidLineInSpooledEvents<T extends { spooledEvents?: Record<string, unknown>[] }>(report: T): T {
+  if (!report.spooledEvents) return report
+  return {
+    ...report,
+    spooledEvents: report.spooledEvents.map((event) => {
+      const cleaned = { ...event }
+      for (const field of ['stdout', 'stderr']) {
+        const body = cleaned[field]
+        if (typeof body === 'string') cleaned[field] = withoutBashSetpgidLine(body)
+      }
+      return cleaned
+    })
+  }
+}
+
 export interface ZshStep {
   command: string
   output: string
@@ -29,6 +106,7 @@ export type ZshCommand =
   | string
   | { line: string; until: string; timeout?: number }
   | { raw: string }
+  | ({ line: string } | { raw: string }) & { promptLevel: number }
   | { peer: { port: number; send?: string; hold?: number; host?: string } }
   | { sh: string }
   | { prompt: true }
@@ -40,6 +118,7 @@ export interface ZshReport {
   exit_code?: number
   transcript: string
   marker: string
+  spooledEvents?: Record<string, unknown>[]
   /** Wall clock for the shell itself, measured INSIDE the WSL lock.
    *  A caller timing `await runZsh(...)` from outside would be timing the
    *  queue as much as the shell, and the one test that asserts a ceiling on
@@ -162,7 +241,7 @@ export interface CapturedEvent { agentType: string; data: Record<string, unknown
  *  harness HOME for the Windows profile. Without it every WSL run — through
  *  `wsl.exe` or inside kali — recorded nothing and never defined `redlog`,
  *  while CI, which has no `WSL_DISTRO_NAME`, never asks. */
-export async function startCollector(token: string): Promise<{
+export async function startCollector(token: string, options: { rejectPosts?: boolean } = {}): Promise<{
   port: number; events: CapturedEvent[]; close: () => Promise<void>
 }> {
   const events: CapturedEvent[] = []
@@ -172,8 +251,15 @@ export async function startCollector(token: string): Promise<{
     // the hook then tried the default gateway and waited out its one-second
     // connect timeout — inside the first command, which pushed its output past
     // the relay's streaming threshold and out of `command_end`.
-    if (req.url?.startsWith('/api/health')) { res.writeHead(200).end('{"ok":true}'); return }
+    if (req.url?.startsWith('/api/health')) { res.writeHead(200).end('{"ok":true,"projectOpen":true}'); return }
     if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401).end('{}'); return }
+    if (options.rejectPosts && req.method === 'POST') {
+      req.on('end', () => res.writeHead(503).end('{}'))
+      req.resume()
+      return
+    }
+    // What `redlog status` asks after health, as the app answers it.
+    if (req.url?.startsWith('/api/recording') && req.method === 'GET') { res.writeHead(200).end('{"recording":true}'); return }
     if (req.url?.startsWith('/api/whoami')) { res.writeHead(200).end('{"operator":null,"engagementId":null}'); return }
     if (req.url?.startsWith('/api/events') && req.method === 'POST') {
       let body = ''
@@ -227,13 +313,18 @@ export async function startBlackHole(): Promise<{ port: number; close: () => Pro
 export interface ZshRunOptions {
   /** Which interactive shell to drive; zsh unless said otherwise. */
   shellKind?: 'zsh' | 'bash'
+  /** Exact interpreter when a case depends on a system shell version. */
+  shell?: string
   /** Lines written into the generated .zshrc before the commands run. */
   rc?: string
+  /** Write both rc files and give each nesting level its own prompt marker. */
+  nestedShells?: boolean
   commands: ZshCommand[]
-  /** Written into <home>/.redlog so the adapter believes RedLog is running.
-   *  `identity` additionally writes `active-identity.json`, which only the
-   *  PTY recorder needs — it pins identity when the session opens. */
-  redlog?: { port: number; token: string; identity?: { engagementId: string; operatorId?: string } }
+  /** Written into <home>/.redlog so the adapter believes RedLog is running
+   *  with a project open: `active-identity.json` is written too, with
+   *  `identity` or a stand-in. `identity: null` leaves it out, which is RedLog
+   *  with no project open — the adapters then do not relay output (#856). */
+  redlog?: { port: number; token: string; identity?: { engagementId: string; operatorId?: string } | null }
   /** Extra environment for the shell, on the far side of the pty. */
   env?: Record<string, string>
   /** Per COMMAND: how long the driver waits for a prompt or a string. */
@@ -257,6 +348,8 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
   const job = JSON.stringify({
     rc: opts.rc ?? '',
     shell_kind: opts.shellKind,
+    nested_shells: opts.nestedShells,
+    shell: opts.shell,
     redlog: opts.redlog,
     commands: opts.commands,
     env: opts.env, winsize: opts.winsize, keep_raw: opts.keepRaw,
@@ -293,7 +386,8 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
       error: `driver exited ${run.status}: ${run.stderr.slice(0, 400)}`
     }
   }
-  return { ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs }
+  return withoutBashSetpgidLineInSpooledEvents(
+    withoutBashSetpgidLineInSteps({ ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs }))
 }
 
 export interface ShellRun {
@@ -346,6 +440,79 @@ export async function runInShell(
       resolve({ status, stdout, stderr, firstStdoutAt, startedAt, endedAt: Date.now() })
     })
   }))
+}
+
+// ── Reading what the adapter spooled ─────────────────────────────────────
+// A session's HOME is removed when it ends, so the spool is read from inside
+// it: the rc writes a small script, a command runs it, and it prints one line
+// per spooled `command_end` — its facts, not its body, which may be megabytes.
+//
+// This is how the INLINE record is looked at. With a project open and RedLog
+// answering, the relay sends a body past 16 KiB as `command_output` records
+// instead (hooks/redlog-relay.py, `maybe_start`), so a whole body inside
+// `command_end` exists only where that cannot happen: the project's identity
+// is there and RedLog is not, and the event waits in the spool for replay.
+
+/** rc lines that write `$HOME/spooled-ends.py`. */
+export const SPOOLED_ENDS_RC = [
+  `cat > $HOME/spooled-ends.py <<'EOF'`,
+  `import glob, json, os`,
+  `for f in sorted(glob.glob(os.path.expanduser('~/.redlog/pending/*.json'))):`,
+  `    try:`,
+  `        d = json.load(open(f, encoding='utf-8'))['data']`,
+  `    except Exception:`,
+  `        continue`,
+  `    if d.get('subtype') != 'command_end':`,
+  `        continue`,
+  `    out = d.get('stdout')`,
+  `    print('SPOOLED-END ' + json.dumps({`,
+  `        'command': d.get('command'), 'exit_code': d.get('exit_code'),`,
+  `        'stdout_bytes': d.get('stdout_bytes'), 'stdout_stderr': d.get('stdout_stderr'),`,
+  `        'stderr_keys': sorted(k for k in d if k.startswith('stderr')),`,
+  `        'stdout_chars': len(out) if isinstance(out, str) else None,`,
+  `        'stdout_tail': out[-16:] if isinstance(out, str) else None,`,
+  `        'completeness': d.get('completeness'), 'stdout_truncated': d.get('stdout_truncated'),`,
+  `        'limit_hit': d.get('limit_hit'), 'captured_by': d.get('captured_by')}))`,
+  `EOF`,
+  ''
+].join('\n')
+
+/** The command that prints them. */
+export const SPOOLED_ENDS_COMMAND = 'python3 $HOME/spooled-ends.py'
+
+export interface SpooledEnd {
+  command: string
+  exit_code: number | null
+  stdout_bytes: number | null
+  /** `merged` on every row the automatic relay writes (#849). */
+  stdout_stderr: string | null
+  /** Every key of the row that starts with `stderr`: none, on a merged row. */
+  stderr_keys: string[]
+  /** Length of the stored `stdout` text; null when the event has none. */
+  stdout_chars: number | null
+  stdout_tail: string | null
+  completeness: string | null
+  stdout_truncated: boolean | null
+  limit_hit: string | null
+  captured_by: string | null
+}
+
+/** The `command_end` records in the spool, from the output of
+ *  SPOOLED_ENDS_COMMAND. */
+export function spooledEnds(output: string): SpooledEnd[] {
+  return output.split('\n').flatMap((line) => {
+    const at = line.indexOf('SPOOLED-END {')
+    if (at < 0) return []
+    try { return [JSON.parse(line.slice(at + 'SPOOLED-END '.length).trim()) as SpooledEnd] } catch { return [] }
+  })
+}
+
+/** A port nothing listens on: RedLog's files are there and RedLog is not. */
+export async function closedPort(): Promise<number> {
+  const stillborn = await startCollector('unused')
+  const port = stillborn.port
+  await stillborn.close()
+  return port
 }
 
 /** The repository's own hook files, as the shell sees them. */

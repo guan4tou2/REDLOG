@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { requires } from './helpers/requires'
 import path from 'path'
 import { findShellTarget, runInShell, runZsh, startCollector, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
@@ -21,7 +22,9 @@ import { findShellTarget, runInShell, runZsh, startCollector, type ShellTarget, 
 
 const target: ShellTarget | null = findShellTarget()
 const enabled = !!target && process.env.REDLOG_PERF === '1'
-const describeShell = enabled ? describe : describe.skip
+const listen = requires('listen')
+const pty = requires('pty')
+const describeShell = enabled && pty.ok ? listen.describe : describe.skip
 
 const ROUNDS = 2
 
@@ -48,6 +51,13 @@ const SHAPES: Shape[] = [
  *  interleaved A/B that is not). So this only stops it getting worse than where
  *  it started; lower it as the gap closes, until it is the plan's own figure. */
 const NO_OUTPUT_CEILING_MS = 300
+/** The line the two states with nothing to record into must not cross, in ms
+ *  added at the median: RedLog not running, and RedLog open with no project.
+ *  Before #856 both cost what a recorded command costs (175 on this Mac,
+ *  2026-12-01); without the relay they read 40 and 43, which is the two POSTs
+ *  that are still attempted. About twice that, so it catches the relay coming
+ *  back and not the run-to-run spread. */
+const NOT_RECORDING_CEILING_MS = 90
 
 const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b)
@@ -62,9 +72,14 @@ interface Cell { cold: number[]; steady: number[] }
 
 describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh reachable'})`, () => {
   let collector: Awaited<ReturnType<typeof startCollector>>
+  let noProject: Awaited<ReturnType<typeof startCollector>>
   const token = 'latency-token'
   const bare = new Map<string, Cell>()
   const adapted = new Map<string, Cell>()
+  const notRecording = new Map([
+    ['RedLog not running', [] as number[]],
+    ['no project open', [] as number[]]
+  ])
   const reports: ZshReport[] = []
 
   const timings = (report: ZshReport): { cold: number; steady: number[] } => {
@@ -83,7 +98,12 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
 
   beforeAll(async () => {
     collector = await startCollector(token)
-    hooksDir = target!.toShellPath(path.join(__dirname, '..', 'hooks'))
+    noProject = await startCollector(token, { rejectPosts: true })
+    const closed = await startCollector(token)
+    await closed.close()
+    // REDLOG_TEST_HOOK_DIR measures another copy of the hooks (the ones before
+    // a change, say) with this same file, as shell-hook-overhead.test.ts does.
+    hooksDir = process.env.REDLOG_TEST_HOOK_DIR ?? target!.toShellPath(path.join(__dirname, '..', 'hooks'))
     if (target!.prefix.length > 0 && process.env.REDLOG_PERF_HOOKS !== 'source') {
       const copied = await runInShell(target!,
         `set -e\nrm -rf /tmp/redlog-hooks-perf\nmkdir -p /tmp/redlog-hooks-perf\ncp -r ${hooksDir}/. /tmp/redlog-hooks-perf/\n`)
@@ -98,7 +118,7 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
         const a = await runZsh(target!, {
           ...common,
           rc: `source ${hooksDir}/shell-zsh-hook.zsh`,
-          redlog: { port: collector.port, token }
+          redlog: { port: collector.port, token, identity: { engagementId: 'latency', operatorId: 'operator' } }
         })
         reports.push(b, a)
         for (const [map, report] of [[bare, b], [adapted, a]] as const) {
@@ -108,13 +128,25 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
           cell.steady.push(...t.steady)
           map.set(shape.name, cell)
         }
+        if (shape.name === 'no output') {
+          for (const [state, port] of [['RedLog not running', closed.port], ['no project open', noProject.port]] as const) {
+            const report = await runZsh(target!, {
+              ...common, rc: `source ${hooksDir}/shell-zsh-hook.zsh`,
+              redlog: { port, token, identity: null }
+            })
+            reports.push(report)
+            notRecording.get(state)!.push(...timings(report).steady)
+          }
+        }
       }
     }
   }, 1_800_000)
 
-  afterAll(async () => { await collector?.close() })
+  afterAll(async () => {
+    await Promise.all([collector?.close(), noProject?.close()])
+  })
 
-  it('ran to the end in both shells, every time', () => {
+  it('ran to the end in every state', () => {
     for (const r of reports) expect(r.ok, r.error).toBe(true)
   })
 
@@ -142,8 +174,19 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
         `${fmt(median(b.cold))}     ${fmt(median(a.cold))}`
       )
     }
+    const noOutputBare = median(bare.get('no output')!.steady)
+    const notRecordingAdded = [...notRecording].map(([state, steady]) =>
+      [state, steady.length, median(steady), median(steady) - noOutputBare] as const
+    )
+    rows.push('', 'no output state                  n    bare med  state med   +med')
+    for (const [state, n, stateMed, added] of notRecordingAdded) {
+      rows.push(`${state.padEnd(30)} ${String(n).padStart(4)} ${fmt(noOutputBare)}  ${fmt(stateMed)}  ${fmt(added)}`)
+    }
     // eslint-disable-next-line no-console
     console.log('\n' + rows.join('\n') + '\n')
     expect(noOutputAdded, 'a command that prints nothing').toBeLessThan(NO_OUTPUT_CEILING_MS)
+    for (const [state, , , added] of notRecordingAdded) {
+      expect(added, state).toBeLessThan(NOT_RECORDING_CEILING_MS)
+    }
   })
 })

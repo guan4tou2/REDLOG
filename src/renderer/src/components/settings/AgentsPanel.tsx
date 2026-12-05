@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Button } from '../Button'
-import { FieldGroup, type ConfigState } from './SettingsShared'
+import { Button, FIELD_FOCUS_RING } from '../Button'
+import type { ConfigState } from './SettingsShared'
 import { SourceLastSeen } from './SourceLastSeen'
 import { CheckRow } from './CheckRow'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
+import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import type { OfficialAgentPlugin } from '../../../../core/plugins/official-agents'
 import type { AgentKind, AgentCaptureSourceConfig } from '../../../../core/agent-capture-policy'
@@ -12,8 +13,8 @@ import { addWorkPath } from '../../../../core/agent-capture-policy'
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
 
+/** Not-installed has no entry: it installs in place (see AgentRow). */
 const MANAGE_KEY = {
-  'not-installed': 'settings.agents.installOnPlugins',
   'update-available': 'settings.agents.updateOnPlugins',
   inactive: 'settings.agents.enableOnPlugins',
   conflict: 'settings.agents.manageOnPlugins',
@@ -29,11 +30,13 @@ const MANAGE_KEY = {
 // different screens (this panel, Plugins, the capture-health card) are now
 // told here, in the health card's own vocabulary, with the recovery action
 // next to the sentence that says something is wrong.
-function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, focused, health, sessions }: {
+function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, onInstalled, focused, health, sessions }: {
   item: OfficialAgentPlugin; source?: Source; active: boolean; config: ConfigState; setConfig: (c: ConfigState) => void; t: T
-  /** Spec 066: install, update and removal live on the Plugins page; this row
-   *  only points at the integration's detail there. */
+  /** Update and removal live on the Plugins page; this row installs in place
+   *  and otherwise points at the integration's detail there. */
   onOpenPlugins?: (pluginId: string) => void
+  /** Re-read what main says after an install, so this row redraws as installed. */
+  onInstalled: () => Promise<void>
   focused: boolean
   sessions: Array<{ sessionId: string; cwd?: string; recording: boolean }>
   health?: CaptureSourceInfo
@@ -41,6 +44,12 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
   const latest = useRef(config); latest.current = config
   const [error, setError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
+  const { pending, mutate } = useOfficialAgentMutation(t)
+  const install = async (): Promise<void> => {
+    setError(null)
+    const outcome = await mutate('install', item.agentKind, source?.label ?? item.name, onInstalled)
+    if (!outcome.ok) setError(`${outcome.title}: ${outcome.detail}`)
+  }
   const [manualPath, setManualPath] = useState('')
   const [manualSource, setManualSource] = useState('')
   const value = config.agentTailer?.sources?.[item.agentKind] ?? {}
@@ -139,7 +148,8 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
         disabled={picking || !paths.length}
         onChange={(next) => update({ ...value, enabled: next, installationId: item.installationId, startedAt: next ? Date.now() : value.startedAt, scopeChangedAt: undefined })}
         label={t(scopeChanged ? 'settings.agents.confirmScope' : 'settings.agents.enableProject')}
-      /> : <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t(MANAGE_KEY[item.state === 'installed' ? 'inactive' : item.state])}</Button>}
+      /> : item.state === 'not-installed' ? <Button level="secondary" type="button" data-testid={`agent-install-${item.agentKind}`} disabled={pending !== null} onClick={() => void install()}>{t('settings.agents.installCapture')}</Button>
+      : <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t(MANAGE_KEY[item.state === 'installed' ? 'inactive' : item.state])}</Button>}
     </div>
     {(item.state === 'conflict' || item.state === 'error') && <p role="alert" className="text-xs text-red-400 break-words">{item.error}</p>}
     {health?.lastError && <p role="alert" className="text-xs text-red-400 break-words">{health.lastError.message}</p>}
@@ -149,7 +159,7 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
         {paths.length > 0 && <ul aria-label={t('settings.agents.projectWork')} className="space-y-1">{paths.map(dir => <li key={dir} className="flex flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 break-all font-mono">{dir}</span><Button level="secondary" type="button" disabled={picking} aria-label={t('settings.agents.removeWork', { path: dir })} onClick={() => changeScope(paths.filter(p => p !== dir))}>{t('settings.agents.removeDirectory')}</Button></li>)}</ul>}
         <Button level="secondary" type="button" data-testid={`agent-add-path-${item.agentKind}`} disabled={picking} onClick={() => void pick()}>{t('settings.agents.pickWork')}</Button>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="text" data-testid={`agent-path-input-${item.agentKind}`} aria-label={t('settings.agents.workPathPlaceholder')} placeholder={t('settings.agents.workPathPlaceholder')} value={manualPath} onChange={(e) => setManualPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addManualPath() } }} className="flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500" disabled={picking} />
+          <input type="text" data-testid={`agent-path-input-${item.agentKind}`} aria-label={t('settings.agents.workPathPlaceholder')} placeholder={t('settings.agents.workPathPlaceholder')} value={manualPath} onChange={(e) => setManualPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addManualPath() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`} disabled={picking} />
           <Button level="secondary" type="button" data-testid={`agent-path-add-${item.agentKind}`} disabled={picking || !manualPath.trim()} onClick={addManualPath}>{t('settings.agents.addWork')}</Button>
         </div>
       </div>
@@ -175,7 +185,7 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, f
           <div className="flex flex-wrap gap-2">
             <Button level="secondary" type="button" data-testid={`agent-source-path-${item.agentKind}`} disabled={picking} onClick={() => void pickSource()}>{t('settings.agents.changeSource')}</Button>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" data-testid={`agent-source-input-${item.agentKind}`} aria-label={t('settings.agents.sourcePathPlaceholder')} placeholder={t('settings.agents.sourcePathPlaceholder')} value={manualSource} onChange={(e) => setManualSource(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManualSource() } }} className="flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500" disabled={picking} />
+              <input type="text" data-testid={`agent-source-input-${item.agentKind}`} aria-label={t('settings.agents.sourcePathPlaceholder')} placeholder={t('settings.agents.sourcePathPlaceholder')} value={manualSource} onChange={(e) => setManualSource(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManualSource() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`} disabled={picking} />
               <Button level="secondary" type="button" data-testid={`agent-source-apply-${item.agentKind}`} disabled={picking || !manualSource.trim()} onClick={applyManualSource}>{t('settings.agents.applySource')}</Button>
             </div>
             {value.sourceRoot !== undefined && <Button level="secondary" type="button" disabled={picking} onClick={() => update({ ...value, sourceRoot: undefined, enabled: false, startedAt: undefined, scopeChangedAt: value.enabled ? Date.now() : undefined })}>{t('settings.agents.defaultSource')}</Button>}
@@ -227,10 +237,11 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   }, [config.engagement.id, agentSignature])
   // Handled once the row has rendered (the effect inside the row scrolls to it).
   useEffect(() => { if (focusAgentKind && items) onFocusHandled?.() }, [focusAgentKind, items])
-  return <FieldGroup title={t('settings.agents')}>
+  // No group title: this panel is the whole of its page, which is named for it.
+  return <div className="space-y-2">
     {error && <div role="alert" className="mb-3 text-xs text-red-400"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
     {!items && !error && <p role="status" className="text-xs text-redlog-text-dim">{t('common.loading')}</p>}
-    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
+    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} onInstalled={load} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
     {items?.some(item => item.state === 'installed') && <>
       <CheckRow
         checked={config.agentTailer?.emitThinking ?? false}
@@ -239,5 +250,5 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
       />
       <p data-testid="agent-raw-copy" className="text-xs text-redlog-text-dim">{t('settings.agents.rawCopy')}</p>
     </>}
-  </FieldGroup>
+  </div>
 }

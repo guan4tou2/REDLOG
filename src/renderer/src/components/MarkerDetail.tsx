@@ -14,11 +14,11 @@ import type { ContentAnchor } from '../../../core/content-contract'
 import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
-import { formatTime, formatDateTime } from '../lib/time'
-import { Button } from './Button'
+import { formatWhen, formatDateTime } from '../lib/time'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import {
-  MARKER_SEVERITIES, AMENDABLE_FIELDS, amendedFields, isMarkerAmendment,
-  diffAgainst, type MarkerFold, type MarkerValues
+  AMENDMENT_READ_FIELDS, amendedFields, isMarkerAmendment,
+  diffAgainst, type MarkerFold, type MarkerValues, type AmendableValues
 } from '../lib/markerFold'
 import { replayStore } from '../lib/replayStore'
 import { isComposing } from '../lib/ime'
@@ -31,7 +31,7 @@ export interface MarkerDetailProps {
   /** Screenshot events that name this marker as their cause. */
   linkedScreenshots: RedLogEvent[]
   operatorLabel: (id: string) => string
-  onAmend: (markerId: string, changes: Partial<MarkerValues>) => void
+  onAmend: (markerId: string, changes: Partial<AmendableValues>) => void
   onSelect: (e: RedLogEvent) => void
   /** Fetch a marker that is outside the loaded page and select it. */
   onResolveOriginal: (markerId: string) => void
@@ -43,14 +43,15 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
   const { event, fold } = props
   const { t } = useI18n()
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState<MarkerValues>({ title: '', severity: 'info', notes: '' })
+  const [draft, setDraft] = useState<AmendableValues>({ title: '', notes: '' })
   const titleRef = useRef<HTMLInputElement>(null)
 
   const data = d(event)
   const effective: MarkerValues = fold?.effective ?? {
     title: typeof data.title === 'string' ? data.title : '',
-    severity: typeof data.severity === 'string' ? data.severity : 'info',
-    notes: typeof data.notes === 'string' ? data.notes : ''
+    notes: typeof data.notes === 'string' ? data.notes : '',
+    // A mark written without a severity has none; nothing here makes one up.
+    ...(typeof data.severity === 'string' ? { severity: data.severity } : {})
   }
 
   // A new selection is a different marker; never carry a half-typed correction
@@ -63,7 +64,7 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
   const startEdit = (): void => {
     // Seeded from what is on screen, not from what was first written —
     // otherwise opening the editor silently reverts two earlier corrections.
-    setDraft({ ...effective })
+    setDraft({ title: effective.title, notes: effective.notes })
     setEditing(true)
   }
 
@@ -79,7 +80,7 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
   // Enter commits from the title, ⌘↩ / Ctrl↩ from anywhere, Esc cancels. Both
   // keys stop here: the Timeline's window handler reads plain Enter as
   // "toggle the Inspector" and Esc as "close it", and only exempts real text
-  // inputs — so a severity chip with focus would otherwise close the panel
+  // inputs — so a button with focus would otherwise close the panel
   // mid-edit.
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (isComposing(e)) return
@@ -105,33 +106,15 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
             value={draft.title}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !isComposing(e)) { e.preventDefault(); e.stopPropagation(); commit() } }}
-            className="w-full px-2 py-1.5 bg-redlog-bg border border-redlog-border rounded text-sm text-redlog-text focus:outline-none focus:border-redlog-accent"
+            className={`w-full px-2 py-1.5 bg-redlog-bg border border-redlog-border rounded text-sm text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
             aria-label={t('marker.field.title')}
           />
-          <div className="flex items-center gap-1.5">
-            {MARKER_SEVERITIES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                data-testid={`marker-amend-severity-${s}`}
-                aria-pressed={draft.severity === s}
-                onClick={() => setDraft({ ...draft, severity: s })}
-                className={`px-2 py-1 rounded text-xs border ${
-                  draft.severity === s
-                    ? 'bg-redlog-elevated border-redlog-text-dim text-redlog-text'
-                    : 'bg-transparent border-redlog-border text-redlog-text-dim hover:text-redlog-text'
-                }`}
-              >
-                {t(`marker.severity.${s}`)}
-              </button>
-            ))}
-          </div>
           <textarea
             data-testid="marker-amend-notes"
             value={draft.notes}
             onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
             rows={3}
-            className="w-full px-2 py-1.5 bg-redlog-bg border border-redlog-border rounded text-xs text-redlog-text font-mono focus:outline-none focus:border-redlog-accent"
+            className={`w-full px-2 py-1.5 bg-redlog-bg border border-redlog-border rounded text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
             aria-label={t('marker.field.notes')}
           />
           <p className="text-xs text-redlog-text-dim">{t('marker.amendKeysHint')}</p>
@@ -147,10 +130,14 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
       ) : (
         <div className="space-y-1.5">
           <p className="text-sm text-redlog-text">{effective.title}</p>
-          <p className="text-xs text-redlog-text-dim">
-            {t(`marker.severity.${effective.severity}`)}
-            {typeof data.category === 'string' && ` · ${t(`marker.category.${data.category}`)}`}
-          </p>
+          {(effective.severity !== undefined || typeof data.category === 'string') && (
+            <p className="text-xs text-redlog-text-dim">
+              {[
+                effective.severity !== undefined ? t(`marker.severity.${effective.severity}`) : null,
+                typeof data.category === 'string' ? t(`marker.category.${data.category}`) : null
+              ].filter((x) => x !== null).join(' · ')}
+            </p>
+          )}
           {effective.notes && (
             <p className="text-xs text-redlog-text-dim font-mono whitespace-pre-wrap leading-relaxed">{effective.notes}</p>
           )}
@@ -176,7 +163,7 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
             {fold.history.map((h) => (
               <li key={h.event.id} data-testid="marker-history-row" className="flex items-baseline gap-2 text-xs">
                 <span className="text-redlog-text-faint font-mono tabular-nums shrink-0">
-                  {formatTime(h.event.timestamp, { seconds: true })}
+                  {formatWhen(h.event.timestamp, { seconds: true })}
                 </span>
                 <span className="text-redlog-text-dim shrink-0 max-w-[100px] truncate" title={h.event.operatorId}>
                   {props.operatorLabel(h.event.operatorId)}
@@ -210,7 +197,11 @@ function changeText(changes: MarkerFold['history'][number]['changes'], t: Transl
   return changes.map((c) => (
     c.field === 'notes'
       ? t('marker.amendDiffNotes')
-      : t('marker.amendDiff', { field: t(`marker.field.${c.field}`), from: String(c.from), to: String(c.to) })
+      // A mark with no severity has no previous value to show: a first
+      // severity reads as set, never as a change from `info`.
+      : c.from === undefined
+        ? t('marker.amendDiffSet', { field: t(`marker.field.${c.field}`), to: String(c.to) })
+        : t('marker.amendDiff', { field: t(`marker.field.${c.field}`), from: String(c.from), to: String(c.to) })
   )).join(' · ')
 }
 
@@ -312,7 +303,7 @@ function AmendmentView({ event, onResolveOriginal }: MarkerDetailProps): JSX.Ele
         })}
       </p>
       <ul className="space-y-0.5">
-        {AMENDABLE_FIELDS.filter((f) => data[f] !== undefined).map((f) => (
+        {AMENDMENT_READ_FIELDS.filter((f) => data[f] !== undefined).map((f) => (
           <li key={f} className="flex items-baseline gap-2 text-xs">
             <span className="text-redlog-text-dim shrink-0 w-20">{t(`marker.field.${f}`)}</span>
             <span className="text-redlog-text font-mono truncate" title={String(data[f])}>

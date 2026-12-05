@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// #225: picking a step records a marker citing it (the step itself is not
-// edited), "picked only" narrows the view to picked steps, and one step can
-// be copied with its provenance.
+// The transcript has no pick controls (2026-11-12 ruling 4, carried out
+// 2026-12-01): no pick button, no badge, no "picked only", no multi-step copy.
+// A mark an old pick wrote is an ordinary mark and still reads as one; one
+// step can still be copied with its provenance.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -20,17 +21,11 @@ const shell = (id: string, command: string, ts: number): unknown => ({
 })
 
 let markers: unknown[] = []
-const markerCreate = vi.fn()
 const clipboardWrite = vi.fn().mockResolvedValue(true)
 
 beforeEach(() => {
   vi.clearAllMocks()
   markers = []
-  markerCreate.mockImplementation(async (data: { causes: string[]; category: string }) => {
-    const ev = { id: `m${markers.length}`, timestamp: 5, operatorId: 'op', agentType: 'marker', targetId: '10.0.0.5', data: { title: 'x', category: data.category, _causes: data.causes } }
-    markers.push(ev)
-    return ev
-  })
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: {
       queryPage: vi.fn().mockImplementation((opts: { agentType: string }) => Promise.resolve({
@@ -40,33 +35,36 @@ beforeEach(() => {
       onNewBatch: () => () => {}
     },
     operators: { list: vi.fn().mockResolvedValue([]) },
-    marker: { create: markerCreate },
+    marker: { create: vi.fn() },
     clipboard: { writeText: clipboardWrite, readText: vi.fn().mockResolvedValue('') }
   }
 })
 afterEach(cleanup)
 
-describe('picking steps in the transcript', () => {
-  it('records a marker citing the step, then shows only picked steps', async () => {
+const mark = (id: string, data: Record<string, unknown>): unknown =>
+  ({ id, timestamp: 3, operatorId: 'op', agentType: 'marker', targetId: '10.0.0.5', data })
+
+describe('the transcript without picks', () => {
+  it('offers no way to pick a step, to narrow to picked steps or to copy several', async () => {
     render(<TranscriptView />)
     await screen.findByText('$ whoami')
-    // Newest first: 'whoami' (ts 2) is the first row.
-    fireEvent.click(screen.getAllByTestId('transcript-pick')[0])
-    fireEvent.click(screen.getByTestId('transcript-pick-failed_attempt'))
-    await waitFor(() => expect(markerCreate).toHaveBeenCalledTimes(1))
-    expect(markerCreate.mock.calls[0][0]).toMatchObject({ category: 'failed_attempt', causes: ['s2'], targetId: '10.0.0.5', atTimestamp: 2 })
+    expect(screen.queryByTestId('transcript-pick')).toBeNull()
+    expect(screen.queryByTestId('transcript-picked-only')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'transcript.copyMd' })).toBeNull()
+    expect(screen.queryByTestId('transcript-pick-badge')).toBeNull()
+  })
 
-    await screen.findByTestId('transcript-pick-badge')
-    fireEvent.click(screen.getByTestId('transcript-picked-only'))
-    await waitFor(() => expect(screen.queryByText('$ id')).toBeNull())
-    expect(screen.getByText('$ whoami')).not.toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'transcript.copyMd' }))
-    await waitFor(() => expect(clipboardWrite).toHaveBeenCalled())
-    const md = clipboardWrite.mock.calls[0][0] as string
-    expect(md).toContain('transcript.selectionPicked')
-    expect(md).toContain('whoami')
-    expect(md).not.toContain('$ id\n')
+  it('still reads a mark an old pick wrote, with its severity when it has one, and shows no badge on the step', async () => {
+    markers = [
+      mark('m-old', { title: 'Key step: whoami', severity: 'info', category: 'key_step', _causes: ['s2'] }),
+      mark('m-new', { title: 'A mark with neither key' })
+    ]
+    render(<TranscriptView />)
+    await screen.findByText('⚑ Key step: whoami')
+    expect(screen.getByText('⚑ A mark with neither key')).not.toBeNull()
+    // The old row keeps its severity as the block's side text; the new one has none.
+    expect(screen.getAllByText('info')).toHaveLength(1)
+    expect(screen.queryByTestId('transcript-pick-badge')).toBeNull()
   })
 
   it('copies one step whole, with its provenance', async () => {

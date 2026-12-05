@@ -18,6 +18,7 @@ on:
       - 'scripts/verify-packaged-resources.mjs'
       - 'scripts/verify-smoke-report.mjs'
       - 'scripts/run-installed-smoke.mjs'
+      - 'scripts/ci-apt-install.sh'
       - 'e2e/packaged-*.spec.ts'
       - 'e2e/helpers.ts'
       - 'src/core/**'
@@ -52,9 +53,12 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install desktop and capture prerequisites
+        # Bounded and retried (scripts/ci-apt-install.sh): this step failed on
+        # 2026-11-30 because one archive refused a connection, before anything
+        # of the branch had been built.
+        timeout-minutes: 15
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb zsh netcat-traditional libasound2t64 libgbm1
+          bash scripts/ci-apt-install.sh xvfb zsh netcat-traditional libasound2t64 libgbm1
           mkdir -p "$RUNNER_TEMP/redlog-capture-bin"
           ln -s "$(command -v nc.traditional)" "$RUNNER_TEMP/redlog-capture-bin/nc"
           echo "$RUNNER_TEMP/redlog-capture-bin" >> "$GITHUB_PATH"

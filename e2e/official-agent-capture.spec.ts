@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins, answerPendingInDialog } from './helpers'
 
 type AgentKind = 'claude-code' | 'codex'
 
@@ -88,8 +88,8 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     expect(await rows()).toEqual([])
     expect(await parserLoaded()).toBe(false)
     expect(await reads()).toEqual([])
-    await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await openView(page, 'settings'); await openSettingsPage(page, 'agents')
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(await page.getByTestId(`agent-enabled-${kind}`).count()).toBe(0)
     await installOfficialAgentOnPlugins(page, kind)
     await expect(page.getByTestId(`agent-enabled-${kind}`)).toBeDisabled()
@@ -148,9 +148,10 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     await expect(transcript.getByText(output, { exact: true })).toBeVisible()
 
     await page.getByLabel('Export', { exact: true }).click()
-    await page.getByLabel('Export range', { exact: true }).selectOption('all')
+    await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
     await page.getByLabel('Export format', { exact: true }).selectOption('other')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
+    await answerPendingInDialog(page)
     await expect(page.getByTestId('export-confirm')).toBeEnabled()
     await page.getByTestId('export-confirm').click()
     await expect(page.getByTestId('export-completed')).toBeVisible()
@@ -167,7 +168,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     await page.reload()
     await expect.poll(async () => (await rows()).map(e => e.id)).toEqual(expect.arrayContaining(idsBeforeReload))
     expect((await rows()).filter(e => e.data.subtype === 'tool_result')).toHaveLength(1)
-    await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
+    await openView(page, 'settings'); await openSettingsPage(page, 'agents')
     const sidecarDir = join(project.path, 'agent-transcripts')
     const sidecars = readdirSync(sidecarDir).filter(p => p.endsWith('.jsonl'))
     expect(sidecars).toHaveLength(1)
@@ -188,7 +189,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     // A local removal is machine-wide, so it asks first and names what stops
     // and what stays — on the Plugins page, its only entry (Spec 066).
     await removeOfficialAgentOnPlugins(page, kind)
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(readFileSync(file).equals(bytes)).toBe(true)
     expect(existsSync(join(tmpHome, '.redlog', 'plugins', `official-ai-${kind}`))).toBe(false)
     // Project permission is tied to the removed installation, not any later one.
@@ -219,7 +220,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     await expect.poll(sidecarText).toContain('REACTIVATED_SENTINEL')
     expect(sidecarText()).not.toMatch(/WHILE_DISABLED_SENTINEL|AFTER_REINSTALL_SENTINEL/)
     await removeOfficialAgentOnPlugins(page, kind)
-    await expect(page.getByTestId(`agent-manage-${kind}`)).toBeVisible()
+    await expect(page.getByTestId(`agent-install-${kind}`)).toBeVisible()
     expect(await parserLoaded()).toBe(false)
     expect(existsSync(installedModule)).toBe(false)
     appendFileSync(source, user('AFTER_ACTIVE_UNINSTALL_SENTINEL'))
@@ -244,7 +245,7 @@ test('Claude source pause and individual exclusions omit raw content without sto
     const first = join(fixture.root, 'first.jsonl'), second = join(fixture.root, 'second.jsonl')
     writeFileSync(first, fixture.header(work)); writeFileSync(second, fixture.header(work))
     const project = await openTestProject(page, 'AI-session-privacy')
-    await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
+    await openView(page, 'settings'); await openSettingsPage(page, 'agents')
     await installOfficialAgentOnPlugins(page, 'claude-code')
     await app.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }) }, work)
     await page.getByTestId('agent-add-path-claude-code').click(); await page.getByTestId('agent-enabled-claude-code').check()
@@ -264,7 +265,7 @@ test('Claude source pause and individual exclusions omit raw content without sto
     await expect.poll(async () => (await page.evaluate(() => window.redlog.config.get())).agentTailer?.sources?.['claude-code']?.excludedSessions).toContain('first')
     appendFileSync(first, fixture.user('PRIVATE_EXCLUDED_SENTINEL')); appendFileSync(second, fixture.user('PUBLIC_OTHER_CONTINUES'))
     await expect.poll(async () => JSON.stringify(await rows())).toContain('PUBLIC_OTHER_CONTINUES')
-    await page.reload(); await openView(page, 'settings'); await openSettingsPage(page, 'captureControl')
+    await page.reload(); await openView(page, 'settings'); await openSettingsPage(page, 'agents')
     appendFileSync(first, fixture.user('PRIVATE_AFTER_RELOAD_SENTINEL'))
     await source.locator('summary').filter({ hasText: 'Conversations' }).click()
     await expect(source.getByTestId('agent-session-first')).toHaveText('Record new content')

@@ -10,6 +10,9 @@ import { scrubOperatorPii } from '../src/core/operator-pii'
 import type { RedLogEvent } from '../src/core/db/events'
 const events = Array.from({length: 200}, (_,i) => ({id: String(i),timestamp: i,data: {stdout: 'x'.repeat(1000),home: os.homedir()}})) as RedLogEvent[]
 const metadata = {config: {name: 'project',array: []},exportedAt: '2026-11-09T00:00:00.000Z',exportPlan: {id:'p',fingerprint:'f'}}
+const summary = { delivered: 2, withheld: { operatorExcluded: 0, outOfScope: 1, unanswered: 1, cleared: 0 }, includedOutOfScope: 0, redacted: 0,
+  tiers: { chained: { delivered: 2, withheld: { operatorExcluded: 0, outOfScope: 1, unanswered: 1, cleared: 0 } }, logged: { delivered: 0, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } } },
+  marks: {}, selectedIdsSha256: 'a', stubIdsSha256: 'b' } as unknown as Parameters<EventFileWriter['end']>[0]
 function write(format: EventFileFormat, rows: RedLogEvent[], meta: EventFileMetadata | null, scrub: boolean): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-export-writer-'))
   const file = path.join(dir, 'out')
@@ -17,21 +20,22 @@ function write(format: EventFileFormat, rows: RedLogEvent[], meta: EventFileMeta
   try {
     const writer = new EventFileWriter(fd, format, meta, scrub)
     for (const row of rows) writer.row(row)
-    writer.end()
+    writer.end(summary)
   } finally { fs.closeSync(fd) }
   try { return fs.readFileSync(file, 'utf8') } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 it.each([false,true])('preserves exact JSON and NDJSON bytes (PII scrub %s)', scrub => {
   for (const rows of [[],events]) {
-    const expected = JSON.stringify({config:metadata.config,events:rows,exportedAt:metadata.exportedAt,exportPlan:metadata.exportPlan},null,2)
+    // Spec 077 T014: the same bytes as before, then the delivery summary (FR-045): a top-level `delivery` key, or a last `{"_delivery":…}` line.
+    const expected = JSON.stringify({config:metadata.config,events:rows,exportedAt:metadata.exportedAt,exportPlan:metadata.exportPlan,delivery:summary},null,2)
     expect(write('json',rows,metadata,scrub)).toBe(scrub ? scrubOperatorPii(expected) : expected)
-    expect(write('ndjson',rows,null,scrub)).toBe(eventsToNdjson(rows,{alreadyRedacted:true,scrubOperatorPii:scrub}))
+    expect(write('ndjson',rows,null,scrub)).toBe(eventsToNdjson(rows,{scrubOperatorPii:scrub}) + JSON.stringify({_delivery:summary}) + '\n')
   }
 })
 it('streams the Timeline envelope without duplicate amendment payloads', () => {
   const meta = { selection: { kind: 'all' }, exportPlan: metadata.exportPlan }
   for (const rows of [[], events]) {
-    expect(write('timeline', rows, meta, false)).toBe(JSON.stringify({ ...meta, events: rows, amendments: [] }, null, 2))
+    expect(write('timeline', rows, meta, false)).toBe(JSON.stringify({ ...meta, events: rows, amendments: [], delivery: summary }, null, 2))
   }
 })
 it('hashes event arrays exactly as before without a giant intermediate JSON string', () => {

@@ -89,7 +89,7 @@ describe('HTTP History under sustained traffic', () => {
     expect(screen.getByTestId('http-table-scroll')).toBe(scroller)
     expect(scroller.scrollTop).toBe(120)
     expect(screen.getByTestId('http-detail-panel')).toBeTruthy()
-    expect(screen.getByTestId('http-completeness').textContent).toBe('httpHistory.complete:{"max":5000}')
+    expect(screen.getByTestId('http-completeness').textContent).toBe('list.allLoaded:{"max":5000}')
   })
 
   it('a slower, older refresh never overwrites a newer one', async () => {

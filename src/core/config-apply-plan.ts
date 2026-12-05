@@ -5,7 +5,7 @@
 // hook exclusions all make a config "current". Each used to do its own subset of
 // the work, and a save re-ran every reconfigure there is: changing a loot rule
 // or the HUD stopped and restarted the AI transcript tailers (#686 was the
-// symptom), re-seeded the clipboard, file, process and connection monitors,
+// symptom), re-seeded the file, process and connection monitors,
 // re-armed the screenshot timer and fired an external IP lookup.
 //
 // This module is the decision and nothing else: given the config that was last
@@ -36,21 +36,21 @@ export type ConfigApplyReason =
   | 'target-context'
 
 export type ConfigApplyStep =
-  | 'ingestActiveTarget'
   | 'audit'
   | 'wifiName'
   | 'alertRuntime'
+  // Air-gap's own senders: the update check's flag and the NTP and anchoring
+  // loops. Project open does this itself (main/index.ts); this is a save.
+  | 'airgap'
   | 'screenshot'
   | 'captureHealth'
   | 'managedProxy'
   | 'scopeRecompute'
   | 'terminal'
   | 'lootDetector'
-  | 'clipboardOptions'
   | 'fileWatcherOptions'
   | 'connectionMonitorOptions'
   | 'processMonitorOptions'
-  | 'packClipboard'
   | 'packFileWatcher'
   | 'packConnectionMonitor'
   | 'packProcessMonitor'
@@ -58,6 +58,9 @@ export type ConfigApplyStep =
   | 'agentTailer'
   | 'redaction'
   | 'vpnAdapters'
+  // Open only: hands ingest the collaborators that live in main (loot detector,
+  // alert runtime, cast probe, terminal lifecycle). Nothing in the config feeds it.
+  | 'ingestCollaborators'
   // Open only: the identity these sources record under. A save never changes
   // it (operator changes reach the sources through the shared `open` object).
   | 'powershellTranscriptIdentity'
@@ -86,15 +89,13 @@ export const OPEN_SEQUENCE: readonly ConfigApplyEntry[] = [
   { step: 'vpnAdapters' },
   { step: 'terminal' },
   { hook: 'wireTerminalIngest' },
-  { step: 'ingestActiveTarget' },
+  { step: 'ingestCollaborators' },
   { hook: 'startProjectServices' },
-  { step: 'clipboardOptions' },
   { step: 'fileWatcherOptions' },
   { step: 'connectionMonitorOptions' },
   { step: 'powershellTranscriptIdentity' },
   { step: 'processMonitorOptions' },
   { step: 'agentTailerHost' },
-  { step: 'packClipboard' },
   { step: 'packFileWatcher' },
   { step: 'packConnectionMonitor' },
   { step: 'packProcessMonitor' },
@@ -105,21 +106,19 @@ export const OPEN_SEQUENCE: readonly ConfigApplyEntry[] = [
 /** Every later application, in the order config:save ran them. A plan is a
  *  subset of this, in this order. */
 export const APPLY_ORDER: readonly ConfigApplyStep[] = [
-  'ingestActiveTarget',
   'audit',
   'wifiName',
   'alertRuntime',
+  'airgap',
   'screenshot',
   'captureHealth',
   'managedProxy',
   'scopeRecompute',
   'terminal',
   'lootDetector',
-  'clipboardOptions',
   'fileWatcherOptions',
   'connectionMonitorOptions',
   'processMonitorOptions',
-  'packClipboard',
   'packFileWatcher',
   'packConnectionMonitor',
   'packProcessMonitor',
@@ -130,7 +129,6 @@ export const APPLY_ORDER: readonly ConfigApplyStep[] = [
 ]
 
 const PACK_STEP: Record<PackMemberId, ConfigApplyStep> = {
-  clipboard: 'packClipboard',
   fileWatcher: 'packFileWatcher',
   connectionMonitor: 'packConnectionMonitor',
   processMonitor: 'packProcessMonitor',
@@ -147,7 +145,6 @@ export const SCOPE_IN_FORCE = '@scopeInForce'
  *  reads; a change at, above or below one of them plans the step. `*` means
  *  "any change at all" (cheap cache refreshes that read the whole config). */
 export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly string[]>> = {
-  ingestActiveTarget: ['engagement.activeTarget'],
   // Writes the `config_changed` audit row when a security-relevant field moved
   // (diffSecurityConfig decides which). Planned on every changing save; it is
   // a no-op when nothing it audits changed.
@@ -162,6 +159,7 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
     'scope.targets', 'scope.excludeTargets', 'scope.warnOnViolation', 'scope.scopeFile',
     'operator', SCOPE_IN_FORCE
   ],
+  airgap: ['network.offline'],
   screenshot: ['screenshot'],
   // Snapshot capture-health reads every on/off switch from; invalidates a
   // cache, starts and stops nothing.
@@ -171,11 +169,9 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
   scopeRecompute: ['scope.targets', 'scope.excludeTargets', 'scope.warnOnViolation', 'scope.scopeFile'],
   terminal: ['terminal'],
   lootDetector: ['loot'],
-  clipboardOptions: ['clipboard'],
   fileWatcherOptions: ['fileWatcher'],
   connectionMonitorOptions: ['connectionMonitor'],
   processMonitorOptions: ['processMonitor'],
-  packClipboard: packMemberDeps('clipboard'),
   packFileWatcher: packMemberDeps('fileWatcher'),
   packConnectionMonitor: packMemberDeps('connectionMonitor'),
   packProcessMonitor: packMemberDeps('processMonitor'),
@@ -185,6 +181,7 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
   agentTailer: ['agentTailer'],
   redaction: ['redaction'],
   vpnAdapters: ['network.vpnAdapters'],
+  ingestCollaborators: [],
   powershellTranscriptIdentity: [],
   agentTailerHost: []
 }
@@ -193,6 +190,7 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
  *  change to one of these plans nothing — and is not an unknown path. */
 export const NO_LIVE_EFFECT: Readonly<Record<string, string>> = {
   'engagement.id': 'immutable: the save keeps the stored id',
+  'engagement.activeTarget': 'the operator\'s selection: main reads it when an in-app action writes a row, and ingest applies it to nothing',
   'scope.personalDomains': 'read when exporting and querying, from the file',
   browser: 'read when the capture browser launches, from the file',
   'httpCapture.routeTerminals': 'read when a terminal spawns, from the file',
@@ -212,7 +210,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 
 /** Leaf paths whose value differs. Arrays compare whole, by value. A section
  *  present on one side only is walked as if empty on the other, so adding
- *  `packMembers.clipboard` reads as that field, not as all of `packMembers`. */
+ *  `packMembers.fileWatcher` reads as that field, not as all of `packMembers`. */
 export function changedConfigPaths(prev: unknown, next: unknown, at: string[] = []): string[][] {
   const walkable = (v: unknown): boolean => isPlainObject(v) || v === undefined
   if ((isPlainObject(prev) || isPlainObject(next)) && walkable(prev) && walkable(next)) {

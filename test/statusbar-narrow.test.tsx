@@ -14,14 +14,14 @@ import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
 import { _resetIssues } from '../src/renderer/src/lib/issues'
 
 const noop = (): void => {}
-function installBridge(): void {
+function installBridge(configured = false): void {
   const named: Record<string, Record<string, unknown>> = {
     capture: { health: async () => ({ verdict: 'healthy', hasRecorded: true, sources: [], lastEventAt: Date.now(), checkedAt: Date.now(), dbErrorTotal: 0, dbErrorFirstAt: null }) },
     events: { getCount: async () => 5, onNewBatch: () => noop },
     ip: { getStatus: async () => ({ safety: 'exposed', externalIP: '203.0.113.9' }), onStatus: () => noop },
     recording: { get: async () => true, onChange: () => noop },
     overlay: { isVisible: async () => false, onVisibilityChanged: () => noop },
-    scope: { getObservationCount: async () => 0, isConfigured: async () => false, getLastRecompute: async () => null },
+    scope: { getObservationCount: async () => 0, isConfigured: async () => configured, getLastRecompute: async () => null },
     project: { active: async () => ({ createdAt: Date.now() - 60_000 }) }
   }
   const area = (name: string): unknown => new Proxy(named[name] ?? {}, {
@@ -44,7 +44,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); width(1024) })
 
-it('keeps the IP and scope words at a narrow width, and sheds the uptime and event count', async () => {
+it('keeps the IP and scope words and the zone at a narrow width, and sheds the uptime and event count', async () => {
   width(600)
   render(<I18nProvider><StatusBar /></I18nProvider>)
   expect(screen.getByTestId('status-bar').getAttribute('data-narrow')).toBe('true')
@@ -52,6 +52,12 @@ it('keeps the IP and scope words at a narrow width, and sheds the uptime and eve
   expect(visibleWord('status-bar-ip-state')).toBeTruthy()
   expect(screen.queryByTestId('statusbar-uptime')).toBeNull()
   expect(screen.queryByTestId('statusbar-event-count')).toBeNull()
+  // Every time on screen is a wall-clock time: the zone stays, as the offset
+  // alone, with the full label as its title and accessible name.
+  const zone = screen.getByTestId('statusbar-zone')
+  expect(visibleWord('statusbar-zone')).toMatch(/^UTC([+-]\d{1,2}(:\d{2})?)?$/)
+  expect(zone.getAttribute('title')).toMatch(/^(UTC|local \(UTC[+-]\d)/)
+  expect(zone.getAttribute('aria-label')).toBe(zone.getAttribute('title'))
 })
 
 it('shows everything at a wide width', async () => {
@@ -61,4 +67,17 @@ it('shows everything at a wide width', async () => {
   await waitFor(() => expect(visibleWord('status-bar-scope-state')).toBe('SCOPE —'))
   expect(screen.getByTestId('statusbar-uptime')).toBeTruthy()
   expect(screen.getByTestId('statusbar-event-count')).toBeTruthy()
+  // The display zone, stated once here rather than on each page's header.
+  expect(visibleWord('statusbar-zone')).toMatch(/^(UTC|local \(UTC[+-]\d)/)
+})
+
+// With rules set and nothing observed the chip used to read "SCOPE OK", while a
+// host unrelated to the scope (which produces no observation by default) could
+// be recorded and listed as out of scope on the Targets tab. The chip says what
+// it knows: the rules are set.
+it('says the scope is set, not that it is OK, when nothing has been observed', async () => {
+  installBridge(true)
+  width(1400)
+  render(<I18nProvider><StatusBar /></I18nProvider>)
+  await waitFor(() => expect(visibleWord('status-bar-scope-state')).toBe('SCOPE SET'))
 })

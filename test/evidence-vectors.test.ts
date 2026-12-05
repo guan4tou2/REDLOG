@@ -16,7 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { initDB, closeDB, getDB } from '../src/core/db/index'
+import { initDB, closeDB, getDB, bindDBEngagement } from '../src/core/db/index'
 import * as events from '../src/core/db/events'
 import * as ops from '../src/core/db/operators'
 import { exportBundle } from '../src/core/bundle-export'
@@ -24,13 +24,12 @@ import { verifyBundleDir } from '../src/core/bundle-verify'
 import { verifyChainFullAsync } from '../src/core/chain-anchor'
 import { BODY_REF_KEYS, VERIFY_EXIT, chainedRowCanonical, type VerifyCategory } from '../src/core/evidence-rules'
 import { BODY_REF_FIELDS } from '../src/core/content-contract'
-import { BODY_REF_FOR } from '../src/core/redact-export'
+import { pythonProvenance } from './helpers/provenance-report'
+import { deliverableInsert, directScope } from './helpers/delivered-fixtures'
+import { BODY_REF_FOR } from '../src/core/delivery/body-refs'
 
 const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
 const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null
-const hasCryptography = python
-  ? spawnSync(python, ['-I', '-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519']).status === 0
-  : false
 const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k, v]) => [v, k])) as Record<number, VerifyCategory>
 const sha = (b: Buffer | string): string => crypto.createHash('sha256').update(b).digest('hex')
 
@@ -42,9 +41,11 @@ function readManifest(dir: string): Record<string, any> {
   return JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
 }
 function writeManifest(dir: string, m: Record<string, unknown>): void {
-  const p = path.join(dir, 'manifest.json')
-  fs.writeFileSync(p, JSON.stringify(m, null, 2))
-  fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(fs.readFileSync(p)) + '\n')
+  writeManifestBytes(dir, JSON.stringify(m, null, 2))
+}
+function writeManifestBytes(dir: string, bytes: Buffer | string): void {
+  fs.writeFileSync(path.join(dir, 'manifest.json'), bytes)
+  fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(bytes) + '\n')
 }
 /** Recompute a file's manifest entry, as anyone holding the bundle can. */
 function relist(dir: string, ...rels: string[]): void {
@@ -87,6 +88,33 @@ function copy(src: string, name: string): string {
   fs.cpSync(src, dst, { recursive: true })
   return dst
 }
+/** The unsigned project's bundle with a `delivery` put into its seal row, which
+ *  is then re-hashed and re-listed as anyone holding the bundle could. `change`
+ *  gives the fields to override on a well-formed version 1 record, or a value to
+ *  put in place of it. */
+function sealWithDelivery(name: string, change: () => unknown): string {
+  const d = copy(B.bundle, name)
+  const list = rows(d)
+  const seal = list.at(-1)!
+  const data = JSON.parse(seal.data)
+  const record = {
+    v: 1, exportId: data.exportId, at: '2026-12-04T00:00:00.000Z', format: 'bundle', destination: 'folder',
+    basis: { chainHead: null, scopeVersion: null, includeOutOfScope: false },
+    result: {
+      delivered: { chained: 1, logged: 0 },
+      withheld: { chained: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }, logged: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 } },
+      redacted: 0, selectedIdsSha256: sha(''), stubIdsSha256: sha('')
+    }
+  }
+  const changed = change()
+  data.delivery = changed !== null && typeof changed === 'object' ? { ...record, ...changed } : changed
+  seal.data = JSON.stringify(data)
+  rehash(seal)
+  writeRows(d, list)
+  relist(d, 'events.jsonl')
+  return d
+}
+
 function rawPubKey(): string {
   return crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64')
 }
@@ -96,10 +124,11 @@ interface Project { dir: string; bundle: string }
 function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; exclude?: string[] }): Project {
   const dir = path.join(root, name)
   fs.mkdirSync(dir, { recursive: true })
-  initDB(dir)
+  initDB(dir); bindDBEngagement('default')
   const op = opts.signed ? 'vec-op' : 'plain-op'
   if (opts.signed) ops.createOperator({ id: op, name: op, token: ops.generateToken(), isPrimary: true })
-  const ins = (type: string, data: Record<string, unknown>, operatorId = op) => events.insertEvent(type, data, { operatorId })!
+  const insertDelivered = deliverableInsert(events.insertEvent)
+  const ins = (type: string, data: Record<string, unknown>, operatorId = op) => insertDelivered(type, data, { operatorId })!
   const put = (rel: string, bytes: Buffer): string => {
     const p = path.join(dir, rel)
     fs.mkdirSync(path.dirname(p), { recursive: true })
@@ -132,7 +161,7 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
   ins('dns', { subtype: 'dns_query', query_name: 'example.test' })
   if (opts.unsignedRow) ins('shell', { subtype: 'command_start', command: 'no key for this operator' }, 'vec-nokey')
   ins('shell', { subtype: 'command_end', command: 'id', exit_code: 0 })
-  const { outDir } = exportBundle('default', {
+  const { outDir } = exportBundle('default', { ...directScope(),
     outRoot: path.join(root, 'out', name),
     includeAgentTranscripts: !opts.exclude,
     excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined
@@ -142,13 +171,11 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
 
 // ── Both verifiers ──────────────────────────────────────────────────────────
 function pythonVerdict(dir: string, flags: string[]): { category: VerifyCategory; out: string } {
-  // Without `cryptography` a signed bundle cannot be checked and fails closed;
-  // both sides then judge the chain alone.
-  const r = spawnSync(python!, ['-I', VERIFIER, ...flags, ...(hasCryptography ? [] : ['--hash-only']), dir], { encoding: 'utf8' })
+  const r = spawnSync(python!, ['-I', VERIFIER, ...flags, dir], { encoding: 'utf8' })
   return { category: CATEGORY_BY_EXIT[r.status ?? -1], out: r.stdout + r.stderr }
 }
 function judge(dir: string, opts: { requireSeal?: boolean } = {}) {
-  const ts = verifyBundleDir(dir, { requireSeal: opts.requireSeal, hashOnly: python !== null && !hasCryptography })
+  const ts = verifyBundleDir(dir, { requireSeal: opts.requireSeal })
   const py = python ? pythonVerdict(dir, opts.requireSeal ? ['--require-seal'] : []) : null
   return { ts, py }
 }
@@ -182,7 +209,7 @@ afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-type Vector = { name: string; expect: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
+type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
 const vectors: Vector[] = [
   { name: 'clean signed', expect: 'verified', build: () => A.bundle,
     check: (ts, py) => {
@@ -334,6 +361,19 @@ const vectors: Vector[] = [
     relist(d, 'events.jsonl')
     return d
   }, check: (ts) => expect(ts.seal).toBe('not-sealed') },
+  { name: 'signed row without its signer key', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'missing-signer')
+    const p = path.join(d, 'operators.json')
+    const operators = JSON.parse(fs.readFileSync(p, 'utf8')) as Array<Record<string, unknown>>
+    fs.writeFileSync(p, JSON.stringify(operators.map((o) => ({ ...o, signerPubKey: null }))))
+    relist(d, 'operators.json')
+    return d
+  } },
+  { name: 'non-attachment file absent while still listed', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'missing-listed-readme')
+    fs.rmSync(path.join(d, 'README.md'))
+    return d
+  } },
   { name: 'wrong key', expect: 'failed', build: () => {
     const d = copy(A.bundle, 'wrong-key')
     const p = path.join(d, 'operators.json')
@@ -357,6 +397,44 @@ const vectors: Vector[] = [
     relist(d, 'events_logged.jsonl')
     return d
   } },
+  { name: 'listed operators.json is a directory', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'operators-directory')
+    const file = path.join(d, 'operators.json')
+    fs.unlinkSync(file)
+    fs.mkdirSync(file)
+    return d
+  } },
+  ...([
+    ['non-JSON manifest', '{'],
+    ['non-UTF-8 manifest', Buffer.from([0xff])],
+    ['array manifest', '[]']
+  ] as const).map(([name, bytes], index): Vector => ({
+    name, expect: 'malformed', build: () => {
+      const d = copy(A.bundle, `malformed-manifest-${index}`)
+      writeManifestBytes(d, bytes)
+      return d
+    },
+    check: (_ts, py) => { if (py) expect(py).toMatch(/^MALFORMED BUNDLE: manifest.json/) }
+  })),
+  ...([
+    { name: 'non-object seal', change: () => ({ seal: 5 }), diagnostic: 'v4 manifest has no valid seal block' },
+    { name: 'non-list omissions', change: () => ({ omittedAttachments: 'x' }), diagnostic: 'v4 manifest has no valid omittedAttachments list' },
+    { name: 'duplicate v4 file entry', change: (m: Record<string, any>) => ({ files: [...m.files, m.files[0]] }), diagnostic: 'v4 manifest file list is malformed' },
+    { name: 'non-list files', change: () => ({ files: 'x' }), diagnostic: 'manifest files must be a list', app: 'sealMismatch' as const }
+  ]).map(({ name, change, diagnostic, app }, index): Vector => ({
+    name, expect: app ?? 'malformed', pythonExpect: 'malformed', build: () => {
+      const d = copy(A.bundle, `malformed-field-${index}`)
+      const m = readManifest(d)
+      writeManifest(d, { ...m, ...change(m) })
+      return d
+    },
+    check: (_ts, py) => { if (py) expect(py.split('\n')[0]).toContain(`MALFORMED BUNDLE: ${diagnostic}`) }
+  })),
+  { name: 'array evidence declaration', expect: 'sealMismatch', build: () => {
+    const d = copy(A.bundle, 'array-evidence')
+    writeManifest(d, { ...readManifest(d), evidence: [] })
+    return d
+  } },
   // Fail closed on what a v4 verifier does not understand.
   { name: 'v4 manifest with a field this verifier does not know', expect: 'malformed', build: () => {
     const d = copy(A.bundle, 'unknown-field')
@@ -368,6 +446,21 @@ const vectors: Vector[] = [
     const m = readManifest(d); m.bundleVersion = 5; writeManifest(d, m)
     return d
   } },
+  // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
+  // 1 is read; another version is not understood, and a record that names
+  // another export or another format is a seal mismatch.
+  { name: 'seal carrying a version 1 delivery record (unsigned, re-hashed)', expect: 'notAuthenticated',
+    build: () => sealWithDelivery('delivery-v1', () => ({})),
+    check: (ts) => expect(ts.seal).toBe('sealed') },
+  { name: 'seal whose delivery record is of an unknown version (unsigned, re-hashed)', expect: 'malformed',
+    build: () => sealWithDelivery('delivery-v2', () => ({ v: 2 })) },
+  { name: 'seal whose delivery record is not an object (unsigned, re-hashed)', expect: 'malformed',
+    build: () => sealWithDelivery('delivery-not-object', () => 'x') },
+  { name: 'seal whose delivery record names another export (unsigned, re-hashed)', expect: 'sealMismatch',
+    build: () => sealWithDelivery('delivery-other-export', () => ({ exportId: 'another-export' })),
+    check: (ts, py) => { expect(ts.problems.join('\n')).toContain('the delivery record names another export'); if (py) expect(py).toContain('the delivery record names another export') } },
+  { name: 'seal whose delivery record is of another format (unsigned, re-hashed)', expect: 'sealMismatch',
+    build: () => sealWithDelivery('delivery-other-format', () => ({ format: 'json' })) },
   { name: 'seal of an unknown seal version (unsigned, re-hashed)', expect: 'malformed', build: () => {
     const d = copy(B.bundle, 'seal-v2')
     const list = rows(d)
@@ -385,10 +478,12 @@ describe('golden evidence vectors: tools/redlog-verify.py and the app agree', ()
     it(v.name, { timeout: 30_000 }, () => {
       const dir = v.build()
       const { ts, py } = judge(dir, { requireSeal: v.requireSeal })
-      const want = python && !hasCryptography && v.expect === 'failed' && /unsigned row|wrong key/.test(v.name) ? ts.category : v.expect
-      expect(ts.category, `${ts.problems.join('\n')}`).toBe(want)
-      expect(ts.exitCode).toBe(VERIFY_EXIT[want])
-      if (py) expect(py.category, py.out).toBe(ts.category)
+      expect(ts.category, `${ts.problems.join('\n')}`).toBe(v.expect)
+      expect(ts.exitCode).toBe(VERIFY_EXIT[v.expect])
+      if (py) expect(py.category, py.out).toBe(v.pythonExpect ?? ts.category)
+      // Receiver provenance (FR-023): the same counts, or none from either
+      // when the verdict came before every row was read.
+      if (py && py.category === ts.category) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
       v.check?.(ts, py?.out ?? '')
     })
   }

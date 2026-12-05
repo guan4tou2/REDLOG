@@ -15,54 +15,81 @@
 
 ## Phase 1 — 釘住今天的行為（只加測試與 gate，不改程式行為）
 
-- [ ] T002 [P] [US5] `test/golden-old-rows.test.ts` 與 `test/fixtures/golden-pre071/`：用目前 main 產生專案 DB 與 bundle，涵蓋 api、spool、行程內、logged、`_raw`、`_clock_anomaly`、`_source_time_rejected`、sanitized、projection 各種列。斷言：
+- [x] T002 [P] [US5] `test/golden-old-rows.test.ts` 與 `test/fixtures/golden-pre071/`：用目前 main 產生專案 DB 與 bundle，涵蓋 api、spool、行程內、logged、`_raw`、`_clock_anomaly`、`_source_time_rejected`、sanitized、projection 各種列。斷言：
   - 列的位元組與雜湊不變；
   - 開啟與寫入新列後，舊列的 UPDATE 數為 0；
   - app 內驗證與 `redlog-verify.py` 的輸出不變；
   - 舊列匯出的 `events.jsonl` 逐位元組相同。
-- [ ] T003 [P] [US5] `test/api-events-legacy-mapping.test.ts`：表格驅動，列出 `/api/events` 每種情況今天的狀態碼與主體：accepted、2 秒去重、late chunk 去重、ingest 內跨專案、標頭 pin、paused、unrecorded、plumbing、政策 403、`marker`／`amended` 403、400、401、503、heartbeat。
-- [ ] T004 [P] [US6] `test/legacy-producer-decisions.test.ts`：對 mock 伺服器記錄 shell、relay、mitm、pcap-agent、pcap-capture、c2、PowerShell sender 對每種回應的反應（01-F1 的表，依實測更正：relay 只重試網路錯誤、不重試 5xx；pcap-capture 不檢查 POST 結果）。已知缺陷以 `it.fails` 標示。（在 PR #716 中，未合併前不勾）
-- [ ] T005 [P] `test/hash-input-pin.test.ts`：釘住 `insertChainedEvent`、`chain-anchor.canonicalHashPayload`、`redlog-verify._rebuild_shapes` 的鍵集合，以及 `PRAGMA synchronous`：寫入連線在寫入後為 FULL（2），含新專案、重開、切換專案；唯讀連線與匯出 worker 的唯讀連線維持 NORMAL（1）。（Q6 已答覆並實作：Phase 1 時這裡釘的是 NORMAL。）（在 PR #716 中，未合併前不勾）
-- [ ] T006 [P] `test/single-ingest-door.test.ts`：掃描 `src/**` 中的 `insertEvent(`，基準值 31（#716 量得），只能下降（ratchet；形式同 `test/mutation-guard.test.ts`），取代 `test/canonical-ingest-sources.test.ts` 的檔案清單。
-- [ ] T007 [P] [US4] RED：`test/spool-bypass.test.ts`。spool 檔放 `agent_type: system`／`recording_resumed`，今天會寫出 chained 列。以 `it.fails` 標示，Phase 2 翻正。
-- [ ] T008 [P] [US2] RED：`test/pause-boundary-spool.test.ts`。(a) 暫停中當掉後重放會寫入；(b) 暫停前的 `command_end` 被永久卡住。以 `it.fails` 標示。
+- [x] T003 [P] [US5] `test/api-events-legacy-mapping.test.ts`：表格驅動，列出 `/api/events` 每種情況今天的狀態碼與主體：accepted、2 秒去重、late chunk 去重、ingest 內跨專案、標頭 pin、paused、unrecorded、plumbing、政策 403、`marker`／`amended` 403、400、401、503、heartbeat。
+- [x] T004 [P] [US6] `test/legacy-producer-decisions.test.ts`：對 mock 伺服器記錄 shell、relay、mitm、pcap-agent、pcap-capture、c2、PowerShell sender 對每種回應的反應（01-F1 的表，依實測更正：relay 只重試網路錯誤、不重試 5xx；pcap-capture 不檢查 POST 結果）。已知缺陷以 `it.fails` 標示。（在 PR #716 中，未合併前不勾）
+- [x] T005 [P] `test/hash-input-pin.test.ts`：釘住 `insertChainedEvent`、`chain-anchor.canonicalHashPayload`、`redlog-verify._rebuild_shapes` 的鍵集合，以及 `PRAGMA synchronous`：寫入連線在寫入後為 FULL（2），含新專案、重開、切換專案；唯讀連線與匯出 worker 的唯讀連線維持 NORMAL（1）。（Q6 已答覆並實作：Phase 1 時這裡釘的是 NORMAL。）（在 PR #716 中，未合併前不勾）
+- [x] T006 [P] `test/single-ingest-door.test.ts`：掃描 `src/**` 中的 `insertEvent(`，基準值 30（#716 量得 31，其後降為 30），只能下降（ratchet；形式同 `test/mutation-guard.test.ts`），取代 `test/canonical-ingest-sources.test.ts` 的檔案清單。
+- [x] T007 [P] [US4] RED：`test/spool-bypass.test.ts`。spool 檔放 `agent_type: system`／`recording_resumed`，今天會寫出 chained 列。以 `it.fails` 標示，Phase 2 翻正。
+- [x] T008 [P] [US2] RED：`test/pause-boundary-spool.test.ts`。(a) 暫停中當掉後重放會寫入；(b) 暫停前的 `command_end` 被永久卡住。以 `it.fails` 標示。
 - **Gate**：五道 gate 全綠；新測試在三個平台的 unit leg 都有執行，或計為 `not-run` 並附原因。
 
 ## Phase 2 — 封住交接旁路、修正暫停判斷（不改協定）
 
-- [ ] T010 [US4] 種類政策表以來源類別為鍵（`external-event-policy.ts`），舊 spool 重放也經過它；違反的檔移入 `quarantine`（`kind-not-allowed`）。T007 翻正。
-- [ ] T011 [US3] `spool-replay.ts`：拆開 `invalid`（隔離，檔名帶原因並附 `.why`）與 `failed`（留在原處退避重試）；隔離與拒收寫 chained `system.capture_gap`。先 RED。
-- [ ] T012 [P] [US3] 既有的 `.bad` 與 `.unattributed` 一次移入隔離區（`legacy-bad`、`no-project`）；#255 的卡片改讀隔離區，語意不變。
-- [ ] T013 [P] 開專案時的排空改為有界切片、在背景進行（`main/index.ts:968`），測試沿用 `spool-drain-slices` 的形式。
-- [ ] T014 [P] `active-identity.json` 改原子寫入（`main/index.ts:378-383`），加入讀到半寫內容的測試。
-- [ ] T015 [US2] （修訂 2026-11-13，見 spec US2 與 FR-082/083）`recordedPauses()`／`stateAt(t)` 只讀已記錄的暫停區間 `[暫停, 恢復)`（沒有恢復紀錄的暫停：本次開啟前開始的在重開時結束，之後開始的結束時間未知、排空延後），只給交接目錄用；`command_end` 另依起點與跨越規則判斷；暫停／恢復列寫入失敗時重試：暫停中不排空；暫停結束後，可用來源時間落在已記錄區間內的檔拒絕為 `paused`，其餘寫入，交接檔不再經過 `ingest.ts:160-168` 的延遲閘門。即時入口維持今天依收到時間的判斷（含該閘門）。T008 翻正，並加入 property test（T022 的雛形）。
-- [ ] T016 [US2] 修訂 Spec 002 FR-007（暫停時不再保留檔案），與 T015 同一個 PR。
+- [x] T010 [US4] 種類政策表以來源類別為鍵（`external-event-policy.ts`），舊 spool 重放也經過它；違反的檔移入 `quarantine`（`kind-not-allowed`）。T007 翻正。
+- [x] T011 [US3] `spool-replay.ts`：拆開 `invalid`（隔離，檔名帶原因並附 `.why`）與 `failed`（留在原處退避重試）；隔離與拒收寫 chained `system.capture_gap`。先 RED。
+- [x] T012 [P] [US3] 既有的 `.bad` 與 `.unattributed` 一次移入隔離區（`legacy-bad`、`no-project`）；#255 的卡片改讀隔離區，語意不變。
+- [x] T013 [P] 開專案時的排空改為有界切片、在背景進行（`main/index.ts:968`），測試沿用 `spool-drain-slices` 的形式。
+- [x] T014 [P] `active-identity.json` 改原子寫入（`main/index.ts:378-383`），加入讀到半寫內容的測試。
+- [x] T015 [US2] （修訂 2026-11-13，見 spec US2 與 FR-082/083）`recordedPauses()`／`stateAt(t)` 只讀已記錄的暫停區間 `[暫停, 恢復)`（沒有恢復紀錄的暫停：本次開啟前開始的在重開時結束，之後開始的結束時間未知、排空延後），只給交接目錄用；`command_end` 另依起點與跨越規則判斷；暫停／恢復列寫入失敗時重試：暫停中不排空；暫停結束後，可用來源時間落在已記錄區間內的檔拒絕為 `paused`，其餘寫入，交接檔不再經過 `ingest.ts:160-168` 的延遲閘門。即時入口維持今天依收到時間的判斷（含該閘門）。T008 翻正，並加入 property test（T022 的雛形）。
+- [x] T016 [US2] 修訂 Spec 002 FR-007（暫停時不再保留檔案），與 T015 同一個 PR。
 - **Gate**：五道 gate；T002、T003 不變。
 
 ## Phase 3 — 核心蓋章（階段 1）與單一入口
 
-- [ ] T020 [US1] 先 RED：`test/ingest-stamp.test.ts`。驗證 `_ingest` 的鍵、覆寫呼叫端給的值、移除保留鍵並記入 `stripped`、只含允許的型別、大小上限（FR-005、FR-006）；`rules` 的有界形式（至多 3 項、`+<n>`）與 `rules_partial` 在最壞情況仍不超過 512 bytes（Spec 075 FR-059 的消費者，075 T091 填值）。
-- [ ] T021 [US1] 實作 `src/core/ingest/stamp.ts`。engagement 由綁定 DB 決定，`'default'` 不再出現；沒有綁定 DB 時拋錯，對應 `retry`／`no-project`（FR-007）。
-- [ ] T022 [P] [US2] 暫停 property test 完整版（至少 10,000 組；SC-005，依 2026-11-13 修訂的規則：暫停期間收到的列為 0；交接檔可用來源時間落在已記錄區間內的列為 0；暫停前的交接項目在暫停結束後寫入）。
-- [ ] T023 [US1] 先 RED：`test/target-via.test.ts`（O11）。驗證 explicit、extracted、command、terminal-last、none 五種，跨重啟一致，不套用全域目前目標。
-- [ ] T024 [US1] 建立 `terminal_targets` 表，寫入路徑在 commit 交易內同步寫入；**不在本規格回填**：含 071 之前事件的專案，在 Spec 074 的回填完成前不套用 `terminal-last`、寫 `none`（FR-010），先 RED 斷言這一點；回填由 074 T052 實作。`command` 的承接改從持久資料查；移除 `ingest.ts:251-255` 的自動套用（app 內操作依 O16）。Spec 072 T043（`identity.target`）同一個 PR。
-- [ ] T025 [P] [US1] `_ingest.terminal` 單一正規值；`causes-resolver.ts:83` 與 `event-write.ts:479` 改讀同一個函式（FR-011）。
+- [x] T020 [US1] 先 RED：`test/ingest-stamp.test.ts`。驗證 `_ingest` 的鍵、覆寫呼叫端給的值、移除保留鍵並記入 `stripped`、只含允許的型別、大小上限（FR-005、FR-006）；`rules` 的有界形式（至多 3 項、`+<n>`）與 `rules_partial` 在最壞情況仍不超過 512 bytes（Spec 075 FR-059 的消費者，075 T091 填值）。
+- [x] T021 [US1] 實作 `src/core/ingest/stamp.ts`。engagement 由綁定 DB 決定，`'default'` 不再出現；沒有綁定 DB 時拋錯，對應 `retry`／`no-project`（FR-007）。
+  - 2026-11-14 對帳（PR #765）：`engagementForWrite`（`stamp.ts`）在綁定 DB 時一律用它，兩個層的寫入都走它；都沒有綁定也沒有呼叫端的名稱時拋 `no-project`（`test/ingest-stamp.test.ts` 的「nothing bound and no engagement named」）。未達成兩處：(1) 沒有綁定 DB 時，若呼叫端帶了 engagement 仍照用，而不是拋錯（同檔 `KNOWN GAP (FR-007 / T021)`，2026-11-13 決定暫時寬鬆）；(2) 專案目錄沒有 `config.yaml` 時，`readConfig` 回 `defaults()`（`src/core/config.ts:415`、`DEFAULT_CONFIG.engagement.id = 'default'`），`main/index.ts:814` 把它綁定，新列因此寫在 `default` 引擎下（`test/config-invalid-file.test.ts` 釘住「absent 回預設值」）。
+  - 2026-11-15：兩處都已處理（FR-007 修訂註記）。(2) 沒有 engagement id、為空或為 `default` 的設定，`readConfig`／`loadConfig` 以專案目錄名（專案 id）作為 engagement；交接檔名為 `default` 的進 `no-project` 隔離區（`test/engagement-is-the-project.test.ts`，含兩個無設定專案的交接檔不再互相歸屬的重現）。(1) 不改行為、在 FR-007 明示排除：唯一的正式 `initDB` 在同一同步區塊內綁定，未綁定的 DB 只在測試與工具中；`test/ingest-stamp.test.ts` 的 KNOWN GAP 改為陳述這個事實，並以「every production open binds the database it opens」釘住。
+- [x] T022 [P] [US2] 暫停 property test 完整版（至少 10,000 組；SC-005，依 2026-11-13 修訂的規則：暫停期間收到的列為 0；交接檔可用來源時間落在已記錄區間內的列為 0；暫停前的交接項目在暫停結束後寫入）。
+- [x] T023 [US1] 先 RED：`test/target-via.test.ts`（O11）。驗證 explicit、operator-selected（O16）、extracted、command、none 五種（沒有主機的列與背景輸出所屬指令沒有目標者為 none；沒帶目標的 `/api/marker` 標記與自動截圖為 none），跨重啟一致，不套用全域目前目標。
+- [x] T024 [US1] 移除 `ingest.ts` 的自動套用（`activeTarget` 與 `ACTIVE_TARGET_FALLBACK_TYPES` 整張表刪除）；app 內操作（標記對話框、HUD 標記、手動截圖、加入的檔案）依 O16 帶入所選目標；每筆新列寫 `_ingest.target_via`。沒有 `terminal_targets` 表（DECISIONS 2026-11-15 §7）。`command` 的承接改從持久資料查已做（2026-11-15，見 T032 的註記）。Spec 072 T043 同一個 PR。
+  - 2026-11-15：所選目標取自主行程中已套用到開啟中專案的設定（`config-apply.ts` 的 `applied()`，經 `IpcContext.getSelectedTarget()`），不另讀檔；切換目標後的下一個操作就是新的目標，沒有專案開著或套用的是別的專案時沒有目標。來源在資料裡自己填的 `target_via` 不被採用；舊入口不能寫 `operator-selected`（記為 `explicit`）。推導列沿用來源列的目標時也沿用它的 `target_via`，偵測器自己指名的主機記 `explicit`。測試：`test/target-via.test.ts`、`test/target-via-in-app.test.ts`、`test/target-via-screenshot.test.ts`、`test/config-apply.test.ts`（所選目標）、`test/ingest-restart-equivalence.test.ts`（`sc003` 比對 `target_via`）。HUD 標記與截圖快捷鍵在 `main/index.ts`，以原始碼比對與相同的寫入形狀涵蓋，沒有經過視窗。
+- [x] T025 [P] [US1] `_ingest.terminal` 單一正規值；`causes-resolver.ts:83` 與 `event-write.ts:479` 改讀同一個函式（FR-011）。
+  - 函式在 `src/core/ingest/terminal.ts`（`terminalIdentity`、讀已存列的 `rowTerminal`）；`ingest.ts` 的 cast 範圍與輸出尾段也改讀它。`test/ingest-terminal-identity.test.ts`。
+  - 正規形式：存入的形式（JSON 字串的 UTF-8）在 128 bytes 以內就原樣保留；超過時取在字元邊界切下的前綴、`#`、整個 id 的 UTF-8 位元組 sha256 前 16 個 hex，總長仍在 128 bytes 內。不同的 id 不會合併。值是送出者自己的，不是接收端判定的。
+  - 未改：讀已存列做投影、匯出與查詢的 `activity-projection.ts:59`、`operation-pair-key.ts:9`、`export-attachments.ts:182,198,209`、`event-queries.ts:1217`（只讀 `data.terminalId`），屬 Spec 074 的讀者；`api-server.ts:682` 與 `ipc/terminal.ts:44,71,106` 只檢查已存列有沒有終端機 id；`main/terminal-manager.ts:199,225` 在 core 之外，只處理內建終端機自己送的 `terminalId`。
 - [ ] T026 [P] 帶 `_ingest` 的列，其存取與信任判斷改讀 `_ingest.producer`：`/api/terminal/replay`、`ipc/terminal.ts` 的 castPath（FR-012）。
+  - 已做：castPath 只取 `_ingest.producer` 為 `in-process` 的 session 列（沒有 `_ingest` 的舊列照舊讀 `data.source`），涵蓋 `/api/terminal/replay`、IPC 的 `terminal:replay`、`replaySession`、`replayAtTime` 與重開時的孤兒復原（`src/core/ingest/builtin-terminal.ts`，`test/builtin-terminal-producer.test.ts`）。
+  - 未做：replay 對 `command_end` 的判斷、`ingest.ts` 的 cast 範圍、`terminal-manager.ts` 的 lifecycle 仍讀 `data.source`。pane 內的 hook 用共用 token 經 API 送指令列，蓋章的 producer 是 `legacy`，分不出內建終端機；要等 T044 給它自己的憑證。
 - [ ] T027 分層規則 D10（O8，FR-113）：**不在本 Phase**。它與 Spec 072 T040 是同一個 PR：先 RED，pcap-capture 與 c2 的種類由 plugin 憑證寫入時進 logged；`classifyTier` 改呼叫 072 的 `tierFor`；項目寫進 072 的 `TIER_CHANGES`。072 落地前，本規格的 Phase 3 照今天的 `classifyTier` 出貨。
-- [ ] T030 [US1] 所有入口都蓋章：api、spool、行程內、derived；`session_start` 帶 `_ingest`。重新記錄 `ingest-golden` 的摘要，commit 訊息說明「新列的證據內容改變」。
-- [ ] T031 [P] [US5] 新列的 golden 向量 `test/fixtures/provenance-vectors/`，兩個 verifier 都要接受。
+- [x] T030 [US1] 所有入口都蓋章：api、spool、行程內、derived；`session_start` 帶 `_ingest`。重新記錄 `ingest-golden` 的摘要，commit 訊息說明「新列的證據內容改變」。（本階段的 api 入口是 `legacy-api`；契約 1 的 `api`／`handoff` 在 Phase 5。）
+- [x] T031 [P] [US5] 新列的 golden 向量 `test/fixtures/provenance-vectors/`，兩個 verifier 都要接受。
 - [ ] T032 [US1] 重啟等價測試：即時、中途重啟、全部經交接，三者一致（SC-003）。
+  - 測試在 `test/ingest-restart-equivalence.test.ts`：即時與全部經交接、即時與在兩個指令之間重啟，SC-003 的欄位一致。
+  - 2026-11-15：在一個指令的起訖之間、或在宣告 `late_output` 的結束列與它的背景輸出之間重啟，現在與即時相同。記憶體中的 map 仍是快速路徑；查不到時以同一個鍵（開啟中專案內、原樣送來的 `command_id` 字串，不修剪、不收 `commandId`；HTTP 為 `flow_id`）讀已存的列（`src/core/db/stored-links.ts`，索引 `idx_events_shell_command` 與只含 final 的 `idx_events_shell_command_final`），兩邊對旗標的判斷都只認 JSON 的 `true`，被拒收（暫停、未記錄、重複）的列不改變記憶體中的連結（與已存的列一致），兩個 late-output 表合併成一個、整筆一起淘汰。在這些條件下，帶 `command_id` 的指令，答案與記憶體未遺失時相同（例外：沒有 `command_id` 的指令只以記憶體中的終端機鍵——終端機＋pid＋指令文字——配對，即時有連結、重啟後沒有；終端機鍵與 cwd 提示一樣在列到達時就結算，不等 commit）：結束列的 `_causes`、背景輸出的 `_causes` 與 `target_id`（指令被歸入的目標，不是全域目前目標）、重送的結束列與 `final` 之後的輸出不再連結、重送的輸出（同指令同 `seq`）仍只保留一次。HTTP 的回應在請求與回應之間重啟時原本也失去 `_causes`（同一個形狀），一併處理。測試：`test/ingest-restart-equivalence.test.ts`（含經交接、另一專案、重送）、`test/stored-links-equivalence.test.ts`（逐案比對即時與每個重啟點：淘汰、暫停拒收、非布林旗標、id 形狀、同 id 多輪、`default` 與專案 id 兩種 engagement）與 `test/stored-links.test.ts`（記憶體命中不多跑語句；不屬於任何開啟中指令的輸出，第 2、100、1,000 筆的工作量相同）。原 KNOWN GAP 標成 O18 是誤標：O18 是把指令 id 帶給子行程（`REDLOG_COMMAND_ID`）與流量歸屬，不是指令自己各列之間的連結。
+  - 未成立，所以不勾（`_ingest.target_via` 已於 T023／T024 寫入，`sc003` 也比對它）：沒有 `command_id` 的指令（外部 agent）仍只以記憶體中的終端機＋pid＋指令文字配對，重啟後其結束列不帶 `_causes`；檔案事件的 `related_commands` 提示與 socket 的流量歸屬（O18）也只在記憶體。
 - [ ] T033 [US1] FTS 排除 `$._ingest`。只替換 trigger、不重建；用 10 萬列的 fixture 斷言開啟時沒有重建（FR-025）。
-- [ ] T034 [P] 檢查 064 的 contract coverage 與其他依 `data` 鍵集合判斷的讀者（plan「其他讀者」），斷言隨變更一起修改。
-- [ ] T035 [US1] `chain-anchor.ts` 與 `redlog-verify.py` 新增來源狀態報告（已證明、自述、無法判斷；FR-022–024）；用共用向量斷言兩者一致；結束碼不變。
-- [ ] T036 [US1] 入口等價測試（FR-093）。
-- [ ] T037 遷移 31 處直接呼叫（下列分組依起草時的清單；確切位置以 T006 量得的清單為準），每個 PR 只遷移一個檔案群，T006 的基準值逐次下降；與 Spec 072 T045（型別化入口）同一批：
-  - [ ] T037a `main/index.ts`（11 處）
-  - [ ] T037b `retention.ts`（5）
+  - 2026-11-14 對帳（PR #765）：`db/index.ts:443-459` 只替換兩個 insert trigger，`test/fts-excludes-ingest.test.ts` 斷言以舊 trigger 建立的專案開啟時沒有重建語句、索引列數與每列 token 大小不變、新列找不到 stamp 的字。未達成：該測試只用 80 列（檔頭：10 萬列的量測留給 T091／CI），沒有 10 萬列的 fixture。
+- [x] T034 [P] 檢查 064 的 contract coverage 與其他依 `data` 鍵集合判斷的讀者（plan「其他讀者」），斷言隨變更一起修改。
+- [x] T035 [US1] `bundle-verify.ts` 與 `redlog-verify.py` 新增來源狀態報告（已證明、自述、無法判斷；FR-022–024）；用共用向量斷言兩者一致；結束碼不變。
+  - 檔名更正：規則在 `src/core/evidence-rules.ts` 的 `receiverProvenance`，app 端由 `bundle-verify.ts` 呼叫（`BundleVerdict.provenance`），Python 端是 `redlog-verify.py` 的 `receiver_provenance`。FR-023 的「app 內驗證」在本規格指 bundle 驗證（plan「修訂 G」的 app 判定 `malformed` 即 `bundle-verify.ts`），共用向量也是 bundle；`chain-anchor.ts` 的 Integrity 全鏈驗證不回報、未修改。
+  - 規則（規格未言明處取保守讀法）：戳記只在已檢查的雜湊下算數（logged 列、匯出宣告為 transformed 的列至多為自述；transformed 的 `session_start` 不證明其 session 的任何列）；只有 chained 的 `system.session_start` 算 session 起點（寫入端從不把它放進 logged 層）；同一 session 有多個起點時須全部帶 `_ingest`；與列的順序無關；`_ingest` 不是物件不算戳記。logged 列只分自述與無法判斷，另計自述中帶戳記的數目（`stamped`），報告寫「not protected row by row」。
+  - 報告：`redlog-verify.py` 的人讀報告在 Logged tier 之後多一段 `Receiver stamp`（該工具沒有機器可讀輸出）；驗證在讀完所有列之前就結束時（例如 CHAIN BROKEN）不報，app 端為 `provenance: null`。判定與結束碼不變：每個既有向量的 category 與結束碼照舊，`golden-pre071/expected.json` 只多了 `provenance` 欄位與報告的五行。
+  - 測試：`test/receiver-provenance.test.ts` 與 `test/fixtures/provenance-rule-vectors.json`（16 個情形，兩個 verifier 同一檔案；`REDLOG_TEST_PYTHONS` 可指定多個直譯器，本機以 3.9.6、3.11、3.15 跑過）；`test/provenance-report.test.ts`（以 golden-pre071 專案加上三個 session，經七種匯出路徑：整個專案、時間範圍、全部列的選取、目前結果、搜尋、一個 activity、一個來源 session，兩個 verifier 的數目一致；chained 列改 `_ingest` 由雜湊抓到且不報數目；logged 列加 `_ingest` 由 logged digest 抓到且不算已證明）；`evidence-vectors`、`provenance-vectors`、`depth-vectors`、`golden-old-rows` 斷言兩者數目一致；`test/bundle-readme-rows.test.ts` 以規則向量檢查 README 的三種狀態。
+  - 已知限制（未在本任務修改）：搜尋、Activity 頁的目前結果（`excludeHousekeeping`，`HOUSEKEEPING_SQL` 含 `system.session_start`）、一個 activity、一個來源 session 的 bundle 不含 `session_start`，所有列都是「無法判斷」；報告與 README 都寫明這是選取匯出的結果。T010 之前來源可能寫入帶偽造 `_ingest` 的 `session_start`；要把 FR-022 收緊為「該 session 第一筆 chained 列是帶 `_ingest` 的 `session_start`」需修改規格。
+- [x] T036 [US1] 入口等價測試（FR-093）。
+  - 測試在 `test/ingest-door-equivalence.test.ts`，比對 in-process、legacy-api、legacy-handoff。
+  - 現在成立（擁有者 2026-11-15 的裁定，DECISIONS §5）：除 FR-093 的欄位與明示的例外 `_ingest.producer`（`in-process`／`legacy`／`legacy-handoff`，由入口與憑證決定，測試斷言各入口的值）外，三個入口寫出的列逐欄相同。`source`、`mapper` 兩欄新列不再寫（NULL；欄位與舊列不動，`idx_events_source_ts` 也留著）；交接列 data 不再帶 `recovered_from_spool`（雜湊內，已不存在於新列），時間軸的 📮 徽章改讀 `_ingest.door`（`legacy-handoff`、`handoff`），舊列失去徽章、不同時讀舊鍵（`test/timeline-badges.test.ts`）。
+  - 已修正：交接檔原本不讀 body 的 `target_id`，而 `pcap-agent.py` 在 POST 失敗時會整筆交接帶它的項目；現在兩個入口以同一個函式讀它（`src/core/ingest/body-target.ts`）。
+- [x] T03A [US1] 寫入端限制 `data` 的深度（FR-097，DECISIONS 2026-11-14 §1、§2 與其後續，plan D13）。每一項都有測試：`MAX_DATA_DEPTH = 64`；第 64 層含容器或為標記形狀的容器換成 `{"_collapsed": <JSON 文字>}`，`_ingest.collapsed` 計數；`restoreDataDepth` 只憑存入的列還原，字串不是 JSON 的包裝原樣保留；兩層、每個入口（含 API）；第 1–63 層與第 64 層的葉容器原樣（同一個物件、`JSON.stringify` 的位元組、無 `collapsed`）；對 JSON 能表達的值存入不超過 64 層，例外（Buffer、`toJSON`）有測試；`jsonText` 超過一百萬層拋 `RangeError`，AI tailer 把這樣的工具輸入存成只有鍵名、標 `tool_input_too_deep`，其後的回合照常記錄；界限之前把來源欄位轉成文字、鍵或數字的每一處經 `field-text.ts`（plan D13 的呼叫點表；七個欄位 × 三種形狀經 API 與交接檔）；寫入後的步驟隔離：失敗時列已存、API 201、其後步驟照跑、記為 pipeline 警告且判定不變；整個本體或交接檔超過十萬層時解析前拒絕（API 413 與 `reason`、交接檔隔離），寫缺口列；API 的缺口每分鐘一列、專案關閉前寫出、暫停時為 intentional；`operator-pii.ts` 的樣式在子行程中以 20 MB 驗證線性（含以引號、換行、反斜線開頭的識別字），且不越過字界與路徑段；bundle README 的讀法與範例由程式產生的結果驗證；兩個 verifier 不變。
+  - 程式：`src/core/ingest/depth.ts`（`boundDataDepth`、`restoreDataDepth`、`jsonStringify`；容器文字以明確堆疊寫出，`toJSON` 收到所在的鍵，沿路複製保留原型與自有 `__proto__` 鍵，循環以 Brent 法偵測）；`event-write.ts` 兩層在加上 `_ingest` 時套用；`stamp.ts` 的 `collapsed`；`api-server.ts` 事件路由 `readJsonObject(..., { depthGate: false })`、`api-request.ts` `parseJsonObjectBody` 的 `depthGate`；`tailer-host.ts` 的 `deepRedactStrings` 改為不遞迴、大小檢查改用 `jsonStringify`；`operator-pii.ts` 的樣式在任何跳脫層數都相符。
+  - 測試：`test/ingest-depth-bound.test.ts`（規則的邊界、`["[1]",[1]]` 等無法以數目區分的情形、來源的標記形狀物件在 63／64／包裝內、`JSON.stringify` 的特殊值與 `toJSON` 的鍵、原型、`__proto__`、循環、100,000 層、只用存入列還原的 property test、兩層與各寫入方式、去重、FTS 與其跳脫序列的限制、app 的 chain verifier）、`test/ingest-depth-doors.test.ts`（API 在 63／64／65／1,000／100,000 層與 5,000 層的 `params.body_json`、20 MiB 上限、交接目錄、兩個入口的重送去重）、`test/ingest-door-equivalence.test.ts`（過深項目在三個入口等價）、`test/api-route-guards.test.ts`（其他路由 10,000 層仍回 400）、`test/ingest-depth-tailer.test.ts`（80、40,000、100,000 層的 AI 工具輸入與其後一輪）、`test/tailer-redact-iterative.test.ts`（與舊的遞迴版本逐項相同）、`test/operator-pii.test.ts`（三種跳脫層數）、`test/depth-vectors.test.ts` 與 `test/fixtures/depth-vectors/`。`provenance-vectors`、`golden-pre071`、`ingest-golden` 未重錄。
+  - 本任務之外仍會遺失過深觀察的地方（plan D13）：mitm addon 自己的 `json.loads`（Python 3.9 約 1,000 層 `RecursionError`，未驗證於 mitmproxy 內附的 Python）；AI 工具輸入超過 100 KiB 時只存鍵名（`MAX_FULL_BYTES`）；Codex adapter 的 `JSON.stringify(payload.output)` 在 Node 約 6,100 層時被吞掉；收到非 2xx 就丟棄的來源（`c2-tailers/follow.js`、`pcap-capture.js`、`redlog-relay.py`）。
+- [ ] T037 遷移 30 處直接呼叫（下列分組依起草時的清單；確切位置以 T006 量得的清單為準），每個 PR 只遷移一個檔案群，T006 的基準值逐次下降。Spec 072 T045（型別化入口）在本任務之後（`specs/README.md` 的跨規格順序；072 的登記表尚不存在）：
+  - 2026-11-15 前置（不改 `src/`）：`test/single-ingest-door.test.ts` 改為逐檔、要求完全相等的兩張表（直接呼叫 30 處、旁邊手寫的 `eventBus.publish` 25 處），各檔案群只把自己的項目改成 0；`test/in-process-door-equivalence.test.ts` 對 30 處的每一種列以兩種方式寫入並逐位元組比對（57 個案例，全部相同）。遷移的做法：一律走現有的 `ingestEvent`／`ingest`，只帶既有選項，不帶 `derived`；同一個 PR 刪掉旁邊手寫的發布；loot 與標記修訂帶 `inheritsVia`；scope 重算的三列在交易內，需要「一起寫入、交易成功後才發布」的函式。`session_start`、`opsec_airgap`、`anchor_failed` 今天不發布，遷移後各發布一次。
+  - 逐處的清單、規則與各組要注意的事在 plan「T037 遷移清單（2026-11-15 盤點）」。進度（2026-11-15）：T037b（#803）與 T037d（#802）已合併，直接呼叫剩 18 處（`main/index.ts` 10、`scope-recompute-run.ts` 3、T037e 的五個檔各 1）；T037a、T037c、T037e 未開始。
+  - [ ] T037a `main/index.ts`（10 處）
+  - [x] T037b `retention.ts`（5）
   - [ ] T037c `scope-recompute-run.ts`（3）
-  - [ ] T037d [P] `update-anchor.ts`（2）、`chain-anchor.ts`、`export-direct-bundle.ts`、`bundle-export.ts`、`sanitize.ts`
+  - [x] T037d [P] `update-anchor.ts`（2）、`chain-anchor.ts`、`export-direct-bundle.ts`、`bundle-export.ts`、`sanitize.ts`
   - [ ] T037e [P] `loot-detector.ts`、`alert/surface.ts`、`marker-amend.ts`、`ipc/markers.ts`、`ipc/plugins.ts`
-- [ ] T038 `insertEvent` 的內部閘門改為丟錯；commit 原語不再回傳 null（FR-095），改為回傳 `CommitReceipt`（FR-096，先 RED：每次 commit 一個遞增的 `seq`、rowid 水位正確、沒有任何列或表多出欄位）；T006 的基準值歸 0。Spec 074 T023 的過渡包裝在此被取代。
+- [ ] T038 `insertEvent` 的內部閘門改為丟錯；commit 原語不再回傳 null（FR-095）；T006 的基準值歸 0。2 秒去重是正常的政策結果，不是錯誤：先從 `insertEvent` 拆成入口在 commit 前呼叫的讀取，再改丟錯。
+  > **Superseded（2026-11-15，DECISIONS 2026-11-15 §9）**：`CommitReceipt`（FR-096）不在本任務做。它目前沒有讀者；擁有者決定延到 Spec 074，由 074 T023 在 commit 原語中直接產生，與第一個讀者一起落地。
 - [ ] T039 修訂 Spec 003（Verified）FR-004（不再允許例外），與 T038 同一個 PR。
 - **Gate**：五道 gate；T002 不變；T006 為 0；ubuntu e2e 全綠（capture 相關的 spec 在 PR 前於本機逐一執行）。
 
@@ -160,7 +187,7 @@
 ## Dependencies & Execution Order
 
 - 依序：Phase 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8。跨 071–075 的順序只寫在 [specs/README.md](../README.md)「071–075 的跨規格順序」。
-- 依賴兄弟規格的任務（其餘任務都不等它們）：T027 ＝ 072 T040（同 PR）；T024 與 072 T043 同 PR，回填在 074 T052；T060 的狀態值在 075 Phase 2 之後才非 `unknown`；T075 與 073 T060／T061 配對；T041 的帳本接線在 073 T076。
+- 依賴兄弟規格的任務（其餘任務都不等它們）：T027 ＝ 072 T040（同 PR）；T024 與 072 T043 同 PR；T060 的狀態值在 075 Phase 2 之後才非 `unknown`；T075 與 073 T060／T061 配對；T041 的帳本接線在 073 T076。
 - 可平行的範圍：Phase 1 的全部任務；T022、T025、T026 與 T031–T036 互相平行；Phase 6 的 T072、T076–T079 在 T070 完成後平行。
 - T037 一次只遷移一個檔案群（`main/index.ts` 同時只能有一人修改，DESIGN-project-runtime §4）。
 

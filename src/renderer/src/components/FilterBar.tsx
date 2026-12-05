@@ -1,4 +1,4 @@
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
 import { useState, useRef, useEffect } from 'react'
 import { Filter, X, ChevronDown } from 'lucide-react'
 import { TimeRangeFields } from './TimeRangeFields'
@@ -30,7 +30,7 @@ export function FilterBar(): JSX.Element | null {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-controls="filter-bar-panel"
-          className="flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors"
+          className={`flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors ${HIT_AREA}`}
           title={t('filter.title')}
         >
           <Filter size={12} strokeWidth={1.5} />
@@ -60,9 +60,9 @@ export function FilterBar(): JSX.Element | null {
           <button
             onClick={() => setInScopeOnly(!filter.inScopeOnly)}
             aria-pressed={filter.inScopeOnly}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.inScopeOnly
-                ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
             }`}
             title={t('filter.inScopeHint')}
@@ -76,9 +76,9 @@ export function FilterBar(): JSX.Element | null {
         <button
           onClick={() => setTier(filter.tier === 'chained' ? 'all' : 'chained')}
           aria-pressed={filter.tier === 'chained'}
-          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+          className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
             filter.tier === 'chained'
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+              ? SELECTED_CHIP
               : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
           }`}
           title={t('filter.chainedOnlyHint')}
@@ -89,9 +89,9 @@ export function FilterBar(): JSX.Element | null {
           <button
             onClick={() => setHidePersonal(!filter.hidePersonal)}
             aria-pressed={filter.hidePersonal}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
+            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
               filter.hidePersonal
-                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                ? SELECTED_CHIP
                 : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text'
             }`}
             title={filter.hidePersonal ? t('filter.personalHiddenHint') : t('filter.personalShownHint')}
@@ -171,7 +171,7 @@ export function FilterBar(): JSX.Element | null {
                     onClick={() => setTimeRange({ since: Date.now() - preset.ms })}
                     className={`px-2 py-0.5 rounded text-xs border transition-colors ${
                       active
-                        ? 'border-red-500/40 bg-red-500/10 text-red-400'
+                        ? SELECTED_CHIP
                         : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
                     }`}
                   >{preset.label}</button>
@@ -199,7 +199,7 @@ function Chip({ label, title, onClear }: { label: string; title?: string; onClea
       <span title={title ?? label} className="truncate">{label}</span>
       <button
         onClick={onClear}
-        className="shrink-0 hover:text-red-400 transition-colors"
+        className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] shrink-0 hover:text-red-400 transition-colors"
         /* Names the condition it removes, and in the operator's language.
            Every chip used to announce the same untranslated "Clear". */
         aria-label={t('filter.clearCondition', { condition: label })}
@@ -224,7 +224,7 @@ function FilterSelect({ label, value, onChange, options, placeholder }: {
       <select
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value || null)}
-        className="min-w-0 max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-0.5 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500/50"
+        className={`min-w-0 max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-0.5 text-xs text-redlog-text font-mono focus:border-red-500/50 ${FIELD_FOCUS_RING}`}
       >
         <option value="">{placeholder}</option>
         {options.map((o) => (

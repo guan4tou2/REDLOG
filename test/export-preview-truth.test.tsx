@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import type { ExportDelivery } from '../src/core/export-delivery'
 
 // The preview reshaped the resolved plan into an `ExportPreview` whose
 // `hasScope` was always false, `screenshotEvents` always 0 and `snapshot` all
@@ -17,22 +18,26 @@ const plan = (over: Partial<ResolvedExportPlan> = {}): ResolvedExportPlan => ({
   fingerprint: '1234567890abcdef',
   expiresAt: Date.now() + 10_000,
   snapshot: { chainedMaxRowId: 9, loggedMaxRowId: 4, takenAt: 1_700_000_000_000 },
+  scopeFile: null,
+  scopeFileState: 'none',
   scopeSnapshot: SCOPE,
-  capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: true, attachments: false },
-  request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: true, scopeOnly: false, scrubPii: false },
+  capabilities: { snapshot: true, boundedSubset: false, piiScrubbing: true, attachments: false },
+  request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: false, scrubPii: false, excludeAttachments: [], includeAttachments: [] },
   counts: {
-    examined: 120, included: 100, excludedDoNotExport: 5, excludedPersonal: 7,
-    maskedOutOfScope: 5, sanitized: 2,
-    attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, unsupported: 0
+    examined: 120, included: 100, inScope: 100, outOfScope: 5, includedOutOfScope: 0, deliveredByDecision: 0,
+    unanswered: 3, operatorExcluded: 12, cleared: 0, reclassified: 0, redacted: 2,
+    attachmentsIncluded: 0, attachmentsMissing: 0, attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0
   },
+  attachments: [],
   ...over
 })
 
-function install(p: ResolvedExportPlan): void {
+function install(p: ResolvedExportPlan, recent: ExportDelivery | null = null): void {
+  const counts = { ...p.counts, included: 96, operatorExcluded: 11, outOfScope: 3, unanswered: 0, cleared: 0 }
   ;(window as unknown as { redlog: unknown }).redlog = {
-    data: { recentExport: vi.fn(async () => ({ ok: true, delivery: null })),
+    data: { recentExport: vi.fn(async () => ({ ok: true, delivery: recent })),
       resolveExportPlan: vi.fn(async () => ({ ok: true as const, plan: p })),
-      executeExportPlan: vi.fn(async () => ({ ok: true as const, planId: p.id, fingerprint: 'x', artifactPath: '/tmp/x', counts: p.counts, warnings: [], delivery: { artifactPath: '/tmp/x', format: 'json', completedAt: 1700000000000, availability: 'available' } }))
+      executeExportPlan: vi.fn(async () => ({ ok: true as const, planId: p.id, fingerprint: 'x', artifactPath: '/tmp/x', counts, warnings: [], delivery: { artifactPath: '/tmp/x', format: 'json', completedAt: 1700000000000, availability: 'available' } }))
     },
     config: { get: async () => ({}) }
   }
@@ -53,6 +58,52 @@ describe('the export preview shows only what the plan measured', () => {
     await waitFor(() => expect(screen.getByTestId('export-preview-scope')).toBeTruthy())
   }
 
+  it('shows the executed counts when export completes', async () => {
+    await draw(plan())
+    expect(screen.getByRole('dialog').textContent).toMatch(/Included\s*100/)
+    fireEvent.click(screen.getByTestId('export-confirm'))
+    const completion = await screen.findByTestId('export-completed')
+    expect(screen.getByRole('heading', { name: 'Export complete' })).toBeTruthy()
+    expect(completion.textContent).toMatch(/Included\s*96/)
+    // FR-036: one line, only the reasons that withheld something.
+    expect(screen.getByTestId('export-completed-withheld').textContent).toBe('Withheld 14 rows: Excluded 11, Out of scope 3')
+  })
+
+  it('names only the reasons that withheld rows, and no line when nothing was withheld', async () => {
+    const receipt = (counts: Partial<ResolvedExportPlan['counts']>): ExportDelivery => ({
+      artifactPath: '/tmp/older-export.json', format: 'json', completedAt: 1700000000000,
+      availability: 'available', counts: { ...plan().counts, operatorExcluded: 0, outOfScope: 0, includedOutOfScope: 0, unanswered: 0, cleared: 0, ...counts }
+    })
+    const recentLine = async (r: ExportDelivery): Promise<string | undefined> => {
+      install(plan(), r)
+      render(<I18nProvider><ExportMenu totalCount={120} /></I18nProvider>)
+      openJson()
+      fireEvent.click(await screen.findByTestId('export-recent'))
+      const counts = await screen.findByTestId('export-completed-counts')
+      return counts.querySelector('[data-testid="export-completed-withheld"]')?.textContent ?? undefined
+    }
+    // Out-of-scope rows that were included this time were delivered: not withheld.
+    expect(await recentLine(receipt({ cleared: 2, unanswered: 1, outOfScope: 5, includedOutOfScope: 5 }))).toBe('Withheld 3 rows: Unanswered 1, Cleared 2')
+    cleanup()
+    expect(await recentLine(receipt({ outOfScope: 4, includedOutOfScope: 1 }))).toBe('Withheld 3 rows: Out of scope 3')
+    cleanup()
+    expect(await recentLine(receipt({ outOfScope: 4, includedOutOfScope: 4 }))).toBeUndefined()
+    cleanup()
+    expect(await recentLine(receipt({}))).toBeUndefined()
+  })
+
+  it('titles a persisted receipt Last export even when it carries counts', async () => {
+    install(plan(), {
+      artifactPath: '/tmp/older-export.json', format: 'json', completedAt: 1700000000000,
+      availability: 'available', counts: plan().counts
+    })
+    render(<I18nProvider><ExportMenu totalCount={120} /></I18nProvider>)
+    openJson()
+    fireEvent.click(await screen.findByTestId('export-recent'))
+    expect(screen.getByRole('heading', { name: 'Last export' })).toBeTruthy()
+    expect(screen.getByTestId('export-completed-counts').textContent).toMatch(/Included\s*100/)
+  })
+
   it('names the real scope rather than claiming there is none', async () => {
     await draw(plan())
     const scope = screen.getByTestId('export-preview-scope').textContent ?? ''
@@ -65,9 +116,24 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.getByTestId('export-preview-scope').textContent).toMatch(/not set/i)
   })
 
-  it('warns that web traffic is unfiltered when no scope is set, and still lets the export go ahead', async () => {
+  it.each(['unreadable', 'invalid', 'none', 'ok'] as const)('reports the scope file failure only when its state is %s', async scopeFileState => {
+    const scopeFile = scopeFileState === 'none' ? null : '/project/scope.json'
+    await draw(plan({ scopeFile, scopeFileState, scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
+
+    const warning = screen.queryByTestId('export-scope-file-unknown')
+    if (scopeFileState === 'unreadable' || scopeFileState === 'invalid') {
+      expect(warning?.textContent).toBe('Could not read the scope file /project/scope.json. The full scope is unknown.')
+      expect(screen.queryByTestId('export-scope-unset')).toBeNull()
+      expect(screen.getByTestId('export-preview-scope').textContent).toBe('Scope unknown')
+      expect(screen.queryByTestId('export-preview-policy')).toBeNull()
+    } else {
+      expect(warning).toBeNull()
+    }
+  })
+
+  it('says nothing is marked in or out of scope when no scope is set, and still lets the export go ahead', async () => {
     await draw(plan({ scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] } }))
-    expect(screen.getByTestId('export-scope-unset').textContent).toMatch(/not filtered by scope/i)
+    expect(screen.getByTestId('export-scope-unset').textContent).toMatch(/nothing is marked in or out of scope/i)
     // Confirming is not blocked by the warning.
     expect((screen.getByTestId('export-confirm') as HTMLButtonElement).disabled).toBe(false)
   })
@@ -96,16 +162,60 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.queryByTestId('export-scope-unset')).toBeNull()
   })
 
-  it('always says commands are not filtered by the web scope', async () => {
-    await draw(plan())
-    expect(screen.getByTestId('export-commands-note').textContent).toMatch(/Commands and their output are not filtered by web scope/)
+  // FR-031: one section replaces the rows per withholding mechanism and the
+  // masking policy line. Each row comes from plan.counts and shows only when
+  // it has rows, except "In scope", which is always there.
+  it('shows each inclusion row only when it has rows, In scope always', async () => {
+    await draw(plan({ counts: { ...plan().counts, outOfScope: 0, unanswered: 0, operatorExcluded: 0 } }))
+    const section = screen.getByTestId('export-inclusion').textContent ?? ''
+    expect(section).toMatch(/In scope\s*100/)
+    expect(section).not.toMatch(/Out of scope|Unanswered|Excluded|Cleared|Reclassified/)
+    cleanup()
+    await draw(plan({ counts: { ...plan().counts, outOfScope: 5, unanswered: 3, operatorExcluded: 12, cleared: 4, reclassified: 1 } }))
+    const full = screen.getByTestId('export-inclusion').textContent ?? ''
+    expect(full).toMatch(/Out of scope.*5/)
+    expect(full).toMatch(/Unanswered\s*3/)
+    expect(full).toMatch(/Excluded\s*12/)
+    expect(full).toMatch(/Cleared\s*4/)
+    expect(full).toMatch(/Reclassified\s*1/)
   })
 
-  it('shows no invented in-scope or screenshot counts', async () => {
+  // Ruling 30: rows the operator answered 交付 are their own row, not part of
+  // In scope, and the rows still add up to what was examined.
+  it('shows the Deliver row with its number when it has rows, after In scope, and not at 0', async () => {
+    await draw(plan({ counts: { ...plan().counts, examined: 120, included: 100, inScope: 92, deliveredByDecision: 8, outOfScope: 5, unanswered: 3, operatorExcluded: 12 } }))
+    const section = screen.getByTestId('export-inclusion').textContent ?? ''
+    expect(screen.getByTestId('export-inclusion-byDecision').textContent).toBe('8')
+    expect(screen.getByTestId('export-inclusion-inScope').textContent).toBe('92')
+    expect(section).toMatch(/In scope\s*92\s*Deliver\s*8/)
+    // The rows that are counted add up to what was examined: in scope + deliver + out of scope + unanswered + excluded.
+    const total = ['inScope', 'byDecision', 'outOfScope', 'unanswered', 'operatorExcluded']
+      .map((key) => Number(screen.getByTestId(`export-inclusion-${key}`).textContent)).reduce((a, b) => a + b, 0)
+    expect(total).toBe(120)
+    cleanup()
+    await draw(plan({ counts: { ...plan().counts, deliveredByDecision: 0 } }))
+    expect(screen.queryByTestId('export-inclusion-byDecision')).toBeNull()
+    expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
+  })
+
+  it('has no masking vocabulary left', async () => {
+    await draw(plan())
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/masked|masking|No target|Dropped/i)
+    expect(screen.queryByTestId('export-commands-note')).toBeNull()
+  })
+
+  it('labels the sanitized count as events changed, not fields', async () => {
     await draw(plan())
     const panel = screen.getByRole('dialog').textContent ?? ''
-    // `inScope` was included - maskedOutOfScope = 95, and screenshots was 0.
-    expect(panel).not.toMatch(/In scope/i)
+    expect(panel).toMatch(/Events with content changed\s*2/)
+    expect(panel).not.toMatch(/Fields redacted/)
+  })
+
+  it('shows the measured in-scope count and no invented screenshot count', async () => {
+    await draw(plan({ counts: { ...plan().counts, inScope: 97 } }))
+    const panel = screen.getByRole('dialog').textContent ?? ''
+    // `inScope` is what the resolver counted, not `included - outOfScope`.
+    expect(panel).toMatch(/In scope\s*97/)
     expect(panel).not.toMatch(/Screenshots/i)
     // What the resolver did measure is still there.
     expect(panel).toContain('120')
@@ -117,7 +227,7 @@ describe('the export preview shows only what the plan measured', () => {
       request: {
         format: 'timeline',
         subset: { kind: 'time-range', since: 1_700_000_000_000, before: 1_700_003_600_000, targetId: '10.0.0.5' },
-        maskOutOfScope: true, scopeOnly: false, scrubPii: false
+        includeOutOfScope: false, scopeOnly: false, scrubPii: false, excludeAttachments: [], includeAttachments: []
       }
     }))
     const subset = screen.getByTestId('export-preview-subset').textContent ?? ''
@@ -127,12 +237,15 @@ describe('the export preview shows only what the plan measured', () => {
 
   it('names each policy decision, not one preset word', async () => {
     await draw(plan({
-      request: { format: 'json', subset: { kind: 'all' }, maskOutOfScope: false, scopeOnly: true, scrubPii: true }
+      request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: true, scrubPii: true, excludeAttachments: [], includeAttachments: [] }
     }))
     const policy = screen.getByTestId('export-preview-policy').textContent ?? ''
-    expect(policy).toMatch(/masking off/i)
-    expect(policy).toMatch(/in-scope only/i)
-    expect(policy).toMatch(/PII scrubbed/i)
+    expect(policy).toBe('in-scope only · PII scrubbed')
+  })
+
+  it('has no Policy row when nothing was asked of the export', async () => {
+    await draw(plan())
+    expect(screen.queryByTestId('export-preview-policy')).toBeNull()
   })
 
   // Three different things that all used to read as "0 attachments".
@@ -143,7 +256,7 @@ describe('the export preview shows only what the plan measured', () => {
 
   it('reports missing and unattributed attachments for a format that carries them', async () => {
     await draw(plan({
-      capabilities: { snapshot: true, boundedSubset: false, scopeMasking: true, piiScrubbing: false, attachments: true },
+      capabilities: { snapshot: true, boundedSubset: false, piiScrubbing: false, attachments: true },
       counts: { ...plan().counts, attachmentsIncluded: 4, attachmentsMissing: 2, attachmentsUnattributed: 1 }
     }))
     expect(screen.queryByTestId('export-preview-no-attachments')).toBeNull()

@@ -15,14 +15,14 @@ Install RedLog on **your operator machine** (the Kali box or laptop you attack
 from), not on a target. It records what you do; it is not an implant.
 
 Grab the installer for your platform from the
-[**releases page**](https://github.com/guan4tou2/REDLOG/releases/latest) — current version **v0.18.6**.
+[**releases page**](https://github.com/guan4tou2/REDLOG/releases/latest) — current version **v0.19.0**.
 Builds do not yet carry a trusted publisher identity (macOS is ad-hoc signed, not notarised). First launch may require an OS trust decision; managed machines may block it.
 
 | Platform | File | Install |
 |----------|------|---------|
-| Kali / Debian / Ubuntu (x64) | [`redlog_0.18.6_amd64.deb`](https://github.com/guan4tou2/REDLOG/releases/download/v0.18.6/redlog_0.18.6_amd64.deb) | `sudo apt install ./redlog_*.deb` |
-| Windows (x64 installer) | [`RedLog.Setup.0.18.6.exe`](https://github.com/guan4tou2/REDLOG/releases/download/v0.18.6/RedLog.Setup.0.18.6.exe) | Run it; at SmartScreen choose **More info → Run anyway** |
-| macOS (Apple Silicon) | [`RedLog-0.18.6-arm64.dmg`](https://github.com/guan4tou2/REDLOG/releases/download/v0.18.6/RedLog-0.18.6-arm64.dmg) | Drag to `/Applications`, then see below |
+| Kali / Debian / Ubuntu (x64) | [`redlog_0.19.0_amd64.deb`](https://github.com/guan4tou2/REDLOG/releases/download/v0.19.0/redlog_0.19.0_amd64.deb) | `sudo apt install ./redlog_*.deb` |
+| Windows (x64 installer) | [`RedLog.Setup.0.19.0.exe`](https://github.com/guan4tou2/REDLOG/releases/download/v0.19.0/RedLog.Setup.0.19.0.exe) | Run it; at SmartScreen choose **More info → Run anyway** |
+| macOS (Apple Silicon) | [`RedLog-0.19.0-arm64.dmg`](https://github.com/guan4tou2/REDLOG/releases/download/v0.19.0/RedLog-0.19.0-arm64.dmg) | Drag to `/Applications`, then see below |
 | macOS (Intel) | — | No installer; [build from source](#development) |
 
 Official downloads are installed packages: NSIS on Windows, DEB on Kali /
@@ -70,6 +70,28 @@ the matching line in `SHA256SUMS.txt`.
   found even when it is launched from the Dock or a desktop launcher; if one
   still shows as missing, add its directory to `PATH` in your shell profile.
 
+### Uninstall
+
+Before removing the app, open **Settings ▸ Commands & terminal** and choose
+**Disable** on each installed shell; remove an AI integration with **Remove
+integration** on **Settings ▸ Plugins**.
+
+- **Windows** — the uninstaller removes the hooks RedLog added to PowerShell
+  profiles and WSL `.bashrc` / `.zshrc`. It keeps `~/.redlog`.
+- **macOS (move to Trash) and Linux (`.deb` removal)** — nothing runs. The
+  `source` lines stay in your shell rc files and keep loading the hook copies in
+  `~/.redlog`. After a normal quit no project is open, so a leftover hook saves
+  nothing and says so once per shell (after a crash with a project open it keeps
+  each command's text in `~/.redlog/pending`). To stop it for certain, remove the
+  hooks first or delete `~/.redlog/active-identity.json`.
+- RedLog never changes the system proxy and never trusts its HTTPS CA by itself.
+  If you ran the trust command, run the removal command shown under
+  **Settings ▸ Browser & HTTP capture**.
+- `~/.redlog` (API token, hook copies, plugins, projects) stays on every
+  platform. Deleting it deletes the recorded projects.
+
+More in the [user guide](docs/USER-GUIDE.md#解除安裝-redlog).
+
 ## Quick Start
 
 The first engagement, in the order that proves capture works:
@@ -107,9 +129,8 @@ built-in terminals opened afterwards. Proxy-aware tools still need the right
 trust configuration; client support for proxy variables varies. Raw TCP, SMB,
 LDAP, RDP and nmap SYN scans do not become HTTP evidence through this switch.
 
-Optional host monitoring, clipboard and AI capture
-are configured under **Settings ▸ Other capture sources**. Clipboard has its
-own opt-in. Windows output is beside terminal setup under **Commands & terminal**. AI integrations are individually uninstalled by default; install,
+Optional host monitoring and AI capture
+are configured under **Settings ▸ Other capture sources**. Windows output is beside terminal setup under **Commands & terminal**. AI integrations are individually uninstalled by default; install,
 select project working directories and explicitly enable the chosen integration.
 
 > **Windows / WSL users** — see [docs/windows-setup.md](docs/windows-setup.md) for PowerShell hooks and WSL integration.
@@ -118,10 +139,12 @@ select project working directories and explicitly enable the chosen integration.
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/dashboard.jpg"><img src="docs/screenshots/dashboard.jpg" alt="Dashboard" /></a><br/><b>Dashboard</b> — capture health as an exception report, external / internal IP with the live pivot topology, session counters, engagement metadata</td>
-<td width="50%"><a href="docs/screenshots/timeline.jpg"><img src="docs/screenshots/timeline.jpg" alt="Timeline" /></a><br/><b>Attack Timeline</b> — 18 lanes banded into commands / traffic / artifacts / signals, density minimap, cluster popups, per-command and full-session <code>.cast</code> replay</td>
+<td width="50%"><a href="docs/screenshots/activity.png"><img src="docs/screenshots/activity.png" alt="Activity" /></a><br/><b>Activity</b> — what was done, in order: commands, HTTP exchanges, AI tool calls and markers in one list, with search across all of them.</td>
+<td width="50%"><a href="docs/screenshots/timeline.png"><img src="docs/screenshots/timeline.png" alt="Timeline" /></a><br/><b>Timeline</b> — the same record on a time axis, with each event's source, target and result.</td>
 </tr>
 </table>
+
+Static renderings of the app's own components with a demo project (`ACME`, `example.test`, documentation address ranges), in the Traditional Chinese interface. They are not captures of a running window: positions on the Timeline's axis are approximate here.
 
 ## Why RedLog
 
@@ -130,7 +153,7 @@ Penetration testers need a tamper-evident record of what they did during an enga
 - **Commands** from a connected shell: command, exit code, duration and working directory. Ordinary **Bash and Zsh** commands also record bounded output automatically. Native/interactive exceptions remain metadata-only; explicit `redlog-session` records a PTY session with merged streams. PowerShell output uses its transcript integration.
 - **Deliberate exceptions:** `nc`, `ncat`, editors, pagers and the `claude` and `codex` CLIs retain native terminal behavior, with metadata instead of captured output. The AI conversation is recorded from its local transcript only when AI conversation capture is enabled (see below); otherwise only the launch command is. Zsh routes `ssh`, `socat` and `pwncat-cs` through a separate PTY recorder; Bash requires an explicit `redlog-session` for that class. PTY streams are merged and local suspension differs. `redlog class list` shows the effective rules, including operator overrides.
 - **HTTP(S)** that goes through RedLog's proxy — the capture browser, or a tool pointed at the proxy. Traffic that does not use the proxy (raw TCP, SMB, nmap SYN scans) is not recorded as HTTP.
-- **Optional sources**, off until you turn them on: process, connection and file monitoring; the clipboard (its own opt-in); AI agent transcripts; periodic screenshots.
+- **Optional sources**, off until you turn them on: process, connection and file monitoring; AI agent transcripts.
 
 Markers, bookmarks and findings are still yours to write. RedLog keeps the record; it does not write the report.
 
@@ -165,8 +188,7 @@ Markers, bookmarks and findings are still yours to write. RedLog keeps the recor
 | Cleanup auto-detector | `history -c`, `journalctl --vacuum`, `wevtutil cl`, `shred`, `touch -t`, `chattr +i` → `cleanup` events | NIST SP 800-86 anti-forensics tracking |
 | File-transfer auto-detector | `curl -o`, `wget -O`, `scp`, `rsync`, `python -m http.server` → `file_transfer` events | T1105 ingress / T1041 exfil |
 | Browser CDP monitor | Every URL change in the built-in browser → `http_navigation` (T1071.001) | Filters `chrome://`, `about:`, `devtools:`, `view-source:` |
-| Clipboard monitor *(opt-in)* | SHA-256 + length + line count always; loot detector runs on content; 120-char redacted preview optional | Off by default — clipboard is sensitive |
-| Screenshot agent | Periodic + on-demand desktop captures | SHA-256 in event, quality configurable |
+| Screenshot agent | On-demand desktop captures (shortcut, marker, `POST /api/screenshot`) | SHA-256 in event, quality configurable |
 | IP monitor | External IP + safety hysteresis (safe/exposed/unknown) | `system.ip_transition` on every state or IP change |
 | OPSEC state monitor | VPN interfaces (utun/tun/tap/wg/ppp/…), DNS resolvers, primary MAC, hostname | `system.opsec_state_changed` on any drift (30 s poll) |
 | Scope monitor | Command targets vs allowed scope | Own `scope` lane; `warn` (violation) or `log` (silent record) enforcement |
@@ -176,7 +198,7 @@ Markers, bookmarks and findings are still yours to write. RedLog keeps the recor
 
 ### Timeline & UI
 
-- **Swim-lane Timeline** — 18 lanes (shell, agent, http_navigation, scanner, browser, dns, pivot, screenshot, clipboard, file_transfer, credential_use, c2_checkin, marker, loot, cleanup, scope, process, system) banded into four collapsible groups: commands / traffic / artifacts / signals. Empty lanes auto-collapse — only what this engagement touched
+- **Swim-lane Timeline** — 17 lanes (shell, agent, http_navigation, scanner, browser, dns, pivot, screenshot, file_transfer, credential_use, c2_checkin, marker, loot, cleanup, scope, process, system) banded into four collapsible groups: commands / traffic / artifacts / signals. Empty lanes auto-collapse — only what this engagement touched
 - **Housekeeping filter** — RedLog's own lifecycle (api_started, session_start, terminal-pane open/close, the "silent" hook auto-source) stays in the DB for the record but is hidden from the timeline
 - **Command pair collapse** — a `shell.command_start` disappears once its matching `command_end` lands (same pid+cmd); still-running commands keep showing
 - **Cursor-anchored zoom** — trackpad pinch and wheel zoom stay locked to what's under the cursor
@@ -234,7 +256,7 @@ Built-in English and Traditional Chinese (zh-TW). Locale files in `src/renderer/
 
 ## AI Agent Integration
 
-Claude Code is the first conversation workflow, followed by Codex. Install the selected RedLog capture integration in **Settings ▸ Other capture sources ▸ AI conversations**, select its project working directories, then enable new conversations. Installation alone does not start capture or import history. Supported local transcripts supply user messages, AI replies and tool calls/results. This does not cover Claude desktop/web conversations or promise hidden reasoning and image attachments.
+Claude Code is the first conversation workflow, followed by Codex. Install the selected RedLog capture integration with the **Install integration** button on its row in **Settings ▸ AI agent capture** (it is also on the tool's page in **Settings ▸ Plugins**), then on the same row add its project working directories and tick **Record new conversations in this project**. Installation alone does not start capture or import history. Supported local transcripts supply user messages, AI replies and tool calls/results. This does not cover Claude desktop/web conversations or promise hidden reasoning and image attachments.
 
 **What the raw copy holds.** Besides the structured events, RedLog keeps each authorized conversation byte for byte in `agent-transcripts/*.jsonl`. That copy is the agent's transcript as written, not the redacted event preview. It may include thinking, unredacted credentials, tool input and output, and the contents of files outside the working directory that the agent read. **Include thinking blocks** only decides whether thinking becomes a structured event; the raw copy keeps it either way. Nothing is saved while capture is paused or disabled, and resuming does not backfill what was skipped. Saving, display and export are authorized separately. No export screen includes the raw copy today; the bundle writer accepts it only as a separate opt-in, and refuses it alongside a plan-approved selection or time/session range, because a transcript is a whole file that cannot be trimmed to selected events, and alongside scope masking, a snapshot, personal domains or any event marked Exclude from export, because the raw copy is neither masked nor trimmed. When it is included, the bundle manifest lists every transcript with its SHA-256 and byte count under `rawAgentTranscripts`, marked `redacted: false`.
 
@@ -244,7 +266,7 @@ Shell hooks record terminal commands separately; a shell hook alone does not cap
 
 Connect your interactive terminal to record its commands and supported output. Non-interactive shells spawned by AI tools may not load shell hooks; use the optional AI transcript integration for their conversation and source-reported tool results.
 
-> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration in Settings ▸ Other capture sources ▸ AI conversations, add project working directories, then explicitly enable it to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
+> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration from Settings ▸ Plugins, add project working directories in Settings ▸ AI agent capture, then explicitly enable it there to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
 
 **Any agent via shell hook (zsh/bash):**
 
@@ -275,47 +297,7 @@ header = "Authorization: Bearer $(cat ~/.redlog/api-token)"
 EOF
 ```
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/health` | Health check (no auth) |
-| GET | `/api/status` | System status |
-| GET | `/api/config` | Project configuration |
-| GET | `/api/scope` | Scope targets + violations |
-| GET | `/api/recording` | Recording state |
-| POST | `/api/recording` | Control recording (`pause`/`resume`/`toggle`) |
-| POST | `/api/events` | Insert event |
-| GET | `/api/events` | Query events (filter by `agent_type`, `target_id`, `limit`, `since`) |
-| GET | `/api/events/search` | Full-text search (`?q=...&limit=N&cursor=...`, pages with `hasMore` / `nextCursor`) |
-| GET | `/api/events/count` | Event count |
-| POST | `/api/marker` | Create a marker event |
-| GET | `/api/bookmarks` | List bookmarks |
-| POST | `/api/bookmarks` | Create bookmark |
-| POST | `/api/loot/scan` | Scan text for secrets |
-| POST | `/api/screenshot` | Trigger manual capture |
-| GET | `/api/whoami` | Operator identity for this token |
-| GET | `/api/operators` | List operators (attribution) |
-| GET | `/api/chain` | Chain length + last anchor |
-| GET/POST | `/api/anchors` | List / trigger OpenTimestamps anchoring |
-| GET | `/api/anchors/verify` | Fast integrity check |
-
-### Layer 3: Shell Functions
-
-```bash
-source /path/to/redlog/shell/redlog-agent.sh
-
-redlog_status                           # check connection
-redlog_mark "Found SQLi" "Blind" "high" # create marker
-redlog_event "agent" '{"subtype":"scan_complete"}'
-redlog_search "password"                # search events
-redlog_scope                            # check scope
-redlog_loot "root:x:0:0:..."           # scan for creds
-redlog_bookmark "Interesting endpoint" "https://..."
-redlog_screenshot                       # manual capture
-```
-
-### Codex / OpenAI Function Calling
-
-See [`docs/codex-tools.json`](docs/codex-tools.json) for OpenAI-compatible function definitions usable with Codex, GPT, or any OpenAI-API-compatible model.
+See the [REST API reference](docs/api-reference.md) for request fields and responses.
 
 ### More reading
 
@@ -386,7 +368,7 @@ Project event metadata is stored in SQLite (`~/.redlog/projects/<id>/timeline.db
 | engagement_id | TEXT | Engagement identifier |
 | session_id | TEXT | App session UUID |
 | operator_id | TEXT | Operator identifier |
-| agent_type | TEXT | shell, screenshot, clipboard, file_transfer, marker, loot, system |
+| agent_type | TEXT | shell, screenshot, file_transfer, marker, loot, system |
 | hostname | TEXT | Machine hostname |
 | source_ip | TEXT | Source IP (nullable) |
 | target_id | TEXT | Auto-detected target (nullable) |
@@ -431,7 +413,7 @@ Changes are hot-reloaded — no restart needed.
 
 Export your project config as a `.yaml` or `.json` profile:
 
-1. **Export**: Settings → Team Profile Sync → Export Profile
+1. **Export**: Settings ▸ Project & scope ▸ Export profile
 2. **Import**: Project Picker → New project → Import Profile. Importing replaces what an earlier import set (fields the file leaves out return to the defaults); a file that cannot be used is refused with the reason and leaves your current choice as it was; **Clear imported settings** drops it
 3. Share the file with teammates — they import it when creating a new project
 
@@ -452,7 +434,6 @@ Export your project config as a `.yaml` or `.json` profile:
 - **Sandbox**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`
 - **contextBridge**: explicit API surface — renderer cannot access Node.js
 - **Path validation**: screenshot reads validated within project directory
-- **Clipboard redaction**: passwords, API keys, private keys auto-redacted
 - **API auth**: Bearer token (random 32 bytes), file permission 0600
 - **API binding**: 127.0.0.1 only — not exposed to network
 
@@ -475,12 +456,12 @@ Export your project config as a `.yaml` or `.json` profile:
 ## Development
 
 Building from source is for contributors and for platforms without an
-installer (Intel Macs). Requires Node 20 or 22 and Python 3 plus a C/C++
-toolchain for the native `better-sqlite3` module.
+installer (Intel Macs). Use Node 22 (22.14 or later for Node-API 10).
+`better-sqlite3` ships a Node-API prebuild shared by Node and Electron.
+Building native modules from source requires Python 3 and a C/C++ toolchain.
 
 ```bash
 npm install
-npm run rebuild        # rebuild better-sqlite3 for Electron's ABI
 npm run dev            # run the app with hot reload
 npm run build          # production build of main + renderer
 ```

@@ -20,16 +20,15 @@ const ROOT = path.join(__dirname, '..')
  *  names, formats, and three still awaiting a wording decision (marked). */
 const SAME_IN_BOTH = new Set([
   'timeline.shell', 'timeline.dns', 'statusBar.overlay', 'settings.displayZoneUtc',
-  'settings.ipMode.dns', 'settings.ipMode.http', 'settings.overlayGroup', 'settings.fileWatcherIgnorePlaceholder',
+  'settings.ipMode.dns', 'settings.ipMode.http', 'settings.pageHud', 'settings.fileWatcherIgnorePlaceholder',
   'settings.processMonitorIgnorePlaceholder', 'settings.cdp', 'toast.repeat', 'timeline.detail.stdout',
   'timeline.detail.stderr', 'toolCard.env.shell', 'toolCard.env.shellUnknown', 'toolCard.mode.pty',
   'capture.agentClaudeCode', 'capture.agentCodex', 'transcript.kind.shell', 'transcript.kind.http',
-  'sidebar.httpHistory', 'sidebar.http_history', 'timeline.detail.setCookies', 'marker.readonly.hash',
+  'sidebar.httpHistory', 'timeline.detail.setCookies', 'marker.readonly.hash',
   'screenshots.trigger.api', 'activity.reader.field.pid', 'loot.type.jwt',
-  // Awaiting a wording decision: the capture-mode names are the values the
-  // zh-TW capture text itself uses (`capture_mode native`, "relay"); the
-  // tagline is branding; "flag" is a loot type name.
-  'toolCard.mode.native', 'toolCard.mode.relayed', 'project.tagline', 'loot.type.flag'
+  'settings.hookName.gitBash',
+  // Awaiting a wording decision: "flag" is a loot type name.
+  'loot.type.flag'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

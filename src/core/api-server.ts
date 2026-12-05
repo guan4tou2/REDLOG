@@ -2,7 +2,8 @@ import http from 'http'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { restrictToOwner } from './fs-acl'
+import { createHash, randomUUID } from 'crypto'
+import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { isExternalEventAllowed } from './external-event-policy'
 import { mkdirPrivate } from './private-fs'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
@@ -19,7 +20,6 @@ import {
   type Operator
 } from './db/operators'
 import { eventBus } from './event-bus'
-import { scopeSignalFor } from './alert/scope-signal'
 import { detectCredentialUse } from './credential-detector'
 import { extractTargetWithProvenance } from './target-extractor'
 import { detectPivot } from './pivot-detector'
@@ -31,16 +31,26 @@ import { readCastSlice, readCastRange } from './cast-slice'
 import { getNtpOffsetMs, getLastNtpQuery } from './clock'
 import { redact, getRules } from './redaction'
 import { sanitize } from './sanitize'
+import { loadConfig, snapshotScope } from './config'
+import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
-import { exportHar, bodyDeliverableUnderScope } from './har-export'
+import { writeApprovedHar } from './har-export-stream'
+import { sealExportedFile } from './export-file-seal'
+import { deliver } from './delivery/deliver'
+import { collectDelivery, requestForRows } from './delivery/read-answer'
+import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
-import { ingest, type LootDetectorLike } from './ingest'
+import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
+import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
+import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
+import { LEGACY_API, withEntrance } from './ingest/stamp'
+import { bodyTargetId } from './ingest/body-target'
 import { isInsideDir } from './paths'
 import { getProjectDir } from './db/index'
-import { extractBodyToSidecar, readBody as readHttpBody, type BodyRef } from './http-body-store'
+import { BODY_REF_FIELDS, extractBodyToSidecar, readBody as readHttpBody, type BodyRef } from './http-body-store'
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
@@ -54,24 +64,20 @@ const PORT_PATH = path.join(os.homedir(), '.redlog', 'api-port')
 let server: http.Server | null = null
 let primaryToken = ''
 let listeningPort = 6660
-let engagementId = 'default'
+// Set by configureApi at every open, before onApiProjectOpen lets a request
+// through. Empty until then: a write that named it with no database bound is
+// refused as `no-project` (ingest/stamp.ts engagementForWrite).
+let engagementId = ''
 let projectOpen = false
 
 let primaryOperatorId = ''
 let primaryOperatorName = ''
 
-let configLoaderRef: { getConfig: () => unknown; getTargets: () => string[]; getExcludeTargets?: () => string[] } | null = null
+let configLoaderRef: { getConfig: () => unknown; getTargets: () => string[] } | null = null
 
 // The loot scan endpoint is the only use here.
 let lootDetectorRef: Pick<LootDetectorLike, 'scan'> | null = null
 let screenshotAgentRef: { captureNow: (trigger: string) => Promise<string | null> } | null = null
-
-/** Hybrid D Phase 1: session registration callbacks from tailer-host.
- *  Kept as a duck-typed ref so core doesn't import main/services. */
-let sessionRegistryRef: {
-  register: (sessionId: string) => void
-  list: () => string[]
-} | null = null
 
 /** Duck-typed slice of AlertRuntime the api-server needs. Kept minimal so
  *  core doesn't have to import the runtime class (which would drag main
@@ -79,7 +85,6 @@ let sessionRegistryRef: {
  *  configureApi; from here it's just an object with these three methods. */
 interface AlertRuntimeSlice {
   ipStatus(): unknown
-  scopeObservations(): unknown[]
   scopeObservationCount(): number
   dispatchTargetHit(input: {
     target: string
@@ -130,7 +135,6 @@ export function configureApi(opts: {
   lootDetector?: typeof lootDetectorRef
   screenshotAgent?: typeof screenshotAgentRef
   alertRuntime?: AlertRuntimeSlice
-  sessionRegistry?: typeof sessionRegistryRef
   httpVerifySink?: typeof httpVerifySinkRef
   bundleExporter?: typeof bundleExporterRef
 }): void {
@@ -142,7 +146,6 @@ export function configureApi(opts: {
   if (opts.lootDetector) lootDetectorRef = opts.lootDetector
   if (opts.screenshotAgent) screenshotAgentRef = opts.screenshotAgent
   if (opts.alertRuntime) alertRuntimeRef = opts.alertRuntime
-  if (opts.sessionRegistry) sessionRegistryRef = opts.sessionRegistry
   if (opts.httpVerifySink) httpVerifySinkRef = opts.httpVerifySink
   if (opts.bundleExporter) bundleExporterRef = opts.bundleExporter
 }
@@ -167,7 +170,7 @@ function writePrimaryToken(): string {
   const token = generateToken()
   mkdirPrivate(path.dirname(TOKEN_PATH))
   fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-  try { restrictToOwner(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
   primaryToken = token
   return token
 }
@@ -216,11 +219,27 @@ function readBody(req: http.IncomingMessage): Promise<string> {
   })
 }
 
-/** The body of a JSON route as a plain object, or null after answering 400.
- *  One gate for every route that reads a body (api-request.ts). */
-async function readJsonObject(req: http.IncomingMessage, res: http.ServerResponse): Promise<Record<string, unknown> | null> {
-  const parsed = parseJsonObjectBody(await readBody(req))
+function rejectUnknownFields(res: http.ServerResponse, fields: Iterable<string>, allowed: string[], suggestions: Record<string, string> = {}): boolean {
+  const unknown = [...new Set(fields)].filter(field => !allowed.includes(field))
+  if (!unknown.length) return false
+  const names = unknown.map(field =>
+    Object.hasOwn(suggestions, field) ? `${field} (use ${suggestions[field]})` : field)
+  json(res, 400, { error: `Unknown field(s): ${names.join(', ')}` })
+  return true
+}
+
+async function readJsonObject(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  fields: string[],
+  suggestions?: Record<string, string>,
+  optional = false
+): Promise<Record<string, unknown> | null> {
+  const raw = await readBody(req)
+  if (optional && !raw.length) return {}
+  const parsed = parseJsonObjectBody(raw)
   if (!parsed.ok) { json(res, 400, { error: parsed.error }); return null }
+  if (rejectUnknownFields(res, Object.keys(parsed.body), fields, suggestions)) return null
   return parsed.body
 }
 
@@ -240,6 +259,10 @@ function publicOperator(op: Operator): Record<string, unknown> {
     createdAt: op.createdAt,
     revokedAt: op.revokedAt
   }
+}
+
+function activeExportScope() {
+  return exportScopePolicy(snapshotScope(loadConfig(getProjectDir())))
 }
 
 async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -323,28 +346,53 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return
       }
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res)
-      if (!body) return
+      // No 64-level gate on this route (Spec 071 FR-097, owner 2026-11-14
+      // 「收下並摺疊」): an over-deep `data` is accepted and the writer collapses
+      // it. What reads the body before insertEvent bounds it reads scalars
+      // only: every field it coerces goes through ingest/field-text.ts, which
+      // answers a container with nothing instead of stringifying it level by
+      // level. The 201 echoes the stored, bounded row. The 20 MiB body cap
+      // stays.
+      // Past EVENT_NESTING_CEILING levels it is refused before the parse, and
+      // the refusal is a capture gap (ingest/nesting-ceiling.ts; owner
+      // 2026-11-14). `reason` names it for the sender.
+      const raw = await readBody(req)
       // Reading a streamed body yields to project switching. Recheck at the
       // write boundary, not only when the authenticated headers arrived.
       if (!projectOpen || requestEngagement !== engagementId || (pinnedEngagement != null && pinnedEngagement !== engagementId)) {
         json(res, 409, { error: 'engagement changed; session capture refused' })
         return
       }
+      const parsed = parseJsonObjectBody(raw, { maxDepth: EVENT_NESTING_CEILING })
+      if (!parsed.ok && parsed.tooDeep) {
+        noteNestingRefusal({ engagementId, operatorId: operator.id, paused: eventBus.paused }, Buffer.byteLength(raw))
+        json(res, 413, { error: `request nested more than ${CEILING_TEXT} levels deep; not parsed, not recorded`, reason: NESTED_TOO_DEEP })
+        return
+      }
+      if (!parsed.ok) { json(res, 400, { error: parsed.error }); return }
+      const body = parsed.body
+      if (rejectUnknownFields(res, Object.keys(body),
+        ['agent_type', 'agentType', 'data', 'target_id', 'targetId', '_identity', 'operator_id', 'operatorId'],
+        { target: 'target_id', type: 'agent_type' })) return
       const capturedIdentity = body._identity as { engagementId?: unknown } | undefined
       if (capturedIdentity?.engagementId != null && capturedIdentity.engagementId !== engagementId) {
         json(res, 409, { error: 'engagement changed; captured event refused' })
         return
       }
-      const agentType = String(body.agent_type || body.agentType || 'external')
+      // A type is a string. String() of a nested array recursed once per level
+      // (ingest/field-text.ts), and a spool file without one is set aside.
+      const rawType: unknown = body.agent_type || body.agentType || 'external'
+      if (typeof rawType !== 'string') {
+        json(res, 400, { error: 'agent_type must be a string' })
+        return
+      }
+      const agentType = rawType
       // Which types an outside tool may report lives in external-event-policy.ts;
       // `system` is refused except for the producer heartbeat capture-health reads.
       if (!e2eSeed && !isExternalEventAllowed(agentType, body.data)) {
-        // A 403 an integration ignores is capture silently stopping, which is
-        // the one failure §1 does not allow. Record it so a tool posting a
-        // blocked type shows up as a capture problem rather than as nothing.
-        noteDbError('api-external-rejected', new Error(`agent_type "${agentType}" rejected`))
-        json(res, 403, { error: `agent_type "${agentType}" is not allowed via external API` })
+        // Bound the sender-controlled type named in the error.
+        const named = agentType.length > 64 ? `${agentType.slice(0, 64)}…` : agentType
+        json(res, 403, { error: `agent_type "${named}" is not allowed via external API` })
         return
       }
       // `data` holds everything the readers index on — subtype, command,
@@ -366,11 +414,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // Amendments are written from the Inspector or not at all. The E2E seed
       // door stays open so specs can plant amendment history.
       if (!e2eSeed && agentType === 'marker' && (data as Record<string, unknown>).subtype === 'amended') {
-        noteDbError('api-external-rejected', new Error('marker amendment rejected via external API'))
         json(res, 403, { error: 'marker amendments are written only from the app' })
         return
       }
-      let targetId = (body.target_id || body.targetId || undefined) as string | undefined
+      let targetId = bodyTargetId(body)
 
       // Causal links, enrichment, redaction, insert, publish, scope and
       // companions all run inside ingest() below (docs/design/DESIGN-plugin-kernel.md
@@ -390,15 +437,21 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // loot scan / scanner body sidecar / HTTP-cred detection / redaction /
       // insert / publish / scope dispatch / companion events — now lives in
       // ingest(), so a command means the same thing whether it arrives here or
-      // from an in-process producer. `identity` mapper: the posted body IS the
-      // envelope's {agent_type, data}.
-      const result = ingest({
-        agentType, data, operatorId: operator.id, engagementId, targetId,
-        envelope: { source: 'api', mapper: { id: 'identity', version: '1' } }
-      })
+      // from an in-process producer.
+      // A step after the commit that fails does not fail this call: ingest
+      // isolates each one and returns the written row (ingest.ts afterCommit).
+      let result: ReturnType<typeof ingest>
+      try {
+        result = ingest({ agentType, data, operatorId: operator.id, engagementId, targetId, entrance: LEGACY_API })
+      } catch (error) {
+        if (!committedEventOf(error)) noteDbError('api-event-write', error)
+        throw error
+      }
       if (!result.event) {
         // A deliberate pause/unrecorded interval is acknowledged so the hook
-        // never spools it. Ingest still settles runtime pairs before its gate.
+        // never spools it. Before its gate ingest settles only the terminal
+        // hints (cwd, terminal key); a refused row leaves the causal links as
+        // they were, as its absence from the record does.
         if (result.skipped === 'paused') {
           json(res, 200, { ok: true, recording: false, skipped: 'recording paused' })
           return
@@ -423,7 +476,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       for (const p of [limit, since, before]) if (!p.ok) { json(res, 400, { error: p.error }); return }
       const targetId = url.searchParams.get('target_id') || undefined
       const events = queryEvents({ agentType, limit: limit.ok ? limit.value : undefined, since: since.ok ? since.value : undefined, before: before.ok ? before.value : undefined, targetId })
-      json(res, 200, { count: events.length, events: events.map(withoutRowId) })
+      // What leaves is what `deliver` lets leave, judged at a snapshot taken after
+      // the read. `limit` bounds the rows read, so an answer can hold fewer.
+      const loaded = requestForRows(events, activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery })
       return
     }
 
@@ -445,6 +502,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         json(res, 400, { error: 'Query could not be parsed', reason: outcome.reason, token: outcome.token })
         return
       }
+      // `status:500` reads as a condition and was matched as text: an agent
+      // asking for failed requests got whatever output happened to contain
+      // the string. Only this one word is refused. Any other `word:value` is
+      // text an operator does search for (`root:x`, `admin:admin`,
+      // `localhost:8080`), and quoting `"status:500"` searches for it as text.
+      const unsupported = outcome.parsed.tokens.find(({ raw, read }) => read === 'text' && /^status:\S/i.test(raw))
+      if (unsupported) {
+        json(res, 400, {
+          error: 'Unsupported search field: status. Use HTTP history or HAR export for HTTP status codes',
+          reason: 'unsupported-field', token: unsupported.raw
+        })
+        return
+      }
       // Constitution IV: a page says whether it is the whole answer. A cursor
       // the store cannot read is refused rather than read as "first page",
       // which would hand a paging script the same page forever.
@@ -455,11 +525,18 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       try {
         const page = executeEventQuery({ parsed: outcome.parsed, limit, cursor })
+        // Paging is over the rows read; `deliver` judges them at a snapshot taken
+        // after the query, which a search is not bounded by.
+        const loaded = requestForRows(page.items, activeExportScope())
+        const answer = collectDelivery(loaded, deliver(loaded))
         json(res, 200, {
-          count: page.items.length,
-          events: page.items.map(withoutRowId),
+          count: answer.rows.length,
+          events: answer.rows.map(withoutRowId),
+          excluded: answer.excluded,
+          delivery: answer.delivery,
           hasMore: page.hasMore,
           nextCursor: page.nextCursor,
+          ...(page.bodyCoverage?.behind ? { behind: page.bodyCoverage.behind } : {}),
           ...(page.toolSession ? { toolSession: page.toolSession } : {})
         })
       } catch (e) {
@@ -474,6 +551,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/export/har' && req.method === 'GET') {
+      if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit'], { target: 'target_id' })) return
       const sinceP = parseTimeParam(url.searchParams.get('since'), 'since')
       const beforeP = parseTimeParam(url.searchParams.get('before'), 'before')
       const limitP = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.har.fallback, API_LIMITS.har.max)
@@ -483,12 +561,40 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       const since = sinceP.value, before = beforeP.value, limit = limitP.value
       const targetId = url.searchParams.get('target_id') || undefined
-      // Redaction: the layer-4 sanitize swap always applies inside exportHar;
-      // pass scope so an API token holder can't pull out-of-scope bodies either.
-      const scope = { targets: configLoaderRef?.getTargets?.() ?? [] }
-      const harJson = exportHar({ since, before, targetId, limit, scope })
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="redlog-export.har"' })
-      res.end(harJson)
+      // The rows an ad-hoc HAR has always read (scanner, logged tier, the same cap),
+      // judged by `deliver` at a snapshot taken after the read. The file is then
+      // written by the planned HAR's own writer from the delivered ids, sealed
+      // (one `system:export_sealed` row, destination `api`, ruling 29) and only
+      // then sent. A seal that cannot be written sends nothing.
+      const requestEngagement = engagementId
+      const scope = activeExportScope()
+      const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
+      // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
+      const loaded = requestForRows(rows, scope, { snapshot: 'whole' })
+      const answer = collectDelivery(loaded, deliver(loaded))
+      // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
+      try {
+        const file = path.join(workDir, 'redlog-export.har')
+        writeApprovedHar(file, { since, before, targetId, snapshot: loaded.basis, includeEventIds: new Set(answer.rows.map((row) => row.id)) },
+          { ...answer.summary, basis: answer.delivery.basis })
+        // The file as it was written, read once: the digest the seal names is of
+        // these bytes, and these bytes are what is sent.
+        const bytes = fs.readFileSync(file)
+        if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; export refused' }); return }
+        withEntrance(LEGACY_API, () => sealExportedFile(engagementId,
+          { exportId: randomUUID(), format: 'har', destination: 'api', artifactSha256: createHash('sha256').update(bytes).digest('hex') },
+          loaded, answer.summary))
+        // A send that fails from here on leaves the seal: the row records that the file was made.
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="redlog-export.har"' })
+        res.end(bytes)
+      } catch (e) {
+        console.error('[export/har] failed:', (e as Error).stack || (e as Error).message)
+        if (res.headersSent) res.end()
+        else json(res, 500, { error: 'export failed' })
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true })
+      }
       return
     }
 
@@ -498,37 +604,38 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const encodingParam = url.searchParams.get('encoding') || 'text'
       if (encodingParam !== 'text' && encodingParam !== 'base64') { json(res, 400, { error: 'encoding must be text or base64' }); return }
       const encoding: 'text' | 'base64' = encodingParam
-      // The scope the HAR export applies, so a hash read from an event cannot
-      // fetch what the export masks. Same answer as a missing body.
-      const scope = { targets: configLoaderRef?.getTargets?.() ?? [] }
-      const content = bodyDeliverableUnderScope(bodyMatch[1], scope)
-        ? readHttpBody({ sha256: '', size: 0, file, encoding }) : null
+      // The rows that reference the body go through `deliver`, and the body is
+      // served only when a delivered row still carries the reference, so a hash
+      // read from an event cannot fetch what the delivery withholds. Same answer
+      // as a missing body.
+      const referencing = eventIdsReferencingBody(bodyMatch[1]).flatMap((id) => queryEventById(id) ?? [])
+      const loaded = requestForRows(referencing, activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      const reachable = answer.rows.some((row) => BODY_REF_FIELDS.some((field) => (row.data[field] as BodyRef | undefined)?.file === file))
+      const content = reachable ? readHttpBody({ sha256: '', size: 0, file, encoding }) : null
       if (content === null) { json(res, 404, { error: 'body not found' }); return }
-      json(res, 200, { data: content, encoding, file })
+      json(res, 200, { data: content, encoding, file, delivery: answer.delivery })
       return
     }
 
     if (route === '/api/marker' && req.method === 'POST') {
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
       if (!body) return
       // Same recheck as /api/events: the body read yields to a project switch,
       // and the token that authorised this belonged to the project open then.
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; marker refused' }); return }
       const event = ingest({ agentType: 'marker', data: {
         title: capMarkerText(body.title, MARKER_TITLE_MAX) || 'Untitled',
-        notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || '',
-        severity: body.severity || 'info',
-        category: body.category || 'external'
+        notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
       }, engagementId, operatorId: operator.id,
-      targetId: (body.target_id || body.targetId) as string | undefined,
-      envelope: { source: 'api', mapper: { id: 'identity', version: '1' } } }).event
+      targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
       json(res, 201, event && withoutRowId(event))
       return
     }
 
     if (route === '/api/loot/scan' && req.method === 'POST') {
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['text', 'targetId', 'source'], { target: 'targetId', target_id: 'targetId' })
       if (!body) return
       if (!lootDetectorRef) {
         json(res, 503, { error: 'Loot detector not available' })
@@ -539,7 +646,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         json(res, 413, { error: `text exceeds ${LOOT_SCAN_MAX_CHARS} characters` })
         return
       }
-      const findings = lootDetectorRef.scan(text, body.targetId as string | undefined, body.source as string | undefined)
+      const loot = lootDetectorRef
+      const findings = withEntrance(LEGACY_API, () => loot.scan(text, body.targetId as string | undefined, body.source as string | undefined))
       json(res, 200, { findings })
       return
     }
@@ -548,7 +656,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // proxy path, not engagement traffic, so it is validated and handed on
     // and never ingested.
     if (route === '/api/http-verify' && req.method === 'POST') {
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['scheme', 'nonce', 'user_agent', 'rejected'], { userAgent: 'user_agent' })
       if (!body) return
       const report = parseVerifyReport(body)
       if (!report) { json(res, 400, { error: 'Not a verification report' }); return }
@@ -566,7 +674,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         json(res, 503, { error: 'Screenshot agent not available' })
         return
       }
-      const filePath = await screenshotAgentRef.captureNow('api')
+      const agent = screenshotAgentRef
+      const filePath = await withEntrance(LEGACY_API, () => agent.captureNow('api'))
       if (filePath) { json(res, 200, { captured: true, filePath }); return }
       // A bare `captured: false` told the caller nothing — on Windows this
       // endpoint returned it for weeks while every screen thumbnail came back
@@ -601,8 +710,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       json(res, 200, {
         configured: !!alertRuntimeRef,
         targets: configLoaderRef?.getTargets() || [],
-        // Public response fields: keep their spelling (see scope-vocabulary.ts).
-        violations: alertRuntimeRef?.scopeObservations() || [],
+        // A count, and nothing about what was observed: the hosts and the
+        // command text of out-of-scope activity do not leave through this
+        // route (owner ruling 2026-12-04, Spec 077 Q15).
+        // Public response field: keeps its spelling (see scope-vocabulary.ts).
         violationCount: alertRuntimeRef?.scopeObservationCount() || 0
       })
       return
@@ -616,7 +727,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
     if (route === '/api/bookmarks' && req.method === 'POST') {
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['title', 'url', 'note'], { notes: 'note' })
       if (!body) return
       // Same recheck as /api/events: the body read yields to a project switch,
       // and the token that authorised this belonged to the project open then.
@@ -625,11 +736,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         title: String(body.title ?? 'Untitled'),
         url: body.url as string | undefined,
         note: String(body.note ?? ''),
-        // Deliberately NOT `body.context`. The detail pane renders that object
-        // under a heading reading 「自動擷取的情境」, so accepting a caller-supplied
-        // one lets any token holder put chosen `browserUrl` / `externalIP`
-        // strings on screen labelled as provenance. Externally created
-        // bookmarks get none.
+        // Deliberately NOT `body.context`, which is now refused as an unknown
+        // field. The detail pane renders that object under a heading reading
+        // 「自動擷取的情境」, so accepting a caller-supplied one lets any token
+        // holder put chosen `browserUrl` / `externalIP` strings on screen
+        // labelled as provenance. Externally created bookmarks get none.
         context: {}
       })
       json(res, 201, mark)
@@ -644,7 +755,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     if (route === '/api/recording' && req.method === 'POST') {
       // An explicit action or nothing changes: any body used to flip recording,
       // so a malformed post from a broken integration paused capture.
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['action'])
       if (!body) return
       const action = parseRecordingAction(body)
       if (!action) { json(res, 400, { error: 'action must be "pause", "resume" or "toggle"' }); return }
@@ -668,17 +779,23 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // terminalId) to get its castPath, then slice the .cast from the
     // preceding command_start to command_end.
     if (route === '/api/terminal/replay' && req.method === 'POST') {
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['eventId'], { event_id: 'eventId' })
       if (!body) return
       const eventId = body.eventId
       if (typeof eventId !== 'string' || !eventId) { json(res, 400, { error: 'eventId required' }); return }
-      const target = queryEventById(eventId)
-      if (!target) { json(res, 404, { error: 'event not found' }); return }
-      const td = target.data as Record<string, unknown>
-      const tid = td.terminalId as string | undefined
-      if (target.agentType !== 'shell' || td.subtype !== 'command_end' || td.source !== 'builtin-terminal' || !tid) {
+      const found = queryEventById(eventId)
+      if (!found) { json(res, 404, { error: 'event not found' }); return }
+      const fd = found.data as Record<string, unknown>
+      if (found.agentType !== 'shell' || fd.subtype !== 'command_end' || fd.source !== 'builtin-terminal' || !fd.terminalId) {
         json(res, 400, { error: 'not a builtin-terminal command_end event' }); return
       }
+      // The command_end row goes through `deliver`. A withheld row answers like a
+      // missing one, and what is read out of it below is the row as delivered.
+      const loaded = requestForRows([found], activeExportScope())
+      const answer = collectDelivery(loaded, deliver(loaded))
+      const target = answer.rows[0]
+      if (!target) { json(res, 404, { error: 'event not found' }); return }
+      const td = target.data as Record<string, unknown>
       const sess = typeof td.recordingId === 'string' ? queryBuiltinTerminalSessionStart(td.recordingId) : null
       const castPath = sess?.data?.castPath as string | undefined
       if (!castPath) { json(res, 404, { error: 'no cast file for this recording' }); return }
@@ -728,7 +845,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         endMs: target.timestamp,
         bytes: slice.bytes,
         text: slice.text,
-        truncated: slice.truncated
+        truncated: slice.truncated,
+        delivery: answer.delivery
       })
       return
     }
@@ -747,19 +865,21 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/anchors' && req.method === 'POST') {
-      const anchor = await anchorNow()
+      const anchor = await withEntrance(LEGACY_API, () => anchorNow())
       if (anchor && 'skipped' in anchor) { json(res, 409, { skipped: anchor.skipped }); return }
       json(res, anchor ? 201 : 400, { anchor })
       return
     }
 
     if (route === '/api/export/bundle' && req.method === 'POST') {
+      if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
+      const requestEngagement = engagementId
+      if (!await readJsonObject(req, res, [], undefined, true)) return
+      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; export refused' }); return }
       try {
-        // PRD A2: mask out-of-scope events in the bundle when scope is known.
-        const scopeTargets = configLoaderRef?.getTargets?.() ?? []
-        const excludeTargets = configLoaderRef?.getExcludeTargets?.() ?? []
-        const scope = { targets: scopeTargets, excludeTargets }
-        const bundle = bundleExporterRef ? await bundleExporterRef(engagementId, { scope }) : exportBundle(engagementId, { scope })
+        const scope = activeExportScope()
+        const exporter = bundleExporterRef
+        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope }))
         json(res, 201, { outDir: bundle.outDir, manifest: bundle.manifest })
       } catch (e) {
         const err = e as Error
@@ -780,19 +900,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // POST /api/sanitize { event_ids, fields, reason?, dry_run? }
     if (route === '/api/sanitize' && req.method === 'POST') {
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, ['event_ids', 'fields', 'reason', 'dry_run'], { eventIds: 'event_ids', dryRun: 'dry_run' })
       if (!body) return
       // Same recheck as /api/events: the body read yields to a project switch,
       // and the token that authorised this belonged to the project open then.
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; sanitize refused' }); return }
       try {
-        const result = sanitize({
+        const result = withEntrance(LEGACY_API, () => sanitize({
           eventIds: Array.isArray(body.event_ids) ? body.event_ids : [],
           fields: Array.isArray(body.fields) && body.fields.length ? body.fields : ['output', 'output_preview', 'command'],
           engagementId, operatorId: operator.id,
           reason: typeof body.reason === 'string' ? body.reason : undefined,
           dryRun: body.dry_run === true
-        })
+        }))
         json(res, result.dryRun ? 200 : 201, result)
       } catch (e) {
         internalError(res, 'sanitize', e)
@@ -813,19 +933,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const full = url.searchParams.get('full') === '1'
       // v0.6.95 P0-4a: full walk goes through the async, chunked variant so
       // the main loop keeps servicing other HTTP requests while it runs.
-      json(res, 200, full ? await verifyChainFullAsync() : verifyLatestAnchor())
+      json(res, 200, full ? await withEntrance(LEGACY_API, () => verifyChainFullAsync()) : verifyLatestAnchor())
       return
     }
 
     if (route === '/api/anchors/upgrade-all' && req.method === 'POST') {
-      const result = await upgradeAllPending()
+      const result = await withEntrance(LEGACY_API, () => upgradeAllPending())
       json(res, 200, result)
       return
     }
 
     const upgradeMatch = route.match(/^\/api\/anchors\/([^/]+)\/upgrade$/)
     if (upgradeMatch && req.method === 'POST') {
-      const result = await upgradeAnchor(decodeURIComponent(upgradeMatch[1]))
+      const result = await withEntrance(LEGACY_API, () => upgradeAnchor(decodeURIComponent(upgradeMatch[1])))
       if (result && 'skipped' in result) { json(res, 200, { skipped: result.skipped }); return }
       json(res, result ? 200 : 404, { anchor: result })
       return
@@ -852,24 +972,6 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         'X-Redlog-Calendar': receipt.calendar
       })
       res.end(bundle)
-      return
-    }
-
-
-    // ── Hybrid D Phase 1: session registration ──────────────────────────
-    if (route === '/api/session/register' && req.method === 'POST') {
-      const body = await readJsonObject(req, res)
-      if (!body) return
-      const sid = typeof body.session_id === 'string' || typeof body.session_id === 'number' ? String(body.session_id).trim() : ''
-      if (!sid) { json(res, 400, { error: 'session_id is required' }); return }
-      if (sessionRegistryRef) sessionRegistryRef.register(sid)
-      const cwd = typeof body.cwd === 'string' ? body.cwd.trim() : ''
-      json(res, 200, { registered: true, session_id: sid, ...(cwd ? { cwd } : {}) })
-      return
-    }
-
-    if (route === '/api/session/registered' && req.method === 'GET') {
-      json(res, 200, { sessions: sessionRegistryRef ? sessionRegistryRef.list() : [] })
       return
     }
 
@@ -931,7 +1033,9 @@ export function onApiProjectOpen(): void {
     primaryToken = token
     mkdirPrivate(path.dirname(TOKEN_PATH))
     fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-    try { restrictToOwner(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    // Rewritten in place on every open, which keeps the file's ACL: icacls runs
+    // again only when the file is not the one this process already restricted.
+    try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
   } catch { /* keep the bootstrap token from startApiServer */ }
   ensurePrimaryOperator(primaryOperatorId, primaryOperatorName, primaryToken)
   projectOpen = true
@@ -939,6 +1043,9 @@ export function onApiProjectOpen(): void {
 
 export function onApiProjectClose(): void {
   projectOpen = false
+  // Before stopProject closes the database: refusals counted in this project
+  // are written to it (ingest/nesting-ceiling.ts).
+  try { flushNestingRefusals() } catch (e) { console.error('[api] the refusal count could not be written before close:', e) }
 }
 
 export function stopApiServer(): void {

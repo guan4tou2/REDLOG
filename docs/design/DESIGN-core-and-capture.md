@@ -83,10 +83,10 @@ Several earlier judgements were built on the old core and invert:
 
 ## 2. Capture coverage — four gaps
 
-Eight sources exist: terminal (RedLog's own panes and, once the shell hook is
+Seven sources exist: terminal (RedLog's own panes and, once the shell hook is
 installed, the operator's own shell — one capability, and the event says which
 terminal a command came from), agent-tailer, mitmproxy, browser-console,
-screenshot, clipboard, file-watcher, process-monitor.
+screenshot, file-watcher, process-monitor.
 Measured against "come back to the timeline and see what was done at that
 moment", four gaps. All four are to be closed.
 
@@ -204,6 +204,15 @@ It does not answer "list every open port", and that is the correct place to
 stop: parsing nmap XML into structured findings is *interpretation*, the same
 shape as the opinionated ATT&CK tagging the positioning lists as a non-goal.
 What counts as a finding is per-shop opinion; what was on screen is not.
+
+> **Revised 2026-11-16** ([DECISIONS](../records/2026-11-16/DECISIONS.md) §1):
+> the owner moved this line from "no parsers" to "no judgement". Structuring
+> what a tool *reported* — host, port, state, service — may be built in, so
+> "list every open port this scan reported" becomes answerable. Deciding what
+> that means — vulnerability, severity, remediation — remains interpretation and
+> remains out. Nothing is built yet. A parsed reading is not primary capture:
+> under DESIGN-PRINCIPLES §3 it is labelled as parsed and attributable to its
+> parser; the raw output and the tool's own output file stay the evidence.
 
 Full-text search over `.cast` closes two gaps at once — it is also what makes
 an unstructured remote session (§2.2) findable — which makes it the
@@ -340,8 +349,8 @@ empty. "Which credentials did I use where" is one of the questions an
 after-action review asks most.
 
 **Decision: give `credential_use` a producer; leave `c2_checkin` external.**
-Credential use is derivable from capture that already runs — a key copied to
-the clipboard, `-p` / `--password` on a command line, an `Authorization`
+Credential use is derivable from capture that already runs — `-p` /
+`--password` on a command line, an `Authorization`
 header seen by mitmproxy. C2 check-in needs integration with a specific C2
 framework, and parsing a C2's logs is RedEye's job by the positioning's own
 table.

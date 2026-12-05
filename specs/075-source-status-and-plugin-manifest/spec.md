@@ -41,6 +41,8 @@
 | C6 | 理由碼增加：`api-too-new`、`api-retired`、`experimental-changed`、`uses-deprecated`、`builtin-mismatch`、`host-unavailable`、`no-session-selected`、`view-imitates-status`（Spec 076 契約 §4.2、§5.5）；`bound-elsewhere` 也用於「工作階段已被另一個專案認領」。FR-090 的上限由 41 改為 49 | Spec 076 | FR-090 |
 | C7 | 開放問題 Q6（新）：選用來源是否另用「已啟用」一詞 | DECISIONS §7 | 開放問題 |
 
+> **指標（2026-11-13 深夜，DECISIONS §12）**：[Spec 077](../077-personal-content-and-delivery/spec.md) 原本要求每個 shell 一列的來源列，其綁定控制項多一個值「私人」，且狀態讀數多「略過 N」（077 FR-014、FR-018）。兩者都已取消（077 修訂 S3、S6）：綁定控制項只有綁定本專案與否，077 對本規格沒有需求。
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. 來源狀態只在核心以一個純函式算出，main 把結果（不是事實袋）送給每個畫面、CLI 與 API。renderer 不再判斷任何來源的狀態（plan D1）。
@@ -231,7 +233,7 @@
 
 > **Superseded（2026-11-13，修訂 C1、C4）**：FR-001 的「內建來源…**不**因此成為外掛」與 FR-002、FR-003 改為：基本層來源（Spec 076 FR-020）的描述在核心的表；內建與安裝的擴充功能 Source 的描述由 076 的 `toDescriptor` 從擴充功能 manifest 產生；兩者合成同一份清單，欄位不變。`scope` 欄位只剩 `machine`（`binding` 另由 manifest 宣告）。下方原文保留。
 
-- **FR-002** 內建來源的描述集中在核心的一張表，涵蓋今天 capture-health 列出的每一個來源（terminal、各 shell adapter、受管 HTTP proxy、browser-console、screenshot、connection-monitor、clipboard、process-monitor、file-watcher、每個官方 AI 整合）。這張表取代 starter-pack 的 `builtinProducers`、`STARTER_PACK_FALLBACK`、pack 外掛 manifest 與「哪些 shell 能接」的各份清單（plan「要取代的判斷」）。
+- **FR-002** 內建來源的描述集中在核心的一張表，涵蓋今天 capture-health 列出的每一個來源（terminal、各 shell adapter、受管 HTTP proxy、browser-console、screenshot、connection-monitor、process-monitor、file-watcher、每個官方 AI 整合）。這張表取代 starter-pack 的 `builtinProducers`、`STARTER_PACK_FALLBACK`、pack 外掛 manifest 與「哪些 shell 能接」的各份清單（plan「要取代的判斷」）。
 - **FR-003** 外掛 Source 的描述由其 manifest v2 機械地產生（FR-051）；外掛不能宣告 `owner`：一律是擷取控制頁上該來源的列。
 - **FR-004** 前置條件只由核心檢查並以事實回報（FR-010）。任何畫面都不得從描述文字推出依賴（取代 `ExternalCaptureGroup.tsx:108` 的 regex）。
 - **FR-005** 描述中不得出現工具名稱作為邏輯分支；工具名稱只出現在 `label` 與前置條件的資料中。今天寫死 producer id 的地方（`capture-health.ts:338-340` 的 `PROXY_MODE_PRODUCERS`、`hooks-manager.ts:599-614` 的 `checkAvailable` 分支）改為描述的資料。
@@ -301,7 +303,7 @@
 - **FR-030** HTTP 的事實依 client 分開記錄，每個 client 四個獨立事實（PRIOR-ART-C §6.3）：`proxyListening`、`clientRouted`、`tlsTrusted`、`trafficStored`。client 由本專案已保存的 flow 推出（UA 族群，加上 socket 歸因可得時的行程名稱）。HTTP 來源的狀態：proxy 失敗為失敗；不在聽為未啟動；任一 client 已保存為記錄中；在聽而沒有已保存的為待命。TLS 不信任、擷取瀏覽器送往別處、尚未有 client，都是理由。proxy 失敗時，client 的 TLS 事實為 unknown，不另外標失敗。
 - **FR-031** main 對外只送一份狀態 payload：整體、每個來源的狀態（含理由、動作、owner 與唯讀的事實）、完整性、暫停。（2026-11-13，修訂 C5：另加 `egress`，形狀為 Spec 071 FR-122 的 `Egress`。）`capture:health` IPC、`/api/status`、`/api/capture` 與 CLI 都讀這一份。
 - **FR-032** 儀表板卡、狀態列、設定的各來源列（指令與終端、HTTP、擷取控制、外掛詳情的生效軸）、首次使用、HUD、終端機 pane 徽章、CLI、`redlog status`（shell）都只渲染這份 payload；它們不得從事實算出任何狀態、整體或注意數。
-- **FR-033** `/api/status` 保留舊的 `capture.verdict` 與 `capture.sources[].state` 欄位一個 minor 版本並標為 deprecated，舊值由新狀態對映（plan「舊欄位對映」）；新欄位為 `capture.v`、`capture.overall`、`capture.statuses`。`docs/codex-tools.json` 與 agent skill 同步更新。
+- **FR-033** `/api/status` 保留舊的 `capture.verdict` 與 `capture.sources[].state` 欄位一個 minor 版本並標為 deprecated，舊值由新狀態對映（plan「舊欄位對映」）；新欄位為 `capture.v`、`capture.overall`、`capture.statuses`。`docs/api-reference.md` 與 agent skill 同步更新。
 - **FR-034** 首次使用就是儀表板上的同一份來源清單，預設展開；刪除「核心擷取已就緒」與 `coreCaptureReady`；preflight、hook 偵測、外掛目錄、proxy 自動啟動都在背景進行，列先以無法確認畫出再補上，不擋整頁（04-F6）。
 - **FR-035** `redlog status`（shell 內）印出這個 shell 的狀態字（來自 app）；app 不可達時只印本地事實並標為無法確認。來源是 Spec 071 FR-07B 的 `/api/whoami`，它回傳本規格 payload 中呼叫者來源的那一項。
 - **FR-040** 會寫設定、hook 檔、外掛狀態、同意或憑證的 handler，每個來源只有其 owner 會呼叫；其他畫面只有「前往」。例外是只開作業系統面板或複製指令的修復（不改 RedLog 狀態），可在顯示理由的地方就地提供。
@@ -332,7 +334,7 @@
   - `starter-pack`：內容是操作者自己的 shell 與 RedLog 自己的 proxy；停用它會讓擷取變暗，UI 從未提供這個選擇；改為核心描述表；
   - `pack-host-monitors`、`pack-windows-output`：manifest 是空的，唯一作用是當機器層開關，與專案層 `packs.<id>` 互相矛盾；程式碼本來就在核心（`capture-packs.ts:7-9`）；
   - `optional-plugins/*/plugin.json` 的 `kind: pack` 外殼：官方 AI adapter 是 app 程式碼（P4），不再被通用 loader 讀成第二份。
-- **FR-061** 保留為外掛的 bundled 項目：`builtin-tools`（bundled Processor，工具知識是資料，id 保留）；`pcap-capture`、`transparent-proxy`、`c2-tailers`（bundled Source，改寫為 v2 的 `files`、`requires`、`stop`、`elevated`）。
+- **FR-061** 保留為外掛的 bundled 項目：`builtin-tools`（bundled Processor，工具知識是資料，id 保留）；`pcap-capture`、`c2-tailers`（bundled Source，改寫為 v2 的 `files`、`requires`、`stop`、`elevated`）。
 - **FR-062** 使用者 Source 的步驟在核准之前不顯示；核准後顯示時標出來源外掛。
 - **FR-063** 提權步驟只執行經驗證的 root 擁有複本：在同一次提權中，先複製到 root 擁有的位置、驗證 `files` 中的 sha256、再從那裡執行；驗證失敗就中止並說明原因。
 
@@ -436,11 +438,11 @@
 
 | # | 問題 | 建議 |
 |---|---|---|
-| Q1 | `docs/UIUX-STANDARD.md:342` 說儀表板只列「有問題的來源」，並把「已就緒但未有事件」算作問題；本規格把它定為「待命」，不是問題（FR-016）。依 AGENTS.md 這個差異要由擁有者決定：要不要修訂標準？ | 修訂標準：「已就緒、尚未有事件」是待命，不是問題（FR-016）；否則新專案每次開啟都會被標成有問題（US1）。T036 在答覆後執行 |
+| Q1 | `docs/UIUX-STANDARD.md:342` 說儀表板只列「有問題的來源」，並把「已就緒但未有事件」算作問題；本規格把它定為「待命」，不是問題（FR-016）。依 AGENTS.md 這個差異要由擁有者決定：要不要修訂標準？ | 修訂標準：「已就緒、尚未有事件」是待命，不是問題（FR-016）；否則新專案每次開啟都會被標成有問題（US1）。T036 在答覆後執行 **已裁定（2026-11-13，DECISIONS §9）**：修訂標準：待命不是問題 |
 
-| Q2 | 已驗收的 Spec 035 FR-001／002（內建 pack 的 manifest）在 pack manifest 刪除後是否一併修訂？ | 是，同一個 PR（T075） |
-| Q3 | 已驗收的 Spec 033 FR-004 是否改為：被停用的規則在外掛內容雜湊變更前維持停用？ | 是 |
-| Q4 | 「仍回報存活但沒有送出任何事件」由失敗改為原因說明（未送出事件）？ | 是 |
+| Q2 | 已驗收的 Spec 035 FR-001／002（內建 pack 的 manifest）在 pack manifest 刪除後是否一併修訂？ | 是，同一個 PR（T075） **已裁定（2026-11-13，DECISIONS §9）**：是，同一個 PR |
+| Q3 | 已驗收的 Spec 033 FR-004 是否改為：被停用的規則在外掛內容雜湊變更前維持停用？ | 是 **已裁定（2026-11-13，DECISIONS §9）**：是 |
+| Q4 | 「仍回報存活但沒有送出任何事件」由失敗改為原因說明（未送出事件）？ | 是 **已裁定（2026-11-13，DECISIONS §9）**：改為原因說明 |
 | Q5 | 外掛類型去掉 Exporter，只留 Source 與 Processor？ | 是（理由見根因報告 08 §3a）（**2026-11-13 反轉**：類型為 Source、Processor、Exporter，DECISIONS §3；Spec 076 H 段） |
 | Q6（2026-11-13 新增） | 選用來源要不要另用「已啟用」一詞，還是只用八個來源狀態（「已關閉」＝未啟用，其他任何狀態＝已啟用）？ | 建議只用八個字：「已啟用」會與「待命」「記錄中」並存於同一列，違反固定詞表；設定 ▸ 擴充功能的開關本身已表達啟用。本規格不替擁有者決定（DECISIONS §7） |
 

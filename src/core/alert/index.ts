@@ -21,8 +21,7 @@ export type {
 export type {
   Surface,
   EmitContext,
-  AdherenceRow,
-  ObservationLogRow
+  AdherenceRow
 } from './surface'
 
 export { ChainEmitter, BadgeSurface, AdherenceCounter, ObservationLog } from './surface'

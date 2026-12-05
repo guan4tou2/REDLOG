@@ -60,8 +60,9 @@ belongs (FR-002).
   "command_id": "<command>",
   "late": true,
   "seq": 3,                      // ordering within the command
-  "stream": "stdout",            // stdout | stderr | both (the final row)
-  "stdout": "text…",             // cleaned text; or "stderr" for stream:"stderr"
+  "stream": "merged",            // merged (#849) | stdout | stderr | both (the final row); the last three are rows recorded before #849
+  "stdout_stderr": "merged",     // #849: on every chunk, the final one included
+  "stdout": "text…",             // cleaned text; "stderr" holds it only for an older stream:"stderr" row
   "bytes": 4096                  // bytes this chunk covers
 }
 ```
@@ -93,7 +94,11 @@ Already emitted with `exit_code`, `duration_sec`, `cwd`. Gains:
   "command_id": "<command>",
   "completeness": "full",            // full | truncated | metadata-only | partial
   "output_disposition": "captured",  // captured | redirected | interactive | not-captured | project-boundary
-  "limit_hit": null                  // e.g. "stdout:102400" when truncated
+  "limit_hit": null,                 // e.g. "stdout:102400" when truncated
+  // #849: the output is one merged terminal stream in `stdout` (with `stdout_ref`, `stdout_bytes`,
+  // `stdout_truncated`), marked "stdout_stderr": "merged". `stderr`, `stderr_bytes` and `stderr_truncated`
+  // are absent, not empty: empty would say stderr printed nothing. A row without the marker carries two
+  // streams, `stdout` and `stderr`, and is read as before.
   // late_output: true when a background job outlived the prompt (completeness is then "partial")
 }
 ```

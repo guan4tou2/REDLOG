@@ -106,20 +106,20 @@ describe('artifacts in the export', () => {
   ]
   const scope = { targets: ['10.0.0.1'], excludeTargets: [], personalDomains: [] }
 
-  it('lists each referenced artifact with its target, and drops out-of-scope ones under masking', () => {
-    const rows = listExportAttachments(dir, events() as never, { scope, maskOutOfScope: true })
+  it('lists each referenced artifact with its target; scope is not judged here', () => {
+    const rows = listExportAttachments(dir, events() as never)
       .filter((r) => r.kind === 'artifact')
     expect(rows.map((r) => [r.id, r.status])).toEqual([
       ['artifacts/aaa-report.xml', 'included'],
-      ['artifacts/bbb-client-b.txt', 'excluded-out-of-scope'],
+      ['artifacts/bbb-client-b.txt', 'included'],
       ['artifacts/gone.bin', 'missing']
     ])
     expect(rows[0]).toMatchObject({ targets: ['10.0.0.1'], attribution: 'target', bytes: 6 })
   })
 
   it('counts the same files the list shows, including an operator exclusion', () => {
-    const counts = countExportAttachments(dir, events() as never, { scope, maskOutOfScope: true, exclude: new Set(['artifacts/aaa-report.xml']) })
-    expect(counts).toMatchObject({ included: 0, missing: 1, excludedByOperator: 1 })
+    const counts = countExportAttachments(dir, events() as never, { exclude: new Set(['artifacts/aaa-report.xml']) })
+    expect(counts).toMatchObject({ included: 1, missing: 1, excludedByOperator: 1 })
     expect(countExportAttachments(dir, events() as never, {})).toMatchObject({ included: 2, missing: 1 })
   })
 

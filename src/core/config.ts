@@ -67,33 +67,20 @@ export interface RedLogConfig {
     warnOnViolation: boolean
     targets: string[]
     excludeTargets: string[]
-    /** Hosts/IPs that are never part of any engagement — personal traffic,
-     *  localhost, update CDNs. Same syntax as excludeTargets (IP, CIDR,
-     *  *.domain). On export these rows are DROPPED entirely (not masked):
-     *  they should not appear in any deliverable or merge pack. */
+    /** Personal/local hosts (IP, CIDR or *.domain). Matching rows outside
+     *  the effective scope are hidden by default and dropped on export.
+     *  Explicit scope exclusions take precedence over inclusion. */
     personalDomains: string[]
     scopeFile: string | null
   }
   screenshot: {
+    /** JPEG quality for the screenshots the operator (or their agent) asks
+     *  for. Ruling 7 (2026-11-12) removed timed capture and capture when a
+     *  command ends: a file written before still carries `intervalSec`,
+     *  `diffThreshold` and `captureOnCommand`. They load (deepMerge keeps a
+     *  key the defaults do not have), are written back as they were, and
+     *  nothing reads them. */
     quality: number
-    /** Periodic auto-capture interval in seconds. 0 = disabled. Deduped
-     *  against the previous frame's SHA-256 (see ScreenshotAgent), so a
-     *  30s interval on an idle screen doesn't produce 120 dupes/hour. */
-    intervalSec: number
-    /** Perceptual-diff threshold for AUTOMATIC captures (periodic/idle): a
-     *  frame whose dHash Hamming distance from the last stored frame is BELOW
-     *  this is treated as "no visible change" and skipped. Higher = only store
-     *  bigger changes; `0` = disable perceptual dedup and store every
-     *  non-byte-identical frame. Manual captures ignore it entirely. Default 5
-     *  (mouse/clock jitter ≈2-3 bits, one new terminal line ≈6-10). */
-    diffThreshold?: number
-    /** Capture a screenshot when a shell command finishes, linked to that
-     *  command via `_causes` — so a report's "this command produced this
-     *  screen" is automatic, not a manual ⌘⇧M. Off by default: it only earns
-     *  its keep for GUI-heavy work (Burp, a browser), and the perceptual dedup
-     *  still skips a command that changed nothing visible. Terminal output is
-     *  better read from the `.cast` recording (searchable text) than a JPEG. */
-    captureOnCommand?: boolean
   }
   // `overlay` is gone: the HUD's settings are machine-wide now
   // (src/core/hud-prefs.ts). An old config.yaml may still carry the block; it
@@ -102,15 +89,6 @@ export interface RedLogConfig {
     /** Maximum physical cast-part bytes; capacity rotates, never stops capture.
      *  Store-wide cleanup lives under `retention.casts`. */
     maxCastBytes: number
-  }
-  /** Clipboard monitor tuning. Whether it runs is the Host monitors pack
-   *  (`packs.hostMonitors`, Spec 035) — clipboard is sensitive, off by default. */
-  clipboard: {
-    /** poll interval in ms — Electron has no clipboard-change event, so we sample */
-    pollMs: number
-    /** store the redacted preview (first N chars) alongside hash+length; still
-        runs redaction; when false, only hash+length+loot-match-types are stored */
-    storePreview: boolean
   }
   browser: {
     binary: string
@@ -164,7 +142,7 @@ export interface RedLogConfig {
     pollMs?: number
   }
   /** Optional capture, one switch per pack (Spec 035): Host monitors (process,
-   *  connection, file, clipboard), AI agents (transcript tailers), Windows
+   *  connection, file), AI agents (transcript tailers), Windows
    *  output (PowerShell Start-Transcript follower). A pack runs only when this
    *  is on AND its bundled plugin is active (core/capture-packs.ts). All off by
    *  default. The members' own `enabled` keys were removed and are not read. */
@@ -173,14 +151,7 @@ export interface RedLogConfig {
     windowsOutput?: boolean
   }
   /** Per-member opt-outs inside a pack that is on. A pack is a PRESET, not an
-   *  atom: "Host monitors" bundles four sources, and the clipboard is not like
-   *  the other three. It samples whatever the operator copies anywhere on the
-   *  machine for the length of the engagement — a password out of their own
-   *  vault, a colleague's message, a client's data that was never in scope —
-   *  and the other three are why an operator turns the pack on. Making that
-   *  all-or-nothing means the answer to "I want process and connection
-   *  monitoring but not my clipboard" is "then have neither", and an operator
-   *  who wants the three takes the fourth without meaning to.
+   *  atom: an operator can want process monitoring without the file watcher.
    *
    *  ABSENT MEANS ON. The pack's switch is the preset; this only records where
    *  the operator has departed from it, so turning a pack on still means what
@@ -189,7 +160,6 @@ export interface RedLogConfig {
     processMonitor?: boolean
     connectionMonitor?: boolean
     fileWatcher?: boolean
-    clipboard?: boolean
     powershellTranscript?: boolean
   }
   /** Optional AI capture. Every tool needs its own installed integration,
@@ -259,6 +229,8 @@ export interface RedLogConfig {
   }
 }
 
+const LOCAL_TRAFFIC_RULES: readonly string[] = Object.freeze(['127.0.0.0/8', '::1', 'localhost'])
+
 export const DEFAULT_CONFIG: RedLogConfig = {
   engagement: {
     id: 'default',
@@ -283,21 +255,14 @@ export const DEFAULT_CONFIG: RedLogConfig = {
     warnOnViolation: true,
     targets: [],
     excludeTargets: [],
-    personalDomains: ['127.0.0.0/8', '::1', 'localhost'],
+    personalDomains: [...LOCAL_TRAFFIC_RULES],
     scopeFile: null
   },
   screenshot: {
-    quality: 85,
-    intervalSec: 0,
-    diffThreshold: 5,
-    captureOnCommand: false
+    quality: 85
   },
   terminal: {
     maxCastBytes: 50 * 1024 * 1024
-  },
-  clipboard: {
-    pollMs: 1500,
-    storePreview: false
   },
   browser: { ...DEFAULT_BROWSER, extraArgs: [] },
   httpCapture: {
@@ -395,14 +360,33 @@ export function mergeInitialConfig(config: RedLogConfig, projectId: string, init
  *  every later load in the process. */
 const defaults = (): RedLogConfig => structuredClone(DEFAULT_CONFIG)
 
+/** The engagement every project shared before it had one of its own: the
+ *  defaults' id, written into projects created before 2026-09-06 and into any
+ *  project opened once with no config.yaml. It is never a new row's
+ *  engagement (Spec 071 FR-007); rows already stored under it keep it. */
+export const SHARED_DEFAULT_ENGAGEMENT = 'default'
+
+/** A config that names no engagement of its own — none, an empty one, or the
+ *  shared `default` — is the project's: its directory's name, which is the
+ *  project id (project-manager.ts createProject). Two such projects used to
+ *  be one engagement, and the handoff spool attributes files by it. */
+function withProjectEngagement(config: RedLogConfig, projectDir: string): RedLogConfig {
+  const id = config.engagement?.id as unknown
+  if (id == null || id === '' || id === SHARED_DEFAULT_ENGAGEMENT) {
+    config.engagement = { ...config.engagement, id: path.basename(path.resolve(projectDir)) }
+  }
+  return config
+}
+
 /** What is on disk, in the three cases a caller has to tell apart.
  *
  *  `absent` is a project that has never been opened: the defaults ARE its
  *  config. `invalid` is a file that is there and cannot be used — a typo, a
  *  merge marker, a list or a scalar at the top, an empty file, something that
- *  is not a file. Its defaults would be a different engagement (`engagement.id`
- *  `default`, operator `operator-1`, no scope, offline off), so nothing may be
- *  read from it, and above all nothing may be written over it. */
+ *  is not a file. Its defaults are not its settings (operator `operator-1`, no
+ *  scope, offline off, and possibly another engagement than the file names),
+ *  so nothing may be read from it, and above all nothing may be written over
+ *  it. */
 export type ConfigRead =
   | { kind: 'absent'; config: RedLogConfig }
   | { kind: 'ok'; config: RedLogConfig }
@@ -433,7 +417,7 @@ export function readConfig(projectDir: string): ConfigRead {
     raw = fs.readFileSync(file, 'utf-8')
   } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code
-    if (code === 'ENOENT') return { kind: 'absent', config: defaults() }
+    if (code === 'ENOENT') return { kind: 'absent', config: withProjectEngagement(defaults(), projectDir) }
     return { kind: 'invalid', file, reason: `cannot be read (${code ?? 'unknown error'})` }
   }
   let parsed: unknown
@@ -444,7 +428,8 @@ export function readConfig(projectDir: string): ConfigRead {
   if (typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { kind: 'invalid', file, reason: `not a mapping (a ${Array.isArray(parsed) ? 'list' : typeof parsed})` }
   }
-  return { kind: 'ok', config: deepMerge(defaults() as unknown as Record<string, unknown>, parsed as Record<string, unknown>) as unknown as RedLogConfig }
+  const merged = deepMerge(defaults() as unknown as Record<string, unknown>, parsed as Record<string, unknown>) as unknown as RedLogConfig
+  return { kind: 'ok', config: withProjectEngagement(merged, projectDir) }
 }
 
 /** The config, or the defaults when there is no file. Throws
@@ -508,6 +493,7 @@ export interface ScopeInForce {
   excludeTargets: string[]
   personalDomains: string[]
   scopeFile: string | null
+  scopeFileState: 'none' | 'ok' | 'unreadable' | 'invalid'
   scopeFileSha256: string | null
   scopeFileEntries: number
 }
@@ -525,15 +511,17 @@ export function snapshotScope(config: RedLogConfig): ScopeInForce {
   let scopeFileSha256: string | null = null
   let scopeFileEntries = 0
   const scopeFile = config.scope?.scopeFile || null
+  let scopeFileState: ScopeInForce['scopeFileState'] = 'none'
   if (scopeFile) {
-    const loaded = loadScopeFile(scopeFile)
-    scopeFileEntries = loaded.length
-    if (loaded.length > 0) {
+    const read = readScopeFile(scopeFile)
+    scopeFileState = read.ok ? 'ok' : read.reason
+    if (read.ok && read.entries.length > 0) {
       // Deduped, order preserved: an entry present in both the config list and
       // the file is one boundary, not two, and a stable order keeps the hash
       // stable across restarts.
-      appendUnique(targets, loaded)
-      scopeFileSha256 = crypto.createHash('sha256').update(loaded.join('\n')).digest('hex')
+      scopeFileEntries = read.entries.length
+      appendUnique(targets, read.entries)
+      scopeFileSha256 = crypto.createHash('sha256').update(read.entries.join('\n')).digest('hex')
     }
   }
   return {
@@ -541,9 +529,17 @@ export function snapshotScope(config: RedLogConfig): ScopeInForce {
     excludeTargets: [...(config.scope?.excludeTargets ?? [])],
     personalDomains: [...(config.scope?.personalDomains ?? [])],
     scopeFile,
+    scopeFileState,
     scopeFileSha256,
     scopeFileEntries
   }
+}
+
+/** A file we could not read may put local traffic in scope. Keep explicit
+ *  personal rules active and suspend the built-in local traffic rules. */
+export function personalDomainsForScope(scope: ScopeInForce): string[] {
+  if (scope.scopeFileState === 'none' || scope.scopeFileState === 'ok') return scope.personalDomains
+  return scope.personalDomains.filter(rule => !LOCAL_TRAFFIC_RULES.includes(rule))
 }
 
 export type ScopeFileRead =
@@ -551,9 +547,7 @@ export type ScopeFileRead =
   /** `unreadable`: missing or no permission. `invalid`: JSON that does not parse. */
   | { ok: false; reason: 'unreadable' | 'invalid' }
 
-/** Like `loadScopeFile`, but says WHY nothing came back. An unreadable scope
- *  file used to read as an empty one, so a scope that was silently not
- *  enforced looked the same as a scope file with no entries in it. */
+/** Reads the scope file and distinguishes a failed read from an empty file. */
 export function readScopeFile(scopeFilePath: string): ScopeFileRead {
   let raw: string
   try { raw = fs.readFileSync(scopeFilePath, 'utf-8') } catch { return { ok: false, reason: 'unreadable' } }
@@ -571,11 +565,6 @@ export function readScopeFile(scopeFilePath: string): ScopeFileRead {
   return { ok: true, entries: raw.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')) }
 }
 
-export function loadScopeFile(scopeFilePath: string): string[] {
-  const r = readScopeFile(scopeFilePath)
-  return r.ok ? r.entries : []
-}
-
 /** What the project picker may say about a project's scope without opening it.
  *  `unknown` is a first-class answer: it means the scope could not be read
  *  (corrupt config.yaml, unreadable or invalid scope file), which is NOT the
@@ -586,10 +575,8 @@ export type ProjectScopeSummary =
   | { state: 'unset' }
   | { state: 'unknown' }
 
-/** Read-only and deliberately not built on `loadConfig` (which throws, and
- *  this answers for every project in the picker) or `snapshotScope` (which
- *  turns an unreadable scope file into an empty one). Writes nothing, opens no
- *  database. */
+/** Read-only summary for the project picker. Reads only the scope fields and
+ *  handles malformed config without throwing. Writes nothing, opens no database. */
 export function readProjectScope(projectDir: string): ProjectScopeSummary {
   let raw: string
   try {

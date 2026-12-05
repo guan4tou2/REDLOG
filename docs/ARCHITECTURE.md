@@ -51,7 +51,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `events` | append-only、hash chain 的證據事件；不改歷史 hash inputs |
 | `events_logged` | 較高流量的 logged tier，與 chained tier 一起納入查詢／固定選取；不能假裝每列都上鏈 |
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
-| `sanitized_events`／`do_not_export` | 交付轉換與排除政策，保留原件 |
+| `sanitized_events` | 交付時的遮蔽替代值，保留原件。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `bookmarks`／`event_notes` | 可編輯的私有書籤／註記，不能與原始 Event 混為同一證據承諾 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 
@@ -90,7 +90,7 @@ main 內的 producer ─────────────────┘
 | 內建 terminal | [terminal-manager.ts](../src/main/terminal-manager.ts)；PTY、cast、session rotation，作外部終端以外的備用入口 |
 | HTTP／HTTPS／WS／TCP | [managed-http-proxy.ts](../src/main/services/managed-http-proxy.ts)、`hooks/mitmproxy-addon.py`；只宣稱實際經過來源的覆蓋，不等於全系統網路 |
 | HTTP 驗證歷史 | [http-verification-evidence.ts](../src/core/http-verification-evidence.ts)、[http-verification-history.ts](../src/main/services/http-verification-history.ts)；專案本地有界歷史，不用 UA 當穩定 client 身分，也不從歷史恢復目前 CA trust |
-| 截圖、clipboard、檔案／程序／連線 | main services 與 IPC；選用能力、讀取權限、觀測資訊與已保存原件分開 |
+| 截圖、檔案／程序／連線 | main services 與 IPC；選用能力、讀取權限、觀測資訊與已保存原件分開 |
 | AI | optional packages → tailer host，見下一節；必須明確選用及有專案授權 |
 
 來源 lifecycle 的唯一語意見 [capture-source-lifecycle](domain/SPEC-capture-source-lifecycle.md)；沉默不當失敗，來源恢復不抹掉歷史缺口。支援平台與實測限制見各 spec／[packaged smoke](PACKAGED-SMOKE.md)，不在此抄一份綠燈矩陣。
@@ -155,20 +155,10 @@ Bundle／HAR 是主要交付入口；既有 JSON／NDJSON／Timeline 保留。op
 
 接手前讀完這一節，可以省下我這輪踩過的每一個坑。
 
-### native module 的 ABI 陷阱
+### SQLite 原生模組的載入
 
-`better-sqlite3` 是原生模組，**vitest 需要 Node ABI，e2e 需要 Electron ABI**。切換：
-
-```bash
-npx electron-rebuild -f -w better-sqlite3   # 換成 Electron ABI（跑 e2e 前）
-npm rebuild better-sqlite3                  # 換回 Node ABI（跑 unit 前）
-```
-
-忘了換回來的症狀是 **unit 測試整批 skip 而不是失敗**——DB 相關的 suite 用
-`describe.skipIf(!available)` 保護。看到 `Tests 8 skipped (8)` 就是這件事。
-
-那個保護的正確寫法在 `test/cast-index.test.ts:11-21`：**必須 `new Database(':memory:')` 探測**，
-只 import 是不夠的（binding 是延遲載入的，import-only 的守衛會回報「可用」然後在被測模組內部炸掉）。
+`better-sqlite3` 依平台與架構載入 Node-API 10 預編譯檔，Vitest 與 Electron 共用同一個檔案。
+`requires('better-sqlite3')` 會用 `new Database(':memory:')` 實際載入 binding，因為套件會延遲到開啟資料庫時才載入。
 
 ### TDZ：只在打包後才出現的崩潰
 

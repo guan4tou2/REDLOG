@@ -9,12 +9,13 @@ import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
 import { formatTime, formatDate, formatDateTime } from './time'
 import { compareEventOrder } from '../../../core/event-order'
 import { commandOutputState } from '../../../core/content-contract'
+import { exitSignalHint, isFailedExit } from './commandStatus'
 
 // ── Lane / band topology ────────────────────────────────────────────
 // v0.6.92 W-project: added `browser` (CDP console) between scanner and dns,
 // and `process` (spawn/exit) between scope and system so it doesn't dilute
 // the top attack-narrative lanes.
-export const LANES = ['shell', 'agent', 'http_navigation', 'scanner', 'browser', 'dns', 'pivot', 'screenshot', 'clipboard', 'file_transfer', 'credential_use', 'c2_checkin', 'marker', 'loot', 'cleanup', 'scope', 'process', 'system'] as const
+export const LANES = ['shell', 'agent', 'http_navigation', 'scanner', 'browser', 'dns', 'pivot', 'screenshot', 'file_transfer', 'credential_use', 'c2_checkin', 'marker', 'loot', 'cleanup', 'scope', 'process', 'system'] as const
 export type LaneId = (typeof LANES)[number]
 
 // Capture-group bands (docs/design/DESIGN-core-and-capture.md §6). Eighteen lanes is
@@ -29,7 +30,7 @@ export type BandId = 'commands' | 'traffic' | 'artifacts' | 'signals'
 export const BANDS: ReadonlyArray<{ id: BandId; lanes: readonly LaneId[] }> = [
   { id: 'commands', lanes: ['shell', 'agent', 'process'] },
   { id: 'traffic', lanes: ['http_navigation', 'scanner', 'browser', 'dns', 'pivot', 'c2_checkin'] },
-  { id: 'artifacts', lanes: ['screenshot', 'clipboard', 'file_transfer', 'loot'] },
+  { id: 'artifacts', lanes: ['screenshot', 'file_transfer', 'loot'] },
   { id: 'signals', lanes: ['marker', 'scope', 'credential_use', 'cleanup', 'system'] }
 ]
 export const BAND_OF: Record<LaneId, BandId> = Object.fromEntries(
@@ -45,11 +46,21 @@ export const LANE_COLORS: Record<LaneId, string> = Object.fromEntries(
   LANES.map((id) => [id, LANE_COLOR])
 ) as Record<LaneId, string>
 
+/** A counted badge: the number of events under one mark. The number is text,
+ *  so it has the text rules: 13px (§2), and 4.5:1 against what it sits on
+ *  (§5). On the lane colour it could not have them: #6e6e78 gives the darkest
+ *  possible text 4.1:1, and the number was 11px at 3.5:1. The badge is the
+ *  `muted` grey, one step lighter than a lone dot, and the number is the page
+ *  background colour on it: 6.0:1. Still no hue, which is kept for state. */
+export const COUNT_BADGE = { fill: '#91919c', text: '#121214', fontPx: 13 } as const
+
 // The Timeline composes these into strings with a hex alpha appended
 // (`${colour}40`), so they stay hex here — this module is where the
 // Timeline's inline colours live (test/design-palette.test.ts allows it).
-/** Session band labels: a paused stretch in neutral, a session in indigo. */
-export const SESSION_BAND_LABEL_COLOR = { paused: '#cbd5e1', session: '#a5b4fc' } as const
+/** Session band labels: a paused stretch in the warning colour (amber-400 in
+ *  styles/index.css; a pause is a gap in the record, not a view setting), a
+ *  session in indigo. */
+export const SESSION_BAND_LABEL_COLOR = { paused: '#d4ac5a', session: '#a5b4fc' } as const
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -127,7 +138,6 @@ export const LANE_LABEL_KEYS: Record<LaneId, string> = {
   dns: 'timeline.dns',
   pivot: 'timeline.pivot',
   screenshot: 'timeline.screenshot',
-  clipboard: 'timeline.clipboard',
   file_transfer: 'timeline.files',
   credential_use: 'timeline.credentialUse',
   c2_checkin: 'timeline.c2Checkin',
@@ -198,20 +208,13 @@ export function axisLabel(ts: number, i: number, ticks: number[], span: number):
   return formatDateTime(ts, { year: false })
 }
 
-export function formatBehind(ms: number): string {
-  if (ms < 0) return '0s'
-  const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.round(m / 60)
-  if (h < 24) return `${h}h`
-  return `24h+`
-}
-
 export function ioMark(e: RedLogEvent): { io: IoMark; fail: boolean } {
   if (e.agentType !== 'shell' || e.data?.subtype !== 'command_end') return { io: null, fail: false }
-  const fail = Number(e.data?.exit_code ?? 0) !== 0
+  // 129–159 is the shell's 128 + N, not a failure (lib/commandStatus). The
+  // recorded value goes in as it is: `isFailedExit` answers for a number and
+  // for nothing else, so a row whose `exit_code` is not one is not a failure
+  // here either — the same answer every other surface gives it.
+  const fail = isFailedExit(e.data?.exit_code)
   // The reader's answer, so the notch and the detail never disagree: no notch
   // only for a command the producer says printed nothing.
   const state = commandOutputState(e.data as Record<string, unknown>)
@@ -253,6 +256,14 @@ export function ioTitle(m: { io: IoMark; fail: boolean }, t: (k: string) => stri
   return parts.length ? ` · ${parts.join(' · ')}` : ''
 }
 
+/** The signal-range hint for an event's title, with its separator; '' when the
+ * event records no signal-range `exit_code` from a shell RedLog knows. It reads
+ * the fields, not the kind: only a command's end row carries `exit_code`. */
+export function exitHintTitle(e: RedLogEvent, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  const hint = exitSignalHint(e.data?.exit_code, t, e.data?.shell)
+  return hint ? ` · ${hint}` : ''
+}
+
 export function computeBadges(
   evt: RedLogEvent,
   brokenAtId?: string | null,
@@ -269,8 +280,11 @@ export function computeBadges(
   if (d.recovered === true) {
     b.push({ icon: '🔄', reason: 'recovered from orphaned session', key: 'recovered' })
   }
-  if (d.recovered_from_spool === true) {
-    b.push({ icon: '📮', reason: 'recovered from shell hook spool', key: 'spool' })
+  // The receiver's stamp says which door a row came in by; a producer's own
+  // data cannot give itself this badge.
+  const door = (d._ingest as { door?: unknown } | undefined)?.door
+  if (door === 'legacy-handoff' || door === 'handoff') {
+    b.push({ icon: '📮', reason: 'recovered from the handoff spool', key: 'spool' })
   }
   if (evt.agentType === 'system' && (sub === 'screenshot_deleted' || sub === 'cast_pruned' || sub === 'screenshot_pruned' || sub === 'cast_evicted' || sub === 'screenshot_evicted')) {
     b.push({ icon: '🗑️', reason: `evidence removed (${sub})`, key: 'evidence' })

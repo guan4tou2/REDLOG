@@ -1,27 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { RedLogEvent } from '../src/core/db/events'
 
-// Mock the three external dependencies har-export.ts uses.
-// The mock factories run before the module is imported, so the module picks up
-// the stubs.
+// `createHarDocument` turns the events it is given into a HAR document; what is
+// delivered, and how it is masked, is decided before it (Spec 077 T016). Only the
+// body reader is stubbed, so the assertions are on what a HAR reader receives.
 
 const mockQueryEvents = vi.fn<() => RedLogEvent[]>().mockReturnValue([])
 const mockReadBody = vi.fn().mockReturnValue(null)
-const mockRedactEventsForExport = vi.fn<(events: RedLogEvent[]) => RedLogEvent[]>().mockImplementation((events) => events)
-
-vi.mock('../src/core/db/events', () => ({
-  queryEvents: mockQueryEvents
-}))
 
 vi.mock('../src/core/http-body-store', () => ({
   readBodyForDelivery: mockReadBody
 }))
 
-vi.mock('../src/core/redact-export', () => ({
-  redactEventsForExport: mockRedactEventsForExport
-}))
-
-const { exportHar } = await import('../src/core/har-export')
+const { createHarDocument } = await import('../src/core/har-export')
+/** The HAR of the events the test set up, as the planned and the API HAR write it. */
+const exportHar = (): string => JSON.stringify(createHarDocument(mockQueryEvents()), null, 2)
 
 // Helpers to build realistic events
 let nextId = 0
@@ -82,7 +75,6 @@ function makeResponseEvent(flowId: string, overrides?: Record<string, unknown>):
 describe('har-export', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRedactEventsForExport.mockImplementation((events) => events)
     nextId = 0
   })
 
@@ -294,20 +286,6 @@ describe('har-export', () => {
     expect(t0.localeCompare(t1)).toBeLessThanOrEqual(0)
   })
 
-  it('passes through the redact-export pipeline', () => {
-    mockRedactEventsForExport.mockImplementation((events) =>
-      events.map(e => ({ ...e, data: { ...e.data, url: '[REDACTED]' } }))
-    )
-    mockQueryEvents.mockReturnValue([
-      makeRequestEvent('flow-1'),
-      makeResponseEvent('flow-1')
-    ])
-
-    const har = JSON.parse(exportHar())
-    expect(har.log.entries[0].request.url).toBe('[REDACTED]')
-    expect(mockRedactEventsForExport).toHaveBeenCalledTimes(1)
-  })
-
   it('handles headers as an object (not just arrays)', () => {
     const req = makeRequestEvent('flow-1', {
       request_headers: { 'X-Custom': 'value1', Accept: 'text/html' }
@@ -319,20 +297,6 @@ describe('har-export', () => {
 
     expect(headers).toContainEqual({ name: 'X-Custom', value: 'value1' })
     expect(headers).toContainEqual({ name: 'Accept', value: 'text/html' })
-  })
-  describe('event cap', () => {
-    it('does not cap an approved selection, so the file matches the previewed count', () => {
-      mockQueryEvents.mockClear()
-      exportHar({ includeEventIds: new Set(['a']) })
-      expect(mockQueryEvents).toHaveBeenCalledWith(expect.objectContaining({ limit: -1 }))
-    })
-    it('keeps the cap for an ad-hoc export with no selection, and honours an explicit limit', () => {
-      mockQueryEvents.mockClear()
-      exportHar()
-      expect(mockQueryEvents).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50000 }))
-      exportHar({ limit: 7 })
-      expect(mockQueryEvents).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 7 }))
-    })
   })
 })
 
@@ -377,7 +341,7 @@ describe('a flow with segments but no saved request or response (#461)', () => {
     const a = makeResponseEvent('orphan', { subtype: 'http_response_chunk', seq: 1, offset: 0, url: 'https://example.com/events', response_body: { data: 'ZGF0YTog', encoding: 'base64', size: 6 } })
     const b = makeResponseEvent('orphan', { subtype: 'http_response_chunk', seq: 2, offset: 6, url: 'https://example.com/events', response_body: { data: 'MQ==', encoding: 'base64', size: 1 } })
     mockQueryEvents.mockReturnValue([b, a])
-    const log = JSON.parse(exportHar({ includeEventIds: new Set([a.id, b.id]) })).log
+    const log = JSON.parse(exportHar()).log
     expect(log.entries).toEqual([])
     const [flow] = log._redlog.partialFlows
     expect(flow).toMatchObject({ flowId: 'orphan', requestEventId: null, responseEventId: null, incomplete: true, url: 'https://example.com/events' })
@@ -391,7 +355,7 @@ describe('a flow with segments but no saved request or response (#461)', () => {
     const server = makeResponseEvent('ws-orphan', { subtype: 'ws_message', message_count: 2, direction: 'server', message_type: 'binary', size: 2, ws_body: { data: 'AP8=', encoding: 'base64', size: 2 } })
     const client = makeResponseEvent('ws-orphan', { subtype: 'ws_message', message_count: 1, direction: 'client', message_type: 'text', size: 2, ws_body: { data: 'hi', encoding: 'text', size: 2 } })
     mockQueryEvents.mockReturnValue([server, client])
-    const log = JSON.parse(exportHar({ includeEventIds: new Set([server.id, client.id]) })).log
+    const log = JSON.parse(exportHar()).log
     expect(log.entries).toEqual([])
     const [flow] = log._redlog.partialFlows
     expect(flow.incomplete).toBe(true)

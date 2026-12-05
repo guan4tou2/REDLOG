@@ -5,6 +5,8 @@ import path from 'path'
 import os from 'os'
 
 let initDB: typeof import('../src/core/db/index').initDB
+
+let bindDBEngagement: typeof import('../src/core/db/index').bindDBEngagement
 let closeDB: typeof import('../src/core/db/index').closeDB
 let getDB: typeof import('../src/core/db/index').getDB
 let insertEventRaw: typeof import('../src/core/db/events').insertEvent
@@ -23,7 +25,7 @@ if (requires('better-sqlite3').ok) {
   hooksMod = await import('../src/core/hooks-manager')
   pluginsIndex = await import('../src/core/plugins/index')
   eventBusMod = await import('../src/core/event-bus')
-  initDB = dbMod.initDB; closeDB = dbMod.closeDB; getDB = dbMod.getDB
+  initDB = dbMod.initDB; bindDBEngagement = dbMod.bindDBEngagement; closeDB = dbMod.closeDB; getDB = dbMod.getDB
   insertEventRaw = evMod.insertEvent
   getCaptureHealth = chMod.getCaptureHealth
   configureCaptureHealth = chMod.configureCaptureHealth
@@ -52,7 +54,7 @@ function mockHooks(installed: Record<string, boolean>, unavailable: string[] = [
 describeDB('capture-health', () => {
   let tmp: string
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap-')); initDB(tmp)
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap-')); initDB(tmp); bindDBEngagement('eng-1')
     // The app loads the bundled pack plugins at startup; tests do not, and a
     // pack whose plugin is not active is left out of health (Spec 035).
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
@@ -76,9 +78,9 @@ describeDB('capture-health', () => {
     vi.spyOn(hooksMod, 'detectHooks').mockReturnValue([
       { id: 'shell-zsh', name: 'shell-zsh', description: '', agentType: 'shell', installed: true, available: true, installMethod: 'shell-source' as const, hookFile: '' },
       { id: 'pcap-capture.pcap-tcpdump', name: 'pcap-capture', description: '', agentType: 'scanner', emits: ['packet_flow'], installed: false, available: true, installMethod: 'manual' as const, hookFile: '' },
-      { id: 'transparent-proxy.mitmproxy-transparent', name: 'transparent-proxy', description: '', agentType: 'scanner', emits: ['http_request_start', 'http_response'], installed: false, available: true, installMethod: 'manual' as const, hookFile: '' }
+      { id: 'c2-tailers.sliver', name: 'c2-tailers', description: '', agentType: 'scanner', emits: ['c2_checkin'], installed: false, available: true, installMethod: 'manual' as const, hookFile: '' }
     ])
-    // pcap has fed a packet_flow just now; the transparent proxy never fed.
+    // pcap has fed a packet_flow just now; the C2 tailer never fed.
     ins('scanner', { subtype: 'packet_flow', src: '10.0.0.5', dst: '10.0.0.9', syn_only: true })
     const h = getCaptureHealth()
 
@@ -87,9 +89,9 @@ describeDB('capture-health', () => {
     expect(pcap?.state).toBe('ready')        // it has delivered
     expect(pcap?.lastEventAt).not.toBeNull()
 
-    const tproxy = h.sources.find((s) => s.id === 'transparent-proxy.mitmproxy-transparent')
-    expect(tproxy?.state).toBe('off')        // declared emits, but never fed
-    expect(tproxy?.lastEventAt).toBeNull()
+    const c2 = h.sources.find((s) => s.id === 'c2-tailers.sliver')
+    expect(c2?.state).toBe('off')        // declared emits, but never fed
+    expect(c2?.lastEventAt).toBeNull()
 
     // A live plugin producer counts as recording (capture IS happening), and an
     // idle sibling still can't drag the verdict down.
@@ -116,6 +118,7 @@ describeDB('capture-health', () => {
     // The one silence that still means something: this producer says it is
     // running, every 15 seconds, and is delivering nothing. That is a fault —
     // and it is the only clock left in the verdict.
+    expect(pcap?.stalled).toBe(true)
     expect(h.verdict).toBe('partial')
   })
 
@@ -274,26 +277,6 @@ describeDB('capture-health', () => {
     expect(getCaptureHealth().sources.find((s) => s.id === 'terminal')?.ownShellLastEventAt).toBeNull()
     ins('shell', { subtype: 'command_end', command: 'whoami', source: 'auto-relay', shell: 'bash' })
     expect(getCaptureHealth(Date.now() + 5000).sources.find((s) => s.id === 'terminal')?.ownShellLastEventAt).not.toBeNull()
-  })
-
-  // Spec 060 FR-011: the two proxies emit the same subtypes; a request through
-  // the regular one must not make the transparent one look like it captured.
-  it('does not let a regular-proxy request vouch for the transparent proxy', () => {
-    invalidateHooksCache()
-    vi.spyOn(hooksMod, 'detectHooks').mockReturnValue([
-      { id: 'shell-zsh', name: 'shell-zsh', description: '', agentType: 'shell', installed: true, available: true, installMethod: 'shell-source' as const, hookFile: '' },
-      { id: 'transparent-proxy.mitmproxy-transparent', name: 'transparent-proxy', description: '', agentType: 'scanner', emits: ['http_request_start', 'http_response'], installed: false, available: true, installMethod: 'manual' as const, hookFile: '' }
-    ])
-    ins('scanner', { subtype: 'http_request_start', url: 'http://a.test/', proxy_mode: 'regular' })
-    ins('scanner', { subtype: 'http_request_start', url: 'http://old.test/' })
-    let tproxy = getCaptureHealth().sources.find((s) => s.id === 'transparent-proxy.mitmproxy-transparent')
-    expect(tproxy?.state).toBe('off')
-    expect(tproxy?.lastEventAt).toBeNull()
-
-    ins('scanner', { subtype: 'http_request_start', url: 'http://b.test/', proxy_mode: 'transparent' })
-    tproxy = getCaptureHealth(Date.now() + 5000).sources.find((s) => s.id === 'transparent-proxy.mitmproxy-transparent')
-    expect(tproxy?.state).toBe('ready')
-    expect(tproxy?.lastEventAt).not.toBeNull()
   })
 
   // The card does not poll. It re-reads capture health once on mount and once
@@ -501,8 +484,8 @@ describeDB('capture-health', () => {
     // Spec 035: sources switch by pack. Host monitors off, AI agents on.
     configureCaptureHealth({ packs: { hostMonitors: false } })
     const h = getCaptureHealth()
-    expect(h.sources.find((s) => s.id === 'clipboard')?.state).toBe('off')
-    expect(h.sources.find((s) => s.id === 'clipboard')?.enabled).toBe(false)
+    expect(h.sources.find((s) => s.id === 'file-watcher')?.state).toBe('off')
+    expect(h.sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(false)
     // Switched on and nothing has come through it yet: it can record, which
     // is all this axis claims. Its silence is reported as an empty
     // `lastEventAt`, not as a second state.
@@ -536,11 +519,10 @@ describeDB('capture-health', () => {
   // readout lags behind the thing it is reporting on.
   it('a config change is visible immediately, not after the cache TTL', () => {
     mockHooks({ 'shell-zsh': false })
-    // The clipboard is ticked explicitly: it does not come on with the pack (#224).
-    configureCaptureHealth({ packs: { hostMonitors: true }, packMembers: { clipboard: true } })
-    expect(getCaptureHealth().sources.find((s) => s.id === 'clipboard')?.enabled).toBe(true)
-    configureCaptureHealth({ packs: { hostMonitors: false }, packMembers: { clipboard: true } })
-    expect(getCaptureHealth().sources.find((s) => s.id === 'clipboard')?.enabled).toBe(false)
+    configureCaptureHealth({ packs: { hostMonitors: true } })
+    expect(getCaptureHealth().sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(true)
+    configureCaptureHealth({ packs: { hostMonitors: false } })
+    expect(getCaptureHealth().sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(false)
   })
 })
 
@@ -554,7 +536,7 @@ describeDB('capture-health tells the truth about live sources', () => {
     const ch = await import('../src/core/capture-health')
     noteCaptureError = ch.noteCaptureError; clearCaptureError = ch.clearCaptureError
     clearCaptureError('screenshot')
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap2-')); initDB(tmp)
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap2-')); initDB(tmp); bindDBEngagement('eng-1')
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
     vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
       [active('pack-host-monitors'), active('pack-windows-output')]
@@ -638,7 +620,7 @@ describeDB('capture-health tells the truth about live sources', () => {
 describeDB('the mitmproxy row is fed by either of its two modes', () => {
   let tmp: string
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-streams-')); initDB(tmp)
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-streams-')); initDB(tmp); bindDBEngagement('eng-1')
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
     vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
       [active('pack-host-monitors'), active('pack-windows-output')]
@@ -674,7 +656,7 @@ describeDB('the mitmproxy row is fed by either of its two modes', () => {
 describeDB('each AI tool reports its own last event', () => {
   let tmp: string
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-agents-')); initDB(tmp)
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-agents-')); initDB(tmp); bindDBEngagement('eng-1')
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
     vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
       [active('pack-host-monitors'), active('pack-windows-output')]
@@ -707,7 +689,7 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
   const DAY = 24 * HOUR
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-equiv-')); initDB(tmp)
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-equiv-')); initDB(tmp); bindDBEngagement('eng-1')
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
     vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
       [active('pack-host-monitors'), active('pack-windows-output')]
@@ -742,13 +724,10 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
     at('shell', { subtype: 'session_start', shell: 'zsh', source: 'auto-relay' }, 10_000)
     at('shell', { command: 'no-subtype', shell: 'zsh', source: 'auto-relay' }, 20_000)
 
-    // HTTP: regular, unstamped, an explicit regular stamp, and transparent rows
-    // that are old and nothing else.
+    // HTTP from the proxy.
     at('scanner', { subtype: 'http_request_start', url: 'https://a.test/', method: 'GET' }, 15 * MIN)
     at('scanner', { subtype: 'http_response', url: 'https://a.test/', status: 200 }, 20 * MIN)
-    at('scanner', { subtype: 'http_response', url: 'https://b.test/', status: 200, proxy_mode: 'regular' }, 25 * MIN)
-    at('scanner', { subtype: 'http_request_start', url: 'https://t.test/', proxy_mode: 'transparent' }, 50 * DAY + 1000)
-    at('scanner', { subtype: 'http_response', url: 'https://t.test/', proxy_mode: 'transparent' }, 50 * DAY)
+    at('scanner', { subtype: 'http_response', url: 'https://b.test/', status: 200 }, 25 * MIN)
     at('scanner', { subtype: 'connection', remote_addr: '10.0.0.5:443' }, 9 * MIN)
     at('scanner', { subtype: 'packet_flow', src: '10.0.0.5', dst: '10.0.0.9' }, 60 * DAY)
     at('dns', { subtype: 'dns_query', query_name: 'a.test' }, 70 * DAY)
@@ -799,14 +778,11 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
     return newest?.s ?? null
   }
 
-  const PROXY_MODE: Record<string, string> = { 'transparent-proxy.mitmproxy-transparent': 'transparent' }
-
   function oracle(shellNames: string[], plugins: Array<{ id: string; agentType: string; emits: string[] }>) {
     const ownShellWhere = `agent_type = 'shell'
      AND COALESCE(json_extract(data,'$.source'), '') != 'builtin-terminal'
      AND json_extract(data,'$.shell') IN (${shellNames.map(() => '?').join(',') || "''"})`
-    const mitm = oldLast(`agent_type = 'scanner' AND subtype NOT IN ('connection','connection_end')
-    AND COALESCE(json_extract(data,'$.proxy_mode'), 'regular') != 'transparent'`)
+    const mitm = oldLast(`agent_type = 'scanner' AND subtype NOT IN ('connection','connection_end')`)
     const dns = oldLast(`agent_type = 'dns'`)
     const core: Record<string, number | null> = {
       terminal: oldLast(`agent_type = 'shell' AND subtype IN ('command_start','command_end')`),
@@ -814,7 +790,6 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
       'browser-console': oldLast(`agent_type = 'browser'`),
       'connection-monitor': oldLast(`agent_type = 'scanner' AND subtype IN ('connection','connection_end')`),
       screenshot: oldLast(`agent_type = 'screenshot'`),
-      clipboard: oldLast(`agent_type = 'clipboard'`),
       'process-monitor': oldLast(`agent_type = 'process'`),
       'file-watcher': oldLast(`agent_type = 'file_transfer' AND json_extract(data,'$.source') = 'file-watcher'`)
     }
@@ -828,12 +803,11 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
     }
     const pluginRows: Record<string, { last: number | null; hb: number | null }> = {}
     for (const p of plugins) {
-      const mode = PROXY_MODE[p.id]
       const placeholders = p.emits.map(() => '?').join(',')
       pluginRows[p.id] = {
         last: oldLast(
-          `agent_type = ? AND subtype IN (${placeholders})${mode ? ` AND json_extract(data,'$.proxy_mode') = ?` : ''}`,
-          [p.agentType, ...p.emits, ...(mode ? [mode] : [])]
+          `agent_type = ? AND subtype IN (${placeholders})`,
+          [p.agentType, ...p.emits]
         ),
         hb: oldLast(
           `agent_type = 'system' AND subtype = 'producer_heartbeat' AND json_extract(data,'$.producer') = ?`,
@@ -845,7 +819,6 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
   }
 
   const PLUGINS = [
-    { id: 'transparent-proxy.mitmproxy-transparent', agentType: 'scanner', emits: ['http_request_start', 'http_response'] },
     { id: 'pcap-capture.pcap-tcpdump', agentType: 'scanner', emits: ['packet_flow', 'pcap_segment'] },
     { id: 'c2-tailers.sliver', agentType: 'scanner', emits: ['c2_checkin'] }
   ]
@@ -920,9 +893,6 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
     const names = HOOK_SETS.map((s) => oracle(s, PLUGINS).own)
     expect(new Set(names.map((n) => n.name)).size, 'each hook set should see a different newest shell').toBe(4)
     expect(new Set(names.map((n) => n.output)).size, 'and a different captured-output time').toBeGreaterThanOrEqual(3)
-    const o = oracle(['zsh'], PLUGINS)
-    expect(o.pluginRows['transparent-proxy.mitmproxy-transparent'].last, 'old-only transparent rows').not.toBeNull()
-    expect(o.core.mitmproxy, 'must not be fed by the transparent rows').toBe(NOW - 15 * MIN)
   })
 
   it.each(HOOK_SETS.map((s) => [s]))('an empty database, with shell hooks %j', (shells) => {

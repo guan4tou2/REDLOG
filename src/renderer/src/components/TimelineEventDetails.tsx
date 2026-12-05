@@ -1,7 +1,6 @@
-import { commandOutputState } from '../../../core/content-contract'
+import { commandOutputState, mergedOutput, streamedCommandId } from '../../../core/content-contract'
 import { OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 import { screenshotSrc } from '../lib/screenshotSrc'
-import { useReadState } from '../lib/readState'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
 import { Button } from './Button'
 // Structured detail-panel bodies for specific event types, pulled out of
@@ -9,11 +8,12 @@ import { Button } from './Button'
 // Reuses CollapsibleStream + MetadataGrid from HttpDetail for consistent
 // expand/copy affordances.
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useI18n } from '../i18n'
 import { CollapsibleStream, MetadataGrid, HttpDetail, formatBytes, safePretty } from './HttpDetail'
 import { toast } from './Toast'
-import { summarizeLateOutput } from '../lib/lateOutput'
+import { useCommandStream } from '../lib/lateOutput'
+import { sourceContent } from '../lib/eventContent'
 
 // ── Shell command_end ────────────────────────────────────────────────
 
@@ -33,11 +33,10 @@ const asRef = (value: unknown): BodyRef | undefined => {
  */
 function LateOutput({ commandId }: { commandId: string }): JSX.Element {
   const { t } = useI18n()
-  const read = useReadState(() => window.redlog.events.commandOutput(commandId), true, [commandId])
-  const rows = read.state.value
-  useEffect(() => window.redlog.events.onNewBatch(read.retry), [commandId, read.retry])
-
-  const { stdout, stderr, state, lateBytes, lostBytes: lost } = summarizeLateOutput(rows?.items ?? [], rows?.hasMore)
+  const read = useCommandStream(commandId)
+  const { stdout, stderr, merged, state, lateBytes, lostBytes: lost } = read.state.value ?? {
+    stdout: '', stderr: '', merged: false, state: 'running', lateBytes: 0, lostBytes: 0
+  }
   const last = state !== 'running'
   const status = state === 'preview' ? t('timeline.detail.outputPreview')
     : state === 'incomplete' ? t('timeline.detail.lateTruncated')
@@ -53,7 +52,7 @@ function LateOutput({ commandId }: { commandId: string }): JSX.Element {
         {last && lost > 0 ? ` · ${t('timeline.detail.lateLost', { bytes: formatBytes(lost) })}` : ''}
       </p>
       {stdout !== '' && (
-        <CollapsibleStream label={t('timeline.detail.stdout')} content={stdout} accent="emerald" startOpen />
+        <CollapsibleStream label={merged ? t('content.terminalOutput') : t('timeline.detail.stdout')} content={stdout} accent="emerald" startOpen />
       )}
       {stderr !== '' && (
         <CollapsibleStream label={t('timeline.detail.stderr')} content={stderr} accent="amber" startOpen />
@@ -85,10 +84,11 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
   const setReaderOpen = (open: boolean): void => { if (reader) reader.setMode(open ? 'inline' : 'closed'); else setOwnReaderOpen(open) }
   const outputState = commandOutputState(data)
   const hasStdout = typeof data.stdout === 'string'
+  const merged = mergedOutput(data)
   const hasStderr = typeof data.stderr === 'string'
   const stdoutRef = asRef(data.stdout_ref)
   const stderrRef = asRef(data.stderr_ref)
-  const hasStreamedOutput = (data.late_output === true || data.output_streamed === true) && typeof data.command_id === 'string'
+  const streamedId = streamedCommandId(data)
   // A PowerShell transcript row carries its output as one preview field.
   const preview = typeof data.output_preview === 'string' ? data.output_preview : ''
   // Text is shown, but the producer says some of it never arrived and no
@@ -103,7 +103,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
       {lostPart && <IoAbsenceNote data={{ completeness: 'truncated' }} builtin={false} />}
       {hasStdout && ((data.stdout as string).length > 0 || Number(data.stdout_bytes) > 0 || data.stdout_truncated === true) && (
         <CollapsibleStream
-          label={t('timeline.detail.stdout')}
+          label={merged ? t('content.terminalOutput') : t('timeline.detail.stdout')}
           content={data.stdout as string}
           bytes={typeof data.stdout_bytes === 'number' ? data.stdout_bytes : undefined}
           truncated={data.stdout_truncated === true}
@@ -112,7 +112,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
         />
       )}
 
-      {hasStderr && ((data.stderr as string).length > 0 || Number(data.stderr_bytes) > 0 || data.stderr_truncated === true) && (
+      {hasStderr && !merged && ((data.stderr as string).length > 0 || Number(data.stderr_bytes) > 0 || data.stderr_truncated === true) && (
         <CollapsibleStream
           label={t('timeline.detail.stderr')}
           content={data.stderr as string}
@@ -125,13 +125,13 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
 
       {(stdoutRef || stderrRef || readerOpen) && <>
         <Button size="compact" level="quiet" aria-expanded={readerOpen} onClick={() => setReaderOpen(!readerOpen)}>{t('content.savedContent')}</Button>
-        {readerOpen && <EventContentReader projectId={projectId} eventId={eventId} outputState={outputState} {...(reader ? { expanded: reader.mode === 'expanded', onExpandedChange: (x: boolean) => reader.setMode(x ? 'expanded' : 'inline') } : {})} />}
+        {readerOpen && <EventContentReader projectId={projectId} eventId={eventId} outputState={outputState} commandData={data} {...(reader ? { expanded: reader.mode === 'expanded', onExpandedChange: (x: boolean) => reader.setMode(x ? 'expanded' : 'inline') } : {})} />}
       </>}
-      {hasStreamedOutput && (
-        <LateOutput commandId={data.command_id as string} />
+      {streamedId && !readerOpen && (
+        <LateOutput commandId={streamedId} />
       )}
       {/* v0.9.6 (T2/T3): say what happened to this command's output. */}
-      {!readerOpen && !hasStreamedOutput && outputState !== 'inline' && outputState !== 'saved' && (
+      {!readerOpen && !streamedId && outputState !== 'inline' && outputState !== 'saved' && (
         <IoAbsenceNote
           data={data}
           builtin={data.source === 'builtin-terminal'}
@@ -140,10 +140,7 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
       )}
       <MetadataGrid
         entries={[
-          ['exit_code', data.exit_code],
-          ['duration_sec', data.duration_sec],
           ['cwd', data.cwd],
-          ['pid', data.pid],
           ['terminal_id', data.terminalId ?? data.terminal_id],
           ['source', data.source],
           ['captured_by', data.captured_by]
@@ -290,7 +287,7 @@ export function AgentTurnDetail(
   const pairedCallStr = pairedCallInput ? safePretty(pairedCallInput) : ''
 
   if (projectId && eventId && reader && reader.mode !== 'closed') return (
-    <div className="mt-2"><EventContentReader key={eventId} projectId={projectId} eventId={eventId}
+    <div className="mt-2"><EventContentReader key={eventId} projectId={projectId} eventId={eventId} agentSource
       expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} /></div>
   )
 
@@ -416,7 +413,8 @@ export function GenericEventDetail({ data, kind }: { data: Record<string, unknow
    *  stored name is the only exact one there is. */
   kind?: string }): JSX.Element {
   const { t } = useI18n()
-  const entries = Object.entries(data ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
+  // The receiver's stamp is not a field the source recorded (Spec 071).
+  const entries = Object.entries(sourceContent(data)).filter(([, v]) => v !== undefined && v !== null && v !== '')
   if (entries.length === 0) return <></>
   return (
     <div className="mt-2" data-testid="generic-event-detail">

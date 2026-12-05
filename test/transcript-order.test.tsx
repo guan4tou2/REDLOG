@@ -61,17 +61,6 @@ describe('Transcript order', () => {
     expect(newestRow.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('still copies the Markdown oldest first, like a document', async () => {
-    install(false)
-    render(<TranscriptView />)
-    await screen.findByText('$ first')
-    fireEvent.click(screen.getByRole('button', { name: 'transcript.copyMd' }))
-    await waitFor(() => expect(clipboardWrite).toHaveBeenCalled())
-    const md = clipboardWrite.mock.calls[0][0] as string
-    expect(md.indexOf('first')).toBeLessThan(md.indexOf('second'))
-    expect(md.indexOf('second')).toBeLessThan(md.indexOf('third'))
-  })
-
   it('flips to oldest first with the sort button, and remembers it', async () => {
     install(false)
     const { unmount } = render(<TranscriptView />)
@@ -91,16 +80,5 @@ describe('Transcript order', () => {
     fireEvent.click(screen.getByTestId('transcript-order'))
     const older = screen.getByRole('button', { name: 'transcript.loadOlder' })
     expect(older.compareDocumentPosition(screen.getByText('$ first')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('copies Markdown oldest first even while the list shows newest first', async () => {
-    install(false)
-    render(<TranscriptView />)
-    await screen.findByText('$ first')
-    expect(rowOrder()[0]).toBe('$ third')
-    fireEvent.click(screen.getByRole('button', { name: 'transcript.copyMd' }))
-    await waitFor(() => expect(clipboardWrite).toHaveBeenCalled())
-    const md = clipboardWrite.mock.calls[0][0] as string
-    expect(md.indexOf('first')).toBeLessThan(md.indexOf('third'))
   })
 })

@@ -34,8 +34,8 @@ function drawInspector(event: RedLogEvent, onOpenInActivity?: (id: string, ts: n
     <I18nProvider>
       <TimelineDetailBar
         event={event} pluginTypes={[]} titleOf={(e) => String(e.data?.command ?? e.id)} t={(k: string) => k}
-        onStep={vi.fn()} canStepPrev canStepNext onOpenInActivity={onOpenInActivity}
-        bodyOpen={false} onToggleBody={vi.fn()} onOpenReader={vi.fn()}
+        onOpenInActivity={onOpenInActivity}
+        onToggleBody={vi.fn()} onOpenReader={vi.fn()}
       />
     </I18nProvider>
   )
@@ -64,6 +64,19 @@ describe('card rail', () => {
     expect(results[0].textContent).toContain('1.5s')
   })
 
+  // 2026-12-02: a signal-range code says the shell convention on its first meta
+  // span, for a shell RedLog knows; any other shell says nothing.
+  it('titles a signal-range exit with the convention, and only for bash or zsh', () => {
+    for (const [shell, hint] of [['zsh', true], ['powershell', false], [undefined, false]] as const) {
+      drawLog([ev('a', 'shell', { subtype: 'command_end', command: 'sleep 9', exit_code: 130, shell })])
+      const first = screen.getAllByTestId('rail-card-meta')[0].querySelector('span')
+      const title = first?.getAttribute('title') ?? null
+      if (hint) expect(title, String(shell)).toMatch(/^activity\.result\.signalNamed/)
+      else expect(title, String(shell)).toBeNull()
+      cleanup()
+    }
+  })
+
   it('draws the events in the order given (oldest first) and carries no roving tab stop', () => {
     drawLog([shell('first', 1_000), shell('second', 2_000)])
     const cards = screen.getAllByTestId('rail-card')
@@ -71,12 +84,14 @@ describe('card rail', () => {
     expect(document.querySelector('[data-timeline-event]')).toBeNull()
   })
 
-  it('header says "latest N of total" only when the window holds more than is shown', () => {
+  // 2026-11-14: the toolbar's count is the page's one count. The rail adds a
+  // line only when it is capped, so a capped rail never reads as the window.
+  it('says "latest N of total" only when the window holds more than is shown, and no bare count otherwise', () => {
     drawLog([shell('a', 1_000)], { total: 120 })
     expect(screen.getByTestId('rail-count').textContent).toBe('timeline.rail.capped {"shown":1,"total":120}')
     cleanup()
     drawLog([shell('a', 1_000)], { total: 1 })
-    expect(screen.getByTestId('rail-count').textContent).toBe('1')
+    expect(screen.queryByTestId('rail-count')).toBeNull()
   })
 
   it('the selected card expands with inline stdout once the selection is still; others and stdout-less cards do not', async () => {
@@ -159,11 +174,9 @@ describe('from the Timeline to the activity log (Stitch 05)', () => {
     expect(screen.queryByTestId('detail-open-activity')).toBeNull()
   })
 
-  it('copies a reference that pastes back into search', async () => {
-    const write = vi.fn(async () => true)
-    ;(window as unknown as { redlog: Record<string, unknown> }).redlog.clipboard = { writeText: write }
+  // Copying the reference moved into the inspector (test/timeline-bar.test.tsx).
+  it('keeps no copy-reference button on the bar', () => {
     drawInspector(ev('evt-2', 'shell', { subtype: 'command_start', command: 'ls' }))
-    fireEvent.click(screen.getByTestId('detail-copy-ref'))
-    await waitFor(() => expect(write).toHaveBeenCalledWith('event:evt-2'))
+    expect(screen.queryByTestId('detail-copy-ref')).toBeNull()
   })
 })

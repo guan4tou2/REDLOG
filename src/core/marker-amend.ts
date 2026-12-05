@@ -16,19 +16,18 @@
 
 import { insertEvent, queryEventById, type RedLogEvent } from './db/events'
 import { redactFields } from './redaction'
+import type { TargetVia } from './ingest/stamp'
 
-/** Must equal MARKER_SEVERITIES in src/renderer/src/lib/markerFold.ts. The two
- *  bundles share no module graph, so the list is written twice and a test reads
- *  both source files to assert they agree. */
-export const MARKER_SEVERITIES = ['info', 'important', 'critical'] as const
-
-/** The three fields turn 8b opens. Everything else about a marker is the record
- *  rather than a description of it: `atTimestamp` is where the operator pointed,
- *  and the envelope (time, operator, hash) is what makes the row evidence. */
+/** The two fields an amendment is written with. Everything else about a marker
+ *  is the record rather than a description of it: `atTimestamp` is where the
+ *  operator pointed, and the envelope (time, operator, hash) is what makes the
+ *  row evidence. `severity` was amendable until 2026-12-01; amendments written
+ *  then are still folded and shown (src/renderer/src/lib/markerFold.ts), but a
+ *  new one is refused as an unknown field. */
 // `url` is deliberately absent: it is where the mark POINTS, the web analogue
 // of `atTimestamp`, and moving it is moving the evidence rather than correcting
 // a description of it. docs/UIUX-STANDARD.md §20 rules it immutable.
-export const AMENDABLE_FIELDS = ['title', 'severity', 'notes'] as const
+export const AMENDABLE_FIELDS = ['title', 'notes'] as const
 
 export type AmendError =
   | 'not-found'
@@ -41,7 +40,6 @@ export type AmendResult =
 
 export interface AmendChanges {
   title?: unknown
-  severity?: unknown
   notes?: unknown
 }
 
@@ -78,13 +76,6 @@ export function amendMarker(
   for (const field of AMENDABLE_FIELDS) {
     const value = changes[field]
     if (value === undefined) continue
-    if (field === 'severity') {
-      if (!(MARKER_SEVERITIES as readonly unknown[]).includes(value)) {
-        return { ok: false, error: 'invalid-changes', detail: `severity must be one of ${MARKER_SEVERITIES.join(' / ')}` }
-      }
-      payload.severity = value
-      continue
-    }
     if (typeof value !== 'string' || value.trim().length === 0) {
       return { ok: false, error: 'invalid-changes', detail: `${field} must be a non-empty string` }
     }
@@ -107,7 +98,10 @@ export function amendMarker(
     operatorId: opts.operatorId,
     // Inherited so an amendment is filtered, exported and scoped with the
     // marker it belongs to rather than escaping a target-scoped export.
-    targetId: original.targetId ?? undefined
+    targetId: original.targetId ?? undefined,
+    // ...and how the marker got it. A marker written before the stamp carried
+    // `target_via` has none to hand on: the amendment's own target is explicit.
+    targetVia: (original.data._ingest as { target_via?: TargetVia } | undefined)?.target_via
   })
   if (!event) return { ok: false, error: 'invalid-changes', detail: 'insert refused (duplicate window)' }
   return { ok: true, event }

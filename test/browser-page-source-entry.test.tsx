@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { I18nProvider, useI18n } from '../src/renderer/src/i18n'
 import BrowserPage from '../src/renderer/src/components/settings/BrowserPage'
-vi.mock('../src/renderer/src/components/settings/BrowserPanel', () => ({ default: () => <div>web-capture-settings</div> }))
+// The page hands the panel its verification step and the manual steps to draw
+// inside its groups; the stand-in draws them in the same order.
+vi.mock('../src/renderer/src/components/settings/BrowserPanel', () => ({ default: ({ afterState, afterListener }: { afterState?: React.ReactNode; afterListener?: React.ReactNode }) => <div>web-capture-settings{afterState}{afterListener}</div> }))
 vi.mock('../src/renderer/src/components/HttpCaptureStep', () => ({ HttpCaptureStep: () => <div>https-verification-flow</div> }))
 afterEach(cleanup)
 it('offers HTTPS verification as a visible button that opens the verification flow', async () => {
@@ -50,9 +53,9 @@ it('retries a disconnected and a rejected check before showing the current tab r
   render(<BrowserPage config={{} as any} setConfig={vi.fn()} t={key=>key} />)
   fireEvent.click(screen.getByRole('button',{name:'settings.testConnection'}))
   await screen.findByText('settings.cdpNotConnected')
-  fireEvent.click(screen.getByRole('button',{name:'settings.cdpRetry'}))
+  fireEvent.click(screen.getByRole('button',{name:'common.retry'}))
   await screen.findByText('bridge offline')
-  fireEvent.click(screen.getByRole('button',{name:'settings.cdpRetry'}))
+  fireEvent.click(screen.getByRole('button',{name:'common.retry'}))
   await screen.findByText('settings.cdpConnected')
   expect(screen.queryByRole('alert')).toBeNull()
 })
@@ -67,8 +70,23 @@ it('times out an unanswered check and ignores its late result after recovery', a
     expect((screen.getByRole('button',{name:'common.loading'}) as HTMLButtonElement).disabled).toBe(true)
     await act(async()=>{await vi.advanceTimersByTimeAsync(10000)})
     expect(screen.getByText('settings.cdpTimeout')).toBeTruthy()
-    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'settings.cdpRetry'})))
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'common.retry'})))
     await act(async()=>finish({connected:false}))
     expect(screen.getByText('settings.cdpConnected')).toBeTruthy()
   } finally { vi.useRealTimers() }
+})
+
+function BrowserWithLocale(): JSX.Element {
+  const { t } = useI18n()
+  return <BrowserPage config={{ browser: { cdpPort: 9229 } } as any} setConfig={vi.fn()} t={t} />
+}
+
+it.each([
+  ['win32', 'chrome.exe'],
+  ['darwin', 'open -a "Google Chrome" --args'],
+  ['linux', 'google-chrome']
+])('shows the Chrome command for %s', async (platform, command) => {
+  ;(window as any).redlog = { platform, hooks: { detect: async () => [] } }
+  await act(async () => { render(<I18nProvider><BrowserWithLocale /></I18nProvider>) })
+  expect(screen.getByText(`Launch Chrome: ${command} --remote-debugging-port=9229`)).toBeTruthy()
 })

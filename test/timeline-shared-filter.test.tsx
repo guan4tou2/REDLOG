@@ -70,9 +70,9 @@ describe('the Timeline on the shared filter', () => {
     b.queryPage.mockResolvedValue(page([makeEvent('new', T0, 'dns')]))
     mount()
     act(() => { filterApi.setAgentType('dns') })
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await act(async () => { first.resolve(page([makeEvent('old-1', T0 - 1), makeEvent('old-2', T0 - 2)])) })
-    expect(status()).toMatch(/\b1 event/)
+    expect(status()).toMatch(/^Loaded 1$/)
   })
 
   it('states "N of M" while older rows exist, from the count over the same filter', async () => {
@@ -80,7 +80,8 @@ describe('the Timeline on the shared filter', () => {
     b.count.mockResolvedValue(57)
     mount()
     await waitFor(() => expect(status()).toContain('2 of 57 events'))
-    expect(status()).toContain('scroll back for older')
+    // The count sits beside 載入更多; it does not also explain scrolling.
+    expect(status()).toBe('2 of 57 events')
     expect(lastCall(b.count)).toMatchObject({ excludeHousekeeping: true })
   })
 
@@ -100,19 +101,26 @@ describe('the Timeline on the shared filter', () => {
     expect(screen.queryByText('No events recorded yet')).toBeNull()
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     fireEvent.click(screen.getByText('Retry'))
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
   })
 
   it('lists the active conditions when the filter matches nothing', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     b.queryPage.mockResolvedValue(page([]))
     act(() => { filterApi.setAgentType('dns') })
     const empty = await screen.findByTestId('timeline-empty-filtered')
     // Named as the FilterBar names it (Spec 034): "Type: DNS", not `dns`.
     expect(empty.textContent).toContain('Type: DNS')
     expect(screen.queryByText('No events recorded yet')).toBeNull()
+    // The page keeps its toolbar, and the empty state offers the way out
+    // itself rather than leaving it to the FilterBar.
+    expect(screen.getByTestId('timeline-toolbar')).toBeTruthy()
+    b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
+    fireEvent.click(within(empty).getByRole('button', { name: 'Clear all' }))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
+    expect(filterApi.filter.agentType).toBeFalsy()
   })
 
   it('admits live rows through the persistence layer and adds them to the total', async () => {
@@ -129,16 +137,21 @@ describe('the Timeline on the shared filter', () => {
   it('says when a live batch could not be checked against the filter', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('e1', T0)]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     b.matchIds.mockRejectedValueOnce(new Error('busy'))
     await act(async () => { b.emitBatch([makeEvent('live-1', T0 + 1)]) })
-    await screen.findByTestId('timeline-live-failed')
+    const failed = await screen.findByTestId('timeline-live-failed')
+    // A failed read gets the error treatment: a shape as well as a colour,
+    // announced, with its retry beside it.
+    expect(failed.getAttribute('role')).toBe('alert')
+    expect(failed.querySelector('svg')).not.toBeNull()
+    expect(within(failed).getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
   it('clears and explains a selection the new filter excludes', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('sel', T0, 'shell')]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await selectOnlyDot()
     b.queryPage.mockResolvedValue(page([makeEvent('d1', T0 - 5, 'dns')]))
     b.matchIds.mockResolvedValue([])
@@ -181,19 +194,19 @@ describe('the Timeline on the shared filter', () => {
     b.getById.mockResolvedValue([makeEvent('mk', T0 - 86_400_000, 'marker', { data: { title: 'old' } })])
     b.matchIds.mockResolvedValue([])
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     await selectOnlyDot()
     // The amendment's chip lives in the body, which a double-click opens.
     fireEvent.doubleClick(document.querySelector('[data-timeline-event]')!)
     fireEvent.click(await screen.findByTestId('marker-amend-resolve-original'))
     await screen.findByTestId('timeline-outside-filter')
-    expect(status()).toMatch(/\b1 event/)
+    expect(status()).toMatch(/^Loaded 1$/)
   })
 
   it('shows lane chips only for lanes the admitted rows populate', async () => {
     b.queryPage.mockResolvedValue(page([makeEvent('d1', T0, 'dns')]))
     mount()
-    await waitFor(() => expect(status()).toMatch(/\b1 event/))
+    await waitFor(() => expect(status()).toMatch(/^Loaded 1$/))
     expect(screen.queryByTitle(/Shell/i)).toBeNull()
   })
 })
@@ -209,6 +222,14 @@ describe('an empty Timeline says why it is empty', () => {
     try { localStorage.clear() } catch { /* ignore */ }
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+  it('says a project with nothing recorded is empty in one sentence', async () => {
+    try { localStorage.setItem('redlog-locale', 'en') } catch { /* ignore */ }
+    b.queryPage.mockResolvedValue(page([]))
+    mount()
+    await screen.findByText('No events recorded yet')
+    expect(screen.queryByText(/Events will appear here/)).toBeNull()
+  })
 
   it('names personal traffic when hiding it leaves nothing', async () => {
     const bridge = window as unknown as { redlog: { config: { get: () => Promise<unknown> } } }

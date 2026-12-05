@@ -5,6 +5,7 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { configureIngest, ingestEvent } from '../core/ingest'
+import { fieldText } from '../core/ingest/field-text'
 import type { RedLogEvent } from '../core/db/events'
 import { TerminalRecording, type TerminalRecordingSegment } from './terminal-recording'
 import { TerminalOutputPump } from './terminal-output'
@@ -12,6 +13,7 @@ import { getDB } from '../core/db/index'
 import { eventBus } from '../core/event-bus'
 import { noteDbError, configureBuiltinTerminalHealth } from '../core/capture-health'
 import { getProjectDir } from '../core/db/index'
+import { builtinTerminalRecordingSql } from '../core/ingest/builtin-terminal'
 import { shellAdapterFilename, shellFlavour } from '../core/shell-flavour'
 import { ensurePtyHelperExecutable } from '../core/pty-helper'
 import { buildShellCatalog, isHookable, type ShellOption } from '../core/shell-catalog'
@@ -137,6 +139,15 @@ interface TerminalSession {
    *  running shell's environment cannot be changed from outside, so the pane
    *  keeps this URL after the proxy is stopped. */
   proxiedVia: string | null
+  /** What this pane last did, as its recorded events said: the last command's
+   *  exit code, the directory the shell last reported, and the command running
+   *  now. A tab adopted after the operator leaves the Terminal page and comes
+   *  back has no event handler of its own, so the main process is the one that
+   *  remembers (2026-12-02). Process memory only — never written to an event,
+   *  the database or anything the hash chain covers. */
+  lastExit?: number
+  cwdFull?: string
+  running?: string
   /** Output to the renderer, batched and flow-controlled (terminal-output.ts). */
   output: TerminalOutputPump
 }
@@ -192,14 +203,45 @@ function finaliseSession(session: TerminalSession, exitCode: number | null, reas
 
 function commandKey(data: Record<string, unknown>): string {
   return typeof data.command_id === 'string' && data.command_id
-    ? data.command_id : `${data.pid ?? ''}|${data.command ?? ''}`
+    ? data.command_id : `${fieldText(data.pid) ?? ''}|${fieldText(data.command) ?? ''}`
+}
+
+/** What a recorded shell event does to what the pane is remembered to be doing.
+ *  `end` marks the one that also reports an exit code and a directory. A lookup
+ *  rather than a chain of comparisons, so a third subtype costs no new one
+ *  (test/kinds/kind-literal-ratchet.test.ts). */
+const RECORDED_EFFECT = new Map<string, { run: 'start' | 'stop'; end: boolean }>([
+  ['command_start', { run: 'start', end: false }],
+  ['command_end', { run: 'stop', end: true }],
+  ['command_boundary', { run: 'stop', end: false }]
+])
+
+/** What the pane last did, by the same rule the renderer's `onNewBatch` handler
+ *  uses: a start names the command running now (trimmed, nothing when the text
+ *  is empty); an end or a boundary clears it. An end replaces the exit code,
+ *  with nothing when it carries none; the directory only when it carries one. */
+function rememberPaneState(session: TerminalSession, data: Record<string, unknown>): void {
+  const effect = RECORDED_EFFECT.get(fieldText(data.subtype) ?? '')
+  if (!effect) return
+  if (effect.run === 'start') {
+    session.running = (fieldText(data.command) ?? '').trim() || undefined
+    return
+  }
+  session.running = undefined
+  if (!effect.end) return
+  // The live tab assigns `lastExit: d.exit_code` on every end, so an end with
+  // no code clears the badge there; the remembered value must agree, or a
+  // re-attached tab shows a badge for a command that is no longer the last one.
+  session.lastExit = typeof data.exit_code === 'number' ? data.exit_code : undefined
+  const cwd = fieldText(data.cwd)
+  if (cwd) session.cwdFull = cwd
 }
 
 function prepareTerminalEvent(data: Record<string, unknown>, incomingEngagement: string): boolean {
   if (data.source !== 'builtin-terminal' || typeof data.terminalId !== 'string') return true
   const session = sessions.get(data.terminalId)
   if (!session) return true
-  if (!['command_start', 'command_output', 'command_end'].includes(String(data.subtype))) return true
+  if (!['command_start', 'command_output', 'command_end'].includes(fieldText(data.subtype) ?? '')) return true
   refreshTerminalConsent(session)
   if (session.operatorPaused) {
     if (data.subtype === 'command_end') session.pendingCommands.delete(commandKey(data))
@@ -234,6 +276,7 @@ function terminalEventRecorded(event: RedLogEvent): void {
     session.pendingCommands.set(key, { projectId: session.identity.projectId, recordingId: session.recordingId,
       commandId: typeof data.command_id === 'string' ? data.command_id : key, startEventId: event.id })
   } else if (data.subtype === 'command_end') session.pendingCommands.delete(key)
+  rememberPaneState(session, data)
 }
 
 function beginRecording(session: TerminalSession, binding: Readonly<ProjectIdentity>): void {
@@ -333,8 +376,11 @@ function resolveShellHook(shell: string, innerShell?: string): string | null {
   const file = shellAdapterFilename(shell, innerShell)
   if (!file) return null
   const candidates = [
-    path.join(__dirname, '../../../hooks'),
-    path.join(__dirname, '../../hooks')
+    // The checkout's own first: from src/main or out/main, three parents up
+    // is outside it. Packaged, app.asar has no hooks/ and <resources>/hooks
+    // is the second (test/shipped-hooks-dir-order.test.ts).
+    path.join(__dirname, '../../hooks'),
+    path.join(__dirname, '../../../hooks')
   ]
   const dir = candidates.find(d => fs.existsSync(d))
   if (!dir) return null
@@ -360,7 +406,10 @@ export function castState(s: { castStream: { open: boolean } | null; castTruncat
 }
 
 eventBus.on('recording', () => {
-  for (const s of sessions.values()) sendToWindow(`terminal:castState:${s.id}`, castState(s))
+  for (const s of sessions.values()) {
+    forgetRunningWhilePaused(s)
+    sendToWindow(`terminal:castState:${s.id}`, castState(s))
+  }
 })
 
 let mainWindow: BrowserWindow | null = null
@@ -397,6 +446,15 @@ function appendCastFrame(session: TerminalSession, type: 'o' | 'r', data: string
   return written
 }
 
+/** A pause forgets what was running, as the renderer's tab does when it is
+ *  told the pane is paused. Main drops the shell events while recording is
+ *  paused (prepareTerminalEvent), so the `command_end` that would clear this
+ *  never arrives: without this the pane would go on claiming a command it
+ *  finished before the pause, and a tab adopted afterwards would say so. */
+function forgetRunningWhilePaused(session: TerminalSession): void {
+  if (castState(session).paused) session.running = undefined
+}
+
 /** The hook's durable stop is authoritative for the raw recording too. Read
  * before every frame: a control-event POST can lag behind the operator's input. */
 function refreshTerminalConsent(session: TerminalSession): void {
@@ -404,6 +462,7 @@ function refreshTerminalConsent(session: TerminalSession): void {
   const paused = state?.recording === false
   if (paused === session.operatorPaused) return
   session.operatorPaused = paused
+  forgetRunningWhilePaused(session)
   sendToWindow(`terminal:castState:${session.id}`, castState(session))
 }
 
@@ -501,13 +560,14 @@ export function recoverOrphanSessions(): number {
       FROM events s
       WHERE s.agent_type = 'shell'
         AND s.subtype = 'session_start'
-        AND json_extract(s.data,'$.source') = 'builtin-terminal'
+        AND ${builtinTerminalRecordingSql('s.data')}
         AND json_extract(s.data,'$.terminalId') IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM events e
           WHERE e.agent_type = 'shell'
             AND e.subtype = 'session_end'
-            AND json_extract(e.data,'$.source') = 'builtin-terminal'
+            -- Spec 071 FR-012: a posted end does not close the terminal's session.
+            AND ${builtinTerminalRecordingSql('e.data')}
             AND EXISTS (SELECT 1 FROM json_each(e.data, '$._causes') c WHERE c.value = s.id)
         )
     `).all() as Array<{ start_id: string; start_data: string }>
@@ -828,6 +888,8 @@ export function listTerminals(): Array<{
   id: string; pid: number; lastActivity: number
   recording: boolean; castBytes: number; castTruncated: boolean; paused: boolean; castStartedAt: number | null
   recordingReason?: 'no-project' | 'recording-failed'; recordingError?: string
+  /** What the pane last did, for a tab that adopts it after navigation. */
+  lastExit?: number; cwdFull?: string; running?: string
 }> {
   return Array.from(sessions.values()).map((s) => {
     refreshTerminalConsent(s)
@@ -837,7 +899,10 @@ export function listTerminals(): Array<{
     lastActivity: s.lastActivity,
     ...castState(s),
     castBytes: s.castBytes,
-    castStartedAt: s.castPath ? s.castStart : null
+    castStartedAt: s.castPath ? s.castStart : null,
+    ...(s.lastExit !== undefined ? { lastExit: s.lastExit } : {}),
+    ...(s.cwdFull !== undefined ? { cwdFull: s.cwdFull } : {}),
+    ...(s.running !== undefined ? { running: s.running } : {})
     }
   })
 }

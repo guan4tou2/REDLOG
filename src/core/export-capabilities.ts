@@ -9,17 +9,16 @@ export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
 export interface ExportCapabilities {
   snapshot: boolean
   boundedSubset: boolean
-  scopeMasking: boolean
   piiScrubbing: boolean
   attachments: boolean
 }
 
 const CAPABILITIES: Record<ExportFormat, ExportCapabilities> = {
-  json: { snapshot: true, boundedSubset: true, scopeMasking: true, piiScrubbing: true, attachments: false },
-  ndjson: { snapshot: true, boundedSubset: true, scopeMasking: true, piiScrubbing: true, attachments: false },
-  bundle: { snapshot: true, boundedSubset: true, scopeMasking: true, piiScrubbing: false, attachments: true },
-  har: { snapshot: true, boundedSubset: true, scopeMasking: false, piiScrubbing: false, attachments: false },
-  timeline: { snapshot: true, boundedSubset: true, scopeMasking: true, piiScrubbing: true, attachments: false }
+  json: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false },
+  ndjson: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false },
+  bundle: { snapshot: true, boundedSubset: true, piiScrubbing: false, attachments: true },
+  har: { snapshot: true, boundedSubset: true, piiScrubbing: false, attachments: false },
+  timeline: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false }
 }
 
 export function isExportFormat(format: string): format is ExportFormat {

@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
 import { operatorPiiReplacements } from './operator-pii'
-import { redactEventForExport } from './redact-export'
-import { iterateSnapshotEvents } from './export-selection'
+import { deliver, type DeliverySummary } from './delivery/deliver'
+import { deliveryBasis, type DeliveryBasis } from './delivery/record'
+import { deliverySelection } from './export-planning'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 
@@ -38,14 +39,23 @@ export class EventFileWriter {
   }
 
   row(event: RedLogEvent): void {
-    if (this.format === 'ndjson') this.write(eventsToNdjson([event], { alreadyRedacted: true }))
+    if (this.format === 'ndjson') this.write(eventsToNdjson([event]))
     else this.write((this.count ? ',\n' : '[\n') + JSON.stringify(event, null, 2).split('\n').map(line => '    ' + line).join('\n'))
     this.count++
   }
 
-  /** Close the envelope and force the bytes to disk. The caller owns the fd. */
-  end(): void {
-    if (this.format !== 'ndjson') this.write((this.count ? '\n  ]' : '[]') + this.suffix)
+  /** Close the envelope, carry the delivery summary (FR-045) and force the
+   * bytes to disk. The caller owns the fd. The summary is the object `deliver`
+   * yields without its `kind`; JSON and timeline put it under a top-level
+   * `delivery` after every other key, NDJSON writes it as a last line. It also
+   * carries `basis`, the state the delivery was worked out from (FR-113). */
+  end(summary: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
+    if (this.format === 'ndjson') this.write(JSON.stringify({ _delivery: summary }) + '\n')
+    else {
+      const tail = this.suffix.endsWith('\n}') ? this.suffix.slice(0, -2) : this.suffix
+      const delivery = JSON.stringify(summary, null, 2).split('\n').join('\n  ')
+      this.write((this.count ? '\n  ]' : '[]') + tail + `,\n  "delivery": ${delivery}\n}`)
+    }
     fs.fsyncSync(this.fd)
   }
 
@@ -57,26 +67,28 @@ export class EventFileWriter {
   }
 }
 
-/** Read-only worker kernel for JSON / NDJSON / Timeline delivery. Walks the
- * approved snapshot, keeps the approved ids, redacts, digests exactly the rows it
- * writes and refuses (`source-unavailable`) when that digest or count is not the
- * one the operator approved. Nothing here runs on the UI thread. */
+/** Read-only worker kernel for JSON / NDJSON / Timeline delivery. Walks what
+ * `deliver` lets leave for the approved plan, digests exactly the rows it writes
+ * and refuses (`source-unavailable`) when the count, that digest or the
+ * delivered ids are not the ones the operator approved. Nothing here runs on the
+ * UI thread. */
 export function writeApprovedEvents(plan: ExportPlan, format: EventFileFormat, metadata: EventFileMetadata | null, fd: number): void {
-  const selectedIds = new Set(plan.selectedEventIds)
-  const redaction = { scope: plan.request.maskOutOfScope ? plan.scopeSnapshot : undefined }
   const writer = new EventFileWriter(fd, format, metadata, plan.request.scrubPii)
   const digest = createHash('sha256').update('[')
   let count = 0
-  for (const event of iterateSnapshotEvents(plan.snapshot)) {
-    if (!selectedIds.has(event.id)) continue
-    const redacted = redactEventForExport(event, redaction)
-    if (!redacted) continue
+  let delivery: DeliverySummary | null = null
+  for (const item of deliver(deliverySelection(plan.request, plan.snapshot, plan.scopeSnapshot))) {
+    if (item.kind === 'summary') { delivery = item; continue }
+    // These formats have no chain, so a withheld row leaves no stub.
+    if (item.kind !== 'row') continue
     if (count++) digest.update(',')
-    digest.update(JSON.stringify(redacted))
-    writer.row(redacted)
+    digest.update(JSON.stringify(item.row))
+    writer.row(item.row)
   }
   digest.update(']')
   // Verify exactly the bytes written for this delivery, not a second read.
-  if (count !== selectedIds.size || digest.digest('hex') !== plan.selectedEvidenceDigest) throw new Error('source-unavailable')
-  writer.end()
+  if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
+    || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
+  const { kind: _kind, ...summary } = delivery
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope }) })
 }

@@ -110,6 +110,14 @@ export class ProjectRuntime {
     this.status = 'active'
   }
 
+  /** Whether this open reached `active`. It answers while the open's cleanups
+   *  run, which `isCurrent` does not: a cleanup that records the operator
+   *  leaving the project asks it, so the rollback of an open that failed
+   *  records nothing. False once the open has gone. */
+  wasActivated(context: ProjectContext): boolean {
+    return this.open?.context === context && this.open.activated
+  }
+
   /** Run `cleanup` when this open stops. Against an open that has already
    *  stopped it runs now: the stop it was waiting for has happened. */
   onStop(context: ProjectContext, cleanup: () => unknown): void {

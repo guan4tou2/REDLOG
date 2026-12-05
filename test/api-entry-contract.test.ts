@@ -62,7 +62,8 @@ if (requires('better-sqlite3').ok) {
   dbAvailable = true
 }
 
-const describeDB = dbAvailable ? describe : describe.skip
+const listen = requires('listen')
+const describeDB = dbAvailable ? listen.describe : describe.skip
 
 // ── The route manifest ────────────────────────────────────────────────────
 //
@@ -104,7 +105,6 @@ const ROUTES: RouteRow[] = [
   { method: 'GET', source: '/api/events', probe: '/api/events?limit=1', authed: 200 },
   { method: 'GET', source: '/api/events/search', probe: '/api/events/search?q=zzznomatch', authed: 200 },
   { method: 'GET', source: '/api/events/count', probe: '/api/events/count', authed: 200 },
-  { method: 'GET', source: '/api/export/har', probe: '/api/export/har?limit=1', authed: 200 },
   { method: 'GET', source: String.raw`^\/api\/http-body\/([a-f0-9]{64})$`, probe: `/api/http-body/${HEX64}`, authed: 404 },
   { method: 'POST', source: '/api/marker', probe: '/api/marker', body: NOT_JSON, authed: 400 },
   { method: 'POST', source: '/api/loot/scan', probe: '/api/loot/scan', body: NOT_JSON, authed: 400 },
@@ -127,6 +127,9 @@ const ROUTES: RouteRow[] = [
   // public OpenTimestamps calendars. The sweep refuses to send it otherwise.
   { method: 'POST', source: '/api/anchors', probe: '/api/anchors', authed: 400 },
   { method: 'POST', source: '/api/export/bundle', probe: '/api/export/bundle', authed: 201 },
+  // Seals the HAR it answers with: one chained row (ruling 29). Below the anchor
+  // route on purpose: that row needs the chain empty.
+  { method: 'GET', source: '/api/export/har', probe: '/api/export/har?limit=1', authed: 200 },
   { method: 'POST', source: '/api/sanitize', probe: '/api/sanitize', body: NOT_JSON, authed: 400 },
   { method: 'GET', source: '/api/clock', probe: '/api/clock', authed: 200 },
   { method: 'GET', source: '/api/anchors/verify', probe: '/api/anchors/verify', authed: 200 },
@@ -134,8 +137,6 @@ const ROUTES: RouteRow[] = [
   // 404s below are the handler's own (`{ anchor: null }`), not `Unknown route`.
   { method: 'POST', source: String.raw`^\/api\/anchors\/([^/]+)\/upgrade$`, probe: '/api/anchors/no-such-anchor/upgrade', authed: 404 },
   { method: 'GET', source: String.raw`^\/api\/anchors\/([^/]+)\/ots$`, probe: '/api/anchors/no-such-anchor/ots', authed: 404 },
-  { method: 'POST', source: '/api/session/register', probe: '/api/session/register', body: NOT_JSON, authed: 400 },
-  { method: 'GET', source: '/api/session/registered', probe: '/api/session/registered', authed: 200 }
 ]
 
 // ── Raw HTTP ──────────────────────────────────────────────────────────────
@@ -259,18 +260,15 @@ describeDB('api entry gate', () => {
   let tmpDir: string
   let port: number
   let token: string
-  let regs: string[]
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-apientry-db-'))
     initDB(tmpDir)
     const loot = new LootDetector()
     loot.configure({ identity: { projectId: 'proj-1', engagementId: 'eng-1', operatorId: 'op-primary' } })
-    regs = []
     api.configureApi({
       ...ENGAGEMENT,
       lootDetector: loot,
-      sessionRegistry: { register: (s) => { regs.push(s) }, list: () => regs },
       httpVerifySink: () => { /* the sink is the screen that asked; nothing here */ }
     })
     port = await api.startApiServer(0)
@@ -369,6 +367,7 @@ describeDB('api entry gate', () => {
   describe('unknown routes', () => {
     it.each([
       ['GET', '/api/nope'],
+      ['GET', '/api/session/registered'],
       ['GET', '/'],
       ['DELETE', '/api/events'],
       ['PUT', '/api/bookmarks'],
@@ -723,7 +722,6 @@ describeDB('api entry gate', () => {
     const UNBOUND = [
       { route: '/api/loot/scan', first: '{"text":', rest: '"nothing to find here"}', status: 200 },
       { route: '/api/terminal/replay', first: '{"eventId":', rest: '"no-such-event"}', status: 404 },
-      { route: '/api/session/register', first: '{"session_id":', rest: '"inflight-session"}', status: 200 },
       { route: '/api/recording', first: '{"action":', rest: '"resume"}', status: 200 },
       { route: '/api/http-verify', first: '{"scheme":"https",', rest: '"nonce":"rv-abcdefgh1234"}', status: 200 }
     ]
@@ -734,15 +732,6 @@ describeDB('api entry gate', () => {
         const r = await bodySpanning(port, route, first, rest, () => api.configureApi(SWITCHED))
         expect(r.status, r.text).toBe(status)
         expect(getEventCount()).toBe(events)
-      } finally { api.configureApi(ENGAGEMENT) }
-    })
-
-    it('session registration is accepted across the switch (TODAY)', async () => {
-      regs.length = 0
-      try {
-        const r = await bodySpanning(port, '/api/session/register', '{"session_id":', '"carried-over"}', () => api.configureApi(SWITCHED))
-        expect(r.status).toBe(200)
-        expect(regs).toEqual(['carried-over'])
       } finally { api.configureApi(ENGAGEMENT) }
     })
   })

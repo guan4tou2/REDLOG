@@ -13,12 +13,16 @@ export const PAGE_SOURCES = {
     { file: 'Settings.tsx', after: "{tab === 'hooks'", before: "{tab === 'captureControl'" },
     { file: 'settings/CapturePackGroup.tsx' },
   ],
-  // Spec 049: the AI agents page folded into Capture sources — one writer for
-  // per-tool project permissions, so one place its strings are indexed from.
+  // The AI tools' own page (2026-12-01). Spec 049 had folded it into Capture
+  // sources to leave one writer for the per-tool project permissions; it is
+  // still one panel and one writer, on a page named for it.
+  agents: [
+    { file: 'settings/AgentsPanel.tsx' },
+    { file: 'settings/SourceLastSeen.tsx' }
+  ],
   captureControl: [
     { file: 'settings/CaptureControlPage.tsx' },
     { file: 'settings/CapturePackGroup.tsx' },
-    { file: 'settings/AgentsPanel.tsx' },
     { file: 'settings/ExternalCaptureGroup.tsx' },
     // The last-delivered line every source row carries (T028). It is a
     // separate file so the AI rows and the pack rows say it the same way,
@@ -30,7 +34,6 @@ export const PAGE_SOURCES = {
   browser: [{ file: 'settings/BrowserPage.tsx' }, { file: 'settings/BrowserPanel.tsx' }, { file: 'settings/ManualStepList.tsx' }, { file: 'HttpCaptureStep.tsx' }, { file: 'CapturePreparation.tsx' }],
   scope: [{ file: 'settings/ScopePage.tsx' }, { file: 'settings/ProjectSettings.tsx' }],
   network: [{ file: 'settings/NetworkPage.tsx' }],
-  integrity: [{ file: 'settings/IntegrityPanel.tsx' }],
   plugins: [{ file: 'settings/PluginsPanel.tsx' }],
   general: [{ file: 'settings/GeneralPage.tsx' }],
   hud: [{ file: 'settings/HudPage.tsx' }],

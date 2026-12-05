@@ -9,6 +9,8 @@ import os from 'os'
 // the hash chain — it only muted the UI feed.
 
 let initDB: typeof import('../src/core/db/index').initDB
+
+let bindDBEngagement: typeof import('../src/core/db/index').bindDBEngagement
 let closeDB: typeof import('../src/core/db/index').closeDB
 let insertEventRaw: typeof import('../src/core/db/events').insertEvent
 let getEventCount: typeof import('../src/core/db/events').getEventCount
@@ -21,7 +23,7 @@ if (requires('better-sqlite3').ok) {
   const dbMod =await import('../src/core/db/index')
   const eventsMod = await import('../src/core/db/events')
   const busMod = await import('../src/core/event-bus')
-  initDB = dbMod.initDB
+  initDB = dbMod.initDB; bindDBEngagement = dbMod.bindDBEngagement
   closeDB = dbMod.closeDB
   insertEventRaw = eventsMod.insertEvent
   getEventCount = eventsMod.getEventCount
@@ -40,7 +42,7 @@ let tmpDir: string
 describeDB('pause gate (v0.9.5)', () => {
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-pause-'))
-    initDB(tmpDir)
+    initDB(tmpDir); bindDBEngagement('eng-test')
     bus.resume()
   })
   afterEach(() => {
@@ -57,7 +59,7 @@ describeDB('pause gate (v0.9.5)', () => {
   it('drops passive capture while paused — nothing reaches the DB or the chain', () => {
     const before = getEventCount()
     bus.pause()
-    for (const t of ['shell', 'agent', 'scanner', 'browser', 'dns', 'pivot', 'clipboard', 'process', 'loot', 'screenshot', 'http_navigation', 'file_transfer', 'cleanup']) {
+    for (const t of ['shell', 'agent', 'scanner', 'browser', 'dns', 'pivot', 'process', 'loot', 'screenshot', 'http_navigation', 'file_transfer', 'cleanup']) {
       expect(insert(t, { subtype: 'x', command: `cmd-${t}` }), `${t} should be dropped`).toBeNull()
     }
     expect(getEventCount()).toBe(before)

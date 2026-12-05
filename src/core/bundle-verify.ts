@@ -10,9 +10,10 @@ import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, attachmentRefs, authenticationVerdict,
-  chainedRowCanonical, sealedManifestDigest, sha256Hex, type AttachmentRef, type VerifyCategory
+  chainedRowCanonical, receiverProvenance, sealedManifestDigest, sha256Hex, type AttachmentRef, type ProvenanceCounts, type VerifyCategory
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
+import { compareCodeUnits } from './code-unit-order'
 
 export interface BundleVerifyOptions {
   hashOnly?: boolean
@@ -38,6 +39,11 @@ export interface BundleVerdict {
     missingUndeclared: string[]
     unlisted: string[]
   }
+  /** Receiver provenance of every delivered row (Spec 071 FR-022–024). It
+   *  never changes `category` or `exitCode`. null when the verdict was
+   *  reached before every row was read, where tools/redlog-verify.py prints
+   *  no report. */
+  provenance: ProvenanceCounts | null
 }
 
 /** v4 manifest fields. Anything else in a v4 manifest is a field this
@@ -47,7 +53,20 @@ const V4_MANIFEST_KEYS = new Set([
   'sanitized', 'sanitizedOutOfScope', 'personalDropped', 'doNotExportDropped', 'exportPlan', 'tiers', 'attachments',
   'attachmentScopePolicy', 'eventSourceBreakdown', 'rawAgentTranscripts', 'files', 'seal', 'omittedAttachments'
 ])
-const SEAL_DATA_KEYS = new Set(['subtype', 'sealVersion', 'exportId', 'bundleVersion', 'manifestSha256', 'events', 'description'])
+/** The seal's own fields, plus the two receiver keys a seal row can carry.
+ *  They are not seal fields and nothing in the seal check reads them;
+ *  refusing them refused every seal written with them.
+ *   - `_ingest`: the receiver stamps every new row (Spec 071 FR-005).
+ *   - `_clock_anomaly`: insertEvent adds it to any chained row written while
+ *     the clock is off (NTP offset past 30 s, monotonic regression).
+ *  No other: insertEvent adds `_raw` only for an envelope carrying raw bytes
+ *  and `_source_time_rejected` only for a producer-supplied time, and
+ *  writeExportSeal passes neither. Anything else is a seal format this
+ *  verifier does not know. tools/redlog-verify.py holds the same set.
+ *  `delivery` is the delivery record (Spec 077 FR-113) a planned bundle's seal
+ *  carries; version 1 is the only one read. */
+const SEAL_DATA_KEYS = new Set(['subtype', 'sealVersion', 'exportId', 'bundleVersion', 'manifestSha256', 'events', 'description',
+  'delivery', '_ingest', '_clock_anomaly'])
 const SEAL_EVENTS_KEYS = new Set(['count', 'bytes', 'sha256', 'headHash'])
 
 type Row = Record<string, unknown>
@@ -104,8 +123,8 @@ function parsedData(row: Row): unknown {
 
 export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): BundleVerdict {
   const attachments: BundleVerdict['attachments'] = { bound: [], boundUnverifiedRow: [], unbound: [], mismatched: [], omittedDeclared: [], missingUndeclared: [], unlisted: [] }
-  const verdict = (category: VerifyCategory, problems: string[], seal: BundleVerdict['seal'] = 'not-sealed'): BundleVerdict =>
-    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments })
+  const verdict = (category: VerifyCategory, problems: string[], seal: BundleVerdict['seal'] = 'not-sealed', provenance: ProvenanceCounts | null = null): BundleVerdict =>
+    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments, provenance })
   try { return verify(dir, opts, attachments, verdict) }
   catch (e) {
     // Python's malformed events.jsonl line exits 1 with its message.
@@ -115,7 +134,7 @@ export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): Bu
 }
 
 function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdict['attachments'],
-  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal']) => BundleVerdict): BundleVerdict {
+  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts) => BundleVerdict): BundleVerdict {
   const manifestPath = path.join(dir, 'manifest.json'), eventsPath = path.join(dir, 'events.jsonl')
   if (!fs.existsSync(manifestPath)) return verdict('malformed', ['manifest.json missing'])
   if (!fs.existsSync(eventsPath)) return verdict('malformed', ['events.jsonl missing'])
@@ -286,7 +305,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (typeof rel === 'string') listed.add(rel)
     if (typeof rel !== 'string' || !rel || !want || SELF.has(rel)) continue
     const file = path.join(dir, rel)
-    if (!fs.existsSync(file)) { filesMissing.push(rel); continue }
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { filesMissing.push(rel); continue }
     const got = opts.selfCheck ? String(want) : hashFile(file).sha256
     actual.set(rel, got)
     if (got !== want) filesBad.push(rel)
@@ -302,11 +321,18 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       const unknown = Object.keys(d).filter((k) => !SEAL_DATA_KEYS.has(k))
       const ev = (d.events && typeof d.events === 'object' && !Array.isArray(d.events) ? d.events : {}) as Record<string, unknown>
       const unknownEv = Object.keys(ev).filter((k) => !SEAL_EVENTS_KEYS.has(k))
-      if (d.sealVersion !== SEAL_VERSION || unknown.length || unknownEv.length) {
-        return verdict('malformed', [`UNSUPPORTED: seal version ${String(d.sealVersion)}${unknown.length || unknownEv.length ? ` with field(s) ${[...unknown, ...unknownEv].join(', ')}` : ''} is not one this verifier understands; the seal was not checked`])
+      // `delivery` (Spec 077 FR-113) is the optional record of what the export
+      // delivered. This verifier reads version 1 of it and no other.
+      const delivery = d.delivery
+      const deliveryObject = delivery !== null && typeof delivery === 'object' && !Array.isArray(delivery) ? delivery as Record<string, unknown> : null
+      const deliveryUnsupported = 'delivery' in d && (deliveryObject === null || deliveryObject.v !== 1)
+      if (d.sealVersion !== SEAL_VERSION || unknown.length || unknownEv.length || deliveryUnsupported) {
+        const extra = [...unknown, ...unknownEv, ...(deliveryUnsupported ? ['delivery.v'] : [])]
+        return verdict('malformed', [`UNSUPPORTED: seal version ${String(d.sealVersion)}${extra.length ? ` with field(s) ${extra.join(', ')}` : ''} is not one this verifier understands; the seal was not checked`])
       }
       if (transformed.has(String(sealLine.row.id))) sealFail('the seal row is declared transformed')
       if (d.bundleVersion !== version) sealFail('bundle version differs from the sealed one')
+      if (deliveryObject && (deliveryObject.exportId !== d.exportId || deliveryObject.format !== 'bundle')) sealFail('the delivery record names another export')
       if (d.manifestSha256 !== sealedManifestDigest(manifest)) sealFail('manifest differs from the one the export sealed')
       const prefix = hashFile(eventsPath, sealLine.offset)
       if (ev.count !== beforeSeal || ev.bytes !== sealLine.offset || ev.sha256 !== prefix.sha256 || (ev.headHash ?? null) !== (headLast ?? null)) {
@@ -355,7 +381,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const declaredOmissions = new Map<string, string>()
   if (v4) for (const o of manifest.omittedAttachments as Array<{ path: string; reason: string }>) declaredOmissions.set(o.path, o.reason)
   const fileMismatchPaths = new Set<string>()
-  for (const [rel, refs] of [...refsByPath].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [rel, refs] of [...refsByPath].sort(([a], [b]) => compareCodeUnits(a, b))) {
     const file = path.join(dir, rel)
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
       const reason = declaredOmissions.get(rel)
@@ -406,7 +432,12 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
 
   const category: VerifyCategory = failed ? 'failed' : attachmentFailed ? 'attachmentMismatch' : sealFailed ? 'sealMismatch'
     : auth.state !== 'verified' && !opts.hashOnly ? 'notAuthenticated' : 'verified'
-  return verdict(category, problems, sealState)
+  const asProvenance = (list: Array<{ row: Row; data: unknown }>, tier: 'chained' | 'logged', hashChecked: boolean) =>
+    list.map(({ row, data }) => ({ tier, hashChecked, sessionId: row.session_id, agentType: row.agent_type, data }))
+  const provenance = receiverProvenance([
+    ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
+  ])
+  return verdict(category, problems, sealState, provenance)
 }
 
 function loadOperators(dir: string): Map<string, string | null> {

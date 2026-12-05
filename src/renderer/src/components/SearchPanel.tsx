@@ -1,20 +1,27 @@
+import type { MarkEventAnchor } from '../lib/markAnchor'
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
-import { Button } from './Button'
-import { eventTitle } from '../lib/eventTitle'
+import { Button, FIELD_FOCUS_RING } from './Button'
+import { eventTitle, type Translate } from '../lib/eventTitle'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { useKeepScroll } from '../lib/useKeepScroll'
 import { useI18n } from '../i18n'
-import { formatTime } from '../lib/time'
+import { formatWhen } from '../lib/time'
+import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { CastResults, type CastHit } from './CastResults'
-import { isMarkerAmendment, foldAllMarkers, amendedFields, type MarkerFold } from '../lib/markerFold'
+import { isMarkerAmendment, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
+import { isCommandStreamChunk } from '../lib/lateOutput'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
 import { useReadState } from '../lib/readState'
+import { useBodyIndexCatchUp } from '../lib/bodyIndexCatchUp'
 import { indexStatusOf } from '../lib/castIndexStatus'
+import { narrowsEvents } from '../lib/filterNarrowing'
+import { agentTypeLabel } from '../lib/timelineDomain'
+import { listRow } from '../lib/listRow'
 
 // §1 collapsed the timeline's eighteen lane hues into one grey, because a
 // colour per category means colour says nothing when something is actually
@@ -22,37 +29,15 @@ import { indexStatusOf } from '../lib/castIndexStatus'
 // The type is already written next to the icon; the colour was decoration
 // competing with out-of-scope and error for the operator's eye.
 
-function eventSummary(e: RedLogEvent, fold?: MarkerFold): string {
-  const d = e.data
-  if (e.agentType === 'shell' && ['session_output', 'command_start', 'command_end'].includes(String(d.subtype))) return eventTitle(e)
-  if (e.agentType === 'shell') return `$ ${(d.command as string)?.slice(0, 120) || ''}`
-  if (e.agentType === 'screenshot') return `Screenshot (${d.trigger})`
-  if (e.agentType === 'clipboard') return `Clipboard: ${(d.content as string)?.slice(0, 80) || ''}`
-  if (e.agentType === 'marker') {
-    if (isMarkerAmendment(e)) return `↻ ${amendedFields(e).join(' · ')}`
-    const eff = fold?.effective
-    return `[${eff?.severity ?? d.severity}] ${eff?.title ?? d.title}`
-  }
-  if (e.agentType === 'file_transfer' && d.subtype === 'artifact_added') return eventTitle(e)
-  if (e.agentType === 'file_transfer') return `${d.direction}: ${d.filename || d.localPath || d.remotePath}`
-  if (e.agentType === 'loot') return `Loot: ${d.type} (${d.confidence})`
-  if (e.agentType === 'agent') {
-    const body = d.full ?? d.preview ?? d.output ?? d.text
-    return body ? `Agent: ${String(body).slice(0, 120)}` : `Agent: ${d.subtype || 'event'}`
-  }
-  return `${e.agentType}: ${d.subtype || JSON.stringify(d).slice(0, 60)}`
+function eventSummary(e: RedLogEvent, t: Translate, fold?: MarkerFold): string {
+  return eventTitle(fold ? { ...e, data: { ...e.data, ...fold.effective } } : e, t)
 }
 
 /** Compose rather than replace: the hover has to reveal the full DISPLAYED
  *  value (§9), and for a corrected marker it also carries the title the search
  *  actually matched on — otherwise a hit on the old wording looks like a
  *  mismatch. */
-function hoverTitle(
-  e: RedLogEvent,
-  fold: MarkerFold | undefined,
-  t: (k: string, v?: Record<string, string | number>) => string
-): string {
-  const shown = eventSummary(e, fold)
+function hoverTitle(e: RedLogEvent, shown: string, fold: MarkerFold | undefined, t: Translate): string {
   if (!fold) return shown
   return `${shown}\n${t('search.amendedOriginalTitle', { title: String(e.data.title ?? '') })}`
 }
@@ -60,21 +45,18 @@ function hoverTitle(
 /** Resolve orphaned amendments back to their original markers, then build
  *  folds for all markers in the result set. Returns the (possibly adjusted)
  *  rows and the fold map. */
-const isLateChunk = (e: RedLogEvent): boolean =>
-  e.agentType === 'shell' && e.data.subtype === 'command_output' && (e.data.late === true || e.data.streamed === true) && typeof e.data.command_id === 'string'
-
 /** A hit inside what a background command printed after its prompt came back is
  *  a hit on that command. The follow-up rows are hidden from the Timeline, so
  *  opening one would land nowhere; the command is the row that opens. A chunk
  *  whose command cannot be found stays as it is. */
 async function foldLateOutputHits(rows: RedLogEvent[]): Promise<RedLogEvent[]> {
-  const commandIds = [...new Set(rows.filter(isLateChunk).map((e) => e.data.command_id as string))]
+  const commandIds = [...new Set(rows.filter(isCommandStreamChunk).map((e) => e.data.command_id as string))]
   if (commandIds.length === 0) return rows
   const ends = (await window.redlog.events.commandEnds(commandIds).catch(() => [])) ?? []
   const endByCommand = new Map(ends.map((e) => [String(e.data.command_id), e]))
-  const shown = new Set(rows.filter((e) => !isLateChunk(e)).map((e) => e.id))
+  const shown = new Set(rows.filter((e) => !isCommandStreamChunk(e)).map((e) => e.id))
   return rows.flatMap((e) => {
-    if (!isLateChunk(e)) return [e]
+    if (!isCommandStreamChunk(e)) return [e]
     const end = endByCommand.get(e.data.command_id as string)
     if (!end) return [e]
     if (shown.has(end.id)) return []
@@ -119,6 +101,8 @@ async function resolveAndFold(
 }
 
 const PAGE_SIZE = 100
+// Date, time with seconds and the UTC suffix can occupy 20 mono characters.
+const EVENT_ROW_GRID = 'grid-cols-[160px_112px_minmax(0,1fr)] @min-[720px]:grid-cols-[160px_112px_minmax(0,1fr)_132px]'
 
 function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): ReturnType<typeof window.redlog.events.runQuery> {
   if(!parsed.text.trim() && !parsed.conditions.length) return window.redlog.events.queryPage({...filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(page=>({...page,bodyCoverage:undefined,toolSession:undefined}))
@@ -137,10 +121,18 @@ interface SearchPanelProps {
   viewMode?: 'events' | 'activities'
   /** Empties the shared query field that owns the conditions. */
   onClearQuery?: () => void
+  /** Where the activity count is drawn, when the host has a row for it. */
+  statsSlot?: HTMLElement | null
+  /** The event the operator arrived from; the activity holding it opens. */
+  locateEventId?: string
+  /** The located activity was closed; the host restores the operator's query. */
+  onLocateEnd?: () => void
+  /** The activity row selected, for the mark row. */
+  onSelectEvent?: (anchor: MarkEventAnchor | null) => void
 }
 
-export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery }: SearchPanelProps = {}): JSX.Element {
-  const { filter: sharedFilter } = useSharedFilter()
+export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent }: SearchPanelProps = {}): JSX.Element {
+  const { filter: sharedFilter, clearAll: clearConditions } = useSharedFilter()
   const [query, setQuery] = useState('')
   const [localMode, setMode] = useState<'events' | 'activities'>('events')
   const mode = viewMode ?? localMode
@@ -150,8 +142,6 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   const [folds, setFolds] = useState<Map<string, MarkerFold>>(new Map())
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
-  const [typeFilter, setTypeFilter] = useState<string | null>(null)
-  const effectiveTypeFilter = sharedFilter.agentType ?? typeFilter
   const [castHits, setCastHits] = useState<CastHit[]>([])
   // Index completeness is a read that can fail or not have answered yet, and
   // neither is "fully indexed" (#298): ready / pending / unknown / failed.
@@ -160,9 +150,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   castStatusPhase.current=castStatus.state.phase
   const indexStatus = indexStatusOf(castStatus.state)
   const castPending = indexStatus.kind === 'pending'||indexStatus.kind==='partial' ? indexStatus.pending : 0
-  // Facets refresh with every result set. A failed read is not "no types".
-  const typesRead = useReadState(() => window.redlog.events.distinctAgentTypes(), true, [results])
-  const knownTypes = typesRead.state.value ?? []
+  const hasRecordings = (castStatus.state.value?.total ?? 0) > 0
   const [hasMore, setHasMore] = useState(false)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -181,14 +169,13 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   const { t } = useI18n()
   const parse: ParseOutcome | null = useMemo(() => query.trim() ? parseQuery(query) : null, [query])
 
-  const [operationExport,setOperationExport] = useState<ExportRequest['subset'] | null>(null)
+  // Export is always the current view; an expanded activity does not narrow it.
   const exportQuery = controlledQuery ?? query
-  const selectedOperation = mode === 'activities' && exportQuery === submitted ? operationExport : null
-  const exportRequest = useMemo<ExportRequest>(() => ({ format: 'json', subset: selectedOperation ?? {
-    kind: 'selection', projection: 'events', filter: { ...toEventFilter(sharedFilter), ...(effectiveTypeFilter ? { agentType: effectiveTypeFilter } : {}) }, query: exportQuery,
+  const exportRequest = useMemo<ExportRequest>(() => ({ format: 'json', subset: {
+    kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter), query: exportQuery,
     ...(browse && mode === 'activities' ? { excludeHousekeeping: true } : {})
-  } }), [sharedFilter, effectiveTypeFilter, exportQuery, mode, selectedOperation, browse])
-  useContributeExport(active ? { label: t(selectedOperation ? `activity.export.${selectedOperation.kind}` : mode === 'activities' ? 'activity.exportMatches' : 'export.current'), request: exportRequest,
+  } }), [sharedFilter, exportQuery, mode, browse])
+  useContributeExport(active ? { label: t(mode === 'activities' ? 'activity.exportMatches' : 'export.current'), request: exportRequest,
     ...(browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
 
   const filtered = results
@@ -196,15 +183,12 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     count: filtered.length,
     enabled: active && mode === 'events',
     onActivate: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) },
-    onJumpToTimeline: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) },
-    onEscape: () => setTypeFilter(null)
+    onJumpToTimeline: (i) => { const e = filtered[i]; if (e) onOpenInTimeline?.(e.id, e.timestamp) }
   })
 
   const buildSearchOpts = useCallback(() => {
-    const opts = toEventFilter(sharedFilter)
-    if (effectiveTypeFilter) opts.agentType = effectiveTypeFilter
-    return opts
-  }, [effectiveTypeFilter, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
+    return toEventFilter(sharedFilter)
+  }, [sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
 
   const doSearch = useCallback((q: string) => {
     abortRef.current?.abort()
@@ -252,10 +236,19 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     setNextCursor(null)
     const seq = ++searchSeqRef.current
     const opts = buildSearchOpts()
-    const eventFilterActive = Boolean(
-      opts.targetId || opts.agentType || opts.since != null || opts.before != null || opts.inScopeOnly || opts.hidePersonal || opts.tier || outcome.parsed.conditions.length
+    // Cast index rows carry no target, event type, scope, tier or session, and
+    // their time is the start of a ~1800-character chunk rather than of the
+    // match, so these conditions cannot be applied to a recording hit; under
+    // any of them recordings are left out rather than shown as if they
+    // satisfied it. Hiding non-work traffic is not among them: it is on by
+    // default, and recordings are searched whatever it says (decision
+    // 2026-11-15 §1 item 4), at the cost that non-work output a recording
+    // happened to capture can show.
+    const castsUnfilterable = Boolean(
+      opts.targetId || opts.agentType || opts.since != null || opts.before != null || opts.inScopeOnly || opts.tier || outcome.parsed.conditions.length
     )
-    setCastsRestricted(eventFilterActive)
+    const castText = outcome.parsed.text.trim()
+    setCastsRestricted(castsUnfilterable && castText !== '')
     if (mode === 'events') readProjectPage(outcome.parsed,opts).then(async (page) => {
       if (ac.signal.aborted || seq !== searchSeqRef.current) return
       const { rows, newFolds } = await resolveAndFold(page.items)
@@ -274,27 +267,77 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
       setSearching(false)
       setSearched(true)
     })
-    // Cast index rows do not carry target, event type, or project wall-clock
-    // metadata. Hiding them while an event filter is active avoids presenting
-    // unfiltered transcript matches as if they satisfied that filter.
     setCastHits([])
     if (mode === 'activities') { setSearching(false); setSearched(true) }
-    if (!eventFilterActive && outcome.parsed.text.trim()) {
-      const castSeq = seq
+    if (!castsUnfilterable && castText) {
+      // A saved-content re-read advances the event sequence within this same search.
       window.redlog.events.searchCasts(outcome.parsed.text, 50)
         .then((r) => {
-          if (castSeq !== searchSeqRef.current) return
+          if (ac.signal.aborted) return
           setCastHits(r ?? [])
           setCastError(null)
           if(castStatusPhase.current==='loaded')castStatus.retry()
         })
         .catch((error: unknown) => {
-          if (castSeq !== searchSeqRef.current) return
+          if (ac.signal.aborted) return
           setCastHits([])
           setCastError(errorText(error))
         })
     }
   }, [buildSearchOpts, mode, browse])
+
+  const rereadEvents = async (): Promise<void> => {
+    if (queryRef.current !== submitted || searching) return
+    const outcome = parseQuery(submitted)
+    if (!outcome.ok) return
+    const seq = ++searchSeqRef.current
+    const opts = buildSearchOpts()
+    const depth = results.length
+    setLoadingMore(true)
+    setLoadMoreError(null)
+    try {
+      const first = await readProjectPage(outcome.parsed, opts)
+      if (seq !== searchSeqRef.current) return
+      const { rows: firstRows, newFolds } = await resolveAndFold(first.items)
+      const rows = [...firstRows]
+      let page = first
+      while (seq === searchSeqRef.current && rows.length < depth && page.hasMore && page.nextCursor) {
+        try {
+          const next = await readProjectPage(outcome.parsed, opts, page.nextCursor)
+          if (seq !== searchSeqRef.current) return
+          const folded = await resolveAndFold(next.items)
+          rows.push(...folded.rows)
+          for (const [id, fold] of folded.newFolds) newFolds.set(id, fold)
+          page = next
+        } catch (error: unknown) {
+          // Pages that folded away to nothing are not a result to show as
+          // "no results": with no row to keep, this is a failed read.
+          if (rows.length === 0) throw error
+          break
+        }
+      }
+      if (seq !== searchSeqRef.current) return
+      setResults(rows)
+      setFolds(newFolds)
+      setBodyCoverage(page.bodyCoverage)
+      setHasMore(page.hasMore)
+      setNextCursor(page.nextCursor)
+      setToolSession(first.toolSession ?? null)
+      setSearchError(null)
+    } catch (error: unknown) {
+      if (seq !== searchSeqRef.current) return
+      setResults([])
+      setFolds(new Map())
+      setBodyCoverage(undefined)
+      setHasMore(false)
+      setNextCursor(null)
+      setToolSession(null)
+      setSearchError(errorText(error))
+    } finally {
+      if (seq === searchSeqRef.current) setLoadingMore(false)
+    }
+  }
+  const behind = useBodyIndexCatchUp(active && mode === 'events' ? bodyCoverage?.behind : undefined, () => void rereadEvents())
 
   const loadMore = useCallback(async () => {
     if (!nextCursor || loadingMore) return
@@ -330,7 +373,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     // search already uses the new one, so the old one must not land after it.
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null }
     if (active && (query.length >= 1 || browse)) doSearch(query)
-  }, [effectiveTypeFilter, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
+  }, [sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
 
   useEffect(() => () => { abortRef.current?.abort(); ++searchSeqRef.current; if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
@@ -347,26 +390,26 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   }, [controlledQuery, active])
 
   return (
-    <div className="p-4 h-full flex flex-col">
-      {viewMode === undefined && <div className="flex flex-wrap gap-2 mb-3 shrink-0" role="group" aria-label={t('activity.view')}>
+    <div className="py-4 h-full flex flex-col">
+      {viewMode === undefined && <div className="flex flex-wrap gap-2 mb-3 px-pad shrink-0" role="group" aria-label={t('activity.view')}>
         <Button level="quiet" size="compact" aria-pressed={mode === 'activities'} onClick={() => setMode('activities')}>{t('activity.operations')}</Button>
         <Button level="quiet" size="compact" aria-pressed={mode === 'events'} onClick={() => setMode('events')}>{t('activity.rawEvents')}</Button>
       </div>}
-      {controlledQuery === undefined && <div className="relative mb-3 shrink-0">
+      {controlledQuery === undefined && <div className="relative mb-3 px-pad shrink-0">
         <input
           value={query}
           data-testid="search-input"
           onChange={(e) => onChange(e.target.value)}
           placeholder={t('search.placeholder')}
           autoFocus
-          className="w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:outline-none focus:border-red-500 placeholder-redlog-text-faint"
+          className={`w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:border-red-500 placeholder-redlog-text-faint ${FIELD_FOCUS_RING}`}
         />
         {searching && (
           <span className="absolute right-3 top-3 text-redlog-text-dim text-xs animate-pulse">...</span>
         )}
       </div>}
 
-      <div data-testid="search-results" ref={resultsRef} className={`flex-1 overflow-auto min-h-0 ${query !== submitted ? 'opacity-50' : ''}`} inert={query !== submitted} aria-busy={query !== submitted || searching}>
+      <div data-testid="search-results" ref={resultsRef} className={`flex-1 overflow-auto min-h-0 px-pad ${SCROLL_GUTTER} ${query !== submitted ? 'opacity-50' : ''}`} inert={query !== submitted} aria-busy={query !== submitted || searching}>
         {parse && (
           <div className="mb-2">
             <QueryReadout outcome={parse} testId="search-query" unparsableTitle={t('search.queryUnparsable')} />
@@ -374,9 +417,9 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
         )}
         {(browse || mode === 'activities') && (browse || submitted.trim()) && (() => {
           const parsed = parseQuery(submitted)
-          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} onExportSelection={setOperationExport} onClearQuery={onClearQuery} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} onOpen={onOpenInTimeline} /></div> : null
+          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} onSelectEvent={onSelectEvent} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} onOpen={onOpenInTimeline} /></div> : null
         })()}
-        <SearchCoverage coverage={bodyCoverage} />
+        <SearchCoverage coverage={bodyCoverage} behind={behind} />
         {mode === 'events' && toolSession && (
           <div data-testid="search-tool-session" role="status" className="mb-3 rounded border border-redlog-cyan/40 bg-redlog-cyan/10 px-3 py-2 text-xs text-redlog-cyan">
             {t('search.queryToolSession', { tool: toolSession.toolUseId, session: toolSession.sessionId })}
@@ -429,14 +472,12 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             {t('search.hint')}
           </div>
         )}
-        {searched && typeFilter && (
-          <div className="text-redlog-text-dim text-xs mb-2">
-            <button onClick={() => setTypeFilter(null)} className="text-redlog-text-dim hover:text-redlog-text underline">{t('search.clearFilter')}</button>
-          </div>
-        )}
         {searched && !searchError && results.length === 0 && castHits.length === 0 && (
           <div className="text-redlog-text-faint text-sm text-center mt-8">
-            {t('search.noResults', { query })}
+            {narrowsEvents(toEventFilter(sharedFilter)) ? <>
+              {t('search.noEventsFiltered')}
+              {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('filter.clearAll')}</button>}
+            </> : t('search.noResults', { query })}
             {castPending > 0 && (
               <p className="text-xs text-amber-500/80 mt-2" role="status">
                 {t('castSearch.stillIndexing', { pending: castPending })}
@@ -444,77 +485,49 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             )}
           </div>
         )}
-        {searched && typesRead.state.phase === 'failed' && (
-          <div data-testid="search-types-failed" role="status" className="mb-2 text-xs text-amber-300">
-            <span>{t('search.typesFailed')}</span>{' '}
-            <button type="button" onClick={typesRead.retry} className="underline hover:text-amber-200">
-              {t('common.retry')}
-            </button>
-          </div>
-        )}
-        {searched && knownTypes.length > 1 && (
-          <div className="flex flex-wrap gap-1 mb-2">
-            {knownTypes.map((type) => {
-              const count = results.filter((e) => e.agentType === type).length
-              return (
-                <button
-                  key={type}
-                  onClick={() => setTypeFilter(typeFilter === type ? null : type)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 ${
-                    typeFilter === type ? 'bg-red-500/20 text-red-300' : 'bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
-                  }`}
-                >
-                  <span className="text-redlog-text-dim">{type}</span>
-                  {count > 0 && <span className="text-redlog-text-faint"> ·{count}</span>}
-                </button>
-              )
-            })}
-          </div>
-        )}
         {results.length > 0 && (() => {
           return (
           <>
             <div className="text-redlog-text-dim text-xs mb-2">
-              {t('search.loaded', { count: filtered.length })}
+              {t('list.loaded', { count: filtered.length })}
             </div>
-            <div className="space-y-1" {...listNav.containerProps} aria-label={t('search.resultsLabel', { count: filtered.length })}>
+            <div className="@container flex flex-col" {...listNav.containerProps} aria-label={t('search.resultsLabel', { count: filtered.length })}>
               {filtered.map((e, i) => {
                 const rowProps = listNav.itemProps(i)
+                const source = agentTypeLabel(e.agentType, t)
+                const fold = folds.get(e.id)
+                const summary = eventSummary(e, t, fold)
                 return (
-                <button
-                  key={e.id}
-                  {...rowProps}
-                  ref={(el) => rowProps.ref(el)}
-                  onClick={() => { rowProps.onClick(); onOpenInTimeline?.(e.id, e.timestamp) }}
-                  disabled={!onOpenInTimeline}
-                  className="w-full text-left flex items-start gap-2 px-3 py-2 rounded hover:bg-redlog-elevated/50 text-xs disabled:cursor-default disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40"
-                  title={onOpenInTimeline ? t('search.openInTimeline') : undefined}
-                >
-                  <span className="font-mono font-bold w-12 shrink-0 text-redlog-text-dim">
-                    {e.agentType.slice(0, 6)}
-                  </span>
-                  <span
-                    title={hoverTitle(e, folds.get(e.id), t)}
-                    className="text-redlog-text font-mono flex-1 min-w-0 truncate"
-                  >
-                    {eventSummary(e, folds.get(e.id))}
-                  </span>
-                  {folds.get(e.id) && (
-                    <span
-                      data-testid="marker-amend-count"
-                      className="text-redlog-text-dim font-mono tabular-nums shrink-0 ml-1"
-                      title={t('marker.amendedTimesHint')}
-                    >
-                      {t('marker.amendedTimes', { count: folds.get(e.id)!.amendCount })}
-                    </span>
-                  )}
-                  <span className="text-redlog-text-faint shrink-0 ml-2">
-                    {formatTime(e.timestamp, { seconds: true })}
-                  </span>
-                  {e.targetId && (
-                    <span className="text-redlog-text-dim shrink-0 ml-1">→ {e.targetId}</span>
-                  )}
-                </button>
+                  <div key={e.id} className={`${listRow.background} ${onOpenInTimeline ? listRow.hover : ''}`}>
+                    <div className={listRow.rule}>
+                      <button
+                        {...rowProps}
+                        ref={(el) => rowProps.ref(el)}
+                        onClick={() => { rowProps.onClick(); onOpenInTimeline?.(e.id, e.timestamp) }}
+                        disabled={!onOpenInTimeline}
+                        className={`${EVENT_ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus} disabled:cursor-default`}
+                        title={onOpenInTimeline ? t('search.openInTimeline') : undefined}
+                      >
+                        <time className="font-mono tabular-nums whitespace-nowrap text-redlog-text-faint">
+                          {formatWhen(e.timestamp, { seconds: true })}
+                        </time>
+                        <span title={source} className="truncate text-redlog-text-dim">{source}</span>
+                        <span className={listRow.content}>
+                          <span title={hoverTitle(e, summary, fold, t)} className={listRow.primary}>{summary}</span>
+                          {fold && (
+                            <span
+                              data-testid="marker-amend-count"
+                              className="text-redlog-text-dim font-mono tabular-nums shrink-0"
+                              title={t('marker.amendedTimesHint')}
+                            >
+                              {t('marker.amendedTimes', { count: fold.amendCount })}
+                            </span>
+                          )}
+                        </span>
+                        <span className={`${listRow.target} text-right`}>{e.targetId ?? ''}</span>
+                      </button>
+                    </div>
+                  </div>
                 )
               })}
             </div>
@@ -525,20 +538,20 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                     {t('search.loadMoreFailed')}
                   </div>
                 )}
-                <button
-                  onClick={loadMore}
-                  disabled={loadingMore}
-                  className="mt-2 w-full text-xs text-redlog-cyan hover:text-redlog-text disabled:text-redlog-text-faint py-2"
-                >
-                  {loadingMore ? t('search.loading') : t('search.loadMore')}
-                </button>
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-redlog-text-faint">
+                  <Button size="compact" onClick={loadMore} disabled={loadingMore}>
+                    {loadingMore ? t('search.loading') : t('search.loadMore')}
+                  </Button>
+                </div>
               </>
             )}
           </>
         )})()}
 
         </div>
-        {searched && castsRestricted && <p role="status" className="mt-3 text-xs text-amber-300">{t('activity.castsRestricted')}</p>}
+        {/* Said only when something was left out: the status read already
+            counts the project's recordings, so a project with none says nothing. */}
+        {searched && castsRestricted && hasRecordings && <p role="status" className="mt-3 text-xs text-amber-300">{t('activity.castsRestricted')}</p>}
         {searched && castHits.length === 50 && <p role="status" className="mt-3 text-xs text-amber-300">{t('activity.castLimit')}</p>}
         {searched && (
           <CastResults

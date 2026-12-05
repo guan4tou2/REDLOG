@@ -35,7 +35,14 @@ function requestRaw(method, path) {
     const req = http.request(opts, (res) => {
       const chunks = []
       res.on('data', (c) => chunks.push(c))
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buffer: Buffer.concat(chunks) }))
+      res.on('end', () => {
+        const buffer = Buffer.concat(chunks)
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          console.error(`Error ${res.statusCode}: ${buffer.toString()}`)
+          process.exit(1)
+        }
+        resolve({ status: res.statusCode, headers: res.headers, buffer })
+      })
     })
     req.on('error', reject)
     req.end()
@@ -65,6 +72,10 @@ function request(method, path, body) {
       res.on('data', (c) => chunks.push(c))
       res.on('end', () => {
         const raw = Buffer.concat(chunks).toString()
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          console.error(`Error ${res.statusCode}: ${raw}`)
+          process.exit(1)
+        }
         try { resolve({ status: res.statusCode, data: JSON.parse(raw) }) }
         catch { resolve({ status: res.statusCode, data: raw }) }
       })
@@ -79,6 +90,11 @@ function request(method, path, body) {
     if (postData) req.write(postData)
     req.end()
   })
+}
+
+// The count line says how many rows the delivery policy kept out of an answer.
+function withheldNote(data) {
+  return data.excluded > 0 ? ` (${data.excluded} withheld by the delivery policy)` : ''
 }
 
 function parseArgs(args) {
@@ -106,7 +122,8 @@ RedLog CLI v${VERSION}
 
 Usage:
   redlog-cli log <agent_type> [--target <id>] [--data '{"key":"val"}']
-  redlog-cli mark <title> [--severity info|low|medium|high|critical] [--notes "..."] [--target <id>]
+  redlog-cli mark <title> [--notes "..."] [--target <id>]
+  redlog-cli sanitize <event-id> [<event-id> …] [--fields output,command] [--dry-run|--confirm] [--reason "..."]
   redlog-cli search <query> [--limit N]
   redlog-cli events [--agent_type <type>] [--limit N] [--target <id>]
   redlog-cli loot <text>
@@ -122,13 +139,11 @@ Usage:
   redlog-cli chain [status|anchor|verify [--full]|anchors|export-ots <id> [--out <file>]|upgrade [<id>|--all]]
   redlog-cli export bundle
 
-Environment:
-  REDLOG_TOKEN   Override the auto-detected API token
-  REDLOG_PORT    Override the auto-detected API port
+Credentials: ~/.redlog/api-token and ~/.redlog/api-port (no environment overrides).
 
 Examples:
   redlog-cli log terminal --data '{"subtype":"command","command":"nmap -sV target.com"}'
-  redlog-cli mark "Found SQLi in /api/users" --severity high --target api.example.com
+  redlog-cli mark "Found SQLi in /api/users" --target api.example.com
   redlog-cli search "password"
   redlog-cli loot "root:x:0:0:root:/root:/bin/bash"
   redlog-cli whoami
@@ -169,15 +184,19 @@ Examples:
 
     case 'mark': {
       const title = positional[0]
-      if (!title) { console.error('Usage: redlog-cli mark <title> [--severity ...] [--notes ...] [--target ...]'); process.exit(1) }
+      if (!title) { console.error('Usage: redlog-cli mark <title> [--notes ...] [--target ...]'); process.exit(1) }
+      // A new mark has a title and notes. Refusing the old flags here says so,
+      // where dropping them would look like an accepted severity.
+      for (const gone of ['severity', 'category']) {
+        if (flags[gone] !== undefined) { console.error(`Unknown option --${gone}: a mark has a title and notes only.`); process.exit(1) }
+      }
       const res = await request('POST', '/api/marker', {
         title,
-        severity: flags.severity || 'info',
-        notes: flags.notes || '',
+        notes: flags.notes || flags.note || '',
         target_id: flags.target || undefined
       })
       if (res.status === 201) {
-        console.log(`Marker created: ${res.data.id} [${flags.severity || 'info'}] ${title}`)
+        console.log(`Marker created: ${res.data.id} ${title}`)
       } else {
         console.error(`Error ${res.status}:`, res.data)
         process.exit(1)
@@ -191,7 +210,7 @@ Examples:
       const limit = flags.limit || 20
       const res = await request('GET', `/api/events/search?q=${encodeURIComponent(query)}&limit=${limit}`)
       if (res.status === 200) {
-        console.log(`${res.data.count} results for "${query}":`)
+        console.log(`${res.data.count} results for "${query}"${withheldNote(res.data)}:`)
         for (const e of res.data.events) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           const target = e.targetId ? ` → ${e.targetId}` : ''
@@ -211,7 +230,7 @@ Examples:
       if (flags.target) params.set('target_id', flags.target)
       const res = await request('GET', `/api/events?${params}`)
       if (res.status === 200) {
-        console.log(`${res.data.count} events:`)
+        console.log(`${res.data.count} events${withheldNote(res.data)}:`)
         for (const e of res.data.events.slice(0, 30)) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
@@ -246,7 +265,8 @@ Examples:
     case 'screenshot': {
       const res = await request('POST', '/api/screenshot')
       if (res.status === 200) {
-        console.log(res.data.captured ? `Screenshot saved: ${res.data.filePath}` : 'Screenshot failed')
+        if (!res.data.captured) { console.error(res.data.error || 'Screenshot failed'); process.exit(1) }
+        console.log(`Screenshot saved: ${res.data.filePath}`)
       } else {
         console.error(`Error ${res.status}:`, res.data)
       }

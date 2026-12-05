@@ -12,17 +12,17 @@ import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
   executeEventQuery, fetchToolCounterparts, type EventQueryRequest, type ToolPairKey,
   countEvents, spanEvents, matchEventIds, type EventCountRequest, type EventMatchRequest,
-  getEventCount, distinctAgentTypes, aggregateTargets,
+  getEventCount, getLootCount, lootCountIsPartial, distinctAgentTypes, aggregateTargets,
   queryScreenshotPage,
   distinctHosts,
   type RedLogEvent, type EventTierFilter, type EventFilter, type EventQueryOptions
 } from '../../core/db/events'
-import { loadConfig, snapshotScope } from '../../core/config'
+import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
-import { toggleDoNotExport, isDoNotExport } from '../../core/db/do-not-export'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
+import { httpBodyIndexProgress } from '../../core/http-body-index'
 
 export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:commandEvidence', () =>
@@ -34,10 +34,17 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     const scope = snapshotScope(loadConfig(getProjectPath(project)))
     return {
       ...opts,
-      ...(opts.inScopeOnly ? { scope: { targets: scope.targets, excludeTargets: scope.excludeTargets } } : {}),
-      ...(opts.hidePersonal ? { personalDomains: scope.personalDomains } : {})
+      scope: { targets: scope.targets, excludeTargets: scope.excludeTargets },
+      ...(opts.hidePersonal ? { personalDomains: personalDomainsForScope(scope) } : {})
     }
   }
+
+  // The sidebar reports the default Loot view's population. Sidebars do not
+  // inherit the operator's temporary view filters.
+  ipcMain.handle('loot:getCount', () =>
+    ctx.getActiveProject() ? getLootCount(withActiveScope({ hidePersonal: true })) : 0)
+  ipcMain.handle('loot:countIsPartial', () =>
+    ctx.getActiveProject() ? lootCountIsPartial(withActiveScope({ hidePersonal: true })) : false)
 
   ipcMain.handle('events:query', (_e, opts: EventQueryOptions) =>
     ctx.getActiveProject() ? queryEvents(withActiveScope(opts ?? {})) : [])
@@ -65,6 +72,8 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     if(result.bodyCoverage)result.bodyCoverage.projectId=ctx.getCurrentEngagementId()
     return result
   })
+  ipcMain.handle('events:bodyIndexStatus', () =>
+    ctx.getActiveProject() ? httpBodyIndexProgress() : { rows: 0, total: 0 })
 
   // A delayed renderer request must not run against a newly opened database.
   const activityRequest = <T extends ActivityRequest>(req: T): T => {
@@ -180,11 +189,6 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
       ? queryEventCausalChain(anchorId, opts ?? {})
       : { anchorId, anchorFound: false, events: [], edges: [], unavailableCauseIds: [], truncated: false })
 
-  ipcMain.handle('events:toggleDoNotExport', (_e, eventId: string) => {
-    if (!ctx.getActiveProject() || typeof eventId !== 'string') return null
-    return toggleDoNotExport(eventId)
-  })
-
   // An annotation, never a change to the event: the row is hashed and
   // immutable, and a note written an hour later must not touch it.
   ipcMain.handle('events:setNote', (_e, eventId: string, note: unknown) => {
@@ -210,11 +214,6 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:getNote', (_e, eventId: string) => {
     if (!ctx.getActiveProject() || typeof eventId !== 'string') return null
     return getEventNote(eventId)
-  })
-
-  ipcMain.handle('events:isDoNotExport', (_e, eventId: string) => {
-    if (!ctx.getActiveProject() || typeof eventId !== 'string') return false
-    return isDoNotExport(eventId)
   })
 
   ipcMain.handle('httpBody:read', (_e, ref: BodyRef) => {

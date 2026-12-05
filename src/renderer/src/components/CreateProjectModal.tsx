@@ -16,6 +16,8 @@ function describeFailure(f: ProfileFailure, t: Translate): string {
     case 'read': return t('project.importFailedRead', { detail: f.detail })
     case 'parse': return t('project.importFailedParse', { detail: f.detail })
     case 'empty': return t('project.importFailedEmpty')
+    case 'version': return f.found === null ? t('project.importFailedVersionMissing') : t('project.importFailedVersion', { found: f.found })
+    case 'unknown': return t('project.importFailedUnknown', { fields: f.fields.join(', ') })
     case 'shape': return t('project.importFailedShape', { field: f.field, expected: t(`project.expect.${f.expected}`) })
   }
 }
@@ -23,11 +25,13 @@ function describeFailure(f: ProfileFailure, t: Translate): string {
 /** Entries still sitting in a scope box when the form is submitted. Valid ones
  *  are taken as if "+" had been pressed; any invalid one stops the create and
  *  is named, because silently dropping it would create a project without a
- *  target the operator typed. */
-function takeResidual(items: string[], draft: string): { items: string[]; invalid: string[] } {
-  if (!draft.trim()) return { items, invalid: [] }
-  const { valid, invalid } = parseScopeInput(draft)
-  return { items: [...items, ...valid.filter((v) => !items.includes(v))], invalid }
+ *  target the operator typed. A line that reads as text stops it the same way
+ *  and stays in the box (`left` is what the box keeps). */
+function takeResidual(items: string[], draft: string): { items: string[]; invalid: string[]; prose: string[]; left: string } {
+  if (!draft.trim()) return { items, invalid: [], prose: [], left: '' }
+  const { valid, invalid, prose } = parseScopeInput(draft)
+  const left = [...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n')
+  return { items: [...items, ...valid.filter((v) => !items.includes(v))], invalid, prose, left }
 }
 
 /** Stitch 01: the create-project dialog. Title bar with a close control, a
@@ -63,6 +67,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
   const [targetDraft, setTargetDraft] = useState('')
   const [excludeDraft, setExcludeDraft] = useState('')
   const [residualInvalid, setResidualInvalid] = useState<string[]>([])
+  const [residualProse, setResidualProse] = useState(0)
 
   // A draft survives closing the dialog (Escape, Cancel, ×): what was typed is
   // still there when it is opened again, as before the dialog had a title bar.
@@ -79,14 +84,17 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
     const tgt = takeResidual(targets, targetDraft)
     const exc = takeResidual(excludes, excludeDraft)
     const invalid = [...tgt.invalid, ...exc.invalid]
-    if (invalid.length > 0) {
+    const prose = tgt.prose.length + exc.prose.length
+    if (invalid.length > 0 || prose > 0) {
       setTargets(tgt.items); setExcludes(exc.items)
-      setTargetDraft(tgt.invalid.join(' ')); setExcludeDraft(exc.invalid.join(' '))
+      setTargetDraft(tgt.left); setExcludeDraft(exc.left)
       setResidualInvalid(invalid)
+      setResidualProse(prose)
       setAdvancedOpen(true)
       return
     }
     setResidualInvalid([])
+    setResidualProse(0)
     setCreateError('')
     createPending.current = true
     setCreating(true)
@@ -137,7 +145,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
   }
 
   const appliedText = imported
-    ? profileSummary(imported).map((p) => t(p.key, { count: p.count ?? 0 })).join(' · ') || t('project.appliedNothing')
+    ? profileSummary(imported).map((p) => t(p.key, { count: p.count })).join(' · ') || t('project.appliedNothing')
     : null
   const failureText = importFailure ? describeFailure(importFailure, t) : null
   const ruleCount = targets.length + (imported ? profileToInitialConfig(imported).scope.targets.length : 0)
@@ -148,10 +156,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
       panelClassName="w-full max-w-xl m-4 flex max-h-[calc(92vh/var(--app-zoom,0.9))] flex-col rounded-xl border border-redlog-border-subtle bg-redlog-surface shadow-2xl">
       <form data-testid="create-project-form" onSubmit={(e) => { e.preventDefault(); void handleCreate() }} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-redlog-border-subtle px-6 py-4">
-          <div>
-            <h2 id={titleId} className="text-sm font-semibold tracking-wider text-redlog-text">{t('project.newTitle')}</h2>
-            <p className="mt-0.5 text-xs text-redlog-text-dim">{t('project.newSubtitle')}</p>
-          </div>
+          <h2 id={titleId} className="text-sm font-semibold tracking-wider text-redlog-text">{t('project.newTitle')}</h2>
           <button type="button" data-testid="create-project-close" aria-label={t('common.close')} disabled={busy} onClick={close}
             className="rounded-lg p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40">
             <X size={18} aria-hidden />
@@ -176,7 +181,6 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
                 <FolderOpen size={14} aria-hidden className="shrink-0" />
                 <span className="truncate" title={root}>{root}</span>
               </div>
-              <p className="mt-1 text-xs text-redlog-text-faint">{t('project.storageFolderNote')}</p>
             </div>
           )}
 
@@ -193,9 +197,12 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
               <div className="space-y-5 border-t border-redlog-border bg-redlog-surface p-4">
                 <p className="rounded border border-redlog-border-subtle bg-redlog-bg p-2.5 text-xs leading-relaxed text-redlog-text-dim">{t('project.scopeNotBlocking')}</p>
                 <ListField label={t('project.targetsLabel')} items={targets} onChange={setTargets} placeholder={t('settings.targetsPlaceholder')} parse={parseScopeInput}
-                  draft={targetDraft} onDraftChange={setTargetDraft} />
+                  draft={targetDraft} onDraftChange={(d) => { setTargetDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
                 <ListField label={t('project.excludeLabel')} items={excludes} onChange={setExcludes} placeholder={t('settings.excludePlaceholder')} parse={parseScopeInput}
-                  draft={excludeDraft} onDraftChange={setExcludeDraft} />
+                  draft={excludeDraft} onDraftChange={(d) => { setExcludeDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
+                {residualProse > 0 && (
+                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-red-300">{t('project.residualProse', { count: residualProse })}</p>
+                )}
                 {residualInvalid.length > 0 && (
                   <p role="alert" data-testid="create-project-residual" className="text-xs text-red-300">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
                 )}

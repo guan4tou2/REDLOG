@@ -21,7 +21,7 @@ import glob from 'fast-glob'
 //   5. a paragraph where a helper line belongs
 //
 // Deliberate non-rules: length alone, sentence count alone, and any ban on
-// hint keys. The clipboard scope warning, the SYN-scan blind spot and the
+// hint keys. The SYN-scan blind spot and the
 // unsigned-build update instructions are all long, and all belong.
 
 const ROOT = path.join(__dirname, '..')
@@ -53,6 +53,20 @@ describe('UI copy: no redundant descriptions', () => {
   // dropped into the wrong page — which is exactly how `AI 對話` read before
   // it was renamed to `AI 代理擷取`. Neither string was wrong on its own, so
   // no existing rule could see it; only the pair was.
+  // Chinese text takes full-width punctuation (the Microsoft zh-TW style guide,
+  // and the rest of this file's 2,400 strings). Eleven strings had a half-width
+  // comma, colon, semicolon or question mark straight after a Chinese
+  // character, which sets the mark tight against it and reads as a typo.
+  it('puts full-width punctuation after Chinese text in zh-TW', () => {
+    const dict = load('zh-TW')
+    const offenders = Object.entries(dict)
+      .filter(([, v]) => typeof v === 'string')
+      // A placeholder is not text; `3:00` and `a,b` between Latin are not Chinese.
+      .filter(([, v]) => /[\u4e00-\u9fff][,;:!?](?!\d)/.test((v as string).replace(/\{\{[^}]*\}\}/g, '')))
+      .map(([k, v]) => `${k}: ${v as string}`)
+    expect(offenders).toEqual([])
+  })
+
   it('never gives a settings group the same name as a reading tab', () => {
     const offenders: string[] = []
     for (const loc of LOCALES) {
@@ -179,15 +193,12 @@ describe('UI copy: no redundant descriptions', () => {
       const WARNINGS = new Set([
         'ip.exposedHint',
         'firstRun.policy.why',
-        'settings.clipboardScopeWarn',
         'settings.connectionMonitorSynNote',
         'settings.lootRuleStopped',
         'update.readyHint',
         'update.method.downloadPageMac',
         'plugins.consentBody',
-        'bookmarks.emptyReason',
-        'settings.integrityHint',
-        'settings.rotationHint'
+        'bookmarks.emptyReason'
       ])
       for (const [k, v] of Object.entries(dict)) {
         if (!DESCRIPTIVE.test(k) || WARNINGS.has(k)) continue

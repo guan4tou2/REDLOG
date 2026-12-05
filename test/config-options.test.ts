@@ -17,7 +17,8 @@ type Check = unknown | ((value: unknown) => void)
 
 const DEFAULTS: Record<string, Check> = {
   // 2.1 engagement / operator
-  'engagement.id': 'default',
+  // Spec 071 FR-007: the project's own id, its directory's name.
+  'engagement.id': (value: unknown) => expect(value).toBe(path.basename(projectDir)),
   'engagement.activeTarget': null,
   'operator.id': 'operator-1',
   'operator.name': 'Operator',
@@ -46,9 +47,6 @@ const DEFAULTS: Record<string, Check> = {
 
   // 2.4 screenshot
   'screenshot.quality': 85,
-  'screenshot.intervalSec': 0,
-  'screenshot.diffThreshold': 5,
-  'screenshot.captureOnCommand': false,
 
   // 2.6 terminal / retention
   'terminal.maxCastBytes': 52_428_800,
@@ -62,10 +60,6 @@ const DEFAULTS: Record<string, Check> = {
   'retention.loggedTier.keepDays': 0,
   'retention.loggedTier.sweepIntervalHours': 24,
   'retention.bookmarks.keepDays': 0,
-
-  // 2.7 clipboard
-  'clipboard.pollMs': 1500,
-  'clipboard.storePreview': false,
 
   // 2.8 browser
   'browser.binary': '',

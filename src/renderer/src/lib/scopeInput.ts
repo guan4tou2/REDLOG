@@ -27,16 +27,33 @@ function isValidEntry(entry: string): boolean {
   return HOST_RE.test(entry) && matchPattern(entry, entry)
 }
 
-export function parseScopeInput(text: string): { valid: string[]; invalid: string[] } {
+/** A line of pasted text that is a sentence, not a list: three or more tokens
+ *  made only of ASCII letters (one trailing `:` `.` `;` `!` `?` allowed). A
+ *  single dot-less host such as `dc01` or `fileserver` is not prose, and
+ *  neither is a two-word line; a token with a digit, dot, hyphen, underscore,
+ *  slash, colon or `*` is not a word, so `web-01 db-02 app-03` stays a list. */
+export function isProseLine(line: string): boolean {
+  let words = 0
+  for (const token of line.split(/[\s,]+/)) {
+    if (/^[A-Za-z]+[:.;!?]?$/.test(token)) words += 1
+  }
+  return words >= 3
+}
+
+export function parseScopeInput(text: string): { valid: string[]; invalid: string[]; prose: string[] } {
   const valid: string[] = []
   const invalid: string[] = []
+  const prose: string[] = []
   const seen = new Set<string>()
-  for (const entry of text.split(/[\s,]+/)) {
-    if (!entry) continue
-    const key = entry.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    ;(isValidEntry(entry) ? valid : invalid).push(entry)
+  for (const line of text.split(/\r?\n/)) {
+    if (isProseLine(line)) { prose.push(line); continue }
+    for (const entry of line.split(/[\s,]+/)) {
+      if (!entry) continue
+      const key = entry.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      ;(isValidEntry(entry) ? valid : invalid).push(entry)
+    }
   }
-  return { valid, invalid }
+  return { valid, invalid, prose }
 }

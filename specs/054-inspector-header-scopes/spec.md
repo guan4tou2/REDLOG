@@ -43,6 +43,11 @@ diverged, and only one of them grew a middle group.
   from `do_not_export` (`src/core/db/do-not-export.ts`). It does not touch the
   event or the hash chain; export consults the table. Reversible, and the
   button carries its own state (red when set). It stays too.
+  (2026-12-05: Spec 077 ruling 28 changed what it writes. On writes a
+  `system:delivery_mark` that withholds the row's operation, off writes a
+  `clear` mark (IPC `delivery:setExcluded`). `toggleDoNotExport`, the
+  `do_not_export` table and `src/core/db/do-not-export.ts` were deleted in
+  slice D7b.)
 
 Both pass §25's necessity test. Neither is the problem.
 

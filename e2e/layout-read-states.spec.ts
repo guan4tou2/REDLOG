@@ -39,6 +39,12 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
         await openView(page, source.view)
         await expect(page.getByRole('status').filter({ hasText: strings['common.loading'] })).toBeVisible()
         await expect(page.getByText(strings[source.key], { exact: false })).toHaveCount(0)
+        // Later reads on the channel answer at once; the pending one is still
+        // held by `layoutRead`. HTTP history asks a second question before it
+        // words an empty list (is the non-work filter hiding anything?), and a
+        // handler that left that one pending too would leave the page saying
+        // nothing — correctly.
+        await answer(source.channel, source.empty)
         await app.evaluate(() => (globalThis as unknown as { layoutRead: () => void }).layoutRead())
         await expect(page.getByText(strings[source.key], { exact: false })).toBeVisible()
         for (const [width, height, zoom] of [[1280, 800, 1], [800, 600, 2]]) {
@@ -129,7 +135,7 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
 // read-to-adopt-or-fallback with no empty / pending / error surface of its
 // own (any failure just opens one more shell tab) — there is no read-state
 // contract to pin down. search's partial reads are pinned in ui-closeout
-// (search-index-status / search-types-failed / search-partial-warning), not
+// (search-index-status / search-partial-warning), not
 // duplicated here.
 //
 // One isolated app for the whole journey (same reasoning as the first test),
@@ -276,7 +282,11 @@ test('remaining views distinguish pending, empty, failed and partial reads', asy
       await releaseOne()
       await expect(timelineEmpty).toBeVisible()
       await answer('events:queryPage', emptyPage, true)
-      await openView(page, 'dashboard')
+      // The Timeline is kept mounted once visited (it keeps its rows, scroll and
+      // filter), so leaving and re-entering no longer re-reads. A reload is the
+      // fresh mount that meets the failing channel.
+      await page.reload()
+      await page.waitForLoadState('domcontentloaded')
       await openView(page, 'timeline')
       const timelineError = page.getByTestId('timeline-load-failed')
       await expect(timelineError).toBeVisible()

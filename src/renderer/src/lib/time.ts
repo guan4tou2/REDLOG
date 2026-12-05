@@ -129,6 +129,15 @@ export function formatDateTime(ms: number, opts: { seconds?: boolean; year?: boo
   return `${ymd(c, opts.year !== false)} ${hm(c, opts.seconds)}${mark(c)}`
 }
 
+/** The time alone for today, the date as well for any other day (both in the
+ *  display zone). A bare `14:12` on a row from last week reads as today. */
+export function formatWhen(ms: number, opts: { seconds?: boolean; year?: boolean; now?: number } = {}): string {
+  if (!Number.isFinite(ms)) return ''
+  return formatDate(ms) === formatDate(opts.now ?? Date.now())
+    ? formatTime(ms, opts)
+    : formatDateTime(ms, opts)
+}
+
 /**
  * Age, for freshness fields only. Everything else takes an absolute time.
  * `t` is passed in rather than imported, so the strings stay translatable
@@ -140,7 +149,7 @@ export function formatFreshness(
   now: number = Date.now()
 ): string {
   if (!Number.isFinite(ms)) return ''
-  const secs = Math.max(0, Math.round((now - ms) / 1000))
+  const secs = Math.max(0, Math.floor((now - ms) / 1000))
   if (secs < 5) return t('time.justNow')
   if (secs < 60) return t('time.sAgo', { s: secs })
   const mins = Math.floor(secs / 60)
@@ -192,6 +201,24 @@ export function formatLag(
   return t('time.lagD', { d: Math.floor(hours / 24) })
 }
 
+/**
+ * A measured elapsed time short enough for a narrow column, never more than
+ * seven characters below 100 hours: `999 ms`, `59.9s`, `2m 3s`, `1h 0m`. The
+ * units are the symbols the Timeline and command rows already print. Rounding
+ * goes up a unit rather than printing `60.0s` or `60s`. The exact value belongs
+ * in the cell's `title`.
+ */
+export function formatElapsedMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  if (Math.round(ms) < 1000) return `${Math.round(ms)} ms`
+  const tenths = Math.round(ms / 100)
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`
+  const secs = Math.round(ms / 1000)
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`
+  const mins = Math.round(ms / 60_000)
+  return `${Math.floor(mins / 60)}h ${mins % 60}m`
+}
+
 /** Human-readable byte size: `1.2 MB`, `340 KB`, etc. */
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return ''
@@ -201,12 +228,18 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-/** `UTC` or `Local (UTC+8)`: the zone every time on this page is drawn in. */
-export function zoneLabel(zone: 'local' | 'utc', t: (k: string) => string): string {
+/** `UTC` or `UTC+8` / `UTC+5:30`: the display zone as its offset alone, for
+ *  where the full label does not fit. */
+export function zoneOffset(zone: 'local' | 'utc'): string {
   if (zone === 'utc') return 'UTC'
   const off = -new Date().getTimezoneOffset()
   const sign = off >= 0 ? '+' : '-'
   const abs = Math.abs(off)
   const hm = `${Math.trunc(abs / 60)}${abs % 60 ? `:${String(abs % 60).padStart(2, '0')}` : ''}`
-  return `${t('filter.localTime')} (UTC${sign}${hm})`
+  return `UTC${sign}${hm}`
+}
+
+/** `UTC` or `Local (UTC+8)`: the zone every time on this page is drawn in. */
+export function zoneLabel(zone: 'local' | 'utc', t: (k: string) => string): string {
+  return zone === 'utc' ? 'UTC' : `${t('filter.localTime')} (${zoneOffset(zone)})`
 }

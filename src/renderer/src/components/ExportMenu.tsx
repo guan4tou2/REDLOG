@@ -6,11 +6,11 @@ import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
-import { useViewExport } from '../lib/exportScope'
+import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
-import { selectionConditions, subsetSummary } from '../lib/exportSubsetText'
+import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
 
 export interface ExportMenuProps {
   totalCount?: number
@@ -18,24 +18,28 @@ export interface ExportMenuProps {
   onOpenScopeSettings?: () => void
 }
 
-/** Whether the plan was resolved against a web scope at all. Masking an empty
- *  scope masks nothing, so the preview must not say it did (Spec 060 FR-009). */
+/** Whether the plan was resolved against a web scope at all. */
 function planScopeSet(plan: { scopeSnapshot?: { targets?: string[]; excludeTargets?: string[] } }): boolean {
   return (plan.scopeSnapshot?.targets ?? []).length > 0 || (plan.scopeSnapshot?.excludeTargets ?? []).length > 0
 }
 
-/** What the preview says about scope, in the two places it is easy to assume
- *  wrongly: an empty scope is not "everything verified in scope", and the web
- *  scope does not select commands. Module scope on purpose — declared inside
- *  ExportMenu it would remount on every render. */
-function ScopeNotes({ scopeSet, onSetScope, t }: {
+/** What the preview says about scope where it is easy to assume wrongly: an
+ *  empty scope is not "everything verified in scope". Module scope on purpose
+ *  — declared inside ExportMenu it would remount on every render. */
+function ScopeNotes({ scopeSet, failedScopeFile, onSetScope, t }: {
   scopeSet: boolean
+  failedScopeFile: string | null
   onSetScope?: () => void
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
   return (
     <div className="px-3 pt-2 space-y-1 text-xs">
-      {!scopeSet && (
+      {failedScopeFile && (
+        <p data-testid="export-scope-file-unknown" className="break-words text-redlog-warn">
+          {t('export.scopeFileUnknown', { path: failedScopeFile })}
+        </p>
+      )}
+      {!scopeSet && !failedScopeFile && (
         <div data-testid="export-scope-unset" className="text-amber-400 space-y-1">
           <p>{t('export.scopeUnset')}</p>
           {onSetScope && (
@@ -45,7 +49,6 @@ function ScopeNotes({ scopeSet, onSetScope, t }: {
           )}
         </div>
       )}
-      <p data-testid="export-commands-note" className="text-redlog-text-faint">{t('export.commandsNotScoped')}</p>
     </div>
   )
 }
@@ -54,14 +57,19 @@ interface ExportDraft {
   format: ExportFormat
   range: 'current' | 'all'
   scrubPii: boolean
-  maskScope: boolean
+  includeOutOfScope: boolean
   excludeAttachments: string[]
   includeAttachments: string[]
+  /** Question groups the operator split by terminal (FR-026). */
+  splitGroups: string[]
 }
 
 interface PendingExport {
   label: string
   request: ExportRequest
+  /** How the question groups are put; not part of the request, which the
+   *  manifest carries. */
+  splitGroups: string[]
 }
 
 function fmtBytes(n: number | null): string {
@@ -102,7 +110,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
             where,
             ...(a.source ? [a.source] : []),
             fmtBytes(a.bytes),
-            ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`)] : [])
+            ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`, { count: a.withheldRows ?? 0 })] : [])
           ].join(' · ')
           return (
             <li key={a.id} data-testid={`export-attachment-${a.id}`} data-status={a.status} className="flex items-start gap-2 min-h-8 py-1">
@@ -134,14 +142,14 @@ function AttachmentList({ rows, onToggle, busy, t }: {
 }
 
 // Keep helpers at module scope so editing a policy does not remount controls.
-function PreviewRow({ label, value, warn }: {
-  label: string; value: number; warn?: boolean
+function PreviewRow({ label, value, warn, always, testId }: {
+  label: string; value: number; warn?: boolean; always?: boolean; testId?: string
 }): JSX.Element | null {
-  if (value === 0) return null
+  if (value === 0 && !always) return null
   return (
     <div className="flex justify-between text-xs px-3 py-0.5">
       <span className={warn ? 'text-amber-500' : 'text-redlog-text-dim'}>{label}</span>
-      <span className={`font-mono tabular-nums ${warn ? 'text-amber-500' : 'text-redlog-text'}`}>{value}</span>
+      <span data-testid={testId} className={`font-mono tabular-nums ${warn ? 'text-amber-500' : 'text-redlog-text'}`}>{value}</span>
     </div>
   )
 }
@@ -193,6 +201,155 @@ function Toggle({ on, setOn, label, warn, disabled }: {
   )
 }
 
+/** FR-036: what this export held back, by reason. Only reasons with a row in
+ *  them are named; nothing withheld means no line. Out-of-scope rows the
+ *  operator ticked "include this time" for were delivered, so they are not
+ *  counted here. */
+function withheldLine(
+  counts: Pick<ResolvedExportPlan['counts'], 'operatorExcluded' | 'outOfScope' | 'includedOutOfScope' | 'unanswered' | 'cleared'>,
+  t: (key: string, vars?: Record<string, string | number>) => string
+): string | null {
+  const reasons: Array<[string, number]> = [
+    ['operatorExcluded', counts.operatorExcluded],
+    ['outOfScope', counts.outOfScope - counts.includedOutOfScope],
+    ['unanswered', counts.unanswered],
+    ['cleared', counts.cleared]
+  ]
+  const named = reasons.filter(([, n]) => n > 0)
+  if (named.length === 0) return null
+  return t('export.withheld', {
+    count: named.reduce((sum, [, n]) => sum + n, 0),
+    reasons: named.map(([key, n]) => `${t(`export.inclusion.${key}`)} ${n}`).join(t('export.withheld.separator'))
+  })
+}
+
+type PlanQuestion = ResolvedExportPlan['questions'][number]
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+/** A group's key as the operator reads it: the program, the host, the file
+ *  kind or the action as it is, an AI session by its first eight characters.
+ *  A split group (`<key>@<session>`) says which terminal after the label. */
+function questionLabel(key: string, split: readonly string[], t: Translate): { label: string; session: string | null } {
+  const base = split.find((s) => key.startsWith(`${s}@`)) ?? null
+  const own = base ?? key
+  const value = own.slice(own.indexOf(':') + 1)
+  return {
+    label: own.startsWith('ai:') ? t('export.questions.aiSession', { id: value.slice(0, 8) }) : value,
+    session: base === null ? null : key.slice(base.length + 1, base.length + 9)
+  }
+}
+
+/** One line per group of rows nobody has answered for (FR-026). Module scope so
+ *  the buttons keep focus across re-resolves. */
+function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
+  questions: PlanQuestion[]
+  split: readonly string[]
+  onAnswer: (key: string, decision: 'deliver' | 'withhold') => void
+  onSplit: (key: string) => void
+  disabled: boolean
+  t: Translate
+}): JSX.Element {
+  return (
+    <ul data-testid="export-questions" className="px-3 py-0.5">
+      {questions.map((q) => {
+        const { label, session } = questionLabel(q.key, split, t)
+        return (
+          <li key={q.key} data-testid="export-question" className="flex items-center justify-between gap-3 text-xs py-0.5">
+            <span className="min-w-0 flex-1 truncate text-redlog-text-dim" title={q.key}>
+              {label}
+              {session !== null && <span className="ml-1.5 font-mono text-redlog-text-faint">{session}</span>}
+              {q.sessions === 1 && q.hint !== null && <span className="ml-1.5 text-redlog-text-faint">{q.hint}</span>}
+            </span>
+            <span className="font-mono tabular-nums text-redlog-text">{q.count}</span>
+            {q.sessions > 1 && (
+              <span className="flex items-center gap-1.5 text-redlog-text-faint">
+                {t('export.questions.sessions', { count: q.sessions })}
+                <Button size="compact" level="quiet" type="button" data-testid="export-question-split" disabled={disabled} onClick={() => onSplit(q.key)}>
+                  {t('export.questions.split')}
+                </Button>
+              </span>
+            )}
+            <Button size="compact" level="quiet" type="button" data-testid="export-question-deliver" disabled={disabled} onClick={() => onAnswer(q.key, 'deliver')}>
+              {t('export.questions.deliver')}
+            </Button>
+            <Button size="compact" level="quiet" type="button" data-testid="export-question-withhold" disabled={disabled} onClick={() => onAnswer(q.key, 'withhold')}>
+              {t('export.questions.withhold')}
+            </Button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** The inclusion section (FR-031): where every examined row stands, and the one
+ *  choice the operator has — whether out-of-scope rows leave this time. The
+ *  out-of-scope row and its checkbox stay after ticking; the number does not
+ *  change (S19). Module scope so the checkbox keeps focus across re-resolves. */
+function InclusionSection({ counts, questions, split, questionsOpen, answerError, onToggleQuestions, onAnswer, onSplit,
+  includeOutOfScope, onIncludeOutOfScope, disabled, t }: {
+  counts: ResolvedExportPlan['counts']
+  questions: PlanQuestion[]
+  split: readonly string[]
+  questionsOpen: boolean
+  answerError: string | null
+  onToggleQuestions: () => void
+  onAnswer: (key: string, decision: 'deliver' | 'withhold') => void
+  onSplit: (key: string) => void
+  includeOutOfScope: boolean
+  onIncludeOutOfScope: (v: boolean) => void
+  disabled: boolean
+  t: Translate
+}): JSX.Element {
+  return (
+    <div data-testid="export-inclusion">
+      <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always testId="export-inclusion-inScope" />
+      <PreviewRow label={t('export.inclusion.byDecision')} value={counts.deliveredByDecision} testId="export-inclusion-byDecision" />
+      {counts.outOfScope > 0 && (
+        <div className="flex items-center justify-between gap-3 text-xs px-3 py-0.5">
+          <span className="text-amber-500">{t('export.inclusion.outOfScope')}</span>
+          <span className="flex items-center gap-3">
+            <label className="flex items-center gap-1.5 text-redlog-text-dim cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="export-include-out-of-scope"
+                checked={includeOutOfScope}
+                disabled={disabled}
+                onChange={(e) => onIncludeOutOfScope(e.target.checked)}
+                className="w-4 h-4 shrink-0 accent-red-600"
+              />
+              {t('export.inclusion.includeThisTime')}
+            </label>
+            <span data-testid="export-inclusion-outOfScope" className="font-mono tabular-nums text-amber-500">{counts.outOfScope}</span>
+          </span>
+        </div>
+      )}
+      {counts.unanswered > 0 ? (
+        <>
+          <Button size="compact" level="quiet" type="button" data-testid="export-unanswered" aria-expanded={questionsOpen} onClick={onToggleQuestions}
+            className="w-full justify-between !border-transparent !px-3 !py-0.5 !font-normal">
+            <span className="text-amber-500">{t('export.inclusion.unanswered')}</span>
+            <span data-testid="export-inclusion-unanswered" className="font-mono tabular-nums text-amber-500">{counts.unanswered}</span>
+          </Button>
+          {questionsOpen && (
+            <>
+              <QuestionList questions={questions} split={split} onAnswer={onAnswer} onSplit={onSplit} disabled={disabled} t={t} />
+              {answerError !== null && (
+                <p data-testid="export-answer-error" role="alert" className="px-3 py-0.5 text-xs text-red-400">
+                  {t('export.questions.notRecorded')} <span className="font-mono text-redlog-text-faint">{answerError}</span>
+                </p>
+              )}
+            </>
+          )}
+        </>
+      ) : null}
+      <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
+      <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
+      <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
+    </div>
+  )
+}
+
 const FORMAT_KEY = 'redlog.export.format'
 
 /** Codes the export IPC returns that mean something specific to the operator;
@@ -211,7 +368,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       const saved = localStorage.getItem(FORMAT_KEY)
       if (saved === 'json' || saved === 'ndjson' || saved === 'bundle') format = saved
     } catch { /* remembering a format is optional */ }
-    return { format, range: 'current' as 'current' | 'all', scrubPii: false, maskScope: true, excludeAttachments: [] as string[], includeAttachments: [] as string[] }
+    return { format, range: 'all', scrubPii: false, includeOutOfScope: false, excludeAttachments: [] as string[], includeAttachments: [] as string[], splitGroups: [] as string[] }
   })
   // Freeze the declarative selection, never the currently loaded row ids.
   // Live view changes behind the dialog must not change what is reviewed.
@@ -219,7 +376,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const [destDir, setDestDir] = useState<string | null>(null)
   const [defaultDir, setDefaultDir] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
-  const [completion, setCompletion] = useState<ExportDelivery | null>(null)
+  const [receipt, setReceipt] = useState<{ delivery: ExportDelivery; kind: 'completed' | 'recent' } | null>(null)
+  const completion = receipt?.delivery
   const [recent, setRecent] = useState<ExportDelivery | null>(null)
   const [recentError, setRecentError] = useState(false)
   const [recentLoading, setRecentLoading] = useState(false)
@@ -232,6 +390,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const [resolvedPlan, setResolvedPlan] = useState<ResolvedExportPlan | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  // Kept here, above the rows a re-resolve replaces, so an answer does not fold the list.
+  const [questionsOpen, setQuestionsOpen] = useState(false)
+  const [answering, setAnswering] = useState(false)
+  const [answerError, setAnswerError] = useState<string | null>(null)
   // A failed run keeps the dialog and its preview (UI/UX audit F12): closing
   // on failure threw away exactly what the operator had just reviewed.
   const [runError, setRunError] = useState<string | null>(null)
@@ -245,11 +407,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     void window.redlog.data.exportDestination?.().then((dir) => { if (sequence === previewSequence.current) setDefaultDir(dir) }).catch(() => {})
     setPending(p)
     setRunError(null)
+    setAnswerError(null)
     setPreviewLoading(true)
     setResolvedPlan(null)
     setPreviewError(null)
     try {
-      const resolved = await window.redlog.data.resolveExportPlan(p.request)
+      const resolved = await window.redlog.data.resolveExportPlan(p.request, { splitGroups: p.splitGroups })
       if (!resolved.ok) throw new Error(resolved.error)
       // The plan IS the preview. This used to be reshaped into an
       // `ExportPreview` whose `hasScope`, `screenshotEvents` and `snapshot`
@@ -269,15 +432,17 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     ...selection.current?.request,
     format: next.format,
     subset: next.range === 'all' ? { kind: 'all' } : selection.current!.subset,
-    scrubPii: next.scrubPii,
-    maskOutOfScope: capabilitiesFor(next.format).scopeMasking && next.maskScope,
+    // A format that cannot scrub has no control for it; the plan's Policy row
+    // then says nothing was scrubbed rather than the request being refused.
+    scrubPii: next.scrubPii && capabilitiesFor(next.format).piiScrubbing,
+    includeOutOfScope: next.includeOutOfScope,
     excludeAttachments: next.excludeAttachments,
     includeAttachments: next.includeAttachments
   })
 
   const updateDraft = (next: typeof draft): void => {
     setDraft(next)
-    const p = { label: t(next.range === 'all' ? 'export.all' : 'export.current'), request: requestFor(next) }
+    const p = { label: t(next.range === 'all' ? 'export.all' : 'export.current'), request: requestFor(next), splitGroups: next.splitGroups }
     if (next.range === 'current' && selection.current?.disabledReason) {
       ++previewSequence.current
       setPending(p)
@@ -315,16 +480,27 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     const format = viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
       ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' ? 'bundle' : draft.format
     setDestDir(null)
-    setCompletion(null)
+    setReceipt(null)
     setRevealError(false)
     setResultWarning(false)
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: 'current', excludeAttachments: [], includeAttachments: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
   }
 
+  // The Evidence page's Export button asks for this dialog by event, so the
+  // dialog and the call that writes the file stay in this one component.
+  const openRequest = useRef(openDialog)
+  openRequest.current = openDialog
+  const openState = useRef({ open, busy })
+  openState.current = { open, busy }
+  useEffect(() => {
+    const onRequest = (): void => { if (!openState.current.open && !openState.current.busy) openRequest.current() }
+    window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
+    return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
+  }, [])
+
   const changeFormat = (format: ExportFormat): void => {
-    if (draft.scrubPii && !capabilitiesFor(format).piiScrubbing) return
     if (format === 'json' || format === 'ndjson' || format === 'bundle') {
       try { localStorage.setItem(FORMAT_KEY, format) } catch { /* convenience only */ }
     }
@@ -358,12 +534,14 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const closeAll = (): void => {
     attachmentFocus.current = null
     ++recentSequence.current
-    setCompletion(null)
+    setReceipt(null)
     ++previewSequence.current
     setPending(null)
     setResolvedPlan(null)
     setPreviewError(null)
     setRunError(null)
+    setAnswerError(null)
+    setQuestionsOpen(false)
     setOpen(false)
   }
 
@@ -396,10 +574,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       setResolvedPlan(null)
       ++recentSequence.current
       setRecentLoading(false)
-      setCompletion(result.delivery)
-      setRecent(result.delivery)
+      const delivery = { ...result.delivery, counts: result.counts }
+      setReceipt({ delivery, kind: 'completed' })
+      setRecent(delivery)
       setRevealError(false)
       setResultWarning(result.warnings.includes('recent-export-not-saved'))
+      window.dispatchEvent(new Event(EXPORT_DONE_EVENT))
     } catch (e) {
       if (!live.current) return
       // Stay open with the preview. A plan is single-use, so resolve it again
@@ -412,6 +592,30 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
       })
     } finally {
       if (live.current) setBusy(false)
+    }
+  }
+
+  // An answer writes a mark, which makes this plan stale: resolve a new one
+  // with the same draft (FR-035). A refusal is not an export failure: it says
+  // under the list that nothing was recorded, and resolves again, because the
+  // groups shown may be out of date.
+  const answerQuestion = async (key: string, decision: 'deliver' | 'withhold'): Promise<void> => {
+    if (!pending || !resolvedPlan) return
+    setAnswering(true)
+    setAnswerError(null)
+    let refused: string | null = null
+    try {
+      const result = await window.redlog.delivery.answer({ planId: resolvedPlan.id, key, decision })
+      if (!result.ok) refused = result.error
+    } catch (e) {
+      refused = String((e as Error)?.message ?? e)
+    }
+    try {
+      if (!live.current) return
+      await loadPreview(pending)
+      if (live.current) setAnswerError(refused)
+    } finally {
+      if (live.current) setAnswering(false)
     }
   }
 
@@ -430,8 +634,16 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const formats: ExportFormat[] = ['bundle']
   const viewFormat = selection.current?.request?.format
   if (viewFormat === 'har') formats.push(viewFormat)
-  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  // HAR is planned for any selection (the exchanges among it) or the whole
+  // project; an activity or a session it cannot carry. The Timeline format is
+  // the visible slice, so it stays with the Timeline.
+  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
+  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat !== 'har' && !operation ? ['har' as const] : []), ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  const withheld = completion?.counts ? withheldLine(completion.counts, t) : null
   const capability = capabilitiesFor(draft.format)
+  const failedScopeFile = resolvedPlan?.scopeFileState === 'unreadable' || resolvedPlan?.scopeFileState === 'invalid'
+    ? resolvedPlan.scopeFile
+    : null
 
   return (
     <div className="relative">
@@ -463,8 +675,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[91] w-[min(560px,92vw)] max-h-[82vh] flex flex-col overflow-hidden whitespace-normal break-words bg-redlog-surface border border-redlog-border rounded-xl shadow-2xl"
           >
             <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-redlog-border">
-              <h2 className="text-sm text-redlog-text">{t(completion ? 'export.completedTitle' : 'export.title')}</h2>
-              {!completion && recent && <Button size="compact" level="quiet" data-testid="export-recent" disabled={busy || recentLoading || recentError} onClick={() => { setCompletion(recent); setRevealError(false); setResultWarning(false) }}>{t('export.recent')}</Button>}
+              <h2 className="text-sm text-redlog-text">{t(receipt?.kind === 'completed' ? 'export.completedTitle' : receipt ? 'export.recent' : 'export.title')}</h2>
+              {!completion && recent && <Button size="compact" level="quiet" data-testid="export-recent" disabled={busy || recentLoading || recentError} onClick={() => { setReceipt({ delivery: recent, kind: 'recent' }); setRevealError(false); setResultWarning(false) }}>{t('export.recent')}</Button>}
               <button type="button" onClick={closeAll} disabled={busy} aria-label={t('common.close')} className="p-1 text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><X size={16} /></button>
             </div>
             <div className="min-h-0 overflow-y-auto">
@@ -472,6 +684,20 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
               <div data-testid="export-completed" className="p-3 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-3 text-redlog-text-dim"><span>{completion.format.toUpperCase()}</span><time>{formatDateTime(completion.completedAt, { seconds: true })}</time></div>
                 <code className="block break-all text-redlog-text">{completion.artifactPath}</code>
+                {completion.counts && <div data-testid="export-completed-counts">
+                  <PreviewRow label={t('export.preview.included')} value={completion.counts.included} testId="export-completed-included" />
+                  {withheld && (
+                    <div
+                      data-testid="export-completed-withheld"
+                      data-out-of-scope={completion.counts.outOfScope - completion.counts.includedOutOfScope}
+                      data-unanswered={completion.counts.unanswered}
+                      data-operator-excluded={completion.counts.operatorExcluded}
+                      className="px-3 py-0.5 text-amber-500"
+                    >{withheld}</div>
+                  )}
+                  {completion.counts.exchanges !== undefined && <div className="px-3">{t('export.exchanges', { count: completion.counts.exchanges })}</div>}
+                  {(completion.counts.attachmentsIncluded ?? 0) > 0 && <PreviewRow label={t('export.preview.attachments')} value={completion.counts.attachmentsIncluded} />}
+                </div>}
                 {completion.availability !== 'available' && <p role="alert" className="text-amber-400">{t(completion.availability === 'missing' ? 'export.artifactMissing' : 'export.artifactUnavailable')}</p>}
                 {resultWarning && <p role="alert" className="text-amber-400">{t('export.recentNotSaved')}</p>}
                 {revealError && <p role="alert" data-testid="export-reveal-error" className="text-red-400">{t('artifacts.revealFailed')}</p>}
@@ -489,7 +715,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.currentFormat')}
                 <select aria-label={t('export.currentFormat')} value={formats.includes(draft.format) ? draft.format : 'other'} disabled={busy} onChange={e => changeFormat(e.target.value === 'other' ? 'json' : e.target.value as ExportFormat)} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                  {formats.map(format => <option key={format} value={format} disabled={draft.scrubPii && !capabilitiesFor(format).piiScrubbing}>{format === 'bundle' ? t('export.bundle') : format.toUpperCase()}</option>)}
+                  {formats.map(format => <option key={format} value={format}>{format === 'bundle' ? t('export.bundle') : format.toUpperCase()}</option>)}
                   <option value="other">{t('export.otherFormats')}</option>
                 </select>
               </label>
@@ -500,13 +726,13 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                 {otherFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
               </select>
             </label>}
-            <p data-testid="export-range-current" className="px-3 pb-1 text-xs text-redlog-text-dim">{draft.range === 'current' ? t('export.range.current', { summary: subsetSummary(selection.current!.subset, t) }) : t('export.range.allHint')}</p>
+            {/* What "current" covers is said once, in the preview's Selection
+                row. This line is only for leaving a filter the operator set. */}
+            {draft.range === 'all' && subsetNarrows(selection.current!.subset)
+              && <p data-testid="export-range-current" className="px-3 pb-1 text-xs text-redlog-text-dim">{t('export.range.allHint')}</p>}
             <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t(`export.formatHelp.${draft.format}`)}</p>
             {totalCount === 0 && <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t('export.empty')}</p>}
-            <Toggle on={draft.scrubPii} setOn={scrubPii => updateDraft({ ...draft, scrubPii })} label={t('export.scrubPii')} disabled={busy || !capability.piiScrubbing} />
-            {!capability.piiScrubbing && <p className="px-3 text-xs text-redlog-text-faint">{t('export.cannotScrub')}</p>}
-            <Toggle on={capability.scopeMasking && draft.maskScope} setOn={maskScope => updateDraft({ ...draft, maskScope })} label={draft.maskScope ? t('export.maskScope') : t('export.maskScopeOff')} warn={!draft.maskScope} disabled={busy || !capability.scopeMasking} />
-            {!capability.scopeMasking && <p className="px-3 text-xs text-redlog-text-faint">{t('export.cannotMask')}</p>}
+            {capability.piiScrubbing && <Toggle on={draft.scrubPii} setOn={scrubPii => updateDraft({ ...draft, scrubPii })} label={t('export.scrubPii')} disabled={busy} />}
             <div className="border-t border-redlog-border mt-2 pt-2" aria-busy={previewLoading}>
                 {previewLoading ? (
                   <p role="status" className="px-3 py-3 text-xs text-redlog-text-faint text-center">{t('export.preview.loading')}</p>
@@ -544,23 +770,22 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                                 </>}
                           </span>
                         </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-redlog-text-dim shrink-0">{t('export.preview.policy')}</span>
-                          <span data-testid="export-preview-policy" className="text-right text-redlog-text">
-                            {[
-                              !resolvedPlan.request.maskOutOfScope
-                                ? t('export.preview.policyNoMask')
-                                : planScopeSet(resolvedPlan) ? t('export.preview.policyMask') : t('export.preview.policyNoScope'),
-                              ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
-                              ...(resolvedPlan.request.scrubPii ? [t('export.preview.policyScrubPii')] : [])
-                            ].join(' · ')}
-                          </span>
-                        </div>
+                        {(resolvedPlan.request.scopeOnly || resolvedPlan.request.scrubPii) && (
+                          <div className="flex justify-between gap-3">
+                            <span className="text-redlog-text-dim shrink-0">{t('export.preview.policy')}</span>
+                            <span data-testid="export-preview-policy" className="text-right text-redlog-text">
+                              {[
+                                ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
+                                ...(resolvedPlan.request.scrubPii ? [t('export.preview.policyScrubPii')] : [])
+                              ].join(' · ')}
+                            </span>
+                          </div>
+                        )}
                         <div className="flex justify-between gap-3">
                           <span className="text-redlog-text-dim shrink-0">{t('export.preview.scope')}</span>
                           <span data-testid="export-preview-scope" className="text-right text-redlog-text">
                             {(resolvedPlan.scopeSnapshot?.targets ?? []).length === 0
-                              ? t('export.preview.scopeNone')
+                              ? t(failedScopeFile ? 'project.scope.unknown' : 'export.preview.scopeNone')
                               : resolvedPlan.scopeSnapshot.targets.join(', ')}
                           </span>
                         </div>
@@ -593,17 +818,28 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         was hardcoded 0 - both are gone rather than guessed. */}
                     <ScopeNotes
                       scopeSet={planScopeSet(resolvedPlan)}
+                      failedScopeFile={failedScopeFile}
                       onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
                       t={t}
                     />
                     {resolvedPlan.request.subset.kind !== 'all' && <p data-testid="export-projection-notice" className="px-3 py-2 text-xs text-amber-400">{t('export.projectionNotice')}</p>}
                     {resolvedPlan.counts.exchanges !== undefined && <p className="px-3 text-xs">{t('export.exchanges', { count: resolvedPlan.counts.exchanges })}</p>}
                     <PreviewRow label={t('export.preview.total')} value={resolvedPlan.counts.examined} />
-                    {(resolvedPlan.counts.outOfScopeHttpFlows ?? 0) > 0 && <PreviewRow label={t('export.preview.outOfScopeHttp')} value={resolvedPlan.counts.outOfScopeHttpFlows!} warn />}
-                    {planScopeSet(resolvedPlan) && <PreviewRow label={t('export.preview.outOfScope')} value={resolvedPlan.counts.maskedOutOfScope} warn />}
-                    <PreviewRow label={t('export.preview.dropped')} value={resolvedPlan.counts.excludedDoNotExport} warn />
-                    <PreviewRow label={t('export.preview.personalDropped')} value={resolvedPlan.counts.excludedPersonal} warn />
-                    <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.sanitized} />
+                    <InclusionSection
+                      counts={resolvedPlan.counts}
+                      questions={resolvedPlan.questions ?? []}
+                      split={draft.splitGroups}
+                      questionsOpen={questionsOpen}
+                      answerError={answerError}
+                      onToggleQuestions={() => setQuestionsOpen(open => !open)}
+                      onAnswer={(key, decision) => void answerQuestion(key, decision)}
+                      onSplit={key => updateDraft({ ...draft, splitGroups: [...draft.splitGroups, key] })}
+                      includeOutOfScope={draft.includeOutOfScope}
+                      onIncludeOutOfScope={includeOutOfScope => updateDraft({ ...draft, includeOutOfScope })}
+                      disabled={busy || previewLoading || answering}
+                      t={t}
+                    />
+                    <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.redacted} />
                     {/* Three different things that all used to read as "0
                         attachments": this format carries none, none were
                         referenced, or some could not be attached. */}

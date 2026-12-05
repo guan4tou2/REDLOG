@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createServer, get, type ServerResponse } from 'node:http'
-import { launchWithTempHome, requireMitmdump } from './helpers'
+import { launchWithTempHome, requireMitmdump, answerPendingViaBridge } from './helpers'
 
 test('SSE reaches persisted events before completion and pause refuses bytes without later replay', async () => {
   requireMitmdump()
@@ -47,9 +47,14 @@ test('SSE reaches persisted events before completion and pause refuses bytes wit
     output!.destroy()
     await expect.poll(() => page.evaluate(() => window.redlog.events.query({ agentType: 'scanner', limit: -1 }).then(rows => rows.some(row => row.data.subtype === 'http_error' && row.data.stream_state === 'interrupted')))).toBe(true)
     expect((await chunks()).length).toBe(3)
-    const exported = await page.evaluate(async () => {
+    await page.evaluate(async () => {
       const config = await window.redlog.config.get()
       await window.redlog.config.save({ ...config!, scope: { ...config!.scope, personalDomains: [] } })
+    })
+    // FR-027: 127.0.0.1 has a target and no scope target, so its rows are
+    // pending until the operator answers 交付.
+    await answerPendingViaBridge(page, { format: 'har' })
+    const exported = await page.evaluate(async () => {
       const plan = await window.redlog.data.resolveExportPlan({ format: 'har' })
       if (!plan.ok) throw new Error(String(plan.error))
       return window.redlog.data.executeExportPlan({ planId: plan.plan.id })
@@ -106,9 +111,14 @@ test('WebSocket messages persist before close, retain binary bytes in HAR and re
     expect(client.readyState).toBe(WebSocket.OPEN)
     client.terminate()
     await expect.poll(() => page.evaluate(() => window.redlog.events.query({ agentType: 'scanner', limit: -1 }).then(rows => rows.some(row => row.data.subtype === 'websocket_end' && row.data.stream_state === 'interrupted')))).toBe(true)
-    const exported = await page.evaluate(async () => {
+    await page.evaluate(async () => {
       const config = await window.redlog.config.get()
       await window.redlog.config.save({ ...config!, scope: { ...config!.scope, personalDomains: [] } })
+    })
+    // FR-027: 127.0.0.1 has a target and no scope target, so its rows are
+    // pending until the operator answers 交付.
+    await answerPendingViaBridge(page, { format: 'har' })
+    const exported = await page.evaluate(async () => {
       const plan = await window.redlog.data.resolveExportPlan({ format: 'har' })
       if (!plan.ok) throw new Error('HAR resolve failed')
       return window.redlog.data.executeExportPlan({ planId: plan.plan.id })

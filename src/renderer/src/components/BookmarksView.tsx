@@ -1,3 +1,7 @@
+import { escapeBelongsAbove } from '../lib/escapeLayer'
+import { isComposing } from '../lib/ime'
+import { SCROLL_GUTTER } from '../lib/pageLayout'
+import { listRow } from '../lib/listRow'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from 'react'
 import { useI18n } from '../i18n'
 import { confirm } from './ConfirmDialog'
@@ -8,8 +12,8 @@ import { ListFooter } from './ListFooter'
 import { formatDateTime } from '../lib/time'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
-import { Flag, ChevronLeft, ChevronRight } from 'lucide-react'
-import { Button } from './Button'
+import { Flag, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
+import { Button, FIELD_FOCUS_RING, HIT_AREA_20 } from './Button'
 import { runMutation } from '../lib/mutation'
 import { BOOKMARKS_CHANGED } from './EvidenceHeader'
 
@@ -31,6 +35,9 @@ async function openExternalChecked(url: string, failed: string): Promise<void> {
 
 const PINNED_KEY = 'redlog-bookmarks-pinned'
 
+// Keep the focus outline inside the full-bleed row so the scroller cannot clip it.
+const BOOKMARK_ROW_FOCUS = 'focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-red-400'
+
 function readPinned(): string[] {
   try {
     const current = localStorage.getItem(PINNED_KEY)
@@ -38,12 +45,25 @@ function readPinned(): string[] {
   } catch { return [] }
 }
 
-export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: number) => void } = {}): JSX.Element {
+export function BookmarksView({ onOpenInTimeline, active = true }: { onOpenInTimeline?: (ts: number) => void; active?: boolean } = {}): JSX.Element {
   // One column at every width: the list, then one bookmark's detail or editor
   // in its place, then back. The list's search, scroll and selection survive
   // the round trip (below).
   const [detailOpen, setDetailOpen] = useState(false)
+  // Kept hidden behind the Timeline (lib/keptOrigin.ts), the page takes no key:
+  // its detail stays open for the way back, and Escape belongs to the page shown.
+  useEffect(() => {
+    if (!detailOpen || !active) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || isComposing(e) || escapeBelongsAbove(e)) return
+      e.preventDefault()
+      setDetailOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detailOpen, active])
   const listRef = useRef<HTMLDivElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
   const listPosition = useRef(0)
   const selectedRow = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
@@ -104,10 +124,15 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
   // an operator asks of a finding more often than any other.
   const listNav = useListKeyboard({
     count: visibleMarks.length,
+    enabled: !detailOpen,
     onActivate: (i) => { const m = visibleMarks[i]; if (m) { setSelected(m); setCreating(false); setDetailOpen(true) } },
     onJumpToTimeline: (i) => { const m = visibleMarks[i]; if (m) onOpenInTimeline?.(m.createdAt) },
     onEscape: () => setSelected(null)
   })
+  useEffect(() => {
+    // Run after the list's roving-focus effect when a row opens the detail.
+    if (detailOpen) backButton.current?.focus({ preventScroll: true })
+  }, [detailOpen])
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -150,8 +175,8 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
 
   return (
     <div data-testid="bookmarks-workspace" className="flex h-full min-w-0">
-      {(marks.length > 0 || !creating || !detailOpen) && <div hidden={detailOpen} className="flex-1 min-w-0 flex flex-col">
-        <div className="p-2 border-b border-redlog-border">
+      {(marks.length > 0 || !creating || !detailOpen) && <div hidden={detailOpen} inert={detailOpen} className="flex-1 min-w-0 flex flex-col">
+        <div className="px-pad py-2 border-b border-redlog-border">
           <div className="flex items-center justify-between mb-2 gap-1">
             <span className="text-xs font-semibold text-redlog-text-dim uppercase tracking-wider flex-1 truncate">
               {t('bookmarks.title', { count: marks.length })}
@@ -181,12 +206,12 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
             user types. It is always there: a list that grows past one screen
             is found by searching, and the field must not appear mid-session. */}
         {marks.length > 0 && (
-          <div className="px-2 py-1.5 border-b border-redlog-border">
+          <div className="px-pad py-1.5 border-b border-redlog-border">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t('bookmarks.searchPlaceholder')}
-              className="w-full bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500/40 placeholder-redlog-muted"
+              className={`w-full bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500/40 placeholder-redlog-muted ${FIELD_FOCUS_RING}`}
             />
           </div>
         )}
@@ -200,7 +225,7 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
         {loading && <LoadingSpinner label={t('common.loading')} />}
         <div ref={listRef} onScroll={() => {
           if (!detailOpen) listPosition.current = listRef.current?.scrollTop ?? 0
-        }} className="flex-1 min-h-0 overflow-auto" {...listNav.containerProps} aria-label={t('bookmarks.title', { count: paged.total })}>
+        }} className={`flex-1 min-h-0 overflow-auto ${SCROLL_GUTTER}`} {...listNav.containerProps} aria-label={t('bookmarks.title', { count: paged.total })}>
           {visibleMarks.map((m, i) => {
             const isPinned = pinned.has(m.id)
             const rowProps = listNav.itemProps(i)
@@ -213,13 +238,13 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
                   if (m.id === selected?.id) selectedRow.current = el
                 }}
                 onClick={() => { rowProps.onClick(); setSelected(m); setCreating(false); setDetailOpen(true) }}
-                className={`w-full text-left px-3 py-2.5 border-b border-redlog-border hover:bg-redlog-elevated/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-redlog-accent/50 ${
+                className={`min-h-9 w-full text-left px-pad py-2 ${listRow.rule} ${listRow.hover} ${BOOKMARK_ROW_FOCUS} ${
                   selected?.id === m.id ? 'bg-redlog-elevated' : ''
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full shrink-0 bg-redlog-lane" />
-                  <span title={m.title} className="text-xs text-redlog-text truncate flex-1">{m.title}</span>
+                  <span title={m.title} className="text-sm text-redlog-text truncate flex-1">{m.title}</span>
                   {/* Pinned marks get a small star indicator; pin/unpin action
                       lives in the detail panel (low-frequency action, keep
                       the list clean). */}
@@ -251,9 +276,9 @@ export function BookmarksView({ onOpenInTimeline }: { onOpenInTimeline?: (ts: nu
         </div>
       </div>}
 
-      {(marks.length > 0 || creating) && <div hidden={!detailOpen} data-testid="bookmark-detail-pane" className="min-w-0 flex-1 overflow-auto p-pad">
+      {(marks.length > 0 || creating) && <div hidden={!detailOpen} data-testid="bookmark-detail-pane" className={`min-w-0 flex-1 overflow-auto p-pad ${SCROLL_GUTTER}`}>
         {detailOpen && (
-          <Button data-testid="bookmarks-back" size="compact" level="quiet" onClick={() => setDetailOpen(false)}>
+          <Button ref={backButton} data-testid="bookmarks-back" size="compact" level="quiet" onClick={() => setDetailOpen(false)}>
             <ChevronLeft size={14} aria-hidden />{t('bookmarks.backToList')}
           </Button>
         )}
@@ -321,7 +346,7 @@ function BookmarkForm({ browserTab, onSave, onCancel, initial }: {
   }
 
   return (
-    <div className="space-y-3 max-w-xl">
+    <div className="space-y-3">
       <h3 className="text-sm font-semibold text-redlog-text">{initial ? t('bookmarks.editMark') : t('bookmarks.quickCapture')}</h3>
 
       {!initial && browserTab?.connected && (
@@ -339,21 +364,21 @@ function BookmarkForm({ browserTab, onSave, onCancel, initial }: {
         <label htmlFor={`${formId}-title`} className="text-xs text-redlog-text-dim uppercase tracking-wider">{t('bookmarks.fieldTitle')}</label>
         <input id={`${formId}-title`} value={title} onChange={(e) => setTitle(e.target.value)}
           placeholder={t('bookmarks.fieldTitlePlaceholder')}
-          className="w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text focus:border-red-500 outline-none" />
+          className={`w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text focus:border-red-500 ${FIELD_FOCUS_RING}`} />
       </div>
 
       <div>
         <label htmlFor={`${formId}-url`} className="text-xs text-redlog-text-dim uppercase tracking-wider">{t('bookmarks.fieldUrl')}</label>
         <input id={`${formId}-url`} value={url} onChange={(e) => setUrl(e.target.value)}
           placeholder="https://..."
-          className="w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text focus:border-red-500 outline-none font-mono text-xs" />
+          className={`w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text focus:border-red-500 font-mono text-xs ${FIELD_FOCUS_RING}`} />
       </div>
 
       <div>
         <label htmlFor={`${formId}-note`} className="text-xs text-redlog-text-dim uppercase tracking-wider">{t('bookmarks.fieldNote')}</label>
         <textarea id={`${formId}-note`} value={note} onChange={(e) => setNote(e.target.value)} rows={4}
           placeholder={t('bookmarks.fieldNotePlaceholder')}
-          className="w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text outline-none resize-y" />
+          className={`w-full mt-0.5 px-2 py-1.5 bg-redlog-surface border border-redlog-border rounded text-sm text-redlog-text resize-y ${FIELD_FOCUS_RING}`} />
       </div>
 
       <div className="flex gap-2 pt-1">
@@ -401,7 +426,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
   }
 
   return (
-    <div className="min-w-0 space-y-4 max-w-2xl">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-start gap-3">
         <div className="flex flex-1 basis-64 items-start gap-2 min-w-0">
           {onStep && (
@@ -413,7 +438,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                 onClick={() => onStep(-1)}
                 title={t('timeline.stepPrev')}
                 aria-label={t('timeline.stepPrev')}
-                className="w-5 h-5 flex items-center justify-center rounded-l border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors"
+                className={`w-5 h-5 flex items-center justify-center rounded-l border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors ${HIT_AREA_20}`}
               ><ChevronLeft size={12} strokeWidth={2} aria-hidden /></button>
               <button
                 type="button"
@@ -422,7 +447,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                 onClick={() => onStep(1)}
                 title={t('timeline.stepNext')}
                 aria-label={t('timeline.stepNext')}
-                className="w-5 h-5 flex items-center justify-center rounded-r border border-l-0 border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors"
+                className={`w-5 h-5 flex items-center justify-center rounded-r border border-l-0 border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border disabled:opacity-35 disabled:hover:text-redlog-text-dim transition-colors ${HIT_AREA_20}`}
               ><ChevronRight size={12} strokeWidth={2} aria-hidden /></button>
             </span>
           )}
@@ -434,7 +459,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
               className="text-xs text-redlog-cyan font-mono mt-1 break-all text-left hover:text-redlog-text hover:underline transition-colors cursor-pointer"
               title={t('bookmarks.openUrl')}
             >
-              {mark.url} ↗
+              {mark.url} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />
             </button>
           )}
           <div className="text-xs text-redlog-text-dim mt-1">
@@ -481,7 +506,7 @@ function BookmarkDetail({ mark, onUpdate, onDelete, onOpenInTimeline, isPinned, 
                   className="text-redlog-cyan font-mono break-all hover:text-redlog-text hover:underline transition-colors cursor-pointer"
                   title={t('bookmarks.openUrl')}
                 >
-                  {mark.context.browserUrl} ↗
+                  {mark.context.browserUrl} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />
                 </button>
               </div>
             )}

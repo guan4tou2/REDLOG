@@ -28,7 +28,7 @@ test.describe('settings interaction journey', () => {
       const cfg = await window.redlog.config.get()
       cfg.operator.name = 'Operator'.repeat(40)
       await window.redlog.config.save(cfg)
-      await window.redlog.marker.create({ title: 'Layout acceptance', severity: 'info' })
+      await window.redlog.marker.create({ title: 'Layout acceptance' })
     })
     for (const locale of ['en', 'zh-TW']) {
       await page.evaluate(value => localStorage.setItem('redlog-locale', value), locale)
@@ -39,7 +39,7 @@ test.describe('settings interaction journey', () => {
       await openSettingsPage(page, 'scope')
       await expect(page.getByLabel('ID', { exact: true })).toHaveCount(2)
       await resizeMainWindow(app, 1600, 900)
-      for (const setting of ['hooks', 'scope', 'browser', 'captureControl', 'plugins']) {
+      for (const setting of ['hooks', 'scope', 'browser', 'agents', 'captureControl', 'plugins']) {
         await openSettingsPage(page, setting)
         await expect.poll(() => page.getByTestId('settings-content').evaluate(el =>
           el.parentElement!.getBoundingClientRect().right - el.getBoundingClientRect().right
@@ -106,8 +106,13 @@ test.describe('settings interaction journey', () => {
         if (step.command) await expect(page.getByText(step.command, { exact: true })).toBeVisible()
       }
       await page.getByTestId('teardown-toggle').click()
+      // The "untrust" panel repeats the certificate-removal command whenever the
+      // CA is in the system store, which depends on what an earlier spec in the
+      // shard left behind. Look at the removal steps only, so the same command
+      // shown there is not a second match.
+      const outsideUntrust = page.locator(':not([data-testid="http-capture-untrust"] *)')
       for (const step of proxy!.removalSteps ?? []) {
-        if (step.command) await expect(page.getByText(step.command, { exact: true })).toBeVisible()
+        if (step.command) await expect(page.getByText(step.command, { exact: true }).and(outsideUntrust)).toBeVisible()
       }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
     }
@@ -293,7 +298,7 @@ test('optional AI recovers in its source entry and requires explicit project aut
     })
     await page.reload()
     await openView(page, 'settings')
-    const other = page.locator('[data-settings-page="captureControl"]')
+    const other = page.locator('[data-settings-page="agents"]')
     await expect(other).toBeVisible()
     await other.click()
     const before = await page.evaluate(() => window.redlog.config.get())
@@ -307,7 +312,7 @@ test('optional AI recovers in its source entry and requires explicit project aut
     await page.getByTestId('plugin-restore-official-ai-codex').click()
     await expect.poll(async () => (await page.evaluate(() => window.redlog.plugins.list())).find(p => p.id === 'official-ai-codex')?.status).toBe('active')
     await page.getByTestId('plugin-open-capture-official-ai-codex').click()
-    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'captureControl')
+    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'agents')
     expect(await page.evaluate(() => window.redlog.config.get())).toEqual(before)
     const setPicker = async (path: string) => app.evaluate(({ ipcMain }, next) => {
       ipcMain.removeHandler('hookConfig:pickPath')

@@ -2,24 +2,42 @@ import fs from 'node:fs'
 import { getReadonlyDB } from './db/index'
 import { rowToEvent } from './db/event-types'
 import { iterateSnapshotEvents } from './export-selection'
-import { createHarDocument, type exportHar } from './har-export'
-import { redactEventForExport } from './redact-export'
+import { createHarDocument } from './har-export'
+import type { ExportSnapshot } from './export-plan'
+import { applyReplacements } from './delivery/transitional-mask'
+import type { DeliverySummary } from './delivery/deliver'
+import type { DeliveryBasis } from './delivery/record'
+import { getSanitizedFields } from './sanitize'
 import type { RedLogEvent } from './db/events'
+
+/** What the HAR writer is bounded by. The ids are the delivered ones: the writer
+ *  never decides what leaves. */
+export interface HarWriteOptions {
+  since?: number
+  before?: number
+  targetId?: string
+  snapshot?: ExportSnapshot
+  /** The delivered events. A selection's predicates (method, status, text) cannot
+   *  be expressed as since/before/targetId, so without this the HAR would carry
+   *  every flow in the snapshot. */
+  includeEventIds?: ReadonlySet<string>
+}
 
 /** Planned HAR delivery retains flow metadata plus one flow, not all bodies and
  * the complete serialized HAR. Entry/partial-flow order and whitespace match
- * exportHar; selected IDs and snapshot bounds are never reconstructed from UI. */
-export function writeApprovedHar(file: string, opts: NonNullable<Parameters<typeof exportHar>[0]>): void {
+ * what the ad-hoc HAR used to write; selected IDs and snapshot bounds are never reconstructed from UI. */
+export function writeApprovedHar(file: string, opts: HarWriteOptions, delivery: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
   if (!opts.snapshot || !opts.includeEventIds) throw new Error('HAR requires an approved snapshot')
   type Meta = { req?: number; res?: number; first: number }
   const requests = new Map<string, Meta>(), responses = new Map<string, Meta>()
   const chunks = new Map<string, Meta>(), messages = new Map<string, Meta>()
   const metadata = new Map<string, Meta>()
-  const redaction = { scope: opts.scope, doNotExportIds: opts.doNotExportIds }
+  // The mask `deliver` applies to a delivered row; the ids are already its output.
+  const mask = (row: RedLogEvent): RedLogEvent => applyReplacements(row, getSanitizedFields(row.id)).row
   for (const raw of iterateSnapshotEvents(opts.snapshot, { agentType: 'scanner', tier: 'logged', since: opts.since, before: opts.before, targetId: opts.targetId })) {
     if (!opts.includeEventIds.has(raw.id)) continue
-    const event = redactEventForExport(raw, redaction)
-    if (!event || typeof event.data.flow_id !== 'string' || !event.data.flow_id) continue
+    const event = mask(raw)
+    if (typeof event.data.flow_id !== 'string' || !event.data.flow_id) continue
     const id = event.data.flow_id
     const meta = metadata.get(id) ?? { first: Infinity }
     if (event.data.subtype === 'http_response_chunk' || event.data.subtype === 'ws_message') meta.first = Math.min(meta.first, event.timestamp)
@@ -53,8 +71,7 @@ export function writeApprovedHar(file: string, opts: NonNullable<Parameters<type
     const events: RedLogEvent[] = []
     for (const row of rows) {
       if (!opts.includeEventIds!.has(String(row.id))) continue
-      const event = redactEventForExport(rowToEvent(row), redaction)
-      if (event) events.push(event)
+      events.push(mask(rowToEvent(row)))
     }
     return createHarDocument(events)
   }
@@ -69,15 +86,20 @@ export function writeApprovedHar(file: string, opts: NonNullable<Parameters<type
       write((index ? ',\n' : '\n') + item(value, 6))
     }
     write(entries.length ? '\n    ]' : ']')
+    const { withheld, redacted } = delivery
+    // FR-045: the same string the CSV's `result` carries.
+    write(',\n    "comment": ' + JSON.stringify(`operator-excluded=${withheld.operatorExcluded};out-of-scope=${withheld.outOfScope};unanswered=${withheld.unanswered};cleared=${withheld.cleared};redacted=${redacted}`))
+    write(',\n    "_redlog": {')
     if (partials.length) {
-      write(',\n    "_redlog": {\n      "partialFlows": [')
+      write('\n      "partialFlows": [')
       for (const [index,id] of partials.entries()) {
         const value = readFlow(id).log._redlog?.partialFlows[0]
         if (!value) throw new Error('source-unavailable')
         write((index ? ',\n' : '\n') + item(value, 8))
       }
-      write('\n      ]\n    }')
+      write('\n      ],')
     }
+    write('\n      "delivery": ' + item(delivery, 6).trimStart() + '\n    }')
     write('\n  }\n}')
     fs.fsyncSync(fd)
   } catch (error) {

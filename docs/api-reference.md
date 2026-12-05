@@ -14,14 +14,18 @@ All endpoints except `GET /api/health` and `OPTIONS` require a Bearer token:
 Authorization: Bearer <token>
 ```
 
-The token is resolved to an `Operator` via `resolveOperatorByToken()`. Primary-only endpoints return `403` when called with a secondary token.
+The token is resolved to an `Operator` via `resolveOperatorByToken()`. The former secondary-operator management workflow has been removed; the current handlers do not apply a separate primary-only gate.
 
 ## Security
 
 - **Host allowlist** — only `localhost`, `127.0.0.1`, `[::1]`, `::1`, or empty Host header accepted; everything else gets `400 bad host` (DNS rebinding protection).
 - **CORS** — reflects `Origin` only when it matches `^(app|file|http):\/\/(localhost|127\.0\.0\.1|\[::1\])`. No `*`.
 - **Sidecar self-heal** — rewrites `~/.redlog/api-token` and `api-port` on every request if either file is missing.
-- **Request bodies** — every route that reads a body takes a JSON object. Anything else (`null`, an array, a string, a number, invalid JSON) or a body nested more than 64 levels deep is `400` with a fixed message, and nothing is written.
+- **Request bodies** — routes that read JSON take an object. Unknown top-level
+  fields return `400` and the error names them, with a suggested spelling where
+  applicable. Source-specific event `data` remains free-form. Invalid JSON,
+  non-object values and excessive nesting are rejected. Event ingestion uses a
+  separate nesting limit.
 - **Errors** — a `500` body is `{ "error": "internal error" }`; the detail goes to the app's log, not to the caller.
 - **`limit`** — a positive integer; a larger value is clamped to the route's maximum (below). `0`, negative or non-integer values are `400`. `since` / `before` are non-negative integers (ms) or `400`.
 
@@ -33,7 +37,7 @@ The token is resolved to an `Operator` via `resolveOperatorByToken()`. Primary-o
 
 No auth required. Liveness check.
 
-**Response:** `{ ok: true, version: "<semver>" }`
+**Response:** `{ ok: true, version: "<semver>", projectOpen: boolean }`. Other routes return `503` when no project is open.
 
 ---
 
@@ -51,6 +55,29 @@ No auth required. Liveness check.
 
 ---
 
+### What the API hands out
+
+Every route that returns recorded content — `GET /api/events`,
+`GET /api/events/search`, `GET /api/http-body/<sha>`,
+`POST /api/terminal/replay`, `GET /api/export/har` and
+`POST /api/export/bundle` — returns only what the project's delivery lets
+leave, the same judgement the app's Export menu shows. A row is withheld when
+its target is out of scope (an excluded target counts as out of scope), when
+RedLog cannot place it (it has no target, or the project has no scope) and the
+operator has not answered for it in the Export menu, or when the operator
+marked it not to be exported. There is no parameter that includes out-of-scope
+rows.
+
+A read answers with two more fields:
+
+- `excluded`: how many of the rows it read were withheld (all reasons, both tiers).
+- `delivery`: `{ basis, result }` — the chain head the answer was judged at, and
+  the counts and the SHA-256 digests of the ids delivered and withheld.
+
+A read writes nothing to the chain. Each of the two exports writes one chained
+`system:export_sealed` row whose `delivery` is the same record with an export
+id, the format and `destination: "api"` (see `docs/audit-trail.md`).
+
 ### Events
 
 #### `POST /api/events`
@@ -61,25 +88,33 @@ writing evidence. The event route also rejects a project change while reading
 the request body. The external session recorder pins its header and credentials
 at launch and never retries omitted output into a new project.
 
-Primary event ingestion. The server strips any `operator_id` from the body (attribution comes from the Bearer token only).
+Primary event ingestion. The server strips `operator_id` and `operatorId` from
+the envelope and `data`. Attribution comes from the Bearer token only.
+Existing producers may use `agentType` and `targetId` and send an `_identity`
+stamp to pin the engagement.
 
 **Body:**
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `agent_type` | string | `"external"` | Event source: `shell`, `scanner`, `agent`, `dns`, `credential_use`, `c2_checkin`, `file_transfer`, `marker`, `loot`, `system` |
+| `agent_type` | string | `"external"` | External event source: `scanner`, `shell`, `terminal`, `dns`, `external`, `agent`, `marker`, `process`, `credential_use`, `file_transfer`, `screenshot`, `browser`, `http_navigation`, `pcap` |
 | `data` | object | `{}` | Event payload. Shell events expect `command`, `subtype` (`command_start`/`command_end`), etc. |
 | `target_id` | string | — | Target host/IP |
 
 **Auto-processing for `shell` events:** target extraction, scope violation checks, pivot detection (ssh -D/-L/-R, chisel, ligolo, proxychains, socat), cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction.
 
-**Responses:** `201` (created), `200` (recording paused — event skipped), `409` (duplicate within dedup window).
+**Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
+
+A `system` producer heartbeat is a narrow exception: `data` must contain only `subtype: "producer_heartbeat"` and a valid `producer` ID; it is not a general external event type.
 
 #### `GET /api/events`
 
 **Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`
 
-**Response:** `{ count: number, events: Event[] }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery }`
+
+`limit` bounds the rows read. Withheld rows are left out, so `count` can be
+lower than `limit` while older rows exist; `excluded` says how many were left out.
 
 #### `GET /api/events/search`
 
@@ -87,12 +122,26 @@ Primary event ingestion. The server strips any `operator_id` from the body (attr
 [SPEC-search-query-semantics.md](domain/SPEC-search-query-semantics.md)),
 `limit` (default 100, max 1000), `cursor` (the `nextCursor` of the previous page)
 
-**Response:** `{ count: number, events: Event[], hasMore: boolean, nextCursor: string | null, toolSession? }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null, toolSession?, behind?: { rows: number, total: number } }`
 
-`hasMore: false` means the answer is complete. Follow `nextCursor` until it is.
+Paging is over the rows the query read: `hasMore` and `nextCursor` count withheld rows too.
+
+`behind` is present while the saved-content index catches up after a format
+upgrade or a prune. Saved-body text in `rows` of `total` content rows is still
+outside the search. Event text remains searchable. With `behind`, the answer
+is incomplete regardless of `hasMore`. Ask again until `behind` is absent, then
+follow `nextCursor` until `hasMore: false`. A cursor issued with `behind` is
+refused once coverage changes (`500`, "coverage changed; refresh the query").
+
 `400` for an unparsable query (`reason`, `token`; a `q` over 1000 characters is
 `reason: "too-long"`) or a cursor the store cannot
-read; `500` when the search itself fails — never an empty `events` list.
+read. An unquoted `status:<value>` term is `400` with
+`reason: "unsupported-field"` and the offending `token`: this search has no
+HTTP status condition. The conditions are `event`, `session`, `transcript`,
+`tool`, `operator`, `source` and `provider`; any other `word:value` is
+searched for as text, and so is a quoted `"status:500"`. Use HTTP history or
+HAR export for HTTP status codes such as `status:500`. A search failure
+returns `500`.
 
 #### `GET /api/events/count`
 
@@ -104,9 +153,11 @@ read; `500` when the search itself fails — never an empty `events` list.
 
 #### `POST /api/marker`
 
-**Body:** `{ title, notes?, severity?, category?, target_id? }`
+**Body:** `{ title, notes?, target_id? }`
 
-Defaults: `title` → `"Untitled"`, `severity` → `"info"`, `category` → `"external"`. `title` is cut at 200 characters and `notes` at 10 000, as in the app.
+A new mark has a title and notes. `severity` and `category` are unknown fields and return `400`.
+
+Defaults: `title` → `"Untitled"`. `title` is cut at 200 characters and `notes` at 10 000, as in the app.
 
 **Response:** `201` with the created event.
 
@@ -150,9 +201,7 @@ whether or not the reading was current.
 
 **Body:** `{ title, url?, note? }`
 
-`context` is ignored. The app fills it from its own browser connector and the
-detail pane labels it as auto-captured, so accepting a caller-supplied one would
-let any token holder put chosen provenance on screen.
+Caller-supplied `context` returns `400`. API-created bookmarks have no auto-captured context.
 
 **Response:** `201` with the created bookmark.
 
@@ -201,7 +250,9 @@ let any token holder put chosen provenance on screen.
 
 #### `GET /api/scope`
 
-**Response:** `{ configured: boolean, targets: string[], violations: object[], violationCount: number }`
+**Response:** `{ configured: boolean, targets: string[], violationCount: number }`
+
+`violationCount` is how many out-of-scope observations RedLog has counted since the app started or the project was switched. It stops at 500. It is not the number the Scope screen shows: the screen counts the observations that still stand in the project database. The observations themselves, their hosts and commands, are not returned.
 
 ---
 
@@ -233,7 +284,9 @@ let any token holder put chosen provenance on screen.
 
 **Body:** `{ eventId }` — ID of a `command_end` event from the builtin terminal.
 
-**Response:** `{ command, exitCode, durationSec, castPath, startMs, endMs, bytes, text, truncated }`
+**Response:** `{ command, exitCode, durationSec, castPath, startMs, endMs, bytes, text, truncated, delivery }`
+
+A `command_end` row the delivery withholds answers `404 { error: "event not found" }`, like a missing one.
 
 ---
 
@@ -293,7 +346,13 @@ Download `.ots` proof file.
 
 #### `POST /api/export/bundle`
 
-Produce signed evidence bundle in `<projectDir>/exports/`.
+Produce a signed project bundle in `<projectDir>/exports/`. Send no body or
+an empty JSON object. Body fields and query parameters return `400`, with the
+unsupported names in the error. This route has no time or target filters.
+
+The bundle holds the rows the delivery lets leave (see "What the API hands
+out"). Its seal carries `delivery` with `destination: "api"`.
+`redlog-cli export bundle` calls this route.
 
 Appends a chained `system.logged_tier_digest` event (when the logged tier has
 rows and a primary operator exists) and bundles both tiers as they stood at
@@ -303,6 +362,29 @@ Requests are handled one at a time; a second waits for the first.
 **Response:** `201 { outDir, manifest }`; `500 { error: "export failed" }`.
 
 ---
+
+#### `GET /api/export/har`
+
+**Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000).
+
+Returns a HAR attachment of the scanner rows the delivery lets leave. Before
+the HAR is sent, RedLog writes one chained `system:export_sealed` row whose
+`delivery` names the SHA-256 of the bytes it is about to send, so every call
+adds one row to the chain. If that row cannot be written the answer is
+`500 { error: "export failed" }` and no HAR is sent; if the project changed
+while the HAR was being written, `409`. Unknown query parameters return `400`
+and the error names them.
+
+#### `GET /api/http-body/<sha>`
+
+`<sha>` is a 64-character lowercase hexadecimal body hash.
+
+**Query params:** `encoding` (`text` or `base64`, default `text`).
+
+Returns `{ data, encoding, file, delivery }` while a delivered row still refers
+to the body. A body no delivered row refers to — missing, withheld with its
+rows, or replaced by the operator's sanitize action — returns
+`404 { error: "body not found" }`.
 
 ### Sanitize
 
@@ -322,6 +404,16 @@ Layer 4 of four-layer redaction.
 Writes masked bytes to `sanitized_events` table + appends chained `system.sanitized` event.
 
 ---
+
+### Capture verification
+
+#### `POST /api/http-verify`
+
+**Body:** `{ scheme, nonce?, user_agent?, rejected? }`
+
+Capture-adapter verification reports are validated by `parseVerifyReport` in
+`src/core/http-verify.ts`. Returns `200 { ok: true }`, or `400` for a malformed
+report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 
 ## Endpoint Summary
 
@@ -356,3 +448,6 @@ Writes masked bytes to `sanitized_events` table + appends chained `system.saniti
 | GET | `/api/clock` | yes | Clock |
 | POST | `/api/export/bundle` | yes | Export |
 | POST | `/api/sanitize` | yes | Redaction |
+| GET | `/api/export/har` | yes | Export |
+| GET | `/api/http-body/<sha>` | yes | Events |
+| POST | `/api/http-verify` | yes | Capture |

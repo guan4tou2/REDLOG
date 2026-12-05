@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { requires } from './helpers/requires'
 import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget, type CapturedEvent } from './helpers/zsh-pty'
 
 // Spec 052 T045, SC-002 / SC-003: a scripted engagement of at least a hundred
@@ -27,7 +28,8 @@ import { findShellTarget, runZsh, startCollector, hookPath, type ShellTarget, ty
 
 const target: ShellTarget | null = findShellTarget()
 const enabled = !!target && (target.prefix.length === 0 || process.env.REDLOG_PTY_SC === '1')
-const describeShell = enabled ? describe : describe.skip
+const listen = requires('listen')
+const describeShell = enabled ? listen.describe : describe.skip
 
 const COUNT = 100
 
@@ -36,7 +38,6 @@ interface Planned {
   command: string
   /** what a reader of the record should be able to find */
   stdout?: string
-  stderr?: string
   exit: number
   disposition: 'captured' | 'redirected'
 }
@@ -59,7 +60,8 @@ function plan(n: number): Planned {
     // is `cd` with three arguments.
     case 5: return { n, command: `cd /tmp && echo cd-${n}`, stdout: `cd-${n}`, exit: 0, disposition: 'captured' }
     case 6: return { n, command: `pwd && echo pwd-${n}`, stdout: `pwd-${n}`, exit: 0, disposition: 'captured' }
-    case 7: return { n, command: `echo err-${n} >&2`, stderr: `err-${n}`, exit: 0, disposition: 'captured' }
+    // #849: stderr text lands in the merged `stdout`, so it is wanted there.
+    case 7: return { n, command: `echo err-${n} >&2`, stdout: `err-${n}`, exit: 0, disposition: 'captured' }
     case 8: return { n, command: `seq 1 20 | tail -1 && echo tail-${n}`, stdout: `tail-${n}`, exit: 0, disposition: 'captured' }
     default: return { n, command: `echo   spaced   out   ${n}`, stdout: `spaced out ${n}`, exit: 0, disposition: 'captured' }
   }
@@ -121,10 +123,14 @@ describeShell(`a ${COUNT}-command engagement (${target?.label ?? 'no zsh reachab
       if (p.stdout !== undefined && !String(end.stdout ?? '').includes(p.stdout)) {
         problems.push(`#${p.n}: stdout lost — wanted "${p.stdout}", got ${JSON.stringify(end.stdout)}`)
       }
-      if (p.stderr !== undefined && !String(end.stderr ?? '').includes(p.stderr)) {
-        problems.push(`#${p.n}: stderr lost — wanted "${p.stderr}", got ${JSON.stringify(end.stderr)}`)
+      // Every relayed row says it is merged and has no stderr keys (#849).
+      if (p.disposition === 'captured' && end.stdout_stderr !== 'merged') {
+        problems.push(`#${p.n}: not marked merged: ${JSON.stringify(end.stdout_stderr)}`)
       }
-      if (end.exit_code !== p.exit || (p.stderr !== undefined && !String(end.stderr ?? '').includes(p.stderr))) {
+      if (Object.keys(end).some((k) => k.startsWith('stderr'))) {
+        problems.push(`#${p.n}: has stderr keys: ${Object.keys(end).filter((k) => k.startsWith('stderr')).join(',')}`)
+      }
+      if (end.exit_code !== p.exit || (p.stdout !== undefined && !String(end.stdout ?? '').includes(p.stdout))) {
         problems.push(`#${p.n}: terminal output ${JSON.stringify(report.steps[p.n - 1]?.output)}`)
         problems.push(`#${p.n}: end ${JSON.stringify(end)}`)
         problems.push(`#${p.n}: adjacent driver output ${JSON.stringify(report.steps.slice(Math.max(0, p.n - 2), p.n + 1))}`)

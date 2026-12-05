@@ -6,7 +6,7 @@ import type { SettingsPage } from '../components/Settings'
 //
 // Two pages take a query: `scope` a `candidate` (a target to add), and
 // `captureControl` a `source` — the capture health id of the row to land on
-// (`agent-claude-code`, `screenshot`, `clipboard`, …). A warning about one
+// (`agent-claude-code`, `screenshot`, `file-watcher`, …). A warning about one
 // source used to open the whole page and leave the operator to find it.
 
 /** What a link may carry to the page it opens. */
@@ -36,4 +36,20 @@ export function parseTarget(target: string): { view: string; settingsPage?: Sett
     ...(candidate ? { scopeCandidate: candidate } : {}),
     ...(source && SOURCE_ID.test(source) ? { sourceId: source } : {})
   }
+}
+
+/** What `redlog:navigate` carries. A bare target is a page move, which ends the
+ *  way back; `jump` says the link sits inside the page on screen, so the way
+ *  back is kept (lib/returnTrail.ts). */
+export type NavigateRequest = { target: string; jump?: boolean }
+
+/** A link inside a page asks App to move there and keep the way back. */
+export function requestJump(target: string): void {
+  window.dispatchEvent(new CustomEvent<NavigateRequest>('redlog:navigate', { detail: { target, jump: true } }))
+}
+
+export function readNavigateRequest(detail: unknown): NavigateRequest | null {
+  if (typeof detail === 'string') return detail ? { target: detail } : null
+  const d = detail as Partial<NavigateRequest> | null
+  return d && typeof d.target === 'string' && d.target ? { target: d.target, jump: d.jump === true } : null
 }

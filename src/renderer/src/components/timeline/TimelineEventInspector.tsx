@@ -1,23 +1,28 @@
 import { Button } from '../Button'
+import { titleWithoutExit } from '../../lib/timelineCard'
+import { writeClipboard } from '../../lib/clipboard'
+import { toast } from '../Toast'
 // The Timeline's detail panel body: everything shown for the selected event,
 // below the resize handle. Moved out of Timeline.tsx (UI/UX audit F13); every
 // value arrives as a prop, so — like MarkerDetail — nothing here can read a
 // Timeline value before it is declared.
 
-import { useState } from 'react'
+import { useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
-import { ChevronDown, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
 import { formatDateTime, formatTime } from '../../lib/time'
-import { LANE_COLORS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
-import type { MarkerFold, MarkerValues } from '../../lib/markerFold'
+import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
+import { exitSignalHint } from '../../lib/commandStatus'
+import type { MarkerFold, AmendableValues } from '../../lib/markerFold'
 import { isMarkerAmendment } from '../../lib/markerFold'
 import { TierBadge } from '../TierBadge'
 import { ReplayCommand } from '../ReplayCommand'
 import { CommandEndDetail, CommandUnfinishedNote, AgentTurnDetail, BrowserConsoleDetail, EvidenceFileDetail, GenericEventDetail, ScreenshotDetail } from '../TimelineEventDetails'
-import { eventReader } from '../../lib/timelineEvents'
+import { eventReader, hasContentReader, isAgentEvent } from '../../lib/timelineEvents'
+import { scopeStateKey, useScopePolicy } from './TimelineDetailBar'
 import { HttpDetail } from '../HttpDetail'
 import { MarkerDetail } from '../MarkerDetail'
 import { EventContentReader, type ReaderControl } from '../EventContentReader'
@@ -25,6 +30,7 @@ import { EventContentReader, type ReaderControl } from '../EventContentReader'
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 export interface TimelineEventInspectorProps {
+  headerRef: Ref<HTMLDivElement>
   event: RedLogEvent
   pluginTypes: PluginEventType[]
   tierChip: boolean
@@ -57,21 +63,25 @@ export interface TimelineEventInspectorProps {
   onToggleLayout?: () => void
   /** Close the pane from its own header. */
   onClose?: () => void
+  /** The summary bar is not drawn while this pane is open, so its way on to
+   *  the activity log is here. Absent where there is nowhere to go. */
+  onOpenInActivity?: (eventId: string, ts: number) => void
   /** Select an event without scrolling. */
   onSelect: (e: RedLogEvent) => void
   /** Fetch an event outside the loaded page and select it. */
   onResolve: (id: string) => void
   scrollToTs: (ts: number) => void
-  onAmend: (markerId: string, changes: Partial<MarkerValues>) => void
+  onAmend: (markerId: string, changes: Partial<AmendableValues>) => void
   t: Translate
 }
 
 export function TimelineEventInspector({
+  headerRef,
   event, pluginTypes, tierChip, doNotExport: dneFlag, onToggleDoNotExport, onAround,
   operatorLabel, titleOf, badges, effects, fold, paired, unfinished = false, allLoaded, focusChainOn,
   showJson, lookup, onJump, onSelect, onResolve, scrollToTs, onAmend, t,
   reader,
-  layout, onToggleLayout, onClose
+  layout, onToggleLayout, onClose, onOpenInActivity
 }: TimelineEventInspectorProps): JSX.Element {
   // Local, and deliberately not persisted: it survives stepping and following
   // a node's selection (the pane stays mounted), and resets when the pane is
@@ -79,6 +89,12 @@ export function TimelineEventInspector({
   // row an operator clicks through.
   const [graphOpen, setGraphOpen] = useState(false)
   const kindReader = eventReader(event)
+  const policy = useScopePolicy(!!event.targetId)
+  const stateKey = event.targetId ? scopeStateKey(event.targetId, policy) : null
+  const exit = event.data?.exit_code
+  const duration = event.data?.duration_sec
+  const pid = event.data?.pid
+  const lane = toLane(event.agentType, event.data?.subtype as string | undefined, pluginTypes)
   return (
     <>
       {/* Pinned to the top of the pane, not scrolled with the body — so
@@ -97,11 +113,13 @@ export function TimelineEventInspector({
           per line, 匯出時排除 one character per line, and the bar grew taller
           than the title it sits above. The identity chips keep their line and
           the two actions drop to their own when there is no room for both. */}
-      <div className="sticky top-0 z-10 -mx-4 px-4 pt-3 pb-2 mb-1 bg-redlog-surface border-b border-redlog-border/50 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <div ref={headerRef} data-testid="timeline-detail-header" className="sticky top-0 z-10 -mx-4 px-4 pt-3 pb-2 mb-1 bg-redlog-surface border-b border-redlog-border-subtle flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: LANE_COLORS[toLane(event.agentType, event.data?.subtype as string | undefined, pluginTypes)] }} />
-          <span className="text-xs font-mono font-semibold uppercase tracking-wider shrink-0 whitespace-nowrap" style={{ color: LANE_COLORS[toLane(event.agentType, event.data?.subtype as string | undefined, pluginTypes)] }}>
-            {event.agentType}
+          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: LANE_COLORS[lane] }} />
+          {/* The kind by the name the detail bar and the legend use, not the
+              raw stored agentType beside it: one name per kind. */}
+          <span className="text-xs font-semibold shrink-0 whitespace-nowrap" style={{ color: LANE_COLORS[lane] }}>
+            {t(LANE_LABEL_KEYS[lane])}
           </span>
           {/* The one thing here allowed to lose characters rather than lines:
               an operator id is long, arbitrary, and already in the tooltip. */}
@@ -110,7 +128,22 @@ export function TimelineEventInspector({
           </span>
           <TierBadge tier={event.tier} variant="detail" show={tierChip} />
         </div>
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
+        {/* No `shrink-0` and `flex-wrap`: at 280px these five do not fit on one
+            line, and a group that cannot wrap pushes the pane sideways. */}
+        <div className="flex flex-wrap items-center justify-end gap-2 max-w-full ml-auto">
+          {/* The two actions the summary bar carries while the body is closed.
+              閱讀 is here only where there is saved content to read: with none it
+              would be a second way to close the pane, and the X is the first. */}
+          {onOpenInActivity && (
+            <Button size="compact" level="secondary" type="button" data-testid="detail-open-activity" aria-keyshortcuts="a"
+              onClick={() => onOpenInActivity(event.id, event.timestamp)}
+            >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+          )}
+          {hasContentReader(event) && (
+            <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body"
+              onClick={() => reader?.setMode('expanded')}
+            >{t('timeline.bar.read')}</Button>
+          )}
           {/* "What else was happening when this ran" is the commonest
               next question about an event, and there was no way to ask
               it: the bar offered only windows ending now.
@@ -122,6 +155,9 @@ export function TimelineEventInspector({
             data-testid="detail-around-event"
             onClick={onAround}
           >{t('filter.around')}</Button>
+          <Button size="compact" level="quiet" type="button" data-testid="detail-copy-ref"
+            onClick={() => { void writeClipboard(`event:${event.id}`).then((ok) => ok ? toast(t('common.copied'), 'success') : toast(t('common.copyFailed'), 'error')) }}
+          >{t('timeline.copyRef')}</Button>
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
             title={dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
@@ -166,7 +202,10 @@ export function TimelineEventInspector({
           land first and the operator read the panel top to bottom every
           time. `break-all` because a URL with a query string is longer than
           any pane. */}
-      <p className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleOf(event)}</p>
+      {/* Without the ` → exit N` a finished command's title ends with: the
+          exit code is a row of this pane's own list below. It was said three
+          times within one screen. */}
+      <p data-testid="timeline-detail-headline" className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleWithoutExit(titleOf(event), event.data?.exit_code)}</p>
       {/* The facts, as label/value rather than prose.
           `目標：10.0.4.12` reads as a sentence and scans as nothing: every
           line began with a different word at a different length, so finding
@@ -198,6 +237,35 @@ export function TimelineEventInspector({
         <dd className="font-mono text-redlog-text-dim text-right truncate" title={event.hostname}>
           {event.hostname}
         </dd>
+        {/* What the summary bar states while the body is closed, and only what
+            the event has. */}
+        {typeof exit === 'number' && (
+          <>
+            <dt className="text-redlog-text-faint">{t('timeline.detail.exit')}</dt>
+            <dd data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={`font-mono text-right ${exit === 0 ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{exit}</dd>
+          </>
+        )}
+        {typeof duration === 'number' && (
+          <>
+            <dt className="text-redlog-text-faint">{t('timeline.detail.duration')}</dt>
+            <dd className="font-mono text-redlog-text-dim text-right">{duration} s</dd>
+          </>
+        )}
+        {typeof pid === 'number' && (
+          <>
+            <dt className="text-redlog-text-faint">PID</dt>
+            <dd className="font-mono text-redlog-text-dim text-right">{pid}</dd>
+          </>
+        )}
+        {event.targetId && (
+          <>
+            <dt className="text-redlog-text-faint">{t('timeline.detail.target')}</dt>
+            <dd data-testid="detail-target" className="font-mono text-redlog-text-dim text-right truncate" title={event.targetId}>
+              {event.targetId}
+              {stateKey && <> ({t('timeline.bar.scope', { state: t(stateKey) })})</>}
+            </dd>
+          </>
+        )}
       </dl>
       {/* v0.6.89.5 feature 3: full stacked-row of integrity badges next
           to the title so the operator sees every flag at once (the dot
@@ -449,7 +517,7 @@ export function TimelineEventInspector({
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />
       )}
       {kindReader === 'generic' && (reader && reader.mode !== 'closed'
-        ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id}
+        ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id} agentSource={isAgentEvent(event)}
             expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} />
         : <GenericEventDetail data={event.data as Record<string, unknown>}
             kind={[event.agentType, event.data?.subtype].filter(Boolean).join(' · ')} />)}

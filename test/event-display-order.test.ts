@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { initDB, closeDB, getDB } from '../src/core/db/index'
+import { initDB, closeDB, getDB, bindDBEngagement } from '../src/core/db/index'
 import { closeHttpBodyIndex } from '../src/core/http-body-index'
 import { parseQuery } from '../src/core/query/contract'
 import { queryActivityPage, queryActivityMembers } from '../src/core/db/activity-queries'
@@ -11,7 +11,7 @@ import { compareEventOrder, eventOrderAfter, eventOrderBy, type EventOrderFields
 import type { ActivityRequest } from '../src/core/activity-contract'
 import { insertEvent } from '../src/core/db/event-write'
 import { withoutRowId } from '../src/core/db/event-types'
-import { redactEventForExport } from '../src/core/redact-export'
+import { applyReplacements } from '../src/core/delivery/transitional-mask'
 
 // Events recorded in the same millisecond must come back in the order they
 // were ingested. They used to tie on a random UUID: e2e/evidence-views showed a
@@ -20,7 +20,7 @@ import { redactEventForExport } from '../src/core/redact-export'
 // the tie on id fails every time rather than half the time.
 
 let dir: string
-beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-order-')); initDB(dir) })
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-order-')); initDB(dir); bindDBEngagement('eng-test') })
 afterEach(() => { closeHttpBodyIndex(); closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 
 type Tier = 'chained' | 'logged'
@@ -38,7 +38,7 @@ function request(query = '', extra: Partial<ActivityRequest> = {}): ActivityRequ
   const parsed = parseQuery(query); if (!parsed.ok) throw new Error('bad fixture query')
   return { projectId: 'eng', parsed: parsed.parsed, ...extra }
 }
-function reopen(): void { closeHttpBodyIndex(); closeDB(); initDB(dir) }
+function reopen(): void { closeHttpBodyIndex(); closeDB(); initDB(dir); bindDBEngagement('eng-test') }
 
 /** Same-millisecond sequences, each listed in ingestion order. */
 const T = 1_700_000_000_000
@@ -189,7 +189,7 @@ describe('same-millisecond events read in ingestion order', () => {
     add({ id: 'z-call', ts: T, type: 'marker', data: { title: 'x' } })
     const [read] = queryEvents({ limit: 1 })
     expect(read.rowId).toBe(1)
-    const exported = redactEventForExport(read)!
+    const exported = applyReplacements(read, {}).row
     expect('rowId' in exported).toBe(false)
     const { rowId: _rowId, ...record } = read
     expect(JSON.stringify(exported)).toBe(JSON.stringify(record))

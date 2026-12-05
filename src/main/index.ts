@@ -1,5 +1,5 @@
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
-import { createConfigApplier } from './config-apply'
+import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
 import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, shell, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
@@ -19,9 +19,10 @@ import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '.
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
+import { carryOverDoNotExport } from '../core/delivery/carry-over'
 import { restrictRedlogHome } from '../core/private-fs'
 import { restrictProjectDirs } from './project-dir-modes'
-import { insertEvent, queryEvents, queryEventById, getLootCount, lootCountIsPartial, type RedLogEvent } from '../core/db/events'
+import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../core/db/events'
 import { pivotsMayChange, type LastPivotAnswer } from './pivot-refresh'
 import { readActivePivots, type ActivePivot } from './active-pivots'
 import { inflightMarkerDirectory, reapInflightMarkers } from '../core/inflight-marker'
@@ -70,13 +71,12 @@ import { readExecutionPolicy } from '../core/powershell-policy'
 import { shouldAutoStartHttpCapture } from '../core/http-autostart'
 import { isOnPath } from '../core/command-lookup'
 import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, refreshInstalledHooks, removeInstalledHooks, uninstallHook } from '../core/hooks-manager'
+import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
 import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
 import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
-import { configureClipboardMonitor, startClipboardMonitor, stopClipboardMonitor } from './clipboard-monitor'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -86,9 +86,11 @@ import { readHookConfig, saveHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
 import { configureIngest, ingestEvent } from '../core/ingest'
+import { watchExternalCommands } from '../core/interrupted-commands'
+import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
-import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, registerSessionId, getRegisteredSessions, listAgentSessions, type TailerAdapter } from './services/tailer-host'
+import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
 import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit } from './services/browser-launcher'
@@ -97,14 +99,14 @@ import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './service
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
 import { whoHoldsPort, reclaimOrphanProxy, recordProxyOwner, orphanDepsFor, proxyOwnerFile } from './services/port-holder'
 import { detectLink, linkForDisplay, type NetworkLink } from './services/network-info'
-import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, setUpdateOutcome, takeUpdateOutcome, autoCheckEnabled, setAutoCheck, restoreUnfinishedUpdate } from './services/updater'
+import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, setUpdateOutcome, takeUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
 import { readUpdateMarker, clearUpdateMarker, judgeUpdateOutcome } from './services/update-marker'
 import { recordUpdateOutcome } from '../core/update-anchor'
 import { contentSecurityPolicy } from '../core/csp'
 import { backfillCastIndex, closeCastIndex } from '../core/cast-index'
 import { ProjectRuntime, type ProjectContext } from '../core/project-runtime'
 import { applyOperatorChange } from './operator-change'
-import { closeHttpBodyIndex } from '../core/http-body-index'
+import { closeHttpBodyIndex, startHttpBodyIndexCatchUp } from '../core/http-body-index'
 import { startSpoolDrain } from '../core/spool-replay'
 import { drainSpoolOnce, SpoolDrainSession } from '../core/spool-drain'
 import { writeActiveIdentity } from '../core/active-identity'
@@ -122,7 +124,7 @@ import { registerOperatorsIpc } from './ipc/operators'
 import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
-import { registerTargetContextIpc } from './ipc/target-context'
+import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
 import type { IpcContext } from './ipc/types'
 import { launchPolicy } from './launch-policy'
@@ -181,8 +183,8 @@ const projectRuntime = new ProjectRuntime()
 /** A `recording_paused` / `recording_resumed` row: the whole record of a pause.
  *  Bypasses the paused gate (system rows always land). `occurredAt` for a
  *  retry, or a marker carried from an earlier open, so it lands at the toggle. */
-function writeRecordingMarker(context: NonNullable<ReturnType<typeof projectRuntime.current>>, data: Record<string, unknown>, occurredAt?: number): void {
-  const ev = insertEvent('system', data, occurredAt === undefined ? context : { ...context, occurredAt })
+function writeRecordingMarker(context: NonNullable<ReturnType<typeof projectRuntime.current>>, data: Record<string, unknown>, occurredAt?: number, entrance?: IngestEntrance): void {
+  const ev = insertEvent('system', data, { ...context, ...(occurredAt === undefined ? {} : { occurredAt }), ...(entrance ? { entrance } : {}) })
   if (ev) eventBus.publish(ev, { bypassPause: true })
 }
 // One for the process, so concurrent API bundle requests queue across opens.
@@ -455,13 +457,15 @@ function triggerBookmark(): void {
   })
 }
 
+/** The selected target of the open project, from the config applied to it. */
+const selectedTarget = (): string | null => selectedTargetOf(projectRuntime.current(), configApplier.applied())
+
 // The HUD's "Add marker" form. Drops a marker straight into the chain without
 // raising the main window — a heads-up display should not pull the operator out
 // of what they are doing. The marker's time is `at`, taken when the operator
 // CLICKED "Add marker", not when the form was saved: filling in a title takes
 // seconds, and the marker is about the moment they reached for it. An empty
-// title is allowed and gets the time as its name, which is what a bare mark
-// has always been called.
+// title is allowed and is stored as the fixed `HUD mark`; the time is the row's.
 function addHudMarker(input: { title?: string; notes?: string; at?: number; bind?: string }): { ok: boolean; id?: string; reason?: 'project-changed' } {
   const open = projectRuntime.current()
   if (!projectRuntime.project() || !open) return { ok: false }
@@ -472,11 +476,9 @@ function addHudMarker(input: { title?: string; notes?: string; at?: number; bind
     const event = insertEvent('marker', redactFields({
       title: f.title,
       notes: f.notes,
-      severity: 'info',
-      category: 'custom',
       source_timestamp: f.source_timestamp,
       source: f.source
-    }, MARKER_TEXT_FIELDS), open)
+    }, MARKER_TEXT_FIELDS), { ...open, ...operatorSelectedTarget(selectedTarget()) })
     if (event) eventBus.publish(event, { bypassPause: true })
     return { ok: !!event, id: event?.id }
   } catch (e) {
@@ -550,6 +552,10 @@ screenshotAgent.setWindowHider(async () => {
 })
 const lootDetector = new LootDetector()
 
+function recordAirgap(data: ReturnType<typeof airgapEvent>, identity: ProjectContext): void {
+  insertEvent('system', data, identity)
+}
+
 /** The one way a config takes effect (main/config-apply.ts). Open, every save,
  *  plugin and hook-exclusion changes and the current-target switch call it with
  *  their reason; it reconfigures only what the change touches. */
@@ -562,6 +568,10 @@ const configApplier = createConfigApplier({
   screenshotConfigure: (opts) => screenshotAgent.configure(opts),
   alertResetOnProjectSwitch: () => alertRuntime.resetOnProjectSwitch(),
   alertConfigure: (cfg, identity, targets) => alertRuntime.configure(cfg, identity, targets),
+  setUpdaterAirgap,
+  recordAirgap,
+  startOutboundLoops: () => { startAnchorLoop(); startNtpLoop() },
+  stopOutboundLoops: () => { stopAnchorLoop(); stopNtpLoop() },
   lootConfigure: (opts) => lootDetector.configure(opts),
   configureCaptureHealth,
   configureRedaction,
@@ -576,8 +586,6 @@ const configApplier = createConfigApplier({
     castProbe: getCastPosition
   }),
   configureIngest,
-  configureClipboardMonitor,
-  startClipboardMonitor,
   configureFileWatcher,
   configureConnectionMonitor,
   configurePowershellTranscript,
@@ -805,7 +813,7 @@ function startProject(project: ProjectMeta): void {
   // Prepare configuration before closing the current project. A failed read
   // or write must not leave a new binding (or discard the usable old one).
   // A config.yaml that is there but unusable throws here, untouched: its
-  // defaults would bind this project as engagement `default`.
+  // defaults are not its settings.
   const projectDir = getProjectPath(project)
   const config = prepareOpenConfig(projectDir)
   if (projectRuntime.current()) stopProject()
@@ -814,6 +822,16 @@ function startProject(project: ProjectMeta): void {
     initDB(projectDir)
     restrictProjectDirs(projectDir)
     bindDBEngagement(config.engagement.id)
+    // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
+    // ruling 31). A failure keeps the table and the next open tries again; it
+    // does not fail the open.
+    try {
+      const carried = carryOverDoNotExport({ engagementId: opening.engagementId, operatorId: opening.operatorId })
+      if (carried && (carried.ids > 0 || carried.skipped > 0)) console.log(`[project] carried ${carried.ids} do-not-export marks onto the chain in ${carried.marks} mark rows${carried.skipped > 0 ? `; skipped ${carried.skipped} that name no row` : ''}`)
+    } catch (carryError) {
+      noteDbError('delivery-carry-over', carryError)
+      console.error('[project] do-not-export carry-over failed; the table stays and the next open retries:', carryError)
+    }
     startProjectResources(project, projectDir, config, opening)
     // Publish the shell identity only after synchronous initialization succeeds.
     writeSpoolIdentity(opening)
@@ -959,6 +977,22 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     // One drain, every slice of it, counts what it did not write once, at its
     // end: one gap row per reason per drain.
     let spoolSession: SpoolDrainSession | null = null
+    const externalCommands = watchExternalCommands({ identity: opening, spoolDirectory: pendingSpoolDirectory(homedir()) })
+    // Runs inside projectRuntime.close(), the first step of stopProject: the
+    // database and the identity are still this project's. A quit is not a
+    // switch: will-quit has already run killAllTerminals, and forceQuit is set
+    // by before-quit. Nothing is written then; the next open decides by the pid.
+    // The rollback of an open that failed is not a switch either: the operator
+    // was never in this project, so its record is left as it was found.
+    projectRuntime.onStop(opening, () => {
+      try {
+        if (!forceQuit && projectRuntime.wasActivated(opening)) {
+          const n = externalCommands.closeForProjectSwitch()
+          if (n > 0) console.log(`[terminal] closed ${n} command(s) left running by the project switch`)
+        }
+      } catch (e) { console.error('[terminal] project-switch boundary failed:', e) }
+      externalCommands.stop()
+    })
     const drainSpool = (limit = Number.POSITIVE_INFINITY, after = ''): string | null => {
       if (!projectRuntime.isCurrent(opening)) return null
       if (after === '') {
@@ -979,6 +1013,14 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       if (session && projectRuntime.isCurrent(opening)) session.commit()
       // Files of unknown owner it already moved go back, uncounted.
       else session?.abandon()
+      // After the files this drain could replay: a command whose shell is gone
+      // and whose result is not waiting in the spool gets its boundary (#857).
+      try {
+        if (projectRuntime.isCurrent(opening)) {
+          const n = externalCommands.sweep()
+          if (n > 0) console.log(`[terminal] closed ${n} command(s) whose shell is gone`)
+        }
+      } catch (e) { console.error('[terminal] interrupted-command sweep failed:', e) }
     }
     // The API shares this thread, so no drain holds it: the open starts one
     // that replays everything waiting ten files a turn once the open has
@@ -1022,17 +1064,12 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     testHooks: testHooks.e2e,
     configLoader: {
       getConfig: () => loadConfig(projectDir),
-      getTargets: () => loadConfig(projectDir).scope.targets,
-      getExcludeTargets: () => loadConfig(projectDir).scope?.excludeTargets ?? []
+      getTargets: () => loadConfig(projectDir).scope.targets
     },
     lootDetector: lootDetector,
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
     alertRuntime,
-    sessionRegistry: {
-      register: registerSessionId,
-      list: getRegisteredSessions
-    },
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
     httpVerifySink: (report) => {
@@ -1070,14 +1107,17 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     isCurrent: () => projectRuntime.isCurrent(opening)
   })
 
-  // OPSEC air-gap: suppress every outbound request RedLog makes of its own —
-  // anchoring, NTP sync, and the update check. Capture and the local API are
-  // untouched. Record the mode so a timeline that lacks anchors is explained
-  // by a choice, not a failure.
+  // Record the mode alongside project open so the timeline explains
+  // intentional gaps in anchoring.
+  // A save that switches it later goes through the applier's `airgap` step,
+  // which does the same to the updater and these two loops.
   const airgap = config.network?.offline === true
   setUpdaterAirgap(airgap)
-  insertEvent('system', { subtype: 'opsec_airgap', enabled: airgap, description: airgap ? 'Air-gap ON — no outbound anchoring / NTP / update / IP lookup' : 'Air-gap OFF' }, opening)
-  if (!airgap) {
+  recordAirgap(airgapEvent(airgap), opening)
+  if (airgap) {
+    stopAnchorLoop()
+    stopNtpLoop()
+  } else {
     startAnchorLoop()
     startNtpLoop()
   }
@@ -1234,6 +1274,12 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // pending, which is the honest version of the same information.
   void backfillCastIndex(projectDir, undefined, opening.signal)
     .catch(() => { /* index is rebuildable; never block opening a project */ })
+  // Queue saved-content indexing on open so it can make progress before the
+  // first search. Each slice runs after project-open returns to the event loop.
+  startHttpBodyIndexCatchUp(projectDir, {
+    isCurrent: () => projectRuntime.isCurrent(opening),
+    onError: (error) => noteDbError('http-body-index', error)
+  })
 }
 
 function stopProject(): void {
@@ -1265,7 +1311,6 @@ function stopProject(): void {
   if (recomputeTimer) { clearTimeout(recomputeTimer); recomputeTimer = null }
   recomputePending = null
   clean(() => alertRuntime.stop())
-  clean(stopClipboardMonitor)
   clean(stopFileWatcher)
   clean(stopProcessMonitor)
   clean(stopConnectionMonitor)
@@ -1281,7 +1326,6 @@ function stopProject(): void {
   clean(closeDB)
   clean(resetBodiesDirCache)
   clean(resetCausesResolver)
-  clean(() => configureIngest({ activeTarget: null }))
   // With no project nothing is recorded, so nothing may say it is: the HUD's
   // REC and its frozen IP verdict go away (the next open shows it again per
   // autoShow) and the tray goes to its idle icon. The exposure is forgotten
@@ -1481,6 +1525,7 @@ app.whenReady().then(() => {
     getOverlayWindow: () => overlayWindow,
     getCurrentEngagementId: () => projectRuntime.current()?.engagementId ?? null,
     getCurrentOperatorId: () => projectRuntime.current()?.operatorId ?? null,
+    getSelectedTarget: selectedTarget,
     send,
     triggerBookmark,
     addHudMarker,
@@ -1651,17 +1696,10 @@ app.whenReady().then(() => {
     }
     // keep the overlay + dashboard pivot views live — on new pivots, and on the
     // command_end that closes a foreground tunnel so it drops from the HUD at once.
-    const d = (event.data ?? {}) as Record<string, unknown>
     if (pivotsMayChange(event, lastPivots, projectRuntime.project()?.id ?? null)) {
       const p = getActivePivots()
       send(overlayWindow, 'pivots:changed', p)
       send(mainWindow, 'pivots:changed', p)
-    }
-    // 2b/OSCP: opt-in screenshot linked to a finished command (_causes → this
-    // event). No-op unless config.screenshot.captureOnCommand is on; the agent
-    // owns the flag and the perceptual-dedup skip.
-    if (event.agentType === 'shell' && d.subtype === 'command_end') {
-      screenshotAgent.onCommandEnd(event.id).catch(() => { /* best-effort */ })
     }
   })
   ipcMain.handle('pivots:getActive', () => getActivePivots())
@@ -1684,8 +1722,8 @@ app.whenReady().then(() => {
     const projectDir = openProjectDir()
     if (!projectDir) return null
     const config = loadConfig(projectDir)
-    if (config.scope.scopeFile && !readScopeFile(config.scope.scopeFile).ok) throw new Error('Scope file unavailable')
     const scope = snapshotScope(config)
+    if (scope.scopeFileState === 'unreadable' || scope.scopeFileState === 'invalid') throw new Error('Scope file unavailable')
     return { targets: scope.targets, excludeTargets: scope.excludeTargets }
   })
   ipcMain.handle('scope:fileInForce', () => {
@@ -1702,8 +1740,6 @@ app.whenReady().then(() => {
   // --- Evidence Chain + Clock (extracted to ipc/chain.ts) ---
 
   // --- Loot ---
-  ipcMain.handle('loot:getCount', () => projectRuntime.project() ? getLootCount() : 0)
-  ipcMain.handle('loot:countIsPartial', () => projectRuntime.project() ? lootCountIsPartial() : false)
   ipcMain.handle('loot:rules', () => listLootRules())
 
   // --- Bookmarks ---
@@ -1891,14 +1927,14 @@ app.whenReady().then(() => {
   ipcMain.handle('hooks:setTerminalApp', (_e, value: unknown) => writeTerminalApp(value))
   // Installing or removing a capture hook changes what the record contains
   // from then on, so the record says when it happened.
-  const auditHookChange = (hookId: string, installed: boolean, r: { success: boolean; message: string }): void => {
-    debugLog('hooks', installed ? 'install' : 'uninstall', `id=${hookId} success=${r.success}`)
+  const auditHookChange = (hookId: string, installed: boolean, r: { success: boolean; message: string }, what: 'installed' | 'retiredLine' = 'installed'): void => {
+    debugLog('hooks', what === 'retiredLine' ? 'remove-retired-line' : installed ? 'install' : 'uninstall', `id=${hookId} success=${r.success}`)
     const open = projectRuntime.current()
     if (!r.success || !open) return
     try {
       const ev = insertEvent('system', {
         subtype: 'config_changed',
-        changed: { [`hook.${hookId}.installed`]: { from: !installed, to: installed } },
+        changed: { [`hook.${hookId}.${what}`]: { from: !installed, to: installed } },
         description: r.message
       }, open)
       if (ev) eventBus.publish(ev)
@@ -1914,6 +1950,14 @@ app.whenReady().then(() => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = uninstallHook(hookId)
     auditHookChange(hookId, false, r)
+    return r
+  })
+  // #879. Recorded when a file was rewritten: the copy the line names may
+  // still be on disk and loading, and then this ends what it was sending.
+  ipcMain.handle('hooks:removeRetiredLines', (_e, hookId: string) => {
+    invalidateHooksCache(); invalidateHooksDetectCache()
+    const r = removeRetiredHookLines(hookId)
+    auditHookChange(hookId, false, { success: r.changed.length > 0, message: r.message }, 'retiredLine')
     return r
   })
   // Wait for the login shell's PATH (login-path.ts): a Dock-launched app starts
@@ -2001,7 +2045,11 @@ app.whenReady().then(() => {
       writeMarkerWithRetry({
         at,
         record,
-        write: (retry) => writeRecordingMarker(open, record.data, retry ? at : undefined),
+        // A toggle that came through the API is written with the API's door
+        // (Spec 071 FR-005), on the first try and every retry. Not through
+        // withEntrance: this listener's siblings start long-lived work on
+        // resume, which must not inherit the API's door.
+        write: (retry) => writeRecordingMarker(open, record.data, retry ? at : undefined, source === 'api' ? LEGACY_API : undefined),
         onError: (error) => noteDbError('recording-marker', error),
         schedule: (retry, ms) => projectRuntime.setTimeout(open, retry, ms),
         isCurrent: () => projectRuntime.isCurrent(open)
@@ -2019,17 +2067,20 @@ app.whenReady().then(() => {
   // another app already owns is not an error worth refusing to start over;
   // the palette and the title-bar button still capture.
   if (!globalShortcut.register(QUICK_SHOT_ACCELERATOR, () => {
-    void screenshotAgent.captureNow('manual', undefined, { hideOwnWindows: true })
+    void screenshotAgent.captureNow('manual', undefined, {
+      hideOwnWindows: true,
+      targetId: operatorSelectedTarget(selectedTarget()).targetId
+    })
       .then((file) => send(mainWindow, 'screenshot:shortcutResult', { ok: !!file }))
+      .catch(() => send(mainWindow, 'screenshot:shortcutResult', { ok: false }))
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
   // --- Updates ---
-  ipcMain.handle('app:checkForUpdates', () => checkForUpdates({ manual: true }))
+  ipcMain.handle('app:checkForUpdates', () => checkForUpdates())
   ipcMain.handle('app:updateStatus', () => getUpdateStatus())
   ipcMain.handle('app:cancelUpdate', () => cancelUpdateDownload())
   ipcMain.handle('app:installUpdate', () => installReadyUpdate())
   ipcMain.handle('app:takeUpdateOutcome', () => takeUpdateOutcome())
-  ipcMain.handle('app:setAutoUpdateCheck', (_e, on: unknown) => { setAutoCheck(on === true); return getUpdateStatus() })
   onUpdateStatus((status) => send(mainWindow, 'app:updateStatusChanged', status))
   // --- Debug log (machine-wide switch; see core/debug-log.ts) ---
   ipcMain.handle('debug:status', () => ({ enabled: isDebugLogEnabled(), path: debugLogPath() }))
@@ -2064,10 +2115,10 @@ app.whenReady().then(() => {
       return { ok: false, error: (e as Error).message }
     }
   })
-  // Silent check shortly after launch (packaged builds only).
-  // The operator may have switched it off; air-gap overrides it either way.
+  // Ruling 7 (2026-11-12): RedLog does not look for an update by itself; the
+  // check runs when the operator presses it in About. A `update-check-off`
+  // flag file an older version left in userData is not read and not removed.
   restoreUnfinishedUpdate()
-  setTimeout(() => { if (autoCheckEnabled()) checkForUpdates().catch(() => {}) }, 5000)
 
   app.on('activate', () => {
     mainWindow?.show()

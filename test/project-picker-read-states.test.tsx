@@ -38,6 +38,16 @@ describe('project list read state', () => {
     await waitFor(() => expect(status().getAttribute('data-state')).toBe('empty'))
   })
 
+  // The keyboard hints are gone at any count (2026-11-12 reduction list); the
+  // search box and the create action stay with no project (Spec 068 D1').
+  it('shows no keyboard hints, and keeps the search box and the create action with no project', async () => {
+    mount(async () => [])
+    await waitFor(() => expect(status().getAttribute('data-state')).toBe('empty'))
+    expect(screen.getByTestId('project-picker').querySelector('kbd')).toBeNull()
+    expect(screen.getByTestId('project-search')).toBeTruthy()
+    expect(screen.getByTestId('project-new')).toBeTruthy()
+  })
+
   it('a rejected list is a failure that does not claim evidence is lost, and can be retried', async () => {
     const list = vi.fn()
       .mockRejectedValueOnce(new Error('EACCES: projects dir'))

@@ -29,13 +29,25 @@
 1. **寫入者留在主行程**；只有讀取與衍生資料移出。讀取服務是一個資源，擁有兩條讀取執行緒（`interactive`、`heavy`），`heavy` 是衍生資料庫唯一的寫入者（plan D1、D2）。
 2. 執行緒用 `worker_threads`，不用 `utilityProcess`：沿用匯出 worker 已證明可在三平台、asar 與現行 fuses 下載入原生模組的路徑（plan D3）。
 3. **提交序號**是寫入者在每次 commit 後遞增的記憶體內計數（每個開啟各自從 1 起算），與該次 commit 後兩層的 rowid 水位一起回傳；持久的游標一律用兩層 rowid 加游標所在列的 id（plan D4）。
-4. 衍生資料放在每個專案一個新的 `derived.db`；`http-body-index.db` 與 `cast-index.db` 保持原檔，但改守同一份投影契約；071 的 `terminal_targets` 因為寫入路徑要同步讀它，是唯一由寫入者推進、放在 `timeline.db` 的投影（plan D5）。表歸 071；本規格把它當成可重建的投影，負責舊專案的回填（`heavy` 計算、主行程的寫入者寫入）。回填完成前，該專案的新列不套用 `terminal-last`，寫 `target_via: "none"`，而且因為列永不改寫，這是永久的（071 FR-010）。
+4. 衍生資料放在每個專案一個新的 `derived.db`；`http-body-index.db` 與 `cast-index.db` 保持原檔，但改守同一份投影契約；所有投影都放在這三個檔，沒有放在 `timeline.db` 的投影（2026-11-15 起；`terminal_targets` 表不做，見 FR-031 的註記）。
 5. 效應數與註記數由**同一個** `cause_counts` 投影提供，依 072 註冊表的角色分開（plan D7）。
 6. 讀取服務停擺時，主行程**絕不**改為自己執行查詢（plan D8）。
 7. 計數只有三種：`exact`、`atLeast`（顯示為「N+」）、`unknown`；清單的完整度另成一欄。全部畫面經同一個格式化函式（plan D11）。
 
+> **指標（2026-11-30，[Spec 079](../079-body-index-catch-up-in-slices/spec.md)，issue #881）**：FR-035 的「有界切片、推進與游標同一個交易」與 FR-036 的「以已物化的部分回答並報告落後」先在 `http-body-index.db` 上落地，執行者仍是主行程（每片 50 ms，`setImmediate` 讓出），不是 `heavy`。FR-040（衍生檔由 `heavy` 寫）、FR-046（coverage 差量與背景 `recheck`）與 FR-092 不變、仍未實作；T045 搬移寫入者時，079 的 `sync(projectDir, stop)` 整段搬到 `heavy`，主行程的驅動（`startHttpBodyIndexCatchUp`）與 `test/query-import-boundary.test.ts` 為它加的基準項一併移除。
+
 > **指標（2026-11-13）**：[Spec 077](../077-personal-content-and-delivery/spec.md) 在 `derived.db` 新增投影 `delivery_state`、在讀取契約加共用參數 `delivery`（`operator`／`deliver`）與查詢鍵 `delivery:`，並刪除 FR-032 所列的 `sanitized_events`、`do_not_export` 兩表；FR-065 的「不匯出標記」topic 改為 `delivery`。
 
+> **指標（2026-11-13 深夜，[Spec 077](../077-personal-content-and-delivery/spec.md) 修訂 S2、S4、S5）**：`delivery:` 的值 `personal` 改為 `operator-excluded`；`operator` 讀取不隱藏任何列（077 原 FR-007 取消：被排除的列照常出現在搜尋與清單）；查詢語言另加鍵 `scope-then:`（`yes`／`no`／`unknown`，077 FR-117）。
+
+### 修訂（2026-11-13，DECISIONS §9）
+
+依 [2026-11-13 的決定](../../docs/records/2026-11-13/DECISIONS.md) §9。被取代的原文保留在原處，以「> **Superseded（2026-11-13，修訂 E…）**」標示。
+
+| # | 改了什麼 | 為什麼 | 落點 |
+|---|---|---|---|
+| E1 | **bundle 附 `intervals.jsonl`**（072 Q3 的答覆）：本規格提供 `intervals` 投影的重建函式，可對任意一組列執行、不讀 `derived.db`；匯出 worker 以它對交付的列產生 `intervals.jsonl`。檔案在 bundle 中的位置、驗證規則屬 072 G 段，bundle 格式屬 077。「不在範圍」中「`intervals.jsonl` 與 `kinds.json` 是否隨匯出附帶」一句刪除 | 擁有者對 072 Q3 的答覆：兩者都附 | FR-049；plan「投影」；T056 |
+| E2 | **各頁的篩選跨重開保存**（本規格 Q2 的答覆，與建議不同）：每頁的篩選條件依專案保存在這台機器上，關閉再開專案、重啟 app 後還原；時間軸的查詢框與隱藏的泳道併入同一條規則，不再是例外。重開後被篩選的頁在第一眼就看得出它被篩選、數字不冒充全部。跨頁語境（時間範圍、選中事件）、導覽堆疊、捲動與 `reveal` 不在此列 | 擁有者對 Q2 的答覆：跨重開保存 | FR-085（Superseded）、FR-089；US6 情境 5–8；SC-010、SC-011；plan D13；T075–T079；新開放問題 Q6、Q7 |
 
 ### 前提更正（已在程式碼確認）
 
@@ -145,6 +157,10 @@
 2. **Given** 目標頁選了 10.10.11.24，**When** 跳到時間軸，**Then** 時間軸的篩選不變，選中的事件與時間範圍帶過去。
 3. **Given** 時間軸 → Activity → 返回 → 返回，**Then** 依序回到 Activity、再回到時間軸，各自的參數、捲動錨點與選取都還原。
 4. **Given** 一個被保留但看不見的頁，**When** 即時寫入持續，**Then** 它不重讀；回到前景時若資料已變才重讀。
+5. （修訂 E2）**Given** HTTP 紀錄頁設了「範圍內」與目標 10.10.11.24，**When** 關閉專案再開啟（或結束 app 再開），**Then** HTTP 紀錄頁第一次畫出時兩個條件就已生效、在篩選列上呈現為選取狀態；不先畫出未篩選的清單。
+6. （修訂 E2）**Given** 同上，**Then** 該頁的數字是「符合」條件的數目，不是專案的總數；清單為空時，空狀態列出這兩個條件（FR-088），並有一個動作一次清除此頁全部條件。
+7. （修訂 E2）**Given** 時間軸的查詢框是 `nmap` 且隱藏了 AI 泳道，**When** 重開專案，**Then** 兩者都還原，與其他頁的條件同一條規則；專案 B 開啟時看不到 A 的條件。
+8. （修訂 E2）**Given** 保存的條件指向已不存在的目標，或查詢已無法解析，**When** 重開，**Then** 那一個條件被丟棄、其餘照常還原，不顯示錯誤；頁面不因此變成看似完整卻少了資料。
 
 ### User Story 7 — 讀取服務出錯時照實說，擷取照常（P2）
 
@@ -174,6 +190,9 @@
 - 匯出、bundle、HAR、`verify:package-resources` 的打包清單都不得包含 `derived.db`。
 - 選中的事件在跳轉後被 retention 刪除：返回項目被丟棄，聚焦最近的列。
 - 隱藏的頁所依賴的專案被關閉：隨專案的 reload 一起消失（今天換專案會 `window.location.reload()`）。
+- （修訂 E2）保存的篩選讀不到或無法解析（儲存被清除、停用、內容損毀、較新版本寫的形狀）：當作沒有保存，該頁以預設條件開啟；不丟例外、不寫錯誤到畫面。
+- （修訂 E2）專案被刪除：它的保存篩選一併刪除；同一個 id 不會被另一個專案重用（專案 id 唯一）。
+- （修訂 E2）從另一頁帶 `reveal` 跳進一個有保存條件的頁：保存的條件照常生效，被跳轉的事件依 FR-086 呈現並標示在此頁篩選之外；保存的條件不因跳轉改變。
 
 ## Requirements *(mandatory)*
 
@@ -209,19 +228,20 @@
 - **FR-031** 投影一覽（每一項的存放、推進者與「時間 T 的狀態」見 plan「投影」表）：
   1. `activity`：Activity 的投影列與群組彙總（今天的 TEMP `activity_projection_v1`／`activity_groups_v1`）。
   2. `terminal_targets`：每個終端在每個時間點最後擷取到的目標（071 T024），供 071 的 `target_via = terminal-last` 與「目前目標」狀態帶使用。
+  > **Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：不做。沒有 `terminal-last` 值（071 FR-010），沒有這張表。其餘六個投影不變；「目前目標」狀態帶由 `intervals` 的 `STATES` 回答。
   3. `intervals`：072 註冊表的 `INTERVALS`（`IntervalDef`：起訖、成員、配對鍵 `key`／`fallbackKey`、開放的意義）與 `STATES`（`StateDef`）所宣告的區間與階梯狀態，含缺口的資料範圍，含全域與每終端暫停、專案開／關、終端 session、tunnel、IP／VPN、目前目標、proxy 啟停、指令。
   4. `cause_counts`：每個來源列被多少列以 `caused` 指向，依 072 的角色（effect、annotation）與家族分開計數。
   5. `body_coverage`：body 與檔案搜尋的涵蓋計數（併入進行中的增量化，見 FR-046）。
   6. `kind_totals`：每層、每個種類、是否 housekeeping 的列數與首末時間；「已記錄總數」依 072 的 `counts.total` 加總，不另訂哪些種類計入。
   7. `target_totals`：每個正規化目標的列數、首末時間與顯示值（取代每次全表的 `aggregateTargets`）。
-- **FR-032** 存放：`terminal_targets` 在 `timeline.db` 的新表（由寫入者在同一個 commit 交易內推進）；`body_coverage` 在 `http-body-index.db`；其他全部在 `derived.db`。既有的證據表（`events`、`events_logged`、`sanitized_events`、`do_not_export`、`event_notes`、`chain_anchors`、`operators`、`bookmarks`）不加欄位、不加 trigger、不被投影寫入。
+- **FR-032** 存放：`body_coverage` 在 `http-body-index.db`；其他全部在 `derived.db`。既有的證據表（`events`、`events_logged`、`sanitized_events`、`do_not_export`（2026-12-05 已隨規格 077 切片 D7b 刪除）、`event_notes`、`chain_anchors`、`operators`、`bookmarks`）不加欄位、不加 trigger、不被投影寫入。
 - **FR-033** 每個衍生檔與衍生表都可整個刪除而不損失證據：刪除後在背景依序重建，結果與刪除前相同。`derived.db` 不進 bundle、NDJSON、HAR 或任何匯出，也不進打包資源（測試斷言）。
 - **FR-034** `derived.db` 有一張 `projection_state(name, version, chained_cursor, chained_cursor_id, logged_cursor, logged_cursor_id, status, rebuilt_at)`。開啟時：某投影的 `version` 不符 → 只丟棄並重建該投影；檔案的 `user_version` 不符或無法開啟 → 整檔刪除重建。
-- **FR-035** 推進：寫入者每次 commit 後把 `CommitReceipt` 送給讀取服務（同一輪事件迴圈內的多個合併為一個）。`heavy` 執行緒在請求之間以有界切片推進投影：每片最多處理 2000 列或一個交易，推進與 `projection_state` 更新在同一個交易內。
+- **FR-035** 推進：寫入者每次 commit 後把 `CommitReceipt` 送給讀取服務（同一輪事件迴圈內的多個合併為一個）。`heavy` 執行緒在請求之間以有界切片推進投影：每片最多處理 2000 列或一個交易，推進與 `projection_state` 更新在同一個交易內。切片不得讓 chained 層的範圍判定在它判定的 logged 層列之前定案（plan D6 第 6 步）。
 - **FR-036** 每個投影回報 `lag = (chainedMax − chainedCursor) + (loggedMax − loggedCursor)`。讀取依賴的投影 `lag > 0` 時：尾端不超過 5000 列就就地補算，結果為精確；超過就以已物化的部分回答，完整度為 `behind(lag)`，畫面顯示「索引中，落後 N 筆」。讀取絕不為了追上而同步走訪整個專案。
-- **FR-037** retention：處理到 chained 層的 `system.retention_pruned_logged` 列時，刪除 logged 層衍生、`created_at ≤ newest_pruned_at` 的投影列並重算受影響的群組與計數。另外，每次開啟時在背景比對兩層列數與游標所在列的 id；不符（包括 logged 層 rowid 被重用、retention 在寫摘要前當掉）時，重建依賴 logged 層的投影。
+- **FR-037** retention：處理到 chained 層的 `system.retention_pruned_logged` 列時，刪除 logged 層衍生、`created_at ≤ newest_pruned_at` 的投影列並重算受影響的群組與計數。另外，每次開啟時在背景比對兩層列數與游標所在列的 id；不符（包括 logged 層 rowid 被重用、retention 在寫摘要前當掉）時，重建依賴 logged 層的投影。`activity` 中依賴 logged 層的還包括 chained 層的列：併入 logged 層被判定列的乾淨範圍判定（064 [C1 §2](../064-recording-first-workspace/contracts/activity-projection.md)；HTTP、DNS 的判定在 chained，被判定的列在 logged）。被判定的列被刪除時，這筆判定改回自成 Activity——重新取鍵並重算兩邊的群組，不是刪除。
 - **FR-038** 損毀：`derived.db` 的任何語句回報 `SQLITE_CORRUPT` 或 `SQLITE_NOTADB` 時，讀取服務關閉該檔、刪除、重建，期間相關讀取為 `behind`。`http-body-index.db`、`cast-index.db` 同此規則。衍生檔的損毀不是證據事件，不寫入鏈；它出現在讀取服務的 `health()`。
-- **FR-039** 每個投影對每一列新事件的推進成本有上限，以工作量計數：`activity` 1 列插入加 1 次群組更新；`intervals` 至多 2 次寫入；`cause_counts` 每個 `caused` 參照 1 次 upsert（每列至多 32 個，超過的部分計入 `cause_counts_truncated`）；`kind_totals`、`target_totals` 各 1 次 upsert；`terminal_targets` 至多 1 次插入。
+- **FR-039** 每個投影對每一列新事件的推進成本有上限，以工作量計數：`activity` 1 列插入加 1 次群組更新；`intervals` 至多 2 次寫入；`cause_counts` 每個 `caused` 參照 1 次 upsert（每列至多 32 個，超過的部分計入 `cause_counts_truncated`）；`kind_totals`、`target_totals` 各 1 次 upsert。`activity` 另對每一筆可併入的範圍判定列（064 C1 §2）做 1 次以 id 為鍵的索引查找，找它判定的列；其他列不增加成本，推進範圍以主鍵區間讀取，不掃描任何事件表。
 - **FR-040** 衍生檔各只有一個寫入者：`derived.db`、`http-body-index.db`、`cast-index.db` 都由 `heavy` 執行緒寫。主行程不再直接寫它們：ingest 的 `linkHttpBodyEvent`、retention 的 `pruneHttpBodyIndex`／`pruneSavedFileIndex`／`pruneCast`、終端的 `indexCast` 改為送訊息給讀取服務。
 - **FR-041** Activity 的投影從連線內 TEMP 表改為 `derived.db` 中的持久表，schema 與分頁游標語意不變（`within()` 以 rowid 界定）；每頁不再對兩層執行 `COUNT(*) … WHERE rowid <= ?`，資料快照的一致性改以游標所在列的 id 與 retention 世代判斷。
 - **FR-042** 「時間 T 的狀態」由 `intervals` 回答：`stateAt(timestamps[], keys[])` 一次查詢回傳每個時間點、每個鍵（全域或某終端）的狀態值與它的來源列 id；一頁 200 列一次呼叫。
@@ -230,6 +250,7 @@
 - **FR-045** `cause_counts` 只計 `caused` 參照；`candidate`（例如 `file_created` 的 `related_commands`）另計為「可能相關」，永不併入效應數（Domain Invariant 6）。
 - **FR-046** body 搜尋涵蓋：`bodySearchCoverage` 不再每頁走訪全部 body 參照；改由 `body_event_refs` 的狀態變更以差量維護每種來源 × 狀態的數目與位元組，`revision` 為單調遞增的整數。`recheck` 不再每次搜尋執行，改為背景週期、有界切片。進行中的增量化（`work/1112-search`）以本條為準併入，不另寫一份規格。
 - **FR-047** 投影的推進不得改變任何讀取的語意：同一個問題在追上之後的答案，與今天在主行程直接執行的答案相同（等價測試，FR-095）。
+- **FR-049**（修訂 E1，2026-11-13）`intervals` 投影的 `rebuild` 必須能對**任意一組有序的列**執行，不需要 `derived.db`、不需要讀取服務：輸入為一組列（依 `event-order.ts` 排序）與 072 的登記表，輸出為 `intervals` 的列。匯出 worker 以它對 077 `deliver` 交付的完整列產生 bundle 的 `intervals.jsonl`（072 FR-062）。對一個子集執行時，起點或終點不在該子集中的區間，那一端為 `null`（不讀子集以外的列）；這與從零重建整個專案用的是同一個函式，只是輸入不同。`derived.db` 照舊不進任何匯出（FR-033）。
 - **FR-048** 缺口重疊：`gapOverlaps(rowIds[])` 一次查詢回答每一列的時間區間是否與一筆缺口紀錄（072 `IntervalDef('capture-gap')`：`scanner:capture_gap`、`system:capture_gap` 的資料範圍）重疊，並回傳該缺口列的 id；由 `intervals` 投影回答（`interactive`）。這是 072 `completenessOf(kind, data, overlapsGap)` 的 `overlapsGap` 唯一的來源（072 FR-034、plan D5）；在本條落地前，072 以已載入的缺口列判斷並標明是有限的判斷。
 
 #### D. 讀取契約（US2、US5、US6）
@@ -262,9 +283,23 @@
 - **FR-083** 匯出的「此頁」範圍只接受可見頁的貢獻。
 - **FR-084** 選中事件的鍵帶專案 id（今天的 `redlog-timeline-focus-event` 不分專案）。
 - **FR-085** 跨頁語境只有三項：專案、時間範圍、選中的事件（O3）。目標、類型、範圍內、個人流量、tier 這五項篩選改為各頁持有，每頁每專案一份，存於記憶體，專案開啟時歸零（與今天相同）；時間軸的查詢框照舊依專案保存。
+
+  > **Superseded（2026-11-13，修訂 E2）**：「存於記憶體，專案開啟時歸零（與今天相同）；時間軸的查詢框照舊依專案保存」改為 FR-089：每頁的篩選依專案保存、跨重開還原，時間軸的查詢框是同一條規則的一個條件。跨頁語境只有三項、篩選各頁持有，不變。
 - **FR-086** 跳轉帶 `reveal: eventId`。目的頁收到 `reveal` 而該事件不符此頁篩選時，該事件仍被呈現並標示「在此頁篩選之外」，此頁的總數不變；這是一次性的，不改此頁的篩選。
 - **FR-087** 從目標頁跳到時間軸，帶選中事件與時間範圍，不設定時間軸的目標篩選（取代 Spec 038 FR-005）。
 - **FR-088** 每頁宣告它套用的條件集合；「空」與「部分」狀態列出此頁生效中的條件（含 housekeeping 排除、查詢框、上限），由 FR-064 的同一個元件呈現。
+- **FR-089**（修訂 E2，2026-11-13）各頁的篩選跨重開保存：
+  1. **保存什麼**：每頁在 FR-088 宣告的條件集合中，由操作者設定的那些條件：FR-085 的五項、時間軸的查詢框、各頁自己的篩選軸（例如截圖的觸發原因）；時間軸隱藏的泳道是否算條件見開放問題 Q6（答覆前依建議：算）。一頁一份，依專案分開。
+  2. **不保存什麼**：跨頁語境（時間範圍、選中事件；選中事件的鍵另由 FR-084 規定）、導覽堆疊與返回軌跡（FR-080）、捲動位置與錨點、`reveal` 與「在此頁篩選之外」的標示（FR-086，一次性）、清單資料、計數、展開與收合、頁面的呈現設定（時間軸的模式、縮放、密度、截圖的格狀／清單）。呈現設定沿用它們今天的保存方式，不屬本條。
+  3. **存在哪裡**：這台機器上、依專案分開的介面狀態，與今天時間軸查詢框的位置相同（renderer 的本機儲存，鍵含專案 id）；不寫專案的 `config.yaml`、不寫 `machine.yaml`、不寫專案資料庫，不經 `ConfigStore`、不發 `config` topic、不寫任何鏈上紀錄（理由見 plan D13）。改變條件不需要存檔動作。
+  4. **一條規則**：時間軸的查詢框不再有自己的保存方式；它與其他條件存在同一份紀錄、以同一個函式讀寫。舊的時間軸保存鍵不讀、不遷移（產品尚未發布，見 plan D13）。
+  5. **還原**：開專案後每頁第一次畫出時，保存的條件已生效（不先畫出未篩選的結果再換掉）。保存的某一個條件已不合法（目標已不在、種類已移除、查詢無法解析、泳道 id 不認得）時只丟棄該條件，其餘還原；整份無法讀取時當作沒有保存。
+  6. **看得出被篩選**（UIUX §26 的「操作事實」，與「有上限的結果不得看似完整」）：
+     - 每一個生效中的條件在頁上直接可見，呈現為篩選列上的選取狀態；收在〈更多〉之類收合控制項中的條件，該控制項顯示其中生效的條件數。
+     - 有任何條件生效時，頁上的數字是「符合」的數目（FR-071、FR-072 的 `formatCount`；有已記錄總數時以 `of` 帶出），不以專案的總數或未篩選的名詞呈現。
+     - 頁上有一個動作一次清除此頁的全部條件；沿用既有的清除篩選動作與字串，不新增文案。
+     - 空與部分狀態照 FR-088 列出條件。
+     本條不新增 i18n 鍵（SC-007 的上限不變）。
 
 #### G. 閘門（全部）
 
@@ -273,7 +308,7 @@
 - **FR-092** 衍生檔的單一寫入者：掃描斷言只有 `query-worker.ts` 的模組圖會開啟 `derived.db`、`http-body-index.db`、`cast-index.db` 的可寫連線。
 - **FR-093** 事件迴圈延遲探針：主行程在 e2e（`testHooks.e2e`）下以 `monitorEventLoopDelay` 取樣，並記錄每個處理程式與 API 路由超過 100 ms 的執行 `{name, ms, at}`；經測試專用路由回報。e2e 的共用 fixture 在每個 spec 結束時斷言：排除開專案後 2 秒，超過 500 ms 的停頓為 0；失敗訊息列出最慢的處理程式。p99 與最大值寫入 artifact，不作斷言。
 - **FR-094** 工作量計數：每個移入讀取服務的 `kind` 與每個投影，在 1 萬列與 10 萬列的專案上計算走訪的列數、執行的語句數、開檔數與 lstat 數；`interactive` 讀取與投影推進的每列成本不隨總列數成長（比值 < 1.5）；文字搜尋的 coverage 不隨 body 參照數成長。牆鐘比例只在 `REDLOG_PERF=1` 時執行。
-- **FR-095** 投影等價：每個登記的投影都有一個性質測試：隨機的事件腳本（含兩層交錯、同毫秒、retention 刪除、logged rowid 重用、重啟、版本升級、切片中斷）下，增量推進的內容等於從零重建的內容。登記表測試斷言每個投影都有這個測試。
+- **FR-095** 投影等價：每個登記的投影都有一個性質測試：隨機的事件腳本（含兩層交錯、同毫秒、retention 刪除、logged rowid 重用、重啟、版本升級、切片中斷）下，增量推進的內容等於從零重建的內容。登記表測試斷言每個投影都有這個測試。`activity` 的腳本含範圍判定，且判定只引用已插入的列 id：這是正式環境的不變式——被判定的列先 commit，判定才 dispatch（`ingest.ts` 的 scope dispatch 步驟、`tailer-host.ts` 的 tool call）。另含引用不存在的列、非乾淨的判定、引用判定的判定，以及刪除被引用的 logged 列的一步。
 - **FR-096** 計數語意：清單登記表列出每個呈現清單或計數的畫面、它的計數種類與單位；測試斷言每個登記的畫面都經 `formatCount`，未登記的畫面若出現成對的計數鍵即失敗。
 - **FR-097** 讀取守門（ratchet）：計算 `components/**` 中不經 `useQuery`／分頁變體的 `window.redlog.<area>.<read>(` 呼叫、讀取上的 `.catch(() => {}|null|[]|undefined)`、直接訂閱 `onNewBatch` 的元件數；三個數字只能下降。
 
@@ -302,12 +337,14 @@
 - **SC-001** e2e 全部 spec 在 ubuntu CI 上，事件迴圈延遲探針回報超過 500 ms 的停頓為 0（開專案後 2 秒除外）。
 - **SC-002** 主行程中 `service` 等級的讀取：基準為 plan 的盤點數，最後為 0（只剩薄代理）；匯入邊界違規數最後為 0。
 - **SC-003** 文字搜尋重複執行時，coverage 走訪的 body 參照數為 0（今天為全部）；Activity 每頁走訪的事件列數與專案大小無關。
-- **SC-004** 七個投影各通過至少 1,000 組隨機腳本的等價測試。
+- **SC-004** 六個投影各通過至少 1,000 組隨機腳本的等價測試。
 - **SC-005** 讀到自己的寫入：10,000 組隨機「寫入→帶 minSeq 讀取」（含讀取服務重啟）全部看到自己的寫入。
 - **SC-006** 「顯示 6 筆，共 5 筆」型的呈現在清單登記表的每個畫面上為 0（性質測試）。
 - **SC-007** 沒有新頁面、沒有新的路由；新增的介面字串每個語系不超過 8 個 key，且通過 `test/ui-copy.test.ts`；讀取失敗類的 i18n 鍵數只減不增。
 - **SC-008** 讀取守門的三個數字（FR-097）從 plan 的基準開始只降不升；直接訂閱原始批次的元件從 22 個檔案降到只剩需要列本身的畫面。
 - **SC-009** 正式版產物（mac、Windows、Linux 各一）啟動時讀取服務進入 `ready`，打包檢查找到 worker 檔，fuses 與今天相同。
+- **SC-010**（修訂 E2）每個宣告了條件集合的頁：任意條件組合在「關閉再開專案」後逐項相同（property test）；第一次畫出的請求就帶著還原的條件（沒有未篩選的請求）；專案 A 的條件在專案 B 讀出 0 項。
+- **SC-011**（修訂 E2）每個宣告了條件集合的頁：有條件生效時，計數不經「已記錄」來源呈現，每個生效的條件在篩選列或其收合控制項的計數中可見（元件測試，由清單登記表產生案例）。
 
 ## Assumptions
 
@@ -324,7 +361,7 @@
 - 專案執行期、設定範圍、安裝帳本（073）；本規格只實作它定義的資源介面。
 - 來源狀態模型與詞表（075）。
 - 狀態帶、區間、效應數、密度在畫面上的外觀（UIUX-STANDARD）；本規格只保證資料與其語意。
-- 匯出 worker 的行為；bundle、NDJSON、HAR 的格式。`intervals.jsonl` 與 `kinds.json` 是否隨匯出附帶（10 §E.9）是 Spec 072 的開放問題 Q3。
+- 匯出 worker 的行為；bundle、NDJSON、HAR 的格式（bundle 的格式歸 Spec 077 FR-042，`kinds.json`／`intervals.jsonl` 在 bundle 中的位置與驗證歸 072 G 段）。例外：匯出 worker 呼叫本規格的重建函式產生 `intervals.jsonl`（FR-049，修訂 E1）。
 - 渲染端與 worker 之間的直接 MessagePort。
 - 保存查詢、跨專案搜尋、多視窗。
 - 依行數拆 `Timeline.tsx`；以資料生命週期抽出 hook（03 F6）只在本規格的讀取模型落地後、由另一項工作進行。
@@ -344,24 +381,34 @@
 | `src/renderer/src/lib/returnTrail.ts:1-5` | 「This is not a history stack」，至多三步 | 換成深度 3 的導覽堆疊（FR-080） |
 | `src/renderer/src/lib/keptOrigin.ts:11-12` | 被保留的頁仍隨即時批次與共用篩選變更重讀 | 被保留的頁取消訂閱（FR-081） |
 | `docs/research/PRIOR-ART-D` S1 | 建議寫入者也在 worker | 寫入者留在主行程（決定 1）；研究不是需求 |
-| Spec 071 plan D2／tasks T024（起草時） | `terminal_targets` 開專案時回填、可中斷（未說在哪條執行緒） | 已於 2026-11-12 對帳時改寫 071：回填在本規格（`heavy` 計算，主行程以小交易依序寫入，plan D5、T052）；推進仍在 071 的 commit 交易內；回填完成前的新列 `target_via: "none"`、永久（071 FR-010） |
+| Spec 071 plan D2／tasks T024（起草時） | `terminal_targets` 開專案時回填、可中斷（未說在哪條執行緒） | 已於 2026-11-12 對帳時改寫 071：回填在本規格（`heavy` 計算，主行程以小交易依序寫入，plan D5、T052）；推進仍在 071 的 commit 交易內；回填完成前的新列 `target_via: "none"`、永久（071 FR-010）。**Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：表不做，回填也就沒有 |
 | 憲章 IX（架構節制） | 新的層要有量測證據 | 證據為 02 的量測（比例）與本規格 Phase 1 的工作量基準；Phase 2 之前先產出 |
+| `src/renderer/src/components/Timeline.tsx:396-471,1095-1104`；`test/timeline-stored-query-arrival.test.tsx`、`test/timeline-search-live-burst.test.tsx`（修訂 E2） | 時間軸的查詢框、隱藏的泳道各以自己的鍵依專案保存；帶事件 id 抵達時，若該事件不符保存的查詢就先不套用查詢（「held query」） | 併入 FR-089 的同一份紀錄；抵達時保存的條件照常生效，被跳轉的事件依 FR-086 標示在篩選之外（T076） |
+| `src/renderer/src/lib/FilterContext.tsx`（修訂 E2） | 共用篩選存在記憶體，開專案時歸零 | 各頁持有（FR-085）且跨重開保存（FR-089） |
 
 ## 開放問題（需要擁有者）
 
 > **2026-11-12 擁有者答覆**：Q1–Q5 均照「建議」欄採納。這是決定，尚未實作。
+> **Superseded（2026-11-13，修訂 E2）**：Q2 的答覆改為「跨重開保存」（DECISIONS §9）；條文見 FR-089。其餘答覆不變。
 
 起草者回報、尚待擁有者答覆的五項（建議為起草者的建議；答覆前，相關 FR 以建議的做法為準）：
 
 | # | 問題 | 建議 |
 |---|---|---|
-| Q1 | 狀態列的總數算每一筆紀錄（含內務列），還是只算登記表上非內務的列？ | 只算非內務的列，文案改為「已記錄」 |
-| Q2 | 各頁的篩選要不要跨重開保存？ | 與今天相同：存在記憶體，開專案時歸零；時間軸的查詢框照舊依專案保存 |
-| Q3 | 升級後大專案第一次開活動紀錄、投影還在追趕時，顯示標示「落後」的部分結果，還是追上前不給用？ | 顯示部分結果並標示 |
-| Q4 | 返回時保留幾個隱藏但仍掛載的頁面、路徑多深？ | 保留 1 頁、深度 3 |
-| Q5 | 「只看上鏈」是以儲存層命名的顯示篩選：各頁是否保留？ | 只留在有篩選列的頁面，並另外改名 |
+| Q1 | 狀態列的總數算每一筆紀錄（含內務列），還是只算登記表上非內務的列？ | 只算非內務的列，文案改為「已記錄」 **已裁定（2026-11-13，DECISIONS §9）**：只算非內務的列，文案「已記錄」 |
+| Q2 | 各頁的篩選要不要跨重開保存？ | 與今天相同：存在記憶體，開專案時歸零；時間軸的查詢框照舊依專案保存 **已裁定（2026-11-13，DECISIONS §9）**：**跨重開保存**；與建議不同，相關條文待修訂（需定義保存位置，以及重開後畫面被篩選時怎麼讓操作者看得出來） |
+| Q3 | 升級後大專案第一次開活動紀錄、投影還在追趕時，顯示標示「落後」的部分結果，還是追上前不給用？ | 顯示部分結果並標示 **已裁定（2026-11-13，DECISIONS §9）**：顯示部分結果並標示 |
+| Q4 | 返回時保留幾個隱藏但仍掛載的頁面、路徑多深？ | 保留 1 頁、深度 3 **已裁定（2026-11-13，DECISIONS §9）**：保留 1 頁、深度 3 |
+| Q5 | 「只看上鏈」是以儲存層命名的顯示篩選：各頁是否保留？ | 只留在有篩選列的頁面，並另外改名 **已裁定（2026-11-13，DECISIONS §9）**：只留在有篩選列的頁面，並改名 |
 
-除上表外：取代 Spec 038 共用篩選是擁有者已做的決定（O3）。相關但由他規格擁有的：匯出是否附 `intervals.jsonl`（Spec 072 Q3）；`_causes` 帶指令 id 的 O18 尚待 071 展開為 FR 與任務（影響 `cause_counts` 的完整度，不阻擋本規格任何 Phase）。
+除上表外：取代 Spec 038 共用篩選是擁有者已做的決定（O3）。相關但由他規格擁有的：`intervals.jsonl` 隨 bundle 附帶（Spec 072 Q3，2026-11-13 裁定為附，見修訂 E1；它的判定規則見 072 Q5）；`_causes` 帶指令 id 的 O18 尚待 071 展開為 FR 與任務（影響 `cause_counts` 的完整度，不阻擋本規格任何 Phase）。
+
+**2026-11-13 新增**（修訂 E2 的後果；裁定本身沒有回答。答覆前，FR-089 依「建議」欄撰寫，但不視為已決定）：
+
+| # | 問題 | 建議 |
+|---|---|---|
+| Q6（2026-11-13 新增） | 時間軸「隱藏的泳道」算篩選條件嗎？它今天已依專案保存（`Timeline.tsx:1095-1104`），但不在篩選列上，重開後也沒有任何地方說某些泳道被藏起來 | 算。它讓列從畫面上消失，與類型篩選的效果相同；併入 FR-089，重開後在泳道控制上呈現為生效中的條件、計入收合控制項的數字。不算的代價：重開後的時間軸可能少了一整類事件，而畫面不說 **已裁定（2026-11-13 晚間，擁有者）**：算，與建議相同 |
+| Q7（2026-11-13 新增） | 保存的篩選要不要隨專案資料夾走（存在專案目錄內的介面狀態檔），而不是只存在這台機器？ | 只存在這台機器（FR-089 第 3 項）。篩選是看的人當下的選擇，不是證據或任務的事實；寫進專案目錄會讓專案資料夾多一個非證據的檔，且搬到另一台機器、交給另一個人時把上一個人的篩選帶過去，正好讓「被篩選」更難被察覺 **已裁定（2026-11-13 晚間，擁有者）**：只存在這台機器，與建議相同 |
 
 ## Domain References
 

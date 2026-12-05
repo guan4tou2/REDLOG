@@ -16,6 +16,11 @@ describe('zh-TW terminology', () => {
     expect(offenders).toEqual([])
   })
 
+  it('says 擷取 for capture, never 捕獲', () => {
+    const offenders = Object.entries(zhMap).filter(([, v]) => v.includes('捕獲')).map(([k]) => k)
+    expect(offenders).toEqual([])
+  })
+
   it('names only settings pages that exist', () => {
     const pages = new Set(Object.entries(zhMap).filter(([k]) => k.startsWith('settings.page')).map(([, v]) => v))
     const pagesEn = new Set(Object.entries(enMap).filter(([k]) => k.startsWith('settings.page')).map(([, v]) => v))

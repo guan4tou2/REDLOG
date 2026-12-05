@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { spawnSync } from 'child_process'
+import { deliverableInsert, directScope } from './helpers/delivered-fixtures'
 
 // End-to-end test for tools/redlog-verify.py: export a real bundle via
 // src/core/bundle-export.ts, then invoke the standalone Python verifier
@@ -14,8 +15,11 @@ import { spawnSync } from 'child_process'
 //   - python3 isn't on PATH (pythonAvailable=false)
 
 let initDB: typeof import('../src/core/db/index').initDB
+
+let bindDBEngagement: typeof import('../src/core/db/index').bindDBEngagement
 let closeDB: typeof import('../src/core/db/index').closeDB
 let events: typeof import('../src/core/db/events')
+let insertDelivered: ReturnType<typeof deliverableInsert<Parameters<typeof import('../src/core/db/events').insertEvent>[2], ReturnType<typeof import('../src/core/db/events').insertEvent>>>
 let ops: typeof import('../src/core/db/operators')
 let bundleExport: typeof import('../src/core/bundle-export')
 
@@ -25,7 +29,7 @@ try {
   events = await import('../src/core/db/events')
   ops = await import('../src/core/db/operators')
   bundleExport = await import('../src/core/bundle-export')
-  initDB = dbMod.initDB
+  initDB = dbMod.initDB; bindDBEngagement = dbMod.bindDBEngagement
   closeDB = dbMod.closeDB
   dbAvailable = true
 } catch { /* better-sqlite3 not compiled */ }
@@ -44,14 +48,6 @@ if (!pythonBin) {
   console.warn('[redlog-verify.test] python3 not found on PATH — skipping verifier E2E test')
 }
 
-// Ed25519 checks need the optional `cryptography` package. The verifier fails
-// closed without it when signing is in use, so signed fixtures behave
-// differently on machines with and without it. Detect once, with the same
-// interpreter the tests spawn.
-const hasCryptography = pythonBin
-  ? spawnSync(pythonBin, ['-c', 'import cryptography.hazmat.primitives.asymmetric.ed25519'], { encoding: 'utf-8' }).status === 0
-  : false
-
 const describeVerify = (dbAvailable && pythonBin) ? describe : describe.skip
 
 describeVerify('tools/redlog-verify.py against real bundle', () => {
@@ -66,7 +62,8 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     keysDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verify-keys-'))
     prevKeysEnv = process.env.REDLOG_KEYS_DIR
     process.env.REDLOG_KEYS_DIR = keysDir
-    initDB(tmpDir)
+    initDB(tmpDir); bindDBEngagement('default')
+    insertDelivered = deliverableInsert(events.insertEvent)
   })
 
   afterEach(() => {
@@ -88,20 +85,20 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
 
     // Populate a small chain (5 events).
     for (let i = 0; i < 5; i++) {
-      const ev = events.insertEvent('shell',
+      const ev = insertDelivered('shell',
         { subtype: 'command_start', command: `echo hello-${i}` },
         { operatorId: 'verify-op' })
       expect(ev).not.toBeNull()
     }
 
     const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verify-out-'))
-    const bundle = bundleExport.exportBundle('default', { outRoot })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), outRoot })
     expect(fs.existsSync(path.join(bundle.outDir, 'events.jsonl'))).toBe(true)
     expect(fs.existsSync(path.join(bundle.outDir, 'manifest.json'))).toBe(true)
     expect(fs.existsSync(path.join(bundle.outDir, 'operators.json'))).toBe(true)
 
     // operators.json must carry signerPubKey now — the verifier needs it to
-    // check signatures (when cryptography is installed).
+    // check signatures.
     const opsExport = JSON.parse(
       fs.readFileSync(path.join(bundle.outDir, 'operators.json'), 'utf-8')
     ) as Array<{ id: string; signerPubKey: string | null }>
@@ -109,10 +106,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     expect(verifyOp).toBeTruthy()
     expect(verifyOp!.signerPubKey).toMatch(/^[A-Za-z0-9+/=]+$/)
 
-    // With `cryptography` the signatures are checked and the chain is INTACT.
-    // Without it that test is about the hash chain only: --hash-only must still
-    // exit 0 and say plainly that nothing was authenticated.
-    const r = spawnSync(pythonBin!, [verifierPath, ...(hasCryptography ? [] : ['--hash-only']), bundle.outDir], { encoding: 'utf-8' })
+    const r = spawnSync(pythonBin!, [verifierPath, bundle.outDir], { encoding: 'utf-8' })
     if (r.status !== 0) {
       // eslint-disable-next-line no-console
       console.error('verifier stdout:', r.stdout)
@@ -120,11 +114,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       console.error('verifier stderr:', r.stderr)
     }
     expect(r.status).toBe(0)
-    if (hasCryptography) expect(r.stdout).toContain('Chain            : INTACT')
-    else {
-      expect(r.stdout).toContain('Chain            : hash chain consistent, NOT AUTHENTICATED')
-      expect(r.stdout).not.toContain('Chain            : INTACT')
-    }
+    expect(r.stdout).toContain('Chain            : INTACT')
 
     fs.rmSync(outRoot, { recursive: true, force: true })
   })
@@ -134,13 +124,13 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     ops.createOperator({ id: 'verify-op-t', name: 'Verify Op T', token, isPrimary: true })
 
     for (let i = 0; i < 3; i++) {
-      events.insertEvent('shell',
+      insertDelivered('shell',
         { subtype: 'command_start', command: `whoami-${i}` },
         { operatorId: 'verify-op-t' })
     }
 
     const outRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verify-out-t-'))
-    const bundle = bundleExport.exportBundle('default', { outRoot })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), outRoot })
 
     // Tamper: rewrite the middle event's data field to something else.
     const eventsPath = path.join(bundle.outDir, 'events.jsonl')
@@ -165,13 +155,13 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       ops.createOperator({ id: 'projection-op', name: 'Projection Op', token: ops.generateToken(), isPrimary: true })
       for (let i = 0; i < 3; i++) {
         const personal = placement === 'all' || i === (placement === 'middle' ? 1 : 2)
-        events.insertEvent('shell', { subtype: 'command_start', command: personal ? `private-secret-${i}` : `echo public-${i}` },
+        insertDelivered('shell', { subtype: 'command_start', command: personal ? `private-secret-${i}` : `echo public-${i}` },
           { operatorId: 'projection-op', targetId: personal ? '127.0.0.1' : '192.0.2.1' })
       }
-      const bundle = bundleExport.exportBundle('default', { scope: { targets: [], personalDomains: ['127.0.0.0/8'] } })
-      expect(bundle.manifest.personalDropped).toBe(placement === 'all' ? 3 : 1)
+      // 127.0.0.1 is outside the project's scope, so those rows are not delivered.
+      const bundle = bundleExport.exportBundle('default', directScope('client.example', '192.0.2.1'))
+      expect(bundle.manifest.personalDropped).toBe(0)
       expect(fs.readFileSync(path.join(bundle.outDir, 'events.jsonl'), 'utf8')).not.toContain('private-secret')
-      // About the projection boundary, not signatures: --hash-only keeps it independent of `cryptography`.
       const r = spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' })
       expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
       expect(r.stdout).toContain('Projection')
@@ -182,14 +172,13 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
 
   it('verifies noncontiguous selected rows and rejects deletion, duplicates and changed payloads even after file digests are refreshed', { timeout: 30_000 }, async () => {
     ops.createOperator({ id: 'subset-op', name: 'Subset Op', token: ops.generateToken(), isPrimary: true })
-    const ids = Array.from({ length: 4 }, (_, i) => events.insertEvent('shell',
+    const ids = Array.from({ length: 4 }, (_, i) => insertDelivered('shell',
       { subtype: 'command_start', command: `echo subset-${i}` }, { operatorId: 'subset-op' })!.id)
-    const bundle = bundleExport.exportBundle('default', { includeEventIds: new Set([ids[1], ids[3]]) })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), includeEventIds: new Set([ids[1], ids[3]]) })
     const eventPath = path.join(bundle.outDir, 'events.jsonl')
     const manifestPath = path.join(bundle.outDir, 'manifest.json')
     const original = fs.readFileSync(eventPath, 'utf8').trim().split('\n')
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    // Chain/projection test: --hash-only so a missing `cryptography` cannot be the reason for either verdict.
     expect(spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' }).status).toBe(0)
     for (const mutation of ['delete', 'duplicate', 'payload'] as const) {
       const rows = [...original]
@@ -208,11 +197,15 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     }
   })
 
-  it('verifies masked projection bytes but explicitly does not verify transformed source payloads', { timeout: 30_000 }, () => {
+  it('verifies sanitized projection bytes but explicitly does not verify transformed source payloads', { timeout: 30_000 }, async () => {
     ops.createOperator({ id: 'masked-op', name: 'Masked Op', token: ops.generateToken(), isPrimary: true })
-    events.insertEvent('shell', { subtype: 'command_start', command: 'private command', stdout: 'private output' },
-      { operatorId: 'masked-op', targetId: '198.51.100.1' })
-    const bundle = bundleExport.exportBundle('default', { scope: { targets: ['192.0.2.0/24'] } })
+    const output = 'private output'
+    const row = insertDelivered('shell', { subtype: 'command_start', command: 'private command', stdout: output,
+      redactions: [{ field: 'stdout', start: 0, end: output.length, pattern: 'entropy', hint: '' }] },
+    { operatorId: 'masked-op' })!
+    const { sanitize } = await import('../src/core/sanitize')
+    expect(sanitize({ eventIds: [row.id], fields: ['stdout'], operatorId: 'masked-op', engagementId: 'default' }).applied).toBe(1)
+    const bundle = bundleExport.exportBundle('default', directScope('client.example', '192.0.2.1'))
     expect(bundle.manifest.evidence.transformedEventIds).toHaveLength(1)
     const r = spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
@@ -222,9 +215,9 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
 
   it('rejects missing projection files, unknown kinds, uncovered digests and a logged-tier count mismatch', { timeout: 30_000 }, () => {
     ops.createOperator({ id: 'invalid-op', name: 'Invalid Op', token: ops.generateToken(), isPrimary: true })
-    const a = events.insertEvent('shell', { subtype: 'command_start', command: 'one' }, { operatorId: 'invalid-op' })!
-    events.insertEvent('shell', { subtype: 'command_start', command: 'two' }, { operatorId: 'invalid-op' })
-    const bundle = bundleExport.exportBundle('default', { includeEventIds: new Set([a.id]) })
+    const a = insertDelivered('shell', { subtype: 'command_start', command: 'one' }, { operatorId: 'invalid-op' })!
+    insertDelivered('shell', { subtype: 'command_start', command: 'two' }, { operatorId: 'invalid-op' })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), includeEventIds: new Set([a.id]) })
     const manifestPath = path.join(bundle.outDir, 'manifest.json')
     const original = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
     for (const mutation of ['kind', 'count', 'digest'] as const) {
@@ -242,24 +235,26 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     expect(spawnSync(pythonBin!, [verifierPath, bundle.outDir], { encoding: 'utf8' }).status).not.toBe(0)
   })
 
-  it('reports policy exclusions from an approved plan instead of resetting them to zero', () => {
-    const a = events.insertEvent('shell', { subtype: 'command_start', command: 'public' }, { operatorId: 'op', targetId: '192.0.2.1' })!
-    events.insertEvent('shell', { subtype: 'command_start', command: 'private' }, { operatorId: 'op', targetId: '127.0.0.1' })
-    const bundle = bundleExport.exportBundle('default', {
+  it('reports the rows an approved plan withheld instead of resetting them to zero', () => {
+    const a = insertDelivered('shell', { subtype: 'command_start', command: 'public' }, { operatorId: 'op', targetId: '192.0.2.1' })!
+    insertDelivered('shell', { subtype: 'command_start', command: 'private' }, { operatorId: 'op', targetId: '192.0.2.1' })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'),
       includeEventIds: new Set([a.id]),
       exportPlan: { id: 'plan', fingerprint: 'fingerprint', counts: {
-        examined: 2, included: 1, excludedPersonal: 1, excludedDoNotExport: 0, 
-        maskedOutOfScope: 0, sanitized: 0, attachmentsIncluded: 0, attachmentsMissing: 0,
+        examined: 2, included: 1, inScope: 1, outOfScope: 0, includedOutOfScope: 0, unanswered: 0, operatorExcluded: 1,
+        cleared: 0, reclassified: 0, redacted: 0, attachmentsIncluded: 0, attachmentsMissing: 0,
         attachmentsUnattributed: 0, attachmentsExcludedByOperator: 0, unsupported: 0
       } }
     })
-    expect(bundle.manifest.personalDropped).toBe(1)
+    expect(bundle.manifest.doNotExportDropped).toBe(1)
+    // A planned export has no personal-domain exclusion any more.
+    expect(bundle.manifest.personalDropped).toBe(0)
   })
 
   it('rejects changed projection manifest metadata even when event bytes are unchanged', { timeout: 30_000 }, () => {
-    const a = events.insertEvent('shell', { subtype: 'command_start', command: 'a' }, { operatorId: 'op' })!
-    events.insertEvent('shell', { subtype: 'command_start', command: 'b' }, { operatorId: 'op' })
-    const bundle = bundleExport.exportBundle('default', { includeEventIds: new Set([a.id]) })
+    const a = insertDelivered('shell', { subtype: 'command_start', command: 'a' }, { operatorId: 'op' })!
+    insertDelivered('shell', { subtype: 'command_start', command: 'b' }, { operatorId: 'op' })
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), includeEventIds: new Set([a.id]) })
     const manifestPath = path.join(bundle.outDir, 'manifest.json')
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
     manifest.tiers.chained = 0
@@ -296,20 +291,13 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
 
     function signedBundle(opId: string, n = 3): string {
       ops.createOperator({ id: opId, name: opId, token: ops.generateToken(), isPrimary: true })
-      for (let i = 0; i < n; i++) events.insertEvent('shell', { subtype: 'command_start', command: `echo ${i}` }, { operatorId: opId })
-      return bundleExport.exportBundle('default', { outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
+      for (let i = 0; i < n; i++) insertDelivered('shell', { subtype: 'command_start', command: `echo ${i}` }, { operatorId: opId })
+      return bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
     }
 
     it('passes an untouched signed bundle and prints each signer key fingerprint', { timeout: 30_000 }, () => {
       const dir = signedBundle('auth-ok')
       const r = run(dir)
-      if (!hasCryptography) {
-        // Fail closed: signatures cannot be checked, so the bundle must not pass.
-        expect(r.status, r.stdout + r.stderr).toBe(1)
-        expect(r.stdout).toMatch(/AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
-        expect(r.stdout).not.toContain('Chain            : INTACT')
-        return
-      }
       expect(r.status, r.stdout + r.stderr).toBe(0)
       expect(r.stdout).toContain('Chain            : INTACT')
       const pub = (JSON.parse(fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')) as Array<{ id: string; signerPubKey: string }>)
@@ -350,11 +338,11 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
 
     it('fails a signed bundle that contains one unsigned event', { timeout: 30_000 }, () => {
       ops.createOperator({ id: 'auth-mixed', name: 'm', token: ops.generateToken(), isPrimary: true })
-      events.insertEvent('shell', { subtype: 'command_start', command: 'a' }, { operatorId: 'auth-mixed' })
+      insertDelivered('shell', { subtype: 'command_start', command: 'a' }, { operatorId: 'auth-mixed' })
       // No key exists for this id, so the row is written unsigned.
-      const unsignedRow = events.insertEvent('shell', { subtype: 'command_start', command: 'b' }, { operatorId: 'auth-nokey' })!
-      events.insertEvent('shell', { subtype: 'command_start', command: 'c' }, { operatorId: 'auth-mixed' })
-      const dir = bundleExport.exportBundle('default', { outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
+      const unsignedRow = insertDelivered('shell', { subtype: 'command_start', command: 'b' }, { operatorId: 'auth-nokey' })!
+      insertDelivered('shell', { subtype: 'command_start', command: 'c' }, { operatorId: 'auth-mixed' })
+      const dir = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
       const r = run(dir)
       expect(r.status, r.stdout).toBe(1)
       expect(r.stdout).toMatch(/AUTHENTICATION FAILED: 1 event\(s\) carry no signature/)
@@ -364,29 +352,19 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
       expect(r.stdout).not.toContain('SIGNATURE INVALID')
     })
 
-    it('fails when a signed event\'s operator has no public key in operators.json', { timeout: 30_000 }, () => {
+    it('fails authentication with a distinct message when a signer key is missing', { timeout: 30_000 }, () => {
       const dir = signedBundle('auth-nopub')
       fs.writeFileSync(path.join(dir, 'operators.json'), JSON.stringify([{ id: 'someone-else', signerPubKey: 'AAAA' }]))
       refresh(dir)
       const r = run(dir)
-      expect(r.status, r.stdout).toBe(1)
-      // Without `cryptography` the verifier reports the missing module, not the missing key.
-      expect(r.stdout).toMatch(hasCryptography
-        ? /AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: their operator has no signerPubKey/
-        : /AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
-    })
-
-    it('fails, rather than skips, when `cryptography` is missing from a signed bundle', { timeout: 30_000 }, () => {
-      const dir = signedBundle('auth-nodep')
-      const code = `import sys, runpy; sys.modules['cryptography'] = None; sys.argv = ['v', ${JSON.stringify(dir)}]; runpy.run_path(${JSON.stringify(verifierPath)}, run_name='__main__')`
-      const r = spawnSync(pythonBin!, ['-c', code], { encoding: 'utf8' })
       expect(r.status, r.stdout + r.stderr).toBe(1)
-      expect(r.stdout).toMatch(/AUTHENTICATION FAILED: 4 signed event\(s\) cannot be checked: the `cryptography` module is not installed/)
+      expect(r.stdout).toMatch(/^VERIFICATION FAILED: bundle integrity or authentication check failed/)
+      expect(r.stdout).toMatch(/4 signed event\(s\) cannot be checked: their operator has no signerPubKey/)
     })
 
     it('a bundle with nothing signed fails by default and passes with --hash-only, with the distinct verdict', { timeout: 30_000 }, () => {
-      for (let i = 0; i < 3; i++) events.insertEvent('shell', { subtype: 'command_start', command: `echo ${i}` }, { operatorId: 'plain-op' })
-      const dir = bundleExport.exportBundle('default', { outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
+      for (let i = 0; i < 3; i++) insertDelivered('shell', { subtype: 'command_start', command: `echo ${i}` }, { operatorId: 'plain-op' })
+      const dir = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), outRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-auth-')) }).outDir
       expect(JSON.parse(fs.readFileSync(path.join(dir, 'operators.json'), 'utf8'))).toEqual([])
       const strict = run(dir)
       expect(strict.status, strict.stdout + strict.stderr).toBe(3)

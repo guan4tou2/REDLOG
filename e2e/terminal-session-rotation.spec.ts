@@ -51,8 +51,7 @@ test('a live shell survives picker and project switches with separate verifiable
     await expect.poll(() => page.locator('.xterm-screen').innerText()).toContain('picker-only')
     // Open B through the real picker card; the shared main lifecycle performs
     // the rotation. The injected enrollment must not stop this owned shell.
-    // Stitch 01: a click selects a project, a double click opens it.
-    await page.getByText('rotation-B', { exact: true }).dblclick()
+    await page.getByText('rotation-B', { exact: true }).click()
     await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
     await openView(page, 'terminal')
     expect(await page.evaluate(async () => (await window.redlog.terminal.list())[0].pid)).toBe(pane.pid)
@@ -66,7 +65,7 @@ test('a live shell survives picker and project switches with separate verifiable
     expect(bVerify, JSON.stringify(bVerify)).toMatchObject({ ok: true })
     await page.getByTestId('titlebar-leave-project').click()
     await page.getByRole('button', { name: 'Stop recording and leave', exact: true }).click()
-    await page.getByText('rotation-A', { exact: true }).dblclick()
+    await page.getByText('rotation-A', { exact: true }).click()
     await openView(page, 'terminal')
     const aRows = await page.evaluate(async () => window.redlog.events.query({ agentType: 'shell', limit: -1 }))
     const aEnd = aRows.find(e => e.data.subtype === 'session_end' && e.data.reason === 'project-switched')!
@@ -85,11 +84,13 @@ test('a live shell survives picker and project switches with separate verifiable
     expect(bBytes).not.toMatch(/A-only|picker-only/)
     expect(await page.evaluate(async () => (await window.redlog.terminal.list())[0].pid)).toBe(pane.pid)
     await expect(page.locator('.xterm-screen')).toBeVisible()
-    await page.getByRole('button', { name: 'Search buffer', exact: true }).click()
+    // Find is ⌘F / Ctrl+F; the strip has no find button.
+    await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+f`)
     const search = page.getByPlaceholder('Search terminal buffer… Enter = next, Shift+Enter = previous', { exact: true })
     await search.fill('OLD_SCROLL_SENTINEL'); await search.press('Enter')
     await expect.poll(() => page.locator('.xterm-screen').innerText()).toContain('OLD_SCROLL_SENTINEL')
-    await page.getByRole('button', { name: 'Search buffer', exact: true }).click()
+    await search.press('Escape')
+    await expect(search).toHaveCount(0)
     await (await app.browserWindow(page)).evaluate(window => window.focus())
     await page.locator('.xterm-viewport').evaluate(element => { element.scrollTop = element.scrollHeight })
     await page.locator('.xterm-helper-textarea').focus()

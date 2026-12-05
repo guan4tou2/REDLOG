@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import {
-  classifyCommand, compileClassPolicy, CLASS_FILE_MAX_BYTES,
+  classifyCommand, compileClassPolicy, programName, CLASS_FILE_MAX_BYTES,
   type CommandClass, type CompiledClassPolicy, type ShippedClassPolicy
 } from '../src/core/terminal-class'
 import { readClassOverlay } from '../src/core/terminal-enrollment'
@@ -1392,5 +1392,18 @@ describe('a hand-edited overlay that is not what `redlog class` writes', () => {
     for (const value of [null, undefined, [], 'x', 7, true]) {
       expect(compileClassPolicy(value), String(value)).toEqual(defaults)
     }
+  })
+})
+
+describe('programName', () => {
+  it('is the basename of the program, past the wrappers command-class.json lists', () => {
+    expect(programName(['/usr/bin/ls', '-la'])).toBe('ls')
+    expect(programName(['sudo', 'vim', 'x'])).toBe('vim')
+    expect(programName(['proxychains', 'nmap', '-sV', 'x'])).toBe('nmap')
+  })
+
+  it('is empty when there is no program', () => {
+    expect(programName([])).toBe('')
+    expect(programName(['sudo'])).toBe('')
   })
 })

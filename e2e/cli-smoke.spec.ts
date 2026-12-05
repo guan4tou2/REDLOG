@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject } from './helpers'
+import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, answerPendingViaBridge } from './helpers'
 
 // Smoke coverage for redlog-cli against a live app. The CLI had no automated
 // tests at all before v0.9.4 — `redlog-sign` was the only covered binary —
@@ -42,6 +42,10 @@ test('redlog-cli smoke against a live app', async () => {
   })
   await page.waitForTimeout(300)
 
+  // The API and the CLI deliver only what the operator has answered for (Spec
+  // 077 FR-112). Answer first, as an operator does, so they read the seeded row.
+  await answerPendingViaBridge(page, { format: 'json' })
+
   // `events` has no --json flag; pull the id straight off the REST API.
   const listed = await fetch(`http://127.0.0.1:${port}/api/events?agent_type=shell&limit=5`, {
     headers: { authorization: `Bearer ${token}` }
@@ -52,7 +56,7 @@ test('redlog-cli smoke against a live app', async () => {
     ['whoami', ['whoami']],
     ['status', ['status']],
     ['health', ['health']],
-    ['mark', ['mark', 'release-check', '--severity', 'info']],
+    ['mark', ['mark', 'release-check']],
     ['log', ['log', 'terminal', '--data', '{"subtype":"note","command":"cli-test"}']],
     ['search', ['search', 'release-check']],
     ['recording pause', ['recording', 'pause']],
@@ -81,6 +85,7 @@ test('redlog-cli smoke against a live app', async () => {
   // `replay` is the one command that needs a real built-in terminal session
   // (it slices stdout out of that session's .cast), so it is checked for the
   // right refusal rather than success.
+  await answerPendingViaBridge(page, { format: 'json' }) // rows the steps above posted
   const replay = run(shellId ? ['replay', shellId] : ['replay', 'MISSING-ID'])
   expect(replay.out, 'replay should refuse a non-builtin-terminal event by name')
     .toContain('not a builtin-terminal command_end event')

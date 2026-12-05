@@ -231,6 +231,50 @@ describe('project recording rotation without killing the pane', () => {
     expect(fs.readFileSync(end.castPath, 'utf8')).toContain('recording-resumed')
   })
 
+  // A tab adopted after the operator leaves the Terminal page and comes back
+  // has no event handler of its own, so the main process is what remembers
+  // what the pane last did (2026-12-02).
+  it('remembers a pane\'s last exit, directory and running command for a re-attached tab', () => {
+    spawnTerminal('pane', 80, 24)
+    const send = (subtype: string, extra: Record<string, unknown>): void => {
+      ingestEvent('shell', { source: 'builtin-terminal', terminalId: 'pane', subtype, command_id: 'c1', ...extra }, { engagementId: 'A', operatorId: 'operator' })
+    }
+    send('command_start', { command: '  sleep 30  ' })
+    expect(listTerminals()[0]).toMatchObject({ running: 'sleep 30' })
+    send('command_end', { command: 'sleep 30', exit_code: 130, cwd: '/home/op/acme' })
+    expect(listTerminals()[0]).toMatchObject({ lastExit: 130, cwdFull: '/home/op/acme' })
+    expect(listTerminals()[0].running).toBeUndefined()
+    // A start with no text names nothing, so no command reads as running.
+    send('command_start', { command: '   ' })
+    expect(listTerminals()[0].running).toBeUndefined()
+    // A boundary ends the command; it carries neither an exit code nor a directory.
+    send('command_boundary', { command: '   ' })
+    expect(listTerminals()[0]).toMatchObject({ lastExit: 130, cwdFull: '/home/op/acme' })
+    expect(listTerminals()[0].running).toBeUndefined()
+    // An end that reports no directory keeps the one already known.
+    send('command_end', { command: 'id', exit_code: 0, cwd: '' })
+    expect(listTerminals()[0]).toMatchObject({ lastExit: 0, cwdFull: '/home/op/acme' })
+    // An end replaces the exit code, with nothing when it carries none: the
+    // live tab drops its badge then, so the remembered state must too, or a
+    // re-attached tab shows a badge for a command that is not the last one.
+    send('command_end', { command: 'false', exit_code: 1 })
+    expect(listTerminals()[0].lastExit).toBe(1)
+    send('command_end', { command: 'true' })
+    expect(listTerminals()[0].lastExit).toBeUndefined()
+    expect('lastExit' in listTerminals()[0]).toBe(false)
+    expect(listTerminals()[0].cwdFull).toBe('/home/op/acme')
+    // A pause forgets what was running: main drops the command_end that would
+    // have cleared it, and the renderer's tab clears it when it is told the
+    // pane is paused. Without the same rule here a re-attached tab would claim
+    // a command the pane finished while paused.
+    send('command_start', { command: 'nmap -sV 10.0.0.1' })
+    expect(listTerminals()[0].running).toBe('nmap -sV 10.0.0.1')
+    eventBus.pause('ui')
+    expect(listTerminals()[0].running).toBeUndefined()
+    eventBus.resume('ui')
+    expect(listTerminals()[0].running).toBeUndefined()
+  })
+
   it('writes under the operator the project has now, not the one it had when configured', () => {
     // The context's operator changes while the project stays open (Settings).
     createOperator({ id: 'operator-2', name: 'Second', token: generateToken() })

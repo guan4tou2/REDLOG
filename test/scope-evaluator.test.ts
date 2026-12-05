@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluateScope, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
+import { classifyScope, evaluateScope, hostGroupOf, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
 
 describe('normalizeSubject', () => {
   it('lowercases', () => {
@@ -248,5 +248,143 @@ describe('evaluateScope', () => {
   it('case does not change decision', () => {
     const p = policy(['example.com', '10.0.0.0/24'])
     expect(evaluateScope('EXAMPLE.COM', p).status).toBe(evaluateScope('example.com', p).status)
+  })
+})
+
+// D40 (#868): an operator who allows `127.0.0.1` and then runs
+// `curl http://localhost:8443` was told the request was out of scope, because
+// the classifier compared text. One machine answers to all three names.
+describe('loopback: 127.0.0.1, localhost and ::1 are one machine', () => {
+  const policy = (targets: string[], excludeTargets: string[] = []) =>
+    ({ targets, excludeTargets })
+  const LOOPBACK = ['127.0.0.1', 'localhost', '::1'] as const
+
+  // Point 2: a subject in the loopback set matches when any member matches the
+  // pattern by the ordinary rules, so a CIDR that contains 127.0.0.1 or ::1
+  // covers the name too.
+  const inScope: Array<{ pattern: string; subjects: string[] }> = [
+    { pattern: '127.0.0.1', subjects: ['localhost', 'http://localhost:8443/x', '[::1]:8080', '::1'] },
+    { pattern: 'localhost', subjects: ['127.0.0.1', '::1'] },
+    { pattern: '::1', subjects: ['127.0.0.1', 'localhost'] },
+    { pattern: '127.0.0.0/8', subjects: ['localhost', '::1'] },
+    { pattern: '::/0', subjects: ['localhost', '127.0.0.1'] },
+    { pattern: '::/126', subjects: ['localhost', '127.0.0.1'] }
+  ]
+
+  for (const { pattern, subjects } of inScope) {
+    for (const subject of subjects) {
+      it(`matchPattern(${JSON.stringify(subject)}, ${JSON.stringify(pattern)})`, () => {
+        expect(matchPattern(subject, pattern)).toBe(true)
+      })
+
+      it(`classifyScope(${JSON.stringify(subject)}) against ${JSON.stringify(pattern)}`, () => {
+        expect(classifyScope(subject, policy([pattern]))).toEqual({
+          status: 'in-scope', distance: 'in_scope', matchedBy: pattern
+        })
+      })
+    }
+  }
+
+  it('keeps 127.0.0.2 in scope through the CIDR alone', () => {
+    expect(matchPattern('127.0.0.2', '127.0.0.0/8')).toBe(true)
+    expect(classifyScope('127.0.0.2', policy(['127.0.0.0/8'])).status).toBe('in-scope')
+  })
+
+  // Point 1: nothing else joins the set, however close it looks.
+  it('does not widen the set to the rest of 127.0.0.0/8 or to localhost-like names', () => {
+    const nonMembers = ['127.0.0.2', '127.0.0.0', '127.1.2.3', '0.0.0.0', 'foo.localhost', 'localhost.localdomain']
+    for (const subject of nonMembers) {
+      expect({ subject, match: matchPattern(subject, '127.0.0.1') })
+        .toEqual({ subject, match: false })
+      expect({ subject, status: classifyScope(subject, policy(['127.0.0.1'])).status })
+        .toEqual({ subject, status: 'out-of-scope' })
+    }
+  })
+
+  it('reads every spelling of the IPv6 loopback as the same machine', () => {
+    for (const subject of ['0:0:0:0:0:0:0:1', '0000:0000:0000:0000:0000:0000:0000:0001']) {
+      expect({ subject, match: matchPattern(subject, '127.0.0.1') }).toEqual({ subject, match: true })
+      expect({ subject, status: classifyScope(subject, policy(['localhost'])).status })
+        .toEqual({ subject, status: 'in-scope' })
+    }
+  })
+
+  // Point 2, exclusion half: excluding any one member excludes all three, and
+  // exclusion still wins over inclusion.
+  it('excluding any one member excludes all three', () => {
+    for (const ex of LOOPBACK) {
+      for (const subject of ['127.0.0.1', 'localhost', '::1', 'http://localhost']) {
+        expect({ ex, subject, ...classifyScope(subject, policy(['10.0.0.0/8', 'localhost'], [ex])) })
+          .toEqual({ ex, subject, status: 'excluded', distance: 'excluded', matchedBy: ex })
+      }
+    }
+  })
+
+  it('an exclusion of 127.0.0.1 excludes http://localhost', () => {
+    expect(classifyScope('http://localhost', policy(['10.0.0.0/8', 'localhost'], ['127.0.0.1'])))
+      .toEqual({ status: 'excluded', distance: 'excluded', matchedBy: '127.0.0.1' })
+  })
+
+  it('no scope configured is unchanged', () => {
+    for (const subject of LOOPBACK) {
+      expect({ subject, ...classifyScope(subject, policy([], [])) })
+        .toEqual({ subject, status: 'no-scope', distance: 'in_scope' })
+    }
+  })
+
+  // Point 2, in full: three spellings, each written as the pattern.
+  it('all nine spelling pairs match', () => {
+    for (const subject of LOOPBACK) {
+      for (const pattern of LOOPBACK) {
+        expect({ subject, pattern, match: matchPattern(subject, pattern) })
+          .toEqual({ subject, pattern, match: true })
+      }
+    }
+  })
+
+  // Point 5: delivery reads the same decision, so a host that is now in scope is
+  // delivered. The control line keeps the assertion from passing because
+  // everything is in scope.
+  it('places localhost in scope when 127.0.0.1 is in scope', () => {
+    const scope = { targets: ['127.0.0.1'], excludeTargets: [] }
+    expect(classifyScope('localhost', scope).distance).toBe('in_scope')
+    expect(classifyScope('example.com', scope).distance).not.toBe('in_scope')
+  })
+})
+
+describe('hostGroupOf', () => {
+  it('groups an IPv4 address by its /24', () => {
+    expect(hostGroupOf('10.0.0.5')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('10.0.0.77')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('10.0.1.5')).toBe('10.0.1.0/24')
+  })
+
+  it('groups an IPv6 address by its /64, in lowercase without leading zeros', () => {
+    expect(hostGroupOf('2001:DB8:0:1::5')).toBe('2001:db8:0:1::/64')
+    expect(hostGroupOf('2001:0db8:0000:0001:0000:0000:0000:0005')).toBe('2001:db8:0:1::/64')
+    expect(hostGroupOf('::1')).toBe('0:0:0:0::/64')
+  })
+
+  it('groups a name by its registrable domain', () => {
+    expect(hostGroupOf('dev.target.com')).toBe('target.com')
+    expect(hostGroupOf('a.target.co.uk')).toBe('target.co.uk')
+    expect(hostGroupOf('target.com')).toBe('target.com')
+  })
+
+  it('reads raw input: a URL, a port, a bracketed address', () => {
+    expect(hostGroupOf('https://dev.target.com:8443/x')).toBe('target.com')
+    expect(hostGroupOf('10.0.0.5:80')).toBe('10.0.0.0/24')
+    expect(hostGroupOf('[2001:db8:0:1::5]:443')).toBe('2001:db8:0:1::/64')
+  })
+
+  it('keeps an empty string empty', () => {
+    expect(hostGroupOf('')).toBe('')
+  })
+
+  it('leaves what is neither an address nor a name as it is: a range, an address list', () => {
+    expect(hostGroupOf('10.0.0.0/16')).toBe('10.0.0.0/16')
+    expect(hostGroupOf('10.0.0.1-10')).toBe('10.0.0.1-10')
+    expect(hostGroupOf('2001:db8::/32')).toBe('2001:db8::/32')
+    expect(hostGroupOf('1.2.3')).toBe('1.2.3')
   })
 })

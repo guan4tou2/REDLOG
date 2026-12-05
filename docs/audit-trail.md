@@ -61,7 +61,7 @@ Each anchor row has a status:
 
 The hourly loop retries any failed head at the next tick. Manual retry:
 
-- UI: Settings ▸ Data ▸ **Timeline Integrity** ▸ **Anchor now**.
+- UI: the Evidence page ▸ the verification line's **Details** ▸ **Anchor now**.
 - CLI: `redlog-cli chain anchor` (and `redlog-cli chain status` / `chain verify` / `chain anchors`).
 - REST: `POST /api/anchors`.
 
@@ -168,13 +168,14 @@ recipient *can* check is set out next.
 
 A bundle is handed to a third party, who runs the `redlog-verify.py` inside it
 (or `verify.sh` / `verify.cmd`). The app applies the same rules to every bundle
-it writes before handing it over, and to the project's own chain in Settings ▸
-Integrity. The rules live in one place —
+it writes before handing it over, and to the project's own chain on the
+Evidence page (Verify). The rules live in one place —
 [src/core/evidence-rules.ts](../src/core/evidence-rules.ts), applied by
 [src/core/bundle-verify.ts](../src/core/bundle-verify.ts) and ported to
 [tools/redlog-verify.py](../tools/redlog-verify.py) — and
 `test/evidence-vectors.test.ts` runs both verifiers over the same tampered
-bundles and requires the same verdict.
+bundles and compares their verdicts. The standalone script uses its built-in
+Ed25519 verifier when the optional `cryptography` package is unavailable.
 
 ### What each part of a bundle is checked against
 
@@ -208,7 +209,8 @@ recomputable by anyone holding the bundle. A file is reported as one of:
 - **differs** — the bytes are not what the event recorded. Always a failure.
 
 Layer-4 sanitizing and scope masking change **rows**, never attachment bytes:
-a masked row is listed in `evidence.transformedEventIds`, its body references
+a masked row (its bodies, `params`, header, cookie and query values replaced by
+the marker) is listed in `evidence.transformedEventIds`, its body references
 are dropped (so the body is not referenced and not shipped), and screenshots
 of out-of-scope targets are left out and declared. No attachment is ever
 substituted by policy, so there is nothing for the verifier to excuse.
@@ -225,6 +227,7 @@ row written by the exporting app for this export. Its `data`:
 | `events.count`, `events.headHash` | how many rows precede it in `events.jsonl` and the last one's hash |
 | `events.bytes`, `events.sha256` | the exact bytes of `events.jsonl` before the seal line |
 | `manifestSha256` | sha256 of the canonical JSON (keys sorted, as the chain hashes rows) of `manifest.json` **without** its `seal` block and **without** the `events.jsonl` entry of `files` |
+| `delivery` (optional) | the delivery record (Spec 077 FR-113): what the export was worked out from (`basis`) and what left and what was held back (`result`). Every bundle carries it, with `v` 1, `format` `bundle` and the seal's own `exportId`: one the Export menu plans with `destination` `folder`, the direct bundle of `POST /api/export/bundle` (and `redlog-cli export bundle`, which calls it) with `api`. A verifier that does not understand `delivery.v` does not check the seal; one that finds another `exportId` or format in it reports a seal mismatch |
 
 **Circularity.** The seal is inside the bundle it describes, so it cannot
 commit to the two things written after it: its own line in `events.jsonl`, and
@@ -236,8 +239,16 @@ kind and transformed ids, the export plan, scope policy counts — is in
 `manifestSha256`. Rows appended after the seal make it no longer the last line,
 which fails.
 
-**Where it is written.** The seal is the one chained row an export writes,
-and only main writes the chain. In-process (`exportBundle` on main) it is
+**Where it is written.** The seal is the one chained row a bundle export writes,
+and only main writes the chain. (A json, ndjson, timeline or HAR export from the
+Export menu writes one `system.export_sealed` row too, with `exportId`,
+`description` and a `delivery` that carries `result.artifactSha256`, the digest
+of the file it published, and none of the bundle fields; no bundle verifier reads
+it. It is written before the file is published, and a publication that then fails
+leaves it. `GET /api/export/har` writes the same row, `destination` `api`, for
+every HAR it answers with, before it sends it: the digest is of the bytes sent.
+The API reads — events, search, a body, a replay — write nothing to the chain;
+their answers carry `delivery`'s `basis` and `result` instead.) In-process (`exportBundle` on main) it is
 inserted directly. In the export worker — the Export menu's planned bundle and
 `POST /api/export/bundle`'s third stage alike — the worker's database is
 read-only and its read transaction cannot see new rows, so the worker asks main
@@ -260,24 +271,26 @@ included.
 is reported `NOT SEALED`; that is a statement, not a failure, unless the
 recipient passes `--require-seal`. The app's own reading follows the same rule.
 
-**Fails closed.** A version 4 verifier refuses (exit 2), and reports nothing as
-verified, on a bundle version newer than it knows, a top-level manifest field
-it does not know, or a seal of an unknown `sealVersion` or with unknown fields.
+**Fails closed.** A version 4 verifier reports an unavailable check for a newer bundle version,
+a top-level manifest field it does not know, or a seal with an unknown
+`sealVersion` or unknown fields. It still checks any supported evidence.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | verified within the stated scope (read the report's limits) |
-| 1 | the chain, a signature, the chain head, a non-attachment file or the logged digest failed; or signing is in use and a row is unsigned or uncheckable |
-| 2 | malformed, or not understood (see above) |
+| 1 | the chain, a signature, the chain head, a non-attachment file or the logged digest failed, evidence is missing or malformed, or signing was in use and a row lacks a signature or a signer key |
+| 2 | malformed bundle metadata (`MALFORMED BUNDLE`), or an unavailable check (`CANNOT CHECK`) because of the environment, an input read error, an unsupported format, or usage |
 | 3 | consistent but nothing is signed (`--hash-only` accepts this as 0) |
 | 4 | an attachment differs from its capture digest, or is absent without a declaration (above) |
 | 5 | not what its export sealed, or a v4 bundle without its seal, or `--require-seal` on an unsealed one |
 
-When several apply: 2, 1, 4, 5, then 3. `--hash-only` never accepts 4 or 5.
+Reportable outcomes take precedence in this order: 1, 4, 5, 2, 3.
+`--hash-only` also relaxes unsigned rows and missing keys. The app still
+reports missing signer keys as `failed` and unsupported formats as `malformed`. In a signed bundle, unreadable `operators.json` prevents authentication and exits 1.
 
-### The app's own walk (Settings ▸ Integrity)
+### The app's own walk (the Evidence page's Verify)
 
 It walks the project database rather than a bundle and now judges signatures
 as the bundle verifiers do. Before this it differed in four ways, all closed:

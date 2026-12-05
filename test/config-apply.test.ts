@@ -1,3 +1,4 @@
+import { selectedTargetOf } from '../src/main/ipc/target-context'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { DEFAULT_CONFIG, type RedLogConfig } from '../src/core/config'
 import {
@@ -22,16 +23,16 @@ const GOLDEN_OPEN = [
   'showWifiName', 'screenshotAgent.configure', 'hook:resetProjectCaches', 'alertRuntime.resetOnProjectSwitch',
   'alertRuntime.configure', 'lootDetector.configure', 'configureCaptureHealth', 'configureRedaction', 'hook:loadPlugins',
   'setVpnAdapters', 'configureTerminal', 'hook:wireTerminalIngest', 'configureIngest', 'hook:startProjectServices',
-  'configureClipboardMonitor', 'startClipboardMonitor', 'configureFileWatcher', 'configureConnectionMonitor',
-  'configurePowershellTranscript', 'configureProcessMonitor', 'configureAgentTailer', 'configureClipboardMonitor',
+  'configureFileWatcher', 'configureConnectionMonitor',
+  'configurePowershellTranscript', 'configureProcessMonitor', 'configureAgentTailer',
   'configureFileWatcher', 'configureConnectionMonitor', 'configureProcessMonitor', 'configurePowershellTranscript',
   'configureAgentTailer'
 ]
 const GOLDEN_SAVE = [
-  'configureIngest', 'logConfigDiff', 'showWifiName', 'publishLink', 'broadcastIPStatus', 'alertRuntime.configure',
+  'logConfigDiff', 'showWifiName', 'publishLink', 'broadcastIPStatus', 'alertRuntime.configure',
   'screenshotAgent.configure', 'configureCaptureHealth', 'stopManagedHttpCapture', 'startManagedHttpCapture',
-  'scheduleScopeRecompute', 'configureTerminal', 'lootDetector.configure', 'configureClipboardMonitor',
-  'configureFileWatcher', 'configureConnectionMonitor', 'configureProcessMonitor', 'configureClipboardMonitor',
+  'scheduleScopeRecompute', 'configureTerminal', 'lootDetector.configure',
+  'configureFileWatcher', 'configureConnectionMonitor', 'configureProcessMonitor',
   'configureFileWatcher', 'configureConnectionMonitor', 'configureProcessMonitor', 'configurePowershellTranscript',
   'configureAgentTailer', 'configureRedaction', 'setVpnAdapters'
 ]
@@ -39,7 +40,7 @@ const GOLDEN_SAVE = [
 /** Calls that start, stop or restart a capture source (or re-arm the IP
  *  lookup timer / the screenshot interval). */
 const CAPTURE_CALLS = new Set([
-  'configureClipboardMonitor', 'startClipboardMonitor', 'configureFileWatcher', 'configureConnectionMonitor',
+  'configureFileWatcher', 'configureConnectionMonitor',
   'configureProcessMonitor', 'configurePowershellTranscript', 'configureAgentTailer',
   'stopManagedHttpCapture', 'startManagedHttpCapture', 'screenshotAgent.configure', 'alertRuntime.configure'
 ])
@@ -74,6 +75,10 @@ function harness(): { deps: ConfigApplyDeps; log: string[]; args: Array<[string,
     screenshotConfigure: rec('screenshotAgent.configure'),
     alertResetOnProjectSwitch: rec('alertRuntime.resetOnProjectSwitch'),
     alertConfigure: (c, _i, t) => { log.push('alertRuntime.configure'); args.push(['alertRuntime.configure', t]) },
+    recordAirgap: rec('recordAirgap'),
+    setUpdaterAirgap: (on) => { log.push(`setUpdaterAirgap:${on}`) },
+    startOutboundLoops: rec('startOutboundLoops'),
+    stopOutboundLoops: rec('stopOutboundLoops'),
     lootConfigure: rec('lootDetector.configure'),
     configureCaptureHealth: rec('configureCaptureHealth'),
     configureRedaction: rec('configureRedaction'),
@@ -81,8 +86,6 @@ function harness(): { deps: ConfigApplyDeps; log: string[]; args: Array<[string,
     configureTerminal: rec('configureTerminal'),
     ingestCollaborators: () => ({ collaborators: true }),
     configureIngest: rec('configureIngest'),
-    configureClipboardMonitor: rec('configureClipboardMonitor'),
-    startClipboardMonitor: rec('startClipboardMonitor'),
     configureFileWatcher: rec('configureFileWatcher'),
     configureConnectionMonitor: rec('configureConnectionMonitor'),
     configurePowershellTranscript: rec('configurePowershellTranscript'),
@@ -123,29 +126,29 @@ describe('config apply plan: the dependency map', () => {
     ['personal domains', (c) => { c.scope.personalDomains = ['me.test'] }, []],
     ['route terminals through the proxy', (c) => { c.httpCapture.routeTerminals = true }, []],
     ['the legacy HUD block', (c) => { (c as unknown as { overlay: unknown }).overlay = { autoShow: false } }, []],
-    ['clipboard poll interval', (c) => { c.clipboard.pollMs = 900 }, ['clipboardOptions']],
     ['connection monitor poll', (c) => { c.connectionMonitor = { pollMs: 5000 } }, ['connectionMonitorOptions']],
     ['process monitor ignore list', (c) => { c.processMonitor = { pollMs: 500, ignoreCommands: ['ls'] } }, ['processMonitorOptions']],
     ['file watcher paths', (c) => { c.fileWatcher = { watchPaths: ['/w'], ignorePatterns: [] } }, ['fileWatcherOptions']],
-    ['the host monitors pack', (c) => { c.packs!.hostMonitors = true }, ['packClipboard', 'packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor']],
+    ['the host monitors pack', (c) => { c.packs!.hostMonitors = true }, ['packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor']],
     ['one pack member', (c) => { c.packMembers = { processMonitor: false } }, ['packProcessMonitor']],
     ['the Windows output pack', (c) => { c.packs!.windowsOutput = true }, ['packPowershellTranscript']],
     ['an AI source', (c) => { c.agentTailer = { sources: { 'claude-code': { enabled: true } } } }, ['agentTailer']],
     ['agent thinking blocks', (c) => { c.agentTailer = { emitThinking: true } }, ['agentTailer']],
     ['the proxy port', (c) => { c.httpCapture.port = 7000 }, ['managedProxy']],
     ['the proxy listen address', (c) => { c.httpCapture.listenHost = '0.0.0.0' }, ['managedProxy']],
-    ['screenshot interval', (c) => { c.screenshot.intervalSec = 30 }, ['screenshot']],
+    ['screenshot quality', (c) => { c.screenshot.quality = 70 }, ['screenshot']],
     ['scope targets', (c) => { c.scope.targets = ['t.test'] }, ['alertRuntime', 'scopeRecompute']],
     ['scope file', (c) => { c.scope.scopeFile = '/nope.txt' }, ['alertRuntime', 'scopeRecompute']],
     ['warn on violation', (c) => { c.scope.warnOnViolation = false }, ['alertRuntime', 'scopeRecompute']],
     ['the IP blacklist', (c) => { c.network.blacklist = ['1.2.3.4'] }, ['alertRuntime']],
-    ['air-gap', (c) => { c.network.offline = true }, ['alertRuntime']],
+    ['air-gap', (c) => { c.network.offline = true }, ['alertRuntime', 'airgap']],
     ['the operator name', (c) => { c.operator.name = 'Bob' }, ['alertRuntime']],
     ['show Wi-Fi name', (c) => { c.network.showWifiName = true }, ['wifiName']],
     ['VPN adapters', (c) => { c.network.vpnAdapters = [] }, ['vpnAdapters']],
     ['redaction', (c) => { c.redaction.minLength = 8 }, ['redaction']],
     ['max cast bytes', (c) => { c.terminal.maxCastBytes = 1 }, ['terminal']],
-    ['the current target', (c) => { c.engagement.activeTarget = 't.test' }, ['ingestActiveTarget']]
+    // The selection is read by main when an in-app action writes a row; ingest applies it to nothing.
+    ['the current target', (c) => { c.engagement.activeTarget = 't.test' }, []]
   ]
   for (const [name, mut, expected] of cases) {
     it(`changing ${name} plans exactly ${expected.join(', ') || 'no subsystem'}`, () => {
@@ -195,14 +198,14 @@ describe('config apply plan: the dependency map', () => {
 
   it('plugins and hook exclusions plan what the diff cannot see, and only that', () => {
     expect(steps(planConfigApply(input(cfg()), input(cfg()), 'plugins-changed'))).toEqual(
-      ['packClipboard', 'packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor', 'packPowershellTranscript', 'agentTailer'])
+      ['packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor', 'packPowershellTranscript', 'agentTailer'])
     expect(steps(planConfigApply(input(cfg()), input(cfg()), 'hook-config'))).toEqual(['agentTailer'])
   })
 
-  it('a new project seed plans nothing; the current target plans ingest only', () => {
+  it('a new project seed plans nothing; the current target plans no subsystem but the capture-health snapshot', () => {
     expect(steps(planConfigApply(input(cfg()), input(cfg((c) => { c.scope.targets = ['x'] })), 'create'))).toEqual([])
     expect(steps(planConfigApply(input(cfg()), input(cfg((c) => { c.engagement.activeTarget = 't' })), 'target-context')))
-      .toEqual(['ingestActiveTarget', 'captureHealth'])
+      .toEqual(['captureHealth'])
   })
 
   it('every step has a dependency entry', () => {
@@ -269,17 +272,51 @@ describe('config apply: one path for every entry point', () => {
     expect(h.log.filter((c) => CAPTURE_CALLS.has(c))).toEqual(['stopManagedHttpCapture', 'startManagedHttpCapture'])
   })
 
-  it('turning the host monitors pack on reconfigures its four members and nothing else', () => {
+  // test/airgap-live.test.ts shows the same against the real loops and updater.
+  it('air-gap switched on stops the loops and the update check; off brings back what an open without it starts', () => {
+    const AIRGAP = new Set(['setUpdaterAirgap:true', 'setUpdaterAirgap:false', 'startOutboundLoops', 'stopOutboundLoops'])
+    const off = cfg()
+    const on = cfg((c) => { c.network.offline = true })
+    openWith(off)
+    h.log.length = 0
+    const records = (): unknown[] => h.args.filter(([name]) => name === 'recordAirgap').map(([, data]) => data)
+    const plan = applier.apply({ reason: 'save', identity: open, next: on, diskPrev: off })
+    expect(plan?.entries).toContainEqual({ step: 'airgap' })
+    expect(h.log.filter((c) => AIRGAP.has(c))).toEqual(['stopOutboundLoops', 'setUpdaterAirgap:true'])
+    expect(records()).toEqual([{ subtype: 'opsec_airgap', enabled: true, description: 'Air-gap ON — no outbound anchoring / NTP / update / IP lookup' }])
+
+
+    // A save that plans every step but leaves air-gap where it was restarts nothing.
+    h.log.length = 0
+    save(on, cfg((c) => { c.network.offline = true; (c as unknown as Record<string, unknown>).brandNew = 1 }))
+    expect(h.log.filter((c) => AIRGAP.has(c))).toEqual([])
+    expect(records()).toHaveLength(1)
+
+    h.log.length = 0
+    save(on, off)
+    expect(h.log.filter((c) => AIRGAP.has(c))).toEqual(['setUpdaterAirgap:false', 'startOutboundLoops'])
+    expect(records()).toHaveLength(2)
+    expect(records()[1]).toEqual({ subtype: 'opsec_airgap', enabled: false, description: 'Air-gap OFF' })
+  })
+
+  it('turning the host monitors pack on reconfigures its three members and nothing else', () => {
     const before = cfg()
     openWith(before)
     h.log.length = 0
     h.args.length = 0
     save(before, cfg((c) => { c.packs!.hostMonitors = true }))
     expect(h.log.filter((c) => CAPTURE_CALLS.has(c)).sort()).toEqual(
-      ['configureClipboardMonitor', 'configureConnectionMonitor', 'configureFileWatcher', 'configureProcessMonitor'])
-    // The clipboard is opt-in inside the pack: reconfigured, but still off.
-    expect(h.args.find(([n]) => n === 'configureClipboardMonitor')?.[1]).toEqual({ enabled: false })
+      ['configureConnectionMonitor', 'configureFileWatcher', 'configureProcessMonitor'])
     expect(h.args.find(([n]) => n === 'configureProcessMonitor')?.[1]).toEqual({ enabled: true })
+  })
+
+  // Ruling 7 (2026-11-12): no timed capture, no capture on command end. A
+  // project file written before still carries the keys; they are read and
+  // ignored — the screenshot agent is handed the quality and nothing else.
+  it('hands the screenshot agent only the quality, whatever an old file still carries', () => {
+    h.args.length = 0
+    openWith(cfg((c) => { Object.assign(c.screenshot, { quality: 70, intervalSec: 30, captureOnCommand: true, diffThreshold: 12 }) }))
+    expect(h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1]).toEqual({ identity: open, quality: 70 })
   })
 
   it('the scope recompute and audit describe the change from the file as it was', () => {
@@ -296,10 +333,10 @@ describe('config apply: one path for every entry point', () => {
   it('plans against what was last applied, not against the file', () => {
     const before = cfg()
     openWith(before)
-    save(before, cfg((c) => { c.clipboard.pollMs = 700 }))
+    save(before, cfg((c) => { c.connectionMonitor = { pollMs: 700 } }))
     h.log.length = 0
     // The same edit arriving again (a re-sent autosave) changes nothing applied.
-    save(cfg(), cfg((c) => { c.clipboard.pollMs = 700 }))
+    save(cfg(), cfg((c) => { c.connectionMonitor = { pollMs: 700 } }))
     expect(h.log.filter((c) => CAPTURE_CALLS.has(c))).toEqual([])
   })
 
@@ -358,7 +395,7 @@ describe('config apply: one path for every entry point', () => {
       const inner = h.deps.lootConfigure
       h.deps.lootConfigure = (opts) => {
         inner(opts)
-        applier.apply({ reason: 'save', identity: open, next: cfg((c) => { c.clipboard.pollMs = 1 }), diskPrev: before })
+        applier.apply({ reason: 'save', identity: open, next: cfg((c) => { c.connectionMonitor = { pollMs: 1 } }), diskPrev: before })
         // The operator switches project while this apply is running.
         h.current.delete(1)
         h.current.add(2)
@@ -367,7 +404,7 @@ describe('config apply: one path for every entry point', () => {
       // vpnAdapters comes after the loot detector: it must not have run.
       expect(h.log).not.toContain('setVpnAdapters')
       // The queued save belonged to the old project.
-      expect(h.log).not.toContain('configureClipboardMonitor')
+      expect(h.log).not.toContain('configureConnectionMonitor')
       // And what was "applied" is not recorded as this save.
       expect(applier.applied()?.input.config.loot?.disabledRules).toEqual(DEFAULT_CONFIG.loot!.disabledRules)
     })
@@ -376,12 +413,12 @@ describe('config apply: one path for every entry point', () => {
       openWith(cfg())
       h.current.delete(1)
       h.log.length = 0
-      expect(applier.apply({ reason: 'save', identity: open, next: cfg((c) => { c.clipboard.pollMs = 2 }), diskPrev: cfg() })).toBeNull()
+      expect(applier.apply({ reason: 'save', identity: open, next: cfg((c) => { c.connectionMonitor = { pollMs: 2 } }), diskPrev: cfg() })).toBeNull()
       expect(h.log).toEqual([])
     })
 
     it('after a close the next project starts from nothing applied', () => {
-      openWith(cfg((c) => { c.clipboard.pollMs = 3 }))
+      openWith(cfg((c) => { c.connectionMonitor = { pollMs: 3 } }))
       applier.reset()
       expect(applier.applied()).toBeNull()
       h.current.clear()
@@ -392,5 +429,65 @@ describe('config apply: one path for every entry point', () => {
       expect(h.log).toEqual(GOLDEN_OPEN)
       expect(applier.applied()?.generation).toBe(2)
     })
+  })
+})
+
+// Spec 071: in-app actions take the operator's selection from the config last
+// applied to the open project (main/index.ts `selectedTarget`), not from the file.
+describe('the selected target, from the applied config', () => {
+  let h: ReturnType<typeof harness>
+  let applier: ConfigApplier
+  const withTarget = (t: string | null): RedLogConfig => cfg((c) => { c.engagement.activeTarget = t })
+  /** What main's `selectedTarget()` answers, for the project `current` is. */
+  const selected = (current: ProjectContext | null): string | null => selectedTargetOf(current, applier.applied())
+  beforeEach(() => {
+    h = harness()
+    applier = createConfigApplier(h.deps)
+  })
+
+  it('nothing applied (no project, or inside an open): none', () => {
+    const a = h.ctx(1)
+    h.current.add(1)
+    expect(selected(null)).toBeNull()
+    expect(selected(a)).toBeNull()
+  })
+
+  it('after the open, the selection the project opened with', () => {
+    const a = h.ctx(1)
+    h.current.add(1)
+    applier.apply({ reason: 'open', identity: a, next: withTarget('10.0.0.5'), hooks: HOOKS(h.log) })
+    expect(selected(a)).toBe('10.0.0.5')
+  })
+
+  it('apply is synchronous: right after a target-context switch returns, the new target; cleared, none', () => {
+    const a = h.ctx(1)
+    h.current.add(1)
+    const first = withTarget('10.0.0.5')
+    applier.apply({ reason: 'open', identity: a, next: first, hooks: HOOKS(h.log) })
+    applier.apply({ reason: 'target-context', identity: a, next: withTarget('10.0.0.9'), diskPrev: first })
+    expect(selected(a)).toBe('10.0.0.9')
+    applier.apply({ reason: 'target-context', identity: a, next: withTarget(null), diskPrev: first })
+    expect(selected(a)).toBeNull()
+  })
+
+  it('a config applied for a previous project is never used', () => {
+    const a = h.ctx(1), b = h.ctx(2)
+    h.current.add(1)
+    applier.apply({ reason: 'open', identity: a, next: withTarget('10.0.0.5'), hooks: HOOKS(h.log) })
+    // The next project is current but its open has not applied yet.
+    h.current.delete(1); h.current.add(2)
+    expect(selected(b)).toBeNull()
+    // Closed: forgotten.
+    h.current.delete(2)
+    applier.reset()
+    expect(selected(b)).toBeNull()
+  })
+
+  it('a switch refused because its project is no longer current changes nothing', () => {
+    const a = h.ctx(1), b = h.ctx(2)
+    h.current.add(2)
+    applier.apply({ reason: 'open', identity: b, next: withTarget('b.example'), hooks: HOOKS(h.log) })
+    expect(applier.apply({ reason: 'target-context', identity: a, next: withTarget('a.example'), diskPrev: withTarget(null) })).toBeNull()
+    expect(selected(b)).toBe('b.example')
   })
 })

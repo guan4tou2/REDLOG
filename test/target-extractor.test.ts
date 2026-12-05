@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest'
 import {
   registerTargetExtractors, unregisterTargetExtractors,
-  extractTargetWithProvenance, _listExternalTargetExtractors
+  extractTargetWithProvenance, firstSimpleCommand, _listExternalTargetExtractors
 } from '../src/core/target-extractor'
 import { loadBuiltinTargetExtractors, unloadBuiltinTargetExtractors } from './helpers/builtin-extractors'
 
@@ -262,5 +262,158 @@ describe('E1: plugins can use a named strategy, not just a regex', () => {
     const n = registerTargetExtractors('p1', [{ cmd: '^x\\s', strategy: 'nope' }])
     expect(n.accepted).toBe(0)
     expect(n.rejected[0].reason).toContain('unknown strategy')
+  })
+})
+
+describe('simple command targets (#858)', () => {
+  it.each([
+    ['finds an nmap target after changing directory', 'cd /tmp && nmap -sV 127.0.0.1', '127.0.0.1'],
+    ['finds an SSH target after echo', 'echo done && ssh admin@198.51.100.7', '198.51.100.7'],
+    ['unwraps sudo', 'sudo nmap -sS 10.0.0.9', '10.0.0.9'],
+    ['unwraps sudo with a switch', 'sudo -E nmap -sS 10.0.0.9', '10.0.0.9'],
+    ['unwraps time', 'time nmap 10.0.0.9', '10.0.0.9'],
+    ['ignores the proxy environment assignment', 'HTTPS_PROXY=http://127.0.0.1:8080 curl https://example.com/', 'example.com'],
+    ['ignores an nmap output file after the target', 'nmap 10.0.0.1 -oN scan.txt', '10.0.0.1'],
+    ['does not treat an nmap input file as a target', 'nmap -iL targets.txt', null],
+    ['ignores a spaced redirection', 'nmap 10.0.0.9 > scan.log', '10.0.0.9'],
+    ['ignores a pipeline output file', 'nmap 10.0.0.9 | tee out.txt', '10.0.0.9'],
+    ['ignores a file read in the next command', 'nmap 10.0.0.9; cat scan.txt', '10.0.0.9'],
+    ['ignores an SSH key file', 'ssh -i key.pem target.example.com', 'target.example.com'],
+    ['ignores a curl output file', 'curl -o page.html example.com', 'example.com'],
+    ['does not expand a loop variable', 'for h in a b; do curl http://$h/; done', null],
+    ['does not expand a URL host variable', 'curl http://$TARGET/login', null],
+    ['does not resolve a variable from an assignment', 'TARGET=10.0.0.9 nmap $TARGET', null],
+    ['keeps the target after an nmap output file', 'nmap -oN scan.txt 10.0.0.1', '10.0.0.1'],
+    ['keeps the destination after an SSH key file', 'ssh -i key.pem root@10.0.0.9', '10.0.0.9'],
+    ['keeps the URL after a wget output file', 'wget -O index.html http://example.com/', 'example.com'],
+    ['keeps the hydra target after the password file', 'hydra -l admin -P rockyou.txt 10.0.0.9 ssh', '10.0.0.9'],
+    ['keeps the ping target before echo', 'ping -c 1 10.0.0.9 && echo up', '10.0.0.9'],
+    ['keeps the nmap target after a switch', 'nmap -A target.com', 'target.com'],
+    ['does not treat a listener port as a target', 'nc -lvnp 4444', null],
+    ['does not infer a target for an unknown script', 'python3 exploit.py 10.0.0.9', null],
+    ['does not infer a target for grep', 'grep -r password notes.txt', null],
+    ['keeps a quoted header together', 'curl -H "Host: a.example.com" http://10.0.0.1/', '10.0.0.1'],
+    ['does not split on a quoted semicolon', "echo 'before; nmap wrong.example'; nmap right.example", 'right.example'],
+    ['does not split on a double-quoted semicolon', 'echo "before; nmap wrong.example"; nmap right.example', 'right.example'],
+    ['does not split on an escaped semicolon', 'echo before\\; nmap wrong.example; nmap right.example', 'right.example'],
+    ['does not enter nested command substitutions', 'echo "$(printf "%s" "$(echo x; curl http://wrong.example)")"; nmap right.example', 'right.example'],
+    ['does not enter a backtick substitution', 'echo `echo x; curl http://wrong.example`; nmap right.example', 'right.example'],
+    ['does not enter a substitution containing a URL', 'echo $(curl http://wrong.example)', null],
+    ['uses the first valid target in a pipeline', 'nmap first.example |& curl http://second.example', 'first.example'],
+    ['tries the next segment when a bundled row yields nothing', 'nmap -iL targets.txt || curl http://next.example', 'next.example'],
+    ['keeps the matching bundled row authoritative for its segment', 'sqlmap http://ignored.example; ssh user@next.example', 'next.example'],
+    ['unwraps sudo with an option value', 'sudo -u root nmap 10.0.0.9', '10.0.0.9'],
+    ['unwraps nohup before a background operator', 'nohup nmap 10.0.0.9 &', '10.0.0.9'],
+    ['unwraps nested prefixes after leading redirection', '<in.txt env -u PROXY NAME=value nice -n 5 timeout --signal=TERM 2s sudo -En nmap 10.0.0.9', '10.0.0.9'],
+    ['skips a wrapper segment with an ambiguous option', 'sudo --unknown http://ignored.example; nmap next.example', 'next.example'],
+    ['strips descriptor redirections without splitting', 'nmap 2>&1 <in.txt 10.0.0.9>>scan.log &>out.log', '10.0.0.9'],
+    ['strips the opening parenthesis of a subshell', '(nmap example.com)', 'example.com'],
+    ['finds a command after a newline and reserved word', 'if false\nthen nmap 10.0.0.9; fi', '10.0.0.9'],
+    ['prefers the SSH destination over the jump flag value', 'ssh -J jump.example.com target.example.com', 'target.example.com'],
+    ['prefers a scan target over a DNS flag value', 'nmap --dns-servers 8.8.8.8 target.com', 'target.com'],
+    ['ignores a quoted option file path', 'ssh -i "key dir/example.sh"', null],
+    ['keeps a ccTLD in a possible option value', 'nmap -A example.sh', 'example.sh'],
+    ['does not turn a glob into a literal target by taking a substring', 'nmap *.example.com', null],
+    ['rejects expansion in explicit flag values', 'nikto -h $TARGET; nmap next.example', 'next.example'],
+    ['rejects expansion in the unknown-tool URL fallback', 'tool http://${TARGET}.example/path', null],
+    ['detects the out-of-scope host after cd', 'cd loot && curl http://203.0.113.50/x', '203.0.113.50'],
+    ['keeps the host of a bare browser URL with shell punctuation', 'https://example.com/a;b|c?q=1&next=2', 'example.com']
+  ])('%s', (_name, command, expected) => {
+    expect(extractedHost(command)).toBe(expected)
+  })
+
+  it('bounds how many simple commands it examines', () => {
+    expect(extractedHost('true; '.repeat(31) + 'nmap example.com')).toBe('example.com')
+    expect(extractedHost('true; '.repeat(32) + 'nmap example.com')).toBeNull()
+  })
+
+  it('finishes 10,000 extractions of a 200-character compound command within one second', () => {
+    const suffix = ' && curl http://203.0.113.50/x'
+    const command = 'cd loot && echo '.padEnd(200 - suffix.length, 'a') + suffix
+    let host: string | null = null
+    const start = performance.now()
+    for (let i = 0; i < 10_000; i++) host = extractedHost(command)
+    expect(performance.now() - start).toBeLessThan(1000)
+    expect(host).toBe('203.0.113.50')
+  })
+})
+
+// Found in review of the change above: the same fault (something that is not
+// the target named as the target) in four more places.
+describe('what a command is sent through, signed in as, or reads from is not its target (#858)', () => {
+  it.each([
+    // The operator's own proxy (Burp on 127.0.0.1:8080) is not the target.
+    ['skips the URL of curl -x', 'curl -x http://127.0.0.1:8080 https://target.example.com/login', 'target.example.com'],
+    ['skips the URL of --proxy before a switch', 'curl --proxy http://127.0.0.1:8080 -k https://target.example.com/', 'target.example.com'],
+    ['skips the URL of a trailing -x', 'curl -k https://target.example.com/ -x http://127.0.0.1:8080', 'target.example.com'],
+    ['skips --proxy=URL', 'curl --proxy=http://127.0.0.1:8080 https://target.example.com/', 'target.example.com'],
+    ['skips a proxy given as host:port', 'curl -x 127.0.0.1:8080 -k target.example.com', 'target.example.com'],
+    ['skips http_proxy=URL in an option value', 'wget -e use_proxy=yes -e http_proxy=http://127.0.0.1:8080 http://target.example.com/', 'target.example.com'],
+    ['skips the nmap proxy list', 'nmap --proxies http://127.0.0.1:8080 -Pn 10.0.0.9', '10.0.0.9'],
+    ['names no target when the proxy is the only host', 'curl -x http://127.0.0.1:8080', null],
+    ['still reads a URL that follows a switch', 'curl -k https://target.example.com/', 'target.example.com'],
+    ['still reads --url=URL', 'tool --url=http://target.example.com/', 'target.example.com'],
+    // user:password@ in front of the host.
+    ['reads the host past credentials in the URL', 'curl http://admin:secret@10.0.0.9/admin', '10.0.0.9'],
+    ['reads the host past a user in the URL', 'curl https://admin@target.example.com/', 'target.example.com'],
+    ['is not misled by an @ in the path', 'curl http://target.example.com/users/@me', 'target.example.com'],
+    ['reads -u credentials as credentials', 'curl -u admin:secret http://10.0.0.9/admin', '10.0.0.9'],
+    // Half of a bracketed IPv6 literal is not a target.
+    ['names no target for a bracketed IPv6 URL', 'curl http://[::1]:8080/', null],
+    // More option files.
+    ['does not treat a host list as a target', 'nmap -iL targets.lst', null],
+    ['does not treat a grepable output file as a target', 'nmap -oG scan.gnmap', null],
+    ['does not treat a wordlist path as a target', 'gobuster dir -w /usr/share/wordlists/dirb/common.txt', null],
+    // A here-document feeds the command in front of it.
+    ['reads the command a here-document feeds', 'ssh user@10.0.0.1 <<EOF', '10.0.0.1'],
+    ['does not read a here-document body', 'cat <<EOF\ncurl http://wrong.example/\nEOF', null]
+  ])('%s', (_name, command, expected) => {
+    expect(extractedHost(command)).toBe(expected)
+  })
+})
+
+describe('user extractors on compound commands', () => {
+  afterEach(() => unregisterTargetExtractors('compound-user'))
+
+  it('gives a whole-line rule first chance at a compound command', () => {
+    registerTargetExtractors('compound-user', [{
+      cmd: '^nmap first\\.example && tool\\s',
+      extract: '--target (\\S+)',
+      name: 'whole-line'
+    }])
+    expect(extractTargetWithProvenance('nmap first.example && tool --target custom.example')).toEqual({
+      host: 'custom.example', pluginId: 'compound-user', extractorName: 'whole-line'
+    })
+  })
+
+  it.each(['cd x && ', 'sudo '])('tries an anchored user row on the simple command after %s', (prefix) => {
+    registerTargetExtractors('compound-user', [{ cmd: '^tool\\s', extract: '--target (\\S+)', name: 'tool' }])
+    expect(extractTargetWithProvenance(prefix + 'tool --target custom.example')).toEqual({
+      host: 'custom.example', pluginId: 'compound-user', extractorName: 'tool'
+    })
+  })
+
+  it.each(['$', '`', '*', '?', '{', '}', '<', '>', '(', ')', "'", '"', ' '])(
+    'discards a user result containing %j',
+    (character) => {
+      registerTargetExtractors('compound-user', [{ cmd: '^tool\\s', extract: '--target (x.+y)$' }])
+      expect(extractTargetWithProvenance(`tool --target x${character}y`)).toEqual({ host: null })
+    }
+  )
+})
+
+describe('firstSimpleCommand', () => {
+  it('starts at the program, past assignments, reserved words and known wrappers', () => {
+    expect(firstSimpleCommand('FOO=1 make all')).toBe('make all')
+    expect(firstSimpleCommand('  sudo vim x  ')).toBe('vim x')
+  })
+
+  it('is the first command of a compound line', () => {
+    expect(firstSimpleCommand('cd /tmp && ls')).toBe('cd /tmp')
+  })
+
+  it('is null for a line that cannot be read or has no command', () => {
+    expect(firstSimpleCommand('echo "unclosed')).toBeNull()
+    expect(firstSimpleCommand('')).toBeNull()
   })
 })

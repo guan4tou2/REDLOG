@@ -5,8 +5,159 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Exports and the local API now hand out only what is decided to leave
+  (Spec 077).** One decision covers every exit: the export dialog's json,
+  ndjson, timeline, HAR and bundle, and `GET /api/events`, the search, HTTP
+  bodies, terminal replay and the two API exports. A row leaves when its
+  target is in the project's scope or the operator answered 交付 for it. It
+  stays behind when it is out of scope, marked 不匯出, or not yet answered.
+  Operator markers and RedLog's own `system` rows leave whatever the scope,
+  apart from the few that are about a host or about another row.
+  - **Upgrade note:** a project with no scope exports none of its captured
+    rows until they are answered. The same holds for rows recorded before
+    2026-11-15, which carry no target stamp, and for commands with no host.
+    The export dialog asks about them in groups (answer 交付 or 不交付),
+    and an answer is a row on the chain.
+  - Out-of-scope rows are no longer masked. They stay behind unless
+    「這次包含」 is ticked for that export, and then they leave unmasked.
+  - The dialog's inclusion section shows 範圍內, 交付, 範圍外, 待確認,
+    已排除, 已清除 and 分類改變. The mask toggle and the old rows are gone.
+    The completion screen says how many rows stayed behind and why.
+  - Every file carries the delivery's counts. Each app export, and each
+    `/api/export/har` and `/api/export/bundle` call, leaves an
+    `export_sealed` row on the chain with the delivery record. API reads
+    answer with `excluded` and `delivery`, and a withheld HTTP body answers
+    404, as a missing one does.
+  - The inspector's 不匯出 toggle writes a delivery mark on the chain. The
+    first time this build opens a project, the marks an older build kept in
+    its `do_not_export` table are written to the chain the same way, and the
+    table is dropped (rulings 28 and 31, 2026-12-04 and 2026-12-05).
+
+- The output of an interactive session recorded by `redlog-session` (for
+  example `ssh host`) is now filed under the host the session was opened
+  against. The session's start event already carried that target, read from
+  its command; the output and the end carried none. From now on they take
+  the target their session's start was stored with (`target_via: command`).
+  Events already recorded are unchanged. A session whose command names no
+  host is unchanged, and so is the built-in terminal. A jump host
+  (`ssh -J`) is still read as before (ruling 20, 2026-12-04).
+- `GET /api/scope` no longer returns `violations`, the list of out-of-scope
+  observations with the host and the first 200 characters of the command of
+  each. The response is `{ configured, targets, violationCount }`. The list
+  was returned whatever had been decided about the events it came from, so
+  the host and the command of an event marked do-not-export could still be
+  read through this route (ruling 19, 2026-12-04). The Scope screen is
+  unchanged: it reads the project database. `violationCount` is counted as
+  before: since the app started or the project was switched, stopping at
+  500.
+- Marking a command do-not-export now keeps the whole command out of every
+  export. A finished command is two events, its start and its end, and both
+  carry the command line. The Timeline marked the end only, so the command
+  line still left in the start event; a command marked while it ran had the
+  same hole the other way round once it finished. A mark on either event now
+  leaves both out (ruling 9, 2026-12-03). The command's captured output goes
+  with them, including what a still-running command has already printed:
+  until now that output was held back only after the command ended. The
+  switch follows the command: it reads "Excluded from export" on either
+  event, and pressing it clears the mark from both. HTTP exchanges are
+  unchanged: a mark on a request or a response still covers that one event.
+- `GET /api/export/har` no longer carries the events marked do-not-export,
+  and `GET /api/http-body/<sha>` answers 404 for a body that only such events
+  reference. The export dialog and `POST /api/export/bundle` already left them
+  out; these two routes did not. The read routes (`GET /api/events`,
+  `GET /api/events/search`) and `POST /api/terminal/replay` are unchanged and
+  still return marked events.
+- An evidence bundle no longer carries the files of the events marked
+  do-not-export. A terminal recording that holds such a command is left out
+  whole: the preview lists it as "holds N event(s) excluded from export", it
+  cannot be ticked back in, and the manifest names it in `omittedAttachments`
+  with the reason `contains-withheld`. To send that recording, remove the mark
+  from the event first. A screenshot whose own event is marked is not listed
+  or copied, and an HTTP body no delivered event references is not copied,
+  whether or not scope masking is on. A command on a personal domain (loopback
+  by default) is unchanged: its row is left out and its recording still
+  travels (rulings 1, 3 and 8, 2026-12-03).
+- A new mark carries a title and notes only, on every way of making one: the
+  main window, the HUD, `POST /api/marker` and `redlog-cli mark`. The last two
+  now refuse `severity` and `category` (400, and exit 1 for `--severity` and
+  `--category`). Marks already written keep their severity and category,
+  read as before, and a mark with neither reads as its title alone. A mark's
+  severity can no longer be amended; amendments that changed it are still
+  folded and listed. The transcript's pick buttons, "picked only" and
+  multi-step "copy as Markdown" are removed; copying one step stays
+  (rulings 4 and 5, 2026-11-12; severity amendment, 2026-12-01).
+- Timed screenshots and the screenshot taken when a command ends are removed
+  (ruling 7, 2026-11-12). A project that had an interval set stops producing
+  frames after the upgrade; its `screenshot.intervalSec`, `diffThreshold` and
+  `captureOnCommand` stay in `config.yaml`, unread. Screenshots already
+  recorded are unaffected, and screenshots taken from the shortcut, a marker
+  or `POST /api/screenshot` work as before (#819).
+- The update check at launch is removed: updates are checked only when "Check
+  for updates" is pressed in About. The launch-check switch is gone with it
+  (#819).
+- Air-gap (`network.offline`) switched on while a project is open now stops
+  the NTP queries and the update check at once; before, both kept going until
+  the project was reopened. Switched off again, NTP and anchoring resume as
+  they do at open.
+- A `~/.bashrc` that still holds the block the bash install wrote before
+  2026-09-22 made every new shell print "No such file or directory" and record
+  nothing, and nothing in the app could see the line. Settings ▸ Commands &
+  terminal now names the file and line on the Bash row and removes the block
+  on request; installing or removing the bash hook takes it out as well. Only
+  a line under RedLog's own marker comment is touched, and the old file is not
+  loaded or migrated (#879).
+- After an upgrade that changes the search index's format, the first search
+  no longer stops the app while every saved body is read again (35.7 s on a
+  3,183-body project). The index is rebuilt in the background from the moment
+  the project opens, in short slices; commands and traffic keep being
+  recorded, and a search made meanwhile answers from what is indexed so far
+  and says how many saved items are done. One saved body is still indexed in
+  one piece, so a single very large one can hold the app for as long as it
+  takes to read (#881).
+
+## v0.19.0 — 2026-11-17
+
+Release. Everything merged since v0.18.6 (#490–#804). The full Chinese notes
+are in `docs/RELEASE-v0.19.0.md`; the main lines are:
+
+- Interface rebuilt on the final Stitch designs (Spec 069): project picker,
+  dashboard, activity log and Reader, timeline (standard / swim-lane modes,
+  toolbar, density waveform with a draggable focus window, card rail, bottom
+  detail bar, click to select and double-click to open), evidence, terminal,
+  targets and scope, single-column settings and plugin management, sidebar.
+  Claims the data cannot support were replaced rather than copied (#579–#654,
+  #768–#774, #785).
+- Search and reading: recordings and AI transcripts are searched by default, a
+  multi-word search matches across one exchange, "events around this one", a
+  loot hit read in place, and the Reader says what happened to a command's
+  output (#682, #705, #718, #784, #788, #790).
+- Export and evidence: bundles are sealed and their attachments checked
+  against the chain (bundle v4; an older verifier rejects a v4 bundle, the new
+  one still verifies v3), scope masking covers params, headers, cookies, URL
+  queries and derived rows, the whole project is the default, and the heavy
+  work runs in the export worker (#683, #711, #775, #778, #783).
+- Capture and provenance: every new row records how it arrived and how it got
+  its target; same-millisecond events keep their recorded order; the shell
+  hooks install where the shell reads and print nothing at shell init (#708,
+  #717, #765, #773, #795–#803).
+- Durability and safety: the project writer runs `synchronous=FULL`, an
+  unreadable `config.yaml` stops the open instead of being replaced by
+  defaults, saves are atomic, and an exported profile carries only the scope
+  (an old-shape profile with `network:` is refused) (#721, #725, #751).
+- Platform: Electron 45, xterm 6 (#675, #714).
+
 - Removed `redlog-share-worker/`. Nothing in the app called it, and the
   Settings ▸ Cloud share page the README pointed to no longer exists.
+- Removed the bundled `transparent-proxy` plugin, which rewrote this host's
+  nat rules as root. HTTP capture runs alongside the operator's own proxy. The
+  mitmproxy addon no longer stamps `proxy_mode` on HTTP events. If a redirect
+  is still up, run the plugin's `transparent-proxy.sh down <port>` as root
+  before upgrading; the script that removes the nat rules goes with the plugin.
+- Removed clipboard monitoring: the Host monitors pack is process, connection
+  and file monitoring, and the timeline has no clipboard lane. Rows a project
+  already holds open in the system lane with the generic reader. A
+  `clipboard` section or `packMembers.clipboard` left in a project's config is
+  ignored, and the external API no longer accepts `agent_type: clipboard`.
 - With only an Exposed IP list set, an address that is not on it is now shown
   as unknown instead of safe in the status bar, the IP card, the HUD and the
   timeline. Nothing matched a Safe IP list, so nothing says it is safe. Exposed
@@ -73,8 +224,9 @@ for full commit body + generated notes.
   list keeps one line per anomaly; the detail reads five axes — trust, install,
   project, health and what took effect — so a loaded plugin is never shown in a
   single "OK" colour. "No contributions reported yet" is stated as such, never
-  as all-accepted. Wide windows show list and detail side by side; narrow
-  windows swap the list for the detail and offer a back entry (Spec 065).
+  as all-accepted. One column at every width: opening a plugin replaces the
+  list with its detail, and a back entry returns to the list (Spec 065; single
+  column since Spec 069 T019).
 
 ## v0.18.6 — 2026-11-01
 

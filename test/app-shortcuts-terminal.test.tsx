@@ -22,7 +22,7 @@ beforeEach(() => {
   palette = vi.fn()
   find = vi.fn()
   window.addEventListener('redlog:find-in-page', find)
-  renderHook(() => useAppShortcuts({ id: 'p1', name: 'P' }, 'terminal', vi.fn(), palette, (k) => k))
+  renderHook(() => useAppShortcuts({ id: 'p1', name: 'P' }, 'terminal', vi.fn(), palette, (k) => k, vi.fn()))
   field = document.createElement('textarea')
   document.body.appendChild(field)
 })

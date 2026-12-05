@@ -14,13 +14,16 @@ import {
 import { compareEventOrder, eventOrderBy } from '../event-order'
 import type { ExportSnapshot } from '../export-plan'
 import type { StreamSegments } from '../stream-completion'
-import { evaluateScope, type ScopePolicy } from '../scope-evaluator'
-import { bodySearchCoverage, type BodySearchCoverage, searchHttpBodyEventIds, rawTranscriptFiltersUnsupported } from '../http-body-index'
+import { evaluateScope, isPersonalDomain, type ScopePolicy } from '../scope-evaluator'
+import { bodySearchCoverage, type BodySearchCoverage, searchHttpBodyTermIds, rawTranscriptFiltersUnsupported } from '../http-body-index'
 import type { ParsedQuery, QueryCondition } from '../query/contract'
 import { toFtsMatch } from '../query/fts-match'
+import { compareCodeUnits } from '../code-unit-order'
+import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
+import { httpExchangeSql } from '../activity-projection'
 
 /** Operator-selected predicates shared by investigation surfaces. Scope rules
- * are attached by trusted main-process code when `inScopeOnly` is requested. */
+ * are attached by trusted main-process code for `inScopeOnly` or `hidePersonal`. */
 export interface EventFilter {
   targetId?: string
   agentType?: string
@@ -45,15 +48,16 @@ const personalActive = (filter: EventFilter): boolean =>
  *  rows is too. Spec 038: a check of 100 live rows scanned every target of
  *  the project, once per tier arm, which a busy second of batches could not
  *  afford (research R10). */
-function candidateTargets(ids?: string[]): string[] {
+function candidateTargets(ids?: string[], agentType?: string): string[] {
   const db = getReadonlyDB()
   const named = ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''
-  const params = ids ? [JSON.stringify(ids), JSON.stringify(ids)] : []
+  const typed = agentType ? ' AND agent_type = ?' : ''
+  const arm = [...(ids ? [JSON.stringify(ids)] : []), ...(agentType ? [agentType] : [])]
   const rows = db.prepare(`
-    SELECT target_id FROM events WHERE target_id IS NOT NULL AND target_id <> ''${named}
+    SELECT target_id FROM events WHERE target_id IS NOT NULL AND target_id <> ''${named}${typed}
     UNION
-    SELECT target_id FROM events_logged WHERE target_id IS NOT NULL AND target_id <> ''${named}
-  `).all(...params) as Array<{ target_id: string }>
+    SELECT target_id FROM events_logged WHERE target_id IS NOT NULL AND target_id <> ''${named}${typed}
+  `).all(...arm, ...arm) as Array<{ target_id: string }>
   return rows.map((row) => row.target_id)
 }
 
@@ -66,8 +70,8 @@ function inScopeTargetIds(filter: EventFilter, candidates: string[]): string[] {
 }
 
 function personalTargetIds(filter: EventFilter, candidates: string[]): string[] {
-  return candidates.filter((target) =>
-    evaluateScope(target, { targets: [], excludeTargets: filter.personalDomains ?? [] }).status === 'excluded')
+  const policy = { ...filter.scope, personalDomains: filter.personalDomains }
+  return candidates.filter((target) => isPersonalDomain(target, policy))
 }
 
 /** Scope and personal traffic over a target column: untargeted rows always
@@ -78,7 +82,7 @@ function appendTargetPolicy(
   const byScope = scopeActive(filter)
   const byPersonal = personalActive(filter)
   if (!byScope && !byPersonal) return
-  const candidates = candidateTargets(ids)
+  const candidates = candidateTargets(ids, filter.agentType)
   if (byScope) {
     conditions.push(`(${column} IS NULL OR ${column} = '' OR ${column} IN (SELECT value FROM json_each(?)))`)
     params.push(JSON.stringify(inScopeTargetIds(filter, candidates)))
@@ -438,8 +442,13 @@ interface PreparedQuery {
   conditions: QueryCondition[]
   /** FTS MATCH expression for the free text, or null when there is none. */
   match: string | null
-  /** Event ids whose indexed HTTP body matches the text, as JSON. */
+  /** Event ids with an indexed saved body that matches any term, as JSON. */
   bodyIdsJson: string | null
+  /** Each term of the text: its FTS phrase, and the events with a body
+   *  document holding it (JSON). An event matches when every term is in its
+   *  own data or in one of its bodies, or, for a row of an HTTP exchange, in
+   *  a row of that exchange or its bodies (buildTierWhere). */
+  terms: Array<{ match: string; bodyIdsJson: string }>
   toolSession?: ToolSessionResolution
 }
 
@@ -463,8 +472,10 @@ function prepareQuery(db: ReturnType<typeof getReadonlyDB>, parsed: ParsedQuery,
     }
   }
   const match = parsed.text.trim() ? toFtsMatch(parsed.text) : null
-  const bodyIdsJson = match ? JSON.stringify(searchHttpBodyEventIds(parsed.text, undefined, rawTranscriptFiltersUnsupported(conditions,filter),snapshot)) : null
-  return { conditions, match, bodyIdsJson, ...(toolSession ? { toolSession } : {}) }
+  const bodyTerms = match ? searchHttpBodyTermIds(parsed.text, undefined, rawTranscriptFiltersUnsupported(conditions,filter),snapshot) : []
+  const terms = bodyTerms.map(t => ({ match: t.term, bodyIdsJson: JSON.stringify(t.eventIds) }))
+  const bodyIdsJson = match ? JSON.stringify([...new Set(bodyTerms.flatMap(t => t.eventIds))].sort(compareCodeUnits)) : null
+  return { conditions, match, bodyIdsJson, terms, ...(toolSession ? { toolSession } : {}) }
 }
 
 interface TierWhereInput {
@@ -489,9 +500,67 @@ function buildTierWhere(tier: 'chained' | 'logged', input: TierWhereInput): { wh
   const q = input.query
   if (q?.match) {
     const ftsTable = tier === 'chained' ? 'events_fts' : 'events_logged_fts'
-    parts.push(`(e.rowid IN (SELECT rowid FROM ${ftsTable} WHERE ${ftsTable} MATCH ?)
-                 OR e.id IN (SELECT value FROM json_each(?)))`)
-    params.push(q.match, q.bodyIdsJson)
+    /** The row `a` holds the term: in its own data or in one of its bodies. */
+    const holds = (a: string, term: PreparedQuery['terms'][number]): { sql: string; params: unknown[] } => ({
+      sql: `(${a}.rowid IN (SELECT rowid FROM ${ftsTable} WHERE ${ftsTable} MATCH ?) OR ${a}.id IN (SELECT value FROM json_each(?)))`,
+      params: [term.match, term.bodyIdsJson]
+    })
+    const textParts: string[] = []
+    const textParams: unknown[] = []
+    if (tier === 'logged' && q.terms.length > 1) {
+      // Decision 2026-11-15 §1 item 5: a row of an HTTP exchange (the rows
+      // the Activity page shows as one, httpExchangeSql) matches when every
+      // term is found somewhere in the exchange and the row holds one of them
+      // itself; any other row still has to hold every term. Only the rows
+      // that hold a term are read, by rowid and id, never the tier: the
+      // exchanges are found from those rows, inside the snapshot, and the
+      // cursor and `ids` restrict the rows answered, not where a term may be.
+      // One term is the same either way, so it keeps the plain form below.
+      const http = httpExchangeSql('e'), other = httpExchangeSql('x')
+      const any = q.terms.map(term => holds('e', term))
+      textParts.push(`(${any.map(h => h.sql).join(' OR ')})`)
+      textParams.push(...any.flatMap(h => h.params))
+      const bound = input.snapshot ? ' AND x.rowid <= CAST(? AS INTEGER)' : ''
+      for (const term of q.terms) {
+        const own = holds('e', term), inExchange = holds('x', term)
+        textParts.push(`(${own.sql} OR (${http.eligible} AND ${http.key} IN (
+          SELECT ${other.key} FROM events_logged x WHERE ${inExchange.sql} AND ${other.eligible}${bound})))`)
+        textParams.push(...own.params, ...http.params, ...inExchange.params, ...other.params,
+          ...(input.snapshot ? [input.snapshot.loggedMaxRowId] : []))
+      }
+    } else {
+      // Per term, not per document: a term found in the event's own data or
+      // in any of its bodies counts, so "a body word and a URL word" matches.
+      for (const term of q.terms) {
+        const own = holds('e', term)
+        textParts.push(own.sql)
+        textParams.push(...own.params)
+      }
+    }
+    // Pages that hide output rows can still find the owning command. A chunk
+    // is matched by the existing per-tier FTS, then its stored id joins it to
+    // the command. Conditions and pagination continue to select visible rows.
+    if (textParts.length && input.excludeHousekeeping && (!input.filter?.agentType || input.filter.agentType === 'shell')) {
+      const chunkMatches = (table: 'events' | 'events_logged', maxRowId?: number): string => `
+        SELECT json_extract(x.data, '$.command_id') FROM ${table} x
+        WHERE x.rowid IN (SELECT rowid FROM ${table}_fts WHERE ${table}_fts MATCH ?)
+          AND x.agent_type = 'shell' AND x.subtype = 'command_output'
+          AND (json_extract(x.data, '$.late') = 1 OR json_extract(x.data, '$.streamed') = 1)
+          ${maxRowId === undefined ? '' : 'AND x.rowid <= ?'}`
+      const cuts = [input.snapshot?.chainedMaxRowId, input.snapshot?.loggedMaxRowId]
+      const table = tier === 'chained' ? 'events' : 'events_logged'
+      parts.push(`((${textParts.join(' AND ')}) OR e.rowid IN (
+        SELECT cmd.rowid FROM ${table} cmd
+        WHERE cmd.agent_type = 'shell' AND cmd.subtype = 'command_end'
+          AND (json_extract(cmd.data, '$.late_output') = 1 OR json_extract(cmd.data, '$.output_streamed') = 1)
+          AND json_extract(cmd.data, '$.command_id') IN (
+            ${chunkMatches('events', cuts[0])} UNION ALL ${chunkMatches('events_logged', cuts[1])}
+          )))`)
+      params.push(...textParams, ...cuts.flatMap(cut => cut === undefined ? [q.match] : [q.match, cut]))
+    } else {
+      parts.push(...textParts)
+      params.push(...textParams)
+    }
   }
   if (q) appendConditions(q.conditions, parts, params, tier)
   appendEventFilter(input.filter ?? {}, parts, params, tier, 'e', input.ids)
@@ -709,7 +778,7 @@ export function queryScreenshotPage(opts: {
   limit?: number
   cursor?: string | null
   trigger?: string | null
-}): QueryPage<RedLogEvent> {
+}): QueryPage<RedLogEvent> & { deletedIds: string[] } {
   const db = getReadonlyDB()
   const limit = opts.limit ?? 100
   const cursor: CursorKey | null = opts.cursor ? decodeCursor(opts.cursor) : null
@@ -739,8 +808,13 @@ export function queryScreenshotPage(opts: {
 
   const perArmLimit = limit + 1
 
+  const deletionIds = (table: 'events' | 'events_logged'): string => `
+    SELECT COALESCE(json_extract(data, '$._causes[0]'), json_extract(data, '$.source_event'))
+    FROM ${table}
+    WHERE agent_type = 'system' AND subtype = 'screenshot_deleted'`
+
   const sql = `
-    SELECT * FROM (
+    WITH page AS (SELECT * FROM (
       SELECT * FROM (
         SELECT rowid AS _row,
                id, timestamp, engagement_id, session_id, operator_id, agent_type,
@@ -766,7 +840,11 @@ export function queryScreenshotPage(opts: {
         LIMIT ?
       )
     ) ${CANONICAL_ORDER}
-    LIMIT ?`
+    LIMIT ?)
+    SELECT page.*, page.id IN (
+      ${deletionIds('events')} UNION ALL ${deletionIds('events_logged')}
+    ) AS _file_deleted
+    FROM page ${CANONICAL_ORDER}`
 
   const bind = [...chainedParams, perArmLimit, ...loggedParams, perArmLimit, limit + 1]
   const rows = db.prepare(sql).all(...bind) as Array<Record<string, unknown>>
@@ -777,7 +855,11 @@ export function queryScreenshotPage(opts: {
     tier: row.tier as 'chained' | 'logged'
   }))
 
-  return { ...page, items: page.items.map(rowToEvent) }
+  return {
+    ...page,
+    items: page.items.map(rowToEvent),
+    deletedIds: page.items.filter(row => row._file_deleted === 1).map(row => row.id as string)
+  }
 }
 
 // v0.6.96 Bug-2: O(1)-ish lookup by event id. Prior code did
@@ -804,7 +886,7 @@ export function queryEventById(id: string): RedLogEvent | null {
 export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEvent | null {
   const row = getReadonlyDB().prepare(`SELECT * FROM events
     WHERE agent_type = 'shell' AND subtype = 'session_start'
-      AND json_extract(data, '$.source') = 'builtin-terminal'
+      AND ${builtinTerminalRecordingSql()}
       AND json_extract(data, '$.recordingId') = ?
     ORDER BY rowid DESC LIMIT 1`).get(recordingId) as Record<string, unknown> | undefined
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
@@ -813,7 +895,7 @@ export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEve
 export function queryBuiltinTerminalSessions(): RedLogEvent[] {
   const rows = getReadonlyDB().prepare(`SELECT * FROM events
     WHERE agent_type = 'shell' AND subtype IN ('session_start', 'session_end')
-      AND json_extract(data, '$.source') = 'builtin-terminal'
+      AND ${builtinTerminalRecordingSql()}
     ORDER BY timestamp DESC, rowid DESC`).all() as Array<Record<string, unknown>>
   return rows.map(row => rowToEvent({ ...row, tier: 'chained' }))
 }
@@ -1132,20 +1214,25 @@ export function distinctAgentTypes(): string[] {
 
 /** Secrets found, not detection events: one detection can hold several, and
  *  the Loot page counts each one. */
-export function getLootCount(): number {
-  const db = getReadonlyDB()
-  const row = db.prepare(
-    "SELECT COALESCE(SUM(json_array_length(data, '$.matches')), 0) as count FROM events WHERE agent_type = 'loot'"
-  ).get() as { count: number }
+export function getLootCount(filter: EventFilter = {}): number {
+  const conditions = ["agent_type = 'loot'"]
+  const params: unknown[] = []
+  appendTargetPolicy({ ...filter, agentType: 'loot' }, 'target_id', conditions, params)
+  const row = getReadonlyDB().prepare(
+    `SELECT COALESCE(SUM(json_array_length(data, '$.matches')), 0) AS count FROM events WHERE ${conditions.join(' AND ')}`
+  ).get(...params) as { count: number }
   return row.count
 }
 
 /** Whether `getLootCount` is a lower bound: some detection found more secrets
  *  than one loot event stores (#695), and counts only the ones it kept. */
-export function lootCountIsPartial(): boolean {
+export function lootCountIsPartial(filter: EventFilter = {}): boolean {
+  const conditions = ["agent_type = 'loot'", "json_extract(data, '$.matches_truncated') = 1"]
+  const params: unknown[] = []
+  appendTargetPolicy({ ...filter, agentType: 'loot' }, 'target_id', conditions, params)
   return (getReadonlyDB().prepare(
-    "SELECT EXISTS(SELECT 1 FROM events WHERE agent_type = 'loot' AND json_extract(data, '$.matches_truncated') = 1) AS partial"
-  ).get() as { partial: number }).partial === 1
+    `SELECT EXISTS(SELECT 1 FROM events WHERE ${conditions.join(' AND ')}) AS partial`
+  ).get(...params) as { partial: number }).partial === 1
 }
 
 export interface EventQueryRequest {

@@ -1,3 +1,4 @@
+import { RotateCw, TriangleAlert, X } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -7,19 +8,24 @@ import { useI18n } from '../i18n'
 import { takePendingCommand, onRunInTerminal } from '../lib/terminalRunner'
 import { readClipboard, writeClipboard } from '../lib/clipboard'
 import { toast, UNDO_MS } from './Toast'
-import { castHistory, endedRecording, type CastHistory } from '../lib/terminalRecordingSummary'
+import { castHistory, endedRecording, type CastHistory, type EndedRecording } from '../lib/terminalRecordingSummary'
 import { usePersistentState } from '../lib/usePersistentState'
 import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
-import { Modal } from './Modal'
-import { Button } from './Button'
-import { isMac } from '../lib/platform'
+import { createSetupHold, type SetupHold } from '../lib/terminalSetupHold'
+import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
+import { confirmGraded } from './ConfirmDialog'
+import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import { isFailedExit } from '../lib/commandStatus'
 
 interface Tab {
   id: string
-  label: string
   pid: number
+  /** The shell's name as the main process reports it ("zsh", "PowerShell 7"). */
+  shellLabel?: string
+  /** This tab's number among tabs of the same shell, kept when others close. */
+  seq?: number
   alive: boolean
   /** Catalog id the pane was opened with, or undefined for "whatever the
    *  old inherited-$SHELL rule picks". Kept per tab so a remount respawns
@@ -33,6 +39,10 @@ interface Tab {
   /** The directory as the shell reported it; `cwd` is only its last segment. */
   cwdFull?: string
   lastExit?: number
+  /** The command running in this shell right now, as the hook reported it, or
+   *  undefined when none is known to be. Cleared by command_end, by
+   *  command_boundary and when the shell exits. */
+  running?: string
   /** The shell this pane runs when it takes no hook (its commands are not
    *  recorded), else null. Undefined until the pane has been spawned. */
   unhooked?: string | null
@@ -52,7 +62,10 @@ interface PaneRuntime {
   pid: number
   castState: TerminalCastState | null
   unhookedShell: string | null
-  handlers: { pid: (pid: number) => void; state: (state: TerminalCastState) => void; exit: () => void; unhooked: (shell: string | null) => void } | null
+  shellLabel?: string
+  /** Holds back the setup line of a freshly spawned pane; null for an adopted one. */
+  setupHold: SetupHold | null
+  handlers: { pid: (pid: number, shellLabel?: string) => void; state: (state: TerminalCastState) => void; exit: () => void; unhooked: (shell: string | null) => void; spawnFailed: (error: string) => void } | null
   dispose: () => void
 }
 
@@ -85,6 +98,25 @@ function disposePaneRuntime(id: string): void {
 }
 
 let tabCounter = 0
+// The tab the operator was last in, kept across the unmount a page change
+// causes, so coming back selects it rather than the first live shell.
+let lastActiveTabId: string | null = null
+
+// What a shell event does to "a command is running in this tab".
+const RUN_EFFECT = new Map<string, 'start' | 'stop'>([['command_start', 'start'], ['command_end', 'stop'], ['command_boundary', 'stop']])
+
+// A command for a dialog line: whitespace collapsed, cut at 80 characters.
+function oneLine(command: string): string {
+  const flat = command.replace(/\s+/g, ' ').trim()
+  return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat
+}
+
+/** The last segment of a directory the shell reported. Split on either
+ *  separator so a Windows `C:\Users\foo\proj` doesn't render as one giant tab
+ *  label (audit P1-3, WINDOWS_COMPAT_AUDIT.md). */
+function lastSegment(dir: string): string | undefined {
+  return dir.split(/[\\/]/).pop() || undefined
+}
 
 const FONT_SIZE_KEY = 'redlog-terminal-fontsize'
 const SHELL_KEY = 'redlog-terminal-shell'
@@ -124,7 +156,6 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // fills in after mount rather than blocking anything.
   const [shells, setShells] = useState<ShellOption[]>([])
   const [shellMenuOpen, setShellMenuOpen] = useState(false)
-  const [aboutOpen, setAboutOpen] = useState(false)
   const [preferredShell, setPreferredShell] = usePersistentState<string>(SHELL_KEY, '')
   const paneSearchRefs = useRef<Map<string, SearchAddon>>(new Map())
   // Match count for the current query, as reported by the addon. It only
@@ -190,21 +221,38 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     if (!allowNew) return
     const n = ++tabCounter
     const id = `term-${Date.now()}-${n}`
-    // Monotonic counter — using tabs.length + 1 caused collisions after close
-    // ("Shell 2" reused if tab 3 was closed before adding a new one). Audit P1 #16.
-    const label = `${t('terminal.shell')} ${n}`
-    const tab: Tab = { id, label, pid: 0, alive: true, shellId: shellId || preferredShell || undefined }
+    // Monotonic counter, so an id is never reused after a close.
+    const tab: Tab = { id, pid: 0, alive: true, shellId: shellId || preferredShell || undefined }
     setTabs((prev) => [...prev, tab])
     setActiveTab(id)
   }, [t, preferredShell, allowNew])
 
+  // Until the shell reports its name: the one the picker chose, else "Shell".
+  const fallbackName = (tab: Tab): string => shells.find((s) => s.id === tab.shellId)?.label ?? t('terminal.shell')
+
+  // A tab with a command running asks before it closes; a second close while
+  // that question is open is ignored rather than asked again.
+  const confirming = useRef(false)
+
   const closeTab = useCallback(async (id: string) => {
-    // Terminal panes host live PTY sessions (with shell hook capturing every
-    // command), so closing one kills a child process and loses interactive
-    // state. That used to raise a confirm dialog on every close (audit P1
-    // #17), which is the wrong grade for it: §5.5 puts a dialog on the
-    // irreversible and this is not — the tab reopens in the same cwd. Close
-    // it, say so, and offer the way back for eight seconds.
+    // Closing a pane kills its PTY. An idle shell is not worth a dialog (audit
+    // P1 #17, §5.5): the tab reopens in the same cwd, so it closes, says so and
+    // offers the way back for eight seconds. A command that is still running
+    // is different — a killed scan does not come back — so only then does the
+    // operator confirm (D13, #870). Without a hook, or while recording is
+    // paused (a pause forgets what was running: main drops the end event),
+    // no command is known and the tab closes at once.
+    const running = tabs.find((t) => t.id === id)
+    if (running?.alive && running.running !== undefined) {
+      if (confirming.current) return
+      confirming.current = true
+      const ok = await confirmGraded({
+        title: t('terminal.closeRunningTitle'),
+        message: t('terminal.closeRunningBody', { command: oneLine(running.running) }),
+        confirmLabel: t('terminal.closeRunningConfirm')
+      }).finally(() => { confirming.current = false })
+      if (!ok) return
+    }
     const tab = tabs.find((t) => t.id === id)
     disposePaneRuntime(id)
     window.redlog.terminal.kill(id)
@@ -219,12 +267,13 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     // which is what "undo" can honestly mean here. Scrollback does not come
     // back, and the second line of the toast says so rather than letting the
     // operator find out.
-    toast(t('terminal.tabClosed', { label: tab?.label ?? '' }), {
+    toast(t('terminal.tabClosed', { label: tab ? tabName(tab, tabs, fallbackName(tab)) : '' }), {
       why: t('terminal.tabClosedWhy'),
       ...(allowNew ? { action: { label: t('toast.undo'), onClick: () => addTab() } } : {}),
       duration: UNDO_MS
     })
-  }, [activeTab, tabs, t, addTab, allowNew])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, tabs, t, addTab, allowNew, shells])
 
   const didInit = useRef(false)
   useEffect(() => {
@@ -241,17 +290,27 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     void (window.redlog.terminal.list() ?? Promise.resolve([]))
       .then((live) => {
         if (!Array.isArray(live) || live.length === 0) { addTab(); return }
-        setTabs(live.map((s, i) => ({
-          id: s.id, label: `${t('terminal.shell')} ${i + 1}`, pid: s.pid, alive: true,
+        setTabs(live.map((s) => ({
+          id: s.id, pid: s.pid, alive: true,
+          // What the pane last did, as main remembers it: the tab has no event
+          // handler of its own until the next command ends, so without this a
+          // re-attached tab loses its badge and its directory (2026-12-02).
+          ...(s.lastExit !== undefined ? { lastExit: s.lastExit } : {}),
+          ...(s.cwdFull ? { cwdFull: s.cwdFull, cwd: lastSegment(s.cwdFull) } : {}),
+          ...(s.running !== undefined ? { running: s.running } : {}),
           castRecording: s.recording, castTruncated: s.castTruncated, castPaused: s.paused,
           recordingReason: s.recordingReason, recordingError: s.recordingError, castHistory: recordCastState(s.id, s)
         })))
-        setActiveTab(live[0].id)
+        setActiveTab(lastActiveTabId && live.some((s) => s.id === lastActiveTabId) ? lastActiveTabId : live[0].id)
         tabCounter = Math.max(tabCounter, live.length)
       })
       .catch(() => addTab())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Remember the tab the operator is in. A mount starts with none, and that
+  // must not erase what the last mount left behind.
+  useEffect(() => { if (activeTab) lastActiveTabId = activeTab }, [activeTab])
 
   // Ask the main process which shells this machine has. Cached there, so
   // reopening the view is free; the first call on Windows enumerates WSL.
@@ -267,19 +326,27 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // is at most one per prompt.
   useEffect(() => {
     return window.redlog.events.onNewBatch((events) => {
-      const updates = events.flatMap((evt) => {
+      const shell = events.flatMap((evt) => {
         if (evt.agentType !== 'shell') return []
-        const d = evt.data as { subtype?: string; source?: string; terminalId?: string; cwd?: string; exit_code?: number }
-        return d.source === 'builtin-terminal' && d.subtype === 'command_end' && d.terminalId ? [d] : []
+        const d = evt.data as { subtype?: string; source?: string; terminalId?: string; cwd?: string; exit_code?: number; command?: string }
+        return d.source === 'builtin-terminal' && d.terminalId ? [d] : []
       })
-      if (!updates.length) return
+      const updates = shell.filter((d) => d.subtype === 'command_end')
+      // Whether a command is running: the last start / end / boundary for a
+      // terminal in this batch decides, in batch order.
+      const runState = shell.filter((d) => RUN_EFFECT.has(d.subtype ?? ''))
+      if (!updates.length && !runState.length) return
       setTabs((prev) => prev.map((tab) => {
         const d = updates.slice().reverse().find((update) => update.terminalId === tab.id)
+        const last = runState.slice().reverse().find((update) => update.terminalId === tab.id)
+        // Nothing is known while recording is paused (main drops the shell
+        // events then), and a start with no text has nothing to name.
+        const started = last && RUN_EFFECT.get(last.subtype ?? '') === 'start' && !tab.castPaused ? String(last.command ?? '').trim() : ''
+        const running = last ? (started || undefined) : tab.running
+        if (!d && running === tab.running) return tab
         return d
-        // Split on either separator so a Windows `C:\Users\foo\proj` doesn't
-        // render as one giant tab label. Audit P1-3 (WINDOWS_COMPAT_AUDIT.md).
-        ? { ...tab, cwd: d.cwd?.split(/[\\/]/).pop() || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
-        : tab
+        ? { ...tab, running, cwd: (d.cwd && lastSegment(d.cwd)) || tab.cwd, cwdFull: d.cwd || tab.cwdFull, lastExit: d.exit_code }
+        : { ...tab, running }
       }))
     })
   }, [])
@@ -330,60 +397,41 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeTab, addTab, closeTab])
 
-  const current = tabs.find((tb) => tb.id === activeTab) ?? null
   return (
     <div className="flex flex-col h-full bg-redlog-bg">
-      <TerminalHeader onAbout={() => setAboutOpen(true)} onSearch={() => setSearchOpen(true)} />
       {/* Tab bar */}
-      <div className="flex items-center h-9 bg-redlog-bg border-b border-redlog-border px-1 shrink-0 gap-0.5">
+      <div data-testid="terminal-tabs" className="flex items-center h-9 bg-redlog-bg border-b border-redlog-border px-pad shrink-0 gap-1">
+        {/* Many tabs scroll here, sideways, rather than pushing the new-tab
+            control off the end of the strip. */}
+        <div data-testid="terminal-tab-scroll" className="flex flex-1 min-w-0 items-center gap-0.5 overflow-x-auto">
         {tabs.map((tab) => (
           <div
             key={tab.id}
+            data-testid="terminal-tab"
+            // Where the shell is and which process it is: one hover away, not
+            // repeated on a second row.
+            title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))}
             onClick={() => setActiveTab(tab.id)}
-            className={`group flex items-center gap-1.5 px-3 h-7 rounded-md text-xs cursor-pointer transition-colors ${
+            className={`group flex shrink-0 items-center gap-1.5 px-3 h-7 rounded text-xs cursor-pointer transition-colors ${
               activeTab === tab.id
                 ? 'bg-redlog-elevated text-redlog-text'
                 : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.alive ? 'bg-emerald-500' : 'bg-redlog-elevated-hover'}`} />
-            <span title={tab.label} className={`truncate max-w-[100px] ${tab.alive ? '' : 'italic text-redlog-text-faint'}`}>{tab.label}</span>
-            {tab.alive && tab.castRecording === true && (
-              <span className="text-xs font-mono text-red-400/70 bg-red-500/10 px-1 rounded" title={t('terminal.castRecording')}>{t('terminal.castRecordingShort')}</span>
-            )}
-            {tab.alive && tab.castTruncated === true && (
-              <span className="text-xs font-mono text-amber-400/70 bg-amber-500/10 px-1 rounded" title={t('terminal.castTruncated')}>{t('terminal.castTruncatedShort')}</span>
-            )}
-            {tab.alive && tab.castPaused === true && (
-              <span className="text-xs font-mono text-redlog-text-dim bg-redlog-elevated px-1 rounded" title={t('terminal.castPaused')}>{t('terminal.castPausedShort')}</span>
-            )}
-            {tab.alive && tab.castRecording === false && tab.castTruncated !== true && tab.castPaused !== true && (
-              <span className="text-xs font-mono text-redlog-text-faint bg-redlog-elevated px-1 rounded" title={t('terminal.castNotRecording')}>{t('terminal.castNotRecordingShort')}</span>
-            )}
-            {!tab.alive && (() => {
-              const ended = endedRecording(tab.castHistory ?? {})
-              return ended && (
-                <span data-testid="terminal-ended-recording" data-state={ended} className={`text-xs font-mono px-1 rounded ${ended === 'failed' ? 'text-red-400 bg-red-500/10' : 'text-amber-400/70 bg-amber-500/10'}`} title={t(ENDED_LABELS[ended][1])}>{t(ENDED_LABELS[ended][0])}</span>
-              )
-            })()}
-            {tab.cwd && tab.alive && (
-              <span className="text-xs font-mono text-redlog-text-dim truncate max-w-[80px]" title={tab.cwdFull ?? tab.cwd}>{tab.cwd}</span>
-            )}
+            <TabState tab={tab} />
+            <span data-testid="terminal-tab-name" title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))} className={`truncate max-w-[100px] ${tab.alive ? '' : 'italic text-redlog-text-faint'}`}>{tabName(tab, tabs, fallbackName(tab))}</span>
             {tab.alive && tab.lastExit !== undefined && tab.lastExit !== 0 && (
               <span
-                className="text-xs font-mono text-red-400 bg-red-500/10 px-1 rounded"
+                className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >✕{tab.lastExit}</span>
-            )}
-            {tab.pid > 0 && tab.alive && (
-              <span className="text-xs text-redlog-text-faint font-mono">{tab.pid}</span>
+              >{isFailedExit(tab.lastExit) && <X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
                 onClick={(e) => {
                   // Restart in place: swap the tab's id for a fresh one — React
                   // unmounts the dead TerminalPane and mounts a new one at the
-                  // same slot with a new pty session. Preserves label + tab
+                  // same slot with a new pty session. Preserves name + tab
                   // order + active-tab focus. Audit finding #12.
                   e.stopPropagation()
                   const newId = `term-${Date.now()}-r${++tabCounter}`
@@ -391,20 +439,20 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                   // history, hook state, directory and exit code belong to the
                   // shell that ended, and would otherwise be read as the new one's.
                   setTabs((prev) => prev.map((tb) => tb.id === tab.id
-                    ? { id: newId, label: tb.label, shellId: tb.shellId, pid: 0, alive: true }
+                    ? { id: newId, shellId: tb.shellId, shellLabel: tb.shellLabel, seq: tb.seq, pid: 0, alive: true }
                     : tb))
                   if (activeTab === tab.id) setActiveTab(newId)
                   // Clean up the dead pane's search-addon ref
                   paneSearchRefs.current.delete(tab.id)
                 }}
-                className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40"
+                className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40 ${HIT_AREA}`}
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
-              >↻</button>
+              ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
             )}
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
-              className="ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-redlog-elevated-hover opacity-60 hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim transition-opacity"
+              className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-redlog-elevated-hover opacity-60 hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim transition-opacity ${HIT_AREA}`}
               title={t('terminal.closeTitle')}
               aria-label={t('terminal.closeTitle')}
             >
@@ -412,38 +460,40 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             </button>
           </div>
         ))}
-        <button
-          onClick={() => addTab()}
-          disabled={!allowNew}
-          className="h-7 px-2 rounded-md flex items-center gap-1 justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-xs"
-          title={`${t('terminal.newTab')} (${isMac ? '⌘T' : 'Ctrl+T'})`}
-          aria-label={t('terminal.newTab')}
-        >
-          <span aria-hidden className="text-sm">+</span>{t('terminal.tabWord')}
-        </button>
+        </div>
 
-        {/* Which shell the next pane opens with. Hidden when the machine only
-            offers one — a menu with a single entry is a decision the operator
-            does not have. */}
-        {allowNew && shells.length > 1 && (
-          <div className="relative">
+        {/* New tab at the right end: ＋ opens one with the preferred shell in
+            one click, as ⌘T does; ▾ beside it picks the shell, drawn only when
+            this machine offers more than one. */}
+        {allowNew && (
+          <div className="relative shrink-0 flex items-center rounded">
             <button
-              onClick={() => setShellMenuOpen((v) => !v)}
-              data-testid="terminal-shell-menu"
-              aria-haspopup="menu"
-              aria-expanded={shellMenuOpen}
-              className="w-6 h-7 rounded-md flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-xs"
-              title={t('terminal.pickShell')}
-              aria-label={t('terminal.pickShell')}
+              onClick={() => addTab()}
+              className="h-7 px-2 rounded flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+              title={`${t('terminal.newTab')} (${isMac ? '⌘T' : 'Ctrl+T'})`}
+              aria-label={t('terminal.newTab')}
             >
-              ▾
+              <span aria-hidden>＋</span>
             </button>
-            {shellMenuOpen && (
+            {shells.length > 1 && (
+              <button
+                onClick={() => setShellMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={shellMenuOpen}
+                className="h-7 w-5 -ml-1 rounded flex items-center justify-center text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] transition-colors text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                title={t('terminal.pickShell')}
+                aria-label={t('terminal.pickShell')}
+              >
+                <span aria-hidden>▾</span>
+              </button>
+            )}
+            {shellMenuOpen && shells.length > 1 && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShellMenuOpen(false)} />
                 <div
                   role="menu"
-                  className="absolute left-0 top-8 z-50 min-w-[210px] rounded-md border border-redlog-border bg-redlog-elevated py-1 shadow-lg"
+                  aria-label={t('terminal.pickShell')}
+                  className="absolute right-0 top-8 z-50 min-w-[210px] rounded border border-redlog-border bg-redlog-elevated py-1 shadow-lg"
                 >
                   {shells.map((sh) => (
                     <button
@@ -470,35 +520,11 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             )}
           </div>
         )}
-
-        {/* Font-size + search on the right — audit findings #14 (SearchAddon)
-            and #15 (font size adjustable). */}
-        <div className="ml-auto flex items-center gap-1 pr-1">
-          <button
-            onClick={() => setFontSize((s) => Math.max(8, s - 1))}
-            className="w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-white/[0.03] text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
-            title={t('terminal.fontSmaller')}
-            aria-label={t('terminal.fontSmaller')}
-          >A−</button>
-          <span className="text-xs text-redlog-text-faint font-mono tabular-nums w-6 text-center">{fontSize}</span>
-          <button
-            onClick={() => setFontSize((s) => Math.min(32, s + 1))}
-            className="w-6 h-6 rounded flex items-center justify-center text-redlog-text-faint hover:text-redlog-text hover:bg-white/[0.03] text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
-            title={t('terminal.fontLarger')}
-            aria-label={t('terminal.fontLarger')}
-          >A+</button>
-          <button
-            onClick={() => setSearchOpen((s) => !s)}
-            className={`w-6 h-6 rounded flex items-center justify-center hover:bg-white/[0.03] text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim ${searchOpen ? 'text-redlog-text bg-white/[0.05]' : 'text-redlog-text-faint hover:text-redlog-text'}`}
-            title={`${t('terminal.searchToggle')} (${isMac ? '⌘F' : 'Ctrl+F'})`}
-            aria-label={t('terminal.searchToggle')}
-          >⌕</button>
-        </div>
       </div>
 
       {/* Search bar (visible when toggled) */}
       {searchOpen && (
-        <div className="flex items-center gap-2 px-2 py-1 border-b border-redlog-border bg-redlog-surface">
+        <div className="flex items-center gap-2 px-pad py-1 border-b border-redlog-border bg-redlog-surface">
           <input
             autoFocus
             value={searchQuery}
@@ -509,7 +535,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               if (e.key === 'Escape') { e.preventDefault(); closeSearch() }
             }}
             placeholder={t('terminal.searchPlaceholder')}
-            className="flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:outline-none focus:border-red-500/40"
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500/40 ${FIELD_FOCUS_RING}`}
           />
           {searchQuery && searchResult && (
             <span data-testid="terminal-search-count" role="status" className="shrink-0 text-xs font-mono tabular-nums text-redlog-text-dim">
@@ -525,43 +551,25 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
           <span className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.escToClose')}</span>
           <button
             onClick={() => runSearch(searchQuery, 'prev')}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchPrev')}
             aria-label={t('terminal.searchPrev')}
           >↑</button>
           <button
             onClick={() => runSearch(searchQuery, 'next')}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchNext')}
             aria-label={t('terminal.searchNext')}
           >↓</button>
           <button
             onClick={closeSearch}
-            className="w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05]"
+            className={`w-6 h-6 rounded text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.05] ${HIT_AREA}`}
             title={t('terminal.searchClose')}
             aria-label={t('terminal.searchClose')}
           >×</button>
         </div>
       )}
 
-      {current && <SessionMeta tab={current} shellName={shells.find((s) => s.id === current.shellId)?.label} />}
-      <Modal open={aboutOpen} onClose={() => setAboutOpen(false)} label={t('terminal.aboutTitle')} testId="terminal-about"
-        panelClassName="w-[520px] max-w-[95vw] rounded-xl border border-redlog-border bg-redlog-surface p-pad shadow-xl">
-        <h2 className="text-sm font-semibold text-redlog-text">{t('terminal.aboutTitle')}</h2>
-        <div className="mt-3 space-y-3 text-xs text-redlog-text-dim">
-          <section className="rounded border border-redlog-border bg-redlog-elevated p-3">
-            <h3 className="font-medium text-redlog-text">{t('terminal.aboutCastTitle')}</h3>
-            <p className="mt-1">{t('terminal.aboutCastBody')}</p>
-          </section>
-          <section className="rounded border border-redlog-border bg-redlog-elevated p-3">
-            <h3 className="font-medium text-redlog-text">{t('terminal.aboutHookTitle')}</h3>
-            <p className="mt-1">{t('terminal.aboutHookBody')}</p>
-          </section>
-          <p>{t('terminal.aboutIndependent')}</p>
-          <p data-testid="terminal-about-boundary">{t('terminal.aboutBoundary')}</p>
-        </div>
-        <div className="mt-4 flex justify-end"><Button onClick={() => setAboutOpen(false)}>{t('common.close')}</Button></div>
-      </Modal>
 
       {/* Terminal panes */}
       <div className="flex-1 min-h-0 relative">
@@ -577,9 +585,11 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               fontSize={fontSize}
               onSearch={() => setSearchOpen(true)}
               shellId={tab.shellId}
-              onPid={(pid) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, pid } : t))}
-              onCastState={(state) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, castRecording: state.recording, castTruncated: state.castTruncated, castPaused: state.paused, recordingReason: state.recordingReason, recordingError: state.recordingError, castHistory: recordCastState(tab.id, state) } : t))}
-              onExit={() => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, alive: false } : t))}
+              adopted={tab.pid > 0}
+              ended={tab.alive ? undefined : endedRecording(tab.castHistory ?? {})}
+              onPid={(pid, shellLabel) => setTabs((prev) => prev.map((t) => t.id === tab.id ? withShell({ ...t, pid }, shellLabel, prev) : t))}
+              onCastState={(state) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, castRecording: state.recording, castTruncated: state.castTruncated, castPaused: state.paused, ...(state.paused ? { running: undefined } : {}), recordingReason: state.recordingReason, recordingError: state.recordingError, castHistory: recordCastState(tab.id, state) } : t))}
+              onExit={() => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, alive: false, running: undefined } : t))}
               onUnhooked={(shell) => setTabs((prev) => prev.map((t) => t.id === tab.id ? { ...t, unhooked: shell } : t))}
               onSearchAddon={(addon) => { paneSearchRefs.current.set(tab.id, addon) }}
             />
@@ -588,11 +598,11 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
         {tabs.length === 0 && (
           <div data-testid="terminal-empty" className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
             <p className="text-sm font-medium text-redlog-text">{t('terminal.emptyTitle')}</p>
-            <p className="max-w-md text-xs text-redlog-text-dim">{t('terminal.emptyBody')}</p>
-            <Button level="primary" disabled={!allowNew} onClick={() => addTab()}>
-              {(() => { const sh = shells.find((s) => s.id === preferredShell) ?? shells[0]; return sh ? t('terminal.newSessionWith', { shell: sh.label }) : t('terminal.newTab') })()}
-            </Button>
-            <p className="max-w-md text-xs text-redlog-text-faint">{t('terminal.aboutBoundary')}</p>
+            {allowNew && (
+              <Button level="primary" onClick={() => addTab()}>
+                {(() => { const sh = shells.find((s) => s.id === preferredShell) ?? shells[0]; return sh ? t('terminal.newSessionWith', { shell: sh.label }) : t('terminal.newTab') })()}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -600,75 +610,91 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   )
 }
 
-/** Heading with the one thing the page cannot show by itself: how capture
- *  works here. The hint gives way on a short window — the terminal needs the room. */
-function TerminalHeader({ onAbout, onSearch }: { onAbout: () => void; onSearch: () => void }): JSX.Element {
-  const { t } = useI18n()
-  return (
-    <div data-testid="terminal-header" className="flex shrink-0 items-center justify-between gap-3 border-b border-redlog-border px-3 py-1.5">
-      <div className="flex min-w-0 items-baseline gap-3">
-        <h1 className="text-sm font-semibold text-redlog-text">{t('terminal.title')}</h1>
-        <p className="hidden text-xs text-redlog-text-dim [@media(min-height:640px)]:block">{t('terminal.hint')}</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button size="compact" level="quiet" data-testid="terminal-search-open" onClick={onSearch}>{t('terminal.searchToggle')} ({isMac ? '⌘F' : 'Ctrl+F'})</Button>
-        <Button size="compact" data-testid="terminal-about-open" onClick={onAbout}>{t('terminal.about')}</Button>
-      </div>
-    </div>
-  )
+/** Stamp the shell's name on a tab, with the next number among open tabs of
+ *  that shell. A tab that already has both keeps them (a restart, a remount). */
+function withShell(tab: Tab, shellLabel: string | undefined, all: Tab[]): Tab {
+  if (!shellLabel || (tab.shellLabel === shellLabel && tab.seq)) return tab
+  const taken = all.filter((o) => o.id !== tab.id && o.shellLabel === shellLabel).map((o) => o.seq ?? 0)
+  return { ...tab, shellLabel, seq: Math.max(0, ...taken) + 1 }
 }
 
-const BADGE = 'inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-xs'
-const TONE = {
-  good: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-  warn: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
-  bad: 'border-red-500/30 bg-red-500/10 text-red-300',
+/** The shell's name, numbered only while another open tab runs the same shell. */
+function tabName(tab: Tab, all: Tab[], fallback: string): string {
+  const name = tab.shellLabel ?? fallback
+  const twins = all.filter((o) => (o.shellLabel ?? '') === (tab.shellLabel ?? '') && o.shellLabel !== undefined)
+  return twins.length > 1 && tab.seq ? `${name} ${tab.seq}` : name
+}
+
+/** The tab's name, the full directory its shell reported and its process. */
+function tabTitle(tab: Tab, name: string): string {
+  return [name, tab.cwdFull ?? tab.cwd, tab.alive && tab.pid > 0 ? `PID ${tab.pid}` : null].filter(Boolean).join(' · ')
+}
+
+const WORD = 'shrink-0 rounded border px-1 text-xs font-mono'
+const WORD_TONE = {
+  warn: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+  bad: 'border-red-500/40 bg-red-500/15 text-red-300',
   quiet: 'border-redlog-border bg-redlog-elevated text-redlog-text-dim'
 } as const
 
-/** What the active pane's recording and hook are doing, and where it is. Each
- *  line is that pane's own: a state is never carried over from another pane or
- *  from the session this one replaced. */
-function SessionMeta({ tab, shellName }: { tab: Tab; shellName?: string }): JSX.Element {
+/** What the tab says about its pane. A pane that is recording, with its hook
+ *  connected, is a dot and nothing else; every other state is a word, so none
+ *  of them is told apart by colour alone. The word's tooltip says what the
+ *  state leaves out of the record, and the pane's own line says it again in
+ *  full — the strip that used to repeat both is gone. */
+function TabState({ tab }: { tab: Tab }): JSX.Element {
   const { t } = useI18n()
-  const ended = endedRecording(tab.castHistory ?? {})
-  let screen: { tone: keyof typeof TONE; text: string; title?: string } | null = null
   if (!tab.alive) {
-    screen = ended
-      ? { tone: ended === 'failed' ? 'bad' : 'warn', text: `${t('terminal.meta.ended')} · ${t(ENDED_LABELS[ended][0])}`, title: t(ENDED_LABELS[ended][1]) }
-      : { tone: 'quiet', text: `${t('terminal.meta.ended')} · ${t('terminal.meta.endedNoGap')}` }
-  } else if (tab.recordingReason === 'recording-failed') {
-    screen = { tone: 'bad', text: t('terminal.ended.failedShort'), title: t('terminal.recordingFailed', { reason: tab.recordingError ?? '' }) }
-  } else if (tab.castPaused) screen = { tone: 'warn', text: t('terminal.castPausedShort'), title: t('terminal.castPaused') }
-  else if (tab.castTruncated) screen = { tone: 'warn', text: t('terminal.castTruncatedShort'), title: t('terminal.castTruncated') }
-  else if (tab.castRecording === true) screen = { tone: 'good', text: t('terminal.castRecordingShort'), title: t('terminal.castRecording') }
-  else if (tab.castRecording === false) screen = { tone: 'quiet', text: t('terminal.castNotRecordingShort'), title: t('terminal.castNotRecording') }
-  // Hook: known only once the pane has a process; before that, say nothing.
-  const hook = tab.alive && tab.pid > 0 && tab.unhooked !== undefined
-    ? tab.unhooked
-      ? { tone: 'warn' as const, text: t('terminal.meta.hookOff'), title: t('terminal.noHook', { shell: tab.unhooked.split(/[\\/]/).pop() ?? tab.unhooked }) }
-      : { tone: 'good' as const, text: shellName ? `${t('terminal.meta.hookOn')} (${shellName})` : t('terminal.meta.hookOn') }
+    const ended = endedRecording(tab.castHistory ?? {})
+    return ended
+      ? <span data-testid="terminal-ended-recording" data-state={ended} className={`${WORD} ${WORD_TONE[ended === 'failed' ? 'bad' : 'warn']}`} title={t(ENDED_LABELS[ended][1])}>{t(ENDED_LABELS[ended][0])}</span>
+      : <span data-testid="terminal-ended" className={`${WORD} ${WORD_TONE.quiet}`}>{t('terminal.meta.ended')}</span>
+  }
+  let word: { state: string; tone: keyof typeof WORD_TONE; text: string; title: string } | null = null
+  if (tab.recordingReason === 'recording-failed') word = { state: 'failed', tone: 'bad', text: t('terminal.ended.failedShort'), title: t('terminal.recordingFailed', { reason: tab.recordingError ?? '' }) }
+  else if (tab.castPaused) word = { state: 'paused', tone: 'warn', text: t('terminal.castPausedShort'), title: t('terminal.castPaused') }
+  else if (tab.castTruncated) word = { state: 'truncated', tone: 'warn', text: t('terminal.castTruncatedShort'), title: t('terminal.castTruncated') }
+  else if (tab.castRecording === false) word = { state: 'not-recording', tone: 'warn', text: t('terminal.castNotRecordingShort'), title: tab.recordingReason === 'no-project' ? t('terminal.noProjectRecording') : t('terminal.castNotRecording') }
+  // Known only once the pane has a process; before that, say nothing.
+  const hook = tab.pid > 0 && tab.unhooked
+    ? <span data-testid="terminal-tab-hook" className={`${WORD} ${WORD_TONE.warn}`} title={t('terminal.noHook', { shell: tab.unhooked.split(/[\\/]/).pop() ?? tab.unhooked })}>{t('terminal.meta.hookOff')}</span>
     : null
   return (
-    <div data-testid="terminal-session-meta" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-redlog-border bg-redlog-bg px-3 py-1">
-      <div className="flex flex-wrap items-center gap-2">
-        {screen && <span data-testid="terminal-meta-screen" className={`${BADGE} ${TONE[screen.tone]}`} title={screen.title}><span className="text-redlog-text-faint">{t('terminal.meta.screenLabel')}</span>{screen.text}</span>}
-        {hook && <span data-testid="terminal-meta-hook" className={`${BADGE} ${TONE[hook.tone]}`} title={hook.title}><span className="text-redlog-text-faint">{t('terminal.meta.hookLabel')}</span>{hook.text}</span>}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 text-xs text-redlog-text-dim">
-        {tab.cwd && <span title={tab.cwdFull ?? tab.cwd}>{t('terminal.meta.cwd')} <span className="font-mono text-redlog-text">{tab.cwdFull ?? tab.cwd}</span></span>}
-        {tab.alive && tab.pid > 0 && <span data-testid="terminal-meta-pid">PID <span className="font-mono text-redlog-text">{tab.pid}</span></span>}
-        {tab.lastExit !== undefined && <span>{t('terminal.meta.exit')} <span className={`font-mono ${tab.lastExit === 0 ? 'text-emerald-400' : 'text-red-400'}`}>{tab.lastExit}</span></span>}
-      </div>
-    </div>
+    <>
+      {word
+        ? <span data-testid="terminal-tab-state" data-state={word.state} className={`${WORD} ${WORD_TONE[word.tone]}`} title={word.title}>{word.text}</span>
+        // Recording, or not known yet: a dot, filled only once recording is confirmed.
+        : <span data-testid="terminal-tab-state" data-state={tab.castRecording ? 'recording' : 'unknown'}
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.castRecording ? 'bg-emerald-500' : 'border border-redlog-text-faint'}`}
+            title={tab.castRecording ? t('terminal.castRecording') : undefined} />}
+      {hook}
+    </>
   )
 }
 
-function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhooked, fontSize, onSearch, onSearchAddon }: {
+/** The one line a pane shows when its record has a gap: what is missing, in
+ *  full. Null when there is nothing to say. */
+function gapLine(t: (key: string, vars?: Record<string, string | number>) => string, spawnError: string | null, ended: EndedRecording | undefined, state: TerminalCastState | null): string | null {
+  if (spawnError !== null) return t('terminal.spawnFailed', { reason: spawnError })
+  if (ended !== undefined) return ended ? `${t('terminal.meta.ended')} · ${t(ENDED_LABELS[ended][1])}` : null
+  if (!state) return null
+  if (state.recordingReason === 'no-project') return t('terminal.noProjectRecording')
+  if (state.recordingReason === 'recording-failed') return t('terminal.recordingFailed', { reason: state.recordingError ?? '' })
+  if (state.paused) return t('terminal.castPaused')
+  if (state.castTruncated) return t('terminal.castTruncated')
+  if (!state.recording) return t('terminal.castNotRecording')
+  return null
+}
+
+function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState, onExit, onUnhooked, fontSize, onSearch, onSearchAddon }: {
   id: string
   active: boolean
   shellId?: string
-  onPid: (pid: number) => void
+  /** The shell was already running when this view mounted (re-attached, not spawned). */
+  adopted: boolean
+  /** Undefined while the shell runs; once it has ended, what its recording went through. */
+  ended: EndedRecording | undefined
+  onPid: (pid: number, shellLabel?: string) => void
   onCastState: (state: TerminalCastState) => void
   onExit: () => void
   onUnhooked: (shell: string | null) => void
@@ -692,6 +718,9 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
   // working, not just inferable from an empty timeline later.
   const [unhookedShell, setUnhookedShell] = useState<string | null>(null)
   const [recordingState, setRecordingState] = useState<TerminalCastState | null>(null)
+  // Set when the shell never started: then there is no pane to use, which is
+  // not what a recording failure of a running shell says.
+  const [spawnError, setSpawnError] = useState<string | null>(null)
 
   // Right-click menu. xterm keeps its selection in its own model rather than the
   // DOM, so Chromium's context-menu event fires with an empty selection here and
@@ -713,7 +742,7 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
     if (picked === 'copy') {
       if (hasSelection) void writeClipboard(term.getSelection())
     } else if (picked === 'paste') {
-      void readClipboard().then((txt) => { if (txt) window.redlog.terminal.write(id, txt) })
+      void readClipboard().then((txt) => { if (txt) term.paste(txt) })
     } else if (picked === 'selectAll') {
       term.selectAll()
     } else if (picked === 'clear') {
@@ -780,7 +809,7 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
         return false
       }
       if (e.key === 'v') {
-        void readClipboard().then((txt) => { if (txt) window.redlog.terminal.write(id, txt) })
+        void readClipboard().then((txt) => { if (txt) term.paste(txt) })
         e.preventDefault()
         return false
       }
@@ -804,9 +833,9 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
     const updateCastState = (state: TerminalCastState): void => { setRecordingState(state); onCastState(state) }
     const runtime: PaneRuntime = retained ?? {
       term, fit: fitAddon, search: searchAddon, alive: true, pid: 0,
-      castState: null, unhookedShell: null, handlers: null, dispose: () => {}
+      castState: null, unhookedShell: null, setupHold: null, handlers: null, dispose: () => {}
     }
-    runtime.handlers = { pid: onPid, state: updateCastState, exit: onExit, unhooked: (shell) => { setUnhookedShell(shell); onUnhooked(shell) } }
+    runtime.handlers = { pid: onPid, state: updateCastState, exit: onExit, unhooked: (shell) => { setUnhookedShell(shell); onUnhooked(shell) }, spawnFailed: setSpawnError }
     if (!retained) {
       paneRuntimes.set(id, runtime)
       // Keep receiving output while detached. Only pane close/process exit
@@ -814,9 +843,19 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
       // Flow control: main pauses the pty while too much output is unparsed
       // here, so each write reports back once xterm has parsed it.
       const ack = createAckBatcher((chars) => window.redlog.terminal.ack?.(id, chars))
-      const unsubData = window.redlog.terminal.onData(id, data => term.write(data, () => ack(data.length)))
+      // A pane the app has just spawned gets RedLog's own setup line from the
+      // pty; its display is held until that line's clear. An adopted pane
+      // (replay of a running shell) and any pane on Windows, where the clear
+      // sequences are not recorded, are drawn as they come.
+      const hold = adopted || isWindows ? null : createSetupHold({ write: (d, done) => term.write(d, done), ack })
+      runtime.setupHold = hold
+      const unsubData = window.redlog.terminal.onData(id, data => {
+        if (hold) hold.push(data)
+        else term.write(data, () => ack(data.length))
+      })
       const unsubExit = window.redlog.terminal.onExit(id, () => {
         runtime.alive = false
+        hold?.release()
         term.write('\r\n\x1b[90m[process exited]\x1b[0m\r\n')
         if (runtime.handlers) runtime.handlers.exit()
         else disposePaneRuntime(id)
@@ -827,9 +866,9 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
       })
       const input = term.onData(data => window.redlog.terminal.write(id, data))
       const resize = term.onResize(({ cols, rows }) => window.redlog.terminal.resize(id, cols, rows))
-      runtime.dispose = () => { unsubData(); unsubExit(); unsubCast?.(); input.dispose(); resize.dispose(); term.dispose() }
+      runtime.dispose = () => { hold?.dispose(); unsubData(); unsubExit(); unsubCast?.(); input.dispose(); resize.dispose(); term.dispose() }
     } else {
-      onPid(runtime.pid)
+      onPid(runtime.pid, runtime.shellLabel)
       if (runtime.castState) updateCastState(runtime.castState)
       setUnhookedShell(runtime.unhookedShell)
       onUnhooked(runtime.unhookedShell)
@@ -874,15 +913,20 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
       window.redlog.terminal.spawn(id, term.cols || 80, term.rows || 24, shellId)
         .then(r => {
           runtime.pid = r.pid
+          runtime.shellLabel = r.shellLabel
           runtime.castState = r
           runtime.unhookedShell = r.hookSourced ? null : r.shell
-          runtime.handlers?.pid(r.pid)
+          // No setup line was sent to a pane that takes no hook.
+          if (!r.hookSourced) runtime.setupHold?.release()
+          runtime.handlers?.pid(r.pid, r.shellLabel)
           runtime.handlers?.state(r)
           runtime.handlers?.unhooked(runtime.unhookedShell)
         })
         .catch(error => {
           runtime.alive = false
+          runtime.setupHold?.release()
           runtime.castState = { recording: false, castTruncated: false, paused: false, recordingReason: 'recording-failed', recordingError: String(error) }
+          runtime.handlers?.spawnFailed(String(error))
           runtime.handlers?.state(runtime.castState)
           runtime.handlers?.exit()
           if (!runtime.handlers) disposePaneRuntime(id)
@@ -919,20 +963,21 @@ function TerminalPane({ id, active, shellId, onPid, onCastState, onExit, onUnhoo
     }
   }, [active, fitIfVisible])
 
+  const gap = gapLine(t, spawnError, ended, recordingState)
   return (
     <div className="w-full h-full flex flex-col">
-      {recordingState?.recordingReason && (
+      {gap !== null && (
         <div role="status" data-testid="terminal-recording-gap" className="shrink-0 px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 text-xs text-amber-300">
-          {recordingState.recordingReason === 'no-project' ? t('terminal.noProjectRecording') : t('terminal.recordingFailed', { reason: recordingState.recordingError ?? '' })}
+          {gap}
         </div>
       )}
-      {unhookedShell && (
+      {unhookedShell && ended === undefined && (
         <div
           role="status"
           data-testid="terminal-no-hook"
           className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-amber-500/12 text-xs text-redlog-text-dim"
         >
-          <span className="text-amber-400 shrink-0" aria-hidden="true">⚠</span>
+          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-amber-400 shrink-0" />
           <span>{t('terminal.noHook', { shell: unhookedShell.split(/[\\/]/).pop() ?? unhookedShell })}</span>
         </div>
       )}

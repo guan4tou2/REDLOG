@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { requires } from './helpers/requires'
 import { findShellTarget, hookPath, runZsh, startCollector } from './helpers/zsh-pty'
 
 const target = findShellTarget()
-const suite = target ? describe : describe.skip
+const listen = requires('listen')
+const suite = target ? listen.describe : describe.skip
 
 suite('an embedded Zsh keeps its terminal provenance', () => {
   let collector: Awaited<ReturnType<typeof startCollector>>
@@ -43,7 +45,8 @@ suite('an embedded Zsh keeps its terminal provenance', () => {
   it('keeps builtin picker commands usable without relaying or sending them', async () => {
     const result = await runZsh(target!, {
       rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
-      redlog: { port: collector.port, token: 'builtin-source-token' },
+      // The project picker: RedLog is there and no project is open.
+      redlog: { port: collector.port, token: 'builtin-source-token', identity: null },
       env: { REDLOG_TERMINAL: '1', REDLOG_TERMINAL_ID: 'picker-pane' },
       commands: ['echo picker-command-is-not-evidence'], timeoutSeconds: 30
     })

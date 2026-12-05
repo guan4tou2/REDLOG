@@ -17,13 +17,13 @@
 
 ## Phase 1 — 釘住今天的行為（只加測試與 gate，不改程式行為）
 
-- [ ] T002 [P] [US1] `test/extensions/basic-paths-pinned.test.ts`：以 fixture 驅動 shell hook（經 `/api/events`）、AI tailer（Claude Code 與 Codex 的樣本 transcript）、mitmproxy addon 的 flow、標記（IPC、HUD、API 三個寫入點）、快捷鍵截圖、`artifact_added`；釘住每一列除 `id`、時間、`_ingest` 外的欄位與 data，以及 JSON、NDJSON、bundle 匯出的位元組。
-- [ ] T003 [P] [US1] `test/extensions/disable-all.test.ts`：把 `state.json` 中每個可停用的 bundled 外掛停用、所有 pack 關閉後，T002 的同一組 fixture 輸出不變（今天的事實；Phase 3 之後以新的停用方式重跑）。
-- [ ] T004 [P] [US1] `test/extensions/hud-egress-pinned.test.ts`：釘住 `IPSignalProducer` 的狀態轉移（`externalReadAt`、`stale`、`settling`）與 `ip_verdict` 的寫入時機（`policies.ts:85-94`）。
-- [ ] T005 [P] `test/extensions/coupling-baseline.test.ts`：以 import 圖掃描 plan「耦合證據」表的每一列：誰 import 該模組、該模組 import 哪些寫入原語（`configureIngest`、`getDB`、`insertEvent`、`ingestEvent`）、`builtin-terminal` 字面值數（今天 32）。基準只能下降。
-- [ ] T006 [P] `test/extensions/manifest-parsers.test.ts`：manifest 解析點計數（今天 3：`plugins/manifest.ts`、`hooks-manager.ts` 的 producer manifest、`official-agents.ts`），只能下降到 1。
-- [ ] T007 [P] [US4] RED：`test/extensions/integrity.test.ts`。改 `plugins/c2-tailers/parse.js` 一個位元組，今天 `computeContentHash` 不變（`manifest.ts:308-323`）。以 `it.fails` 標示，Phase 2 翻正。
-- [ ] T008 [P] [US2] RED：`test/extensions/activation.test.ts`。新安裝、新專案時有 mitmdump 自動啟動與 CDP 輪詢計時器的登記（13 號 C.1 #19、#23）。以 `it.fails` 標示，Phase 3 翻正。
+- [x] T002 [P] [US1] `test/extensions/basic-paths-pinned.test.ts`：以 fixture 驅動 shell hook（經 `/api/events`）、AI tailer（Claude Code 與 Codex 的樣本 transcript）、mitmproxy addon 的 flow、標記（IPC、HUD、API 三個寫入點）、快捷鍵截圖、`artifact_added`；釘住每一列除 `id`、時間、`_ingest` 外的欄位與 data，以及 JSON、NDJSON、bundle 匯出的位元組。
+- [x] T003 [P] [US1] `test/extensions/disable-all.test.ts`：把 `state.json` 中每個可停用的 bundled 外掛停用、所有 pack 關閉後，T002 的同一組 fixture 輸出不變（今天的事實；Phase 3 之後以新的停用方式重跑）。
+- [x] T004 [P] [US1] `test/extensions/hud-egress-pinned.test.ts`：釘住 `IPSignalProducer` 的狀態轉移（`externalReadAt`、`stale`、`settling`）與 `ip_verdict` 的寫入時機（`policies.ts:85-94`）。
+- [x] T005 [P] `test/extensions/coupling-baseline.test.ts`：以 import 圖掃描 plan「耦合證據」表的每一列：誰 import 該模組、該模組 import 哪些寫入原語（`configureIngest`、`getDB`、`insertEvent`、`ingestEvent`）、`builtin-terminal` 字面值數（今天 32）。基準只能下降。
+- [x] T006 [P] `test/extensions/manifest-parsers.test.ts`：manifest 解析點計數（今天 3：`plugins/manifest.ts`、`hooks-manager.ts` 的 producer manifest、`official-agents.ts`），只能下降到 1。
+- [x] T007 [P] [US4] RED：`test/extensions/integrity.test.ts`。改 `plugins/c2-tailers/parse.js` 一個位元組，今天 `computeContentHash` 不變（`manifest.ts:308-323`）。以 `it.fails` 標示，Phase 2 翻正。
+- [x] T008 [P] [US2] RED：`test/extensions/activation.test.ts`。新安裝、新專案時有 mitmdump 自動啟動與 CDP 輪詢計時器的登記（13 號 C.1 #19、#23）。以 `it.fails` 標示，Phase 3 翻正。
 - **Gate**：五道 gate；新測試在三平台的 unit leg 都有執行，或計 `not-run` 並附原因。
 
 ## Phase 2 — 契約成為檔案（不改執行期行為）
@@ -46,7 +46,7 @@
 - [ ] T031 [P] `src/core/extensions/builtin/{managed-http-proxy,capture-browser,builtin-terminal,host-monitors}.json`；`BUILTIN_CORE_RUNTIME` 允許清單與 `test/extensions/core-runtime-allowlist.test.ts`（只降）。同一 PR 依 075 的修訂（2026-11-13）讓 075 的描述表由這些 manifest 與核心描述合成（`toDescriptor`）。
 - [ ] T032 [US2] RED→GREEN：受管代理、擷取瀏覽器、內建終端機預設關閉；`activation` 只有在啟用且條件成立時才起 mitmdump、CDP 輪詢、pty。T008 翻正。導覽中的終端機只在啟用時出現（DECISIONS §4）。斷言舊的預設行為的 test 與 e2e 是本任務的一部分（`grep -rn` 列出：首次使用、終端機頁、HTTP 自動啟動相關 spec）。
 - [ ] T033 [US2] CDP 輪詢在瀏覽器 `exit` 時停止（13 號 C.4）；擷取瀏覽器的計時器登記在關專案時為 0。
-- [ ] T034 刪除 `plugins/transparent-proxy/`；`electron-builder.yml`、`verify-packaged-resources.mjs`、075 的描述與 i18n 一併；已安裝者的移除走 073 帳本（帳本未落地前，設定頁顯示其 `stop` 步驟）。
+- [x] T034 刪除 `plugins/transparent-proxy/`；075 的描述與 i18n 一併（`electron-builder.yml`、`verify-packaged-resources.mjs` 原本就沒有引用它）。已安裝者的移除不走帳本也不在設定頁顯示：外掛已不存在，升級前的 `down` 步驟寫在 CHANGELOG。
 - [ ] T035 [P] [US3] `test/extensions/truth-surfaces.test.ts`（plan Gates）。
 - [ ] T036 [P] [US9] 擴充功能種類在活動紀錄「篩選」選單中的分組（L1，FR-094）；用 072 的登記表與 `validatePluginKind`，等 072 Phase 2。
 - [ ] T037 [P] `test/extensions/removed-kinds-readable.test.ts`（契約 §5.6）。
@@ -79,6 +79,8 @@
 
 ## Phase 6 — L0：讀取 API、指令、深連結（需要 074 的讀取服務）
 
+> **裁定（2026-11-13，DECISIONS §8 第 4 項）**：整段等 Spec 077 Phase 4 的遮蔽引擎完成後才開始，`meta` 也不先開放。
+
 - [ ] T060 [US9] `/api/v1/query`、`/api/v1/events/<id>`、`/api/v1/topics`：074 讀取服務的另一個傳輸；`reads` 範圍在伺服端過濾；私人與不得匯出的列排除並計數。
 - [ ] T061 [US9] `system:extension_read` 每分鐘彙總（D9）；`test/extensions/read-audit.test.ts`。
 - [ ] T062 [P] [US9] 貢獻的指令（指令面板、列動作，只在宣告的種類）；第一次執行的確認。
@@ -104,11 +106,15 @@
 
 ## Phase 9 — Exporter（experimental；需要「交付邊界與內容生命週期」規格的遮蔽前提才能開 `command`／`content`）
 
+> **暫緩（2026-11-13，DECISIONS §8 第 2 項）**：不排入第一版。任務保留，重新排入前不要動手。
+
 - [ ] T090 [US10] `ExporterApi`、批次產生、`system:export_shipped` 先寫後交、`system:export_failed`；逐專案啟用；核准原生對話框（FR-071）。
 - [ ] T093 [P] [US10] 假收集端的整合測試（SC-010）；`command`／`content` 在前提未成立時拒絕。
 - **Gate**：五道 gate。
 
 ## Phase 10 — L2 面板（只在 FR-096 選 `experimental` 時；需要 Phase 6）
+
+> **裁定（2026-11-13，DECISIONS §8 第 1 項）**：FR-096 選 `experimental`，本段要做。它依賴 Phase 6，而 Phase 6 等遮蔽引擎（第 4 項），所以本段排在那之後。
 
 - [ ] T100 [P] 向 072 提出 FR-097 的四個通用閱讀器（`table`、`hex`、`diff`、`key-value`），以 072 的附加變更實作；本任務只追蹤，實作屬 072。
 - [ ] T101 `redlog-ext://` 協定：只供應 `files` 中雜湊相符的檔；CSP 回應標頭（契約 §8.3）。

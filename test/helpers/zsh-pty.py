@@ -26,6 +26,7 @@ A sleep long enough to be safe on a loaded machine is long enough to make the
 suite unusable, and a sleep short enough to be usable is a flake.
 """
 import fcntl
+import glob
 import json
 import os
 import pty
@@ -70,7 +71,12 @@ class Session:
         a slow filesystem.
         """
         home = tempfile.mkdtemp(prefix="redlog-zsh-")
-        if self.job.get("shell_kind") == "bash":
+        nested = self.job.get("nested_shells")
+        nested_prompt = (
+            'export _RL_DEPTH=$((${_RL_DEPTH:-0}+1))\n'
+            'PS1="%s:$_RL_DEPTH "\n' % self.marker
+        ) if nested else ""
+        if nested or self.job.get("shell_kind") == "bash":
             # The prompt carries a sequence so a redrawn old prompt cannot be
             # mistaken for the next command finishing. It is counted in a
             # PROMPT_COMMAND set BEFORE the rc, so the adapter wraps it as the
@@ -83,6 +89,15 @@ class Session:
                 fh.write("PROMPT_COMMAND=_rl_seq\n")
                 fh.write("PS1='%s:${_RL_SEQ} '\n" % self.marker)
                 fh.write(self.job.get("rc", "") + "\n")
+                fh.write(nested_prompt)
+        with open(os.path.join(home, ".zshenv"), "w") as fh:
+            # The same as the `-d` this harness starts zsh with, for a zsh the
+            # test itself starts without it (`exec zsh`, `exec $SHELL`): on
+            # Debian and Ubuntu the global zshrc runs compinit, which on a CI
+            # runner stops to ask "ignore insecure directories? [y/n]", and the
+            # replacement shell never reaches a prompt. This file is read
+            # before the global ones, and unsetting the option here skips them.
+            fh.write("unsetopt GLOBAL_RCS\n")
         with open(os.path.join(home, ".zshrc"), "w") as fh:
             # PROMPT_SP makes zsh print a reverse-video `%` and a line of
             # spaces whenever the previous output did not end with a newline,
@@ -99,6 +114,7 @@ class Session:
             fh.write("_redlog_driver_preexec() { (( _REDLOG_DRIVER_SEQ += 1 )); }\n")
             fh.write("add-zsh-hook preexec _redlog_driver_preexec\n")
             fh.write("setopt PROMPT_SUBST\n")
+            fh.write(nested_prompt)
         redlog = self.job.get("redlog")
         if redlog:
             d = os.path.join(home, ".redlog")
@@ -107,12 +123,14 @@ class Session:
                 fh.write(str(redlog["port"]))
             with open(os.path.join(d, "api-token"), "w") as fh:
                 fh.write(str(redlog["token"]))
-            # `hooks/redlog-session.py` reads this at session start and
-            # refuses without it — identity is pinned when the PTY recorder
-            # opens, not when an event is sent (spec 022). Only written when
-            # the job asks, so the jobs that do not exercise the recorder see
-            # the same payloads they always did.
-            identity = redlog.get("identity")
+            # A project is open unless the job says it is not. RedLog writes
+            # this file when a project opens and removes it when it closes, so
+            # "RedLog is there, with no identity" is the state with no project
+            # to record into — and in that state the adapters do not relay a
+            # command's output (#856). A job that wants that state passes
+            # `identity: null`. `hooks/redlog-session.py` also reads the file
+            # at session start and refuses without it (spec 022).
+            identity = redlog.get("identity", {"engagementId": "pty-harness", "operatorId": "pty-operator"})
             if identity:
                 with open(os.path.join(d, "active-identity.json"), "w") as fh:
                     json.dump(identity, fh)
@@ -130,6 +148,7 @@ class Session:
         # No colour from the shell itself; the relay's own colour handling is
         # what the tests are about, not the prompt's.
         env.pop("ZSH_THEME", None)
+        env.pop("_RL_DEPTH", None)
 
         self.master, slave = pty.openpty()
         # A pty is born 0x0, which is not a terminal anything can lay itself
@@ -168,7 +187,10 @@ class Session:
         )
         os.close(slave)
         # The first prompt proves the shell is up and the rc has been read.
-        self.read_until_marker(label="startup")
+        if self.job.get("nested_shells"):
+            self.read_until_text(self.marker + ":1 ", "startup")
+        else:
+            self.read_until_marker(label="startup")
 
     def read_until_marker(self, label):
         expected = self.marker + ":" + str(self.sequence) + " "
@@ -276,7 +298,34 @@ class Session:
         self.buffer = rest
         return before + needle
 
+    def terminal_state(self):
+        """The terminal's owner and modes, and every process in its session."""
+        lines = []
+        shell = self.proc.pid
+        lines.append("[terminal] shell pid=%d foreground pgrp=%d" % (shell, os.tcgetpgrp(self.master)))
+        lflag = termios.tcgetattr(self.master)[3]
+        lines.append("[terminal] modes: " + " ".join(
+            ("" if lflag & getattr(termios, name) else "-") + name.lower()
+            for name in ("ICANON", "ECHO", "ISIG", "NOFLSH", "TOSTOP")))
+        listing = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,pgid=,sess=,stat=,args="],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.splitlines()
+        for row in listing:
+            cols = row.split(None, 5)
+            if len(cols) == 6 and cols[3] == str(shell):
+                lines.append("[terminal] pid=%s ppid=%s pgid=%s stat=%s %s" % (cols[0], cols[1], cols[2], cols[4], cols[5][:160]))
+        return "\n".join(lines)
+
     def step(self, spec):
+        if "promptLevel" in spec:
+            line = spec.get("line")
+            typed = line + "\n" if line is not None else spec["raw"]
+            label = line if line is not None else repr(typed)
+            marker = "%s:%d " % (self.marker, spec["promptLevel"])
+            os.write(self.master, typed.encode("utf-8"))
+            out = self.read_until_text(marker, label)
+            return label, strip_ansi(out[:-len(marker)])
         if spec.get("foreground"):
             # Observe this PTY's job, rather than a global pgrep that can
             # match another test's sleep or be denied by a sandbox.
@@ -395,9 +444,23 @@ def main():
                     "ms": int((time.time() - started) * 1000),
                     "prompt_ms": round(session.last_prompt_ms, 1),
                 })
+        if job.get("nested_shells"):
+            pending = glob.glob(os.path.join(session.home, ".redlog", "pending", "*.json"))
+            events = []
+            for path in pending:
+                with open(path, encoding="utf-8") as fh:
+                    events.append(json.load(fh)["data"])
+            report["spooledEvents"] = sorted(events, key=lambda event: event["source_timestamp"])
         report["ok"] = True
     except Exception as exc:  # reported, never raised: the caller wants the transcript
         report["error"] = "{}: {}".format(type(exc).__name__, exc)
+        # What the terminal looked like when the step gave up, taken before
+        # `close` types `exit` into it. A timeout alone says a prompt did not
+        # come; this says who the terminal belonged to and how it was set.
+        try:
+            report["error"] += "\n" + session.terminal_state()
+        except Exception as state_exc:
+            report["error"] += "\n[terminal state unavailable: {}]".format(state_exc)
     finally:
         try:
             report["exit_code"] = session.close()

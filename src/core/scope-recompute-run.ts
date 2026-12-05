@@ -270,12 +270,12 @@ export async function runScopeRecompute(opts: RunOptions): Promise<RecomputeResu
         recomputed: plan.recomputed,
         newly_flagged: plan.counts.flagged,
         newly_flagged_written: plan.counts.flaggedWritten,
-        newly_flagged_targets: [...new Set(plan.flag.map((r) => r.target))].slice(0, 10),
+        // Counts only, no host names: ruling 21 (spec 077 Q17). The
+        // `scope_violation` and `scope_cleared` rows below still name theirs.
         regraded: plan.counts.regraded,
         regraded_written: plan.counts.regradedWritten,
         cleared: plan.counts.cleared,
         cleared_written: plan.counts.clearedWritten,
-        cleared_targets: [...new Set(plan.clear.map((r) => r.target))].slice(0, 10),
         first_affected_at: plan.firstAffectedAt,
         last_affected_at: plan.lastAffectedAt,
         max_rows: MAX_RETRO_ROWS,

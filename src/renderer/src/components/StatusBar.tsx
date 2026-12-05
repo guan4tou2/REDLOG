@@ -1,24 +1,73 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
-import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
-import { useIssues, raiseIssue, clearIssue } from '../lib/issues'
-import { formatTime, formatDateTime, useDisplayZone } from '../lib/time'
+import { Button, HIT_AREA } from './Button'
+import { toggleRecordingWithFeedback, recordingChord } from '../lib/recordingToggle'
+import { useIssues, raiseIssue, clearIssue, snapshotIssues } from '../lib/issues'
+import { formatTime, formatDateTime, formatDuration, useDisplayZone, zoneLabel, zoneOffset } from '../lib/time'
 import { useAppCounts } from '../lib/useAppCounts'
 import { integrityFault } from '../lib/integrityPulse'
 import { scopeIssue } from '../lib/scopeIssue'
-import { captureIssueView } from '../lib/captureIssue'
-import { settingsTarget } from '../lib/navigation'
+import { captureIssueView, dashboardCaptureFailure } from '../lib/captureIssue'
+import { settingsTarget, requestJump } from '../lib/navigation'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
 import { shownIpSafety } from '../../../core/alert/ip-safety'
 
+// What the first click on a recording item shows. It states what is true and
+// holds the one action that changes it: the click that used to pause stopped
+// capture for a first-time operator who only meant to read the item. Rendered
+// fixed so the bar's overflow-hidden cannot clip it; with no left/top set it
+// stays where the item is. Module scope: a component declared inside
+// StatusBar would remount on every tick of the uptime counter and drop focus.
+function RecordingPopover({ project, uptime, onPause, t }: {
+  project: string | null
+  uptime: string
+  onPause: () => void
+  t: (key: string, vars?: Record<string, string | number>) => string
+}): JSX.Element {
+  const action = useRef<HTMLButtonElement>(null)
+  useEffect(() => { action.current?.focus() }, [])
+  return (
+    <div
+      role="dialog"
+      aria-label={t('statusBar.recordingNow')}
+      data-testid="status-bar-recording-popover"
+      className="fixed bottom-8 z-40 min-w-56 rounded border border-redlog-border bg-redlog-surface/95 shadow-xl pt-1 text-xs font-mono"
+    >
+      <div className="px-3 py-1.5 text-redlog-text">
+        <div>{project ? t('statusBar.recordingInto', { project }) : t('statusBar.recordingNow')}</div>
+        <div className="text-redlog-text-dim tabular-nums">{t('statusBar.recordingFor', { time: uptime })}</div>
+      </div>
+      <div className="border-t border-redlog-border/50 my-0.5" />
+      <div className="px-2 py-1">
+        <Button
+          ref={action}
+          level="quiet"
+          size="compact"
+          data-testid="status-bar-pause"
+          onClick={onPause}
+          className="w-full justify-between gap-3"
+        >
+          <span>{t('statusBar.pauseRecording')}</span>
+          <kbd aria-hidden="true" className="font-mono text-redlog-text-faint">{recordingChord}</kbd>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function Sep({ narrow }: { narrow: boolean }): JSX.Element | null {
   return narrow ? null : <span className="text-redlog-text-faint select-none">|</span>
 }
 
-export default function StatusBar(): JSX.Element {
+const SECONDS_PER_DAY = 24 * 60 * 60
+
+export default function StatusBar({ onDashboard = false, dashboardIssuesVisible = onDashboard }: {
+  onDashboard?: boolean
+  dashboardIssuesVisible?: boolean
+}): JSX.Element {
   // Narrow: one line, in this order of importance — the issue counters, whether
   // it is recording, whether the IP is safe, the scope. The event count, the IP
   // number and the overlay's label go first, and each stays reachable: the
@@ -26,14 +75,17 @@ export default function StatusBar(): JSX.Element {
   const narrow = useNarrowViewport()
   // Mounted under Settings too, so it reprints the last-event time when the
   // display zone changes there (spec 038).
-  useDisplayZone()
-  const { eventCount, loggedCount, scopeObservations, scopeConfigured, scopeUnknown, loading: countsLoading } = useAppCounts()
+  const zone = useDisplayZone()
+  const { eventCount, loggedCount, scopeObservations, scopeConfigured, scopeUnknown, countsUnknown, loading: countsLoading } = useAppCounts()
   const [ipStatus, setIpStatus] = useState<IPStatus | null>(null)
   const [uptime, setUptime] = useState(0)
   // The counter runs from the project's creation (audit P1 #33), which a bare
   // number next to REC does not say — it reads as this session's recording time.
   const [since, setSince] = useState<number | null>(null)
-  const [recording, setRecording] = useState(true)
+  const [recording, setRecording] = useState<boolean | null>(null)
+  const [projectName, setProjectName] = useState<string | null>(null)
+  const [popoverOpen, setPopoverOpen] = useState(false)
+  const recordingItem = useRef<HTMLButtonElement>(null)
   const [pausedAt, setPausedAt] = useState<number | null>(null)
   const [pauseElapsed, setPauseElapsed] = useState(0)
   const [overlayVisible, setOverlayVisible] = useState(true)
@@ -43,26 +95,28 @@ export default function StatusBar(): JSX.Element {
   const captureUnknown = capture.status === 'unknown'
   // Only a verdict that is current. After a failed read the last one is history
   // (captureUnknownLine names it) and must not colour the dot.
-  const current = captureUnknown ? null : (capture.health as { verdict?: 'healthy' | 'partial' | 'dark'; lastEventAt?: number | null } | null)
+  const current = captureUnknown ? null : capture.health
   const captureVerdict = current?.verdict ?? null
   const lastEventAt = current?.lastEventAt ?? null
+  const partialTitle = onDashboard && current && captureVerdict === 'partial'
+    ? dashboardCaptureFailure(current, t)
+    : t('statusBar.capturePartial')
   const issues = useIssues()
+  const offline = ipStatus?.offline === true
 
   useEffect(() => {
     // Uptime is engagement-scoped: how long since the project was created,
     // NOT how long since this window opened. Audit finding P1 #33 — closing
     // and reopening the app used to reset the counter mid-engagement.
-    // Falls back to now() if project.active() hasn't resolved yet; the very
-    // first render can be off by a second, subsequent poll ticks correct.
-    let start = Date.now()
     window.redlog.project.active().then((p) => {
-      if (p?.createdAt) { start = p.createdAt; setSince(p.createdAt) }
+      if (p?.createdAt) setSince(p.createdAt)
+      if (p?.name) setProjectName(p.name)
     })
     window.redlog.ip.getStatus().then(setIpStatus)
     window.redlog.recording.get().then((r) => {
       setRecording(r)
       if (!r) setPausedAt(Date.now())
-    })
+    }).catch(() => setRecording(null))
 
     const unsubIp = window.redlog.ip.onStatus(setIpStatus)
     const unsubRec = window.redlog.recording.onChange((r) => {
@@ -72,10 +126,22 @@ export default function StatusBar(): JSX.Element {
     })
     window.redlog.overlay.isVisible().then(setOverlayVisible)
     const unsubOverlay = window.redlog.overlay.onVisibilityChanged(setOverlayVisible)
-    const timer = setInterval(() => setUptime(Math.floor((Date.now() - start) / 1000)), 1000)
-
-    return () => { unsubIp(); unsubRec(); unsubOverlay(); clearInterval(timer) }
+    return () => { unsubIp(); unsubRec(); unsubOverlay() }
   }, [])
+
+  useEffect(() => {
+    const start = since ?? Date.now()
+    let timer: ReturnType<typeof setTimeout>
+    const tick = (): void => {
+      const elapsed = Math.max(0, Date.now() - start)
+      const seconds = Math.floor(elapsed / 1000)
+      setUptime(seconds)
+      const step = seconds >= SECONDS_PER_DAY ? 60_000 : 1000
+      timer = setTimeout(tick, step - elapsed % step)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [since])
 
   // Capture health — surfaces the "recording indicator says ON but capture is
   // broken" case (P1b from the v0.6.85 audit). Dashboard has its own richer
@@ -95,7 +161,7 @@ export default function StatusBar(): JSX.Element {
   const prevVerdict = useRef<'healthy' | 'partial' | 'dark' | null>(null)
   useEffect(() => {
     // The chain gets the same tick. Until now it was checked only when the
-    // operator pressed Verify in Settings ▸ Integrity or happened to look at
+    // operator pressed Verify on the Evidence page or happened to look at
     // the dashboard tile, so a drifted chain or a dead anchor loop could run
     // the length of an engagement in silence — and unlike a capture outage,
     // which costs the events it drops, a chain fault costs the defensibility
@@ -104,13 +170,15 @@ export default function StatusBar(): JSX.Element {
     // Three cheap reads: two counts and the newest anchor row. The broken
     // sample comes off the health payload, which was already carrying it and
     // being ignored.
+    let live = true
     const loadIntegrity = (sampleBroken: boolean): void => {
       void Promise.all([
         window.redlog.chain.length(),
         window.redlog.events.getCount('chained'),
         window.redlog.chain.anchors()
       ]).then(([chainLen, eventCount, anchors]) => {
-        const newest = anchors[0]
+        if (!live) return
+        const newest = offline ? undefined : anchors[0]
         const fault = integrityFault({
           chainLen,
           eventCount,
@@ -122,8 +190,8 @@ export default function StatusBar(): JSX.Element {
           id: 'integrity',
           tier: 'attention',
           title: t(`issues.integrity.${fault.kind}`, fault.vars),
-          detail: t('issues.integrityDetail'),
-          view: settingsTarget('integrity'),
+          detail: t(fault.kind === 'anchor-failed' ? 'evidence.anchorNeverAccepted' : 'issues.integrityDetail'),
+          view: 'evidence', // the Evidence page, where verification lives
           // A dead or failed anchor loop is answered by submitting again, and
           // that is one call. A drifted chain or a broken row is not answered
           // by anything from here — the walk is what says how bad it is, so
@@ -149,14 +217,14 @@ export default function StatusBar(): JSX.Element {
       raiseIssue({
         id: 'capture',
         tier: 'attention',
-        title: verdict === 'dark' ? t('statusBar.captureDark') : t('statusBar.capturePartial'),
+        title: verdict === 'dark' ? t('statusBar.captureDark') : partialTitle,
         detail: dbErr ? `${dbErr.source}: ${dbErr.message.slice(0, 120)}` : t('issues.captureDetail'),
         view: captureIssueView(h as CaptureHealthInfo)
       })
     }
-    if (prevVerdict.current === 'healthy' && verdict !== 'healthy') {
+    if (prevVerdict.current === 'healthy' && verdict !== 'healthy' && !(verdict === 'partial' && dashboardIssuesVisible)) {
       toast(
-        verdict === 'dark' ? t('statusBar.captureDark') : t('statusBar.capturePartial'),
+        verdict === 'dark' ? t('statusBar.captureDark') : partialTitle,
         { type: 'warning', why: t('issues.captureDetail'), detail: dbErr ? `${dbErr.source}: ${dbErr.message}` : undefined }
       )
     }
@@ -164,7 +232,8 @@ export default function StatusBar(): JSX.Element {
     // Same tick, and the sample state rides the payload this read already
     // fetched rather than costing a second round trip.
     loadIntegrity(!!(h as { lastSampleBroken?: unknown }).lastSampleBroken)
-  }, [capture])
+    return () => { live = false }
+  }, [capture, dashboardIssuesVisible, offline, partialTitle, t])
 
   // Scope as a condition, raised here because this is the component that is
   // always mounted — the dashboard's panel reads the store, it does not fill
@@ -188,7 +257,12 @@ export default function StatusBar(): JSX.Element {
   // An external-IP lookup that errored is a condition too, and a different one
   // from "the address is exposed": it says the answer is unknown, not bad. It
   // stands on its own — relay nodes and the local address do not depend on it.
-  const ipError = ipStatus?.error
+  const ipError = offline ? null : ipStatus?.error
+  useEffect(() => {
+    if (!offline) return
+    clearIssue('anchor')
+    if (snapshotIssues().some(({ id, fix }) => id === 'integrity' && fix === 'anchor-now')) clearIssue('integrity')
+  }, [offline])
   useEffect(() => {
     if (!ipError) { clearIssue('ip'); return }
     raiseIssue({ id: 'ip', tier: 'pending', title: t('ip.lookupFailed'), detail: t('issues.ipLookupDetail'), view: settingsTarget('network') })
@@ -203,16 +277,26 @@ export default function StatusBar(): JSX.Element {
   const PAUSE_WARN_SECS = 300
   const pauseMins = Math.floor(pauseElapsed / 60)
 
-  const handleToggleRecording = (): void => { void toggleRecordingWithFeedback(t) }
+  // Resuming loses nothing, so one click does it. Pausing stops capture, so
+  // the first click only opens the popover that states what is recording; the
+  // second step is its button. Anything but "recording" has no popover.
+  useEffect(() => { if (recording !== true) setPopoverOpen(false) }, [recording])
+  const closePopover = (): void => { setPopoverOpen(false); recordingItem.current?.focus() }
+  const handleRecordingClick = (): void => {
+    if (recording === true) setPopoverOpen((v) => !v)
+    else if (recording === false) void toggleRecordingWithFeedback(t)
+  }
 
   const safety = shownIpSafety(ipStatus)
-  const safetyDot = safety === 'safe' ? 'bg-emerald-500' : safety === 'exposed' ? 'bg-redlog-danger' : 'bg-amber-500'
-  const safetyLabel = safety === 'safe' ? t('statusBar.safeIp') : safety === 'exposed' ? t('statusBar.exposedIp') : t('statusBar.ipUnknown')
+  const safetyDot = offline ? 'bg-redlog-text-faint' : safety === 'safe' ? 'bg-emerald-500' : safety === 'exposed' ? 'bg-redlog-danger' : 'bg-amber-500'
+  const safetyLabel = offline ? t('statusBar.ipOffline') : safety === 'safe' ? t('statusBar.safeIp') : safety === 'exposed' ? t('statusBar.exposedIp') : t('statusBar.ipUnknown')
+  const safetyText = offline ? 'text-redlog-text-dim' : safety === 'safe' ? 'text-emerald-400/80' : safety === 'exposed' ? 'text-red-400/80' : 'text-amber-400/80'
 
   const hours = Math.floor(uptime / 3600)
   const mins = Math.floor((uptime % 3600) / 60)
   const secs = uptime % 60
-  const uptimeStr = hours > 0
+  const longRecording = uptime >= SECONDS_PER_DAY
+  const uptimeStr = longRecording ? formatDuration(uptime * 1000, t) : hours > 0
     ? `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
     : `${mins}:${String(secs).padStart(2, '0')}`
 
@@ -231,7 +315,7 @@ export default function StatusBar(): JSX.Element {
       {attention.length > 0 && (
         <button
           data-testid="status-bar-attention"
-          onClick={() => { const v = attention[0]?.view; if (v) window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: v })) }}
+          onClick={() => { const v = attention[0]?.view; if (v) requestJump(v) }}
           title={attention.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
           className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-danger hover:bg-redlog-danger/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-danger/40"
         >
@@ -242,7 +326,7 @@ export default function StatusBar(): JSX.Element {
       {pending.length > 0 && (
         <button
           data-testid="status-bar-pending"
-          onClick={() => { const v = pending[0]?.view; if (v) window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: v })) }}
+          onClick={() => { const v = pending[0]?.view; if (v) requestJump(v) }}
           title={pending.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
           className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40"
         >
@@ -258,7 +342,7 @@ export default function StatusBar(): JSX.Element {
         // sources have not meant anything since the state model lost `idle`).
         // Recording ON + capture dark → amber non-pulsing (nothing has fed events).
         const pauseWarn = !recording && pauseElapsed >= PAUSE_WARN_SECS
-        const dotColor = !recording
+        const dotColor = recording === null ? 'bg-redlog-text-faint' : !recording
           ? pauseWarn ? 'bg-amber-500 animate-pulse-slow' : 'bg-redlog-text-dim'
           // Capture could not be read: neither the old colour nor a warning.
           : captureUnknown
@@ -268,7 +352,7 @@ export default function StatusBar(): JSX.Element {
             : captureVerdict === 'partial'
               ? 'bg-amber-500 animate-pulse-slow'
               : 'bg-red-500 animate-pulse-slow'
-        const labelColor = !recording
+        const labelColor = recording === null ? 'text-redlog-text-dim' : !recording
           ? pauseWarn ? 'text-amber-400/80' : 'text-redlog-text-dim'
           : captureUnknown
             ? 'text-redlog-text-dim'
@@ -278,33 +362,46 @@ export default function StatusBar(): JSX.Element {
         const lastEventLine = lastEventAt
           ? t('statusBar.lastEvent', { time: formatTime(lastEventAt, { seconds: true }) })
           : recording ? t('statusBar.lastEventNever') : ''
-        const tooltip = !recording
+        const tooltip = recording === null ? t('overlay.recUnknown') : !recording
           ? t('statusBar.clickToResume')
           : captureUnknown
             ? `${captureUnknownLine(t, capture.health, capture.lastOkAt)}\n${t('statusBar.clickToPause')}`
           : captureVerdict === 'dark'
             ? `${t('statusBar.captureDark')}\n${lastEventLine}`
             : captureVerdict === 'partial'
-              ? `${t('statusBar.capturePartial')}\n${lastEventLine}`
+              ? `${partialTitle}\n${lastEventLine}`
               : lastEventAt
                 ? `${t('statusBar.clickToPause')}\n${lastEventLine}`
                 : `${t('statusBar.captureWaiting')}\n${t('statusBar.lastEventNever')}`
         return (
+          <div
+            className={`relative flex min-w-0 ${narrow ? 'flex-1' : ''}`}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || !popoverOpen) return
+              e.preventDefault()
+              e.stopPropagation()
+              closePopover()
+            }}
+          >
           <button
+            ref={recordingItem}
             data-testid="status-bar-recording"
-            data-recording={recording ? 'on' : 'off'}
+            data-recording={recording === null ? 'unknown' : recording ? 'on' : 'off'}
+            disabled={recording === null}
             data-capture={captureVerdict ?? 'unknown'}
-            onClick={handleToggleRecording}
+            onClick={handleRecordingClick}
+            aria-haspopup={recording === true ? 'dialog' : undefined}
+            aria-expanded={recording === true ? popoverOpen : undefined}
             className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${narrow ? 'flex-1 overflow-hidden' : ''}`}
             title={tooltip}
             aria-label={tooltip}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
             <span className={`${labelColor} ${narrow ? 'min-w-0 truncate' : ''}`} title={tooltip}>{
-              !recording
+              recording === null ? t('overlay.recUnknown') : !recording
                 ? pauseWarn ? `${t('statusBar.paused')} ${pauseMins}m` : t('statusBar.paused')
               : !captureUnknown && (captureVerdict === 'dark' || (recording && !lastEventAt)) ? t('statusBar.captureWaiting')
-              : t('statusBar.rec')
+              : t(longRecording && !narrow ? 'statusBar.recLong' : 'statusBar.rec')
             }</span>
             {!narrow && <span
               className="text-redlog-text-dim tabular-nums shrink-0"
@@ -313,6 +410,18 @@ export default function StatusBar(): JSX.Element {
               data-testid="statusbar-uptime"
             >{uptimeStr}</span>}
           </button>
+          {popoverOpen && recording === true && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setPopoverOpen(false)} />
+              <RecordingPopover
+                project={projectName}
+                uptime={uptimeStr}
+                t={t}
+                onPause={() => { closePopover(); void toggleRecordingWithFeedback(t) }}
+              />
+            </>
+          )}
+          </div>
         )
       })()}
 
@@ -325,34 +434,34 @@ export default function StatusBar(): JSX.Element {
           truncates. (At 800×600 with the shell at 200% the bar is 400px wide;
           three word labels there once pushed the HUD toggle past the right
           edge, where `overflow-hidden` made it unreachable.) */}
-      <div className="flex items-center gap-1.5 shrink-0" title={ipStatus?.externalIP ? `${safetyLabel} ${ipStatus.externalIP}` : safetyLabel}>
+      <div className="flex items-center gap-1.5 shrink-0" title={offline ? t('ip.lookupOffline') : ipStatus?.externalIP ? `${safetyLabel} ${ipStatus.externalIP}` : safetyLabel}>
         <span className={`w-1.5 h-1.5 rounded-full ${safetyDot}`} />
-        <span data-testid="status-bar-ip-state" className={safety === 'safe' ? 'text-emerald-400/80' : safety === 'exposed' ? 'text-red-400/80' : 'text-amber-400/80'}>
+        <span data-testid="status-bar-ip-state" className={safetyText}>
           {safetyLabel}
         </span>
-        {!narrow && ipStatus?.externalIP && (
+        {!offline && !narrow && ipStatus?.externalIP && (
           <span className="text-redlog-text-dim tabular-nums">{ipStatus.externalIP}</span>
         )}
-        {narrow && <span className="sr-only">{ipStatus?.externalIP ?? ''}</span>}
+        {!offline && narrow && <span className="sr-only">{ipStatus?.externalIP ?? ''}</span>}
       </div>
 
       <Sep narrow={narrow} />
 
       {/* Clickable like its fault-counter neighbours: an unfixed scope is a
-          setup debt the chip can only point at, and the scope states share one
-          destination — Settings ▸ 範圍規則, where the lists are edited.
-          The 越界 count belongs here because the clash already happened; the
-          tab it opens is where the allow/exclude lists live. */}
+          setup debt the chip can only point at, so it opens Settings ▸ 範圍規則,
+          where the lists are edited. The 越界 count belongs here because the
+          clash already happened, and it opens the observations it counts. */}
       <button
         type="button"
         data-testid="status-bar-scope"
-        onClick={() => window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: settingsTarget('scope') }))}
-        title={t('statusBar.scopeOpen')}
-        aria-label={t('statusBar.scopeOpen')}
+        // Observations open the tab that lists them; every other state, the rules.
+        onClick={() => requestJump(scopeObservations > 0 ? 'scope' : settingsTarget('scope'))}
+        title={t(scopeObservations > 0 ? 'targetsScope.scopeTab' : 'statusBar.scopeOpen')}
+        aria-label={t(scopeObservations > 0 ? 'targetsScope.scopeTab' : 'statusBar.scopeOpen')}
         // min-w/min-h: at 800×600/150% the bar squeezes labels away and this
         // chip shrinks to the dot alone — 18×10, below the 24×24 floor. Same
         // floor as the HUD toggle beside it (e2e/ui-closeout hit-area check).
-        className="flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40 transition-colors"
+        className={`flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40 transition-colors ${HIT_AREA}`}
       >
         {scopeObservations > 0 ? (
           <>
@@ -390,12 +499,17 @@ export default function StatusBar(): JSX.Element {
          *  FilterBar's "Chained only" chip (spec 038) and the Dashboard.
          *  Narrow: left to the Dashboard, to keep the line on one row.
          */}
+        {/* The zone every time on screen is printed in, once for all pages.
+         *  Narrow, the offset alone, with the full label as its name. */}
+        {narrow
+          ? <span data-testid="statusbar-zone" role="img" title={zoneLabel(zone, t)} aria-label={zoneLabel(zone, t)} className="text-redlog-text-dim">{zoneOffset(zone)}</span>
+          : <span data-testid="statusbar-zone" className="text-redlog-text-dim">{zoneLabel(zone, t)}</span>}
         {!narrow && (
           <span
             data-testid="statusbar-event-count"
             className="text-redlog-text-dim tabular-nums"
           >
-            {t('statusBar.events', { count: eventCount + loggedCount })}
+            {countsUnknown ? t('evidence.readFailed') : t('statusBar.events', { count: eventCount + loggedCount })}
           </span>
         )}
         <button
@@ -404,7 +518,7 @@ export default function StatusBar(): JSX.Element {
           // Narrow, the label is gone and only the dot is left — which made
           // this the smallest target in the bar (18x10 at 150% zoom). The box
           // keeps a 24px floor either way; the dot stays 6px.
-          className={`flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
+          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
           title={t('statusBar.toggleOverlay')}
           aria-label={t('statusBar.toggleOverlay')}
         >
