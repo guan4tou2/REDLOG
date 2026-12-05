@@ -1,38 +1,13 @@
 // @vitest-environment jsdom
 //
-// HTTP capture starts itself when a project opens
-// (docs/UIUX-STANDARD.md §25.6). Command capture never asked permission
-// to record; HTTP capture asked because starting it spawns a process and binds
-// a port, which is a cost to RedLog and to nothing else on the machine — the
-// system proxy settings are never touched, so no traffic moves until the
-// operator launches the capture browser or opts terminals in.
-//
-// Two things must stay true after the button goes away: a failure is still
-// visible, and RedLog does not keep trying.
+// The first-run HTTP capture card (HttpCaptureStep). Opening a project starts
+// no capture (Spec 019), so the card is where the operator starts it. Two things
+// must hold: a failed start stays visible, and a stopped proxy offers Start.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
-import { shouldAutoStartHttpCapture } from '../src/core/http-autostart'
 import { HttpCaptureStep } from '../src/renderer/src/components/HttpCaptureStep'
-
-describe('shouldAutoStartHttpCapture', () => {
-  it('starts only when mitmproxy is there and nothing is running', () => {
-    expect(shouldAutoStartHttpCapture({ mitmdumpOnPath: true, state: 'stopped' })).toBe(true)
-  })
-
-  it('does not report a dependency the operator may never need', () => {
-    // A machine with no mitmproxy would otherwise write a failure event into
-    // every engagement opened on it.
-    expect(shouldAutoStartHttpCapture({ mitmdumpOnPath: false, state: 'stopped' })).toBe(false)
-  })
-
-  it('leaves every other state alone', () => {
-    for (const state of ['running', 'starting', 'failed', 'unavailable'] as const) {
-      expect(shouldAutoStartHttpCapture({ mitmdumpOnPath: true, state })).toBe(false)
-    }
-  })
-})
 
 const proxy = (over: Partial<ManagedProxyStatus> = {}): ManagedProxyStatus =>
   ({ state: 'stopped', url: null, ...over }) as ManagedProxyStatus
@@ -76,7 +51,7 @@ describe('the HTTP card after the start button', () => {
     expect(screen.getByTestId('first-run-http-status').textContent).toBe('○ 尚未驗證')
   })
 
-  it('never offers to start what opening the project already started', async () => {
+  it('does not offer to start a proxy that is already running', async () => {
     mount(proxy({ state: 'running', url: 'http://127.0.0.1:8080' }))
     await screen.findByTestId('first-run-http-checks')
     expect(screen.queryByText('開始 HTTP 擷取')).toBeNull()

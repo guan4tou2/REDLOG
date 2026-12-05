@@ -116,9 +116,9 @@ RedLog 連不上時，指令仍可執行。已有專案身分的指令事件可�
 不明身分或其他專案的暫存不會歸到目前專案。
 
 ### 4. HTTP 擷取
-開啟專案時，App 會嘗試啟動掛著 RedLog addon 的本機 mitmproxy；缺少工具、埠被占用或啟動
-失敗會顯示原因。需要手動啟動或停止時，到 設定 ▸ 瀏覽器與 HTTP 擷取；「啟動擷取瀏覽器」
-開的一鍵代理瀏覽器會走同一個代理。HTTPS 需要信任 mitmproxy
+開啟專案不會啟動 HTTP 擷取。到 設定 ▸ 瀏覽器與 HTTP 擷取 按「啟動 HTTP 擷取」，App 才會啟動
+掛著 RedLog addon 的本機 mitmproxy；缺少工具、埠被占用或啟動失敗會顯示原因。「啟動擷取瀏覽器」
+開的一鍵代理瀏覽器會走同一個代理，代理還沒啟動時會一併啟動。HTTPS 需要信任 mitmproxy
 的 CA：「HTTPS 憑證」列出 CA 的 SHA-256 指紋，以及信任與移除的指令。移除指令以指紋辨識這張
 CA（Linux 則放在 `redlog-mitmproxy-<指紋>.crt`），不會動到其他工具也叫 mitmproxy 的 CA。每個
 工具有自己的信任庫（Python requests 用 certifi、Node 要 `NODE_EXTRA_CA_CERTS`、Java 用 keystore），
