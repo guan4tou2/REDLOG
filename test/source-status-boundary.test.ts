@@ -25,6 +25,14 @@
 //     the map in the change that removes the read; raising needs a reason in
 //     the PR. Heuristic and text-based, like test/mutation-guard.test.ts: an
 //     alias or a destructured `{ verdict }` is not seen.
+//
+// PAUSED 2026-12-05 (owner decision D24, #872). Every `describe` below is
+// `describe.skip`: none of the twenty judgements has been folded, so for now the
+// count guards a migration that has not started. #872 records four CI
+// failures in six days from caps of this kind, on changes that folded nothing.
+// Resume in the change that starts Spec 075 Phase 2: remove the `.skip`s, fix
+// the anchors and re-measure the baselines against that tree, and take this
+// file's cases back out of test/skip-baseline.json on all three platforms.
 import { describe, expect, it } from 'vitest'
 import fs from 'fs'
 import path from 'path'
@@ -74,7 +82,7 @@ function present(): Site[] {
 const distinctCount = (sites: Site[]): number =>
   new Set(sites.map((s) => (COUNTED_ONCE.includes(s.id) ? 'S11' : s.id))).size
 
-describe('G2: who decides capture status (Spec 075)', () => {
+describe.skip('G2: who decides capture status (Spec 075)', () => {
   it('every named judgement is either still there or recorded as folded', () => {
     const found = new Set(present().map((s) => s.id))
     const lost = SITES.filter((s) => !found.has(s.id) && !FOLDED.has(s.id))
@@ -143,7 +151,7 @@ function reads(): Record<string, { count: number; lines: number[] }> {
   return out
 }
 
-describe('G2: the renderer reads capture status in the old terms only as often as it did', () => {
+describe.skip('G2: the renderer reads capture status in the old terms only as often as it did', () => {
   it('no file reads more than its baseline, and no new file reads at all', () => {
     const now = reads()
     const over = Object.entries(now)
