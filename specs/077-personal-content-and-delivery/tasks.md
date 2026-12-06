@@ -168,6 +168,8 @@
 
 ## Phase 4 — 遮蔽引擎（076 Q4 的前提之一）
 
+> **順序（2026-12-06，裁定 43，修訂 S47）**：T050、T051 與 T052 裡沒有鏈的四個出口排在 Phase 2、Phase 3 之前；T052 的 bundle 部分、T053、T055 留在 Phase 3 之後。切片 R1（純引擎與測試）、R2（接進 `deliver` 與四個出口）、R3（T054）見 spec 修訂 S47。
+
 - [ ] T050 [P] RED：`test/delivery/redact.property.test.ts`（FR-092）；報告 11 的 I1–I12 各一案例。
   > **修訂註記（2026-12-06，修訂 S46）**：產生器要產出巢狀的形狀，並另加固定案例：(a) 由書籤轉成的標記，值在 `/bookmark/context/lastCommand`；(b) `agent:tool_call` 的 `/tool_input/command`；(c) 標頭的兩種存法：物件（值在鍵 `Authorization` 底下）與 `[名稱, 值]` 成對的陣列；(d) 陣列元素（`/answers/0/data`）；(e) 不改寫的表：`_causes`、`markerId`、`*_ref` 的 `sha256`、`system:delivery_mark` 的 `selector.ids` 在植入後不變；(f) 鍵含 `/` 與 `~` 的 Pointer 在兩個 verifier 都找得到同一個葉；(g) 有替代的列沒有 `data.redactions`，沒有替代的列與鏈上位元組相同；(h) 第 64 層的包裝字串裡的值被替換。
 - [ ] T051 `src/core/delivery/redact.ts`：規則集（FR-050）、`policyVersion`、結構規則、十六進位規則、loot 值、PII；`scanWrite` 給寫入路徑的 P1、P2、P3、P7（只算 span）。
