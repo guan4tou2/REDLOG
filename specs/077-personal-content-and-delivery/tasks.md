@@ -169,10 +169,14 @@
 ## Phase 4 — 遮蔽引擎（076 Q4 的前提之一）
 
 - [ ] T050 [P] RED：`test/delivery/redact.property.test.ts`（FR-092）；報告 11 的 I1–I12 各一案例。
+  > **修訂註記（2026-12-06，修訂 S46）**：產生器要產出巢狀的形狀，並另加固定案例：(a) 由書籤轉成的標記，值在 `/bookmark/context/lastCommand`；(b) `agent:tool_call` 的 `/tool_input/command`；(c) 標頭的兩種存法：物件（值在鍵 `Authorization` 底下）與 `[名稱, 值]` 成對的陣列；(d) 陣列元素（`/answers/0/data`）；(e) 不改寫的表：`_causes`、`markerId`、`*_ref` 的 `sha256`、`system:delivery_mark` 的 `selector.ids` 在植入後不變；(f) 鍵含 `/` 與 `~` 的 Pointer 在兩個 verifier 都找得到同一個葉；(g) 有替代的列沒有 `data.redactions`，沒有替代的列與鏈上位元組相同；(h) 第 64 層的包裝字串裡的值被替換。
 - [ ] T051 `src/core/delivery/redact.ts`：規則集（FR-050）、`policyVersion`、結構規則、十六進位規則、loot 值、PII；`scanWrite` 給寫入路徑的 P1、P2、P3、P7（只算 span）。
+  > **修訂註記（2026-12-06，修訂 S46）**：走訪整棵 `data`（第 1 點）；不改寫的表與它的測試（第 2 點）；規則拿得到葉的鍵（第 3 點）。`scanWrite` 仍只算最上層欄位（第 8 點）。2026-12-06 起 `src/core/ingest.ts` 的 `detectRedactions` 另掃 `marker` 的 `title`、`notes`、`url`（PR #1046，`EXTRA_REDACTED_FIELDS`）；`scanWrite` 接手時要帶著這一項。
 - [ ] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
 - [ ] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
+  > **修訂註記（2026-12-06，修訂 S46 第 4 點）**：`replacements[].field` 是從 `data` 起算的 JSON Pointer；`bundle-verify.ts` 與 `tools/redlog-verify.py` 各自解析，共用向量含巢狀葉、陣列索引與要跳脫的鍵。
 - [ ] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
+  > **修訂註記（2026-12-06，修訂 S46）**：「遮蔽 N 個欄位」的 N 是葉的數目，等於 `replacements` 的筆數。展開的清單怎麼稱呼一個巢狀葉（例如由書籤轉成的標記的「當時的上一個指令」）還沒有定：S46 只定了檔案裡的寫法，沒有定畫面上的字。動工前依 `docs/UIUX-STANDARD.md` 提案。
 - [ ] T055 刪除：`sanitize.ts`、`sanitized_events` 表、`/api/sanitize`、`redlog-cli sanitize`、`system:sanitized` 的寫入、`operator-pii.ts` 的獨立入口；`docs/redaction-design.md` 改寫為「寫入時偵測、交付時遮蔽」。
 - [ ] T056 突變檢查（FR-093），CI 步驟；正式產物不含突變分支的 gate。
 - **Gate**：T050、T056 綠；FR-074 的 (b) 成立。
