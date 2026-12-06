@@ -176,7 +176,7 @@
   > **修訂註記（2026-12-06，修訂 S46）**：走訪整棵 `data`（第 1 點）；不改寫的表與它的測試（第 2 點）；規則拿得到葉的鍵（第 3 點）。`scanWrite` 仍只算最上層欄位（第 8 點）。2026-12-06 起 `src/core/ingest.ts` 的 `detectRedactions` 另掃 `marker` 的 `title`、`notes`、`url`（PR #1046，`EXTRA_REDACTED_FIELDS`）；`scanWrite` 接手時要帶著這一項。
   > **修訂註記（2026-12-06，裁定 44，修訂 S48）**：規則集不含高熵規則。`scanWrite` 照今天的寫入規則算位置（高熵在內），交付不讀。`loot` 規則在值的來源確認之前不算防線（S48 第 3 點）：R2 先定來源並驗證。
 - [ ] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
-  > **修訂註記（2026-12-06，修訂 S48 第 4 點）**：提前的四個出口在 T055 之前同時套用既有的 `sanitize` 結果（`replacementsOf`）與新引擎，先前者後後者。Q31（放行清單）要在這一步之前有答覆。
+  > **修訂註記（2026-12-06，修訂 S48 第 4 點）**：提前的四個出口在 T055 之前同時套用既有的 `sanitize` 結果（`replacementsOf`）與新引擎，先前者後後者。Q31 已裁定（裁定 45，修訂 S49）：放行清單在交付時不算，引擎的輸入沒有它。
 - [ ] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
   > **修訂註記（2026-12-06，修訂 S46 第 4 點）**：`replacements[].field` 是從 `data` 起算的 JSON Pointer；`bundle-verify.ts` 與 `tools/redlog-verify.py` 各自解析，共用向量含巢狀葉、陣列索引與要跳脫的鍵。
 - [ ] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
