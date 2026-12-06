@@ -151,6 +151,13 @@ for full commit body + generated notes.
   log with that source chosen and the search box emptied, Screens opens the
   Screens view, and Recording is a number with no link, because there is no
   list of recordings to open (#866).
+- An amendment to a mark now goes with the mark it amends when something is
+  exported or read through the API. A mark you had answered 「不納入交付」 for
+  stayed behind, but amending it afterwards wrote a new row that was handed
+  out, title and notes included: marks are delivered whatever their target,
+  and the exclusion named only the original row. An amendment is now withheld
+  whenever its mark is, and asked about when its mark cannot be found
+  (Spec 077 S45).
 
 ## v0.19.0 — 2026-11-17
 

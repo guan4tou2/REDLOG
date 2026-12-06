@@ -521,3 +521,69 @@ describe('a `system:delivery_mark` row is always delivered', () => {
     expect(stateOf(r, { marks: [ids(1, 'withhold', 'operator-excluded', 'k1')] })).toEqual(withhold('operator-excluded'))
   })
 })
+
+describe('S45: a mark amendment goes with the mark it amends', () => {
+  const amendmentRow = (id: string, causes?: readonly string[], targetId: string | null = null): DeliveryRow =>
+    row({ id, agentType: 'marker', targetId, via: targetId ? 'explicit' : 'none', data: { subtype: 'amended', ...(causes ? { _causes: causes } : {}) } })
+
+  const MARK = markerRow('k1')
+  const AMEND = amendmentRow('k2', ['k1'])
+  /** The amendment judged with `rows` in the snapshot; the lookup finds any of them by id. */
+  const amendState = (o: CtxOptions = {}, rows: readonly DeliveryRow[] = [MARK, AMEND], target: DeliveryRow = AMEND): DeliveryState =>
+    deliveryOf(target, context({ rows, sourceOf: (id) => rows.find((r) => r.id === id), ...o }))
+  const markState = (o: CtxOptions = {}): DeliveryState =>
+    deliveryOf(MARK, context({ rows: [MARK, AMEND], sourceOf: (id) => [MARK, AMEND].find((r) => r.id === id), ...o }))
+
+  it('1. a delivered mark delivers its amendment, in or out of scope', () => {
+    expect(amendState()).toEqual(deliver('in-scope'))
+    const out = [markerRow('k1', OUTSIDE), amendmentRow('k2', ['k1'], OUTSIDE)]
+    expect(amendState({}, out, out[1])).toEqual(deliver('in-scope'))
+  })
+
+  it('2. a `withhold` mark on the mark withholds the amendment too', () => {
+    const o = { marks: [ids(1, 'withhold', 'operator-excluded', 'k1')] }
+    expect(amendState(o)).toEqual(withhold('operator-excluded'))
+    expect(markState(o)).toEqual(withhold('operator-excluded'))
+  })
+
+  it('3. a cleared mark withholds the amendment as cleared', () => {
+    expect(amendState({ cleared: ['k1'] })).toEqual(withhold('cleared'))
+  })
+
+  it('4. a `withhold` mark on the amendment alone leaves the mark delivered', () => {
+    const o = { marks: [ids(1, 'withhold', 'operator-excluded', 'k2')] }
+    expect(amendState(o)).toEqual(withhold('operator-excluded'))
+    expect(markState(o)).toEqual(deliver('in-scope'))
+  })
+
+  it('5. a `deliver` mark on the amendment does not overrule a withheld mark', () => {
+    const marks = [ids(1, 'withhold', 'operator-excluded', 'k1'), ids(2, 'deliver', 'answer', 'k2')]
+    expect(amendState({ marks })).toEqual(withhold('operator-excluded'))
+  })
+
+  it('6. a `deliver` mark on the mark gives the amendment the mark’s own state', () => {
+    expect(amendState({ marks: [ids(1, 'deliver', 'answer', 'k1')] })).toEqual(deliver('answer'))
+  })
+
+  it('7. a lookup that does not return the mark: asked about', () => {
+    expect(amendState({ sourceOf: () => undefined })).toEqual(ask())
+  })
+
+  it('8. `_causes[0]` naming another amendment, a shell row, or nothing: asked about', () => {
+    const other = amendmentRow('k3', ['k1'])
+    const shell = shellRow('s1', IN)
+    const find = (id: string): DeliveryRow | undefined => [MARK, other, shell].find((r) => r.id === id)
+    const ofAmendment = amendmentRow('k4', ['k3'])
+    const ofShell = amendmentRow('k5', ['s1'])
+    const ofNothing = amendmentRow('k6')
+    const rows = [MARK, other, shell, ofAmendment, ofShell, ofNothing]
+    for (const a of [ofAmendment, ofShell, ofNothing]) {
+      expect(deliveryOf(a, context({ rows, sourceOf: find }))).toEqual(ask())
+    }
+  })
+
+  it('9. withheld by its own mark while its mark cannot be found: withheld', () => {
+    expect(amendState({ sourceOf: () => undefined, marks: [ids(1, 'withhold', 'operator-excluded', 'k2')] })).toEqual(withhold('operator-excluded'))
+    expect(amendState({ sourceOf: () => undefined, cleared: ['k2'] })).toEqual(withhold('cleared'))
+  })
+})

@@ -754,3 +754,26 @@ describe('purity', () => {
     expect(second).toEqual(first)
   })
 })
+
+describe('S45: a mark’s amendment leaves with the mark it amends', () => {
+  const markerRow = (id: string, data: Record<string, unknown> = {}): DeliverableRow =>
+    row({ id, agentType: 'marker', targetId: null, via: 'none', data: { subtype: 'marker', ...data } })
+  const mark = markerRow('k1')
+  const amendment = markerRow('k2', { subtype: 'amended', markerId: 'k1', _causes: ['k1'] })
+
+  it('a withheld mark takes its amendment: a stub, and counted as operator-excluded', () => {
+    const items = drain({ rows: [mark, amendment], marks: [ids(1, 'withhold', 'operator-excluded', 'k1')] })
+    expect(rowItems(items)).toEqual([])
+    expect(stubs(items).map((s) => [s.id, s.withheld])).toEqual([['k1', 'operator-excluded'], ['k2', 'operator-excluded']])
+    expect(summaryOf(items).withheld.operatorExcluded).toBe(2)
+    expect(summaryOf(items).delivered).toBe(0)
+  })
+
+  it('without the delivery mark both are delivered', () => {
+    const items = drain({ rows: [mark, amendment] })
+    expect(rowItems(items).map((i) => i.row.id)).toEqual(['k1', 'k2'])
+    expect(stubs(items)).toEqual([])
+    expect(summaryOf(items).delivered).toBe(2)
+    expect(summaryOf(items).withheld.operatorExcluded).toBe(0)
+  })
+})

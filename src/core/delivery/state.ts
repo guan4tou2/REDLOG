@@ -5,8 +5,9 @@
 // this row (`resolveMarks`, then `effectOn`)? And if they say nothing, where
 // does the row's own target stand in the frozen scope of this export
 // (`scopeState`)? `ownState` puts the two in FR-004's order, and `deliveryOf`
-// adds the one thing that is not a row's own business: a derived row takes its
-// source's answer (FR-022 item 5, spec Edge Cases).
+// adds the two things that are not a row's own business: a derived row takes its
+// source's answer (FR-022 item 5, spec Edge Cases), and a mark's amendment takes
+// the answer of the mark it amends (FR-021's last row, S45).
 //
 // ── A mark is about an operation, not a row (FR-008) ───────────────────────
 //
@@ -42,7 +43,7 @@
 import { isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
 import { isScopeClearedRecord } from '../scope-observation-standing'
-import { candidateRows, compileSelector, indexRows, isDeliveryMark, isMarkerOrSystem, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { candidateRows, compileSelector, indexRows, isDeliveryMark, isMarkerOrSystem, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 
 /** FR-001's three states and their reasons. `rule` and `rule-scope-conflict`
@@ -323,17 +324,61 @@ function sourceOf(row: DeliveryRow, context: DeliveryContext): DeliveryRow | und
   return source
 }
 
+/** A mark's amendment: a `marker` row of subtype `amended`, which
+ *  `marker-amend.ts` writes when the operator changes a mark's title or notes. */
+function isAmendment(row: DeliveryRow): boolean {
+  return isMarkerRow(row) && row.data.subtype === 'amended'
+}
+
+/** The mark an amendment amends, when this module may follow it: `_causes[0]`
+ *  names a row the caller can supply, and that row is a `marker` that is not
+ *  itself an amendment. `_causes[0]`, not `markerId`: `JudgingData` carries the
+ *  first and not the second. One hop — the mark is never asked for its source. */
+function markOf(amendment: DeliveryRow, context: DeliveryContext): DeliveryRow | undefined {
+  const causes = amendment.data._causes
+  if (!Array.isArray(causes) || typeof causes[0] !== 'string') return undefined
+  const mark = context.sourceOf(causes[0])
+  if (mark === undefined || !isMarkerRow(mark) || isAmendment(mark)) return undefined
+  return mark
+}
+
+/** A mark's amendment goes with the mark it amends (spec S45, ruling 36).
+ *
+ *  FR-021's last row delivers a marker whatever its target, and a delivery mark
+ *  covers a marker only through an id selector that names the original row. The
+ *  amendment is another `marker` row, so without this a mark that was withheld
+ *  and then amended would deliver its new title and notes. The order is the
+ *  derived row's: the amendment's own clearing and withhold first, then the
+ *  mark's clearing and withhold (a `deliver` on the amendment does not overrule
+ *  them), then the amendment's own `ask` and `deliver`, then the mark's own
+ *  state. A mark that cannot be found is asked about, never "a marker is
+ *  delivered". */
+function amendmentState(amendment: DeliveryRow, context: DeliveryContext): DeliveryState {
+  if (context.isCleared(amendment.id)) return { state: 'withhold', reason: 'cleared' }
+  const own = context.marks.effectOn(amendment)
+  if (own === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
+  const mark = markOf(amendment, context)
+  if (mark === undefined) return { state: 'ask', reason: 'undetermined' }
+  if (context.isCleared(mark.id)) return { state: 'withhold', reason: 'cleared' }
+  if (context.marks.effectOn(mark) === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
+  if (own === 'ask') return { state: 'ask', reason: 'undetermined' }
+  if (own === 'deliver') return { state: 'deliver', reason: 'answer' }
+  return ownState(mark, true, context)
+}
+
 /** FR-001's state for one row (FR-004, FR-008, FR-021, FR-022).
  *
- *  A derived row takes its source's answer, one hop only: the source is asked
- *  for its own fields and never for *its* source, so a chain of derivations
- *  cannot loop. The order is FR-004's, with the source's `withhold` placed
- *  before this row's own `ask` and `deliver` — a command that is withheld takes
- *  its derived rows with it (US3 scenario 3), and a `deliver` on the derived row
- *  does not overrule it. The order for a derived row is the coordinator's
+ *  A mark's amendment goes with its mark (`amendmentState`). A derived row
+ *  takes its source's answer, one hop only: the source is asked for its own
+ *  fields and never for *its* source, so a chain of derivations cannot loop.
+ *  The order is FR-004's, with the source's `withhold` placed before this row's
+ *  own `ask` and `deliver` — a command that is withheld takes its derived rows
+ *  with it (US3 scenario 3), and a `deliver` on the derived row does not
+ *  overrule it. The order for a derived row is the coordinator's
  *  reading, recorded as spec S22; the spec's own text says only that a derived
  *  row has its source's state. */
 export function deliveryOf(row: DeliveryRow, context: DeliveryContext): DeliveryState {
+  if (isAmendment(row)) return amendmentState(row, context)
   if (!isDerived(row)) return ownState(row, !isScopeCleared(row), context)
 
   const source = sourceOf(row, context)

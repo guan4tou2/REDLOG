@@ -245,8 +245,23 @@ export function oracle(world: World, rows: DeliverableRow[]): Own[] {
   /** Ruling 24 (spec 077 Q21): a `system:scope_cleared` row takes no `system:*`
    *  pass; it goes with the host it names. A `marker` row keeps the pass. */
   const scopeCleared = (i: number): boolean => rows[i].agentType === 'system' && rows[i].data.subtype === 'scope_cleared'
+  /** Spec 077 S45: a mark's amendment is a `marker` row of subtype `amended`
+   *  whose `_causes[0]` — `derivedFrom` here — names a `marker` that is not
+   *  itself an amendment. It goes with that mark; with no such mark it is asked
+   *  about, never delivered as "a marker is delivered". */
+  const isAmendment = (k: number): boolean => rows[k].agentType === 'marker' && rows[k].data.subtype === 'amended'
+  const amendmentOf = (i: number, j: number | undefined): Own => {
+    if (cleared.has(i)) return { s: 'withhold', reason: 'cleared' }
+    if (markEffect(world, i) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
+    if (j === undefined || rows[j].agentType !== 'marker' || isAmendment(j)) return { s: 'ask' }
+    if (cleared.has(j)) return { s: 'withhold', reason: 'cleared' }
+    if (markEffect(world, j) === 'withhold') return { s: 'withhold', reason: 'operator-excluded' }
+    if (markEffect(world, i) === 'deliver') return { s: 'deliver', reason: 'answer' }
+    return own(j, true)
+  }
   const expected = (i: number): Own => {
     const j = world.rows[i].derivedFrom
+    if (isAmendment(i)) return amendmentOf(i, j)
     const derived = j !== undefined || isScopeVerdict(rows[i])
     if (!derived) return own(i, !scopeCleared(i))
     const usable = j !== undefined && !isMarkerOrSystem(rows[j])
@@ -412,7 +427,14 @@ export function everyExample(choiceOf: (i: number) => TargetChoice, db: boolean)
     rows: POOL.map((example, i) => {
       const choice = choiceOf(i)
       const body: BodyKind | undefined = example.kind === 'scanner:http_response' ? (db ? 'sidecar' : 'inline') : undefined
-      return { example, choice, host: hostFor(choice, i), ...(body === undefined ? {} : { body }) }
+      // An amendment exists only for a mark that exists. Alone it is asked about
+      // (spec S45) and no exit carries it, so the control gives it its mark.
+      const derivedFrom = example.kind === 'marker:amended' ? MARKER_INDEX : undefined
+      return {
+        example, choice, host: hostFor(choice, i),
+        ...(derivedFrom === undefined ? {} : { derivedFrom }),
+        ...(body === undefined ? {} : { body })
+      }
     }),
     marks: [],
     cleared: [],
@@ -507,6 +529,10 @@ export function seedAttachments(world: World, dir: string): void {
 }
 
 const SCREENSHOT_INDEX = POOL.findIndex((e) => e.kind === 'screenshot')
+
+/** The pool's `marker` example: the mark `everyExample` gives its amendment. */
+const MARKER_INDEX = POOL.findIndex((e) => e.kind === 'marker')
+if (MARKER_INDEX === -1) throw new Error('POOL has no `marker` example for the `marker:amended` control to amend')
 
 /** A recorded world in which 1 to 3 rows are screenshots. */
 export const attachmentWorldArb: fc.Arbitrary<World> = fc.tuple(
