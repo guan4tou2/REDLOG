@@ -210,6 +210,48 @@ describe('a mark with and without severity and category', () => {
   })
 })
 
+describe('a mark migrated from a bookmark', () => {
+  const FULL = {
+    browserUrl: 'https://client.example/admin', browserTitle: 'Admin',
+    externalIP: '203.0.113.7',
+    lastKnownExternalIP: { address: '203.0.113.9', readAt: 1_700_000_000_000 },
+    lastCommand: 'nmap -sV client.example'
+  }
+  const migrated = (context: Record<string, unknown>, extra: Record<string, unknown> = {}): RedLogEvent =>
+    marker({ atTimestamp: 1_699_999_000_000, url: 'https://client.example/admin', bookmark: { id: 'bk-1', createdAt: 1_699_999_000_000, context }, ...extra })
+  const LABELS = ['Browser URL at the time', 'Page title at the time', 'External IP at the time', 'Last known external IP at the time', 'Last command at the time']
+
+  it('shows where it came from and every context field the bookmark captured', () => {
+    mount(migrated(FULL))
+    const html = document.body.innerHTML
+    expect(html).toContain('Origin')
+    expect(html).toContain('Migrated from a bookmark')
+    for (const label of LABELS) expect(html).toContain(label)
+    for (const value of ['https://client.example/admin', 'Admin', '203.0.113.7', '203.0.113.9', 'nmap -sV client.example']) expect(html).toContain(value)
+    expect(html).toContain('Captured when the bookmark was made and kept as it was')
+  })
+
+  it('an empty context shows the origin and no context row', () => {
+    mount(migrated({}))
+    const html = document.body.innerHTML
+    expect(html).toContain('Migrated from a bookmark')
+    for (const label of LABELS) expect(html).not.toContain(label)
+  })
+
+  it('a marker that was never a bookmark shows none of it', () => {
+    mount(marker({ atTimestamp: 1_699_999_000_000, url: 'https://client.example/admin' }))
+    const html = document.body.innerHTML
+    expect(html).not.toContain('Migrated from a bookmark')
+    for (const label of LABELS) expect(html).not.toContain(label)
+  })
+
+  it('a last known address with no read time shows the address alone', () => {
+    mount(migrated({ lastKnownExternalIP: { address: '203.0.113.9', readAt: 0 } }))
+    expect(document.body.textContent).toContain('203.0.113.9')
+    expect(document.body.textContent).not.toContain('203.0.113.9 ·')
+  })
+})
+
 describe('an amendment selected on its own', () => {
   it('reads as the correction it is and offers the way back', () => {
     const { onResolveOriginal } = mount(amend('evt-original', { severity: 'critical' }))

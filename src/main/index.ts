@@ -20,6 +20,7 @@ import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
+import { migrateBookmarksToMarks } from '../core/bookmark-migration'
 import { restrictRedlogHome } from '../core/private-fs'
 import { restrictProjectDirs } from './project-dir-modes'
 import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../core/db/events'
@@ -828,6 +829,17 @@ function startProject(project: ProjectMeta): void {
     } catch (carryError) {
       noteDbError('delivery-carry-over', carryError)
       console.error('[project] do-not-export carry-over failed; the table stays and the next open retries:', carryError)
+    }
+    // The 書籤 table of an older build becomes marks on the chain once (D11,
+    // ruling 35): one marker per bookmark, not exported until the operator says
+    // so. A failure keeps the table and the next open tries again; it does not
+    // fail the open.
+    try {
+      const moved = migrateBookmarksToMarks({ engagementId: opening.engagementId, operatorId: opening.operatorId })
+      if (moved && moved.bookmarks > 0) console.log(`[project] moved ${moved.bookmarks} bookmark(s) onto the chain as marks, withheld from export in ${moved.marks} mark row(s)`)
+    } catch (migrateError) {
+      noteDbError('bookmark-migration', migrateError)
+      console.error('[project] bookmark migration failed; the table stays and the next open retries:', migrateError)
     }
     startProjectResources(project, projectDir, config, opening)
     // Publish the shell identity only after synchronous initialization succeeds.

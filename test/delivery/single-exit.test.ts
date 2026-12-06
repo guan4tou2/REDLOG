@@ -510,6 +510,10 @@ const READERS: Record<string, ReaderEntry> = {
   },
 
   // ── maintenance: what RedLog keeps for itself ────────────────────────────
+  'src/core/bookmark-migration.ts': {
+    role: 'maintenance',
+    why: 'reads the old project\'s bookmarks side table (not the event log) and writes each as a marker row, then drops it, once on open (ruling 35); it reads no evidence and hands nothing out'
+  },
   'src/core/capture-health.ts': {
     role: 'maintenance',
     why: 'capture health: last row per source, spool summary, per-source verdicts'
