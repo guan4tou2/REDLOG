@@ -30,6 +30,7 @@ import { detectPivot } from './pivot-detector'
 import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { redact, getRules } from './redaction'
+import { MARKER_TEXT_FIELDS } from './marker-text'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
 import { linkHttpBodyEvent } from './http-body-index'
 import { noteDbError, notePipelineWarning } from './capture-health'
@@ -340,8 +341,8 @@ export function ingest(input: IngestInput): IngestResult {
 
   // 4. Redaction spans (docs/redaction-design.md layer 2). Detect only; the
   //    bytes stay so the chain closes over the true text. UI masks, export
-  //    sanitises.
-  detectRedactions(data, plan.lootValues, plan.commandCreds)
+  //    sanitises. Covers REDACTED_FIELDS, and a marker's title, notes and url.
+  detectRedactions(agentType, data, plan.lootValues, plan.commandCreds)
 
   // 5. Write. insertEvent stores the raw bytes and hashes the envelope.
   const event = insertEvent(agentType, data, {
@@ -854,9 +855,15 @@ function detectHttpCredential(data: Record<string, unknown>): Plan['httpCred'] {
   return found
 }
 
+// Operator-written text outside REDACTED_FIELDS, by agent type. A table keyed
+// by kind rather than a comparison with a kind literal (the kinds suite counts
+// those). Every way into the record passes here, so a mark written through the
+// API gets the spans the app's own mark form gives it.
+const EXTRA_REDACTED_FIELDS: Record<string, readonly string[]> = { marker: MARKER_TEXT_FIELDS }
+
 const REDACTED_FIELDS = ['output', 'output_preview', 'command', 'stdout', 'stderr', 'request_body_preview', 'response_preview', 'ws_preview', 'tcp_preview'] as const
 
-function detectRedactions(data: Record<string, unknown>, lootValues: string[], commandCreds: CredentialUse[]): void {
+function detectRedactions(agentType: string, data: Record<string, unknown>, lootValues: string[], commandCreds: CredentialUse[]): void {
   const baseRules = getRules()
   const rules = lootValues.length > 0 ? { ...baseRules, denylist: [...baseRules.denylist, ...lootValues] } : baseRules
   for (const field of REDACTED_FIELDS) {
@@ -887,6 +894,18 @@ function detectRedactions(data: Record<string, unknown>, lootValues: string[], c
         }
       }
     }
+  }
+  for (const field of EXTRA_REDACTED_FIELDS[agentType] ?? []) {
+    const v = data[field]
+    if (typeof v !== 'string' || !v) continue
+    const result = redact(v, rules)
+    const existing = Array.isArray(data.redactions) ? data.redactions as Array<{ field?: unknown; start?: unknown; end?: unknown }> : []
+    // `marker:create` and the bookmark migration run `redactFields` before the
+    // door with the same rules: skip a span already there.
+    const fresh = result.redacted
+      .filter((r) => !existing.some((e) => e && e.field === field && e.start === r.start && e.end === r.end))
+      .map((r) => ({ ...r, field }))
+    if (fresh.length > 0) data.redactions = [...existing, ...fresh]
   }
 }
 

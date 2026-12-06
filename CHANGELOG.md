@@ -5,6 +5,16 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **A mark written through the API can now be masked.** `POST /api/marker`
+  (which `redlog-cli mark` uses) and `POST /api/events` with a `marker` stored
+  the title and note without recording where a secret was detected, so
+  `sanitize` and the export had nothing to mask in them. Detection now runs
+  where every event enters the record, for a mark's title, note and URL. The
+  stored text is unchanged.
+  - A mark written through the API by an earlier build is not rescanned: it
+    keeps no detection and cannot be masked.
+  - Detection is the one used for a command line: it looks at runs of 16 or
+    more characters, so a short password in a note is not detected.
 - **The Bookmarks page is gone; what it held becomes marks (D11).** A
   bookmark was a row outside the hash chain that could be edited and deleted
   in place. There is now one kind of note, the mark.

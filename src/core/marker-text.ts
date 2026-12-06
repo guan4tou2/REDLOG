@@ -6,9 +6,10 @@
 export const MARKER_TITLE_MAX = 200
 export const MARKER_NOTES_MAX = 10_000
 
-/** The text fields of a marker that carry operator-written text: the ones every
- *  producer passes to `redactFields`, so a secret in them is marked with spans
- *  and can be masked for export (the ingest door does not do this for a marker). */
+/** The text fields of a marker that carry operator-written text. The ingest door
+ *  scans them for a marker, so a secret in them gets spans and can be masked for
+ *  export; a writer that calls `insertEvent` directly (the HUD form,
+ *  `amendMarker`) must call `redactFields` over them itself. */
 export const MARKER_TEXT_FIELDS = ['title', 'notes', 'url'] as const
 
 /** A marker text field: strings are cut to `max`, anything else is dropped. */
