@@ -172,6 +172,7 @@ export default function App(): JSX.Element {
   // here, so a target that names a Settings page opens that page. It ends the
   // way back; a link inside a page goes through `jump` below instead.
   const [readingRequest, setReadingRequest] = useState<{ mode: 'io' | 'ai'; at: number } | null>(null)
+  const [kindRequest, setKindRequest] = useState<{ agentType: string; at: number } | null>(null)
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
@@ -181,8 +182,15 @@ export default function App(): JSX.Element {
     setTrail([])
     setKept(null)
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
+    setKindRequest(null)
     setView((next === 'transcript' ? 'search' : next) as View)
   }, [])
+  // A count on the Evidence page opens Activity with that source chosen. The
+  // filter lives below FilterProvider, so RecordingWorkspace applies the request.
+  const openActivityKind = useCallback((agentType: string): void => {
+    navigate('search')
+    setKindRequest({ agentType, at: Date.now() })
+  }, [navigate])
 
   const projectId = project?.id
   const openInTimeline = useCallback((id: string, ts: number): void => {
@@ -530,7 +538,7 @@ export default function App(): JSX.Element {
             {view === 'dashboard' && <DashboardView onNavigate={link} firstRun={firstRunActive} projectName={project.name} />}
             {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
-            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
+            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must
@@ -541,7 +549,7 @@ export default function App(): JSX.Element {
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
-          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenEvent={openInTimelineNow} />}
+          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow} />}
           {origin('screenshots', <ScreenshotsView />)}
           {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
           {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}

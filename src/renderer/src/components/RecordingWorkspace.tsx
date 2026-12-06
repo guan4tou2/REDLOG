@@ -51,7 +51,7 @@ type Reading = 'activities' | 'io' | 'ai' | 'events'
 const READINGS: Reading[] = ['activities', 'io', 'ai', 'events']
 
 /** Reading modes share a query; visited readers retain their own position. */
-export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading }: {
+export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading, requestedKind }: {
   active?: boolean
   /** The activity row selected, for the mark row. */
   onSelectEvent?: (anchor: MarkEventAnchor | null) => void
@@ -59,11 +59,17 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   /** A query handed in from elsewhere (the Timeline's "open in activity log");
    *  each new `at` replaces the box's text once, and the operator edits on from there. */
   externalQuery?: { text: string; at: number; eventId?: string } | null
+  /** A source asked for from elsewhere (the Evidence page's counts): each new
+   *  `at` chooses that source once, in the activities reading, with an empty query. */
+  requestedKind?: { agentType: string; at: number } | null
   onOpenInTimeline?: (id: string, ts: number) => void
   /** Open the visual Timeline for this project, with no event focused. */
   onOpenTimeline?: () => void
 }): JSX.Element {
   const { t } = useI18n()
+  // The source choice is the filter context's own agent type, not a second
+  // state: the FilterBar's chip, every other view and these buttons read one value.
+  const { filter, setAgentType, knownAgentTypes } = useSharedFilter()
   const [reading, setReading] = useState<Reading>('activities')
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
@@ -105,6 +111,15 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     setReading(next)
     setVisited(prev => new Set([...prev, next]))
   }
+  // An old search text would filter the arrival to nothing, which is the same
+  // "I cannot find what I just added" the request exists to end.
+  useEffect(() => {
+    if (!requestedKind) return
+    endLocating()
+    setQuery('')
+    setAgentType(requestedKind.agentType)
+    choose('activities')
+  }, [requestedKind?.at]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!active) return
     const focus = (): void => { field.current?.focus(); field.current?.select() }
@@ -112,9 +127,6 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     return () => window.removeEventListener('redlog:find-in-page', focus)
   }, [active])
   const searching = reading === 'activities' || reading === 'events'
-  // The source choice is the filter context's own agent type, not a second
-  // state: the FilterBar's chip, every other view and these buttons read one value.
-  const { filter, setAgentType, knownAgentTypes } = useSharedFilter()
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">
     <div className="flex px-pad pt-3 shrink-0">
     <div className="min-w-0 flex-1 space-y-3">

@@ -27,8 +27,11 @@ const anchor: ChainAnchorInfo = {
 }
 
 type Delivery = { artifactPath: string; format: string; completedAt: number; availability: string; counts?: { included: number } }
-function install(over: { delivery?: Delivery | null; files?: number; shots?: number; casts?: number; addFile?: () => Promise<unknown> } = {}): void {
-  const count = vi.fn(async (req: { filter: { agentType: string } }) => req.filter.agentType === 'file_transfer' ? over.files ?? 4 : over.shots ?? 7)
+function install(over: { delivery?: Delivery | null; files?: number; shots?: number; marks?: number; casts?: number; addFile?: () => Promise<unknown> } = {}): void {
+  const count = vi.fn(async (req: { filter: { agentType: string } }) => {
+    const kind = req.filter.agentType
+    return kind === 'file_transfer' ? over.files ?? 4 : kind === 'marker' ? over.marks ?? 5 : over.shots ?? 7
+  })
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { count, onNewBatch: () => () => {}, castIndexStatus: vi.fn(async () => ({ total: over.casts ?? 3 })) },
     bookmarks: { list: vi.fn(async () => []) },
@@ -75,27 +78,54 @@ describe('verify block: standing rows', () => {
 })
 
 describe('count line', () => {
-  const mount = (onNavigate = vi.fn(), onOpenEvent = vi.fn()): { onNavigate: typeof onNavigate } => {
-    render(<I18nProvider><EvidencePage onNavigate={onNavigate} onOpenEvent={onOpenEvent} /></I18nProvider>)
-    return { onNavigate }
+  const mount = (onNavigate = vi.fn(), onOpenEvent = vi.fn(), onOpenActivityKind = vi.fn()): { onNavigate: typeof onNavigate; onOpenActivityKind: typeof onOpenActivityKind } => {
+    render(<I18nProvider><EvidencePage onNavigate={onNavigate} onOpenActivityKind={onOpenActivityKind} onOpenEvent={onOpenEvent} /></I18nProvider>)
+    return { onNavigate, onOpenActivityKind }
   }
+  const text = (id: string): string | null => screen.getByTestId(id).textContent
 
-  it('counts files, screens and recordings from the three reads and leads to the Screens view', async () => {
-    install({ files: 4, shots: 7, casts: 3 })
-    const { onNavigate } = mount()
-    const link = screen.getByTestId('evidence-count-link')
-    await waitFor(() => expect(link.textContent).toBe('Files 4·Screens 7·Recording 3›'))
-    expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType: 'file_transfer' } })
-    expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType: 'screenshot' } })
-    fireEvent.click(link)
+  it('counts files, marks, screens and recordings from four reads', async () => {
+    install({ files: 4, marks: 5, shots: 7, casts: 3 })
+    mount()
+    await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording 3'))
+    expect(text('evidence-count-files')).toBe('Files 4›')
+    expect(text('evidence-count-marks')).toBe('Markers 5›')
+    expect(text('evidence-count-screens')).toBe('Screens 7›')
+    for (const agentType of ['file_transfer', 'screenshot', 'marker']) {
+      expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType } })
+    }
+    expect(screen.queryByTestId('evidence-count-link')).toBeNull()
+  })
+
+  it('opens Activity on files or on marks, and the Screens view on screens', async () => {
+    install()
+    const { onNavigate, onOpenActivityKind } = mount()
+    await waitFor(() => expect(text('evidence-count-screens')).toBe('Screens 7›'))
+    fireEvent.click(screen.getByTestId('evidence-count-files'))
+    expect(onOpenActivityKind).toHaveBeenLastCalledWith('file_transfer')
+    fireEvent.click(screen.getByTestId('evidence-count-marks'))
+    expect(onOpenActivityKind).toHaveBeenLastCalledWith('marker')
+    expect(onOpenActivityKind).toHaveBeenCalledTimes(2)
+    expect(onNavigate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('evidence-count-screens'))
     expect(onNavigate).toHaveBeenCalledWith('screenshots')
+  })
+
+  it('leaves recordings as text: nothing lists them', async () => {
+    install()
+    mount()
+    const casts = screen.getByTestId('evidence-count-casts')
+    expect(casts.closest('button')).toBeNull()
+    expect(casts.querySelector('button')).toBeNull()
+    expect(casts.textContent).not.toContain('›')
   })
 
   it('shows a dash, not zero, for a count that could not be read', async () => {
     install()
     window.redlog.events.castIndexStatus = vi.fn(async () => { throw new Error('boom') })
     mount()
-    await waitFor(() => expect(screen.getByTestId('evidence-count-link').textContent).toBe('Files 4·Screens 7·Recording —›'))
+    await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording —'))
+    expect(text('evidence-count-files')).toBe('Files 4›')
   })
 
   it('keeps the add-a-file action beside it', async () => {
@@ -108,7 +138,7 @@ describe('count line', () => {
 })
 
 describe('export block', () => {
-  const mount = (): void => { render(<I18nProvider><EvidencePage onNavigate={vi.fn()} onOpenEvent={vi.fn()} /></I18nProvider>) }
+  const mount = (): void => { render(<I18nProvider><EvidencePage onNavigate={vi.fn()} onOpenActivityKind={vi.fn()} onOpenEvent={vi.fn()} /></I18nProvider>) }
   const last = (): HTMLElement => screen.getByTestId('evidence-last-export')
 
   it('says none yet before any export', async () => {
@@ -189,6 +219,8 @@ describe('where verification and the three views are reached', () => {
   it('renders the page for the evidence view and keeps the three views mounted as before', () => {
     const app = read('src/renderer/src/App.tsx')
     expect(app).toMatch(/view === 'evidence' && <EvidencePage/)
+    expect(app).toMatch(/<EvidencePage[^>]*onOpenActivityKind=\{openActivityKind\}/)
+    expect(app).toMatch(/<RecordingWorkspace[^>]*requestedKind=\{kindRequest\}/)
     for (const v of ['screenshots', 'loot', 'bookmarks']) expect(app).toMatch(new RegExp(`origin\\('${v}'`))
     expect(app).toMatch(/view==='evidence'\|\|view==='screenshots'\|\|view==='loot'\|\|view==='bookmarks'\) && <EvidenceHeader/)
   })

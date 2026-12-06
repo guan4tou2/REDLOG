@@ -181,7 +181,9 @@ test.describe.serial('view-reachability', () => {
     const header = page.getByTestId('evidence-header')
     // Verification first (three standing rows), then the count line and the export block.
     await expect(page.getByTestId('evidence-standing')).toBeVisible()
-    await expect(page.getByTestId('evidence-count-link')).toBeVisible()
+    await expect(page.getByTestId('evidence-count-files')).toBeVisible()
+    await expect(page.getByTestId('evidence-count-marks')).toBeVisible()
+    await expect(page.getByTestId('evidence-count-screens')).toBeVisible()
     await expect(page.getByTestId('evidence-export-button')).toBeVisible()
     await page.locator('[data-view-btn="screenshots"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
