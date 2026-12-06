@@ -151,6 +151,13 @@ sqlite.describe('hash input of a chained row', () => {
   })
 })
 
+/** A commit on the writer connection, to a scratch table of the test's own. */
+const probeWrite = (): void => {
+  const db = dbMod.getDB()
+  db.exec('CREATE TABLE IF NOT EXISTS sync_probe (id TEXT PRIMARY KEY, title TEXT, created_at INTEGER)')
+  db.prepare('INSERT INTO sync_probe (id, title, created_at) VALUES (?, ?, ?)').run(crypto.randomUUID(), 'sync', Date.now())
+}
+
 // FR-032 / FR-062: `accepted` is answered, and a handoff file deleted, only
 // after the row's commit has been synced (spec 071 Q6, owner's answer). That is
 // `synchronous = FULL` on the writer connection, set by initDB.
@@ -169,7 +176,7 @@ sqlite.describe('PRAGMA synchronous on the project database', () => {
   const level = (db: { pragma: (s: string, o: { simple: true }) => unknown }): unknown => db.pragma('synchronous', { simple: true })
   /** A commit on the writer connection. */
   const write = (): void => {
-    dbMod.getDB().prepare('INSERT INTO bookmarks (id, title, created_at) VALUES (?, ?, ?)').run(crypto.randomUUID(), 'sync', Date.now())
+    probeWrite()
   }
   let savedReal: string | undefined
   beforeAll(() => {
@@ -216,7 +223,7 @@ sqlite.describe('PRAGMA synchronous on the project database', () => {
     const fresh = dbMod.openReadOnlyDB()
     try {
       for (const ro of [cached, fresh]) {
-        expect((ro.prepare('SELECT COUNT(*) AS n FROM bookmarks').get() as { n: number }).n).toBeGreaterThan(0)
+        expect((ro.prepare('SELECT COUNT(*) AS n FROM sync_probe').get() as { n: number }).n).toBeGreaterThan(0)
         expect(level(ro)).toBe(NORMAL)
       }
       expect(level(dbMod.getDB())).toBe(FULL)
@@ -232,7 +239,7 @@ sqlite.describe('PRAGMA synchronous on the project database', () => {
     expect(db.readonly).toBe(true)
     db.exec('BEGIN')
     try {
-      expect((db.prepare('SELECT COUNT(*) AS n FROM bookmarks').get() as { n: number }).n).toBeGreaterThan(0)
+      expect((db.prepare('SELECT COUNT(*) AS n FROM sync_probe').get() as { n: number }).n).toBeGreaterThan(0)
       expect(level(db)).toBe(NORMAL)
     } finally { db.exec('ROLLBACK') }
     dbMod.closeDB()
@@ -252,7 +259,7 @@ sqlite.describe('the suite runs its connections at synchronous=OFF', () => {
   it('reports OFF without REDLOG_TEST_REAL_SYNCHRONOUS', () => {
     expect(process.env.REDLOG_TEST_REAL_SYNCHRONOUS).not.toBe('1')
     dbMod.initDB(dir)
-    dbMod.getDB().prepare('INSERT INTO bookmarks (id, title, created_at) VALUES (?, ?, ?)').run(crypto.randomUUID(), 'sync', Date.now())
+    probeWrite()
     expect(dbMod.getDB().pragma('synchronous', { simple: true })).toBe(0)
   })
 

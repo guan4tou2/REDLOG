@@ -122,7 +122,7 @@ export const CONFIG_SCHEMA: Node = obj({
   loot: obj({ disabledRules: strs }),
   retention: obj({
     casts: keep(), screenshots: keep(), httpBodies: keep(), agentTranscripts: keep(true, false),
-    loggedTier: obj({ keepDays: num, sweepIntervalHours: num }), bookmarks: keep(true, false)
+    loggedTier: obj({ keepDays: num, sweepIntervalHours: num })
   })
 })
 

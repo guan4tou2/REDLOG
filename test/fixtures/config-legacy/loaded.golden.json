@@ -146,9 +146,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -313,9 +310,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -479,9 +473,6 @@
    "loggedTier": {
     "keepDays": 0,
     "sweepIntervalHours": 24
-   },
-   "bookmarks": {
-    "keepDays": 0
    },
    "casts": {
     "keepDays": 0,
@@ -649,9 +640,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -817,9 +805,6 @@
    "loggedTier": {
     "keepDays": 0,
     "sweepIntervalHours": 24
-   },
-   "bookmarks": {
-    "keepDays": 0
    },
    "casts": {
     "keepDays": 0,
@@ -989,9 +974,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -1155,9 +1137,6 @@
    "loggedTier": {
     "keepDays": 0,
     "sweepIntervalHours": 24
-   },
-   "bookmarks": {
-    "keepDays": 0
    },
    "casts": {
     "keepDays": 0,
@@ -1326,9 +1305,6 @@
    "loggedTier": {
     "keepDays": 0,
     "sweepIntervalHours": 24
-   },
-   "bookmarks": {
-    "keepDays": 0
    },
    "casts": {
     "keepDays": 0,
@@ -1503,9 +1479,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -1669,9 +1642,6 @@
    "loggedTier": {
     "keepDays": 0,
     "sweepIntervalHours": 24
-   },
-   "bookmarks": {
-    "keepDays": 0
    },
    "casts": {
     "keepDays": 0,
@@ -1840,9 +1810,6 @@
     "keepDays": 0,
     "sweepIntervalHours": 24
    },
-   "bookmarks": {
-    "keepDays": 0
-   },
    "casts": {
     "keepDays": 0,
     "maxBytes": 0
@@ -1856,6 +1823,9 @@
     "maxBytes": 0
    },
    "agentTranscripts": {
+    "keepDays": 0
+   },
+   "bookmarks": {
     "keepDays": 0
    }
   }

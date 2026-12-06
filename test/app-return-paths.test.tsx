@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Three defects in page-to-page navigation, seen through App with the pages as
-// stand-ins: a kept Bookmarks page that took Escape from the page on screen, a
+// stand-ins: a kept Loot page that took Escape from the page on screen, a
 // toast action that acted on the page the toast was made on, and a page move
 // that left an event to focus for a Timeline opened later.
 
@@ -23,30 +23,6 @@ const h = vi.hoisted(() => {
   return { state }
 })
 
-// As the real page: one Escape handler on the window while its detail is open,
-// registered only while the page is active (active defaults to true).
-vi.mock('../src/renderer/src/components/BookmarksView', () => ({
-  BookmarksView: ({ onOpenInTimeline, active = true }: { onOpenInTimeline?: (ts: number) => void; active?: boolean }) => {
-    const [detail, setDetail] = useState(false)
-    useEffect(() => {
-      if (!detail || !active) return
-      const onKey = (e: KeyboardEvent): void => {
-        if (e.key !== 'Escape' || escapeBelongsAbove(e)) return
-        e.preventDefault()
-        setDetail(false)
-      }
-      window.addEventListener('keydown', onKey)
-      return () => window.removeEventListener('keydown', onKey)
-    }, [detail, active])
-    return (
-      <div data-testid="bookmarks-page">
-        <button data-testid="bookmarks-open-detail" onClick={() => setDetail(true)}>open</button>
-        {detail && <div data-testid="bookmarks-detail">detail</div>}
-        <button data-testid="bookmarks-jump" onClick={() => onOpenInTimeline?.(1)}>jump</button>
-      </div>
-    )
-  }
-}))
 // As the real Timeline: asks escapeBelongsAbove first, on the window, while active.
 vi.mock('../src/renderer/src/components/Timeline', () => ({
   default: ({ active, focusEventId }: { active?: boolean; focusEventId?: string }) => {
@@ -64,9 +40,29 @@ vi.mock('../src/renderer/src/components/Timeline', () => ({
     return <div data-testid="timeline-standin" data-active={String(active)}>timeline</div>
   }
 }))
+// As the real page: one Escape handler on the window while its open reader is
+// showing, registered only while the page is active (active defaults to true).
 vi.mock('../src/renderer/src/components/LootPanel', () => ({
-  LootPanel: ({ onOpenInTimeline }: { onOpenInTimeline: (id: string, ts: number) => void }) =>
-    <button data-testid="loot-jump" onClick={() => onOpenInTimeline('e1', 1)}>jump</button>
+  LootPanel: ({ onOpenInTimeline, active = true }: { onOpenInTimeline: (id: string, ts: number) => void; active?: boolean }) => {
+    const [detail, setDetail] = useState(false)
+    useEffect(() => {
+      if (!detail || !active) return
+      const onKey = (e: KeyboardEvent): void => {
+        if (e.key !== 'Escape' || escapeBelongsAbove(e)) return
+        e.preventDefault()
+        setDetail(false)
+      }
+      window.addEventListener('keydown', onKey)
+      return () => window.removeEventListener('keydown', onKey)
+    }, [detail, active])
+    return (
+      <div data-testid="loot-page">
+        <button data-testid="loot-open-detail" onClick={() => setDetail(true)}>open</button>
+        {detail && <div data-testid="loot-detail">detail</div>}
+        <button data-testid="loot-jump" onClick={() => onOpenInTimeline('e1', 1)}>jump</button>
+      </div>
+    )
+  }
 }))
 vi.mock('../src/renderer/src/lib/addArtifacts', () => ({
   addArtifactsWithFeedback: async (_t: unknown, onShow?: (id: string, ts: number) => void) => { if (onShow) h.state.shows.push(onShow) },
@@ -74,7 +70,7 @@ vi.mock('../src/renderer/src/lib/addArtifacts', () => ({
 }))
 vi.mock('../src/renderer/src/components/Sidebar', () => ({
   default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
-    <nav>{['dashboard', 'timeline', 'loot', 'bookmarks'].map((v) =>
+    <nav>{['dashboard', 'timeline', 'loot'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
 }))
@@ -141,21 +137,21 @@ describe('navigation return paths', () => {
   })
   afterEach(() => { cleanup(); vi.restoreAllMocks(); setDisplayZone('local'); window.localStorage.clear() })
 
-  it('a hidden Bookmarks page leaves Escape to the Timeline, and its detail is still open on the way back', async () => {
+  it('a hidden Loot page leaves Escape to the Timeline, and its detail is still open on the way back', async () => {
     await mountApp()
-    click('nav-bookmarks')
-    click('bookmarks-open-detail')
-    click('bookmarks-jump')
+    click('nav-loot')
+    click('loot-open-detail')
+    click('loot-jump')
     expect(viewOf()).toBe('timeline')
-    expect(screen.getByTestId('bookmarks-detail')).toBeTruthy()
+    expect(screen.getByTestId('loot-detail')).toBeTruthy()
     const e = escape()
     expect(e.defaultPrevented).toBe(false)
     expect(h.state.timelineEscapes).toEqual([true])
     fireEvent.click(within(screen.getByTestId('timeline-return')).getByRole('button'))
-    expect(viewOf()).toBe('bookmarks')
-    expect(screen.getByTestId('bookmarks-detail')).toBeTruthy()
+    expect(viewOf()).toBe('loot')
+    expect(screen.getByTestId('loot-detail')).toBeTruthy()
     expect(escape().defaultPrevented).toBe(true)
-    expect(screen.queryByTestId('bookmarks-detail')).toBeNull()
+    expect(screen.queryByTestId('loot-detail')).toBeNull()
   })
 
   // The toast's action is the callback the page-A render handed over; it runs

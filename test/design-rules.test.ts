@@ -28,7 +28,6 @@ const RENDERER_TSX = RENDERER.filter(({ f }) => f.endsWith('.tsx'))
 // Existing borders on translucent/nonstandard surfaces and opacity levels
 // outside the /50 and /60 migration. Each file may only use the recorded tokens.
 const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
-  'BookmarksView.tsx': [60, 60],
   'DashboardView.tsx': [50, 50],
   'HttpDetail.tsx': [60, 60],
   'ReturnTrail.tsx': [60],

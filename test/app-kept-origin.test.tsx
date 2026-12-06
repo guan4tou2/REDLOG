@@ -41,13 +41,12 @@ const h = vi.hoisted(() => {
 vi.mock('../src/renderer/src/components/TargetView', () => ({ TargetView: h.page('targets') }))
 vi.mock('../src/renderer/src/components/ScopeStatus', () => ({ ScopeStatus: h.page('scope') }))
 vi.mock('../src/renderer/src/components/LootPanel', () => ({ LootPanel: h.page('loot') }))
-vi.mock('../src/renderer/src/components/BookmarksView', () => ({ BookmarksView: h.page('bookmarks') }))
 vi.mock('../src/renderer/src/components/ScreenshotsView', () => ({ ScreenshotsView: h.page('screenshots') }))
 vi.mock('../src/renderer/src/components/HttpHistoryPanel', () => ({ HttpHistoryPanel: h.page('http_history') }))
 vi.mock('../src/renderer/src/components/Timeline', () => ({ default: () => <div data-testid="timeline-standin" /> }))
 vi.mock('../src/renderer/src/components/Sidebar', () => ({
   default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
-    <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'bookmarks', 'screenshots', 'http_history'].map((v) =>
+    <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
 }))
@@ -109,7 +108,6 @@ const ORIGINS: Array<{ id: string; jump: string }> = [
   { id: 'targets', jump: 'targets-jump' },
   { id: 'scope', jump: 'scope-jump' },
   { id: 'loot', jump: 'loot-jump' },
-  { id: 'bookmarks', jump: 'bookmarks-jump' },
   // Screenshots has no locate control of its own; the palette is its way there.
   { id: 'screenshots', jump: 'palette-open-event' },
   { id: 'http_history', jump: 'http_history-jump' }
@@ -188,14 +186,14 @@ describe('App keeps the Timeline jump origin mounted (#692)', () => {
 
   it('a project change drops it', async () => {
     await mountApp()
-    fireEvent.click(screen.getByTestId('nav-bookmarks'))
-    fireEvent.click(screen.getByTestId('bookmarks-jump'))
-    expect(slot('bookmarks')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('nav-loot'))
+    fireEvent.click(screen.getByTestId('loot-jump'))
+    expect(slot('loot')).toBeTruthy()
     fireEvent.click(screen.getByTestId('palette-close-project'))
     fireEvent.click(await screen.findByTestId('picker-open-p2'))
     await screen.findByTestId('view-root')
-    expect(slot('bookmarks')).toBeNull()
-    expect(screen.queryByTestId('bookmarks-page')).toBeNull()
+    expect(slot('loot')).toBeNull()
+    expect(screen.queryByTestId('loot-page')).toBeNull()
   })
 
   it('a crash in the hidden origin stays in its own boundary; the Timeline keeps running', async () => {

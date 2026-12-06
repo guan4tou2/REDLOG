@@ -244,7 +244,7 @@ describe('the number a view wears', () => {
     for (const view of DEFAULT_ORDER.slice(NUMBERED_SLOTS)) {
       expect(shortcutNumberFor(view), `${view} should carry no chord`).toBeNull()
     }
-    for(const secondary of ['scope','loot','bookmarks','transcript'] as const)expect(shortcutNumberFor(secondary)).toBeNull()
+    for(const secondary of ['scope','loot','transcript'] as const)expect(shortcutNumberFor(secondary)).toBeNull()
     expect(shortcutNumberFor('timeline')).toBe(3)
   })
 })

@@ -275,13 +275,12 @@ const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = 
   }
 }
 
-/** The four modules the barrel re-exports that are not evidence stores for this
+/** The three modules the barrel re-exports that are not evidence stores for this
  *  test, with one reason each. If one of them ever returns event rows, the
  *  reason is false and this table is wrong — the check below is a comment, not
  *  a measurement, so it is written where a reader of the code will see it. */
 const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/event-types.ts': 'types and pure helpers (rowToEvent, withoutRowId); no query',
-  'src/core/db/bookmarks.ts': "the operator's own bookmark table, not the event log",
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id'
 }
@@ -591,7 +590,7 @@ describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores dir
     expect(BARREL_PRIMITIVES.has('queryEvents'), 'queryEvents is not resolved through the barrel; the resolution is broken').toBe(true)
   })
 
-  it('the four modules that are not evidence stores for this test still return no event rows', () => {
+  it('the three modules that are not evidence stores for this test still return no event rows', () => {
     // Not a measurement: a tripwire. Each of these is excluded by a reason in
     // NOT_EVIDENCE_STORES, and the reason stops being true the moment one of
     // them queries the two tables.
@@ -865,8 +864,6 @@ const ROUTES: Record<string, Label> = {
   // The declared scope and a count of out-of-scope observations; no observed
   // host and no command text (owner ruling 2026-12-04, Spec 077 Q15).
   'GET /api/scope': 'no-event-content:the declared targets and a count of out-of-scope observations, no observed host and no command text',
-  'GET /api/bookmarks': 'no-event-content:the operator\'s bookmark table, not event rows',
-  'POST /api/bookmarks': 'no-event-content:creates a bookmark; the response is the bookmark it created',
   'GET /api/recording': 'no-event-content:a boolean: whether recording is paused',
   'POST /api/recording': 'no-event-content:a boolean: whether recording is paused',
   'GET /api/operators': 'no-event-content:the operator table, not event rows',
@@ -1011,7 +1008,7 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every API route is l
 interface Subcommand {
   name: string
   /** The text of its `case` block, from the `case` line to the line before the
-   *  next `case` (or `default`). `bookmark` and `bookmarks` share one block. */
+   *  next `case` (or `default`). */
   block: string
 }
 
@@ -1095,8 +1092,6 @@ const CLI_LABELS: Record<string, Label> = {
 
   // ── no-event-content ────────────────────────────────────────────────────
   recording: 'no-event-content:toggles or reports the pause flag, a boolean',
-  bookmark: 'no-event-content:the operator\'s bookmark table, not event rows',
-  bookmarks: 'no-event-content:the operator\'s bookmark table, not event rows',
   status: 'no-event-content:an event count, scope-violation count and capture verdicts',
   health: 'no-event-content:whether the API answers at all',
   token: 'no-event-content:prints the local API token; it calls no route',
@@ -1111,9 +1106,8 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand
 
   it('the extraction finds the subcommands', () => {
     expect(subs.length, `only ${subs.length} subcommands found in ${CLI}; the extraction is broken`).toBeGreaterThanOrEqual(15)
-    // `bookmark` and `bookmarks` share one block; both are still two names.
-    expect(subs.map((s) => s.name)).toContain('bookmarks')
-    expect(subs.map((s) => s.name)).toContain('bookmark')
+    expect(subs.map((s) => s.name)).not.toContain('bookmark')
+    expect(subs.map((s) => s.name)).not.toContain('bookmarks')
   })
 
   it('every subcommand is labelled, and every label still names one', () => {
@@ -1302,11 +1296,6 @@ const CHANNELS: Record<string, IpcLabel> = {
   'app:takeUpdateOutcome': 'no-event-content:the last update outcome, no rows',
   'app:updateStatus': 'no-event-content:the app update\'s state, no rows',
   'artifacts:reveal': 'no-event-content:opens the file manager on an evidence file; the response is a boolean',
-  'bookmarks:create': 'no-event-content:writes a bookmark row; the response is the bookmark it created',
-  'bookmarks:delete': 'no-event-content:deletes a bookmark row; the response is a boolean',
-  'bookmarks:get': 'no-event-content:one bookmark from the operator\'s bookmark table, not an event row',
-  'bookmarks:list': 'no-event-content:the operator\'s bookmark table, not event rows',
-  'bookmarks:update': 'no-event-content:updates a bookmark row; the response is the updated bookmark',
   'browser:detect': 'no-event-content:the detected browser\'s name, or null',
   'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
   'browser:status': 'no-event-content:a boolean: whether the capture browser is running',

@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 //
 // Stitch 03: loot names its types and confidence in words, screenshots say how
-// many are shown and name the file a delete is about, and a bookmark needs a
-// title, says what is optional, and keeps the draft when saving fails.
+// many are shown and name the file a delete is about.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { LootPanel } from '../src/renderer/src/components/LootPanel'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
-import { BookmarksView } from '../src/renderer/src/components/BookmarksView'
 
 const confirmSpy = vi.hoisted(() => vi.fn(async () => false))
 const toastSpy = vi.hoisted(() => vi.fn())
@@ -108,38 +106,5 @@ describe('screenshots', () => {
     const preview = await screen.findByTestId('screenshot-lightbox')
     expect(preview.textContent).toContain(confirmSpy.mock.calls.length ? 'Delete file' : '')
     expect(within(preview).getByTestId('screenshot-delete')).toBeTruthy()
-  })
-})
-
-describe('bookmark form', () => {
-  const open = async (create: () => Promise<unknown>): Promise<void> => {
-    w().redlog = {
-      bookmarks: { list: async () => [], get: async () => null, create, update: async () => null, delete: async () => true },
-      cdp: { getTab: async () => ({ url: null, title: null, connected: false }) }, app: { openExternal: async () => {} }
-    }
-    render(<I18nProvider><BookmarksView /></I18nProvider>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Quick Capture' }))
-    await screen.findByRole('textbox', { name: /Title/i })
-  }
-
-  it('cannot be saved without a title, and marks the other two fields optional', async () => {
-    await open(async () => null)
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByRole('textbox', { name: 'URL (optional)' })).toBeTruthy()
-    expect(screen.getByRole('textbox', { name: 'Note (optional)' })).toBeTruthy()
-    fireEvent.change(screen.getByRole('textbox', { name: /Title/i }), { target: { value: 'Login page' } })
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false)
-  })
-
-  it('says so and keeps what was typed when saving fails', async () => {
-    const create = vi.fn(async () => { throw new Error('disk full') })
-    await open(create)
-    fireEvent.change(screen.getByRole('textbox', { name: /Title/i }), { target: { value: 'Login page' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(toastSpy).toHaveBeenCalled())
-    expect(toastSpy.mock.calls[0][0]).toBe('The bookmark was not saved')
-    expect(toastSpy.mock.calls[0][1]).toMatchObject({ type: 'error', detail: 'disk full' })
-    expect((screen.getByRole('textbox', { name: /Title/i }) as HTMLInputElement).value).toBe('Login page')
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Login page' }))
   })
 })

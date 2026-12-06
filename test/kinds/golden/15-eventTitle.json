@@ -137,7 +137,7 @@
   "system:anchor_failed": "System event: anchor_failed",
   "system:api_started#legacy": "System event: api_started",
   "system:body_evicted": "1 saved body file(s) evicted for disk space",
-  "system:bookmarks_pruned": "System event: bookmarks_pruned",
+  "system:bookmarks_pruned#legacy": "System event: bookmarks_pruned",
   "system:browser_launched": "▸ Browser (no proxy)",
   "system:capture_gap": "[gap] ? HTTP events lost, gap could not be saved",
   "system:cast_evicted": "System event: cast_evicted",

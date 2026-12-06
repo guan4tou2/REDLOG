@@ -203,7 +203,7 @@ const CHAINED_TODAY: readonly string[] = [
   'shell:command_boundary', 'shell:command_end', 'shell:command_output', 'shell:command_start',
   'shell:session_end', 'shell:session_output', 'shell:session_start', 'shell:wsl_test',
   'system:active_target_changed', 'system:agent_transcript_pruned', 'system:anchor_failed',
-  'system:body_evicted', 'system:bookmarks_pruned', 'system:browser_launched',
+  'system:body_evicted', 'system:browser_launched',
   'system:capture_gap', 'system:cast_evicted', 'system:cast_pruned',
   'system:chain_sample_broken', 'system:config_changed', 'system:connection_capture_started',
   'system:connection_monitor_saturated', 'system:delivery_mark', 'system:export_sealed',

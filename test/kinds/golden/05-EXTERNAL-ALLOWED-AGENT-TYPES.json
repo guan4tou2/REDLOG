@@ -137,7 +137,7 @@
   "system:anchor_failed": false,
   "system:api_started#legacy": false,
   "system:body_evicted": false,
-  "system:bookmarks_pruned": false,
+  "system:bookmarks_pruned#legacy": false,
   "system:browser_launched": false,
   "system:capture_gap": false,
   "system:cast_evicted": false,

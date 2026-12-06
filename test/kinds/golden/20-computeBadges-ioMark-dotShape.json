@@ -1648,7 +1648,7 @@
     "io": null
    }
   },
-  "system:bookmarks_pruned": {
+  "system:bookmarks_pruned#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {

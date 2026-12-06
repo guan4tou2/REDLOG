@@ -6,7 +6,7 @@
 export interface BrowserConfig {
   binary: string        // '' = auto-detect
   proxy: string         // e.g. http://127.0.0.1:6661 — '' disables the flag
-  cdpPort: number       // remote debugging port, so Bookmarks can read the tab
+  cdpPort: number       // remote debugging port, so the mark form can read the tab
   isolateProfile: boolean
   ignoreCertErrors: boolean
   startUrl: string

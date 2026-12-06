@@ -259,16 +259,6 @@ function applySchema(): void {
     -- is a single bounded index walk.
     CREATE INDEX IF NOT EXISTS idx_events_agent_subtype_ts ON events(agent_type, subtype, timestamp DESC);
 
-    CREATE TABLE IF NOT EXISTS bookmarks (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      url TEXT,
-      note TEXT NOT NULL DEFAULT '',
-      context TEXT NOT NULL DEFAULT '{}',
-      created_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_bookmarks_ts ON bookmarks(created_at);
-
     -- (event_annotations removed v0.15: created in an early version but never
     --  given a read or write path — dead schema. Existing DBs keep the empty
     --  table harmlessly; new DBs no longer create it.)

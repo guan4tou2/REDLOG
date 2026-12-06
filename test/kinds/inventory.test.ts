@@ -29,7 +29,9 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // 2026-12-04, Spec 077 T010: `system:delivery_mark` is written by
 // delivery/marks.ts writeDeliveryMark, through ingestEvent('system', {subtype:
 // 'delivery_mark', …}). 137 -> 138.
-const KIND_COUNT = 138
+// 2026-12-06, D11 ruling 41: `system:bookmarks_pruned` lost its only writer
+// (sweepBookmarks) and is a LEGACY kind in examples.ts. 138 -> 137.
+const KIND_COUNT = 137
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

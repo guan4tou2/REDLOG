@@ -31,7 +31,7 @@ export interface Example {
 }
 
 /** Kinds old projects hold that no writer writes any more. */
-export const LEGACY: readonly string[] = ['shell:command', 'terminal:session_start']
+export const LEGACY: readonly string[] = ['shell:command', 'terminal:session_start', 'system:bookmarks_pruned']
 
 const T0 = 1_700_000_000_000
 const SHA = 'a'.repeat(64)
@@ -161,7 +161,6 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:update_completed': { version: '9.9.9' },
   'system:update_not_applied': { version: '9.9.9' },
   'system:retention_pruned_logged': { count: 5, oldest_pruned_at: T0, newest_pruned_at: T0 + 1000 },
-  'system:bookmarks_pruned': { count: 2, keep_days: 30 },
   'system:body_evicted': { count: 1, bytes: 4096 },
   'system:cast_evicted': { path: 'casts/a.cast', bytes: 100 },
   'system:screenshot_evicted': { path: 'screenshots/a.jpg', bytes: 100 },
@@ -251,6 +250,7 @@ const VARIANT_SPECS: Array<[kind: string, variant: string, note: string, data: R
   ['system:scope_violation', 'in-scope-tally', 'an adherence tally stored under the violation subtype', { target: '10.0.0.5', distance: 'in_scope', authority: 'fact', severity: 'info' }],
   ['system:session_start', 'api', 'an api_started-era session row', { source: 'api' }],
   ['system:api_started', 'legacy', 'api_started: no writer; housekeeping still names it', { port: 8081 }],
+  ['system:bookmarks_pruned', 'legacy', 'bookmarks_pruned: no writer since the Bookmarks page was removed; old projects still hold the rows', { count: 2, keep_days: 30 }],
   // a subtype nobody registered, as the adapter's open branch (`return t.systemSubtype ?? 'system'`) can write
   ['agent:future_subtype', 'unknown-subtype', 'an agent:* subtype no registry names', { agent: 'claude-code', session_id: 's-1' }],
   ['agent:system', 'open-branch', 'the adapter falls back to the subtype "system"', { agent: 'claude-code', session_id: 's-1' }],

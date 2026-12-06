@@ -1384,7 +1384,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "system:bookmarks_pruned": {
+  "system:bookmarks_pruned#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,

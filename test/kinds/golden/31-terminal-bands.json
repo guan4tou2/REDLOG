@@ -152,7 +152,7 @@
   "system:anchor_failed": [],
   "system:api_started#legacy": [],
   "system:body_evicted": [],
-  "system:bookmarks_pruned": [],
+  "system:bookmarks_pruned#legacy": [],
   "system:browser_launched": [],
   "system:capture_gap": [],
   "system:cast_evicted": [],

@@ -172,38 +172,20 @@ what it said when it was written. To show what it says now, fetch the marker's
 amendments (`agent_type: "marker"`, `data.subtype: "amended"`,
 `data.markerId` = the marker id) and apply them in insertion order.
 
----
+#### Marks that were bookmarks
 
-### Bookmarks (private operator notes)
+Builds up to v0.19.0 had a Bookmarks page with its own table and its own
+`/api/bookmarks` routes. Both are gone. When a project from such a build is
+opened, each bookmark becomes one `marker` row: `title`, `notes` and `url` as
+they were stored, `atTimestamp` the time the bookmark was made, and
+`data.bookmark` = `{ id, createdAt, context }` with what the bookmark held
+(`context.externalIP`, or `context.lastKnownExternalIP` = `{ address, readAt }`
+when the reading was not current, plus the browser URL and title and the last
+command). These marks are withheld from every exit until the operator switches
+「不匯出」 off for them, so the API does not hand them out before that.
 
-> These rows are the operator's private bookmarks, not evidence. They are **not
-> hash-chained, not signed, not attributed to an operator, not redacted, and not
-> included in the evidence bundle**. They are
-> readable by any bearer token and by any plugin holding the capability, and
-> they can be edited and deleted in place.
->
-> For something that belongs in the record, write a `marker` event — chained,
-> signed, amendable but never rewritable. See **Markers** above.
-
-#### `GET /api/bookmarks`
-
-**Response:** `{ bookmarks: Bookmark[] }`
-
-A bookmark's `context.externalIP` is the egress address at the time the
-bookmark was made, and it is set only from a current IP reading. When there
-was no current reading (the lookup had failed, or air-gap mode was on),
-`externalIP` is absent. In its place, `context.lastKnownExternalIP` is
-`{ address, readAt }`: the last address read, and when (ms since the epoch).
-Rows written before this change carry only `externalIP`, which was recorded
-whether or not the reading was current.
-
-#### `POST /api/bookmarks`
-
-**Body:** `{ title, url?, note? }`
-
-Caller-supplied `context` returns `400`. API-created bookmarks have no auto-captured context.
-
-**Response:** `201` with the created bookmark.
+To note an endpoint to come back to, write a marker with the URL in its title
+or notes. To list marks, `GET /api/events?agent_type=marker`.
 
 ---
 
@@ -426,8 +408,6 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/events/search` | yes | Events |
 | GET | `/api/events/count` | yes | Events |
 | POST | `/api/marker` | yes | Markers |
-| GET | `/api/bookmarks` | yes | Bookmarks |
-| POST | `/api/bookmarks` | yes | Bookmarks |
 | POST | `/api/loot/scan` | yes | Loot |
 | POST | `/api/screenshot` | yes | Screenshot |
 | GET | `/api/status` | yes | Status |

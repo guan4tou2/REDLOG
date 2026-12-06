@@ -155,7 +155,7 @@ Penetration testers need a tamper-evident record of what they did during an enga
 - **HTTP(S)** that goes through RedLog's proxy — the capture browser, or a tool pointed at the proxy. Traffic that does not use the proxy (raw TCP, SMB, nmap SYN scans) is not recorded as HTTP.
 - **Optional sources**, off until you turn them on: process, connection and file monitoring; AI agent transcripts.
 
-Markers, bookmarks and findings are still yours to write. RedLog keeps the record; it does not write the report.
+Markers and findings are still yours to write. RedLog keeps the record; it does not write the report.
 
 **Key differentiators:**
 
@@ -324,7 +324,7 @@ project-open rollback, content interfaces and placement rules.
 ```text
 src/
   core/                     domain policies, evidence, query, content and export
-    db/                     schema, writes, event/activity queries and bookmarks
+    db/                     schema, writes and event/activity queries
     query/                  shared query contract
     alert/                  alert policy and projection
     plugins/                manifest, trust and contribution handling

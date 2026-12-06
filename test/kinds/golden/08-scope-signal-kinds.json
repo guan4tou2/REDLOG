@@ -137,7 +137,7 @@
   "system:anchor_failed": null,
   "system:api_started#legacy": null,
   "system:body_evicted": null,
-  "system:bookmarks_pruned": null,
+  "system:bookmarks_pruned#legacy": null,
   "system:browser_launched": null,
   "system:capture_gap": null,
   "system:cast_evicted": null,

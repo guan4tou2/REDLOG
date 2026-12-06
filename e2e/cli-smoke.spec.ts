@@ -61,8 +61,6 @@ test('redlog-cli smoke against a live app', async () => {
     ['search', ['search', 'release-check']],
     ['recording pause', ['recording', 'pause']],
     ['recording resume', ['recording', 'resume']],
-    ['bookmark add', ['bookmark', 'add', 'cli mark', '--url', 'https://example.com']],
-    ['bookmark list', ['bookmark', 'list']],
     ['screenshot', ['screenshot']],
     ['operators list', ['operators', 'list']],
     ['chain status', ['chain', 'status']],

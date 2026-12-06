@@ -1,7 +1,8 @@
 // D11, owner ruling 35: an old project's bookmarks become marks on the chain.
 //
-// The `bookmarks` table still exists in this round (initDB makes it), so the
-// cases seed it with plain SQL, migrate, and read the rows back from the chain.
+// No current build makes the `bookmarks` table (initDB no longer does), so the
+// cases create it here in the schema an older build gave it, seed it with plain
+// SQL, migrate, and read the rows back from the chain.
 // Delivery is asked of the real reading path: `isExcluded` (what
 // `delivery:isExcluded` calls) and `buildExportPlan`, not a restated rule.
 //
@@ -63,7 +64,21 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  /** The table as builds before the Bookmarks page was removed created it. */
+  const makeOldTable = (): void => {
+    dbMod.getDB().exec(`
+      CREATE TABLE bookmarks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        url TEXT,
+        note TEXT NOT NULL DEFAULT '',
+        context TEXT NOT NULL DEFAULT '{}',
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_bookmarks_ts ON bookmarks(created_at);`)
+  }
   const seed = (...rows: Seed[]): void => {
+    makeOldTable()
     const insert = dbMod.getDB().prepare('INSERT INTO bookmarks (id, title, url, note, context, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     dbMod.getDB().transaction(() => { for (const r of rows) insert.run(r.id, r.title, r.url, r.note, r.context, r.createdAt) })()
   }
@@ -88,14 +103,15 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     { id: 'bk-a', title: 'Admin panel', url: 'https://client.example/admin', note: 'check the cookie flags', context: CONTEXT_ALL, createdAt: 1_700_000_001_000 }
   ]
 
-  it('1. a project with no bookmarks table: null, nothing written', () => {
-    dbMod.getDB().exec('DROP TABLE bookmarks')
+  it('1. a project a current build makes has no bookmarks table: null, nothing written', () => {
+    expect(tableExists()).toBe(false)
     expect(migration.migrateBookmarksToMarks(WHO)).toBeNull()
     expect(markerRows()).toHaveLength(0)
     expect(markRows()).toHaveLength(0)
   })
 
   it('2. an empty table is dropped and writes nothing', () => {
+    makeOldTable()
     expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: 0, marks: 0 })
     expect(tableExists()).toBe(false)
     expect(markerRows()).toHaveLength(0)
@@ -219,6 +235,28 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     expect(markRows()).toHaveLength(1)
   })
 
+  it('10b. a failure after rows were written: nothing is left, the table keeps its rows, and the retry verifies', async () => {
+    seed(...THREE)
+    // The database refuses the third marker row, so two rows are written
+    // before the throw. No mock: the trigger is the database saying no.
+    dbMod.getDB().exec(`
+      CREATE TRIGGER refuse_third_marker BEFORE INSERT ON events
+      WHEN NEW.agent_type = 'marker' AND (SELECT COUNT(*) FROM events WHERE agent_type = 'marker') >= 2
+      BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
+    expect(() => migration.migrateBookmarksToMarks(WHO)).toThrow(/refused by the test/)
+    expect(markerRows()).toHaveLength(0)
+    expect(markRows()).toHaveLength(0)
+    expect(tableExists()).toBe(true)
+    expect(oldRows()).toBe(3)
+
+    dbMod.getDB().exec('DROP TRIGGER refuse_third_marker')
+    expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: 3, marks: 1 })
+    const chain = await import('../src/core/chain-anchor')
+    const result = await chain.verifyChainFullAsync()
+    expect(result.ok).toBe(true)
+    expect(result.walked).toBe(4)
+  })
+
   it('11. recording paused: every row is still written', async () => {
     const { eventBus } = await import('../src/core/event-bus')
     eventBus.pause('ui')
@@ -234,9 +272,7 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
   it('12. more than MAX_MARK_IDS bookmarks: two mark rows, one batch, every id once', () => {
     const count = marks.MAX_MARK_IDS + 1
     seed(...Array.from({ length: count }, (_, i) => ({ id: `bk-${i}`, title: `t${i}`, url: null, note: '', context: '{}', createdAt: 1_700_000_000_000 + i })))
-    const started = Date.now()
     expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: count, marks: 2 })
-    console.log(`[bookmark-migration] ${count} bookmarks migrated in ${Date.now() - started} ms`)
     const written = understood().map((m) => m.selector as { t: 'ids'; ids: string[]; batch?: string })
     expect(written).toHaveLength(2)
     expect(typeof written[0].batch).toBe('string')
@@ -244,6 +280,21 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     expect([...written[0].ids, ...written[1].ids]).toEqual(markerRows().map((e) => e.id))
     expect(written[0].ids).toHaveLength(marks.MAX_MARK_IDS)
   }, 30_000)
+
+  it('14. a fresh project directory has no bookmarks table, so there is nothing to migrate', () => {
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bookmark-fresh-'))
+    try {
+      dbMod.closeDB()
+      dbMod.initDB(fresh)
+      dbMod.bindDBEngagement('eng-1')
+      expect(tableExists()).toBe(false)
+      expect(migration.migrateBookmarksToMarks(WHO)).toBeNull()
+    } finally {
+      closeBodyIndex()
+      dbMod.closeDB()
+      fs.rmSync(fresh, { recursive: true, force: true })
+    }
+  })
 
   it('13. the chain still verifies after a migration', async () => {
     seed(...THREE)

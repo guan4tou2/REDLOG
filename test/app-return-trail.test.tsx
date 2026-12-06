@@ -36,7 +36,6 @@ const h = vi.hoisted(() => {
 vi.mock('../src/renderer/src/components/TargetView', () => ({ TargetView: h.page('targets') }))
 vi.mock('../src/renderer/src/components/ScopeStatus', () => ({ ScopeStatus: h.page('scope') }))
 vi.mock('../src/renderer/src/components/LootPanel', () => ({ LootPanel: h.page('loot') }))
-vi.mock('../src/renderer/src/components/BookmarksView', () => ({ BookmarksView: h.page('bookmarks') }))
 vi.mock('../src/renderer/src/components/ScreenshotsView', () => ({ ScreenshotsView: h.page('screenshots') }))
 vi.mock('../src/renderer/src/components/HttpHistoryPanel', () => ({ HttpHistoryPanel: h.page('http_history') }))
 vi.mock('../src/renderer/src/components/Timeline', () => ({
@@ -54,7 +53,7 @@ vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({
 }))
 vi.mock('../src/renderer/src/components/Sidebar', () => ({
   default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
-    <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'bookmarks', 'screenshots', 'http_history', 'search'].map((v) =>
+    <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history', 'search'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
 }))

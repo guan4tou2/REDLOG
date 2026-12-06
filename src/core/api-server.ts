@@ -10,7 +10,6 @@ import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEvent
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor } from './query-page'
-import { createBookmark, listBookmarks } from './db/bookmarks'
 import {
   ensurePrimaryOperator,
   resolveOperatorByToken,
@@ -716,34 +715,6 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         // Public response field: keeps its spelling (see scope-vocabulary.ts).
         violationCount: alertRuntimeRef?.scopeObservationCount() || 0
       })
-      return
-    }
-
-    if (route === '/api/bookmarks' && req.method === 'GET') {
-      const list = listBookmarks()
-      json(res, 200, { bookmarks: list })
-      return
-    }
-
-    if (route === '/api/bookmarks' && req.method === 'POST') {
-      const requestEngagement = engagementId
-      const body = await readJsonObject(req, res, ['title', 'url', 'note'], { notes: 'note' })
-      if (!body) return
-      // Same recheck as /api/events: the body read yields to a project switch,
-      // and the token that authorised this belonged to the project open then.
-      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; bookmark refused' }); return }
-      const mark = createBookmark({
-        title: String(body.title ?? 'Untitled'),
-        url: body.url as string | undefined,
-        note: String(body.note ?? ''),
-        // Deliberately NOT `body.context`, which is now refused as an unknown
-        // field. The detail pane renders that object under a heading reading
-        // 「自動擷取的情境」, so accepting a caller-supplied one lets any token
-        // holder put chosen `browserUrl` / `externalIP` strings on screen
-        // labelled as provenance. Externally created bookmarks get none.
-        context: {}
-      })
-      json(res, 201, mark)
       return
     }
 

@@ -62,7 +62,6 @@ const RED_TITLE: readonly string[] = [
   'system:active_target_changed',
   'system:agent_transcript_pruned',
   'system:anchor_failed',
-  'system:bookmarks_pruned',
   'system:cast_evicted',
   'system:cast_pruned',
   'system:export_sealed',
@@ -81,6 +80,7 @@ const RED_TITLE: readonly string[] = [
   'shell:command_output#foreground',
   'scanner:capture_gap#inflight',
   'system:api_started#legacy',
+  'system:bookmarks_pruned#legacy',
   'terminal:session_start#legacy'
 ]
 
@@ -182,7 +182,6 @@ const RED_READER: readonly string[] = [
   'system:agent_transcript_pruned',
   'system:anchor_failed',
   'system:body_evicted',
-  'system:bookmarks_pruned',
   'system:browser_launched',
   'system:capture_gap',
   'system:cast_evicted',

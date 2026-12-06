@@ -7,11 +7,10 @@
 // A hidden page must not act on the page in front. HTTP history contributes
 // the export menu's "this view" scope and owns list keys; both are gated on the
 // `active` prop App passes it, as SearchPanel's are, which is what lets it be
-// kept. Loot takes `active` for its open readers, and Bookmarks for the Escape
-// that closes its open detail. The other pages contribute no scope and listen
+// kept. Loot takes `active` for its open readers. The other pages contribute no scope and listen
 // for no window keys. What every kept page still does is
 // re-read on live batches and on a shared-filter change, as it would on screen.
-const KEEPABLE: ReadonlySet<string> = new Set(['http_history', 'targets', 'scope', 'loot', 'bookmarks', 'screenshots'])
+const KEEPABLE: ReadonlySet<string> = new Set(['http_history', 'targets', 'scope', 'loot', 'screenshots'])
 
 type ScrollSnapshot = ReadonlyArray<{ el: Element; top: number }>
 

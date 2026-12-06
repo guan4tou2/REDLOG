@@ -243,13 +243,6 @@ const api: RedLogAPI = {
     countIsPartial: () => ipcRenderer.invoke('loot:countIsPartial'),
     rules: () => ipcRenderer.invoke('loot:rules')
   },
-  bookmarks: {
-    list: () => ipcRenderer.invoke('bookmarks:list'),
-    get: (id: string) => ipcRenderer.invoke('bookmarks:get', id),
-    create: (data: { title: string; url?: string; note?: string }) => ipcRenderer.invoke('bookmarks:create', data),
-    update: (id: string, data: Record<string, unknown>) => ipcRenderer.invoke('bookmarks:update', id, data),
-    delete: (id: string) => ipcRenderer.invoke('bookmarks:delete', id)
-  },
   cdp: {
     getTab: () => ipcRenderer.invoke('cdp:getTab'),
     setPort: (port: number) => ipcRenderer.invoke('cdp:setPort', port)

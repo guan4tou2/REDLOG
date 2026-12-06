@@ -34,14 +34,13 @@ function install(result: Record<string, unknown> = { ok: true, walked: 3, anchor
   const length = vi.fn(typeof over.length === 'function' ? over.length : async () => (over.length as number | undefined) ?? 3)
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { count: vi.fn(async () => 0), onNewBatch: (cb: (e: unknown[]) => void) => { batches.add(cb); return () => batches.delete(cb) } },
-    bookmarks: { list: vi.fn(async () => []) },
     project: { active: vi.fn(async () => ({ id: over.project ?? 'p1', name: 'demo' })) },
     chain: { anchors: vi.fn(over.anchors ?? (async () => [accepted])), length, verify, anchorNow, upgrade: vi.fn(async () => ({ upgraded: 0, scanned: 0 })) }
   }
   return { verify, anchorNow, length }
 }
 
-const mount = (page: 'screenshots' | 'loot' | 'bookmarks' = 'screenshots'): void => {
+const mount = (page: 'screenshots' | 'loot' = 'screenshots'): void => {
   render(<I18nProvider><EvidenceHeader page={page} onNavigate={vi.fn()} /></I18nProvider>)
 }
 const result = (): HTMLElement => screen.getByTestId('evidence-verify-result')
@@ -63,7 +62,7 @@ afterEach(() => { cleanup(); batches.clear(); _resetIssues(); setLastVerifyResul
 
 describe('the verification block', () => {
   it('sits above the tabs on every evidence tab, with one primary Verify', async () => {
-    for (const page of ['screenshots', 'loot', 'bookmarks'] as const) {
+    for (const page of ['screenshots', 'loot'] as const) {
       install()
       mount(page)
       const header = screen.getByTestId('evidence-header')

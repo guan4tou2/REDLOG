@@ -1606,7 +1606,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (focused) {
       el.scrollLeft = Math.max(0, Math.min(toX(focused.timestamp) - el.clientWidth / 2, TRACK_W - el.clientWidth))
     } else if (focusTs) {
-      // no matching event (e.g. jumped from a bookmark) — centre on its time
+      // no matching event (e.g. jumped from a mark) — centre on its time
       el.scrollLeft = Math.max(0, Math.min(toX(focusTs) - el.clientWidth / 2, TRACK_W - el.clientWidth))
     } else {
       el.scrollLeft = Math.max(0, Math.min(toX(Date.now()) - el.clientWidth + 80, TRACK_W - el.clientWidth))

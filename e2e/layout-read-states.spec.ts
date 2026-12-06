@@ -14,7 +14,6 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
   try {
     await openTestProject(page, 'read-state-layout')
     const sources = [
-      { view: 'bookmarks', channel: 'bookmarks:list', empty: [], key: 'bookmarks.empty', error: 'bookmarks-load-error' },
       { view: 'screenshots', channel: 'events:queryScreenshotPage', empty: { items: [], hasMore: false, nextCursor: null }, key: 'screenshots.empty', error: 'screenshots-load-error' },
       { view: 'http_history', channel: 'events:queryHttpFlowPage', empty: { items: [], flowCount: 0, hasMore: false, nextCursor: null }, key: 'httpHistory.empty', error: 'http-load-error' }
     ] as const
@@ -72,12 +71,6 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
         await retry.click()
         await expect(error).toHaveCount(0)
         await expect(page.getByText(strings[source.key], { exact: false })).toBeVisible()
-        // At 200%, the source's recovery/setup action must also be reachable.
-        if (source.view === 'bookmarks') {
-          await page.getByRole('button', { name: strings['bookmarks.quickCapture'], exact: true }).click()
-          await expect(page.getByRole('textbox', { name: strings['bookmarks.fieldTitle'], exact: true })).toBeVisible()
-          await page.getByRole('button', { name: strings['bookmarks.cancel'], exact: true }).click()
-        }
         await resizeMainWindow(app, 1280, 800)
         await win.evaluate(w => w.webContents.setZoomFactor(1))
       }

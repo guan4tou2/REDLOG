@@ -27,9 +27,6 @@ import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../c
 import { pivotsMayChange, type LastPivotAnswer } from './pivot-refresh'
 import { readActivePivots, type ActivePivot } from './active-pivots'
 import { inflightMarkerDirectory, reapInflightMarkers } from '../core/inflight-marker'
-import {
-  createBookmark, updateBookmark, getBookmark, listBookmarks, deleteBookmark, egressContext
-} from '../core/db/bookmarks'
 import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from './services/cdp-connector'
 import { isVerifyNonce, verifyUrl, clientLabel } from '../core/http-verify'
 import { httpVerificationState, type HttpVerificationContext, type HttpVerificationEvidence } from '../core/http-verification-evidence'
@@ -52,7 +49,7 @@ import { activeObservationCount, invalidateObservationCount } from '../core/scop
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
-import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepBookmarks, sweepArtifactStore } from '../core/retention'
+import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
@@ -922,8 +919,6 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       if (swept.cast > 0 || swept.screenshots > 0 || swept.httpBodies > 0) {
         console.log(`[retention] pruned ${swept.cast} .cast file(s) + ${swept.screenshots} screenshot(s) + ${swept.httpBodies} http body file(s)`)
       }
-      const bookmarksPruned = sweepBookmarks(config.retention?.bookmarks, opening)
-      if (bookmarksPruned > 0) console.log(`[retention] pruned ${bookmarksPruned} bookmark(s)`)
       // Size-pressure eviction of the body store, after the age sweep — whatever
       // aged out has already gone, so this only reaches live-but-cold bodies.
       const evicted = sweepBodyStore(config, opening)
@@ -1725,31 +1720,6 @@ app.whenReady().then(() => {
 
   // --- Loot ---
   ipcMain.handle('loot:rules', () => listLootRules())
-
-  // --- Bookmarks ---
-  ipcMain.handle('bookmarks:list', () => projectRuntime.project() ? listBookmarks() : [])
-  ipcMain.handle('bookmarks:get', (_e, id: string) => projectRuntime.project() ? getBookmark(id) : null)
-  ipcMain.handle('bookmarks:create', async (_e, data: { title: string; url?: string; note?: string }) => {
-    const opening = projectRuntime.current()
-    if (!projectRuntime.project() || !opening) return null
-    // Asking the browser can take two seconds. A bookmark saved in one project
-    // must not land in the one opened meanwhile.
-    const browser = await getActiveBrowserTab()
-    if (!projectRuntime.isCurrent(opening)) return null
-    const context = {
-      browserUrl: browser.url || undefined,
-      browserTitle: browser.title || undefined,
-      ...egressContext(alertRuntime.ipProducer.getState())
-    }
-    return createBookmark({
-      title: data.title || browser.title || 'Untitled',
-      url: data.url || browser.url || undefined,
-      note: data.note,
-      context
-    })
-  })
-  ipcMain.handle('bookmarks:update', (_e, id: string, data) => projectRuntime.project() ? updateBookmark(id, data) : false)
-  ipcMain.handle('bookmarks:delete', (_e, id: string) => projectRuntime.project() ? deleteBookmark(id) : false)
 
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 

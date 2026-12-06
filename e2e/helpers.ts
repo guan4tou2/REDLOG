@@ -144,7 +144,7 @@ export async function openTestProject(
 export async function openView(page: Page, view: string): Promise<void> {
   const direct=page.locator(`[data-view-btn="${view}"]`).first()
   if(await direct.count())await direct.click()
-  else if(['scope','screenshots','loot','bookmarks'].includes(view)){
+  else if(['scope','screenshots','loot'].includes(view)){
     // The sidebar row is the page that holds them (Targets, Evidence); the
     // view itself is a tab on that page's header.
     await page.locator(`nav [data-view-btn="${view==='scope'?'targets':'evidence'}"]`).first().click()

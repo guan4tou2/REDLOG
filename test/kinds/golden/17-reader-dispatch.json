@@ -548,7 +548,7 @@
    "hasContentReader": true,
    "reader": "generic"
   },
-  "system:bookmarks_pruned": {
+  "system:bookmarks_pruned#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },

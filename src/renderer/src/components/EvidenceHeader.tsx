@@ -4,20 +4,16 @@ import { useReadState } from '../lib/readState'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { EvidenceVerify } from './EvidenceVerify'
 
-export type EvidencePage = 'evidence' | 'screenshots' | 'loot' | 'bookmarks'
+export type EvidencePage = 'evidence' | 'screenshots' | 'loot'
 type EvidenceTab = Exclude<EvidencePage, 'evidence'>
-const PAGES: EvidenceTab[] = ['screenshots', 'loot', 'bookmarks']
-const TAB_LABEL: Record<EvidenceTab, string> = { screenshots: 'sidebar.screens', loot: 'sidebar.loot', bookmarks: 'sidebar.bookmarks' }
+const PAGES: EvidenceTab[] = ['screenshots', 'loot']
+const TAB_LABEL: Record<EvidenceTab, string> = { screenshots: 'sidebar.screens', loot: 'sidebar.loot' }
 
-/** Bookmarks change inside their own page; the header hears about it here
- *  instead of reading the list on a timer. */
-export const BOOKMARKS_CHANGED = 'redlog:bookmarks-changed'
-
-/** Heading, the verification block, and the three evidence views as tabs.
+/** Heading, the verification block, and the two evidence views as tabs.
  *  The block sits above the tabs so it answers on every one of them. On the
  *  Evidence page itself no tab is selected: the page is the sidebar's row, and
- *  the tabs are the way into the three views it summarises. A tab shows a count only when
- *  it is a total: screenshots and bookmarks are counted over the whole project.
+ *  the tabs are the way into the two views it summarises. A tab shows a count only when
+ *  it is a total: screenshots are counted over the whole project.
  *  Loot has none here, because its page counts matches inside events and a
  *  second number for the same thing would disagree with it. */
 export function EvidenceHeader({ page, onNavigate }: {
@@ -26,26 +22,21 @@ export function EvidenceHeader({ page, onNavigate }: {
 }): JSX.Element {
   const { t } = useI18n()
   const shots = useReadState(() => window.redlog.events.count({ filter: { agentType: 'screenshot' } }))
-  const marks = useReadState(async () => (await window.redlog.bookmarks.list()).length)
   const { retry: retryShots } = shots
-  const { retry: retryMarks } = marks
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
-    const onMarks = (): void => retryMarks()
-    window.addEventListener(BOOKMARKS_CHANGED, onMarks)
     // One read per burst of new events, not one per batch.
     const unsub = window.redlog.events.onNewBatch((events) => {
       if (!events.some((e) => e.agentType === 'screenshot')) return
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(retryShots, 1000)
     })
-    return () => { window.removeEventListener(BOOKMARKS_CHANGED, onMarks); unsub(); if (timer.current) clearTimeout(timer.current) }
-  }, [retryShots, retryMarks])
+    return () => { unsub(); if (timer.current) clearTimeout(timer.current) }
+  }, [retryShots])
 
   const counts: Record<EvidenceTab, number | null> = {
     screenshots: shots.state.value,
-    loot: null,
-    bookmarks: marks.state.value
+    loot: null
   }
 
   return <div data-testid="evidence-header" className="flex shrink-0 px-pad pt-3"><div className="min-w-0 flex-1 space-y-2">

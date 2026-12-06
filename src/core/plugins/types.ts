@@ -164,12 +164,11 @@ export interface CaptureContribution {
 export type Capability =
   | 'read:events'        // query the timeline
   | 'write:events'       // append events (attributed to the plugin's operator)
-  | 'read:bookmarks'     // read the operator's bookmarks
   | 'read:config'        // read engagement config (scope, redaction rules)
   | 'net:outbound'       // make outbound network requests (exfil risk — flagged)
 
 export const ALL_CAPABILITIES: Capability[] = [
-  'read:events', 'write:events', 'read:bookmarks', 'read:config', 'net:outbound'
+  'read:events', 'write:events', 'read:config', 'net:outbound'
 ]
 
 export interface PluginContributes {

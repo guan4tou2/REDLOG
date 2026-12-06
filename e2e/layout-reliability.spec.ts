@@ -22,7 +22,7 @@ async function noOverflow(page: Page, selector: string): Promise<void> {
   }))).toMatchObject({ overflows: false })
 }
 
-test('five workspaces remain usable across native size, zoom and language changes', async ({}, info) => {
+test('four workspaces remain usable across native size, zoom and language changes', async ({}, info) => {
   test.setTimeout(240_000)
   const { app, page, tmpHome } = await launchWithTempHome()
   const win = await app.browserWindow(page)
@@ -52,9 +52,6 @@ test('five workspaces remain usable across native size, zoom and language change
     await seed('scanner', { subtype: 'http_response', flow_id: 'layout-flow', status: 200,
       host, url: `https://${host}/layout-flow`, response_preview: 'layout-body\n'.repeat(150),
       response_headers: { 'content-type': 'text/plain', 'x-reader-state': 'retained' } })
-    await page.evaluate(async () => {
-      for (let i = 0; i < 35; i++) await window.redlog.bookmarks.create({ title: `Layout mark ${String(i).padStart(2, '0')}`, note: 'saved note' })
-    })
     const shots = join(tmpHome, '.redlog', 'projects', project.id, 'screenshots')
     mkdirSync(shots, { recursive: true })
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
@@ -136,42 +133,6 @@ test('five workspaces remain usable across native size, zoom and language change
       await page.locator('button[aria-controls="filter-bar-panel"]').click()
       await page.getByRole('button', { name: strings['filter.clearAll'], exact: true }).click()
 
-      await openView(page, 'bookmarks')
-      const search = page.getByPlaceholder(strings['bookmarks.searchPlaceholder'])
-      await search.fill('Layout mark')
-      const list = page.getByRole('listbox')
-      const row = list.getByRole('option').nth(3)
-      // The list is replaced by the editor, so its scroll is set while it shows.
-      await list.evaluate(el => { el.scrollTop = 80; el.dispatchEvent(new Event('scroll')) })
-      await row.click()
-      await page.getByRole('button', { name: strings['bookmarks.edit'], exact: true }).click()
-      const note = page.getByRole('textbox', { name: strings['bookmarks.fieldNote'], exact: true })
-      await note.fill('unsaved layout draft')
-      await matrixFor('bookmarks', async () => {
-        // One column at every width: the editor replaces the list, and Back
-        // returns to the list with its search and scroll position intact.
-        await expect(page.getByTestId('bookmarks-back')).toBeVisible()
-        await page.getByTestId('bookmarks-back').click()
-        await expect(search).toHaveValue('Layout mark')
-        // Resize changes row geometry and may clamp scrollTop. Establish a
-        // reachable position at this size, then verify detail/back restores it.
-        await list.evaluate(el => { el.scrollTop = 80; el.dispatchEvent(new Event('scroll')) })
-        await row.scrollIntoViewIfNeeded()
-        const position = await list.evaluate(el => el.scrollTop)
-        expect(position).toBeGreaterThan(0)
-        await row.click()
-        await page.keyboard.press('Escape')
-        await expect(page.getByTestId('bookmarks-back')).toBeHidden()
-        await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(position, 0)
-        await row.click()
-        await expect(note).toHaveValue('unsaved layout draft')
-        await page.getByRole('button', { name: strings['bookmarks.update'], exact: true }).scrollIntoViewIfNeeded()
-        await expect(page.getByRole('button', { name: strings['bookmarks.update'], exact: true })).toBeInViewport()
-        await noOverflow(page, '[data-testid="bookmarks-workspace"]')
-      })
-      await fit(1920, 1080, 1)
-      await page.getByRole('button', { name: strings['bookmarks.cancel'], exact: true }).click()
-
       await openView(page, 'screenshots')
       // The list is the default, and the choice is remembered, so a later
       // locale pass starts in the grid: select the list explicitly, then the grid.
@@ -243,7 +204,7 @@ test('five workspaces remain usable across native size, zoom and language change
       await page.evaluate(id => window.redlog.project.open(id), project.id)
     }
     writeFileSync(info.outputPath('matrix.json'), JSON.stringify(matrix, null, 2))
-    expect(matrix).toHaveLength(120)
+    expect(matrix).toHaveLength(96)
   } catch (error) {
     console.error('[layout-reliability]', (error as Error).message)
     await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
