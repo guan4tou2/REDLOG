@@ -330,6 +330,10 @@
       "class": "app",
       "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
     },
+    "src/core/delivery/redact.ts#NEVER_REWRITTEN": {
+      "class": "constant",
+      "reason": "Table filled at declaration; nothing mutates it afterwards. A test reads it to hold each never-rewritten leaf to a written reason."
+    },
     "src/core/db/event-write.ts#LOGGED_TIER": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

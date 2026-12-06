@@ -65,7 +65,7 @@ function escapedForm(code: number): string {
 }
 
 /** A pattern that matches `s` at every level of JSON escaping. */
-function literalAtAnyEscaping(s: string): string {
+export function literalAtAnyEscaping(s: string): string {
   return piecesOf(s).join('')
 }
 
