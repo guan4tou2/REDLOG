@@ -205,6 +205,37 @@ function changeText(changes: MarkerFold['history'][number]['changes'], t: Transl
   )).join(' · ')
 }
 
+/** The context a migrated bookmark captured, one entry per field that is there
+ *  and non-empty. It came from an old table, so every field is read as what it
+ *  might not be. */
+function bookmarkContextFields(bookmark: unknown): Array<{ label: string; value: string }> {
+  if (bookmark === null || typeof bookmark !== 'object') return []
+  const context = (bookmark as { context?: unknown }).context
+  if (context === null || typeof context !== 'object') return []
+  const c = context as Record<string, unknown>
+  const text = (key: string): string | null => (typeof c[key] === 'string' && c[key] !== '' ? c[key] as string : null)
+  const out: Array<{ label: string; value: string }> = []
+  const browserUrl = text('browserUrl')
+  if (browserUrl) out.push({ label: 'marker.readonly.bookmarkBrowserUrl', value: browserUrl })
+  const browserTitle = text('browserTitle')
+  if (browserTitle) out.push({ label: 'marker.readonly.bookmarkBrowserTitle', value: browserTitle })
+  const externalIP = text('externalIP')
+  if (externalIP) out.push({ label: 'marker.readonly.bookmarkExternalIp', value: externalIP })
+  const last = c.lastKnownExternalIP
+  if (last !== null && typeof last === 'object') {
+    const { address, readAt } = last as { address?: unknown; readAt?: unknown }
+    if (typeof address === 'string' && address !== '') {
+      out.push({
+        label: 'marker.readonly.bookmarkLastKnownIp',
+        value: typeof readAt === 'number' && readAt > 0 ? `${address} · ${formatDateTime(readAt, { seconds: true })}` : address
+      })
+    }
+  }
+  const lastCommand = text('lastCommand')
+  if (lastCommand) out.push({ label: 'marker.readonly.bookmarkLastCommand', value: lastCommand })
+  return out
+}
+
 /** What an amendment cannot touch, and one line each on why. Rows appear only
  *  when the field is actually present, so a marker dropped without a URL shows
  *  no URL row rather than an empty one. */
@@ -220,8 +251,14 @@ function ImmutableBlock({ event, linkedScreenshots, operatorLabel }: MarkerDetai
   if (typeof at === 'number' && at > 0) {
     rows.push({ label: t('marker.readonly.atTimestamp'), why: t('marker.readonly.atTimestampWhy'), value: formatDateTime(at, { seconds: true }) })
   }
+  if (data.bookmark !== null && typeof data.bookmark === 'object') {
+    rows.push({ label: t('marker.readonly.bookmark'), why: t('marker.readonly.bookmarkWhy'), value: t('marker.readonly.bookmarkValue') })
+  }
   if (typeof data.url === 'string' && data.url) {
     rows.push({ label: t('marker.readonly.url'), why: t('marker.readonly.urlWhy'), value: data.url })
+  }
+  for (const field of bookmarkContextFields(data.bookmark)) {
+    rows.push({ label: t(field.label), why: t('marker.readonly.bookmarkContextWhy'), value: field.value })
   }
   if (typeof data.category === 'string') {
     rows.push({ label: t('marker.readonly.category'), why: t('marker.readonly.categoryWhy'), value: t(`marker.category.${data.category}`) })

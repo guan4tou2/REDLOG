@@ -20,15 +20,13 @@ import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
+import { migrateBookmarksToMarks } from '../core/bookmark-migration'
 import { restrictRedlogHome } from '../core/private-fs'
 import { restrictProjectDirs } from './project-dir-modes'
 import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../core/db/events'
 import { pivotsMayChange, type LastPivotAnswer } from './pivot-refresh'
 import { readActivePivots, type ActivePivot } from './active-pivots'
 import { inflightMarkerDirectory, reapInflightMarkers } from '../core/inflight-marker'
-import {
-  createBookmark, updateBookmark, getBookmark, listBookmarks, deleteBookmark, egressContext
-} from '../core/db/bookmarks'
 import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from './services/cdp-connector'
 import { isVerifyNonce, verifyUrl, clientLabel } from '../core/http-verify'
 import { httpVerificationState, type HttpVerificationContext, type HttpVerificationEvidence } from '../core/http-verification-evidence'
@@ -51,7 +49,7 @@ import { activeObservationCount, invalidateObservationCount } from '../core/scop
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
-import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepBookmarks, sweepArtifactStore } from '../core/retention'
+import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
@@ -830,6 +828,18 @@ function startProject(project: ProjectMeta): void {
       console.error('[project] do-not-export carry-over failed; the table stays and the next open retries:', carryError)
     }
     startProjectResources(project, projectDir, config, opening)
+    // The 書籤 table of an older build becomes marks on the chain once (D11,
+    // ruling 35): one marker per bookmark, not exported until the operator says
+    // so. It sits after startProjectResources because it detects secrets with this
+    // project's redaction rules, which that call applies. A failure keeps the
+    // table and the next open tries again; it does not fail the open.
+    try {
+      const moved = migrateBookmarksToMarks({ engagementId: opening.engagementId, operatorId: opening.operatorId })
+      if (moved && moved.bookmarks > 0) console.log(`[project] moved ${moved.bookmarks} bookmark(s) onto the chain as marks, withheld from export in ${moved.marks} mark row(s)`)
+    } catch (migrateError) {
+      noteDbError('bookmark-migration', migrateError)
+      console.error('[project] bookmark migration failed; the table stays and the next open retries:', migrateError)
+    }
     // Publish the shell identity only after synchronous initialization succeeds.
     writeSpoolIdentity(opening)
     projectRuntime.activate(opening)
@@ -910,8 +920,6 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       if (swept.cast > 0 || swept.screenshots > 0 || swept.httpBodies > 0) {
         console.log(`[retention] pruned ${swept.cast} .cast file(s) + ${swept.screenshots} screenshot(s) + ${swept.httpBodies} http body file(s)`)
       }
-      const bookmarksPruned = sweepBookmarks(config.retention?.bookmarks, opening)
-      if (bookmarksPruned > 0) console.log(`[retention] pruned ${bookmarksPruned} bookmark(s)`)
       // Size-pressure eviction of the body store, after the age sweep — whatever
       // aged out has already gone, so this only reaches live-but-cold bodies.
       const evicted = sweepBodyStore(config, opening)
@@ -1713,31 +1721,6 @@ app.whenReady().then(() => {
 
   // --- Loot ---
   ipcMain.handle('loot:rules', () => listLootRules())
-
-  // --- Bookmarks ---
-  ipcMain.handle('bookmarks:list', () => projectRuntime.project() ? listBookmarks() : [])
-  ipcMain.handle('bookmarks:get', (_e, id: string) => projectRuntime.project() ? getBookmark(id) : null)
-  ipcMain.handle('bookmarks:create', async (_e, data: { title: string; url?: string; note?: string }) => {
-    const opening = projectRuntime.current()
-    if (!projectRuntime.project() || !opening) return null
-    // Asking the browser can take two seconds. A bookmark saved in one project
-    // must not land in the one opened meanwhile.
-    const browser = await getActiveBrowserTab()
-    if (!projectRuntime.isCurrent(opening)) return null
-    const context = {
-      browserUrl: browser.url || undefined,
-      browserTitle: browser.title || undefined,
-      ...egressContext(alertRuntime.ipProducer.getState())
-    }
-    return createBookmark({
-      title: data.title || browser.title || 'Untitled',
-      url: data.url || browser.url || undefined,
-      note: data.note,
-      context
-    })
-  })
-  ipcMain.handle('bookmarks:update', (_e, id: string, data) => projectRuntime.project() ? updateBookmark(id, data) : false)
-  ipcMain.handle('bookmarks:delete', (_e, id: string) => projectRuntime.project() ? deleteBookmark(id) : false)
 
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 

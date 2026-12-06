@@ -548,7 +548,7 @@
    "band": "signals",
    "lane": "system"
   },
-  "system:bookmarks_pruned": {
+  "system:bookmarks_pruned#legacy": {
    "band": "signals",
    "lane": "system"
   },

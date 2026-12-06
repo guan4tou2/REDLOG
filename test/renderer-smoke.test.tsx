@@ -23,7 +23,6 @@ import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 import { TargetView } from '../src/renderer/src/components/TargetView'
 import { ScopeStatus } from '../src/renderer/src/components/ScopeStatus'
 import { LootPanel } from '../src/renderer/src/components/LootPanel'
-import { BookmarksView } from '../src/renderer/src/components/BookmarksView'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
 
 const AGENT_TYPES = [
@@ -179,13 +178,6 @@ function installBridge(): void {
       upgrade: async () => ({ upgraded: 0, scanned: 0 })
     },
     loot: { getCount: async () => 2, rules: async () => [] },
-    bookmarks: {
-      list: async () => [{ id: 'q1', title: 'Mark', url: 'https://example.com', note: '', context: {}, createdAt: Date.now() }],
-      get: async () => null,
-      create: async () => ({ id: 'q1', title: 'Mark', url: null, note: '', context: {}, createdAt: Date.now() }),
-      update: async () => null,
-      delete: async () => true
-    },
     cdp: { getTab: async () => ({ url: null, title: null, connected: false }), setPort: async () => true },
     browser: {
       detect: async () => '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -276,7 +268,6 @@ describe('renderer views render without throwing', () => {
     ['TargetView', () => <TargetView />],
     ['ScopeStatus', () => <ScopeStatus />],
     ['LootPanel', () => <LootPanel />],
-    ['BookmarksView', () => <BookmarksView />],
     ['OverlayApp', () => <OverlayApp />]
   ]
 

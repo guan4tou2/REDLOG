@@ -32,7 +32,6 @@ vi.spyOn(http, 'createServer').mockImplementation(((h: Handler) => {
 const { initDB, closeDB } = await import('../src/core/db/index')
 const api = await import('../src/core/api-server')
 const { getEventCount } = await import('../src/core/db/events')
-const { listBookmarks } = await import('../src/core/db/bookmarks')
 const { eventBus } = await import('../src/core/event-bus')
 const { insertEvent } = await import('../src/core/db/events')
 const { writeDeliveryMark } = await import('../src/core/delivery/marks')
@@ -104,7 +103,7 @@ describe('POST /api/recording needs an explicit action', () => {
 })
 
 describe('a JSON body must be an object', () => {
-  const ROUTES = ['/api/events', '/api/marker', '/api/bookmarks', '/api/loot/scan', '/api/http-verify',
+  const ROUTES = ['/api/events', '/api/marker', '/api/loot/scan', '/api/http-verify',
     '/api/terminal/replay', '/api/sanitize', '/api/export/bundle', '/api/recording']
 
   it.each(ROUTES)('null on %s is a 400 with a fixed message, not a 500 with internals', async (route) => {
@@ -114,13 +113,12 @@ describe('a JSON body must be an object', () => {
   })
 
   it.each(['[{"title":"x","agent_type":"shell","data":{}}]', '"a string"', '42'])(
-    '%s stores no event, marker or bookmark', async (body) => {
-      const events = getEventCount(), marks = listBookmarks().length
-      for (const route of ['/api/events', '/api/marker', '/api/bookmarks']) {
+    '%s stores no event or marker', async (body) => {
+      const events = getEventCount()
+      for (const route of ['/api/events', '/api/marker']) {
         expect((await call('POST', route, body)).status, route).toBe(400)
       }
       expect(getEventCount()).toBe(events)
-      expect(listBookmarks().length).toBe(marks)
     })
 
   // Every route but the event-ingest one walks its body recursively and keeps
@@ -143,6 +141,15 @@ describe('a JSON body must be an object', () => {
   })
 })
 
+it('returns ordinary 404s for the removed bookmark routes', async () => {
+  const list = await call('GET', '/api/bookmarks')
+  expect(list.status).toBe(404)
+  expect(list.json()).toEqual({ error: 'Unknown route: GET /api/bookmarks' })
+  const create = await call('POST', '/api/bookmarks', '{"title":"example"}')
+  expect(create.status).toBe(404)
+  expect(create.json()).toEqual({ error: 'Unknown route: POST /api/bookmarks' })
+})
+
 it('returns ordinary 404s for the removed session registry routes', async () => {
   const register = await call('POST', '/api/session/register', '{"session_id":"former-client"}')
   expect(register.status).toBe(404)
@@ -154,7 +161,6 @@ it('returns ordinary 404s for the removed session registry routes', async () => 
 
 it.each([
   ['POST', '/api/events', { data: {}, extra: 1 }, 'extra'],
-  ['POST', '/api/bookmarks', { title: 'example', context: {} }, 'context'],
   ['POST', '/api/loot/scan', { text: 'example', target_id: 'sample.test' }, 'target_id (use targetId)'],
   ['POST', '/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', extra: true }, 'extra'],
   ['POST', '/api/recording', { action: 'pause', extra: true }, 'extra'],

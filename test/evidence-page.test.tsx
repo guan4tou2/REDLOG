@@ -2,7 +2,7 @@
 //
 // The Evidence page: verification first (the header's line and three standing
 // rows), then the count line and the export block. Every old way to reach
-// verification lands on the page; screenshots, loot and bookmarks stay one
+// verification lands on the page; screenshots and loot stay one
 // action away; the dialog opens by event and only ExportMenu writes a file.
 
 import fs from 'fs'
@@ -34,7 +34,6 @@ function install(over: { delivery?: Delivery | null; files?: number; shots?: num
   })
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { count, onNewBatch: () => () => {}, castIndexStatus: vi.fn(async () => ({ total: over.casts ?? 3 })) },
-    bookmarks: { list: vi.fn(async () => []) },
     project: { active: vi.fn(async () => ({ id: 'p1', name: 'demo' })) },
     artifacts: { add: vi.fn(over.addFile ?? (async () => null)) },
     data: { recentExport: vi.fn(async () => ({ ok: true, delivery: over.delivery ?? null })) },
@@ -65,7 +64,7 @@ describe('verify block: standing rows', () => {
     await waitFor(() => expect(screen.getByTestId('standing-signatures').textContent).toBe('100 of 120'))
   })
 
-  it('shows no standing rows on the three views, and no tab is selected on the Evidence page', async () => {
+  it('shows no standing rows on the two views, and no tab is selected on the Evidence page', async () => {
     install()
     render(<I18nProvider><EvidenceHeader page="loot" onNavigate={vi.fn()} /></I18nProvider>)
     expect(screen.queryByTestId('evidence-standing')).toBeNull()
@@ -73,7 +72,7 @@ describe('verify block: standing rows', () => {
     cleanup()
     mountHeader()
     expect(screen.queryAllByRole('tab', { selected: true })).toHaveLength(0)
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['screenshots', 'loot', 'bookmarks'])
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['screenshots', 'loot'])
   })
 })
 
@@ -198,14 +197,14 @@ describe('the export dialog opens on the page\'s request', () => {
   })
 })
 
-describe('where verification and the three views are reached', () => {
+describe('where verification and the two views are reached', () => {
   const read = (p: string): string => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8')
 
-  it('takes slot 6, and screenshots, loot and bookmarks all belong to it', () => {
+  it('takes slot 6, and screenshots and loot both belong to it', () => {
     expect(DEFAULT_ORDER[5]).toBe('evidence')
     expect(DEFAULT_ORDER).not.toContain('screenshots')
     expect(shortcutNumberFor('evidence')).toBe(6)
-    for (const v of ['evidence', 'screenshots', 'loot', 'bookmarks']) expect(primaryViewFor(v)).toBe('evidence')
+    for (const v of ['evidence', 'screenshots', 'loot']) expect(primaryViewFor(v)).toBe('evidence')
     expect(primaryLabelKey('evidence')).toBe('sidebar.evidence')
     expect(appShortcuts(DEFAULT_ORDER, true).find((s) => s.id === 'nav:evidence')?.keys).toBe('⌘6')
   })
@@ -216,12 +215,12 @@ describe('where verification and the three views are reached', () => {
     expect(read('src/renderer/src/components/StatusBar.tsx')).not.toMatch(/view: 'screenshots'/)
   })
 
-  it('renders the page for the evidence view and keeps the three views mounted as before', () => {
+  it('renders the page for the evidence view and keeps the two views mounted as before', () => {
     const app = read('src/renderer/src/App.tsx')
     expect(app).toMatch(/view === 'evidence' && <EvidencePage/)
     expect(app).toMatch(/<EvidencePage[^>]*onOpenActivityKind=\{openActivityKind\}/)
     expect(app).toMatch(/<RecordingWorkspace[^>]*requestedKind=\{kindRequest\}/)
-    for (const v of ['screenshots', 'loot', 'bookmarks']) expect(app).toMatch(new RegExp(`origin\\('${v}'`))
-    expect(app).toMatch(/view==='evidence'\|\|view==='screenshots'\|\|view==='loot'\|\|view==='bookmarks'\) && <EvidenceHeader/)
+    for (const v of ['screenshots', 'loot']) expect(app).toMatch(new RegExp(`origin\\('${v}'`))
+    expect(app).toMatch(/view==='evidence'\|\|view==='screenshots'\|\|view==='loot'\) && <EvidenceHeader/)
   })
 })

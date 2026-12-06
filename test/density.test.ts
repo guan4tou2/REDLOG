@@ -64,7 +64,6 @@ describe('density', () => {
       'components/LootPanel.tsx',
       'components/TargetView.tsx',
       'components/DashboardView.tsx',
-      'components/BookmarksView.tsx',
       'components/FirstRunView.tsx'
     ]
     const offenders: string[] = []

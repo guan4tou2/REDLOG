@@ -115,6 +115,13 @@ describe('manifest validation', () => {
     ).ok).toBe(false)
   })
 
+  it('refuses a manifest that lists the removed read:bookmarks capability', () => {
+    const r = validateManifest(
+      { id: 'ok', name: 'x', version: '1.0.0', redlogApi: 1, contributes: {}, capabilities: ['read:bookmarks'] }, tmp
+    )
+    expect(r).toMatchObject({ ok: false, error: 'unknown capability: read:bookmarks' })
+  })
+
   it('§8-2 true removability: disabling the starter-pack removes the built-in producers', () => {
     // The built-ins (shell-zsh, mitmproxy…) come from the starter-pack; they
     // show up in detectHooks by default.

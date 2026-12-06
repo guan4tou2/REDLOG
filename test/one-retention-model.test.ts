@@ -23,9 +23,16 @@ describe('one retention model', () => {
       screenshots: { keepDays: 0, maxBytes: 0 },
       httpBodies: { keepDays: 0, maxBytes: 0 },
       agentTranscripts: { keepDays: 0 },
-      loggedTier: { keepDays: 0, sweepIntervalHours: 24 },
-      bookmarks: { keepDays: 0 }
+      loggedTier: { keepDays: 0, sweepIntervalHours: 24 }
     })
+    expect(c.retention).not.toHaveProperty('bookmarks')
+  })
+
+  it('a stored config.yaml that still has retention.bookmarks loads without an error', () => {
+    fs.writeFileSync(path.join(tmpDir, 'config.yaml'), ['retention:', '  bookmarks:', '    keepDays: 30', '  casts:', '    keepDays: 7'].join('\n'))
+    const c = loadConfig(tmpDir)
+    expect(c.retention?.casts?.keepDays).toBe(7)
+    expect(c.retention?.loggedTier?.keepDays).toBe(0)
   })
 
   it('has no retention knobs outside the retention section', () => {

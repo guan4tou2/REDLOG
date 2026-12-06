@@ -119,7 +119,6 @@ describeDB('api-server', () => {
   it.each([
     ['/api/events', { data: {}, extra: true }, 'extra'],
     ['/api/marker', { title: 'typos', target: 'host.test', note: 'detail' }, 'target (use target_id), note (use notes)'],
-    ['/api/bookmarks', { title: 'bookmark', context: {} }, 'context'],
     ['/api/loot/scan', { text: 'plain text', target_id: 'host.test' }, 'target_id (use targetId)'],
     ['/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', userAgent: 'Example' }, 'userAgent (use user_agent)'],
     ['/api/recording', { action: 'pause', unexpected: true }, 'unexpected'],
@@ -245,7 +244,6 @@ describeDB('api-server', () => {
   // in the previous one.
   for (const [route, first, rest] of [
     ['/api/marker', '{"title":', '"inflight marker"}'],
-    ['/api/bookmarks', '{"title":', '"inflight bookmark"}'],
     ['/api/sanitize', '{"event_ids":', '[],"dry_run":false}']
   ] as const) {
     it(`refuses ${route} when its body spans a project switch`, async () => {
@@ -295,15 +293,16 @@ describeDB('api-server', () => {
     } finally { configureIngest({ terminalLifecycle: null }) }
   })
 
-  it('serves bookmarks only on the current route', async () => {
+  it('answers the removed bookmark routes as unknown routes', async () => {
     const c = await fetch(`${base}/api/bookmarks`, {
       method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: 'B1', url: 'https://x' })
     })
-    expect(c.status).toBe(201)
-    const nu = await (await fetch(`${base}/api/bookmarks`, { headers: authHeaders })).json()
-    expect(Array.isArray(nu.bookmarks)).toBe(true)
-    expect(nu.bookmarks.some((m: { title: string }) => m.title === 'B1')).toBe(true)
+    expect(c.status).toBe(404)
+    expect(await c.json()).toEqual({ error: 'Unknown route: POST /api/bookmarks' })
+    const l = await fetch(`${base}/api/bookmarks`, { headers: authHeaders })
+    expect(l.status).toBe(404)
+    expect(await l.json()).toEqual({ error: 'Unknown route: GET /api/bookmarks' })
     expect((await fetch(`${base}/api/quickmarks`, { headers: authHeaders })).status).toBe(404)
   })
 

@@ -16,7 +16,6 @@ import { TargetView } from './components/TargetView'
 import { ScopeStatus } from './components/ScopeStatus'
 import { LootPanel } from './components/LootPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { BookmarksView } from './components/BookmarksView'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
 import RecordingWorkspace from './components/RecordingWorkspace'
@@ -531,7 +530,7 @@ export default function App(): JSX.Element {
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
-          {(view==='evidence'||view==='screenshots'||view==='loot'||view==='bookmarks') && <EvidenceHeader page={view} onNavigate={navigate} />}
+          {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
@@ -554,7 +553,6 @@ export default function App(): JSX.Element {
           {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
           {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}
           {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
-          {origin('bookmarks', <BookmarksView active={view === 'bookmarks'} onOpenInTimeline={(ts) => openInTimeline('', ts)} />)}
           </div>
         </div>
       </div>

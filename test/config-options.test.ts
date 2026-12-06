@@ -59,7 +59,6 @@ const DEFAULTS: Record<string, Check> = {
   'retention.httpBodies.maxBytes': 0,
   'retention.loggedTier.keepDays': 0,
   'retention.loggedTier.sweepIntervalHours': 24,
-  'retention.bookmarks.keepDays': 0,
 
   // 2.8 browser
   'browser.binary': '',

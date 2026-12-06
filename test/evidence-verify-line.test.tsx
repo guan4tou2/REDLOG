@@ -27,7 +27,6 @@ const anchorAt = (over: Partial<ChainAnchorInfo> = {}): ChainAnchorInfo => ({
 function install(over: { length?: () => Promise<number>; anchors?: () => Promise<ChainAnchorInfo[]> } = {}): void {
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { count: vi.fn(async () => 0), onNewBatch: () => () => {} },
-    bookmarks: { list: vi.fn(async () => []) },
     project: { active: vi.fn(async () => ({ id: 'p1', name: 'demo' })) },
     chain: {
       anchors: vi.fn(over.anchors ?? (async () => [anchorAt()])), length: vi.fn(over.length ?? (async () => 3)),

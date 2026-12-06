@@ -14,7 +14,7 @@ import type { TargetVia } from '../../core/ingest/stamp'
 import { redactFields } from '../../core/redaction'
 import { amendMarker } from '../../core/marker-amend'
 import { resolveContainedFile } from '../../core/contained-file'
-import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from '../../core/marker-text'
+import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, MARKER_TEXT_FIELDS, capMarkerText } from '../../core/marker-text'
 import { getProjectDir as getOpenProjectDir } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
 import type { ScreenshotAgent } from '../services/screenshot-agent'
@@ -22,7 +22,7 @@ import type { ScreenshotAgent } from '../services/screenshot-agent'
 /** Stored title of a HUD mark made without one. A literal on purpose: see `hudMarkerFields`. */
 const HUD_MARK_TITLE = 'HUD mark'
 
-export const MARKER_TEXT_FIELDS = ['title', 'notes', 'url'] as const
+export { MARKER_TEXT_FIELDS }
 
 const DAY_MS = 24 * 3_600_000
 

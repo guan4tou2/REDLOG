@@ -17,6 +17,8 @@
 | Bookmarks | 低於 720px 採列表／詳情切換；提供返回 | 搜尋、選取、列表位置、尚未儲存的編輯；隱藏詳情不卸載表單 |
 | Screenshots | CSS Grid 依容器自動決定欄數；240px 基準，小容器可縮為單欄 | 預覽、預覽內切換及來源檔案操作 |
 
+> 2026-12-06：Bookmarks 頁已移除（D11，[紀錄](records/2026-12-06/DECISIONS.md)）。表中 Bookmarks 一列與下方提到它的驗證是當時的狀態。
+
 HTTP 與 Bookmarks 共用小型 `useContainerWidth` hook，使用 `clientWidth` 與 ResizeObserver，
 不以螢幕寬度推算可用空間。截圖使用原生 Grid，不新增 JS 量測。
 自動布局不寫入使用者布局或面板大小設定，不修改事件、擷取、查詢、匯出或證據語意。

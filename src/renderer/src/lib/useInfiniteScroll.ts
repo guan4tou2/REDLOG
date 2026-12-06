@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 
-// Shared infinite-scroll for the row lists (loot, bookmarks, cast hits, HTTP).
+// Shared infinite-scroll for the row lists (loot, cast hits, HTTP).
 // UIUX-STANDARD §9 "全部清單改無限捲動 …「已載入 N／共 M」": render a page at a
 // time and grow as a sentinel near the bottom scrolls into view, so a project
 // with tens of thousands of rows doesn't mount them all at once. Kept as one

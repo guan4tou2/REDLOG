@@ -118,17 +118,6 @@ interface RedLogEvent {
   rowId?: number
 }
 
-type BookmarkContext = import('../../core/db/bookmarks').BookmarkContext
-
-interface Bookmark {
-  id: string
-  title: string
-  url: string | null
-  note: string
-  context: BookmarkContext
-  createdAt: number
-}
-
 interface BrowserTabInfo {
   timedOut?: boolean
   url: string | null
@@ -372,13 +361,6 @@ interface RedLogAPI {
     /** Every loot rule, for the Settings switches (Spec 032). */
     rules: () => Promise<Array<{ id: string; type: string; confidence: 'high' | 'medium' | 'low'; pluginId: string | null; description?: string; stopped?: 'time_limit' }>>
   }
-  bookmarks: {
-    list: () => Promise<Bookmark[]>
-    get: (id: string) => Promise<Bookmark | null>
-    create: (data: { title: string; url?: string; note?: string }) => Promise<Bookmark>
-    update: (id: string, data: Partial<Bookmark>) => Promise<Bookmark | null>
-    delete: (id: string) => Promise<boolean>
-  }
   cdp: {
     getTab: () => Promise<BrowserTabInfo>
     setPort: (port: number) => Promise<boolean>
@@ -420,7 +402,6 @@ interface RedLogAPI {
       targetCount: 0 | 1 | 2
       lootSeen: boolean
       screenshotSeen: boolean
-      bookmarkSeen: boolean
       httpFlowSeen: boolean
       loggedEver: boolean
       scopeObservationSeen: boolean

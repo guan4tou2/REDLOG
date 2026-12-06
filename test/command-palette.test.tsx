@@ -115,8 +115,8 @@ describe('command palette', () => {
     // ⌘9 is Settings'. The ninth sidebar row must not claim it — advertising
     // a key that does something else is worse than advertising none.
     expect(hints.filter((h) => /(?:⌘|Ctrl\+)9$/.test(h))).toHaveLength(1)
-    const marks = screen.getByText(/marks/i).closest('[role="option"]')
-    expect(marks?.textContent).not.toMatch(/(?:⌘|Ctrl\+)\d/)
+    const loot = screen.getByText('Loot').closest('[role="option"]')
+    expect(loot?.textContent).not.toMatch(/(?:⌘|Ctrl\+)\d/)
   })
 
   // The status bar, ⌘. and this palette all pause and resume recording, with
@@ -187,10 +187,10 @@ describe('command palette', () => {
 
   it('navigates to a page picked by name', async () => {
     const { onNavigate, onClose } = open()
-    type('bookmarks')
+    type('loot')
     await screen.findAllByRole('option')
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
-    expect(onNavigate).toHaveBeenCalledWith('bookmarks')
+    expect(onNavigate).toHaveBeenCalledWith('loot')
     expect(onClose).toHaveBeenCalledOnce()
   })
 
@@ -435,10 +435,10 @@ describe('one line per result', () => {
 
   it('marks the matched part of the name with a <mark>', async () => {
     open()
-    type('mark')
+    type('loot')
     await screen.findAllByRole('option')
-    const option = document.querySelector('[data-command-id="nav:bookmarks"]') as HTMLElement
-    expect(option.querySelector('mark')?.textContent.toLowerCase()).toBe('mark')
+    const option = document.querySelector('[data-command-id="nav:loot"]') as HTMLElement
+    expect(option.querySelector('mark')?.textContent.toLowerCase()).toBe('loot')
   })
 
   it('shows actions and recent projects before pages on an empty query', async () => {

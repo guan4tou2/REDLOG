@@ -4,7 +4,7 @@
 // port. Each function answers "usable" or a fixed message for a 400; none of
 // them throws, and none of them echoes what it was given back to the caller.
 
-/** Nesting a JSON body may have. Every event, marker and bookmark the app
+/** Nesting a JSON body may have. Every event and marker the app
  *  writes is a few levels deep; the redaction and ingest walks recurse, so a
  *  body nested thousands of levels overflowed the stack inside a handler. */
 export const MAX_JSON_DEPTH = 64
@@ -38,8 +38,8 @@ export const BODY_TOO_DEEP = 'JSON body is nested too deeply'
 export const BODY_NOT_OBJECT = 'JSON body must be an object'
 
 /** The body of a JSON route: a plain object, or a reason for a 400. `null`,
- *  arrays, strings and numbers are valid JSON and were taken for an event, a
- *  marker or a bookmark — or threw a TypeError that went back as a 500. */
+ *  arrays, strings and numbers are valid JSON and were taken for an event or a
+ *  marker, or threw a TypeError that went back as a 500. */
 export function parseJsonObjectBody(raw: string, opts: { maxDepth?: number } = {}): BodyResult {
   // `maxDepth` is raised for the event-ingest route only (api-server.ts): an
   // event's `data` is evidence, kept whole and bounded by the writer

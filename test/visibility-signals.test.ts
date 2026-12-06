@@ -18,12 +18,10 @@ import type { RedLogEvent } from '../src/core/db/events'
 let events: typeof import('../src/core/db/events') | null = null
 let dbmod: typeof import('../src/core/db/index') | null = null
 let vis: typeof import('../src/core/visibility-signals') | null = null
-let findings: typeof import('../src/core/db/bookmarks') | null = null
 if (requires('better-sqlite3').ok) {
   events = await import('../src/core/db/events')
   dbmod = await import('../src/core/db/index')
   vis = await import('../src/core/visibility-signals')
-  findings = await import('../src/core/db/bookmarks')
 }
 
 const available = events !== null

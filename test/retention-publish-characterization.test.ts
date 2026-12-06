@@ -4,7 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 
-// Spec 071 T037. The five retention writes go through the one door; this file
+// Spec 071 T037. The four retention writes go through the one door; this file
 // is the whole before/after evidence. It runs the sweeps as production calls
 // them (real DB, real files) and pins, per sweep: the row written (kind,
 // subtype, target, data, `_causes`, `_ingest` without its event_id), how many
@@ -21,7 +21,6 @@ let castIndex: typeof import('../src/core/cast-index')
 let events: typeof import('../src/core/db/events')
 let retention: typeof import('../src/core/retention')
 let bus: typeof import('../src/core/event-bus').eventBus
-let bookmarks: typeof import('../src/core/db/bookmarks')
 
 let dbAvailable = false
 if (requires('better-sqlite3').ok) {
@@ -32,7 +31,6 @@ if (requires('better-sqlite3').ok) {
   events = await import('../src/core/db/events')
   retention = await import('../src/core/retention')
   bus = (await import('../src/core/event-bus')).eventBus
-  bookmarks = await import('../src/core/db/bookmarks')
   dbAvailable = true
 }
 
@@ -264,43 +262,6 @@ describeDB('retention writes — rows and delivery, as production calls them', (
       }
     `)
     expect(timesDelivered(idsOf('retention_pruned_logged')[0])).toBe(1)
-  })
-
-  it('sweepBookmarks: one count-only row, delivered once; nothing at all while paused', async () => {
-    const bm = bookmarks.createBookmark({ title: 'old' })
-    getDB().prepare('UPDATE bookmarks SET created_at = ? WHERE id = ?').run(Date.now() - 40 * DAY, bm.id)
-
-    bus.pause('ui')
-    expect(retention.sweepBookmarks({ keepDays: 30 }, OPTS)).toBe(0)
-    bus.resume('ui')
-    expect(bookmarks.listBookmarks()).toHaveLength(1)
-    delivered = []
-
-    expect(retention.sweepBookmarks({ keepDays: 30 }, OPTS)).toBe(1)
-    await flush()
-    expect(shape('bookmarks_pruned')).toMatchInlineSnapshot(`
-      [
-        {
-          "agentType": "system",
-          "data": {
-            "_ingest": {
-              "auth": "in-process",
-              "credential": null,
-              "door": "in-process",
-              "producer": "in-process",
-              "target_via": "none",
-              "v": 1,
-            },
-            "count": 1,
-            "description": "Pruned 1 bookmark(s) older than 30d",
-            "keep_days": 30,
-            "subtype": "bookmarks_pruned",
-          },
-          "targetId": null,
-        },
-      ]
-    `)
-    expect(timesDelivered(idsOf('bookmarks_pruned')[0])).toBe(1)
   })
 
   it('sweepBodyStore: one summary row, delivered once; written but not delivered while paused', async () => {

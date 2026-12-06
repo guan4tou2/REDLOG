@@ -198,10 +198,6 @@ const SITES: Record<string, SiteEntry> = {
     internal: 2, notEvents: 4,
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
   },
-  'src/core/db/bookmarks.ts': {
-    notEvents: 1,
-    why: 'The operator\'s bookmark context (browser URL and title) stored in the bookmarks table; a bookmark is not an event row.'
-  },
   'src/core/db/event-queries.ts': {
     notEvents: 12,
     why: 'Event ids, target ids, flow ids, query terms and cursors serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
@@ -385,10 +381,6 @@ const SITES: Record<string, SiteEntry> = {
   'src/renderer/src/components/ActivityResults.tsx': {
     notEvents: 1,
     why: 'A React key made from the query request.'
-  },
-  'src/renderer/src/components/BookmarksView.tsx': {
-    notEvents: 1,
-    why: 'The pinned bookmark ids saved in localStorage.'
   },
   'src/renderer/src/components/ExportMenu.tsx': {
     notEvents: 1,

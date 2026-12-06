@@ -218,7 +218,7 @@ function checkValues(obj: ts.ObjectLiteralExpression, label: string): void {
 
 it('checks the API reference and surviving callers against the server contract', () => {
   const routes = serverContract()
-  expect(routes.length).toBeGreaterThan(30) // a parser that stops seeing routes must fail
+  expect(routes.length).toBeGreaterThanOrEqual(30) // a parser that stops seeing routes must fail; 30 since the two /api/bookmarks routes left (2026-12-06)
   {
     const name = 'docs/api-reference.md'
     const text = read(name)

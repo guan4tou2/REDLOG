@@ -137,7 +137,7 @@
   "system:anchor_failed": "event",
   "system:api_started#legacy": "event",
   "system:body_evicted": "event",
-  "system:bookmarks_pruned": "event",
+  "system:bookmarks_pruned#legacy": "event",
   "system:browser_launched": "event",
   "system:capture_gap": "event",
   "system:cast_evicted": "event",

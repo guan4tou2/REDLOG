@@ -197,8 +197,7 @@ describe('UI copy: no redundant descriptions', () => {
         'settings.lootRuleStopped',
         'update.readyHint',
         'update.method.downloadPageMac',
-        'plugins.consentBody',
-        'bookmarks.emptyReason'
+        'plugins.consentBody'
       ])
       for (const [k, v] of Object.entries(dict)) {
         if (!DESCRIPTIVE.test(k) || WARNINGS.has(k)) continue

@@ -102,8 +102,6 @@ retention:
   loggedTier:
     keepDays: 0
     sweepIntervalHours: 24
-  bookmarks:
-    keepDays: 0
   casts:
     keepDays: 0
     maxBytes: 0

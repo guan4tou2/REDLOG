@@ -548,7 +548,7 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
-  "system:bookmarks_pruned": {
+  "system:bookmarks_pruned#legacy": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },

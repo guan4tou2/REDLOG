@@ -19,9 +19,7 @@ const EXEMPT: Record<string, string> = {
   'src/renderer/src/components/Sidebar.tsx':
     'the row is a <button> that already carries title="<label> · ⌘N"',
   'src/renderer/src/components/TranscriptView.tsx':
-    'the <pre> wraps rather than truncating; the class is redaction blur, and the block expands',
-  'src/renderer/src/components/BookmarksView.tsx':
-    'section heading — "Marks (12)" has no tail to lose'
+    'the <pre> wraps rather than truncating; the class is redaction blur, and the block expands'
 }
 
 describe('truncated text', () => {
@@ -75,7 +73,6 @@ describe('empty states', () => {
       ['components/ScreenshotsView.tsx', 'screenshots'],
       ['components/LootPanel.tsx', 'loot'],
       ['components/TargetView.tsx', 'targets'],
-      ['components/BookmarksView.tsx', 'bookmarks'],
       ['components/TranscriptView.tsx', 'transcript']
     ] as const
     const missing = VIEWS.filter(([file]) => {

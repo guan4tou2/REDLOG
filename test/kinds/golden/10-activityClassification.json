@@ -137,7 +137,7 @@
   "system:anchor_failed": "system",
   "system:api_started#legacy": "system",
   "system:body_evicted": "system",
-  "system:bookmarks_pruned": "system",
+  "system:bookmarks_pruned#legacy": "system",
   "system:browser_launched": "system",
   "system:capture_gap": "system",
   "system:cast_evicted": "system",

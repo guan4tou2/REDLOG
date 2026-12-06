@@ -385,6 +385,7 @@ export const ANNOTATED: Annotation[] = [
     console_debug: "'console_debug'", console_trace: "'console_trace'", console_log: "'console_log'",
     exception: "subtype = 'exception'", log_entry: "subtype = 'log_entry'" } },
   { site: 'src/main/ipc/markers.ts', agentType: 'marker', subtypes: { '': "ingestEvent('marker'" } },
+  { site: 'src/core/bookmark-migration.ts', agentType: 'marker', subtypes: { '': "ingestEvent('marker'" } },
   { site: 'src/main/services/screenshot-agent.ts', agentType: 'screenshot', subtypes: { '': "ingestEvent('screenshot'" } },
   // tailer-host forwards what the adapters' `subtypeFor` returns.
   { site: 'src/main/services/tailer-host.ts', file: 'optional-plugins/claude-code/adapter.ts', agentType: 'agent', subtypes: {

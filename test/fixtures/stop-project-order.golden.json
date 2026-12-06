@@ -99,7 +99,6 @@
    "  apply.step ingestCollaborators",
    "  apply.hook startProjectServices {",
    "sweepRetention({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
-   "sweepBookmarks({keepDays}, <projectRuntime.begin()>)",
    "sweepBodyStore({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
    "sweepArtifactStore(\"cast\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
    "sweepArtifactStore(\"screenshot\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
@@ -155,6 +154,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ],
@@ -192,7 +192,6 @@
    "  apply.step ingestCollaborators",
    "  apply.hook startProjectServices {",
    "sweepRetention({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
-   "sweepBookmarks({keepDays}, <projectRuntime.begin()>)",
    "sweepBodyStore({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
    "sweepArtifactStore(\"cast\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
    "sweepArtifactStore(\"screenshot\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
@@ -250,6 +249,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ]
@@ -313,7 +313,6 @@
   "  apply.step ingestCollaborators",
   "  apply.hook startProjectServices {",
   "sweepRetention({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
-  "sweepBookmarks({keepDays}, <projectRuntime.begin()>)",
   "sweepBodyStore({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
   "sweepArtifactStore(\"cast\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
   "sweepArtifactStore(\"screenshot\", {engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,packs,agentTailer,loot,retention}, <projectRuntime.begin()>)",
@@ -369,6 +368,7 @@
   "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
   "backfillCastIndex().catch(ƒ)",
   "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+  "migrateBookmarksToMarks({engagementId,operatorId})",
   "writeSpoolIdentity(<projectRuntime.begin()>)",
   "projectRuntime.activate(<projectRuntime.begin()>)"
  ]

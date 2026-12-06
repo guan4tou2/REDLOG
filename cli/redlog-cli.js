@@ -129,7 +129,6 @@ Usage:
   redlog-cli loot <text>
   redlog-cli screenshot
   redlog-cli recording [status|pause|resume|toggle]
-  redlog-cli bookmark [list|add <title> [--url <url>] [--note <text>]]
   redlog-cli replay <event_id>
   redlog-cli status
   redlog-cli health
@@ -299,28 +298,6 @@ Examples:
         console.log(d.text || '(no output)')
       } else {
         console.error(`Error ${res.status}:`, res.data); process.exit(1)
-      }
-      break
-    }
-
-    case 'bookmark':
-    case 'bookmarks': {
-      const sub = positional[0] || 'list'
-      if (sub === 'list') {
-        const res = await request('GET', '/api/bookmarks')
-        if (res.status === 200) {
-          const list = res.data.bookmarks || []
-          if (list.length === 0) console.log('(no bookmarks)')
-          for (const m of list) console.log(`${m.id}  ${m.title}${m.url ? '  ' + m.url : ''}`)
-        } else { console.error(`Error ${res.status}:`, res.data); process.exit(1) }
-      } else if (sub === 'add' || sub === 'create') {
-        const title = positional[1]
-        if (!title) { console.error('Usage: redlog-cli bookmark add <title> [--url <url>] [--note <text>]'); process.exit(1) }
-        const res = await request('POST', '/api/bookmarks', { title, url: flags.url, note: flags.note })
-        if (res.status === 201) console.log(`Bookmark created: ${res.data.id}`)
-        else { console.error(`Error ${res.status}:`, res.data); process.exit(1) }
-      } else {
-        console.error('Usage: redlog-cli bookmark [list|add <title> [--url <url>] [--note <text>]]'); process.exit(1)
       }
       break
     }

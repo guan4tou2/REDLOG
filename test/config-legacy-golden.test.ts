@@ -189,6 +189,11 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     const REMOVED_SINCE_FREEZE = ['intervalSec', 'diffThreshold', 'captureOnCommand']
     expect(Object.keys(frozen.screenshot).filter((k) => REMOVED_SINCE_FREEZE.includes(k)).sort()).toEqual([...REMOVED_SINCE_FREEZE].sort())
     for (const k of REMOVED_SINCE_FREEZE) delete frozen.screenshot[k]
+    // D11 ruling 41 (2026-12-06) removed `retention.bookmarks` with the
+    // Bookmarks page; the frozen copy keeps its default, and a config.yaml that
+    // still has the key loads (test/one-retention-model.test.ts).
+    expect(frozen.retention.bookmarks).toEqual({ keepDays: 0 })
+    delete frozen.retention.bookmarks
     expect(JSON.parse(JSON.stringify(DEFAULT_CONFIG))).toEqual(frozen)
   })
 })

@@ -26,7 +26,6 @@ const intact = { ok: true, walked: 3, anchor: accepted, anchorMatchesWalkedHead:
 function install(over: { length?: () => Promise<number>; verify?: () => Promise<unknown> } = {}): void {
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { count: vi.fn(async () => 0), onNewBatch: () => () => {} },
-    bookmarks: { list: vi.fn(async () => []) },
     project: { active: vi.fn(async () => ({ id: 'p1', name: 'demo' })) },
     chain: {
       anchors: vi.fn(async () => [accepted]), length: vi.fn(over.length ?? (async () => 3)),

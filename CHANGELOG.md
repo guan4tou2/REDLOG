@@ -5,6 +5,32 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The Bookmarks page is gone; what it held becomes marks (D11).** A
+  bookmark was a row outside the hash chain that could be edited and deleted
+  in place. There is now one kind of note, the mark.
+  - **Upgrade note:** when a project that has bookmarks is opened, each one is
+    written as a mark on the chain, once. The title, note and URL are kept as
+    they were, with the bookmark's id and everything it captured (browser URL
+    and title, external IP, last command). The mark's "Points at" time is when
+    the bookmark was made; its "Recorded at" time is when it entered the
+    chain. The text is not shortened or changed, so a note that held a pasted
+    secret holds it still. A secret detected in the title, note or URL is
+    marked, as in any mark, so it can be masked when the mark is exported.
+    What the bookmark captured (browser URL, last command) cannot be masked.
+  - These marks are **not exported** until 「不匯出」 is switched off for
+    them, and an amendment of one stays behind with it. A mark cannot be
+    deleted: correct it with an amendment. Pinning is gone.
+  - Removed with the page: the Evidence header's Bookmarks tab, `GET` and
+    `POST /api/bookmarks` (they answer 404), `redlog-cli bookmark`, the
+    `retention.bookmarks` setting and its cleanup, and the plugin capability
+    `read:bookmarks` (a manifest that lists it is refused as an unknown
+    capability). A `config.yaml` that still has `retention.bookmarks` loads.
+    With a keep-days above 0, bookmarks that would have aged out now stay as
+    marks.
+  - To note an endpoint to come back to, write a mark: the form offers the
+    browser tab's URL when its options are open, and `redlog-cli mark` or
+    `POST /api/marker` take it in the title or notes.
+
 - **Exports and the local API now hand out only what is decided to leave
   (Spec 077).** One decision covers every exit: the export dialog's json,
   ndjson, timeline, HAR and bundle, and `GET /api/events`, the search, HTTP

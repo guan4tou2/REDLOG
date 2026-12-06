@@ -52,7 +52,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `events_logged` | 較高流量的 logged tier，與 chained tier 一起納入查詢／固定選取；不能假裝每列都上鏈 |
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
 | `sanitized_events` | 交付時的遮蔽替代值，保留原件。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
-| `bookmarks`／`event_notes` | 可編輯的私有書籤／註記，不能與原始 Event 混為同一證據承諾 |
+| `event_notes` | 可編輯的私有註記，不能與原始 Event 混為同一證據承諾 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 
 ### Migration strategy
@@ -103,7 +103,7 @@ main 內的 producer ─────────────────┘
 
 ## 6. Evidence chain
 
-[證據模型](audit-trail.md) 與 [evidence-chain.ts](../src/core/evidence-chain.ts) 描述 chained Events、簽章與錨定。完整鏈驗證、抽樣與錨定有不同保證；logged tier、書籤、UI 推導不能被稱作原始 chained Events。
+[證據模型](audit-trail.md) 與 [evidence-chain.ts](../src/core/evidence-chain.ts) 描述 chained Events、簽章與錨定。完整鏈驗證、抽樣與錨定有不同保證；logged tier、UI 推導不能被稱作原始 chained Events。
 
 原始 bytes 的完整性與經清洗 projection 的交付完整性分開。hash 能驗成品未變，不自行證明投影等於原始事件；轉換與排除需有 provenance 與 manifest 說明。
 

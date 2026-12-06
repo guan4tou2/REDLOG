@@ -137,7 +137,7 @@
   "system:anchor_failed": "chained",
   "system:api_started#legacy": "chained",
   "system:body_evicted": "chained",
-  "system:bookmarks_pruned": "chained",
+  "system:bookmarks_pruned#legacy": "chained",
   "system:browser_launched": "chained",
   "system:capture_gap": "chained",
   "system:cast_evicted": "chained",

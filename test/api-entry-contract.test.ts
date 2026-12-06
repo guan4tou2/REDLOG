@@ -24,10 +24,10 @@ import os from 'os'
 //   The 20 MiB body cap lives in `readBody`, which each body-reading route calls.
 //
 // Not repeated here (see test/api-server.test.ts): the pinned-engagement 409
-// before ingest, the `_identity` 409, the in-flight events/marker/bookmarks/
+// before ingest, the `_identity` 409, the in-flight events/marker/
 // sanitize project switch (the first block of case 7 below exercises the same
 // routes through the table and adds the no-pin and project-closed variants),
-// bookmarks on the current route, /api/health without auth, a missing token and
+// the removed bookmark routes, /api/health without auth, a missing token and
 // an invalid token on /api/whoami, and the 401 on /api/http-verify.
 //
 // Real HTTP against the real server; nothing is mocked. The server binds
@@ -38,7 +38,6 @@ let api: typeof import('../src/core/api-server')
 let LootDetector: typeof import('../src/core/loot-detector').LootDetector
 let getEventCount: typeof import('../src/core/db/events').getEventCount
 let queryEvents: typeof import('../src/core/db/events').queryEvents
-let listBookmarks: typeof import('../src/core/db/bookmarks').listBookmarks
 let getChainLength: typeof import('../src/core/evidence-chain').getChainLength
 let dbAvailable = false
 
@@ -57,7 +56,6 @@ if (requires('better-sqlite3').ok) {
   LootDetector = (await import('../src/core/loot-detector')).LootDetector
   getEventCount = (await import('../src/core/db/events')).getEventCount
   queryEvents = (await import('../src/core/db/events')).queryEvents
-  listBookmarks = (await import('../src/core/db/bookmarks')).listBookmarks
   getChainLength = (await import('../src/core/evidence-chain')).getChainLength
   dbAvailable = true
 }
@@ -114,8 +112,6 @@ const ROUTES: RouteRow[] = [
   { method: 'GET', source: '/api/capture', probe: '/api/capture', authed: 200 },
   { method: 'GET', source: '/api/config', probe: '/api/config', authed: 200 },
   { method: 'GET', source: '/api/scope', probe: '/api/scope', authed: 200 },
-  { method: 'GET', source: '/api/bookmarks', probe: '/api/bookmarks', authed: 200 },
-  { method: 'POST', source: '/api/bookmarks', probe: '/api/bookmarks', body: NOT_JSON, authed: 400 },
   { method: 'GET', source: '/api/recording', probe: '/api/recording', authed: 200 },
   // `resume` while recording is already on is a no-op: nothing is written.
   { method: 'POST', source: '/api/recording', probe: '/api/recording', body: '{"action":"resume"}', authed: 200 },
@@ -370,7 +366,8 @@ describeDB('api entry gate', () => {
       ['GET', '/api/session/registered'],
       ['GET', '/'],
       ['DELETE', '/api/events'],
-      ['PUT', '/api/bookmarks'],
+      ['GET', '/api/bookmarks'],
+      ['POST', '/api/bookmarks'],
       ['GET', '/api/events/'],
       ['GET', '/api/events/count/'],
       // Encoded characters are not decoded before routing.
@@ -667,7 +664,7 @@ describeDB('api entry gate', () => {
   // ── 7. project identity across a body read ──────────────────────────────
   //
   // The body read yields, so a project switch can land between the token being
-  // checked and the write. TODAY four routes recheck afterwards and five other
+  // checked and the write. TODAY three routes recheck afterwards and five other
   // body-reading routes do not; both halves are pinned, so a refactor that
   // moves a route across the line has to say so.
   describe('project switch while a body is being read', () => {
@@ -676,29 +673,24 @@ describeDB('api entry gate', () => {
       // recheck. api-server.test.ts covers the pinned-header form.
       { route: '/api/events', first: '{"agent_type":"shell",', rest: '"data":{"subtype":"session_output","stdout":"inflight-canary"}}' },
       { route: '/api/marker', first: '{"title":', rest: '"inflight marker"}' },
-      { route: '/api/bookmarks', first: '{"title":', rest: '"inflight bookmark"}' },
       { route: '/api/sanitize', first: '{"event_ids":', rest: '[],"dry_run":false}' }
     ]
 
     it.each(BOUND)('409 and no write for $route when the engagement changes', async ({ route, first, rest }) => {
       const events = getEventCount()
-      const marks = listBookmarks().length
       try {
         const r = await bodySpanning(port, route, first, rest, () => api.configureApi(SWITCHED))
         expect(r.status, r.text).toBe(409)
         expect(getEventCount()).toBe(events)
-        expect(listBookmarks().length).toBe(marks)
       } finally { api.configureApi(ENGAGEMENT) }
     })
 
     it.each(BOUND)('409 and no write for $route when the project closes', async ({ route, first, rest }) => {
       const events = getEventCount()
-      const marks = listBookmarks().length
       try {
         const r = await bodySpanning(port, route, first, rest, () => api.onApiProjectClose())
         expect(r.status, r.text).toBe(409)
         expect(getEventCount()).toBe(events)
-        expect(listBookmarks().length).toBe(marks)
       } finally { api.onApiProjectOpen() }
     })
 

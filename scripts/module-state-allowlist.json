@@ -910,7 +910,7 @@
       "class": "app",
       "reason": "Quit dialog in flight."
     },
-    "src/main/ipc/markers.ts#MARKER_TEXT_FIELDS": {
+    "src/core/marker-text.ts#MARKER_TEXT_FIELDS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },

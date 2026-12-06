@@ -18,7 +18,7 @@
 
 export type SidebarViewId =
   | 'dashboard' | 'timeline' | 'transcript' | 'terminal' | 'evidence' | 'screenshots'
-  | 'targets' | 'scope' | 'loot' | 'bookmarks' | 'search' | 'http_history'
+  | 'targets' | 'scope' | 'loot' | 'search' | 'http_history'
 
 // Six daily workspaces plus the optional built-in terminal. The Timeline is a
 // page of its own beside Activity: they share search and event location, but
@@ -32,7 +32,7 @@ export const NUMBERED_SLOTS = 7
 export function primaryViewFor(view: string): string {
   if(view==='transcript')return 'search'
   if(view==='scope')return 'targets'
-  if(view==='screenshots'||view==='loot'||view==='bookmarks')return 'evidence'
+  if(view==='screenshots'||view==='loot')return 'evidence'
   return view
 }
 

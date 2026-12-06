@@ -24,8 +24,7 @@ afterEach(() => cleanup())
 const bridge = (): void => {
   ;(window as unknown as { redlog: unknown }).redlog = {
     config: { get: async () => ({ scope: { targets: [], excludeTargets: [] } }) },
-    events: { aggregateTargets: async () => [], count: async () => 0, onNewBatch: () => () => {} },
-    bookmarks: { list: async () => [] }
+    events: { aggregateTargets: async () => [], count: async () => 0, onNewBatch: () => () => {} }
   }
 }
 
@@ -66,7 +65,6 @@ describe('a fixed header keeps the scrolling body\'s right edge', () => {
     ['ScopeStatus.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['ScreenshotsView.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['LootPanel.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
-    ['BookmarksView.tsx', 'flex-1 min-h-0 overflow-auto ${SCROLL_GUTTER}'],
     ['SearchPanel.tsx', 'flex-1 overflow-auto min-h-0 px-pad ${SCROLL_GUTTER}'],
     ['RecordingWorkspace.tsx', 'data-scroll-gutter className={HEADER_GUTTER}']
   ])('%s', (file, needle) => {

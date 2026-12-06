@@ -157,7 +157,6 @@ describe('every list view uses the shared contract', () => {
   }
 
   const FILE_FOR: Record<string, string> = {
-    bookmarks: 'BookmarksView.tsx',
     loot: 'LootPanel.tsx',
     search: 'SearchPanel.tsx',
     targets: 'TargetView.tsx',
