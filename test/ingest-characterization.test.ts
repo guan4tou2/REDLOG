@@ -448,6 +448,72 @@ describeDB('ingest characterization (R2-0a)', () => {
     })
   })
 
+  // ── Marker text spans ─────────────────────────────────────────────────────
+  // A marker's title, notes and url are scanned at the door, so a mark written
+  // through POST /api/marker or /api/events can be masked for export.
+  describe('marker text spans', () => {
+    type Span = { pattern: string; hint: string; start: number; end: number; field: string }
+    const word = 'doors-redact-me-0001'
+    const withWord = async (run: () => void | Promise<void>): Promise<void> => {
+      const redaction = await import('../src/core/redaction')
+      const before = redaction.getRules()
+      redaction.configureRedaction({ ...before, denylist: [word] })
+      try { await run() } finally { redaction.configureRedaction(before) }
+    }
+    const spansOf = (data: Record<string, unknown>): Span[] => (data.redactions ?? []) as Span[]
+    const marker = (data: Record<string, unknown>): Record<string, unknown> => ingest('marker', data).event!.data
+
+    it('D1. a word in the notes and url gets a span each; the text is stored as sent', () => withWord(() => {
+      const notes = `creds ${word} for the jump host`
+      const url = `https://client.example/?k=${word}`
+      const data = marker({ title: 'Jump host', notes, url })
+      expect(data.notes).toBe(notes)
+      expect(data.url).toBe(url)
+      const noteSpan = spansOf(data).find((x) => x.field === 'notes')
+      expect(noteSpan, 'a span over the notes').toBeDefined()
+      expect(notes.slice(noteSpan!.start, noteSpan!.end)).toContain(word)
+      expect(spansOf(data).some((x) => x.field === 'url'), 'a span over the url').toBe(true)
+    }))
+
+    it('D2. a word in the title only gets a span for the title', () => withWord(() => {
+      const data = marker({ title: `login ${word}`, notes: 'nothing to hide' })
+      expect(spansOf(data).map((x) => x.field)).toEqual(['title'])
+    }))
+
+    it('D3. a marker with nothing detectable gains no redactions key', () => withWord(() => {
+      const data = marker({ title: 'Plain', notes: 'nothing to hide', url: 'https://client.example/' })
+      expect('redactions' in data).toBe(false)
+    }))
+
+    it('D4. a producer that already ran redactFields is not recorded twice', () => withWord(async () => {
+      const { redactFields } = await import('../src/core/redaction')
+      const { MARKER_TEXT_FIELDS } = await import('../src/core/marker-text')
+      const data = marker(redactFields({ title: 'T', notes: `found ${word}` }, MARKER_TEXT_FIELDS))
+      const noteSpans = spansOf(data).filter((x) => x.field === 'notes')
+      expect(noteSpans).toHaveLength(1)
+      const { start, end } = noteSpans[0]
+      expect(spansOf(data).filter((x) => x.field === 'notes' && x.start === start && x.end === end)).toHaveLength(1)
+    }))
+
+    it('D5. a sender\'s redactions list is kept and appended to; a non-list is replaced', () => withWord(() => {
+      const own = { pattern: 'denylist', hint: 'x', start: 0, end: 1, field: 'notes' }
+      const kept = marker({ title: 'T', notes: `found ${word}`, redactions: [own] })
+      const spans = spansOf(kept)
+      expect(spans).toHaveLength(2)
+      expect(spans[0]).toEqual(own)
+      expect(spans[1].field).toBe('notes')
+      expect(spans[1].end - spans[1].start).toBeGreaterThanOrEqual(word.length)
+      const replaced = marker({ title: 'T2', notes: `other ${word}`, redactions: 'nope' })
+      expect(Array.isArray(replaced.redactions)).toBe(true)
+      expect(spansOf(replaced).map((x) => x.field)).toEqual(['notes'])
+    }))
+
+    it('D6. another kind\'s title is not scanned', () => withWord(() => {
+      const data = ingest('external', { title: `login ${word}` }).event!.data
+      expect(spansOf(data).some((x) => x.field === 'title')).toBe(false)
+    }))
+  })
+
   // ── Order ─────────────────────────────────────────────────────────────────
   describe('order', () => {
     it('publishes the primary row before its companions, and subscribers see insert order', async () => {

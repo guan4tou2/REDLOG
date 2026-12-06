@@ -360,6 +360,31 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
       redaction.configureRedaction(redaction.DEFAULT_RULES)
     }
   })
+  it('a marker written through /api/marker or /api/events carries spans, so /api/sanitize can mask its note', async () => {
+    const redaction = await import('../src/core/redaction')
+    const word = 'doors-redact-me-0001'
+    const notes = `found ${word} on the host`
+    redaction.configureRedaction({ denylist: [word] })
+    try {
+      type Row = { id: string; data: { notes?: string; redactions?: Array<{ field: string }> } }
+      const viaMarker = await post('/api/marker', { title: 'A', notes }) as unknown as Row
+      const viaEvents = await post('/api/events', { agent_type: 'marker', data: { title: 'B', notes } }) as unknown as Row
+      for (const row of [viaMarker, viaEvents]) {
+        expect(row.data.notes).toBe(notes)
+        expect(row.data.redactions).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'notes' })]))
+      }
+      let answer: Record<string, unknown> = {}
+      const rows = await newRows(async () => {
+        const res = await send('/api/sanitize', { event_ids: [viaMarker.id], fields: ['notes'], reason: 'doors' })
+        answer = await res.clone().json() as Record<string, unknown>
+        return res
+      }, 201)
+      expect(answer).toMatchObject({ dryRun: false, applied: 1 })
+      expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'sanitized']])
+    } finally {
+      redaction.configureRedaction(redaction.DEFAULT_RULES)
+    }
+  })
   // Not driven here: POST /api/anchors and the upgrade routes need a calendar
   // (their only row is anchor_failed), and POST /api/recording's row is
   // written by main's listener; the source checks above hold all three.
