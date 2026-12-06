@@ -15,9 +15,11 @@
 //   full  ingest() for every row — bodies to sidecars, body index, loot scan,
 //         companions — at whatever speed ingest manages (§3).
 
+import path from 'node:path'
 import { initDB, getDB, closeDB } from '../../../../src/core/db/index'
 import { insertEvent } from '../../../../src/core/db/event-write'
 import { configureIngest, ingest } from '../../../../src/core/ingest'
+import { LEGACY_API } from '../../../../src/core/ingest/stamp'
 import { LootDetector } from '../../../../src/core/loot-detector'
 import { getPrimaryOperator } from '../../../../src/core/db/operators'
 import { cycle } from './workload'
@@ -34,8 +36,12 @@ const db = getDB()
 const engagementId = (db.prepare(`SELECT engagement_id FROM events ORDER BY rowid LIMIT 1`).get() as { engagement_id: string } | undefined)?.engagement_id
 if (!engagementId) throw new Error('project has no genesis row: open it in the app once first')
 
+// The detector is given the project's identity, as the app gives it on open
+// (main/config-apply.ts `lootDetector` step). A project's folder is named after
+// its id (core/project-manager.ts createProject), which is where the id comes
+// from here: nothing else about the project is needed to sign a loot row.
 const loot = new LootDetector()
-loot.configure({ engagementId, operatorId: op.id })
+loot.configure({ identity: { projectId: path.basename(path.resolve(projectDir)), engagementId, operatorId: op.id } })
 if (fidelity === 'full') configureIngest({ lootDetector: loot })
 
 const start = Date.now() - SPAN_MS
@@ -53,8 +59,11 @@ for (let from = 0; from < CYCLES; from += BATCH) {
       cycle(i).forEach((ev, k) => {
         const at = occurredAt + k * 150
         if (fidelity === 'full') {
+          // An API-sourced row, as POST /api/events writes one
+          // (core/api-server.ts): no envelope, and the legacy-api entrance is
+          // what says the row came in through the API door.
           const r = ingest({ agentType: ev.agentType, data: ev.data, operatorId: op.id, engagementId, occurredAt: at,
-            envelope: { source: 'api', mapper: { id: 'identity', version: '1' } } })
+            entrance: LEGACY_API })
           if (r.event) rows += 1 + r.companions.length
           return
         }
