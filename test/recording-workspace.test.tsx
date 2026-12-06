@@ -124,6 +124,53 @@ describe('recording workspace source kinds (2026-11-18)', () => {
   })
 })
 
+// The Evidence page's counts ask for a source: Activity opens on it, the old
+// search text would hide the very rows asked for, so it is emptied.
+describe('recording workspace requested source', () => {
+  const box = (): HTMLInputElement => screen.getByRole('searchbox') as HTMLInputElement
+  const mount = () => {
+    // The mocked filter holds no state: let it keep what was set, as the real one does.
+    source.set = (v) => { source.agentType = v }
+    const ui = (extra: Record<string, unknown>) => <I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} {...extra} /></I18nProvider>
+    const view = render(ui({}))
+    return { show: (extra: Record<string, unknown>) => view.rerender(ui(extra)) }
+  }
+  const pressed = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('aria-pressed')
+
+  it('chooses that source, in the activities reading, with an empty query', () => {
+    const set = vi.fn((v: string | null) => { source.agentType = v })
+    const { show } = mount()
+    source.set = set
+    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    fireEvent.change(box(), { target: { value: 'sqlmap' } })
+    show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
+    expect(set).toHaveBeenCalledWith('file_transfer')
+    expect(screen.getByRole('tab', { name: 'Input / output' }).getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByTestId('workspace-search').dataset.mode).toBe('activities')
+    expect(box().value).toBe('')
+    expect(pressed('Files')).toBe('true')
+    expect(pressed('Markers')).toBe('false')
+  })
+
+  it('moves the choice for a new request and does nothing more for the same one', () => {
+    const { show } = mount()
+    show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
+    expect(pressed('Files')).toBe('true')
+    show({ requestedKind: { agentType: 'marker', at: 2 } })
+    expect(pressed('Markers')).toBe('true')
+    expect(pressed('Files')).toBe('false')
+    // Same `at`: a typed query and a chosen reading are the operator's again.
+    fireEvent.change(box(), { target: { value: 'later' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'Raw events' }))
+    const set = vi.fn()
+    source.set = set
+    show({ requestedKind: { agentType: 'marker', at: 2 } })
+    expect(set).not.toHaveBeenCalled()
+    expect(box().value).toBe('later')
+    expect(screen.getByTestId('workspace-search').dataset.mode).toBe('events')
+  })
+})
+
 describe('recording workspace density (2026-11-14)', () => {
   // 2026-11-18: the zone is the status bar's, once for every page and reading.
   it('does not state the time zone in the page header', () => {

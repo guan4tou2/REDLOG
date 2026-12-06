@@ -144,6 +144,13 @@ for full commit body + generated notes.
   Settings ▸ Browser or on the capture setup card, or launching the capture
   browser. A project opened without doing either records no HTTP, and Capture
   Health says the proxy is not started (#867).
+- Each count on the Evidence page leads to where those rows are. The line was
+  one button, "Files · Screens · Recording", that opened the Screens view,
+  which lists screenshots only: a file you had just added was not there, and
+  marks were not counted at all. Now Files and Markers each open the activity
+  log with that source chosen and the search box emptied, Screens opens the
+  Screens view, and Recording is a number with no link, because there is no
+  list of recordings to open (#866).
 
 ## v0.19.0 — 2026-11-17
 
