@@ -236,6 +236,7 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 | S42 | **裁定 29（Q26）**：`POST /api/export/bundle` 的 seal 帶 `delivery`；`GET /api/export/har` 每次回應寫一列 `system:export_sealed`，順序照 FR-113 的 S19 註記 (a)（HAR 組好、算出雜湊 → seal 上鏈 → 回應送出；seal 寫不進去就回錯誤、不送 HAR），`artifactSha256` 是回應本文的雜湊。CLI 的 `export bundle` 經前者。`destination` 一律 `'api'`：伺服器分不出 CLI（協調者定的，不是裁定）。串流式讀取照 FR-113 第 3 項與 plan D24，回應帶 `delivery`、不上鏈。Exporter 批次（Phase 8）不涵蓋 | FR-113；plan D24；T016；T022 |
 | S43 | **裁定 30（Q27）**：FR-031 的包含區段多一行「交付」：`deliver` 而理由是 `answer` 或 `rule` 的列；「範圍內」只剩 `in-scope`。各行不重疊、加總等於總數；數字是 `DeliverySummary.deliveredByDecision`（新欄位，不進 FR-113 的交付紀錄，協調者定的）。FR-045 的檔案帶的是整個 `DeliverySummary`，所以 JSON 的 `delivery`、NDJSON 的 `_delivery`、HAR 的 `_redlog.delivery` 也多這個欄位（切片 D8）。`rule` 與 `answer` 同一行是協調者的讀法。概念上的兩個維度（範圍判定、交付結果）不在裁定內，包含區段仍是一張表（[DECISIONS 2026-12-05 §1](../../docs/records/2026-12-05/DECISIONS.md)） | FR-031；US2 (c)；T015；T032 |
 | S44 | **裁定 31（Q28）**：新版第一次開啟帶著 `do_not_export` 側表的舊專案時，側表的標記寫成鏈上的 `system:delivery_mark`（`withhold`、`operator-excluded`、`ids`），寫入成功後刪掉側表；取代裁定 28 的「不搬」。寫入與刪表盡量同一個交易，做不到時寧可重寫、不可先刪；列多時分成幾筆；空表直接刪；註記不帶額外欄位（協調者定的，[DECISIONS 2026-12-05 §3](../../docs/records/2026-12-05/DECISIONS.md)） | FR-010；T020；Q25；Q28 |
+| S45 | **裁定 36（2026-12-06）**：標記的修訂跟著它修訂的那筆標記走。(1) **規則**：`marker` 列、`subtype: amended`、`_causes[0]` 指向一筆不是修訂的 `marker` 列時，它的狀態依序是：自己被清除則扣下（`cleared`）；自己被註記扣下則扣下；**被修訂的標記被清除或被註記扣下，它也扣下**（理由同那筆標記）；自己的註記是待確認或交付時照自己的；其餘取那筆標記自己的狀態。只跟一層。(2) **找不到那筆標記**（快照裡沒有，或 `_causes[0]` 指向的不是標記、是另一筆修訂）：`ask`／`undetermined`。不因為「標記一律交付」而放行。(3) **為什麼**：FR-021 末列讓標記不論目標一律交付；修訂是另一筆 `marker` 列，註記只有 id 選取器涵蓋得到標記，所以一筆被扣下的標記之後再修訂，修訂的標題與備註會照末列交付出去。這是把被扣下的內容重新送出門。(4) **不涵蓋**：扣下修訂本身不會扣下原標記（和 S31 對推導列的處理相同）；`deliver` 註記仍只作用在它涵蓋的列。(5) **程式**：`src/core/delivery/state.ts` 的 `deliveryOf`；`test/delivery/state.test.ts` 的「a mark amendment goes with the mark it amends」一組。讀取面不用改：`closure.ts` 的 (b) 本來就帶入每一列的 `_causes[0]`，`judging-row.ts` 本來就留 `subtype` 與 `_causes` | FR-021 末列；Edge Cases；DECISIONS 2026-12-06 §5 |
 
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
@@ -617,6 +618,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
   | 沒有確定的目標 | `ask` |
   | 標記、`system:*` | `deliver`／`in-scope` |
   > **裁定 24（2026-12-04，Q21 (A)；修訂 S33）**：`system:scope_cleared` 列不走末列。它依自己寫的主機（`targetId`，`target_via: explicit`）走上面的列：範圍內交付；範圍外與宣告的排除扣下；勾「這次包含範圍外」時交付；專案沒有設範圍時待確認。外部工具寄來、帶這個子類型的 `marker` 列仍是標記，照末列。
+  > **裁定 36（2026-12-06；修訂 S45）**：標記的修訂（`marker` 列，`subtype: amended`）不直接走末列。它跟著 `_causes[0]` 指向的那筆標記：那筆標記被清除或被註記扣下時一起扣下，其餘取那筆標記的狀態；找不到那筆標記時待確認。
 - **FR-022** **確定的目標**是封閉清單（plan D3）：
   1. `target_via: explicit`、`extracted`、`operator-selected`（071 FR-010、O16）。
   2. `target_via: command`：背景輸出承接它所屬的指令；指令沒有目標時，輸出是 `none`（071 FR-010），不屬於這一項。

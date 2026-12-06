@@ -216,13 +216,20 @@ export function isSystemRow(row: SelectorRow): boolean {
   return row.agentType === 'system'
 }
 
+/** A `marker` row. `isMarkerOrSystem` asks it, and `state.ts` asks it of a
+ *  mark's amendment and of the mark it amends (spec S45), so the comparison is
+ *  written once. */
+export function isMarkerRow(row: SelectorRow): boolean {
+  return row.agentType === 'marker'
+}
+
 /** A marker or a `system:*` row: the two kinds only an id selector may cover.
  *  Spec 072's `KindFamily` replaces this; until that registry exists, these two
  *  comparisons are the rule. `state.ts` asks it too — of a derived row's
  *  source, and of a row a mark with no readable selector may cover — so it is
  *  exported. */
 export function isMarkerOrSystem(row: SelectorRow): boolean {
-  return row.agentType === 'marker' || isSystemRow(row)
+  return isMarkerRow(row) || isSystemRow(row)
 }
 
 /** A `system:delivery_mark` row: the operator's decision itself. The reader

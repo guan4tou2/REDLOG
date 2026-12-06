@@ -503,8 +503,9 @@ describe('export plan IPC contract', () => {
 
   it('streams approved markers and corrections once and does not add unapproved later corrections', async () => {
     addEvent('events', 'marker', 1000, { agentType: 'marker', data: { title: 'original' } })
-    addEvent('events', 'inside-correction', 1100, { agentType: 'marker', subtype: 'amended', data: { markerId: 'marker', title: 'corrected' } })
-    addEvent('events', 'outside-correction', 2000, { agentType: 'marker', subtype: 'amended', data: { markerId: 'marker', title: 'outside approval' } })
+    // An amendment is stored with `_causes: [markerId]` (`marker-amend.ts`), and delivery follows that link (spec S45).
+    addEvent('events', 'inside-correction', 1100, { agentType: 'marker', subtype: 'amended', data: { markerId: 'marker', _causes: ['marker'], title: 'corrected' } })
+    addEvent('events', 'outside-correction', 2000, { agentType: 'marker', subtype: 'amended', data: { markerId: 'marker', _causes: ['marker'], title: 'outside approval' } })
     const resolved = await handlers.get('data:resolveExportPlan')?.({}, { format: 'timeline', subset: { kind: 'time-range', since: 900, before: 1500 } } as never) as { ok: boolean; plan: { id: string } }
     expect(resolved.ok).toBe(true)
     const executed = await handlers.get('data:executeExportPlan')?.({}, { planId: resolved.plan.id } as never) as { ok: boolean; artifactPath: string }

@@ -123,8 +123,15 @@ const ROOT = path.join(__dirname, '..', '..')
 //   yet to ask. agent +6, 282 -> 288; subtype +2, 315 -> 317.
 // 2026-12-05, Spec 077 slice D7b: deleting db/do-not-export.ts removed its
 //   comparisons (measured, not computed). agent -2, 288 -> 286; subtype -2, 317 -> 315.
+// 2026-12-06, Spec 077 S45 (ruling 36): isAmendment (delivery/state.ts) tells a
+//   mark's amendment from a mark by `data.subtype === 'amended'`, because an
+//   amendment goes with the mark it amends and is not delivered as a marker in
+//   its own right. marker-amend.ts writes that subtype and the renderer's fold
+//   compares it; the delivery core may import neither, and there is no registry
+//   yet to ask. The marker half asks selectors.ts's isMarkerRow and adds no
+//   comparison. subtype +1, 315 -> 316.
 const AGENT_BASELINE = 286
-const SUBTYPE_BASELINE = 315
+const SUBTYPE_BASELINE = 316
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
