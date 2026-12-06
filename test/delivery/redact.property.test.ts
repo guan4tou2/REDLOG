@@ -19,7 +19,7 @@ const RUNS = 300
 // ── The test's own model of the spec ────────────────────────────────────────
 
 type Obj = Record<string, unknown>
-interface Leaf { parent: Obj | unknown[]; key: string; text: string; name: string | undefined; exempt: boolean; path: string[] }
+interface Leaf { parent: Obj | unknown[]; key: string; text: string; name: string | undefined; exempt: boolean; path: string[]; headered: boolean }
 interface Model { leaves: Leaf[]; objects: Array<{ obj: Obj; exempt: boolean }> }
 
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -30,43 +30,43 @@ function headerNamed(name: string | undefined): boolean {
   return ['authorization', 'proxy-authorization', 'cookie', 'set-cookie'].includes(n) || /^x-.+-(key|token)$/.test(n)
 }
 
+/** `headered`: some name on the way down (the leaf's own, or an ancestor's) is a
+ *  header name, so the leaf is replaced whole. */
 function model(agentType: string, data: Obj): Model {
   const leaves: Leaf[] = []
   const objects: Model['objects'] = []
-  const go = (node: unknown, name: string | undefined, inArray: boolean, exempt: boolean, path: string[], exemptMembers: string[]): void => {
+  const go = (node: unknown, name: string | undefined, inArray: boolean, exempt: boolean, path: string[], exemptMembers: string[], headered: boolean): void => {
     if (Array.isArray(node)) {
       const pair = node.length === 2 && inArray && typeof node[0] === 'string'
       node.forEach((child, i) => {
         const childName = pair && i === 1 ? (node[0] as string) : name
-        visit(node, String(i), child, childName, true, exempt, path, [])
+        visit(node, String(i), child, childName, true, exempt, path, [], headered)
       })
     } else if (isObj(node)) {
       objects.push({ obj: node, exempt })
-      for (const k of Object.keys(node)) visit(node, k, node[k], k, false, exempt || false, path, exemptMembers)
+      const harName = inArray && typeof node.name === 'string' ? node.name : undefined
+      for (const k of Object.keys(node)) visit(node, k, node[k], k === 'value' && harName !== undefined ? harName : k, false, exempt, path, exemptMembers, headered)
     }
   }
-  const visit = (parent: Obj | unknown[], key: string, child: unknown, name: string | undefined, inArray: boolean, exempt: boolean, path: string[], exemptMembers: string[]): void => {
+  const visit = (parent: Obj | unknown[], key: string, child: unknown, name: string | undefined, inArray: boolean, exempt: boolean, path: string[], exemptMembers: string[], headered: boolean): void => {
     const here = [...path, key]
+    const h = headered || headerNamed(name)
     if (typeof child === 'string') {
-      leaves.push({ parent, key, text: child, name, exempt: exempt || (exemptMembers.includes(key)), path: here })
-    } else go(child, name, inArray, exempt, here, [])
-  }
-  const whole = (v: unknown, path: string[]): void => {
-    // an exempt subtree: every leaf and object in it is exempt
-    go(v, undefined, false, true, path, [])
+      leaves.push({ parent, key, text: child, name, exempt: exempt || exemptMembers.includes(key), path: here, headered: h })
+    } else go(child, name, inArray, exempt, here, [], h)
   }
   objects.push({ obj: data, exempt: false })
   const isMark = agentType === 'system' && data.subtype === 'delivery_mark'
   for (const k of Object.keys(data)) {
     const v = data[k]
     if (['_ingest', '_raw', '_clock_anomaly', '_source_time_rejected', '_causes', 'redactions'].includes(k) || (isMark && k === 'selector')) {
-      if (typeof v === 'string') leaves.push({ parent: data, key: k, text: v, name: k, exempt: true, path: [k] })
-      else whole(v, [k])
+      if (typeof v === 'string') leaves.push({ parent: data, key: k, text: v, name: k, exempt: true, path: [k], headered: false })
+      else go(v, undefined, false, true, [k], [], false)
     } else if ((k === 'subtype' || k === 'markerId') && typeof v === 'string') {
-      leaves.push({ parent: data, key: k, text: v, name: k, exempt: true, path: [k] })
+      leaves.push({ parent: data, key: k, text: v, name: k, exempt: true, path: [k], headered: false })
     } else if (k.endsWith('_ref') && isObj(v)) {
-      go(v, k, false, false, [k], ['file', 'sha256', 'encoding'])
-    } else visit(data, k, v, k, false, false, [], [])
+      go(v, k, false, false, [k], ['file', 'sha256', 'encoding'], headerNamed(k))
+    } else visit(data, k, v, k, false, false, [], [], false)
   }
   return { leaves, objects }
 }
@@ -97,6 +97,7 @@ function shape(v: unknown, root = false): unknown {
 const KEYS = ['/', '~', '.', 'a.b', 'Authorization', 'Cookie', 'Set-Cookie', 'X-Api-Key', 'x-auth-token', 'x-request-id',
   'subtype', 'markerId', '_causes', '_raw', '_ingest', 'redactions', 'selector', 'body_ref', 'file', 'sha256', 'encoding', 'k']
 const keyArb = fc.oneof(fc.constantFrom(...KEYS), fc.string({ maxLength: 6 }))
+const HEADER_NAMES = ['Authorization', 'Cookie', 'Set-Cookie', 'X-Api-Key', 'x-auth-token', 'accept']
 const leafArb = fc.oneof(fc.string({ maxLength: 24 }), fc.constant(''), fc.integer(), fc.boolean(), fc.constant(null))
 
 const { value: valueArb } = fc.letrec((tie) => ({
@@ -105,6 +106,11 @@ const { value: valueArb } = fc.letrec((tie) => ({
     leafArb,
     fc.array(tie('value'), { maxLength: 3 }),
     fc.array(fc.tuple(fc.constantFrom('Authorization', 'Cookie', 'X-Api-Key', 'accept'), fc.string({ maxLength: 10 })), { maxLength: 2 }),
+    fc.array(fc.tuple(fc.constantFrom(...HEADER_NAMES), tie('value')), { maxLength: 2 }).map((ps) => ps.map(([k, v]) => [k, v])),
+    fc.array(fc.record({ name: fc.constantFrom(...HEADER_NAMES), value: tie('value') }), { maxLength: 2 }),
+    fc.array(fc.record({ name: fc.constantFrom(...HEADER_NAMES), value: tie('value'), extra: fc.string({ maxLength: 5 }) }), { maxLength: 2 }),
+    fc.tuple(fc.constantFrom(...HEADER_NAMES), fc.string({ maxLength: 8 }), fc.string({ maxLength: 8 })).map(([a, b, c]) => [[a, b, c]]),
+    fc.dictionary(fc.constantFrom('Authorization', 'Cookie', 'x-api-key'), fc.constant(''), { maxKeys: 2 }),
     fc.dictionary(keyArb, tie('value'), { maxKeys: 4 })
   )
 }))
@@ -213,7 +219,7 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
       const outByPtr = new Map(outLeaves.map((l) => [pointer(l.path), l.text]))
       const expected = inLeaves
         .filter((l) => !l.exempt && l.text.length > 0)
-        .filter((l) => (headerNamed(l.name) && !/^\[REDACTED:(header|cookie)\]$/.test(l.text)) || c.canaries.some((k) => forms(k.value).some((f) => l.text.includes(f))))
+        .filter((l) => (l.headered && !/^\[REDACTED:(header|cookie)\]$/.test(l.text)) || c.canaries.some((k) => forms(k.value).some((f) => l.text.includes(f))))
         .map((l) => pointer(l.path))
       const changed = inLeaves.filter((l) => !(l.path[0] === 'redactions') && outByPtr.get(pointer(l.path)) !== l.text).map((l) => pointer(l.path))
       expect(out.replacements.map((r) => r.field).sort()).toEqual(expected.sort())
@@ -240,7 +246,7 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
   it('4. every planted leaf has a hit; literal hits cover the planted leaves', () => {
     fc.assert(fc.property(caseArb, (c) => {
       const { row, planted, out } = run(c)
-      const named = new Map(model(row.agentType, row.data).leaves.map((l) => [pointer(l.path), headerNamed(l.name)]))
+      const named = new Map(model(row.agentType, row.data).leaves.map((l) => [pointer(l.path), l.headered]))
       const hitFields = new Set(out.hits.map((h) => h.field))
       for (const p of new Set(planted)) expect(hitFields.has(p), p).toBe(true)
       const literalLeaves = [...new Set(planted)].filter((p) => !named.get(p))
@@ -253,7 +259,7 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     fc.assert(fc.property(fc.record({ row: rowArb, canaries: canaryPartsArb }), ({ row, canaries }) => {
       const data = structuredClone(row.data) as Obj
       const m = model(row.agentType, data)
-      const wouldChange = m.leaves.some((l) => !l.exempt && l.text.length > 0 && headerNamed(l.name) && !/^\[REDACTED:(header|cookie)\]$/.test(l.text))
+      const wouldChange = m.leaves.some((l) => !l.exempt && l.text.length > 0 && l.headered && !/^\[REDACTED:(header|cookie)\]$/.test(l.text))
       const out = redactForDelivery({ agentType: row.agentType, data }, policyFor(canaries))
       if (!wouldChange) {
         expect(out.data).toBe(data)

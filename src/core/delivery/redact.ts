@@ -6,8 +6,16 @@
 // caller is deliver() in slice R2.
 //
 // Rules in this slice: operator denylist literals, loot values, and the
-// header-name rule. A rule is a function of a leaf's text and name
-// (`headerRule`, `literalSpans`), and the walk (`visit`) does not know which
+// header-name rule. A leaf's name is its key; an array element inherits the
+// array's name; in a `[name, value]` pair (an array of two whose first element
+// is a string, itself an array element) the value is named by the first
+// element; in a `{ name, value }` object that is an array element, `value` is
+// named by the text of `name`. Once a leaf or container has a name the
+// header-name rule matches, the whole subtree under it is replaced, whatever
+// its shape; inside it no other rule applies.
+//
+// A rule is a function of a leaf's text and name (`headerRule`,
+// `literalSpans`), and the walk (`visit`) does not know which
 // rules exist, so a later rule is one more branch in `scanLeaf`.
 //
 // Left out on purpose, with the slice that brings them: `unredactable[]` and
@@ -21,7 +29,7 @@
 //   - Any replacement drops the top-level `redactions` key: those are write-time
 //     positions, wrong after a replacement.
 //   - Keys, numbers, booleans, null and empty strings are never scanned.
-//   - `data` is depth 1; a container below MAX_WALK_DEPTH is replaced whole.
+//   - `data` is depth 1; a container deeper than MAX_WALK_DEPTH (256) is replaced whole.
 
 import { createHash } from 'crypto'
 import { literalAtAnyEscaping } from '../operator-pii'
@@ -146,8 +154,7 @@ function literalSpans(text: string, policy: DeliveryRedactionPolicy): Span[] {
 interface LeafResult { text: string; hits: Array<{ rule: RedactionRuleId; count: number }> }
 
 /** The rules applied to one leaf: its new text and what each rule did, or null. */
-function scanLeaf(text: string, name: string | undefined, policy: DeliveryRedactionPolicy): LeafResult | null {
-  const byName = headerRule(name)
+function scanLeaf(text: string, byName: 'header' | 'cookie' | null, policy: DeliveryRedactionPolicy): LeafResult | null {
   if (byName !== null) {
     const replacement = `[REDACTED:${byName}]`
     return text === replacement ? null : { text: replacement, hits: [{ rule: byName, count: 1 }] }
@@ -218,10 +225,14 @@ function record(col: Collector, field: string, text: string, hits: LeafResult['h
 
 /** `node` with every changed leaf replaced; `node` itself when none changed.
  *  `name` is what the container is called (inherited by array elements);
- *  `inArray` says whether the container is itself an array element. */
+ *  `inArray` says whether the container is itself an array element; `forced`
+ *  is the header rule that an ancestor's name already called for, which holds
+ *  for every non-empty string leaf below. In an object that is an array
+ *  element and has a string member `name`, the member `value` is named by it. */
 function visit(
   node: Container, depth: number, name: string | undefined, inArray: boolean,
-  ptr: string, scope: Scope | null, policy: DeliveryRedactionPolicy, col: Collector
+  ptr: string, scope: Scope | null, policy: DeliveryRedactionPolicy, col: Collector,
+  forced: 'header' | 'cookie' | null
 ): Container {
   const isArray = Array.isArray(node)
   const keys = isArray ? null : Object.keys(node)
@@ -232,12 +243,14 @@ function visit(
     const key = keys ? keys[i] : String(i)
     const child = (node as Record<string, unknown>)[key]
     if (scope?.skip(key, child)) continue
-    const childName = keys ? key : pair && i === 1 ? ((node as unknown[])[0] as string) : name
+    const childName = keys
+      ? (inArray && key === 'value' && typeof (node as Record<string, unknown>).name === 'string' ? ((node as Record<string, unknown>).name as string) : key)
+      : pair && i === 1 ? ((node as unknown[])[0] as string) : name
     const childPtr = `${ptr}/${pointerSegment(key)}`
     let next: unknown = child
     if (typeof child === 'string') {
       if (child.length === 0) continue
-      const res = scanLeaf(child, childName, policy)
+      const res = scanLeaf(child, forced ?? headerRule(childName), policy)
       if (res === null) continue
       record(col, childPtr, res.text, res.hits)
       next = res.text
@@ -246,7 +259,7 @@ function visit(
         record(col, childPtr, TOO_DEEP_TEXT, [{ rule: 'too-deep', count: 1 }])
         next = TOO_DEEP_TEXT
       } else {
-        next = visit(child, depth + 1, childName, isArray, childPtr, scope?.child(key, child) ?? null, policy, col)
+        next = visit(child, depth + 1, childName, isArray, childPtr, scope?.child(key, child) ?? null, policy, col, forced ?? headerRule(childName))
       }
     } else continue
     if (next === child) continue
@@ -263,7 +276,7 @@ export function redactForDelivery(
   const kind = row.data.subtype
   const scope = rootScope(KIND_SUBTREE_ROOT_KEYS[`${row.agentType}:${typeof kind === 'string' ? kind : ''}`] ?? [])
   const col: Collector = { replacements: [], hits: [] }
-  const walked = visit(row.data, 1, undefined, false, '', scope, policy, col) as Record<string, unknown>
+  const walked = visit(row.data, 1, undefined, false, '', scope, policy, col, null) as Record<string, unknown>
   if (col.replacements.length === 0) return { data: row.data, replacements: [], hits: [] }
   const data = Object.create(Object.getPrototypeOf(walked) as object | null) as Record<string, unknown>
   for (const k of Object.keys(walked)) if (k !== 'redactions') setOwn(data, k, walked[k])

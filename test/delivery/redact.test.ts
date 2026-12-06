@@ -397,3 +397,74 @@ describe('redactForDelivery: structure', () => {
     expect(again.data).toBe(once.data)
   })
 })
+
+describe('redactForDelivery: header names hold for a whole subtree', () => {
+  it('an object under a header name: every string below is replaced', () => {
+    const out = run('scanner', { Authorization: { scheme: 'x', token: HV } })
+    expect(out.data.Authorization).toEqual({ scheme: '[REDACTED:header]', token: '[REDACTED:header]' })
+    expect(fields(out)).toEqual(['/Authorization/scheme', '/Authorization/token'])
+    checkReplacements(out)
+  })
+
+  it('a pair under Cookie: both elements are replaced', () => {
+    const out = run('scanner', { Cookie: [['sid', HV]] })
+    expect(out.data.Cookie).toEqual([['[REDACTED:cookie]', '[REDACTED:cookie]']])
+    expect(out.replacements).toHaveLength(2)
+  })
+
+  it('{ name, value } objects in an array (the HAR shape)', () => {
+    const W = 'cnry5-other-0005'
+    const out = run('scanner', { request_headers: [{ name: 'Authorization', value: HV }, { name: 'accept', value: W }] })
+    expect(out.data.request_headers).toEqual([{ name: 'Authorization', value: '[REDACTED:header]' }, { name: 'accept', value: W }])
+    expect(fields(out)).toEqual(['/request_headers/0/value'])
+    const many = run('scanner', { h: [{ name: 'Set-Cookie', value: [HV, W] }, { name: 'X-Api-Key', value: { a: [HV] } }] })
+    expect(many.data.h).toEqual([
+      { name: 'Set-Cookie', value: ['[REDACTED:cookie]', '[REDACTED:cookie]'] },
+      { name: 'X-Api-Key', value: { a: ['[REDACTED:header]'] } }
+    ])
+    checkReplacements(many)
+  })
+
+  it('not a { name, value } shape: not an array element, or the wrong case of a key', () => {
+    const a = { h: { name: 'Authorization', value: HV } }
+    expect(run('scanner', a).data).toBe(a)
+    const b = { h: [{ Name: 'Authorization', value: HV }] }
+    expect(run('scanner', b).data).toBe(b)
+    const c = { h: [{ name: 'Authorization', Value: HV }] }
+    expect(run('scanner', c).data).toBe(c)
+  })
+
+  it('the pair rule needs: an array element, exactly two elements, a string first', () => {
+    for (const h of [['Authorization', HV], [['Authorization', HV, HV]], [[7, HV]], [[null, HV]]]) {
+      const data = { request_headers: h }
+      expect(run('scanner', data).data, JSON.stringify(h)).toBe(data)
+    }
+  })
+
+  it('the same start in both lists: denylist, in each direction', () => {
+    const shortDeny = run('shell', { c: 'p abc7-xyz9 p' }, { denylist: ['abc7-x'], lootValues: ['abc7-xyz9'] })
+    const longDeny = run('shell', { c: 'p abc7-xyz9 p' }, { denylist: ['abc7-xyz9'], lootValues: ['abc7-x'] })
+    for (const o of [shortDeny, longDeny]) {
+      expect(o.data.c).toBe('p [REDACTED:denylist] p')
+      expect(o.hits).toEqual([{ field: '/c', rule: 'denylist', count: 1 }])
+    }
+  })
+
+  it('an empty string under a header name is left alone', () => {
+    const data = { Authorization: '' }
+    const out = run('scanner', data)
+    expect(out.data).toBe(data)
+    expect(out.replacements).toEqual([])
+  })
+
+  it('a literal that is part of the marker: pinned, idempotence holds only for other values', () => {
+    const policy = deliveryRedactionPolicy({ denylist: ['REDACTED'], lootValues: [] })
+    const row = { agentType: 'shell', data: { a: 'x REDACTED y', b: 'plain' } }
+    const first = redactForDelivery(row, policy)
+    expect(first.data.a).toBe('x [REDACTED:denylist] y')
+    expect(first.data.b).toBe('plain')
+    const second = redactForDelivery({ ...row, data: first.data }, policy)
+    expect(second.data.a).toBe('x [[REDACTED:denylist]:denylist] y')
+    expect(fields(second)).toEqual(['/a'])
+  })
+})
