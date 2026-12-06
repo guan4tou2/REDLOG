@@ -256,6 +256,14 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 |---|---|---|
 | S47 | (1) **遮蔽引擎排在 Phase 2、Phase 3 之前。** 提前的是 T050、T051，以及 T052 裡沒有鏈的四個出口（json、ndjson、timeline、HAR）。bundle 的 `system:redacted`、`http-bodies/<sha>.redacted`、verifier（T053）與 T055 的刪除留在 Phase 3 之後，和 bundle 第 5 版一起改（072 Q6：不另做一次改版）。(2) **切片**：R1 是純引擎與它的測試（`src/core/delivery/redact.ts`、T050 的 property test 與 S46 的固定案例），沒有呼叫者；R2 把引擎接進 `deliver`，四個沒有鏈的出口改用它，`DeliverySummary` 帶 `redacted`；R3 是匯出面的遮蔽區段（T054），動工前依 `docs/UIUX-STANDARD.md` 提案；寫入端的 `scanWrite` 排在 R2 之後。(3) **兩套並存的期間寫明。** R2 合併後到 Phase 3 之前，bundle 仍走過渡步驟（`transitional-mask.ts`、`sanitized_events`），其餘四個出口走新引擎。同一列在兩種出口的遮蔽結果會不同；manifest 與 `DeliverySummary` 各自照實寫。`sanitize`、`/api/sanitize` 在這段期間仍在，只對 bundle 有作用。(4) **R2 之前要先有 Q30 的答覆。** 規則集有沒有高熵規則，決定今天靠 span 遮掉的高熵字串在四個出口還遮不遮。R1 的引擎把規則集做成可增減的表，不等 Q30。 | tasks Phase 4 開頭；plan「順序」 |
 
+### 修訂（2026-12-06，裁定 44：Q30）
+
+擁有者對 Q30 的回覆是「不列入」（[當日紀錄](../../docs/records/2026-12-06/DECISIONS.md) §9；回覆是一段貼上的文字，紀錄裡照錄）。下面一列的第 1 項是裁定；第 2 到 6 項是協調者的讀法與跟著定的做法，不是裁定。
+
+| # | 修訂 | 落點 |
+|---|---|---|
+| S48 | (1) **交付時的規則集不含高熵規則。** 高熵偵測留在寫入階段；交付不因為字串高熵就替換它。同一個字串同時符合 denylist、已知的機密格式或其他明確規則時，照那條規則替換。不新增介面、設定開關或高熵的確認流程。沒有符合任何明確規則的高熵機密可能原樣交付，這個剩餘風險已接受。(2) **FR-050 的規則清單不變**，它本來就沒有列高熵規則；條文加一句指向本裁定。寫入端的 `scanWrite`（T051）照今天的規則算位置，高熵在內；那些位置交付不讀（FR-051）。(3) **loot 值還不能算一道防線。** 裁定的文字寫明：loot 列不存原值，值的完整來源確認之前，不能把 loot 比對當成可靠的防漏。協調者核對過：`src/core/loot-detector.ts` 寫進列的是 `matches[].preview`（命中的那一行文字）與型別，沒有值的欄位；也沒有回傳整個專案 loot 值的函式。所以 R1 的引擎只證明「拿到值就會換掉」（FR-092 的 loot 案例），不證明值拿得到。R2 要先定值從哪裡來並驗證它完整，`loot` 規則才算數；在那之前對外的說明不得把它寫成已有的保護。(4) **並存期間，四個出口也繼續套用既有的 `sanitize` 結果。** 這一點改寫 S47 第 3 點：R2 之後 json、ndjson、timeline、HAR 先套用 `replacementsOf`（操作者用 `sanitize` 遮過的欄位），再過新引擎。S47 原本寫這四個出口只走新引擎；那樣一來，操作者已經遮過、而新規則集不認得的值（例如當時因高熵被標出的字串）會在這四個出口重新露出。裁定寫「既有操作者明確指定的遮蔽決定也不受影響」，協調者讀成這段期間不得如此。(5) **T055 之後的事沒有定。** `sanitize` 與 `sanitized_events` 照 R8 與 plan P9 刪除時，第 4 點保住的那些決定會消失。這是既有的計畫，不是本裁定定的；動工前另外問（Q32）。(6) **放行清單沒有定。** 寫入時的 `redaction.allowlist` 在交付時算不算，F 段沒有寫（Q31）。 | FR-050；tasks T051、T052；Q31、Q32 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **交付狀態是投影，決定是註記**：操作者的每一個決定是一列上鏈的 `system:delivery_mark`，從不修改被指到的列；撤回是另一列（plan D1）。
@@ -703,7 +711,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 
 #### F. 遮蔽（R5；DECISIONS §5）
 
-- **FR-050** 一個引擎、一組規則：`src/core/delivery/redact.ts` 的 `redactForDelivery(row, policy) → {data, replacements[], unredactable[], hits[]}`。規則集 = `secret-patterns.ts` 的形狀＋結構規則（header `Authorization`、`Proxy-Authorization`、`Cookie`、`Set-Cookie`、`x-*-key`、`x-*-token`；cookie 值；URL query 值；表單欄位值；JSON 葉；指令列的 `-p<值>`、`--password[= ]<值>`、URL userinfo）＋十六進位規則（長度 ≥ 32 且有上下文關鍵字）＋操作者 denylist（073 機器層）＋**本專案 loot 偵測到的值**＋選用的操作者 PII（家目錄、使用者名、主機名）。`policyVersion` = 規則集正規化後 sha256 的前 12 碼。
+- **FR-050** 一個引擎、一組規則：`src/core/delivery/redact.ts` 的 `redactForDelivery(row, policy) → {data, replacements[], unredactable[], hits[]}`。規則集 = `secret-patterns.ts` 的形狀＋結構規則（header `Authorization`、`Proxy-Authorization`、`Cookie`、`Set-Cookie`、`x-*-key`、`x-*-token`；cookie 值；URL query 值；表單欄位值；JSON 葉；指令列的 `-p<值>`、`--password[= ]<值>`、URL userinfo）＋十六進位規則（長度 ≥ 32 且有上下文關鍵字）＋操作者 denylist（073 機器層）＋**本專案 loot 偵測到的值**＋選用的操作者 PII（家目錄、使用者名、主機名）。`policyVersion` = 規則集正規化後 sha256 的前 12 碼。**規則集不含高熵規則**（裁定 44，修訂 S48）：寫入時的高熵偵測保留，交付不以它為依據。
 - **FR-051** 交付時以**目前**政策對每個交付列的每個字串葉重掃（依 072 的欄位形狀，sidecar 一併讀出）；寫入時算的 `data.redactions` 不是交付的依據。
 - **FR-052** 替代值是 `[REDACTED:<規則 id>]`（封閉清單：`bearer`、`cookie`、`query`、`password-flag`、`hex-key`、`loot`、`denylist`、`pii` 等）；不保留原值長度或前後綴。
 - **FR-053** 有任何替代時，在交付快照之後、seal 之前寫一列上鏈的 `system:redacted{exportId, policyVersion, replacements:[{event, field, sha256}]}`；遮蔽後的 body 以 `http-bodies/<原 sha>.redacted` 附上並列在同一列。verifier 對被遮蔽的列：連結照 FR-043 檢查，不重算雜湊，交付的欄位位元組雜湊必須等於該列中的值；報告 `N rows redacted by policy <版本>; their content cannot be checked against the chain`。可證明的是「這一列存在、在這個位置、沒被換成別的列、交付的替代值是匯出當時宣告的」；不能證明未遮蔽的欄位等於原文（plan D9）。
@@ -933,7 +941,9 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 | Q27（2026-12-05 新增，切片 D6 之後） | 回答「交付」的列算在包含區段的哪一行？FR-031 的表沒有另一行給它們（今天：算進「範圍內」，`export-planning.ts:192`）；US2 的 Independent Test (c) 寫「『範圍內』或『已排除』不變而『交付』增」。 (A) 照 FR-031，算進「範圍內」。 (B) 照 US2 (c)，獨立一行「交付」 | 協調者沒有建議（兩處條文各有依據）。**已裁定（2026-12-05，擁有者）**：**(B)**，「交付」獨立一列，不併入「範圍內」，不當成範圍的分類，不重複加總（[DECISIONS 2026-12-05 §1](../../docs/records/2026-12-05/DECISIONS.md) 裁定 30；修訂 S43） |
 | Q28（2026-12-05 新增，切片 D7b 之後） | 側表 `do_not_export` 自 v0.16.0（`6b683f33`，2026-09-19）起在正式版裡。裁定 28 說側表裡既有的標記不搬，所以舊專案升級後，標了「不匯出」而在範圍內的列會交付，沒有任何提示。擁有者 2026-12-05 貼來的審查把「舊專案的不交付狀態不因升級失效」列為合併條件。 (A) 搬：新版第一次開啟舊專案時，把側表的標記寫成一列鏈上的 `system:delivery_mark`（不交付，理由 `operator-excluded`，`ids` 列出側表的列，單位照 FR-008，所以至少涵蓋側表涵蓋的列），寫入成功後刪掉側表。 (B) 維持裁定 28，不搬；CHANGELOG 寫明升級後要重新標記 | **(A)**。(B) 讓操作者明確排除過的列在升級後交出去；(A) 的代價是每個有標記的舊專案在鏈上多一列（只有列 id，沒有內容）。**已裁定（2026-12-05，擁有者）**：**(A)**，與建議相同（[DECISIONS 2026-12-05 §3](../../docs/records/2026-12-05/DECISIONS.md) 裁定 31；修訂 S44） |
 | Q29（2026-12-06 新增，修訂 S46） | 巢狀欄位在 Phase 4 之前遮不到（S46 第 9 點）。Phase 4 排在 Phase 2、Phase 3 之後，三個階段都還沒動工。要不要把遮蔽引擎提前？引擎本身（T050、T051）與沒有鏈的出口（json、ndjson、timeline、HAR 的 T052）不依賴 Phase 3；bundle 的 `system:redacted` 與 verifier（T053）要和 Phase 3 的第 5 版一起改，才不會改版兩次（072 Q6 的原則）。 | 提前 T050、T051 與沒有鏈的出口；bundle 的部分留在 Phase 3 之後。**已裁定（2026-12-06，擁有者）**：「提前」，與建議相同（[DECISIONS 2026-12-06 §8](../../docs/records/2026-12-06/DECISIONS.md) 裁定 43；修訂 S47） |
-| Q30（2026-12-06 新增，讀 FR-050 時發現） | 寫入時的偵測認得高熵字串（`minLength: 20`、`entropyThreshold: 4.5`）；FR-050 的規則集沒有列高熵規則（形狀、結構、十六進位、denylist、loot、PII）。照字面，今天會被標出位置的高熵字串，Phase 4 之後交付時不替換，除非它也符合別的規則。這是有意的嗎？ | 沒有建議：兩邊各有代價（高熵規則誤判多，會把雜湊與識別碼換掉；不列則少一道網）。未裁定 |
+| Q30（2026-12-06 新增，讀 FR-050 時發現） | 寫入時的偵測認得高熵字串（`minLength: 20`、`entropyThreshold: 4.5`）；FR-050 的規則集沒有列高熵規則（形狀、結構、十六進位、denylist、loot、PII）。照字面，今天會被標出位置的高熵字串，Phase 4 之後交付時不替換，除非它也符合別的規則。這是有意的嗎？ | 寫題目時沒有建議；2026-12-06 問的時候建議不列入。**已裁定（2026-12-06，擁有者）**：不列入，與建議相同（[DECISIONS 2026-12-06 §9](../../docs/records/2026-12-06/DECISIONS.md) 裁定 44；修訂 S48）。寫入時的高熵偵測保留；交付不以它為依據 |
+| Q31（2026-12-06 新增，寫切片 R1 時發現） | 操作者的放行清單（`redaction.allowlist`）在寫入時先於 denylist 與 loot 值檢查：命中的字串不標位置（`src/core/redaction.ts`）。F 段全文沒有提放行清單。交付時它還算不算？ (A) 不算：交付的規則集沒有放行清單。 (B) 算：命中放行清單的值不被任何規則替換 | 還沒有問；協調者還沒有建議。R2 之前要有答覆 |
+| Q32（2026-12-06 新增，裁定 44 的後果） | T055 刪除 `sanitize` 與 `sanitized_events`（R8、plan P9）。操作者先前用 `sanitize` 遮過的欄位，其中不符合任何明確規則的值（例如當時因高熵被標出的字串），刪除後會原樣交付。裁定 44 的文字寫「既有操作者明確指定的遮蔽決定也不受影響」。刪除時那些決定怎麼辦？ | 還沒有問。T055 排在 Phase 3 之後，動工前要有答覆；在那之前修訂 S48 第 4 點讓四個出口繼續套用它們 |
 
 ## Domain References
 
