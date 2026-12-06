@@ -151,6 +151,38 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     expect(e.data.notes).toBe(note)
   })
 
+  it('4b. a secret in the note and url carries spans, the text is as stored, and plain text carries none', async () => {
+    // Assembled at runtime, and long enough for the token scan to consider it:
+    // no credential-shaped literal in the source.
+    const secret = 'placeholder' + '-' + '0123456789abcdef'
+    const redaction = await import('../src/core/redaction')
+    const before = redaction.getRules()
+    redaction.configureRedaction({ ...before, denylist: [secret] })
+    try {
+      const note = `creds ${secret} for the jump host`
+      const url = `https://client.example/?k=${secret}`
+      seed(
+        { id: 'bk-secret', title: 'Jump host', url, note, context: '{}', createdAt: 1_700_000_001_000 },
+        { id: 'bk-plain', title: 'Plain', url: 'https://client.example/', note: 'nothing to hide', context: '{}', createdAt: 1_700_000_002_000 }
+      )
+      migration.migrateBookmarksToMarks(WHO)
+      const [withSecret, plain] = markerRows()
+      expect(withSecret.data.notes).toBe(note)
+      expect(withSecret.data.url).toBe(url)
+      const spans = withSecret.data.redactions as Array<{ field: string; start: number; end: number }>
+      const noteSpan = spans.find((x) => x.field === 'notes')
+      expect(noteSpan, 'a span over the note').toBeDefined()
+      expect(note.slice(noteSpan!.start, noteSpan!.end)).toBe(secret)
+      const urlSpan = spans.find((x) => x.field === 'url')
+      expect(urlSpan, 'a span over the url').toBeDefined()
+      // The scan cuts a token at whitespace, so the span of a url may take the `k=` before it.
+      expect(url.slice(urlSpan!.start, urlSpan!.end)).toContain(secret)
+      expect('redactions' in plain.data).toBe(false)
+    } finally {
+      redaction.configureRedaction(before)
+    }
+  })
+
   it('5. a context that is not an object is kept whole under contextRaw', () => {
     const odd = ['not json {', '[1,2]', '42', 'null']
     seed(...odd.map((context, i) => ({ id: `bk-${i}`, title: `t${i}`, url: null, note: '', context, createdAt: 1_700_000_000_000 + i })))
@@ -243,11 +275,17 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
       CREATE TRIGGER refuse_third_marker BEFORE INSERT ON events
       WHEN NEW.agent_type = 'marker' AND (SELECT COUNT(*) FROM events WHERE agent_type = 'marker') >= 2
       BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
+    // Seed the count cache first: an unseeded cache is not advanced by an insert, so it could not go stale.
+    const events = await import('../src/core/db/events')
+    events.getEventCount()
     expect(() => migration.migrateBookmarksToMarks(WHO)).toThrow(/refused by the test/)
     expect(markerRows()).toHaveLength(0)
     expect(markRows()).toHaveLength(0)
     expect(tableExists()).toBe(true)
     expect(oldRows()).toBe(3)
+    // The count cache was reset by the catch: it agrees with the table.
+    const counted = (dbMod.getDB().prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n
+    expect(events.getEventCount()).toBe(counted)
 
     dbMod.getDB().exec('DROP TRIGGER refuse_third_marker')
     expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: 3, marks: 1 })
@@ -255,6 +293,76 @@ sqlite.describe('an old project\'s bookmarks become marks on the chain (ruling 3
     const result = await chain.verifyChainFullAsync()
     expect(result.ok).toBe(true)
     expect(result.walked).toBe(4)
+  })
+
+  it('10c. the DROP fails after every marker was written: nothing is left, and the retry migrates once and verifies', async () => {
+    seed(...THREE)
+    const fk = dbMod.getDB().pragma('foreign_keys', { simple: true })
+    expect(fk, 'the test needs foreign keys ON for DROP TABLE to fail').toBe(1)
+    dbMod.getDB().exec('CREATE TABLE bk_ref (b TEXT REFERENCES bookmarks(id))')
+    dbMod.getDB().prepare('INSERT INTO bk_ref (b) VALUES (?)').run('bk-a')
+    expect(() => migration.migrateBookmarksToMarks(WHO)).toThrow()
+    expect(markerRows()).toHaveLength(0)
+    expect(markRows()).toHaveLength(0)
+    expect(tableExists()).toBe(true)
+    expect(oldRows()).toBe(3)
+
+    dbMod.getDB().exec('DROP TABLE bk_ref')
+    expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: 3, marks: 1 })
+    expect(markerRows()).toHaveLength(3)
+    expect(markRows()).toHaveLength(1)
+    const chain = await import('../src/core/chain-anchor')
+    const result = await chain.verifyChainFullAsync()
+    expect(result.ok).toBe(true)
+    expect(result.walked).toBe(4)
+  })
+
+  it('10d. odd stored values: a NULL id and a text created_at migrate as stored, with no atTimestamp', () => {
+    // SQLite keeps what it is given in a TEXT PRIMARY KEY (NULL allowed) and,
+    // by type affinity, text that is not a number in an INTEGER column.
+    dbMod.getDB().exec(`
+      CREATE TABLE bookmarks (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT, note TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL);
+      INSERT INTO bookmarks (id, title, url, note, context, created_at) VALUES (NULL, 'No id', NULL, '', '{}', 1700000001000);
+      INSERT INTO bookmarks (id, title, url, note, context, created_at) VALUES ('bk-text-time', 'Text time', NULL, '', '{}', 'not a number');`)
+    expect(migration.migrateBookmarksToMarks(WHO)).toEqual({ bookmarks: 2, marks: 1 })
+    const rows = markerRows()
+    expect(rows).toHaveLength(2)
+    const noId = rows.find((e) => e.data.title === 'No id')!
+    const textTime = rows.find((e) => e.data.title === 'Text time')!
+    expect((noId.data.bookmark as { id: unknown }).id).toBeNull()
+    expect(noId.data.atTimestamp).toBe(1_700_000_001_000)
+    expect((textTime.data.bookmark as { createdAt: unknown }).createdAt).toBe('not a number')
+    expect('atTimestamp' in textTime.data).toBe(false)
+    const [mark] = understood()
+    expect(mark.selector.t).toBe('ids')
+    expect([...(mark.selector as { ids: string[] }).ids].sort()).toEqual(rows.map((e) => e.id).sort())
+  })
+
+  it('10e. a real bundle holds nothing of a migrated bookmark, and does hold an ordinary mark (control)', async () => {
+    // exportBundle is the path that reads the delivery marks (deliverWholeProject
+    // over the chain), so the withhold mark the migration wrote is what keeps
+    // the rows out. Plain words and digits: nothing credential-shaped.
+    const canary = { title: 'canarytitle4471', note: 'canarynote5582', url: 'https://canaryurl6693.example/', context: 'canarycontext7704' }
+    seed({
+      id: 'bk-canary', title: canary.title, url: canary.url, note: canary.note,
+      context: JSON.stringify({ browserUrl: 'https://client.example/', lastCommand: canary.context }), createdAt: 1_700_000_001_000
+    })
+    migration.migrateBookmarksToMarks(WHO)
+    const ingest = await import('../src/core/ingest')
+    const ordinary = 'canaryordinary8815'
+    expect(ingest.ingestEvent('marker', { title: ordinary, notes: '' }, { engagementId: WHO.engagementId, operatorId: WHO.operatorId })).not.toBeNull()
+
+    const { exportBundle } = await import('../src/core/bundle-export')
+    const { directScope } = await import('./helpers/delivered-fixtures')
+    const outRoot = path.join(dir, 'out')
+    const { outDir } = exportBundle(WHO.engagementId, { ...directScope(), outRoot })
+    const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true })
+      .flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)])
+    const files = walk(outDir)
+    expect(files.length).toBeGreaterThan(0)
+    const everything = files.map((f) => fs.readFileSync(f).toString('latin1')).join('\n')
+    for (const value of Object.values(canary)) expect(everything, `${value} must not be in the bundle`).not.toContain(value)
+    expect(everything, 'the control mark is delivered').toContain(ordinary)
   })
 
   it('11. recording paused: every row is still written', async () => {

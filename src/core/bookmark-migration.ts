@@ -5,11 +5,17 @@
 // opens, each bookmark is written as one `marker` row through the door the
 // operator's marks use, and the table is dropped.
 //
-// Nothing the bookmark held is cut, redacted or defaulted: the title and note
-// as stored, the url, the id and the whole captured context. Two times stay
-// apart. `atTimestamp` is the bookmark's `created_at`, the moment it points at;
-// the row's own `timestamp` is when it entered the chain. A context string that
-// does not parse to an object is kept whole under `contextRaw`.
+// Nothing the bookmark held is cut, changed or defaulted: the title and note
+// as stored, the url, the id and the whole captured context. Secrets detected in
+// the title, note and url are marked with spans on `data.redactions`, as every
+// mark's are (`redactFields`; the text itself stays), so those fields can be
+// masked for export. What the bookmark captured under `bookmark.context` is
+// nested and cannot be masked.
+//
+// Two times stay apart. `atTimestamp` is the bookmark's `created_at`, the
+// moment it points at; the row's own `timestamp` is when it entered the chain.
+// A context string that does not parse to an object is kept whole under
+// `contextRaw`.
 //
 // The marks are not delivered until the operator says so: one `withhold` mark
 // with reason `operator-excluded` names every new row, the same mark the
@@ -27,6 +33,8 @@ import { randomUUID } from 'node:crypto'
 import { getDB } from './db/index'
 import { invalidateChainHeadCache, resetEventCountCache } from './db/events'
 import { ingestEvent } from './ingest'
+import { redactFields } from './redaction'
+import { MARKER_TEXT_FIELDS } from './marker-text'
 import { MAX_MARK_IDS, writeDeliveryMark } from './delivery/marks'
 
 /** What a bookmark captured when it was made. */
@@ -74,20 +82,23 @@ export function migrateBookmarksToMarks(
   const table = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bookmarks'`).get()
   if (table === undefined) return null
 
-  const stored = db.prepare('SELECT id, title, url, note, context, created_at FROM bookmarks ORDER BY created_at, rowid').all() as BookmarkRow[]
+  let count = 0
   let marks = 0
   try {
     db.transaction(() => {
+      // Read inside the transaction: the rows read are the rows dropped.
+      const stored = db.prepare('SELECT id, title, url, note, context, created_at FROM bookmarks ORDER BY created_at, rowid').all() as BookmarkRow[]
+      count = stored.length
       const written: string[] = []
       for (const row of stored) {
         const bookmark: MigratedBookmark = { id: row.id, createdAt: row.created_at, ...readContext(row.context) }
-        const event = ingestEvent('marker', {
+        const event = ingestEvent('marker', redactFields({
           title: row.title,
           notes: row.note,
           ...(typeof row.url === 'string' && row.url !== '' ? { url: row.url } : {}),
           ...(typeof row.created_at === 'number' && Number.isFinite(row.created_at) && row.created_at > 0 ? { atTimestamp: row.created_at } : {}),
           bookmark
-        }, { engagementId: who.engagementId, operatorId: who.operatorId, bypassPause: true })
+        }, MARKER_TEXT_FIELDS), { engagementId: who.engagementId, operatorId: who.operatorId, bypassPause: true })
         if (event === null) throw new Error(`bookmark migration: the record refused the bookmark ${row.id}`)
         written.push(event.id)
       }
@@ -110,5 +121,5 @@ export function migrateBookmarksToMarks(
     resetEventCountCache()
     throw error
   }
-  return { bookmarks: stored.length, marks }
+  return { bookmarks: count, marks }
 }

@@ -74,7 +74,6 @@
    "restrictProjectDirs(\"PROJECT_DIR\")",
    "bindDBEngagement(\"default\")",
    "carryOverDoNotExport({engagementId,operatorId})",
-   "migrateBookmarksToMarks({engagementId,operatorId})",
    "openHudPrefs(undefined)",
    "configApplier.apply({reason,identity,next,hooks})",
    "  apply.step wifiName",
@@ -155,6 +154,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ],
@@ -167,7 +167,6 @@
    "restrictProjectDirs(\"PROJECT_DIR\")",
    "bindDBEngagement(\"default\")",
    "carryOverDoNotExport({engagementId,operatorId})",
-   "migrateBookmarksToMarks({engagementId,operatorId})",
    "openHudPrefs(undefined)",
    "configApplier.apply({reason,identity,next,hooks})",
    "  apply.step wifiName",
@@ -250,6 +249,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
   ]
@@ -288,7 +288,6 @@
   "restrictProjectDirs(\"PROJECT_DIR\")",
   "bindDBEngagement(\"default\")",
   "carryOverDoNotExport({engagementId,operatorId})",
-  "migrateBookmarksToMarks({engagementId,operatorId})",
   "openHudPrefs(undefined)",
   "configApplier.apply({reason,identity,next,hooks})",
   "  apply.step wifiName",
@@ -369,6 +368,7 @@
   "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
   "backfillCastIndex().catch(ƒ)",
   "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+  "migrateBookmarksToMarks({engagementId,operatorId})",
   "writeSpoolIdentity(<projectRuntime.begin()>)",
   "projectRuntime.activate(<projectRuntime.begin()>)"
  ]

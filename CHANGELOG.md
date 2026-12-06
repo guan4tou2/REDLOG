@@ -13,8 +13,10 @@ for full commit body + generated notes.
     they were, with the bookmark's id and everything it captured (browser URL
     and title, external IP, last command). The mark's "Points at" time is when
     the bookmark was made; its "Recorded at" time is when it entered the
-    chain. Nothing is redacted or shortened on the way, so a note that held a
-    pasted secret holds it still.
+    chain. The text is not shortened or changed, so a note that held a pasted
+    secret holds it still. A secret detected in the title, note or URL is
+    marked, as in any mark, so it can be masked when the mark is exported.
+    What the bookmark captured (browser URL, last command) cannot be masked.
   - These marks are **not exported** until 「不匯出」 is switched off for
     them, and an amendment of one stays behind with it. A mark cannot be
     deleted: correct it with an amendment. Pinning is gone.

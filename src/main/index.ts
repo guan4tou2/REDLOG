@@ -827,10 +827,12 @@ function startProject(project: ProjectMeta): void {
       noteDbError('delivery-carry-over', carryError)
       console.error('[project] do-not-export carry-over failed; the table stays and the next open retries:', carryError)
     }
+    startProjectResources(project, projectDir, config, opening)
     // The 書籤 table of an older build becomes marks on the chain once (D11,
     // ruling 35): one marker per bookmark, not exported until the operator says
-    // so. A failure keeps the table and the next open tries again; it does not
-    // fail the open.
+    // so. It sits after startProjectResources because it detects secrets with this
+    // project's redaction rules, which that call applies. A failure keeps the
+    // table and the next open tries again; it does not fail the open.
     try {
       const moved = migrateBookmarksToMarks({ engagementId: opening.engagementId, operatorId: opening.operatorId })
       if (moved && moved.bookmarks > 0) console.log(`[project] moved ${moved.bookmarks} bookmark(s) onto the chain as marks, withheld from export in ${moved.marks} mark row(s)`)
@@ -838,7 +840,6 @@ function startProject(project: ProjectMeta): void {
       noteDbError('bookmark-migration', migrateError)
       console.error('[project] bookmark migration failed; the table stays and the next open retries:', migrateError)
     }
-    startProjectResources(project, projectDir, config, opening)
     // Publish the shell identity only after synchronous initialization succeeds.
     writeSpoolIdentity(opening)
     projectRuntime.activate(opening)
