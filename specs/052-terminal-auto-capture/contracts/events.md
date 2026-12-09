@@ -45,6 +45,15 @@ Already emitted. Gains:
 }
 ```
 
+The bash and zsh hooks write the `201` answer of a delivered `command_start`
+(never of `command_end`) to `<redlog dir>/.reply.<shell pid>`. When it starts
+with `{"scope_excluded":"<target>"`, the project's scope explicitly excludes
+that target, and the next prompt prints
+`[redlog] <target> is excluded from this project's scope; the command was still recorded`
+on stderr, once per target, like the "not being recorded" notices. The hook
+accepts only `A-Za-z0-9._:-`, at most 253 characters, and empties the file
+after reading it. Nothing is printed for a command that was spooled or dropped.
+
 ## `command_output` (NEW subtype)
 
 Background output only (FR-007): what a job the command left running printed

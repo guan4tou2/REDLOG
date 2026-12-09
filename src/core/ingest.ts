@@ -58,6 +58,8 @@ export interface LootDetectorLike {
 
 export interface AlertRuntimeLike {
   dispatchTargetHit: (input: { target: string; source: 'shell' | 'dns' | 'http' | 'scanner' | 'agent_tool'; action: string; sourceEventId?: string | null }) => void
+  /** The live scope explicitly excludes this target. */
+  scopeExcludes?: (target: string) => boolean
 }
 
 /** Live byte position of a built-in terminal's .cast, for bracketing a
@@ -148,6 +150,9 @@ export interface IngestResult {
   skipped?: 'paused' | 'dedup' | 'plumbing' | 'unrecorded'
   /** Companion rows written because of this one (pivot, cleanup, loot…). */
   companions: RedLogEvent[]
+  /** A shell `command_start` whose judged target the live scope explicitly
+   *  excludes. For the caller's answer only: not stored, not published. */
+  scopeExcluded?: string
 }
 
 /** Migration-friendly canonical entry point for in-process producers. It has
@@ -418,9 +423,13 @@ export function ingest(input: IngestInput): IngestResult {
   })
 
   // 7. Scope dispatch, after the insert so the violation cites this row.
+  let scopeExcluded: string | undefined
   step('scope dispatch', () => {
     if (alertRuntimeRef) {
       const hit = scopeSignalFor(agentType, data)
+      // `source` is scopeSignalFor's own answer to "was this a shell command":
+      // asking the row's kind again here would be a second place that knows it.
+      if (hit?.source === 'shell' && alertRuntimeRef.scopeExcludes?.(hit.target)) scopeExcluded = hit.target
       // A scope_violation is derived from this row (external-event-policy.ts).
       if (hit) withEntrance(DERIVED, () => alertRuntimeRef!.dispatchTargetHit({ ...hit, sourceEventId: event.id }))
     }
@@ -498,7 +507,7 @@ export function ingest(input: IngestInput): IngestResult {
     }, cred.destHost)
   }
 
-  return { event, companions }
+  return { event, companions, ...(scopeExcluded ? { scopeExcluded } : {}) }
   }
 }
 

@@ -580,7 +580,10 @@ const configApplier = createConfigApplier({
     // producers) needs the loot detector, the alert runtime for scope
     // dispatch, and the cast probe for bracketing built-in-terminal output.
     lootDetector,
-    alertRuntime: { dispatchTargetHit: (input: Parameters<AlertRuntime['dispatchTargetHit']>[0]) => alertRuntime.dispatchTargetHit(input) },
+    alertRuntime: {
+      dispatchTargetHit: (input: Parameters<AlertRuntime['dispatchTargetHit']>[0]) => alertRuntime.dispatchTargetHit(input),
+      scopeExcludes: (target: string) => alertRuntime.scopeExcludes(target)
+    },
     castProbe: getCastPosition
   }),
   configureIngest,

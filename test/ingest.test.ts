@@ -341,6 +341,26 @@ describeDB('ingest', () => {
     expect(fs.readdirSync(path.join(tmpDir, 'http-bodies')).sort()).toEqual(before)
   })
 
+  // D9d: the caller of a shell command_start learns that the live scope
+  // explicitly excludes its target. The verdict is the one ScopePolicy gives
+  // the alert runtime, and it travels on the result only.
+  it('reports a command_start whose target the live scope explicitly excludes', async () => {
+    const { ScopePolicy } = await import('../src/core/alert/policies')
+    const policy = new ScopePolicy()
+    policy.configure({ targets: ['10.0.0.0/24'], excludeTargets: ['10.9.8.7'] })
+    ingestMod.configureIngest({ alertRuntime: { dispatchTargetHit: () => undefined, scopeExcludes: (t) => policy.excludes(t) } })
+    const start = (command: string, terminal: string) =>
+      ingestMod.ingest({ ...base, agentType: 'shell', data: { subtype: 'command_start', command, terminal_id: terminal, pid: 41 } })
+    const excluded = start('curl https://10.9.8.7/x', 't-excluded')
+    expect(excluded.scopeExcluded).toBe('10.9.8.7')
+    expect(JSON.stringify(excluded.event)).not.toContain('scope_excluded')
+    expect(JSON.stringify(excluded.event)).not.toContain('scopeExcluded')
+    expect(start('curl https://10.0.0.5/x', 't-in').scopeExcluded).toBeUndefined()
+    expect(start('curl https://192.0.2.9/x', 't-unlisted').scopeExcluded).toBeUndefined()
+    const end = ingestMod.ingest({ ...base, agentType: 'shell', data: { subtype: 'command_end', command: 'curl https://10.9.8.7/x', terminal_id: 't-excluded', exit_code: 0 } })
+    expect(end.scopeExcluded).toBeUndefined()
+  })
+
   it('a paused recording writes nothing and derives nothing', async () => {
     const { eventBus } = await import('../src/core/event-bus')
     eventBus.pause('api')

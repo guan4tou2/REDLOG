@@ -499,6 +499,13 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         json(res, 409, { error: 'Duplicate event (dedup window)' })
         return
       }
+      // A command that hit a target the scope explicitly excludes: the shell
+      // hook says so at the next prompt. The key comes first (the hook matches
+      // that prefix) and only a host-like value is offered; it is not stored.
+      if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)) {
+        json(res, 201, { scope_excluded: result.scopeExcluded, ...withoutRowId(result.event) })
+        return
+      }
       json(res, 201, withoutRowId(result.event))
       return
     }

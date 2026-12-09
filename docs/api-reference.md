@@ -105,6 +105,8 @@ stamp to pin the engagement.
 
 **Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
 
+The `201` of a shell `command_start` whose target the project's scope explicitly excludes (an `excludeTargets` rule matched) carries one extra key, `scope_excluded`, first in the body: `{"scope_excluded":"<target>", ...event}`. It is only in the response, never stored or published, and only when the target is made of `A-Za-z0-9._:-` (at most 253 characters). Every other answer is unchanged. The bash and zsh hooks use it to print one line at the next prompt.
+
 A `system` producer heartbeat is a narrow exception: `data` must contain only `subtype: "producer_heartbeat"` and a valid `producer` ID; it is not a general external event type.
 
 #### `GET /api/events`

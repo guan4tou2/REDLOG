@@ -272,6 +272,11 @@ export class ScopePolicy implements Policy {
     }
   }
 
+  /** An explicit exclusion rule matches this target, under the scope in force. */
+  excludes(target: string): boolean {
+    return classifyScopeTarget(target, this.cfg, this.indexes).distance === 'excluded'
+  }
+
   evaluate(signal: Signal): Verdict[] {
     if (signal.kind !== 'target_hit') return []
     const verdict = this.classify(signal)

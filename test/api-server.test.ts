@@ -102,6 +102,31 @@ describeDB('api-server', () => {
     expect(await r.json()).toEqual({ error: 'Unknown route: POST /api/session/register' })
   })
 
+  // D9d: the shell hook reads the first bytes of this answer. The key is first
+  // and only on a command_start the live scope explicitly excludes.
+  it('marks the 201 of a command_start that hit an explicitly excluded target', async () => {
+    const { ScopePolicy } = await import('../src/core/alert/policies')
+    const { configureIngest, _resetIngest } = await import('../src/core/ingest')
+    const policy = new ScopePolicy()
+    policy.configure({ targets: ['10.0.0.0/24'], excludeTargets: ['10.9.8.7'] })
+    configureIngest({ alertRuntime: { dispatchTargetHit: () => undefined, scopeExcludes: (t) => policy.excludes(t) } })
+    try {
+      const send = async (data: object) => {
+        const r = await post('/api/events', { agent_type: 'shell', data })
+        expect(r.status).toBe(201)
+        return r.text()
+      }
+      const excluded = await send({ subtype: 'command_start', command: 'curl https://10.9.8.7/x', terminal_id: 'scope-t1', pid: 51 })
+      expect(excluded.startsWith('{"scope_excluded":"10.9.8.7",')).toBe(true)
+      expect(await send({ subtype: 'command_start', command: 'curl https://10.0.0.5/x', terminal_id: 'scope-t2', pid: 52 })).not.toContain('scope_excluded')
+      expect(await send({ subtype: 'command_start', command: 'curl https://192.0.2.9/x', terminal_id: 'scope-t3', pid: 53 })).not.toContain('scope_excluded')
+      expect(await send({ subtype: 'command_end', command: 'curl https://10.9.8.7/x', terminal_id: 'scope-t1', exit_code: 0 })).not.toContain('scope_excluded')
+      const stored = queryEvents({ agentType: 'shell', limit: 50 })
+      expect(stored.length).toBeGreaterThan(0)
+      expect(JSON.stringify(stored)).not.toContain('scope_excluded')
+    } finally { _resetIngest() }
+  })
+
   it('rejects malformed or disallowed events without changing capture health', async () => {
     const capture = async () => (await (await get('/api/capture')).json()).lastDbError
     const before = await capture()

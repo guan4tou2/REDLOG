@@ -702,10 +702,56 @@ _redlog_curl_authed() {
 # built itself is at most a few KB, and gets 1 s; a body the python builder
 # wrote, up to megabytes, keeps 2 s.
 _redlog_post() {
-  _redlog_curl_authed "$2" --noproxy '*' -sf -X POST "http://${_REDLOG_HOST}:$1/api/events" \
-    -H "Content-Type: application/json" \
-    --data-binary @- \
-    --connect-timeout 1 --max-time "${3:-2}" >/dev/null 2>&1
+  # The reply file ($4) is a branch, not `${4:+-o "$4"}`: zsh does not split
+  # that into two words.
+  if [[ -n "${4:-}" ]]; then
+    _redlog_curl_authed "$2" --noproxy '*' -sf -X POST "http://${_REDLOG_HOST}:$1/api/events" \
+      -H "Content-Type: application/json" \
+      --data-binary @- \
+      --connect-timeout 1 --max-time "${3:-2}" -o "$4" >/dev/null 2>&1
+  else
+    _redlog_curl_authed "$2" --noproxy '*' -sf -X POST "http://${_REDLOG_HOST}:$1/api/events" \
+      -H "Content-Type: application/json" \
+      --data-binary @- \
+      --connect-timeout 1 --max-time "${3:-2}" >/dev/null 2>&1
+  fi
+}
+
+# Where a command_start's reply is written: a file in the RedLog directory, so
+# the shell can read it with `read` and start nothing. Native curl on Windows
+# needs the Windows spelling of that directory, as `.curl-auth.$$` does.
+_redlog_reply_path() {
+  local dir="$1"
+  case "${OSTYPE:-}" in
+    cygwin*|msys*|win32*)
+      if [[ -z "${_REDLOG_REPLY_DIR:-}" ]]; then
+        local win
+        win=$(cd "$dir" 2>/dev/null && pwd -W 2>/dev/null) || win=$dir
+        _REDLOG_REPLY_DIR=$win
+      fi
+      _redlog_reply="$_REDLOG_REPLY_DIR/.reply.$$" ;;
+    *) _redlog_reply="$dir/.reply.$$" ;;
+  esac
+}
+
+# A command_start the server answered with `{"scope_excluded":"<target>",...`
+# names a target the project's scope explicitly excludes. Only a plain host-like
+# value is taken: it is printed to the operator's terminal. The file is emptied
+# so a later send cannot be read as this one's answer.
+_redlog_take_scope_reply() {
+  local line="" target
+  { IFS= read -r line <"$1"; } 2>/dev/null
+  # The braces carry the redirection of stderr: written after `> "$1"` on the
+  # same command it would not cover that file failing to open.
+  { : > "$1"; } 2>/dev/null
+  case "$line" in
+    '{"scope_excluded":"'*) ;;
+    *) return 0 ;;
+  esac
+  target=${line#'{"scope_excluded":"'}
+  target=${target%%\"*}
+  [[ -n "$target" && ${#target} -le 253 && "$target" != *[!A-Za-z0-9._:-]* ]] || return 0
+  _REDLOG_SCOPE_EXCLUDED=$target
 }
 
 # A boundary closes the timeline interval when no exit status was observed.
@@ -888,11 +934,14 @@ sys.stdout.write(json.dumps(d))
   # send it — spool. The directory and the file's name are made only then: two
   # processes on every event that is delivered, for a spool it never touches.
   if [[ "$reachable" == 1 ]]; then
+    local _redlog_reply=""
+    [[ "$subtype" == command_start ]] && _redlog_reply_path "$redlog_dir"
     if [[ -n "$payload_file" ]]; then
-      _redlog_post "$port" "$token" < "$payload_file" && delivered=1 || post_rc=$?
+      _redlog_post "$port" "$token" "" "$_redlog_reply" < "$payload_file" && delivered=1 || post_rc=$?
     else
-      _redlog_post "$port" "$token" 1 <<<"$payload" && delivered=1 || post_rc=$?
+      _redlog_post "$port" "$token" 1 "$_redlog_reply" <<<"$payload" && delivered=1 || post_rc=$?
     fi
+    [[ "$delivered" == 1 && -n "$_redlog_reply" ]] && _redlog_take_scope_reply "$_redlog_reply"
   fi
   [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; }
   if [[ "$delivered" != 1 ]]; then
@@ -1103,8 +1152,21 @@ redlog-run() {
 # it, last: a drop said here happened before the project opened.
 _redlog_warn_unsaved() {
   _redlog_warn_dropped "$@"
+  _redlog_warn_scope
   _redlog_announce_adoption
   return 0
+}
+
+# A command that hit a target the scope explicitly excludes was still recorded;
+# the prompt says so once per target.
+_redlog_warn_scope() {
+  [[ -n "${_REDLOG_SCOPE_EXCLUDED:-}" ]] || return 0
+  local target=$_REDLOG_SCOPE_EXCLUDED
+  _REDLOG_SCOPE_EXCLUDED=""
+  _redlog_is_recording || return 0
+  [[ "$target" == "${_REDLOG_SCOPE_TOLD:-}" ]] && return 0
+  _REDLOG_SCOPE_TOLD=$target
+  printf '%s\n' "[redlog] $target is excluded from this project's scope; the command was still recorded" >&2
 }
 
 # The other half of "no project is open … not being recorded": a terminal that
