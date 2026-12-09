@@ -118,10 +118,15 @@ async function restart(): Promise<void> {
     const missing = path.relative(existing, dir)
     watcher = chok.watch(existing, {
       depth: missing ? missing.split(path.sep).length : 0,
-      ignored: (p: string, stats?: { isFile: () => boolean }) => {
+      ignored: (given: string, stats?: { isFile: () => boolean }) => {
+        // chokidar hands this function forward slashes on every platform.
+        // Compared as given, nothing matches `dir` on Windows and the root
+        // itself is refused: the follower would watch nothing and say so
+        // nowhere.
+        const p = path.resolve(given)
         if (p === dir) return false
         if (path.dirname(p) === dir) return stats ? !(stats.isFile() && p.endsWith('.txt')) : false
-        return !dir.startsWith(p + path.sep)
+        return !dir.startsWith(p.endsWith(path.sep) ? p : p + path.sep)
       },
       persistent: true,
       ignoreInitial: true,

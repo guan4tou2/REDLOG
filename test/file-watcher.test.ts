@@ -88,36 +88,42 @@ describe('file-watcher / patterns', () => {
   it('records only what a watch pattern matches, and nothing an ignore pattern does', async () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw-db-'))
     const watchedDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw-glob-')))
+    // A plain path whose name holds what a matcher would read as syntax.
+    const plainDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw (x86) a+b ')))
     try {
       initDB(projectDir)
       const operatorId = ensurePrimaryOperator('fw-op', 'File watcher', generateToken()).id
       fs.mkdirSync(path.join(watchedDir, '.cache', 'node_modules'), { recursive: true })
       fs.mkdirSync(path.join(watchedDir, 'loot'))
       await configureFileWatcher({
-        enabled: true, watchPaths: [path.join(watchedDir, '**', '*.pdf')], ignorePatterns: ['**/skipped/**'],
+        enabled: true, watchPaths: [path.join(watchedDir, '**', '*.pdf'), plainDir],
+        ignorePatterns: ['**/skipped/**'],
         identity: { projectId: 'fw-project', engagementId: 'fw-engagement', operatorId }
       })
       fs.mkdirSync(path.join(watchedDir, 'skipped'))
       fs.writeFileSync(path.join(watchedDir, 'notes.txt'), 'not a pdf')
       fs.writeFileSync(path.join(watchedDir, 'skipped', 'a.pdf'), 'ignored by the setting')
       fs.writeFileSync(path.join(watchedDir, '.cache', 'node_modules', 'b.pdf'), 'ignored by default, under a hidden folder')
-      // Written last: once it is recorded, the three above had their chance.
+      fs.writeFileSync(path.join(plainDir, 'anything.txt'), 'a plain path is watched whole')
+      // Written last: once it is recorded, the ones above had their chance.
       fs.writeFileSync(path.join(watchedDir, 'loot', 'report.pdf'), 'matches')
 
+      const wanted = [path.join(plainDir, 'anything.txt'), path.join(watchedDir, 'loot', 'report.pdf')].sort()
       const recorded = (): string[] => queryEvents({ agentType: 'file_transfer', limit: 20 })
-        .map((event) => path.relative(watchedDir, String(event.data.path)))
+        .map((event) => String(event.data.path)).sort()
       const deadline = Date.now() + 10_000
-      while (!recorded().includes(path.join('loot', 'report.pdf')) && Date.now() < deadline) {
+      while (!wanted.every((p) => recorded().includes(p)) && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
       await new Promise((resolve) => setTimeout(resolve, 700))
-      expect(recorded()).toEqual([path.join('loot', 'report.pdf')])
+      expect(recorded()).toEqual(wanted)
     } finally {
       stopFileWatcher()
       _resetIngest()
       try { closeDB() } catch { /* already closed */ }
       fs.rmSync(projectDir, { recursive: true, force: true })
       fs.rmSync(watchedDir, { recursive: true, force: true })
+      fs.rmSync(plainDir, { recursive: true, force: true })
     }
   }, 15_000)
 })

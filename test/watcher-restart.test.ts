@@ -11,13 +11,16 @@ import path from 'path'
 // firing — duplicate rows while the pack was on, capture after it was off.
 
 const h = vi.hoisted(() => ({
-  watchers: [] as Array<{ open: boolean; handlers: Map<string, Array<(p: string) => void>> }>,
+  watchers: [] as Array<{
+    open: boolean; handlers: Map<string, Array<(p: string) => void>>
+    target: unknown; opts: Record<string, unknown>
+  }>,
   ingested: [] as unknown[]
 }))
 
 vi.mock('chokidar', () => {
-  const watch = (): unknown => {
-    const w = { open: true, handlers: new Map<string, Array<(p: string) => void>>() }
+  const watch = (target: unknown, opts: Record<string, unknown> = {}): unknown => {
+    const w = { open: true, handlers: new Map<string, Array<(p: string) => void>>(), target, opts }
     h.watchers.push(w)
     const api = {
       on(event: string, cb: (p: string) => void) {
@@ -146,6 +149,32 @@ describe('PowerShell transcript follower — restarting', () => {
     ].join('\n'))
     fire('change', file)
     expect(h.ingested).toHaveLength(0)
+  })
+
+  // chokidar 6 reads no patterns, so the follower watches a folder and says
+  // itself what belongs. chokidar asks with forward slashes on every platform;
+  // on Windows that is not the spelling `path.join` gives the directory.
+  it('admits the folders that lead to the transcripts and the .txt files in them, in chokidar\'s spelling', async () => {
+    await pt.configurePowershellTranscript({ enabled: true, ...IDS })
+    const watcher = h.watchers.at(-1)!
+    const ignored = watcher.opts.ignored as (p: string, stats?: { isFile: () => boolean }) => boolean
+    const asked = (...parts: string[]): string => path.join(home, ...parts).split(path.sep).join('/')
+    const file = { isFile: () => true }
+    const folder = { isFile: () => false }
+
+    // The directory does not exist yet, so the watch starts above it.
+    expect(watcher.target).toBe(home)
+    expect(watcher.opts.depth).toBe(2)
+    expect(ignored(asked())).toBe(false)
+    expect(ignored(asked('.redlog'), folder)).toBe(false)
+    expect(ignored(asked('.redlog', 'transcripts'), folder)).toBe(false)
+    expect(ignored(asked('.redlog', 'transcripts', 'session.txt'))).toBe(false)
+    expect(ignored(asked('.redlog', 'transcripts', 'session.txt'), file)).toBe(false)
+
+    expect(ignored(asked('.redlog', 'transcripts', 'notes.log'), file)).toBe(true)
+    expect(ignored(asked('.redlog', 'transcripts', 'older'), folder)).toBe(true)
+    expect(ignored(asked('.redlog', 'api-token'), file)).toBe(true)
+    expect(ignored(asked('Documents'), folder)).toBe(true)
   })
 
   it('keeps one follower when a project with the pack on opens after another', async () => {

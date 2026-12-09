@@ -1,4 +1,4 @@
-import { statSync } from 'fs'
+import { existsSync, statSync } from 'fs'
 import path from 'path'
 import picomatch from 'picomatch'
 import { ingestEvent } from '../../core/ingest'
@@ -72,25 +72,43 @@ function globMatcher(patterns: string[]): (p: string) => boolean {
   return (p) => match(posix(p))
 }
 
+// What makes a watch path a pattern: `*`, a `[…]` class or a `{…}` list. Not a
+// parenthesis and not a lone `?`: chokidar 3 read `C:\Program Files (x86)\x`
+// as a plain path, and so does this.
+const WILDCARD = /\*|\[[^\]]*\]|\{[^}]*\}/
+
+function within(root: string, p: string): boolean {
+  const rel = path.relative(root, p)
+  return rel === '' || !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel))
+}
+
 /** What to hand chokidar, and which of its notifications to keep. A plain path
- *  is watched whole. A pattern is watched from the directory in front of its
- *  first wildcard, and only the paths it matches are recorded. */
+ *  is watched whole, and a path that exists is always plain. A pattern is
+ *  watched from the directory in front of its first wildcard, and only what
+ *  the rest of it matches below that directory is recorded — so nothing in the
+ *  directory's own name is ever read as pattern syntax. */
 function planWatch(entries: string[]): { roots: string[]; admits: (p: string) => boolean } {
   const roots: string[] = []
-  const whole: string[] = []
-  const patterns: string[] = []
+  const filters: Array<(p: string) => boolean> = []
+  let patterns = 0
   for (const entry of entries) {
-    if (!picomatch.scan(posix(entry)).isGlob) { roots.push(entry); whole.push(path.resolve(entry)); continue }
-    const pattern = posix(path.resolve(entry))
-    patterns.push(pattern)
-    roots.push(picomatch.scan(pattern).base || path.parse(path.resolve(entry)).root)
+    const resolved = path.resolve(entry)
+    if (existsSync(entry) || !WILDCARD.test(entry)) {
+      roots.push(entry)
+      filters.push((p) => within(resolved, p))
+      continue
+    }
+    const root = path.parse(resolved).root
+    const parts = resolved.slice(root.length).split(path.sep)
+    const first = parts.findIndex((part) => WILDCARD.test(part))
+    const base = path.join(root, ...parts.slice(0, first))
+    const match = picomatch(parts.slice(first).join('/'), { dot: true })
+    patterns++
+    roots.push(base)
+    filters.push((p) => within(base, p) && match(posix(path.relative(base, p))))
   }
-  if (patterns.length === 0) return { roots, admits: () => true }
-  const matches = globMatcher(patterns)
-  return {
-    roots,
-    admits: (p) => whole.some((root) => p === root || p.startsWith(root + path.sep)) || matches(p)
-  }
+  if (patterns === 0) return { roots, admits: () => true }
+  return { roots, admits: (p) => filters.some((admit) => admit(p)) }
 }
 
 let cfg: FileWatcherConfig = { enabled: false }
