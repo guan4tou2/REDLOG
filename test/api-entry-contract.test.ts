@@ -22,6 +22,11 @@ import os from 'os'
 //   OPTIONS (204) -> GET /api/health (no auth) -> no project (503) ->
 //   Bearer token (401) -> route -> 404 `Unknown route`.
 //   The 20 MiB body cap lives in `readBody`, which each body-reading route calls.
+//   Inside a route that reads a JSON body, `readJsonObject` is the one helper:
+//   it snapshots the engagement, reads the body, answers 409 `engagement
+//   changed; <what> refused` if the project closed or switched meanwhile, and
+//   only then parses (400 for bad JSON or unknown fields). A route cannot read
+//   a JSON body without that recheck.
 //
 // Not repeated here (see test/api-server.test.ts): the pinned-engagement 409
 // before ingest, the `_identity` 409, the in-flight events/marker/
@@ -39,6 +44,7 @@ let LootDetector: typeof import('../src/core/loot-detector').LootDetector
 let getEventCount: typeof import('../src/core/db/events').getEventCount
 let queryEvents: typeof import('../src/core/db/events').queryEvents
 let getChainLength: typeof import('../src/core/evidence-chain').getChainLength
+let eventBus: typeof import('../src/core/event-bus').eventBus
 let dbAvailable = false
 
 // Own HOME before api-server is imported: it resolves ~/.redlog/api-token and
@@ -53,6 +59,7 @@ if (requires('better-sqlite3').ok) {
   initDB = dbMod.initDB
   closeDB = dbMod.closeDB
   api = await import('../src/core/api-server')
+  eventBus = (await import('../src/core/event-bus')).eventBus
   LootDetector = (await import('../src/core/loot-detector')).LootDetector
   getEventCount = (await import('../src/core/db/events')).getEventCount
   queryEvents = (await import('../src/core/db/events')).queryEvents
@@ -664,9 +671,9 @@ describeDB('api entry gate', () => {
   // ── 7. project identity across a body read ──────────────────────────────
   //
   // The body read yields, so a project switch can land between the token being
-  // checked and the write. TODAY three routes recheck afterwards and five other
-  // body-reading routes do not; both halves are pinned, so a refactor that
-  // moves a route across the line has to say so.
+  // checked and the write. Every route that reads its body through
+  // `readJsonObject` rechecks afterwards, so each one is in BOUND below; a new
+  // body-reading route that is not in the table is the thing to look for.
   describe('project switch while a body is being read', () => {
     const BOUND = [
       // No pinned header here: this is the engagement-snapshot clause of the
@@ -674,7 +681,10 @@ describeDB('api entry gate', () => {
       { route: '/api/events', first: '{"agent_type":"shell",', rest: '"data":{"subtype":"session_output","stdout":"inflight-canary"}}' },
       { route: '/api/marker', first: '{"title":', rest: '"inflight marker"}' },
       { route: '/api/sanitize', first: '{"event_ids":', rest: '[],"dry_run":false}' },
-      { route: '/api/terminal/replay', first: '{"eventId":', rest: '"no-such-event"}' }
+      { route: '/api/terminal/replay', first: '{"eventId":', rest: '"no-such-event"}' },
+      { route: '/api/loot/scan', first: '{"text":', rest: '"nothing to find here"}' },
+      { route: '/api/recording', first: '{"action":', rest: '"resume"}' },
+      { route: '/api/http-verify', first: '{"scheme":"https",', rest: '"nonce":"rv-abcdefgh1234"}' }
     ]
 
     it.each(BOUND)('409 and no event writes for $route when the engagement changes', async ({ route, first, rest }) => {
@@ -708,23 +718,20 @@ describeDB('api entry gate', () => {
       expect(r).toBe(409)
     })
 
-    // TODAY: these read a body and then act with no recheck. Each is 2xx or its
-    // own error, never 409, after the engagement has changed under it. This is
-    // the current boundary, not a recommendation; see the report for which of
-    // these write into the project that is open by then.
-    const UNBOUND = [
-      { route: '/api/loot/scan', first: '{"text":', rest: '"nothing to find here"}', status: 200 },
-      { route: '/api/recording', first: '{"action":', rest: '"resume"}', status: 200 },
-      { route: '/api/http-verify', first: '{"scheme":"https",', rest: '"nonce":"rv-abcdefgh1234"}', status: 200 }
-    ]
-
-    it.each(UNBOUND)('$route has no recheck: answers $status, not 409', async ({ route, first, rest, status }) => {
-      const events = getEventCount()
+    // The recording toggle is not an event write, so BOUND's event count cannot
+    // show it: a request that resumed capture of the project open by then
+    // would still leave the count unchanged. Start paused, and a route that
+    // still acted would end the case recording.
+    it.each([
+      ['the engagement changes', () => api.configureApi(SWITCHED), () => api.configureApi(ENGAGEMENT)],
+      ['the project closes', () => api.onApiProjectClose(), () => api.onApiProjectOpen()]
+    ] as const)('/api/recording stays paused when %s during the body read', async (_name, change, restore) => {
+      eventBus.pause('api')
       try {
-        const r = await bodySpanning(port, route, first, rest, () => api.configureApi(SWITCHED))
-        expect(r.status, r.text).toBe(status)
-        expect(getEventCount()).toBe(events)
-      } finally { api.configureApi(ENGAGEMENT) }
+        const r = await bodySpanning(port, '/api/recording', '{"action":', '"resume"}', change)
+        expect(r.status, r.text).toBe(409)
+        expect(eventBus.paused).toBe(true)
+      } finally { restore(); eventBus.resume('api') }
     })
   })
 

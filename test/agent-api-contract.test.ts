@@ -174,8 +174,10 @@ function serverContract(): Route[] {
     const body = n.thenStatement.getText(file)
     const collectFields = (node: ts.Node, sf: ts.SourceFile) => walk(node, p => {
       if (ts.isPropertyAccessExpression(p) && p.expression.getText(sf) === 'body') fields.add(p.name.text)
-      if (ts.isCallExpression(p) && p.expression.getText(sf) === 'readJsonObject' && ts.isArrayLiteralExpression(p.arguments[2])) {
-        for (const field of p.arguments[2].elements) if (ts.isStringLiteral(field)) fields.add(field.text)
+      if (ts.isCallExpression(p) && p.expression.getText(sf) === 'readJsonObject') {
+        // (req, res, what, fields, ...): the field list is the one array argument.
+        const list = p.arguments.find(ts.isArrayLiteralExpression)
+        if (list) for (const field of list.elements) if (ts.isStringLiteral(field)) fields.add(field.text)
       }
       if (ts.isCallExpression(p) && p.expression.getText(sf) === 'url.searchParams.get' && ts.isStringLiteral(p.arguments[0])) fields.add(p.arguments[0].text)
     })
