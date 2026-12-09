@@ -50,7 +50,7 @@
     "chokidar": "^6.0.0",
     "electron-updater": "^6.8.11",
     "js-yaml": "^5.5.0",
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.88.0",
     "node-pty": "^1.1.0",
     "picomatch": "^2.3.2",
     "ws": "^8.23.1"
