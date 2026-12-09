@@ -158,6 +158,19 @@ describe('browser background traffic line on the HTTP page', () => {
     expect(screen.getByRole('dialog').textContent).toContain('httpHistory.backgroundAddEffect')
   })
 
+  it('keeps what adding does, and a failed add, outside the part that scrolls', async () => {
+    const { patch } = mount(hostsReply)
+    patch.mockResolvedValueOnce({ ok: false })
+    await panel()
+    fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    const list = screen.getByTestId('background-hosts-list')
+    expect(list.className).toContain('overflow-y-auto')
+    expect(list.contains(screen.getByRole('checkbox', { name: 'update.example' }))).toBe(true)
+    expect(list.contains(screen.getByText('httpHistory.backgroundAddEffect'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
+    expect(list.contains(await screen.findByRole('alert'))).toBe(false)
+  })
+
   it('reads when the page is shown, not while it is kept in the background', async () => {
     const { queryBackgroundHosts } = mount(hostsReply)
     const { HttpHistoryPanel } = await import('../src/renderer/src/components/HttpHistoryPanel')

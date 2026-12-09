@@ -71,21 +71,23 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
   return (
     <Modal open onClose={onClose} label={t('httpHistory.backgroundListTitle')} testId="background-hosts-dialog"
       panelClassName="bg-redlog-surface border border-redlog-border rounded-xl shadow-2xl max-w-md w-full max-h-[80vh] min-h-0 flex flex-col overflow-hidden">
-      <div className="min-h-0 overflow-y-auto px-5 py-4">
-        <h3 className="mb-2 text-sm font-semibold text-redlog-text">{t('httpHistory.backgroundListTitle')}</h3>
-        <ul>
-          {hosts.map(({ host, requests }) => (
-            <HostChoice key={host} host={host} requests={requests} checked={!unchecked.has(host)} onToggle={toggle} t={t} />
-          ))}
-        </ul>
-        <p className="mt-2 text-xs text-redlog-text-dim">{t('httpHistory.backgroundAddEffect')}</p>
+      <h3 className="shrink-0 px-5 pt-4 pb-2 text-sm font-semibold text-redlog-text">{t('httpHistory.backgroundListTitle')}</h3>
+      {/* Only the list scrolls. What adding does stays beside the button that
+          does it: with two dozen hosts it used to sit below the fold. */}
+      <ul data-testid="background-hosts-list" className="min-h-0 overflow-y-auto px-5">
+        {hosts.map(({ host, requests }) => (
+          <HostChoice key={host} host={host} requests={requests} checked={!unchecked.has(host)} onToggle={toggle} t={t} />
+        ))}
+      </ul>
+      <div className="shrink-0 px-5 py-3 border-t border-redlog-border">
+        <p className="text-xs text-redlog-text-dim">{t('httpHistory.backgroundAddEffect')}</p>
         {failed && <p role="alert" className="mt-2 text-xs text-red-300">{t('httpHistory.backgroundAddFailed')}</p>}
-      </div>
-      <div className="shrink-0 flex flex-wrap justify-end gap-2 px-5 py-3 border-t border-redlog-border">
-        <Button level="secondary" onClick={onClose}>{t('common.cancel')}</Button>
-        <Button level="primary" disabled={chosen.length === 0 || busy} onClick={() => { void add() }}>
-          {t('httpHistory.backgroundAdd')}
-        </Button>
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          <Button level="secondary" onClick={onClose}>{t('common.cancel')}</Button>
+          <Button level="primary" disabled={chosen.length === 0 || busy} onClick={() => { void add() }}>
+            {t('httpHistory.backgroundAdd')}
+          </Button>
+        </div>
       </div>
     </Modal>
   )
