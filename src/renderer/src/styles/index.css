@@ -226,17 +226,12 @@
   /* ── Animations ─────────────────────────────────────────────────────── */
   --animate-pulse-slow: pulse 3s ease-in-out infinite;
   --animate-toast-in: toastIn 0.25s ease-out;
-  --animate-blink-rec: blinkRec 1s step-end infinite;
   --animate-spin-slow: spin 2s linear infinite;
 }
 
 @keyframes toastIn {
   0% { opacity: 0; transform: translateX(16px); }
   100% { opacity: 1; transform: translateX(0); }
-}
-@keyframes blinkRec {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
 }
 
 /* ─── App-wide base styles ────────────────────────────────────────────── */
