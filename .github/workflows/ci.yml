@@ -233,7 +233,49 @@ jobs:
           bash scripts/ci-apt-install.sh \
             libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 \
             libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
-            libgtk-3-0 libasound2t64 xvfb zsh fonts-noto-cjk
+            libgtk-3-0 libasound2t64 xvfb zsh fontconfig
+
+      - name: Restore the CJK font
+        # fonts-noto-cjk is the one large archive this job downloads, and the
+        # download is what stalled: the step above failed a shard on it and
+        # passed on a re-run. The package's files are kept in the Actions cache
+        # as one tar and unpacked where apt would have put them, so a run with
+        # a cache hit asks the mirror for nothing of it. A cache saved on a PR
+        # is that PR's alone; the one every branch reads is saved by a run on
+        # main. Raise the `v1` to throw the saved copy away.
+        id: cjk-font
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/redlog-ci/fonts-noto-cjk.tar
+          key: fonts-noto-cjk-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Install the CJK font
+        # A miss installs the package the bounded way and saves what it
+        # installed; a hit unpacks the saved copy. Either way the last line
+        # asks fontconfig, which is what Electron asks: a cache that restored
+        # nothing fails here, by name, and not as a zh-TW spec measuring boxes.
+        timeout-minutes: 10
+        env:
+          CACHE_HIT: ${{ steps.cjk-font.outputs.cache-hit }}
+        run: |
+          set -eu
+          tarball="$HOME/.cache/redlog-ci/fonts-noto-cjk.tar"
+          if [ "$CACHE_HIT" = "true" ] && [ -s "$tarball" ]; then
+            sudo tar -xf "$tarball" -C /
+          else
+            bash scripts/ci-apt-install.sh fonts-noto-cjk
+            mkdir -p "$(dirname "$tarball")"
+            dpkg -L fonts-noto-cjk | while IFS= read -r path; do
+              if [ -f "$path" ] || [ -L "$path" ]; then printf '%s\n' "${path#/}"; fi
+            done > "$RUNNER_TEMP/cjk-font-files.txt"
+            tar -cf "$tarball" -C / -T "$RUNNER_TEMP/cjk-font-files.txt"
+          fi
+          fc-cache -f
+          fc-list > "$RUNNER_TEMP/fc-list.txt"
+          if ! grep -q 'NotoSansCJK' "$RUNNER_TEMP/fc-list.txt"; then
+            echo "::error::fontconfig lists no Noto Sans CJK face after the font step"
+            exit 1
+          fi
 
       - name: Install mitmproxy
         # The real-source acceptance specs (capture-gap-acceptance,
