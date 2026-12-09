@@ -467,6 +467,11 @@ def main():
         except Exception as exc:
             report["close_error"] = str(exc)
         report["transcript"] = strip_ansi("".join(session.transcript))
+        # The relay is started with `--owner <this pid>`, so a caller can ask
+        # afterwards whether any relay of this shell outlived it.
+        proc = getattr(session, "proc", None)
+        if proc is not None:
+            report["shell_pid"] = proc.pid
     json.dump(report, sys.stdout)
 
 
