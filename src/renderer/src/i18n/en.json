@@ -416,6 +416,7 @@
   "eventTitle.chainSampleBroken": "Chain spot-check failed",
   "eventTitle.cleanup": "⚠ Cleanup [{{tool}}] {{rest}}",
   "eventTitle.commandInterrupted": "$ command interrupted: recording ended without its result",
+  "eventTitle.commandResultUnseen": "$ command result not seen: PROMPT_COMMAND was replaced",
   "eventTitle.configChanged": "Config changed",
   "eventTitle.connectionCaptureOn": "⇄ Connection capture on — established connections only, no SYN scans",
   "eventTitle.connectionClosed": "closed",

@@ -152,6 +152,23 @@ describe('project recording rotation without killing the pane', () => {
     expect(rows().filter(row => row.data.subtype === 'session_start').every(row => row.data.rotationPaneCount === 10)).toBe(true)
   })
 
+  // A boundary from the shell hook (its PROMPT_COMMAND was replaced, or the
+  // shell is leaving through `exec`) closes the command as an end does. It used
+  // to leave the command pending, and closing the pane then wrote a second
+  // boundary for the same command (review of #36, 2026-12-10).
+  it('closes a command on the hook\'s own boundary, once, under the recording it began in', () => {
+    spawnTerminal('pane', 80, 24)
+    command('command_start', 'unseen')
+    ingestEvent('shell', { source: 'builtin-terminal', terminalId: 'pane', subtype: 'command_boundary', command_id: 'unseen', reason: 'prompt-command-replaced' },
+      { engagementId: 'A', operatorId: 'operator' })
+    fake.panes[0].exit(0)
+    const boundaries = rows().filter(row => row.data.subtype === 'command_boundary')
+    expect(boundaries.map(row => row.data.reason)).toEqual(['prompt-command-replaced'])
+    // Orphan recovery matches a close by recording, so the hook's row has to name it.
+    expect(boundaries[0].data.recordingId).toBe(rows().find(row => row.data.subtype === 'command_start')!.data.recordingId)
+    expect(boundaries[0].data.recordingId).toBeTruthy()
+  })
+
   it('recovers each orphan once by its local start, even when the same pane had completed segments', () => {
     spawnTerminal('pane', 80, 24); detachTerminalRecordings()
     const orphan = ingestEvent('shell', { subtype: 'session_start', source: 'builtin-terminal', terminalId: 'pane', recordingId: 'orphan-segment' }, { engagementId: 'A', operatorId: 'operator' })!

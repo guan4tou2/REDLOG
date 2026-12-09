@@ -43,6 +43,13 @@ describe('a terminal recording the app never closed', () => {
       .toBe('$ command interrupted: recording ended without its result')
   })
 
+  // The shell went on recording; only this command's result went unseen.
+  // "Recording ended" would be false (#36, ruling 55).
+  it('does not call a result the hook did not see an interruption', () => {
+    expect(eventTitle(shell({ subtype: 'command_boundary', source: 'builtin-terminal', reason: 'prompt-command-replaced', command_id: 'c1' })))
+      .toBe('$ command result not seen: PROMPT_COMMAND was replaced')
+  })
+
   it('still reads a normal close as closed', () => {
     expect(eventTitle(shell({ subtype: 'session_end', source: 'builtin-terminal', reason: 'shell-exited', exitCode: 0 }))).toBe('▪ terminal closed (exit 0)')
   })
