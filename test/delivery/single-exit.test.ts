@@ -560,7 +560,11 @@ const READERS: Record<string, ReaderEntry> = {
   },
   'src/main/services/query-worker.ts': {
     role: 'operator',
-    why: 'computes the Targets page rollup over the open project on a read-only connection'
+    why: 'computes the Targets page rollup and the HTTP page\'s background-host list over the open project on a read-only connection'
+  },
+  'src/core/http-browser-own.ts': {
+    role: 'operator',
+    why: 'the HTTP page\'s background-traffic line: reads each stored request\'s host and request headers and answers host names with counts (http:backgroundHosts), for the operator to mark non-work'
   },
   'src/main/ipc/markers.ts': {
     role: 'operator',
@@ -1290,6 +1294,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:setNote': 'operator',
   'events:sourceSessions': 'operator',
   'events:toolCounterparts': 'operator',
+  'http:backgroundHosts': 'operator',
   'httpBody:read': 'operator',
   'marker:amendments': 'operator',
   'pivots:getActive': 'operator',

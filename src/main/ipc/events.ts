@@ -19,6 +19,7 @@ import {
   type RedLogEvent, type EventTierFilter, type EventFilter, type EventQueryOptions
 } from '../../core/db/events'
 import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/config'
+import { classifyScope, isPersonalDomain } from '../../core/scope-evaluator'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { attributionStats } from '../../core/socket-attribution'
@@ -28,11 +29,15 @@ import { httpBodyIndexProgress } from '../../core/http-body-index'
 export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:commandEvidence', () =>
     ctx.getActiveProject() ? commandEvidence() : { builtin: false, external: false })
+  // The one read of the open project's scope for every handler below.
+  const activeScope = (): ReturnType<typeof snapshotScope> | null => {
+    const project = ctx.getActiveProject()
+    return project ? snapshotScope(loadConfig(getProjectPath(project))) : null
+  }
   const withActiveScope = <T extends Pick<EventFilter, 'inScopeOnly' | 'hidePersonal'>>(opts: T): T => {
     if (!opts.inScopeOnly && !opts.hidePersonal) return opts
-    const project = ctx.getActiveProject()
-    if (!project) return opts
-    const scope = snapshotScope(loadConfig(getProjectPath(project)))
+    const scope = activeScope()
+    if (!scope) return opts
     return {
       ...opts,
       scope: { targets: scope.targets, excludeTargets: scope.excludeTargets },
@@ -167,6 +172,25 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
 
   ipcMain.handle('events:aggregateTargets', () =>
     ctx.getActiveProject() ? ctx.readTargetAggregates() : [])
+
+  // Hosts that only the operator's browser asked for on its own, minus what the
+  // active scope already settles. Never throws: the page shows nothing on `ok: false`.
+  ipcMain.handle('http:backgroundHosts', async () => {
+    const project = ctx.getActiveProject()
+    if (!project) return { ok: false as const }
+    try {
+      const candidates = await ctx.readBrowserOwnHosts()
+      const scope = ctx.getActiveProject() === project ? activeScope() : null
+      if (!scope) return { ok: false as const }
+      const policy = { targets: scope.targets, excludeTargets: scope.excludeTargets }
+      const personal = { ...policy, personalDomains: personalDomainsForScope(scope) }
+      const hosts = candidates.filter(({ host }) => {
+        const status = classifyScope(host, policy).status
+        return status !== 'in-scope' && status !== 'excluded' && !isPersonalDomain(host, personal)
+      })
+      return { ok: true as const, hosts, requests: hosts.reduce((sum, h) => sum + h.requests, 0) }
+    } catch { return { ok: false as const } }
+  })
 
   ipcMain.handle('events:queryScreenshotPage', (_e, opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
     ctx.getActiveProject()

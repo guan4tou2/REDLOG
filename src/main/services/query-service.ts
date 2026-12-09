@@ -1,12 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import type { TargetAggregate } from '../../core/db/event-aggregates'
 import type { ProjectionStatus, QueryLane, ReadFailure, ReadRequest, ReadResult } from '../../core/read-contract'
-import { AGGREGATE_TARGETS, type QueryOpen, type QueryCommand, type QueryReply } from './query-protocol'
+import { QUERY_LANE, type QueryOpen, type QueryCommand, type QueryKind, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
-type Result = ReadResult<TargetAggregate[]>
-type Pending = { request: ReadRequest; resolve: (result: Result) => void }
+type Pending = { request: ReadRequest; resolve: (result: QueryResult) => void }
 type Lane = {
   worker: Worker | null
   queue: Pending[]
@@ -91,12 +89,16 @@ export class ProjectQueryService {
     return this.closing
   }
 
-  query(input: Omit<ReadRequest, 'id'>): Promise<Result> {
+  query<K extends QueryKind>(input: Omit<ReadRequest, 'id' | 'kind'> & { kind: K }): Promise<ReadResult<QueryValues[K]>> {
+    return this.dispatch(input) as Promise<ReadResult<QueryValues[K]>>
+  }
+
+  private dispatch(input: Omit<ReadRequest, 'id'>): Promise<QueryResult> {
     const open = this.open
     if (!open || open.signal.aborted || input.generation !== open.context.generation) {
       return Promise.resolve({ ok: false, error: 'project-changed' })
     }
-    if (input.kind !== AGGREGATE_TARGETS.kind || input.lane !== AGGREGATE_TARGETS.lane ||
+    if (!Object.hasOwn(QUERY_LANE, input.kind) || input.lane !== QUERY_LANE[input.kind as QueryKind] ||
       input.params !== null || input.minSeq !== 0) {
       return Promise.resolve({ ok: false, error: 'bad-request' })
     }

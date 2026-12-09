@@ -60,7 +60,7 @@ import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApi
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { runExportTask } from './services/export-runner'
 import { ProjectQueryService } from './services/query-service'
-import { AGGREGATE_TARGETS } from './services/query-protocol'
+import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from './services/query-protocol'
 import {
   killAllTerminals, detachTerminalRecordings, resumeTerminalRecordings, setTerminalWindow, configureTerminal, configureTerminalProxy, recoverOrphanSessions, discoverShells,
   getCastPosition, listTerminals, countProxiedTerminals
@@ -1520,6 +1520,14 @@ app.whenReady().then(() => {
       const open = projectRuntime.current()
       if (!open) return []
       const result = await projectQueries.query({ ...AGGREGATE_TARGETS, generation: open.generation, params: null, minSeq: 0 })
+      if (!result.ok) throw new Error(result.error)
+      if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
+      return result.value
+    },
+    readBrowserOwnHosts: async () => {
+      const open = projectRuntime.current()
+      if (!open) return []
+      const result = await projectQueries.query({ ...BROWSER_OWN_HOSTS, generation: open.generation, params: null, minSeq: 0, supersedes: BROWSER_OWN_HOSTS.kind })
       if (!result.ok) throw new Error(result.error)
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value

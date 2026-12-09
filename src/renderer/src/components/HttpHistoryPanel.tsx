@@ -19,6 +19,7 @@ import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice'
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { BackgroundHostsNotice } from './BackgroundHostsNotice'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
 const HTTP_FLOW_AGENT_TYPE = 'scanner'
@@ -441,6 +442,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
             {t('httpHistory.loadMore')}
           </Button>
         )}
+        <BackgroundHostsNotice scopePolicyKey={scopePolicyKey} active={active} />
         {loadError && (
           <span data-testid="http-load-error" role="alert" className="min-w-0 break-words text-xs text-red-300">
             {t('httpHistory.loadFailed')}{' '}
