@@ -17,6 +17,7 @@ export interface IpcContext {
   getOverlayWindow: () => BrowserWindow | null
   getCurrentEngagementId: () => string | null
   readTargetAggregates: () => Promise<TargetAggregate[]>
+  readBrowserOwnHosts: () => Promise<Array<{ host: string; requests: number }>>
   getCurrentOperatorId: () => string | null
   /** The operator's selected target of the open project, from the applied
    *  config; null when none is selected or no config is applied to it. */

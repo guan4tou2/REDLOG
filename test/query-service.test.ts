@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bindDBEngagement, closeDB, getDB, initDB } from '../src/core/db/index'
 import { aggregateTargets } from '../src/core/db/event-aggregates'
 import { ProjectQueryService } from '../src/main/services/query-service'
-import { AGGREGATE_TARGETS } from '../src/main/services/query-protocol'
+import { browserOwnHostCandidates } from '../src/core/http-browser-own'
+import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from '../src/main/services/query-protocol'
 import { registerEventsIpc } from '../src/main/ipc/events'
 import type { IpcContext } from '../src/main/ipc/types'
 import { insertFixtureRow } from './helpers/timeline-query-fixture'
@@ -54,6 +55,24 @@ requires('better-sqlite3').describe('project query service using the built worke
       asOf: { seq: 0, chainedMaxRowId: 1, loggedMaxRowId: 2 }, completeness: { kind: 'complete' }
     })
     await vi.waitFor(() => expect(service.health().status).toBe('ready'), { timeout: 5000 })
+  })
+
+  it('answers the browser-own hosts kind from the worker and keeps both kinds on the heavy lane', async () => {
+    insertFixtureRow({
+      id: 'req', table: 'events_logged', timestamp: 10, agentType: 'scanner', subtype: 'http_request_start',
+      operatorId: 'test-operator', targetId: 'bg.example',
+      data: { host: 'bg.example', request_headers: [['User-Agent', 'Mozilla/5.0 x']] }
+    })
+    open(1, new AbortController().signal)
+    const hosts = service.query({ ...BROWSER_OWN_HOSTS, params: null, minSeq: 0, generation: 1 })
+    expect(await hosts).toMatchObject({ ok: true, value: browserOwnHostCandidates() })
+    expect(browserOwnHostCandidates()).toEqual([{ host: 'bg.example', requests: 1 }])
+    expect(await service.query({ ...BROWSER_OWN_HOSTS, generation: 1, lane: 'interactive', params: null, minSeq: 0 }))
+      .toEqual({ ok: false, error: 'bad-request' })
+    expect(await service.query({ ...BROWSER_OWN_HOSTS, generation: 1, params: null, minSeq: 1 }))
+      .toEqual({ ok: false, error: 'bad-request' })
+    expect(await service.query({ kind: 'nope' as never, lane: 'heavy', generation: 1, params: null, minSeq: 0 }))
+      .toEqual({ ok: false, error: 'bad-request' })
   })
 
   it('refuses an old generation before dispatch and settles the first A when A reopens', async () => {

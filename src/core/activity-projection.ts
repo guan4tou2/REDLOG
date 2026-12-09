@@ -10,7 +10,7 @@ const TOOLS = new Set(['tool_call', 'tool_result', 'tool_interrupted'])
 // `ws_message`, not the addon's hook name `websocket_message`; nothing writes a
 // `websocket_start` (hooks/mitmproxy-addon.py).
 export const HTTP = new Set(['http_request_start', 'http_response', 'http_response_chunk', 'http_error', 'ws_message', 'websocket_end'])
-const HTTP_AGENT = 'scanner'
+export const HTTP_AGENT = 'scanner'
 const MESSAGES = new Set(['user_message', 'assistant_message', 'thinking', 'compact_summary', 'away_summary'])
 
 /** Derived identity only. Payload text, target, time, query, page and pairing state

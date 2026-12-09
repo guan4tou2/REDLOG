@@ -26,6 +26,7 @@ interface Allowed { file: string; snippet: string; kind: Kind }
 const C = 'src/renderer/src/components/'
 const ALLOWED: Allowed[] = [
   { file: 'src/renderer/src/lib/pageLayout.ts', snippet: "PROSE_WIDTH = 'max-w-[72ch]'", kind: 'prose-token' },
+  { file: C + 'BackgroundHostsNotice.tsx', snippet: 'shadow-2xl max-w-md w-full max-h-[80vh]', kind: 'dialog' },
   { file: C + 'CommandPalette.tsx', snippet: 'w-full max-w-xl mx-4', kind: 'dialog' },
   { file: C + 'ConfirmDialog.tsx', snippet: 'max-w-sm w-full max-h-full', kind: 'dialog' },
   { file: C + 'CreateProjectModal.tsx', snippet: 'panelClassName="w-full max-w-xl m-4', kind: 'dialog' },

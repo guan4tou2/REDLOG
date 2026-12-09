@@ -266,6 +266,7 @@ interface RedLogAPI {
     /** §9/§14-4c: per-target counts + first/last-seen, aggregated in SQL over
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */
     aggregateTargets: () => Promise<import('../../core/db/events').TargetAggregate[]>
+    queryBackgroundHosts: () => Promise<import('../../core/http-browser-own').BackgroundHostsReply>
     queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) => Promise<{
       items: RedLogEvent[]
       hasMore: boolean
