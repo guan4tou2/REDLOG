@@ -27,13 +27,23 @@ interface Scenario {
   /** Shell command that writes the reply file's content (run before the shell starts). */
   reply: string
   commands: string[]
+  /** Shell lines run before the shell under test starts. */
+  env?: string
 }
 
-interface Outcome { transcript: string; calls: string[]; raw: string }
+interface Outcome {
+  transcript: string
+  calls: string[]
+  /** Spooled files that hold a command_start, and a command_end. */
+  spooledStarts: number
+  spooledEnds: number
+  raw: string
+}
 
 const line = (t: string): string => `[redlog] ${t} is excluded from this project's scope; the command was still recorded`
-const reply = (t: string): string => `printf '%s\\n' '{"scope_excluded":"${t}","id":"x"}' > "$RCF.reply"`
-const plain = `printf '%s\\n' '{"id":"x"}' > "$RCF.reply"`
+// No trailing newline: RedLog's own answer has none.
+const reply = (t: string): string => `printf '%s' '{"scope_excluded":"${t}","id":"x"}' > "$RCF.reply"`
+const plain = `printf '%s' '{"id":"x"}' > "$RCF.reply"`
 
 function script(s: Scenario): string {
   const shellRun = s.shell === 'zsh'
@@ -71,6 +81,7 @@ FAKE
 chmod +x "$work/bin/curl"
 export PATH="$work/bin:$PATH"
 unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_TERMINAL REDLOG_TERMINAL_ID REDLOG_PAYLOAD_BUILDER
+${s.env ?? ''}
 printf '%s\\n' 'unsetopt BG_NICE 2>/dev/null' 'PS1=' 'source "${hookDir()}/shell-zsh-hook.zsh"' > "$ZDOTDIR/.zshrc"
 printf '%s\\n' 'PS1=' 'source "${hookDir()}/shell-bash-hook.sh"' > "$work/bashrc"
 cat > "$work/cmds" <<'CMDS'
@@ -79,6 +90,9 @@ CMDS
 ${shellRun}
 echo '@@OUT'; cat "$work/out"
 echo '@@CALLS'; cat "$RCF.calls" 2>/dev/null
+echo '@@SPOOL'
+grep -l command_start "$HOME/.redlog/pending/"* 2>/dev/null | wc -l
+grep -l command_end "$HOME/.redlog/pending/"* 2>/dev/null | wc -l
 `
 }
 
@@ -88,9 +102,13 @@ async function run(s: Scenario): Promise<Outcome> {
   const at = out.indexOf('@@OUT\n')
   expect(at, `harness did not finish: ${r.stderr.slice(0, 400)}`).toBeGreaterThanOrEqual(0)
   const end = out.indexOf('@@CALLS\n')
+  const spool = out.indexOf('@@SPOOL\n')
+  const counts = out.slice(spool + 8).split('\n').map((l) => Number(l.trim()))
   return {
     transcript: out.slice(at + 6, end),
-    calls: out.slice(end + 8).split('\n').filter(Boolean),
+    calls: out.slice(end + 8, spool).split('\n').filter(Boolean),
+    spooledStarts: counts[0],
+    spooledEnds: counts[1],
     raw: out + r.stderr
   }
 }
@@ -100,10 +118,12 @@ const count = (text: string, needle: string): number => text.split(needle).lengt
 describeShell('a terminal says when a command hit a target the scope excludes', () => {
   for (const shell of ['zsh', 'bash'] as const) {
     describe(shell, () => {
-      it('says it once, after the command, then again only for a different target', async () => {
+      it('says each target once in a shell, after the command that hit it', async () => {
+        // cmd-d is answered 10.9.8.8 and puts the first target back for cmd-e:
+        // a target already said stays said, with another one in between.
         const o = await run({
           shell, curl: 0, reply: reply('10.9.8.7'),
-          commands: ['echo cmd-a', 'echo cmd-b', `${reply('10.9.8.8')}; echo cmd-c`, 'echo cmd-d', 'echo cmd-e']
+          commands: ['echo cmd-a', 'echo cmd-b', `${reply('10.9.8.8')}; echo cmd-c`, `${reply('10.9.8.7')}; echo cmd-d`, 'echo cmd-e', 'echo cmd-f']
         })
         expect(count(o.transcript, line('10.9.8.7')), o.raw).toBe(1)
         expect(count(o.transcript, line('10.9.8.8')), o.raw).toBe(1)
@@ -143,6 +163,37 @@ describeShell('a terminal says when a command hit a target the scope excludes', 
         })
         expect(o.calls.length, 'the sender never tried').toBeGreaterThan(0)
         expect(o.transcript, o.raw).not.toContain('excluded from this project')
+      }, 90_000)
+
+      it('says it when the python builder wrote the event', async () => {
+        const o = await run({
+          shell, curl: 0, reply: reply('10.9.8.7'), env: 'export REDLOG_PAYLOAD_BUILDER=python',
+          commands: ['echo cmd-a', 'echo cmd-b']
+        })
+        expect(count(o.transcript, line('10.9.8.7')), o.raw).toBe(1)
+        expect(o.spooledStarts + o.spooledEnds, o.raw).toBe(0)
+      }, 90_000)
+
+      it('empties the reply file under noclobber', async () => {
+        // The answer is the stored event, the command's text included. `>`
+        // refuses an existing file under noclobber and would leave it there.
+        const o = await run({
+          shell, curl: 0, reply: reply('10.9.8.7'),
+          commands: ['set -C', 'echo cmd-a', 'echo "size=$(wc -c < "$HOME/.redlog/.reply.$$" | tr -d " ")"']
+        })
+        expect(o.transcript, o.raw).toContain('size=0')
+        expect(count(o.transcript, line('10.9.8.7')), o.raw).toBe(1)
+      }, 90_000)
+
+      it('a reply file curl could not write does not spool the stored command_start', async () => {
+        // curl exits 23 only once the body arrives, and RedLog sends the body
+        // after the row is committed: spooling it would store it twice. A
+        // command_end asks for no reply file, so its 23 is an ordinary failure
+        // and is spooled: the comparison that shows the spool was working.
+        const o = await run({ shell, curl: 23, reply: plain, commands: ['echo cmd-a', 'echo cmd-b'] })
+        expect(o.calls.filter((c) => c.startsWith('command_start ')).length, o.raw).toBeGreaterThan(0)
+        expect(o.spooledStarts, o.raw).toBe(0)
+        expect(o.spooledEnds, o.raw).toBeGreaterThan(0)
       }, 90_000)
 
       it('only command_start asks for a reply file', async () => {

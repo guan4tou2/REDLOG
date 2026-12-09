@@ -124,6 +124,16 @@ describeDB('api-server', () => {
       const stored = queryEvents({ agentType: 'shell', limit: 50 })
       expect(stored.length).toBeGreaterThan(0)
       expect(JSON.stringify(stored)).not.toContain('scope_excluded')
+
+      // The hook prints the value in the operator's terminal, so the server
+      // offers only a host-like one, whatever the scope says about it. The
+      // target here is the client's own `detectedTarget`: the command names no
+      // host, so ingest leaves it as sent.
+      configureIngest({ alertRuntime: { dispatchTargetHit: () => undefined, scopeExcludes: () => true } })
+      const plain = await send({ subtype: 'command_start', command: 'true', detectedTarget: 'host.example', terminal_id: 'scope-t4', pid: 54 })
+      expect(plain.startsWith('{"scope_excluded":"host.example",')).toBe(true)
+      const odd = await send({ subtype: 'command_start', command: 'false', detectedTarget: 'host example\u001b[31m', terminal_id: 'scope-t5', pid: 55 })
+      expect(odd).not.toContain('scope_excluded')
     } finally { _resetIngest() }
   })
 

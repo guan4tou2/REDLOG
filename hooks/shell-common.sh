@@ -16,6 +16,13 @@ _REDLOG_TOLD_REASON=""
 # Set when a terminal that loaded with no project open first sees one; cleared
 # once the prompt has said so. See `_redlog_announce_adoption`.
 _REDLOG_ADOPTED=""
+# A target the scope explicitly excludes, named by the answer to the last
+# command_start; cleared once the prompt has said so. `_REDLOG_SCOPE_TOLD` is
+# the targets already said in this shell, each between spaces.
+# See `_redlog_warn_scope`.
+_REDLOG_SCOPE_EXCLUDED=""
+_REDLOG_SCOPE_TOLD=" "
+_REDLOG_REPLY_DIR=""
 # Results that helpers on the per-command path leave in a variable instead of
 # printing, because capturing output is a fork. Made here, at load, so zsh's
 # WARN_CREATE_GLOBAL has nothing to say when a function first assigns them.
@@ -725,9 +732,15 @@ _redlog_reply_path() {
   case "${OSTYPE:-}" in
     cygwin*|msys*|win32*)
       if [[ -z "${_REDLOG_REPLY_DIR:-}" ]]; then
-        local win
-        win=$(cd "$dir" 2>/dev/null && pwd -W 2>/dev/null) || win=$dir
-        _REDLOG_REPLY_DIR=$win
+        # `.curl-auth.$$` lives in the same directory; when a send has already
+        # resolved it, that answer is reused and no subshell is started.
+        if [[ -n "${_REDLOG_CURL_CONF:-}" ]]; then
+          _REDLOG_REPLY_DIR=${_REDLOG_CURL_CONF%/*}
+        else
+          local win
+          win=$(cd "$dir" 2>/dev/null && pwd -W 2>/dev/null) || win=$dir
+          _REDLOG_REPLY_DIR=$win
+        fi
       fi
       _redlog_reply="$_REDLOG_REPLY_DIR/.reply.$$" ;;
     *) _redlog_reply="$dir/.reply.$$" ;;
@@ -740,10 +753,19 @@ _redlog_reply_path() {
 # so a later send cannot be read as this one's answer.
 _redlog_take_scope_reply() {
   local line="" target
-  { IFS= read -r line <"$1"; } 2>/dev/null
-  # The braces carry the redirection of stderr: written after `> "$1"` on the
-  # same command it would not cover that file failing to open.
-  { : > "$1"; } 2>/dev/null
+  # Only the head is read. The answer is the whole stored event, and a pasted
+  # script makes it megabytes: reading the line cost zsh 400 ms per MB at the
+  # prompt. The key, a 253-character value and its quote fit in 300.
+  if [[ -n "${ZSH_VERSION:-}" ]]; then
+    { IFS= read -r -k 300 -u 0 line <"$1"; } 2>/dev/null
+  else
+    { IFS= read -r -n 300 line <"$1"; } 2>/dev/null
+  fi
+  # `>|`, because under noclobber `>` refuses a file that exists and the event
+  # (the command's text) would stay on disk. The braces carry the redirection
+  # of stderr: after `>| "$1"` on the same command it would not cover that file
+  # failing to open.
+  { : >| "$1"; } 2>/dev/null
   case "$line" in
     '{"scope_excluded":"'*) ;;
     *) return 0 ;;
@@ -941,7 +963,16 @@ sys.stdout.write(json.dumps(d))
     else
       _redlog_post "$port" "$token" 1 "$_redlog_reply" <<<"$payload" && delivered=1 || post_rc=$?
     fi
-    [[ "$delivered" == 1 && -n "$_redlog_reply" ]] && _redlog_take_scope_reply "$_redlog_reply"
+    # curl exits 23 when it cannot write the reply file. It opens that file
+    # only once the body arrives, and RedLog writes the body only after the
+    # row is committed (`-f` has already ruled out an HTTP error): the event
+    # is stored. Spooling it would store it a second time at the next replay.
+    if [[ -n "$_redlog_reply" && "$post_rc" == 23 ]]; then
+      delivered=1
+      post_rc=0
+    elif [[ "$delivered" == 1 && -n "$_redlog_reply" ]]; then
+      _redlog_take_scope_reply "$_redlog_reply"
+    fi
   fi
   [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; }
   if [[ "$delivered" != 1 ]]; then
@@ -1164,8 +1195,11 @@ _redlog_warn_scope() {
   local target=$_REDLOG_SCOPE_EXCLUDED
   _REDLOG_SCOPE_EXCLUDED=""
   _redlog_is_recording || return 0
-  [[ "$target" == "${_REDLOG_SCOPE_TOLD:-}" ]] && return 0
-  _REDLOG_SCOPE_TOLD=$target
+  # Every target already said, between spaces; a target holds none. Started
+  # again rather than grown without end.
+  [[ "${_REDLOG_SCOPE_TOLD:- }" == *" $target "* ]] && return 0
+  [[ ${#_REDLOG_SCOPE_TOLD} -lt 8192 ]] || _REDLOG_SCOPE_TOLD=" "
+  _REDLOG_SCOPE_TOLD="${_REDLOG_SCOPE_TOLD:- }$target "
   printf '%s\n' "[redlog] $target is excluded from this project's scope; the command was still recorded" >&2
 }
 

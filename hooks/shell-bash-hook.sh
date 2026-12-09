@@ -871,8 +871,13 @@ _redlog_wrap_prompt_command
 # the end of the command (`redlog-relay.py`, the `not os.path.isdir` test).
 _redlog_exit_cleanup() {
   [[ -n "${_REDLOG_RELAY_DIR:-}" ]] && rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
-  # The last command_start's reply file, if one was made.
-  [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null
+  # The last command_start's reply file, if one was made. It is already empty.
+  # Not under Git Bash, where starting `rm` costs more than the file: the
+  # `.curl-auth.$$` beside it is left the same way.
+  case "${OSTYPE:-}" in
+    cygwin*|msys*|win32*) ;;
+    *) [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null ;;
+  esac
   return 0
 }
 
