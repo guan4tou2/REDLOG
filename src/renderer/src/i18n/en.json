@@ -1493,6 +1493,7 @@
   "settings.browserIgnoreCert": "Ignore certificate errors (exception only)",
   "settings.browserIsolate": "Use an isolated project profile",
   "settings.browserNotFound": "No Chromium-based browser found — set a path above",
+  "settings.browserOwnTrafficHint": "When your own browser uses this proxy, its own background requests (updates, telemetry) are recorded too. The HTTP page lists those hosts, and you can add them to the non-work domains.",
   "settings.browserProxy": "Proxy (blank = no proxy flag)",
   "settings.browserStartUrl": "Start URL (optional)",
   "settings.categories": "Settings categories",
