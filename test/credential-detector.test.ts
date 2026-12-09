@@ -124,6 +124,55 @@ describe('curl user:password', () => {
     })
   }
 
+  // The value attached to the short flag: `-uadmin:<pw>`, a cluster of
+  // argument-less letters before the `u`, and a quoted value.
+  const attached: Array<[string, string]> = [
+    ['attached -u', `curl -uadmin:${PW} http://10.10.11.24/`],
+    ['attached cluster', `curl -skuadmin:${PW} https://10.10.11.24/`],
+    ['attached single-quoted', `curl -u'admin:${PW}' http://10.10.11.24/`],
+    ['attached double-quoted', `curl -u"admin:${PW}" http://10.10.11.24/`],
+    ['attached cluster, quoted', `curl -sLu'admin:${PW}' http://10.10.11.24/`]
+  ]
+  for (const [name, command] of attached) {
+    it(`reads ${name}`, () => {
+      const found = detectCredentialUse(command, { sources: ['password_flag'] })
+      expect(found).toHaveLength(1)
+      expect(found[0].kind).toBe('password_flag')
+      expect(found[0].userContext).toBe('admin')
+      expect(found[0].masked).not.toContain(PW)
+      expect(JSON.stringify(found)).not.toContain(PW)
+      expect(command.slice(found[0].span!.start, found[0].span!.end)).toBe(PW)
+    })
+  }
+
+  it('gives the attached form the masked value of the separated form', () => {
+    const sep = detectCredentialUse(`curl -u admin:${PW} http://10.10.11.24/`)
+    const att = detectCredentialUse(`curl -uadmin:${PW} http://10.10.11.24/`)
+    expect(att.map((u) => u.masked)).toEqual(sep.map((u) => u.masked))
+  })
+
+  it('finds one attached value in a line of several commands, at its absolute span', () => {
+    const line = `echo start && curl -skuadmin:${PW} https://10.10.11.24/ && echo done`
+    const found = detectCredentialUse(line, { sources: ['password_flag'] })
+    expect(found).toHaveLength(1)
+    expect(line.slice(found[0].span!.start, found[0].span!.end)).toBe(PW)
+  })
+
+  it('reads nothing from an attached value with no password half, or from another flag or program', () => {
+    for (const command of [
+      'curl -uadmin http://10.10.11.24/',
+      'curl -uadmin: http://10.10.11.24/',
+      'curl --user-agent=x:y http://10.10.11.24/',
+      `curl -ofile:${PW} http://10.10.11.24/`,
+      `curl -ouadmin:${PW} http://10.10.11.24/`,
+      `curl -xuadmin:${PW} http://10.10.11.24/`,
+      `curl http://10.10.11.24/-uadmin:${PW}`,
+      `sqlmap -uadmin:${PW} http://10.10.11.24/`
+    ]) {
+      expect(detectCredentialUse(command, { sources: ['password_flag'] }), command).toEqual([])
+    }
+  })
+
   it('reads nothing without a password half, or from another program or flag', () => {
     for (const command of [
       'curl -u admin http://10.10.11.24/',

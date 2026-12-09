@@ -128,7 +128,9 @@ const SIZE = 128 * 1024
 const UNITS: Array<[string, string]> = [
   ['a', 'a'], ['1', '1'], ['1a', '1a'], ['a.', 'a.'], ['a://', 'a://'], ['a://b:', 'a://b:'], ['-', '-'], ['-p', '-p'],
   ['--token ', '--token '], ['--password=', '--password='], ['-u ', '-u '], ['spaces', ' '],
-  ["'", "'"], ['"', '"'], ['`', '`'], ['(', '('], ['$(', '$(']
+  ["'", "'"], ['"', '"'], ['`', '`'], ['(', '('], ['$(', '$('],
+  // curl's attached `-u`: a cluster of flags, and an opening quote that never closes.
+  [' -su', ' -su'], [' -sku', ' -sku'], [" -u'", " -u'"]
 ]
 const INPUTS: Array<[string, string]> = [
   ...UNITS.slice(0, 12).map(([name, unit]): [string, string] => [name, rep(unit, SIZE)]),

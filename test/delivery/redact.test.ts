@@ -810,7 +810,7 @@ describe('redactForDelivery: policyVersion', () => {
   it("today's value", () => {
     // A change to any built-in rule changes this value; update it deliberately,
     // in the same change.
-    expect(policyOf().policyVersion).toBe('24da47872edd')
+    expect(policyOf().policyVersion).toBe('9f2257414fef')
   })
 })
 
@@ -1541,7 +1541,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('24da47872edd')
+    expect(big.policyVersion).toBe('9f2257414fef')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 
