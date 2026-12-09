@@ -36,6 +36,14 @@ describe('Commands line in the core capture block', () => {
   it('says the own shell is missing when the hook is not installed', () => {
     expect(line(draw({ installed: false }))).toContain('Your own terminal is not in the record')
   })
+  it('names a missing hook once, in the line, with no tag beside it', () => {
+    const row = draw({ installed: false }).querySelector('[data-testid="capture-core-commands"]')
+    expect(row?.textContent?.match(/hook/gi)).toHaveLength(1)
+  })
+  it('keeps the installed tag, with the shell it names', () => {
+    const row = draw({ installed: true, ownShellName: 'zsh', ownShellLastEventAt: null }).querySelector('[data-testid="capture-core-commands"]')
+    expect(row?.textContent).toContain('Hook installed (Zsh)')
+  })
   it('says pending, not included, when installed but nothing has arrived', () => {
     const text = line(draw({ installed: true, ownShellLastEventAt: null }))
     expect(text).toContain('Shell hook installed')

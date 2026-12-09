@@ -157,9 +157,10 @@ function CoreCaptureLine({ readiness, readUnknown, paused, http, listenAddress, 
       <li data-testid="capture-core-commands" data-state={cmdPaused ? 'paused' : readUnknown ? 'unknown' : cmd} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-redlog-border-subtle px-pad py-2 min-h-11">
         <button onClick={() => onNavigate(settingsTarget('hooks'))} className="w-28 shrink-0 min-h-8 text-left text-sm font-medium text-redlog-text hover:underline">{t('capture.group.commands')}</button>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {ownShell && <Tag tone="neutral">{ownShell.installed === true
-            ? t('capture.tag.hookInstalled', { shell: ownShellVars(ownShell).shell || t('capture.tag.shell') })
-            : t('capture.tag.hookMissing')}</Tag>}
+          {/* No tag for a hook that is not installed: the line below says so and
+              what to do. A "not installed" tag beside "Running" (commands
+              arriving from another source) read as a contradiction. */}
+          {ownShell?.installed === true && <Tag tone="neutral">{t('capture.tag.hookInstalled', { shell: ownShellVars(ownShell).shell || t('capture.tag.shell') })}</Tag>}
           {!cmdPaused && !readUnknown && cmd === 'ready' && <Tag tone="ok">{t('capture.tag.running')}</Tag>}
           {/* Installed is not recording (FR-015): what the operator's own shell
               has actually sent, beside the tags that say what is set up. */}
