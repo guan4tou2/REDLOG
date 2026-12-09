@@ -161,7 +161,7 @@ it('keeps ticks solid under reduced motion and follows preference changes', asyn
   expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
 
   setReducedMotion(false)
-  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700])
+  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700, 450])
   act(() => vi.advanceTimersByTime(700))
   expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '0.35'])
   setReducedMotion(true)
@@ -189,7 +189,7 @@ it('pauses the tick intervals while hidden, restarts them on show and clears the
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700])
+  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700, 450])
   vi.advanceTimersByTime(700)
   expect(tick('hud-rec').style.opacity).toBe('0.15')
 
@@ -202,51 +202,137 @@ it('pauses the tick intervals while hidden, restarts them on show and clears the
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.slice(3).map(([, ms]) => ms)).toEqual([550, 700])
+  expect(setInterval.mock.calls.slice(4).map(([, ms]) => ms)).toEqual([550, 700, 450])
   cleanup()
-  for (const { value } of setInterval.mock.results.slice(3)) {
+  for (const { value } of setInterval.mock.results.slice(4)) {
     expect(clearInterval).toHaveBeenCalledWith(value)
   }
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval).toHaveBeenCalledTimes(5)
+  expect(setInterval).toHaveBeenCalledTimes(7)
 })
 
-it('keeps infinite animations off the recording and exposed ticks in the source', () => {
+it('keeps every infinite animation out of the overlay source', () => {
   const source = readFileSync('src/renderer/src/OverlayApp.tsx', 'utf8')
   const ticks = source.match(/<[^\n]+(?=\n\s*<span data-testid="hud-(?:rec|ip-state)")/g) ?? []
   expect(ticks).toHaveLength(2)
-  expect(source).not.toMatch(/@keyframes\s+(?:blinkRec|pulse)\b/)
+  expect(source).not.toMatch(/@keyframes/)
+  expect(source).not.toMatch(/\binfinite\b/)
+  expect(source).not.toMatch(/animation:/)
   const component = source.slice(source.indexOf('function HudTick('), source.indexOf('export default function OverlayApp('))
   expect(component).toContain('return <span')
-  for (const code of [...ticks, component]) expect(code).not.toMatch(/animation:[^\n]*\binfinite\b/)
 })
 
-// The overlay loads no app stylesheet, so the alarm needs its own CSS rule.
-it('stops the alarm animations under prefers-reduced-motion', async () => {
+// The overlay loads no app stylesheet, so the alarm colours live in its own
+// inline <style>, keyed on the frame's data-alarm attribute.
+const css = (): string => Array.from(document.querySelectorAll('style')).map((st) => st.textContent).join('\n')
+const alarmOf = (): string | null => frame().getAttribute('data-alarm')
+
+// Exposed with the flash pref on (the default): the panel itself steps to a
+// red tint with the frame and corner marks, not only a 1px border. A timer
+// flips one attribute; the rules below turn it into colours.
+it('declares the peak colours for the frame and the dim colour for the corner marks', async () => {
   install({ safety: 'exposed' }); await mount()
-  const css = Array.from(document.querySelectorAll('style')).map((st) => st.textContent).join('\n')
-  const rule = /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.hudMotion\s*\{\s*animation:\s*none !important;/
-  expect(css).toMatch(rule)
-  // and every animated element carries the class the rule names
-  const animated = Array.from(document.querySelectorAll<HTMLElement>('*')).filter((el) => el.style.animation)
-  expect(animated.length).toBeGreaterThan(0)
-  for (const el of animated) expect(el.classList.contains('hudMotion')).toBe(true)
-})
-
-// Exposed with the flash pref on (the default): the panel itself pulses to a
-// red tint with the frame and corner marks, not only a 1px border.
-it('flashes the exposed panel background, with the frame and the corner marks', async () => {
-  install({ safety: 'exposed' }); await mount()
-  expect(frame().style.animation).toMatch(/\bhudAlarm\b(?!Mark)/)
-  for (const c of corners()) expect(c.style.animation).toMatch(/\bhudAlarmMark\b/)
-  const css = Array.from(document.querySelectorAll('style')).map((st) => st.textContent).join('\n')
-  const keyframes = /@keyframes hudAlarm \{([\s\S]*?)\n\s*\}/.exec(css)?.[1] ?? ''
-  expect(keyframes).toMatch(/background-color: #541d1e/)
-  expect(keyframes).toMatch(/border-color: #ff4d4f/)
-})
-
-it('does not flash when the flash pref is off', async () => {
-  install({ safety: 'exposed', prefs: { flashOnExposed: false } }); await mount()
+  const peak = /\[data-alarm="peak"\]\s*\{([^}]*)\}/.exec(css())?.[1] ?? ''
+  expect(peak).toMatch(/background-color:\s*#541d1e\s*!important/)
+  expect(peak).toMatch(/border-color:\s*#ff4d4f\s*!important/)
+  // The marks are the danger colour inline, which is also their peak; the dim
+  // half draws them back to the exposed frame's colour, so they flash with it.
+  const mark = /\[data-alarm="dim"\]\s*>\s*\.hudMark\s*\{([^}]*)\}/.exec(css())?.[1] ?? ''
+  expect(mark).toMatch(/border-color:\s*#5a2224\s*!important/)
+  for (const c of corners()) {
+    expect(c.classList.contains('hudMark')).toBe(true)
+    expect(c.style.borderColor).toBe('rgb(255, 77, 79)')
+  }
+  // No rule is written for "rest": with the timer off the inline colours draw.
+  expect(css()).not.toMatch(/\[data-alarm="rest"\]/)
   expect(frame().style.animation).toBe('')
   for (const c of corners()) expect(c.style.animation).toBe('')
+})
+
+it('steps the alarm between peak and dim every 450 ms without a React render', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  install({ safety: 'exposed' }); await mount()
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
+  const el = frame()
+  expect(alarmOf()).toBe('rest')
+  vi.advanceTimersByTime(449)
+  expect(alarmOf()).toBe('rest')
+  vi.advanceTimersByTime(1)
+  expect(alarmOf()).toBe('peak')
+  vi.advanceTimersByTime(450)
+  expect(alarmOf()).toBe('dim')
+  vi.advanceTimersByTime(450)
+  expect(alarmOf()).toBe('peak')
+  expect(frame()).toBe(el)
+})
+
+it('keeps the alarm at rest under reduced motion and follows preference changes', async () => {
+  vi.useFakeTimers()
+  const setReducedMotion = mockMotion(true)
+  install({ safety: 'exposed' }); await mount()
+  expect(frame().style.background).not.toBe('')
+  vi.advanceTimersByTime(2000)
+  expect(alarmOf()).toBe('rest')
+  setReducedMotion(false)
+  vi.advanceTimersByTime(450)
+  expect(alarmOf()).toBe('peak')
+  setReducedMotion(true)
+  expect(alarmOf()).toBe('rest')
+  vi.advanceTimersByTime(2000)
+  expect(alarmOf()).toBe('rest')
+})
+
+it('stops the alarm timer while hidden and on unmount', async () => {
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  install({ safety: 'exposed' }); await mount()
+  vi.advanceTimersByTime(2000)
+  const base = vi.getTimerCount() // one-shot timers have fired by now
+  expect(alarmOf()).toBe('rest')
+
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(vi.getTimerCount()).toBe(base + 3)
+  vi.advanceTimersByTime(450)
+  expect(alarmOf()).toBe('peak')
+
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(alarmOf()).toBe('rest')
+  expect(vi.getTimerCount()).toBe(base)
+
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(vi.getTimerCount()).toBe(base + 3)
+  cleanup()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('leaves no alarm timer when the flash pref is off', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  install({ safety: 'exposed', prefs: { flashOnExposed: false } }); await mount()
+  expect(alarmOf()).toBeNull()
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700]) // freshness, recording, exposed ticks
+  vi.advanceTimersByTime(2000)
+  expect(alarmOf()).toBeNull()
+  expect(frame().style.animation).toBe('')
+  for (const c of corners()) expect(c.style.animation).toBe('')
+})
+
+it('returns to rest and clears the timer when the address stops being exposed', async () => {
+  vi.useFakeTimers()
+  let push: ((s: unknown) => void) | undefined
+  install({ safety: 'exposed' })
+  const w = window as unknown as { redlog: { ip: { onStatus: (cb: (s: unknown) => void) => () => void } } }
+  w.redlog.ip.onStatus = (cb) => { push = cb; return unsub }
+  await mount()
+  const before = vi.getTimerCount()
+  vi.advanceTimersByTime(450)
+  expect(alarmOf()).toBe('peak')
+  await act(async () => { push!({ externalIP: '198.51.100.1', internalIP: '10.8.0.3', ipSafety: 'safe', lastCheck: Date.now(), error: null }) })
+  expect(alarmOf()).toBeNull()
+  // the exposed tick and the alarm timer both go: two fewer
+  expect(vi.getTimerCount()).toBe(before - 2)
 })

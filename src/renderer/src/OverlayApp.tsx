@@ -36,6 +36,9 @@ const SR_ONLY: React.CSSProperties = {
  *  these keys the same way (zh-TW strings already say "Esc"). */
 const KEYCAP = { enter: '⏎', esc: 'Esc' } as const
 
+/** One full alarm cycle is 0.9 s: rest for 450 ms, peak for 450 ms. */
+const ALARM_HALF_CYCLE_MS = 450
+
 function HudTick({ active, intervalMs, dimOpacity, style }: {
   active: boolean
   intervalMs: number
@@ -77,6 +80,46 @@ function HudTick({ active, intervalMs, dimOpacity, style }: {
   }, [active, intervalMs, dimOpacity])
 
   return <span ref={ref} aria-hidden="true" style={{ ...style, opacity: 1 }} />
+}
+
+/** The exposed alarm: while `active`, flips `data-alarm` on the frame between
+ *  "peak" and "dim" every half cycle. The inline <style> turns the two into
+ *  colours. A discrete DOM update — no CSS animation, no React render. While
+ *  hidden or under reduced motion the timer is off and the frame is at "rest",
+ *  which draws the inline colours: the steady exposed panel. */
+function useAlarmStep(ref: React.RefObject<HTMLElement | null>, active: boolean): void {
+  useEffect(() => {
+    const frame = ref.current
+    if (!active || !frame) return
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    let interval: number | undefined
+
+    const stop = (): void => {
+      if (interval !== undefined) window.clearInterval(interval)
+      interval = undefined
+      frame.setAttribute('data-alarm', 'rest')
+    }
+    const sync = (): void => {
+      if (document.hidden || motion?.matches) {
+        stop()
+      } else if (interval === undefined) {
+        interval = window.setInterval(() => {
+          frame.setAttribute('data-alarm', frame.getAttribute('data-alarm') === 'peak' ? 'dim' : 'peak')
+        }, ALARM_HALF_CYCLE_MS)
+      }
+    }
+
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    motion?.addEventListener('change', sync)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      motion?.removeEventListener('change', sync)
+      stop()
+      // No alarm: the frame carries no state, which draws as rest.
+      frame.removeAttribute('data-alarm')
+    }
+  }, [ref, active])
 }
 
 export default function OverlayApp(): JSX.Element {
@@ -309,6 +352,8 @@ export default function OverlayApp(): JSX.Element {
   const FRAME = exposed ? HUD.danger : HUD.cyan
   // When EXPOSED, flash the frame as an unmissable alarm (opt-out in Settings).
   const alarm = exposed && flashExposed
+  const frameRef = useRef<HTMLDivElement>(null)
+  useAlarmStep(frameRef, alarm)
   const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties
   const isMac = navigator.platform?.includes('Mac')
   const ptChord = isMac ? '⌘⇧P' : 'Ctrl+Shift+P'
@@ -361,16 +406,16 @@ export default function OverlayApp(): JSX.Element {
     >
       {/* frame: the hairline border; the corner marks sit on it */}
       <div
+        ref={frameRef}
         data-testid="hud-frame"
         data-state={safety}
         data-pass-through={passThrough || undefined}
-        className={alarm ? 'hudMotion' : undefined}
+        data-alarm={alarm ? 'rest' : undefined}
         style={{
           position: 'relative', height: '100%',
           background: exposed ? HUD.panelExposed : HUD.panel,
           border: `1px solid ${exposed ? HUD.borderExposed : HUD.border}`,
           opacity: interactive ? 1 : 0.94, transition: 'opacity 0.15s',
-          animation: alarm ? 'hudAlarm 0.9s ease-in-out infinite' : undefined,
           color: HUD.text, fontFamily: HUD_FONT.mono, fontVariantNumeric: 'tabular-nums', lineHeight: 1.4
         }}
       >
@@ -685,7 +730,7 @@ export default function OverlayApp(): JSX.Element {
 
         {/* corner marks: the state colour; dashed while click-through is on */}
         {CORNERS.map((pos, i) => (
-          <span key={i} aria-hidden="true" data-testid="hud-corner" className={alarm ? 'hudMotion' : undefined} style={{ animation: alarm ? 'hudAlarmMark 0.9s ease-in-out infinite' : undefined, position: 'absolute', width: 10, height: 10, borderStyle: passThrough ? 'dashed' : 'solid', borderColor: FRAME, pointerEvents: 'none', ...noDrag, ...pos }} />
+          <span key={i} aria-hidden="true" data-testid="hud-corner" className="hudMark" style={{ position: 'absolute', width: 10, height: 10, borderStyle: passThrough ? 'dashed' : 'solid', borderColor: FRAME, pointerEvents: 'none', ...noDrag, ...pos }} />
         ))}
 
         <style>{`
@@ -695,18 +740,13 @@ export default function OverlayApp(): JSX.Element {
           .hudBtn:not([aria-disabled]):not(:disabled):hover { color: ${HUD.text} !important; }
           .hudForm:focus-within { border-color: ${hexA(HUD.cyan, 0.6)} !important; }
           .hudForm input::placeholder, .hudForm textarea::placeholder { color: ${HUD.muted}; }
-          /* Exposed + "flash" pref: the panel itself pulses to a clear red tint,
-             with the frame and corner marks — no glow, no blur. */
-          @keyframes hudAlarm {
-            0%,100% { background-color: ${HUD.panelExposed}; border-color: ${HUD.borderExposed}; }
-            50% { background-color: ${HUD.alarm}; border-color: ${HUD.danger}; }
-          }
-          @keyframes hudAlarmMark { 0%,100% { border-color: ${HUD.borderExposed}; } 50% { border-color: ${HUD.danger}; } }
-          /* The overlay loads no app stylesheet. Keep the exposed panel and
-             frame colours visible when their alarm animation is disabled. */
-          @media (prefers-reduced-motion: reduce) {
-            .hudMotion { animation: none !important; }
-          }
+          /* Exposed + "flash" pref: a timer sets data-alarm to "peak" and "dim"
+             in turn. Peak tints the panel and frame; dim is the inline exposed
+             panel with the corner marks drawn back to the frame's own colour,
+             so the marks flash with it. The inline colours are what "rest"
+             (timer off) draws; !important lets the two states win over them. */
+          [data-alarm="peak"] { background-color: ${HUD.alarm} !important; border-color: ${HUD.danger} !important; }
+          [data-alarm="dim"] > .hudMark { border-color: ${HUD.borderExposed} !important; }
         `}</style>
       </div>
     </div>
