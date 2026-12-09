@@ -108,7 +108,15 @@ const VALUE = `(?:"([^"]+)"|'([^']+)'|([^\\s]+))`
 // between calls.
 const LONG_FLAG_SOURCE = `(?:^|\\s)--(?:${LONG_FLAGS.join('|')})(?:=|\\s+)${VALUE}`
 const SHORT_P_SOURCE = `(?:^|\\s)-p(?:\\s+${VALUE}|([^\\s-][^\\s]*))`
-const CURL_USER_SOURCE = `(?:^|\\s)(?:-[A-Za-z]*u\\s+|--(?:proxy-)?user(?:=|\\s+))${VALUE}`
+// curl short options that take no argument, so a cluster of them can precede an
+// attached `u`: -s -S -k -v -L -i -I -f -g -G -j -N -O -q -R -Z. Any other
+// letter (`-o`, `-x`, `-H`, `-d`…) takes the rest of the token as its own
+// argument, so `-ouser:x` is an output file, not a credential.
+const CURL_BOOL_SHORT = '[sSkvLiIfgGjNOqRZ]'
+// Alternatives: `-<letters>u` + whitespace (separated); `-<bool letters>u`
+// directly followed by the value (attached, quoted or not); `--user` or
+// `--proxy-user` with `=` or whitespace.
+const CURL_USER_SOURCE = `(?:^|\\s)(?:-[A-Za-z]*u\\s+|-${CURL_BOOL_SHORT}*u(?=\\S)|--(?:proxy-)?user(?:=|\\s+))${VALUE}`
 const URL_USERINFO_SOURCE = String.raw`(?<![a-z][a-z0-9+.-]*?)([a-z][a-z0-9+.-]*):\/\/([^\s:@/]+):([^\s@/]+)@([^\s/:]+)`
 
 /** Short `-p`: either `-p VALUE` (space) or `-pVALUE` (mysql, no space). */
@@ -126,7 +134,9 @@ function fromShortP(text: string, base: number | null, out: CredentialUse[]): vo
 }
 
 /** curl's `user:password` argument: `-u`, a short cluster ending in `u`
- *  (`-sku`), `--user`, `--proxy-user`, each with `=` or a space. A value
+ *  (`-sku`), `--user`, `--proxy-user`, each with `=` or a space; and the value
+ *  attached to the short flag (`-uadmin:x`, `-skuadmin:x`, `-u'admin:x'`),
+ *  where only argument-less letters may precede the `u`. A value
  *  without a colon has no password in it (curl would prompt), and
  *  `--user-agent` is not `--user`. */
 function fromCurlUser(text: string, base: number | null, out: CredentialUse[]): void {
@@ -152,7 +162,7 @@ function fromCurlUser(text: string, base: number | null, out: CredentialUse[]): 
 /** Password/secret arguments on a command line:
  *   --password VALUE | --password=VALUE      (any program)
  *   -p VALUE | -pVALUE                       (programs in SHORT_P_IS_A_PASSWORD)
- *   -u user:pass and its long forms          (curl)
+ *   -u user:pass, -uuser:pass and long forms (curl)
  *
  *  Only lowercase `-p` is a short password flag: mysql uses `-p` for the
  *  password and `-P` for the port, so `-P` is deliberately excluded and a `-p`
