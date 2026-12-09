@@ -416,6 +416,7 @@
   "eventTitle.chainSampleBroken": "證據鏈抽樣驗證未通過",
   "eventTitle.cleanup": "⚠ 清理痕跡 [{{tool}}] {{rest}}",
   "eventTitle.commandInterrupted": "$ 指令中斷：錄製結束時沒有結果",
+  "eventTitle.commandResultUnseen": "$ 沒有看到指令結果：PROMPT_COMMAND 被換掉",
   "eventTitle.configChanged": "設定已變更",
   "eventTitle.connectionCaptureOn": "⇄ 連線擷取已開啟——只記錄已建立的連線，看不到 SYN 掃描",
   "eventTitle.connectionClosed": "已關閉",

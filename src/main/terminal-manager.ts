@@ -241,10 +241,16 @@ function prepareTerminalEvent(data: Record<string, unknown>, incomingEngagement:
   if (data.source !== 'builtin-terminal' || typeof data.terminalId !== 'string') return true
   const session = sessions.get(data.terminalId)
   if (!session) return true
-  if (!['command_start', 'command_output', 'command_end'].includes(fieldText(data.subtype) ?? '')) return true
+  // A boundary the shell hook sent (the shell is exiting through `exec`, or
+  // its PROMPT_COMMAND was replaced and the result was not seen) closes the
+  // command as an end does. It arrives with no recording; the ones this file
+  // writes in `finaliseSession` carry theirs and are left alone.
+  const hookBoundary = data.subtype === 'command_boundary' && data.recordingId === undefined
+  if (!hookBoundary && !['command_start', 'command_output', 'command_end'].includes(fieldText(data.subtype) ?? '')) return true
+  const closes = hookBoundary || data.subtype === 'command_end'
   refreshTerminalConsent(session)
   if (session.operatorPaused) {
-    if (data.subtype === 'command_end') session.pendingCommands.delete(commandKey(data))
+    if (closes) session.pendingCommands.delete(commandKey(data))
     return false
   }
   if (session.finalised || session.recordingReason || incomingEngagement !== session.identity.engagementId) return false
@@ -255,10 +261,12 @@ function prepareTerminalEvent(data: Record<string, unknown>, incomingEngagement:
     // Never import a foreign cause, byte range, or producer buffer that may
     // span both projects. The current project's cast is the available output.
     for (const key of ['_causes', 'io', 'stdout', 'stderr', 'output', 'stdout_ref', 'stderr_ref']) delete data[key]
-    data.completeness = 'partial'
-    data.output_disposition = 'project-boundary'
+    if (!hookBoundary) {
+      data.completeness = 'partial'
+      data.output_disposition = 'project-boundary'
+    }
   }
-  if (data.subtype === 'command_end') session.pendingCommands.delete(commandKey(data))
+  if (closes) session.pendingCommands.delete(commandKey(data))
   return true
 }
 

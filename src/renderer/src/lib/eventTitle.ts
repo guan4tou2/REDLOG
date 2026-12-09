@@ -92,10 +92,15 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if ((!d.subtype || d.subtype === 'command') && typeof d.command === 'string' && d.command) return `$ ${d.command.slice(0, 100)}`
       if (d.subtype === 'session_output') return `PTY #${String(d.sequence ?? '')}: ${String(d.stdout ?? '').slice(0, 100)}`
       if (d.subtype === 'session_start') return t('eventTitle.terminalOpened')
-      // Every reason (recovered-orphan, pane-closed, shell-exited,
-      // project-switched, app-quit) means the same thing: the recording of
-      // this command ended before its result (terminal-manager.ts).
-      if (d.subtype === 'command_boundary') return t('eventTitle.commandInterrupted')
+      if (d.subtype === 'command_boundary') {
+        // One reason is not an interruption: the shell went on recording, and
+        // only this command's result went unseen (shell-bash-hook.sh).
+        if (d.reason === 'prompt-command-replaced') return t('eventTitle.commandResultUnseen')
+        // Every other reason (recovered-orphan, pane-closed, shell-exited,
+        // project-switched, app-quit) means the same thing: the recording of
+        // this command ended before its result (terminal-manager.ts).
+        return t('eventTitle.commandInterrupted')
+      }
       if (d.subtype === 'capture_stopped' || d.subtype === 'capture_resumed') {
         // `redlog stop` / `redlog start` in one terminal (shell hooks): name
         // the terminal, since it is not the global pause.

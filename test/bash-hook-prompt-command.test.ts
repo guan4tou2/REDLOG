@@ -181,6 +181,199 @@ requires('posix-shell').describe('bash adapter with a prompt command that assign
   })
 })
 
+// #878, the other half. PROMPT_COMMAND replaced outside a prompt — typed, or
+// assigned by a script the operator sourced — leaves nothing of the hook's at
+// any later prompt, so `_redlog_arm` cannot put it back. The line that did it
+// got its `command_start` and never an end, and every later line was dropped
+// behind it. The DEBUG trap puts the hook back the moment it sees the value
+// without it. A line whose result was not seen is closed with a boundary (no
+// status, no duration; ruling 55, docs/records/2026-12-10).
+//
+// Through stdin, like the first block: every line is followed by a prompt,
+// which is what "outside a prompt" needs.
+requires('posix-shell').describe('bash adapter when PROMPT_COMMAND is replaced outside a prompt', () => {
+  const NOTICE = '[redlog] PROMPT_COMMAND was replaced'
+  const SHOW = 'echo "PC<${PROMPT_COMMAND[*]//[^a-z_ ]/}>" >&2'
+  type Row = { kind: string; command: string; id: string; reason: string; exit: string }
+  // Every event in order, with the command id, a boundary's reason and an
+  // end's status.
+  const rows = (stderr: string): Row[] =>
+    [...stderr.matchAll(/EVENT (\w+) \[([^\]]*)\] X(.*?)X\n/g)].map((m) => ({
+      kind: m[1], command: m[2],
+      id: /"command_id":"([^"]+)"/.exec(m[3])?.[1] ?? '',
+      reason: /"reason":"([^"]+)"/.exec(m[3])?.[1] ?? '',
+      exit: /"exit_code":(\d+)/.exec(m[3])?.[1] ?? ''
+    })).filter((r) => r.command !== 'exit' && !r.command.includes('PC<'))
+  const shape = (stderr: string): string[] => rows(stderr).map((r) => `${r.kind}:${r.command}`)
+  const count = (text: string, needle: string): number => text.split(needle).length - 1
+  // A history file that is full, as a long-used shell's is: reloading it
+  // renumbers, which is what a check on history numbers has to survive.
+  const FULL = ['HISTSIZE=50; HISTFILESIZE=50', 'seq -f "old-line-%g" 1 50 > "$HISTFILE"', 'history -r']
+  // The shared-history idiom, and a piece bash prints back differently from
+  // how it was written (`2>/dev/null` reads `2> /dev/null` in $BASH_COMMAND).
+  const SHARED = `PROMPT_COMMAND='history -a; history -c; history -r; printf "%s" "$PWD" 2>/dev/null'`
+
+  it('closes the line that replaced it with a boundary, records the next line in full, and says so once', () => {
+    const out = runRaw(null, ['echo one', "PROMPT_COMMAND='history -a'", 'pwd', 'unset PROMPT_COMMAND', 'echo three', SHOW, SHOW])
+    expect(shape(out)).toEqual([
+      'command_start:echo one', 'command_end:echo one',
+      "command_start:PROMPT_COMMAND='history -a'", 'command_boundary:',
+      'command_start:pwd', 'command_end:pwd',
+      'command_start:unset PROMPT_COMMAND', 'command_boundary:',
+      'command_start:echo three', 'command_end:echo three'
+    ])
+    const all = rows(out)
+    const boundaries = all.filter((r) => r.kind === 'command_boundary')
+    // Each boundary names the line it closes, and says why there is no result.
+    expect(boundaries.map((r) => r.id)).toEqual([
+      all.find((r) => r.command.startsWith('PROMPT_COMMAND='))?.id, all.find((r) => r.command.startsWith('unset'))?.id
+    ])
+    expect(boundaries.every((r) => r.id !== '' && r.reason === 'prompt-command-replaced' && r.exit === '')).toBe(true)
+    expect(count(out, NOTICE)).toBe(1)
+    // The hook is back, once, and stays.
+    const shown = marks(out, 'PC')
+    expect(shown).toHaveLength(2)
+    expect(count(shown[0], '_redlog_prompt_command')).toBe(1)
+    expect(shown[1]).toBe(shown[0])
+  })
+
+  it('ends the line as usual, with its status, when the value was replaced part-way through it', () => {
+    const first = "PROMPT_COMMAND='history -a; true'; echo same; false"
+    const out = runRaw(null, [first, 'pwd', SHOW])
+    expect(shape(out)).toEqual([`command_start:${first}`, `command_end:${first}`, 'command_start:pwd', 'command_end:pwd'])
+    // The line's own status, not the prompt command's `true`.
+    expect(rows(out).find((r) => r.kind === 'command_end')?.exit).toBe('1')
+    expect(count(out, NOTICE)).toBe(0)
+    // The operator's value is kept, inside the hook's.
+    expect(marks(out, 'PC')[0]).toContain('history a true')
+  })
+
+  it('closes a line whose sourced script replaced it: the trap does not follow into the file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bash-src-'))
+    try {
+      const sourced = path.join(dir, 'env.sh')
+      fs.writeFileSync(sourced, "PROMPT_COMMAND='history -a; true'\necho in-script\nfalse\n")
+      const out = runRaw(null, [`source ${sourced}`, 'pwd', 'echo three', SHOW])
+      expect(shape(out)).toEqual([
+        `command_start:source ${sourced}`, 'command_boundary:',
+        'command_start:pwd', 'command_end:pwd', 'command_start:echo three', 'command_end:echo three'
+      ])
+      // Nothing the script ran, and nothing of the new prompt command.
+      expect(marks(out, 'PC')[0]).toContain('history a true')
+      expect(count(out, NOTICE)).toBe(1)
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('closes it at the next prompt when no line follows, and never records a piece of the new prompt command', () => {
+    const typed = ['echo one', SHARED, 'pwd', 'echo three']
+    // An empty Enter after the replacement: the prompt it brings is REDLOG's.
+    const out = runRaw(null, ['echo one', SHARED, '', '', 'pwd', 'echo three'], FULL)
+    expect(shape(out)).toEqual([
+      'command_start:echo one', 'command_end:echo one',
+      `command_start:${SHARED}`, 'command_boundary:',
+      'command_start:pwd', 'command_end:pwd',
+      'command_start:echo three', 'command_end:echo three'
+    ])
+    // No empty Enter, and history renumbered by the new prompt command: the
+    // next line cannot be told from the one in flight and is not recorded.
+    // What must hold is that nothing else is recorded in its place.
+    const direct = runRaw(null, typed, FULL)
+    expect(rows(direct).filter((r) => r.kind !== 'command_boundary' && !typed.includes(r.command))).toEqual([])
+    expect(rows(direct).filter((r) => r.kind === 'command_boundary')).toHaveLength(1)
+    expect(shape(direct).slice(-2)).toEqual(['command_start:echo three', 'command_end:echo three'])
+    // With numbers that stay put the same input loses nothing.
+    const steady = runRaw(null, typed, ['seq -f "old-line-%g" 1 5 > "$HISTFILE"', 'history -r'])
+    expect(shape(steady)).toEqual([
+      'command_start:echo one', 'command_end:echo one',
+      `command_start:${SHARED}`, 'command_boundary:',
+      'command_start:pwd', 'command_end:pwd',
+      'command_start:echo three', 'command_end:echo three'
+    ])
+  })
+
+  it('does not end a loop from inside it when a reloaded history file looks like a new line', () => {
+    // The loop replaces the prompt command and reloads a history file that is
+    // one line longer than its own number, ending in a line that holds the
+    // next command's first word: another terminal's `echo`, exactly where a
+    // newly typed line would be. The entry before it is not the loop.
+    const out = runRaw(null, [
+      // No `]` in it: the helper above reads a command up to the first one.
+      'for i in 1; do PROMPT_COMMAND=:; set -- $(history 1); seq -f "echo other-%g" 1 $(($1 + 1)) > "$HISTFILE"; history -c; history -r',
+      'echo "IN<$((1))>" >&2; done',
+      'pwd'
+    ])
+    const all = rows(out)
+    expect(all.map((r) => r.kind)).toEqual(['command_start', 'command_boundary', 'command_start', 'command_end'])
+    expect(all[0].command.startsWith('for i in 1; do PROMPT_COMMAND=:')).toBe(true)
+    expect(all[1].id).toBe(all[0].id)
+    expect(all.slice(2).map((r) => r.command)).toEqual(['pwd', 'pwd'])
+    // Nothing from the file is recorded as typed here.
+    expect(out).not.toContain('[echo other-')
+    // Closed at the prompt after the loop, not while it ran.
+    expect(marks(out, 'IN')).toEqual(['1'])
+    expect(out.lastIndexOf('IN<1>')).toBeLessThan(out.indexOf('EVENT command_boundary'))
+  })
+
+  it('leaves the shell as it was under the operator\'s set -u, set -e and set -T', () => {
+    const strict = runRaw(null, ['set -u', 'unset PROMPT_COMMAND', 'echo two', 'for i in 1 2 3; do :; done', 'echo three'])
+    expect(strict).not.toContain('unbound variable')
+    expect(shape(strict).filter((r) => r.includes('echo'))).toEqual([
+      'command_start:echo two', 'command_end:echo two', 'command_start:echo three', 'command_end:echo three'
+    ])
+    // A failing status out of the trap ends a shell under `set -e`: this one
+    // has to reach its last line.
+    const errexit = runRaw(null, ['set -e', "PROMPT_COMMAND='history -a'", 'echo next', 'false || true', 'echo last'])
+    expect(shape(errexit).slice(-2)).toEqual(['command_start:echo last', 'command_end:echo last'])
+    // Under `set -T` the trap fires a second time as the prompt function is
+    // entered, with another line number. Taken for the prompt's, it made the
+    // prompt after `false` look like the first one after `unset`, and `unset`
+    // was ended with the status of `false`. History is off so that the line
+    // is closed at a prompt, which is the path that reads the number.
+    const functrace = runRaw(null, ['set -T', 'set +o history', 'unset PROMPT_COMMAND', '', '', '', 'false', 'echo after'])
+    const closed = rows(functrace).filter((r) => r.command === '' || r.command.startsWith('unset'))
+    expect(closed.map((r) => `${r.kind}:${r.exit}`)).toEqual(['command_start:', 'command_boundary:'])
+    expect(shape(functrace).slice(-2)).toEqual(['command_start:echo after', 'command_end:echo after'])
+  })
+
+  it('reads history once per line while it waits, not once per simple command', () => {
+    // `HT` each time the hook reads history. The loop runs directly behind
+    // the replacement and history is off, so no line after it is recognised:
+    // the whole loop is spent waiting (measured without the per-line note:
+    // 400 reads here, and five seconds for 500 iterations).
+    const COUNTED = 'eval "$(declare -f _redlog_history_tail | sed "1s/.*/_redlog_ht ()/")"; _redlog_history_tail() { echo "HT<$((1))>" >&2; _redlog_ht "$1"; }'
+    const out = runRaw(null, [COUNTED, 'set +o history; PROMPT_COMMAND="history -a"', 'for i in $(seq 200); do true; done', 'echo after'])
+    expect(marks(out, 'HT').length).toBeLessThan(12)
+    expect(rows(out).filter((r) => r.kind === 'command_boundary')).toHaveLength(1)
+    expect(shape(out).slice(-2)).toEqual(['command_start:echo after', 'command_end:echo after'])
+  })
+
+  it('gives the terminal back when the line in flight was being relayed, and only puts the hook back while recording is stopped', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bash-relay-'))
+    try {
+      const relay = path.join(dir, 'relay')
+      fs.mkdirSync(relay)
+      // The state a relayed line leaves for the prompt to undo: descriptors
+      // 8 and 9 holding the terminal, the pagers swapped, the relay directory.
+      const diverted = `exec 8>&1 9>&2; _redlog_pagers_off; _REDLOG_RELAY_DIR=${relay}; PROMPT_COMMAND=:`
+      const CHECK = `echo "CHK<pager=$PAGER fd8=$( { : >&8; } 2>/dev/null && echo open || echo closed) relay=\${_REDLOG_RELAY_DIR:-none}>" >&2`
+      const out = runRaw(null, ['export PAGER=less', diverted, CHECK])
+      expect(marks(out, 'CHK')).toEqual(['pager=less fd8=closed relay=none'])
+      expect(fs.existsSync(relay)).toBe(false)
+      expect(rows(out).filter((r) => r.kind === 'command_boundary')).toHaveLength(1)
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+
+    // Stopped: no line is in flight, so there is nothing to close or to say.
+    const stopped = runRaw(null, [
+      '_redlog_is_recording() { [[ -z "$STOPPED" ]]; }', 'echo one', 'STOPPED=1', 'PROMPT_COMMAND=:', 'pwd', SHOW, 'STOPPED=', 'echo back'
+    ])
+    expect(rows(stopped).filter((r) => r.kind === 'command_boundary')).toEqual([])
+    expect(count(stopped, NOTICE)).toBe(0)
+    expect(count(marks(stopped, 'PC')[0] ?? '', '_redlog_prompt_command')).toBe(1)
+    expect(shape(stopped).slice(-2)).toEqual(['command_start:echo back', 'command_end:echo back'])
+    expect(shape(stopped)).not.toContain('command_start:pwd')
+  })
+})
+
 // The hook used to replace whatever DEBUG trap the shell had: bash-preexec,
 // starship's bash init and atuin all live there, and lost their hook without a
 // word. The operator's trap keeps running, first, and the record is unchanged.

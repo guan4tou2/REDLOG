@@ -58,7 +58,7 @@
     }
   },
   "win32": {
-    "skippedCases": 844,
+    "skippedCases": 852,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -67,7 +67,7 @@
     ],
     "skippedFiles": {
       "test/bash-auto-capture.pty.test.ts": 24,
-      "test/bash-hook-prompt-command.test.ts": 20,
+      "test/bash-hook-prompt-command.test.ts": 28,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
       "test/bash-tool-report.pty.test.ts": 5,

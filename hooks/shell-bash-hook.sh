@@ -381,26 +381,151 @@ _redlog_divert() {
 # `HISTCONTROL=ignorespace` (which is how RedLog sources this adapter), in
 # which case `history 1` returns the PREVIOUS line. The sanity check is that
 # the line must contain the simple command we were actually handed.
-_redlog_current_line() {
-  local line
-  line=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 1
+# The last `$1` entries of history, as `history` prints them. Every read the
+# hook makes of a line's text goes through here.
+_redlog_history_tail() {
+  HISTTIMEFORMAT='' builtin history "$1" 2>/dev/null
+}
+
+# One printed history entry, `$1`, into `_redlog_entry_num` and
+# `_redlog_entry_text`. No fork.
+_redlog_history_entry() {
+  local line=$1
   # Drop the leading whitespace and the history number.
   line="${line#"${line%%[![:space:]]*}"}"
+  [[ "$line" == [0-9]* ]] || return 1
+  _redlog_entry_num=${line%%[!0-9]*}
   line="${line#*[0-9] }"
   # `history` pads the number, so trim again: a leading space in a recorded
   # command is noise in the evidence, and would also make the line look like
   # one deliberately hidden from history.
-  line="${line#"${line%%[![:space:]]*}"}"
-  [[ -n "$line" ]] || return 1
+  _redlog_entry_text="${line#"${line%%[![:space:]]*}"}"
+}
+
+_redlog_current_line() {
+  local line num _redlog_entry_num _redlog_entry_text
+  line=$(_redlog_history_tail 1) || return 1
+  _redlog_history_entry "$line" || return 1
+  # The number goes out first, also when the line below turns out not to be
+  # the one running: `_redlog_next_line_began` tells a new line from the
+  # one in flight by it, and reading it here costs no second `history`.
+  num=$_redlog_entry_num
+  line=$_redlog_entry_text
   # `$BASH_COMMAND` is one simple command of this line; if history is showing
   # us something else, it is not the line we are running.
-  [[ "$line" == *"${BASH_COMMAND%% *}"* ]] || return 1
-  printf '%s' "$line"
+  if [[ -z "$line" || "$line" != *"${BASH_COMMAND%% *}"* ]]; then
+    printf '%s' "$num"
+    return 1
+  fi
+  printf '%s %s' "$num" "$line"
+}
+
+# PROMPT_COMMAND replaced outside a prompt: typed (`PROMPT_COMMAND='history
+# -a'`), or assigned by a script the operator sourced (#878). `_redlog_arm`
+# cannot see it, because nothing of REDLOG's runs at a prompt any more. The
+# DEBUG trap still does. The line that was running never got its
+# `command_end`, so every later line was dropped as "one is already in
+# flight", in a shell that said it was recording.
+#
+# The trace puts the hook back the moment it sees the value without it, at
+# whatever simple command that is, and notes that a prompt may have gone by
+# unseen (`_REDLOG_PROMPT_LOST`). From then on every prompt is REDLOG's again,
+# and that is what makes the rest decidable:
+#
+#   - The value was replaced part-way through a line (`PROMPT_COMMAND=x; make`).
+#     The trap saw it before the line was over, no prompt was missed, and the
+#     prompt after the line ends it as usual, with its status. Nothing else
+#     happens.
+#   - It was the last thing the line did, or a script the line sourced did it:
+#     the trap does not follow into a sourced file (no `functrace`), so that
+#     looks the same from here. The first prompt after it ran the operator's
+#     new value alone; the trap noticed at its first command, or at the next
+#     line when the value runs nothing. That line is over and nobody saw its
+#     status. It is closed with a boundary --
+#     no exit status and no duration, as the owner ruled
+#     (docs/records/2026-12-10, ruling 55) -- at whichever comes first: the
+#     next line typed (`_redlog_next_line_began`) or the next prompt
+#     (`_redlog_prompt_command`).
+#
+# Nothing here asks what a command "looks like". A first version compared
+# `$BASH_COMMAND` with the prompt command's text and was wrong: bash prints a
+# command back from its parse tree, so `2>/dev/null` reads `2> /dev/null`, and
+# a piece of the operator's own prompt command was recorded as a line they
+# typed (review of #878, 2026-12-10).
+
+# The line in flight is over and its result was not seen.
+_redlog_close_unseen() {
+  if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
+    # What the prompt would have done first. No `finish`: there is no status
+    # to give it, and the relay reads a missing directory as the end.
+    exec 1>&8 2>&9
+    exec 8>&- 9>&-
+    _redlog_pagers_restore
+    : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    _REDLOG_RELAY_DIR=""
+  fi
+  _redlog_command_boundary "$_REDLOG_CMD_ID" prompt-command-replaced
+  _REDLOG_LAST_CMD=""
+  _REDLOG_CMD_START=""
+  _REDLOG_CMD_ID=""
+  _REDLOG_CMD_CLASS=""
+  _REDLOG_CMD_CAPTURE=""
+  _REDLOG_PROMPT_LOST=""
+  # Once per shell: a script that replaces it at every line would say this at
+  # every line.
+  if [[ -z "${_REDLOG_TOLD_PROMPT_REPLACED:-}" ]]; then
+    _REDLOG_TOLD_PROMPT_REPLACED=1
+    printf '%s\n' "[redlog] PROMPT_COMMAND was replaced, so the last command's result was not seen; recording continues" >&2
+  fi
+}
+
+# Whether the simple command at line `$1` is the first of a line typed after
+# the one in flight. Asked only while a prompt may have gone by unseen.
+#
+# History is the witness, and only one answer counts. Its last two entries
+# are: the line in flight, under the number it had when it began and with the
+# text it had; then one holding this command. Anything else -- the line in
+# flight is still the last entry (a later line of a loop typed over several
+# lines, a line history did not keep), or the numbers moved (the operator's
+# prompt command ran `history -c; history -r`, or the line itself read a
+# history file) -- is "not known", and the line stays in flight until the next
+# prompt closes it. The typed line is then not recorded. That is the price of
+# never ending a line that is still running and never starting one nobody
+# typed.
+#
+# The number alone was not enough: a reloaded history file can put another
+# terminal's line exactly one past the old number, and the loop that reloaded
+# it was ended from inside, with that line recorded as typed here (second
+# review of #878, 2026-12-10). The text of the entry before it is what a
+# reload does not keep in place.
+#
+# One read of history per line number, not per simple command: a loop that is
+# not recognised asks once (measured before this: 500 iterations, five
+# seconds). The line-number test in front saves that read at the prompt that
+# went by unseen, which runs at the number the line began at.
+_redlog_next_line_began() {
+  local at=$1 two before last _redlog_entry_num _redlog_entry_text
+  [[ "$at" != "${_REDLOG_LOST_CHECKED:-}" ]] || return 1
+  _REDLOG_LOST_CHECKED=$at
+  [[ -n "${_REDLOG_TRACED_AT:-}" ]] && (( at > _REDLOG_TRACED_AT )) || return 1
+  [[ "${_REDLOG_LINE_HISTNUM:-}" == [0-9]* ]] || return 1
+  two=$(_redlog_history_tail 2) || return 1
+  # Two entries of one line each, or it is not read at all.
+  before=${two%%$'\n'*}
+  last=${two#*$'\n'}
+  [[ "$two" == *$'\n'* && "$last" != *$'\n'* ]] || return 1
+  _redlog_history_entry "$before" || return 1
+  [[ "$_redlog_entry_num" == "$_REDLOG_LINE_HISTNUM" && "$_redlog_entry_text" == "$_REDLOG_LAST_CMD" ]] || return 1
+  _redlog_history_entry "$last" || return 1
+  [[ "$_redlog_entry_num" == "$(( _REDLOG_LINE_HISTNUM + 1 ))" && "$_redlog_entry_text" == *"${BASH_COMMAND%% *}"* ]] || return 1
+  _redlog_close_unseen
+  # As a prompt would have left it: the line being started is the next number.
+  _REDLOG_HISTNUM=$_REDLOG_LINE_HISTNUM
+  return 0
 }
 
 _redlog_trace_command() {
   [[ -z "${_REDLOG_TRAP_ARMED:-}" ]] && return
-  [[ "$BASH_COMMAND" == "$PROMPT_COMMAND" ]] && return
   # An empty Enter or a bare function definition runs no simple command, so
   # the first thing traced after it is our own prompt hook.
   # The rest of the hook's own prompt command, for when something runs it while
@@ -408,10 +533,40 @@ _redlog_trace_command() {
   # `_REDLOG_TRAP_ARMED=1` is `_redlog_arm`'s body: when stdin ends at an idle
   # prompt, bash runs the EXIT trap and fires DEBUG before it with
   # `$BASH_COMMAND` still naming the last simple command it ran, which is that.
+  local at=${BASH_LINENO[${#BASH_LINENO[@]}-1]}
   case "$BASH_COMMAND" in
-    _redlog_prompt_command|_redlog_arm*|_redlog_trap_plan*|*_REDLOG_TRAP_NEXT*|_REDLOG_TRAP_ARMED=*) return ;;
+    # The line number this prompt runs at, for the prompt command to compare
+    # with the line in flight (`_REDLOG_PROMPT_LOST`): the same number means
+    # no line was read since that one began. The first firing only: under the
+    # operator's `set -T` the trap fires again as the function is entered,
+    # with a number that is not the prompt's, and the wrong number recorded
+    # the next line's status as this one's (second review of #878).
+    _redlog_prompt_command) [[ -n "${_REDLOG_PROMPT_AT:-}" ]] || _REDLOG_PROMPT_AT=$at; return 0 ;;
+    _redlog_arm*|_redlog_trap_plan*|*_REDLOG_TRAP_NEXT*|_REDLOG_TRAP_ARMED=*) return ;;
   esac
-  [[ -n "$_REDLOG_LAST_CMD" || -n "$_REDLOG_SKIP" ]] && return
+  if [[ "${PROMPT_COMMAND[*]-}" != *_redlog_prompt_command* ]]; then
+    # Replaced since the last prompt. Back at once, around the new value.
+    _redlog_wrap_prompt_command
+    if [[ -n "$_REDLOG_LAST_CMD" ]]; then
+      _REDLOG_PROMPT_LOST=1
+      _REDLOG_LOST_CHECKED=""
+    elif [[ -z "$_REDLOG_SKIP" ]]; then
+      # Nothing in flight, so nothing says whether this is a line being typed
+      # or the new prompt command running. Not recorded; the next prompt is
+      # REDLOG's and arms again.
+      _REDLOG_TRAP_ARMED=
+      return
+    fi
+  fi
+  [[ "$BASH_COMMAND" == "${PROMPT_COMMAND-}" ]] && return
+  if [[ -n "$_REDLOG_LAST_CMD" || -n "$_REDLOG_SKIP" ]]; then
+    # A line is in flight, and this is one more simple command of it. Unless
+    # a prompt went by unseen: then it may be the first of the next line.
+    # `return 0`, not `return`: a bare one hands back the failed test, and
+    # under the operator's `set -e` a failing call in the trap ends the shell.
+    [[ -n "${_REDLOG_PROMPT_LOST:-}" && -n "$_REDLOG_LAST_CMD" ]] || return 0
+    _redlog_next_line_began "$at" || return 0
+  fi
   # bash 5, stdin ending at an idle prompt: DEBUG fires before the EXIT trap
   # with `$BASH_COMMAND` put back to the last command the operator ran, and
   # `history 1` still showing its line — a second start for a line that already
@@ -419,7 +574,6 @@ _redlog_trace_command() {
   # has a higher one than the line before, and this one does not (measured on
   # 5.1: it reads 1). The history number is asked only then, so a real line is
   # never dropped on the line number alone.
-  local at=${BASH_LINENO[${#BASH_LINENO[@]}-1]}
   if [[ -n "${_REDLOG_TRACED_AT:-}" ]] && (( at <= _REDLOG_TRACED_AT )) \
      && [[ "$(_redlog_history_number)" == "${_REDLOG_HISTNUM:-}" ]]; then
     return
@@ -429,7 +583,11 @@ _redlog_trace_command() {
   # switch leaves this terminal stopped, so the check below skips the line.
   _redlog_check_project
   local cmd whole=1
-  cmd=$(_redlog_current_line) || { cmd="$BASH_COMMAND"; whole=0; }
+  cmd=$(_redlog_current_line) || whole=0
+  # What history showed when this line started: its own number and text, or,
+  # for a line history did not keep, the number of the one before it.
+  _REDLOG_LINE_HISTNUM=${cmd%% *}
+  if (( whole )); then cmd=${cmd#* }; else cmd="$BASH_COMMAND"; fi
 
   # The operator said stop. Nothing below runs: no command_start, no relay, no
   # command_end, and not a row marked "not captured" — they did not ask for a
@@ -604,8 +762,15 @@ _redlog_trap_plan() {
     if [[ -n "$body" ]]; then
       _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap "$?" "$_"'
     else
-      _REDLOG_TRAP_NEXT='case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}" in
-        1::)
+      # A line in flight with REDLOG's name still in the prompt command is the
+      # common case and costs no call. Without the name, or while a prompt may
+      # have gone by unseen, the function is called (see `_redlog_close_unseen`).
+      # The prompt command is the last field because it can hold anything;
+      # `-`, not `:-`, and no other expansion of it: under the operator's
+      # `set -u` an unset PROMPT_COMMAND is an error at every command.
+      _REDLOG_TRAP_NEXT='case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}:${_REDLOG_PROMPT_LOST:+lost}:${PROMPT_COMMAND-}" in
+        1:set:::*_redlog_prompt_command*|1:set:set::*_redlog_prompt_command*|1::set:*_redlog_prompt_command*) ;;
+        1:*)
           _redlog_debug_pipeline=("${PIPESTATUS[@]}") _redlog_debug_last=$_
           _redlog_debug_trap 0 "$_redlog_debug_last"
           for _redlog_debug_index in "${!_redlog_debug_pipeline[@]}"; do
@@ -741,6 +906,18 @@ _redlog_prompt_command() {
   fi
   _REDLOG_HISTNUM="${histnum:-0}"
   _REDLOG_SKIP=""
+  # A prompt went by unseen while this line was in flight, and no later line
+  # was recognised (`_redlog_next_line_began`). If this prompt runs at the line
+  # number that line began at, nothing was read since: the value was replaced
+  # part-way through the line, this is the first prompt after it, and it ends
+  # below as usual. Any other number -- a line was read, even an empty one, or
+  # the line in flight was typed over several -- and its status is not `$?`.
+  if [[ -n "${_REDLOG_PROMPT_LOST:-}" && -n "$_REDLOG_LAST_CMD" \
+        && "${_REDLOG_PROMPT_AT:-}" != "${_REDLOG_TRACED_AT:-unset}" ]]; then
+    _redlog_close_unseen
+  fi
+  _REDLOG_PROMPT_LOST=""
+  _REDLOG_PROMPT_AT=""
   local extra=""
   if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
     # First thing, before anything can print: putting the descriptors back is
