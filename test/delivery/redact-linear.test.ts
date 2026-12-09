@@ -1,0 +1,160 @@
+// The delivery engine runs in time linear in a leaf, on 128 KiB of adversarial
+// text (Spec 077 S51; the bound section of test/credential-detector-linear.test.ts
+// is the model).
+//
+// A synchronous regex cannot be interrupted by the test timeout, so the size is
+// small on purpose: a quadratic scan fails in seconds instead of hanging for
+// minutes. Every input that holds a credential shape is assembled at run time
+// from fragments. One case per input, so a failure names it.
+
+import { describe, expect, it } from 'vitest'
+import { deliveryRedactionPolicy, redactForDelivery } from '../../src/core/delivery/redact'
+
+const SIZE = 128 * 1024
+const BOUND_MS = 3_000
+
+const rep = (unit: string): string => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE)
+
+const WORD = ['cnry7', 'alpha', '0001'].join('-')
+const DENY_LITERAL = ['cnry7', 'bravo', '0002'].join('-')
+const LOOT_VALUE = ['cnry7', 'delta', '0003'].join('-')
+const DENY_PATTERN = '/^cnry7-[a-z]+-[0-9]+$/'
+
+const BEARER_WORD = ['Bea', 'rer'].join('')
+const PEM_HEADER = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ')
+const PEM_FOOTER = ['-----END', 'RSA PRIVATE KEY-----'].join(' ')
+const DB_SCHEME = ['my', 'sql'].join('')
+const NAMED_FLAG = ['api', '_key'].join('')
+const HEX32 = 'a1'.repeat(16)
+// Slice R1b-2. Names that read as secret are built from fragments; the units
+// below are built from them, so no line spells such a name before `=`, `:` or a quote.
+const N_PW = ['pass', 'word'].join('')
+const KW_KEY = ['k', 'ey'].join('')
+const PII_HOME = ['', 'home', 'cnry7-opr'].join('/')
+const PII_USER = 'cnry7usr'
+const PII_HOST = 'cnry7-host'
+
+const INPUTS: Array<[string, string]> = [
+  ['a', 'a'],
+  ['-', '-'],
+  ['x-', 'x-'],
+  ['x-a-', 'x-a-'],
+  ['x-a-key', 'x-a-key'],
+  ['Authorization:', 'Authorization:'],
+  ['Authorization: ', 'Authorization: '],
+  ['Cookie: a', 'Cookie: a'],
+  ['backslash n and cookie: a', '\\ncookie: a'],
+  ['backslash n and x-a-', '\\nx-a-'],
+  ['backslash n and x-', '\\nx-'],
+  ['a quoted cookie with an escaped quote', '"Cookie: \\"'],
+  ['double quote', '"'],
+  ['single quote', "'"],
+  ['backslash', '\\'],
+  ['backslash quote', '\\"'],
+  ['the bearer word and a space', `${BEARER_WORD} `],
+  ['the bearer word, a space and a', `${BEARER_WORD} a`],
+  ['a PEM header line', `${PEM_HEADER}\n`],
+  ['-----BEGIN ', '-----BEGIN '],
+  ['a PEM footer line', `${PEM_FOOTER}\n`],
+  ['eyJ', 'eyJ'],
+  ['sk-', 'sk-'],
+  ['$1$', '$1$'],
+  ['a:$', 'a:$'],
+  ['://', '://'],
+  ['a://b:c@', 'a://b:c@'],
+  ['a database scheme and ://', `${DB_SCHEME}://`],
+  ['32 hex characters and a colon', `${HEX32}:`],
+  ['=', '='],
+  ['a named-value name and =', `${NAMED_FLAG}=`],
+  ['a newline', '\n'],
+  ['a space', ' '],
+  ['A', 'A'],
+  ['the token alphabet', 'Aa0_-./+='],
+  ['a name run with dots and brackets', 'a.b[0]%'],
+  ['a secret name and =', `${N_PW}=`],
+  ['a secret name and a colon and a space', `${N_PW}: `],
+  ['a secret name, a colon, a space and a quote', `${N_PW}: "`],
+  ['backslash n and a name character', '\\na'],
+  ['a quote and a name character', '"a'],
+  ['a quoted secret name, a colon and a quote', `"${N_PW}":"`],
+  ['a quoted name and a space', '"a" '],
+  ['a quote, a name and backslashes', '"a\\\\'],
+  ['a1', 'a1'],
+  ['40 hex characters and g', `${'a1'.repeat(20)}g`],
+  ['32 hex characters and a space', `${HEX32} `],
+  ['the key word, 31 hex characters and a space', `${KW_KEY} ${'a1'.repeat(15)}a `],
+  ['the first half of the home value', PII_HOME.slice(0, Math.floor(PII_HOME.length / 2))],
+  ['the user value and a letter', `${PII_USER}x`]
+]
+
+describe('redactForDelivery is linear on 128 KiB of adversarial input', () => {
+  const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL, DENY_PATTERN], lootValues: [LOOT_VALUE], pii: { home: PII_HOME, user: PII_USER, host: PII_HOST } })
+  for (const [name, unit] of INPUTS) {
+    it(`128 KiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
+      const text = rep(unit)
+      const t0 = performance.now()
+      redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${name}: ${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+    }, 60_000)
+  }
+})
+
+// Round 2, item 1: the name rule is tested where a name is introduced, once.
+describe('redactForDelivery walks a structure in time linear in its size (round 2)', () => {
+  const LONG_KEY = 'k'.repeat(96 * 1024)
+  const timed = (label: string, data: Record<string, unknown>): void => {
+    it(`${label} finishes within ${BOUND_MS / 1000} s`, () => {
+      const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [LOOT_VALUE] })
+      const t0 = performance.now()
+      redactForDelivery({ agentType: 'shell', data }, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${label}: ${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+    }, 60_000)
+  }
+  timed('a 96 KiB key over an array of 8192 numbers', { [LONG_KEY]: Array.from({ length: 8192 }, () => 1) })
+  timed('a 96 KiB key over an array of 8192 one-character strings', { [LONG_KEY]: Array.from({ length: 8192 }, () => 'a') })
+  timed('a 96 KiB key over 64 arrays of 128 numbers', { [LONG_KEY]: Array.from({ length: 64 }, () => Array.from({ length: 128 }, () => 1)) })
+  timed('an object of 4096 distinct 32-character keys', Object.fromEntries(Array.from({ length: 4096 }, (_, i) => [`key-${String(i).padStart(28, '0')}`, 'v'])))
+})
+
+// Spec 077 slice R2a-2: literals that start alike must not pile into one bucket
+// of the prefilter's index. Each case is 10,000 literals over one leaf: 128 KiB,
+// except L3, which is smaller.
+describe('redactForDelivery with 10,000 literals that start alike (R2a-2)', () => {
+  const LITERALS = 10_000
+  const timedLiterals = (label: string, literals: string[], leaf: string, check: (out: ReturnType<typeof redactForDelivery>, plain: ReturnType<typeof redactForDelivery>) => void): void => {
+    it(`${label} finishes within ${BOUND_MS / 1000} s`, () => {
+      expect(new Set(literals).size).toBe(literals.length)
+      const policy = deliveryRedactionPolicy({ denylist: literals, lootValues: [] })
+      expect(policy.literalIndex).not.toBeNull()
+      const row = { agentType: 'shell', data: { command: leaf } }
+      const t0 = performance.now()
+      const out = redactForDelivery(row, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${label}: ${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+      check(out, redactForDelivery(row, { ...policy, literalIndex: null }))
+    }, 60_000)
+  }
+  const counter = (i: number, width: number): string => String(i).padStart(width, '0')
+  const lowerBase36 = (i: number, width: number): string => i.toString(36).padStart(width, '0')
+
+  const SHARED = 'sharedprefix-x'
+  timedLiterals('L1: a 14-character shared prefix and a 6-digit counter, over the prefix repeated',
+    Array.from({ length: LITERALS }, (_, i) => SHARED + counter(i, 6)), rep(SHARED),
+    (out) => { expect(out.replacements).toEqual([]) })
+
+  timedLiterals('L2: six of one letter and a distinct suffix, over that letter repeated',
+    Array.from({ length: LITERALS }, (_, i) => 'a'.repeat(6) + lowerBase36(i, 8)), rep('a'),
+    (out) => { expect(out.replacements).toEqual([]) })
+
+  const L3 = Array.from({ length: LITERALS }, (_, i) => 'abcdef' + counter(i, 8))
+  // Every literal of L3 is present and its regex scans the whole leaf: that cost is the regexes', not the index's, so the leaf is smaller.
+  const L3_SIZE = 32 * 1024
+  const placed = L3.slice(0, Math.floor((L3_SIZE + 1) / (L3[0].length + 1)))
+  timedLiterals('L3: literals sharing their first 6 characters, all present in the leaf', L3, placed.join(' '),
+    (out, plain) => {
+      expect(out.hits).toEqual([{ field: '/command', rule: 'denylist', count: placed.length }])
+      expect(out).toEqual(plain)
+    })
+})

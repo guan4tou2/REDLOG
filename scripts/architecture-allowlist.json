@@ -1,0 +1,15 @@
+{
+  "src/core/db/operators.ts#slugifyOperatorId": "Kept by decision in #143: the operator IPC channels were removed (renderer code could mint API tokens with nothing on screen); the core functions and their tests stay for a future operator UI.",
+  "src/core/db/operators.ts#getOperatorSignerPubKey": "Kept by decision in #143 (see slugifyOperatorId).",
+  "src/core/db/operators.ts#revokeOperator": "Kept by decision in #143 (see slugifyOperatorId).",
+  "src/core/db/operators.ts#deleteOperator": "Kept by decision in #143 (see slugifyOperatorId).",
+  "src/core/raw-store.ts#readRaw": "Reserved for POST /api/ingest (docs/design/DESIGN-plugin-kernel.md §3): the raw store's read side and format contract. Decided 2026-09-24 to keep the store and build the reader with ingest; remove both if ingest is dropped.",
+  "src/core/raw-store.ts#isRawRef": "Reserved for POST /api/ingest (see readRaw).",
+  "src/core/terminal-enrollment.ts#captureDecision": "Spec 052 T017. What the adapter asks before each command; its caller is the preexec routing in T020. Here now because the policy is RedLog's, not the shell's (research.md D7) — one classifier, read by every adapter.",
+  "src/core/ingest/depth.ts#restoreDataDepth": "Spec 071 FR-097: the inverse of the writer's depth bound, from a stored row alone. Its readers are the reader's JSON view and exports that show the original value (the UI follow-up named in FR-097); until one lands, the round-trip tests are its only callers.",
+  "src/core/bundle-companions.ts#rebuildBundleCompanions": "Spec 072 T064: the companion encoder is exercised by the shared delivery fixtures before the Bundle v5 writer calls it.",
+  "src/core/kinds/plugin.ts#validatePluginKind": "Spec 072 T061 and T064: remove when plugin manifest loading or the bundle writer passes validated kind declarations.",
+  "src/core/kinds/registry.ts#TIER_CHANGES": "Spec 072 T040: the initial migration ledger is empty until the tier classifier folds into the registry.",
+  "src/core/read-contract.ts#QueryKey": "Spec 074 T020 defines this boundary type before the renderer read store in T060.",
+  "src/core/read-contract.ts#Topic": "Spec 074 T020 defines the change notification vocabulary before the producer and consumers are wired."
+}

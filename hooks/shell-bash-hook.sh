@@ -1,0 +1,909 @@
+#!/usr/bin/env bash
+# RedLog Bash adapter — lifecycle only. Transport and redlog-run live in
+# shell-common.sh so every POSIX adapter emits the same event contract.
+
+if [[ -z "${BASH_VERSION:-}" ]]; then
+  printf 'redlog: shell-bash-hook.sh must be sourced by bash\n' >&2
+  return 1 2>/dev/null || exit 1
+fi
+
+# Sourced twice in one shell (a relative and an absolute path to the same file,
+# or a login file and the .bashrc it loads) the prompt hooks registered twice.
+# Plain, un-exported: a child shell is a new interpreter and must load.
+[[ "${_REDLOG_HOOK_LOADED_IN:-}" == "$$" ]] && return 0
+
+# The directory part by expansion, as `dirname` would give it: one process
+# fewer on every new terminal.
+_redlog_adapter_dir=${BASH_SOURCE[0]}
+case "$_redlog_adapter_dir" in
+  */*) _redlog_adapter_dir=${_redlog_adapter_dir%/*}; : "${_redlog_adapter_dir:=/}" ;;
+  # Git Bash and MSYS hand over `D:\repo\hooks\shell-bash-hook.sh`.
+  *\\*) _redlog_adapter_dir=${_redlog_adapter_dir%\\*} ;;
+  *) _redlog_adapter_dir=. ;;
+esac
+_redlog_adapter_dir="$(cd "$_redlog_adapter_dir" && pwd)"
+
+# Local identity describes this interpreter; the exported value lets a
+# standalone sender identify its caller without guessing from $SHELL (#325).
+_REDLOG_ADAPTER_SHELL=bash
+export REDLOG_SHELL=bash
+# shellcheck source=shell-common.sh
+source "$_redlog_adapter_dir/shell-common.sh"
+unset _redlog_adapter_dir
+# Refused: say so at the first prompt, once, and never during init. Put ahead
+# of the operator's prompt command and handing its status on, so a prompt that
+# shows `$?` still shows theirs. A newline, not `;`, joins the two: their value
+# may start with one.
+_redlog_refused_at_prompt() {
+  local rc=$?
+  if [[ -n "${_REDLOG_REFUSED_PENDING:-}" ]]; then
+    _REDLOG_REFUSED_PENDING=""
+    _redlog_announce_terminal_refused
+  fi
+  return $rc
+}
+if ! _redlog_terminal_allowed; then
+  _REDLOG_REFUSED_PENDING=1
+  if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) \
+     && [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    [[ " ${PROMPT_COMMAND[*]} " == *" _redlog_refused_at_prompt "* ]] \
+      || PROMPT_COMMAND=(_redlog_refused_at_prompt "${PROMPT_COMMAND[@]}")
+  elif [[ -z "${PROMPT_COMMAND:-}" ]]; then
+    PROMPT_COMMAND=_redlog_refused_at_prompt
+  elif [[ "$PROMPT_COMMAND" != *_redlog_refused_at_prompt* ]]; then
+    PROMPT_COMMAND=_redlog_refused_at_prompt$'\n'$PROMPT_COMMAND
+  fi
+  return 0
+fi
+# Left defined when the terminal is allowed: a refused load earlier in this
+# shell may already have put it in PROMPT_COMMAND.
+_REDLOG_REFUSED_PENDING=""
+_REDLOG_HOOK_LOADED_IN=$$
+
+# Explicit PTY capture owns this child shell; avoid unpinned duplicate events.
+[[ "${REDLOG_EXTERNAL_SESSION:-}" == "1" ]] && return 0
+
+# Same provenance rule as the zsh adapter: the embedded pane owns the identity
+# even when this adapter relays the output.
+_REDLOG_EVENT_SOURCE=auto-relay
+[[ "${REDLOG_TERMINAL:-}" == "1" ]] && _REDLOG_EVENT_SOURCE=builtin-terminal
+
+# --- Automatic output capture ---
+#
+# What the zsh adapter does in `preexec`, done here in the DEBUG trap, which is
+# bash's closest thing: it runs before the command, in the shell itself, so a
+# redirection made with `exec` there is the shell's own. The command's stdout
+# and stderr are pointed at two ptys that `redlog-relay.py` reads and passes
+# through to the real terminal; `_redlog_prompt_command` points them back,
+# which is what gives the relay its EOF, and then asks the relay for the body.
+# stdin is never touched, so job control and `nc` keep the real terminal.
+#
+# Differences from zsh that matter:
+#   - bash 3.2 (what macOS ships) has no `exec {fd}>&1`, so the saved
+#     descriptors are fixed numbers, 8 and 9. If either is already open the
+#     command runs unrecorded rather than have the operator's own fd closed.
+#   - the relay is started from a command substitution, so it is never a job
+#     of this shell: no `[1] 1234` notice, nothing in `jobs`, and the
+#     operator's `$!` is left alone (#851).
+#   - a failure anywhere leaves the descriptors as they were. Unrecorded is
+#     bad; a wedged prompt is worse (FR-009).
+_REDLOG_BASH32=""
+if (( BASH_VERSINFO[0] == 3 && BASH_VERSINFO[1] == 2 )); then
+  _REDLOG_BASH32=1
+fi
+_REDLOG_RELAY_DIR=""
+# Not exported: a child shell reports for itself.
+_REDLOG_TOOLS_REPORTED=""
+_REDLOG_CMD_ID=""
+_REDLOG_CMD_CLASS=""
+_REDLOG_CMD_CAPTURE=""
+
+# --- This terminal's own state (spec 052 US2), same contract as zsh ---
+#
+# One id per shell, naming a file this terminal and RedLog both read. `redlog
+# stop` writes it and the next command's trap reads it: a stop held in a shell
+# variable survives neither a subshell nor a prompt, and an operator who types
+# `redlog stop` before a client's credential and sees it recorded anyway
+# uninstalls the tool (FR-022). The transitions live in redlog-relay.py.
+_redlog_accept_exec_boundary
+_redlog_mint_command_id
+_REDLOG_SESSION_ID=${REDLOG_TERMINAL_ID:-$_redlog_id}
+export _REDLOG_SESSION_ID
+_REDLOG_SKIP=""
+
+_redlog_state_file() {
+  _redlog_state_path
+  printf '%s' "$_redlog_path"
+}
+
+# The same, in `_redlog_path`: the check at every command reads it.
+_redlog_state_path() {
+  _redlog_path="${_REDLOG_DIR:-$HOME/.redlog}/terminals/$_REDLOG_SESSION_ID.json"
+}
+
+_redlog_state() {
+  local home=$HOME
+  [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
+  _redlog_transport_exec python3 "$_REDLOG_RELAY" state --home "$home" \
+    --session "$_REDLOG_SESSION_ID" "$@" 2>/dev/null
+}
+
+# No file yet means a terminal that has not been told otherwise: recording.
+# Read by `read`, not `grep` (`_redlog_state_records`): no process.
+_redlog_is_recording() {
+  _redlog_terminal_allowed || return 1
+  _redlog_state_path
+  [[ -f "$_redlog_path" ]] || return 0
+  _redlog_state_records "$_redlog_path"
+}
+
+# A command line's class: what `redlog-relay.py classify` says, remembered.
+# The answer depends on the line and on three files — the shipped policy
+# beside the relay, the operator's overlay and the plugins' profiles — so it
+# is kept per line until any of those files reads differently, which is what
+# the zsh adapter does with `zstat`. bash has no builtin that stats a file, so
+# the signature is the files' contents, read by `read`: a few KB, no process.
+# Asking python3 for every command was ~50 ms each time.
+#
+# bash 3.2 has no associative arrays: two arrays, searched in order, emptied
+# when they reach 128 lines. Only an answer is kept — an empty one is python3
+# failing, and remembering it would make one bad moment permanent.
+_REDLOG_CLASS_SIG=""
+_REDLOG_CLASS_LINES=()
+_REDLOG_CLASS_VALUES=()
+
+_redlog_class_of() {
+  local line=$1 home=$2 sig="" f i
+  for f in "${_REDLOG_RELAY%/*}/command-class.json" "$home/.redlog/command-class.json" "$home/.redlog/terminal-profiles.json"; do
+    if [[ ! -e "$f" ]]; then sig+="absent|"
+    elif _redlog_read_text "$f"; then sig+="${#_redlog_text}:$_redlog_text|"
+    else sig+="unreadable|"
+    fi
+  done
+  _redlog_text=""
+  sig+="$home|${SHELL:-}"
+  if [[ "$sig" != "$_REDLOG_CLASS_SIG" ]]; then
+    _REDLOG_CLASS_SIG=$sig
+    _REDLOG_CLASS_LINES=()
+    _REDLOG_CLASS_VALUES=()
+  fi
+  for (( i = 0; i < ${#_REDLOG_CLASS_LINES[@]}; i++ )); do
+    if [[ "${_REDLOG_CLASS_LINES[i]}" == "$line" ]]; then
+      _redlog_class=${_REDLOG_CLASS_VALUES[i]}
+      return 0
+    fi
+  done
+  local -a words
+  read -r -a words <<<"$line"
+  # Externals are run inside `$( )` throughout the DEBUG trap. Measured on
+  # bash 3.2: a bare external command run from a DEBUG trap takes the next job
+  # number and leaves a "Done" line in the operator's `jobs`; the same command
+  # in a command substitution does neither.
+  _redlog_class=$(python3 "$_REDLOG_RELAY" classify --home "$home" \
+    --command-line "$line" --shell "${SHELL:-}" -- "${words[@]}" 2>/dev/null)
+  [[ -n "$_redlog_class" ]] || return 0
+  if (( ${#_REDLOG_CLASS_LINES[@]} >= 128 )); then
+    _REDLOG_CLASS_LINES=()
+    _REDLOG_CLASS_VALUES=()
+  fi
+  _REDLOG_CLASS_LINES[${#_REDLOG_CLASS_LINES[@]}]=$line
+  _REDLOG_CLASS_VALUES[${#_REDLOG_CLASS_VALUES[@]}]=$_redlog_class
+}
+
+redlog() {
+  local sub="${1:-status}"
+  shift 2>/dev/null
+  local home=$HOME
+  [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
+  case "$sub" in
+    status)
+      # In an `if`: the caller's errexit must not end the line before it is
+      # printed, and the status is still the answer.
+      local status_rc
+      if _redlog_status; then status_rc=0; else status_rc=$?; fi
+      echo
+      return $status_rc
+      ;;
+    stop)
+      _redlog_state --action stop --reason operator >/dev/null
+      # FR-012: "no events for twenty minutes" must read as a decision, not as
+      # silence. This pair brackets the gap; it is not the global pause's pair.
+      _redlog_json_escape "$_REDLOG_SESSION_ID"
+      _redlog_send_event "capture_stopped" "redlog stop" \
+        "{\"session_id\":\"$_redlog_json\",\"reason\":\"operator\",\"source\":\"$_REDLOG_EVENT_SOURCE\"}"
+      echo "[redlog] recording stopped in this terminal — redlog start to resume"
+      ;;
+    start)
+      _redlog_state --action start >/dev/null
+      if _redlog_is_recording; then
+        _redlog_json_escape "$_REDLOG_SESSION_ID"
+        _redlog_send_event "capture_resumed" "redlog start" \
+          "{\"session_id\":\"$_redlog_json\",\"source\":\"$_REDLOG_EVENT_SOURCE\"}"
+      fi
+      _redlog_state --action show --format human
+      echo
+      ;;
+    mode)
+      case "${1:-}" in
+        auto|manual)
+          _redlog_state --action mode --mode "$1" >/dev/null
+          echo "[redlog] mode $1"
+          ;;
+        *)
+          echo 'usage: redlog mode auto|manual' >&2
+          return 2
+          ;;
+      esac
+      ;;
+    class)
+      case "${1:-list}" in
+        list)
+          python3 "$_REDLOG_RELAY" policy --home "$home" --action list
+          echo
+          ;;
+        add)
+          if [[ -z "${2:-}" || -z "${3:-}" ]]; then
+            echo 'usage: redlog class add relayed|pty|native <command>' >&2
+            return 2
+          fi
+          python3 "$_REDLOG_RELAY" policy --home "$home" \
+            --action add --field "$2" --command "$3" >/dev/null
+          # 3 is a name the wrapper cannot be built from, 4 an overlay that was
+          # not rewritten because it could not be read (the relay said why);
+          # anything else is the class.
+          case $? in
+            0) ;;
+            3) echo "[redlog] not a command name: $3 (letters, digits, . _ + - only)" >&2; return 2 ;;
+            4) return 2 ;;
+            *) echo "[redlog] no such class: $2" >&2; return 2 ;;
+          esac
+          echo "[redlog] $3 is now $2"
+          # zsh wraps the pty class in a recorder; bash does not (yet), and
+          # saying otherwise would promise output that is not captured.
+          # An `if`, not `&&`: as the last command, a false test would be
+          # the function's status and a successful add would return 1.
+          if [[ "$2" == "pty" ]]; then
+            echo "[redlog] note: bash does not wrap pty-class commands — $3 will be recorded as interactive, without its output"
+          fi
+          ;;
+        remove)
+          if [[ -z "${2:-}" ]]; then
+            echo 'usage: redlog class remove <command>' >&2
+            return 2
+          fi
+          python3 "$_REDLOG_RELAY" policy --home "$home" \
+            --action remove --command "$2" >/dev/null
+          # The relay has said why when it did not rewrite the overlay.
+          case $? in
+            0) ;;
+            3) echo "[redlog] not a command name: $2 (letters, digits, . _ + - only)" >&2; return 2 ;;
+            *) return 2 ;;
+          esac
+          echo "[redlog] $2 is back to the default"
+          ;;
+        *)
+          echo 'usage: redlog class list|add relayed|pty|native <command>|remove <command>' >&2
+          return 2
+          ;;
+      esac
+      ;;
+    *)
+      echo 'usage: redlog status|start|stop|mode auto|manual|class list|add|remove <command>' >&2
+      return 2
+      ;;
+  esac
+}
+
+_redlog_pagers_off() {
+  local name
+  for name in PAGER GIT_PAGER MANPAGER SYSTEMD_PAGER; do
+    if [[ -n "${!name+set}" ]]; then
+      printf -v "_REDLOG_PAGER_WAS_$name" '%s' set
+      printf -v "_REDLOG_PAGER_VAL_$name" '%s' "${!name}"
+    else
+      printf -v "_REDLOG_PAGER_WAS_$name" '%s' ''
+    fi
+    export "$name=cat"
+  done
+}
+
+_redlog_pagers_restore() {
+  local name was val
+  for name in PAGER GIT_PAGER MANPAGER SYSTEMD_PAGER; do
+    was="_REDLOG_PAGER_WAS_$name"; val="_REDLOG_PAGER_VAL_$name"
+    if [[ -n "${!was:-}" ]]; then export "$name=${!val}"; else unset "$name"; fi
+  done
+}
+
+_redlog_divert() {
+  local dir=$1 pts_out="" pts_err="" ready
+  [[ -e /dev/fd/7 || -e /dev/fd/8 || -e /dev/fd/9 ]] && return 1
+  # Woken by the relay rather than polling: a `sleep 0.01` loop here is a
+  # foreground process, and a Ctrl-C typed in its first fifty milliseconds
+  # killed the sleep instead of the command and left `$?` at 1, not 130.
+  [[ "$(mkfifo "$dir/ready" 2>&1 && echo ok)" == ok ]] || return 1
+  exec 7<>"$dir/ready" || return 1
+  exec 8>&1 9>&2 || { exec 7>&-; return 1; }
+  # Not a job of this shell at all. It used to be backgrounded here and
+  # disowned, which kept it off `jobs` but not out of `$!`: bash sets `$!` for
+  # every job it backgrounds and cannot be told to put it back, so on the line
+  # after `sleep 20 &` the operator's `$!` was this relay, and `kill $!` /
+  # `wait $!` acted on the recorder (#851). A command substitution's subshell
+  # does the backgrounding instead: this shell's `$!` and its job list are not
+  # touched, there is no start notice and no "Done" line to hide. The relay's
+  # stdout is descriptor 8, so the substitution does not wait for it; it puts
+  # itself in a process group of its own (redlog-relay.py, `pty_pipe`), which
+  # is where job control used to put it. `--owner`: the relay watches this
+  # shell to know when the command is over, and its parent is a subshell that
+  # is gone at once, so it is told which process the shell is (`$$` is this
+  # shell's pid in a subshell too).
+  local relay_pid
+  local home=$HOME
+  [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
+  # The command id, source and home let the relay send what a background job
+  # prints after the prompt is back, attributed to this command.
+  relay_pid=$(
+    python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 --notify "$dir/ready" \
+      --max-bytes "$_REDLOG_MAX_BYTES" --command-id "$_REDLOG_CMD_ID" \
+      --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
+      --owner $$ \
+      >&8 3>&9 8>&- 9>&- </dev/null 2>/dev/null &
+    echo $!
+  )
+  echo "$relay_pid" >"$dir/pid"
+  [[ -s "$dir/pts" ]] || read -r -t 5 -u 7 ready
+  exec 7>&-
+  [[ -s "$dir/pts" ]] && { IFS= read -r pts_out; IFS= read -r pts_err; } <"$dir/pts"
+  if [[ -n "$pts_out" && -n "$pts_err" ]] && exec 1>|"$pts_out" 2>|"$pts_err"; then
+    : >"$dir/opened"
+    _redlog_pagers_off
+    return 0
+  fi
+  exec 1>&8 2>&9
+  exec 8>&- 9>&-
+  [[ -s "$dir/pid" ]] && kill "$(<"$dir/pid")" 2>/dev/null
+  return 1
+}
+
+# The line the operator typed, not the first simple command of it.
+#
+# The DEBUG trap fires once per SIMPLE command, so `nmap -sV host && loot.sh`
+# arrives as two separate `$BASH_COMMAND` values and the guard below keeps
+# only the first. The record then said the operator ran `nmap -sV host` -- the
+# `&& loot.sh` half, which may be the step that actually had an effect, was
+# absent from the evidence, and the `command_end` row carried the FIRST
+# command's text with the WHOLE line's exit code. zsh never had this: its
+# `preexec` is handed the full line.
+#
+# Bash appends the line to history before running it, so `history 1` is that
+# line. Two ways it can lie, both handled by falling back to $BASH_COMMAND:
+# history may be off, and a line starting with a space is omitted under
+# `HISTCONTROL=ignorespace` (which is how RedLog sources this adapter), in
+# which case `history 1` returns the PREVIOUS line. The sanity check is that
+# the line must contain the simple command we were actually handed.
+_redlog_current_line() {
+  local line
+  line=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 1
+  # Drop the leading whitespace and the history number.
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line#*[0-9] }"
+  # `history` pads the number, so trim again: a leading space in a recorded
+  # command is noise in the evidence, and would also make the line look like
+  # one deliberately hidden from history.
+  line="${line#"${line%%[![:space:]]*}"}"
+  [[ -n "$line" ]] || return 1
+  # `$BASH_COMMAND` is one simple command of this line; if history is showing
+  # us something else, it is not the line we are running.
+  [[ "$line" == *"${BASH_COMMAND%% *}"* ]] || return 1
+  printf '%s' "$line"
+}
+
+_redlog_trace_command() {
+  [[ -z "${_REDLOG_TRAP_ARMED:-}" ]] && return
+  [[ "$BASH_COMMAND" == "$PROMPT_COMMAND" ]] && return
+  # An empty Enter or a bare function definition runs no simple command, so
+  # the first thing traced after it is our own prompt hook.
+  # The rest of the hook's own prompt command, for when something runs it while
+  # armed (a hook loaded twice gives a prompt command two tails).
+  # `_REDLOG_TRAP_ARMED=1` is `_redlog_arm`'s body: when stdin ends at an idle
+  # prompt, bash runs the EXIT trap and fires DEBUG before it with
+  # `$BASH_COMMAND` still naming the last simple command it ran, which is that.
+  case "$BASH_COMMAND" in
+    _redlog_prompt_command|_redlog_arm*|_redlog_trap_plan*|*_REDLOG_TRAP_NEXT*|_REDLOG_TRAP_ARMED=*) return ;;
+  esac
+  [[ -n "$_REDLOG_LAST_CMD" || -n "$_REDLOG_SKIP" ]] && return
+  # bash 5, stdin ending at an idle prompt: DEBUG fires before the EXIT trap
+  # with `$BASH_COMMAND` put back to the last command the operator ran, and
+  # `history 1` still showing its line — a second start for a line that already
+  # ended. What gives it away is the line number: every line read at the prompt
+  # has a higher one than the line before, and this one does not (measured on
+  # 5.1: it reads 1). The history number is asked only then, so a real line is
+  # never dropped on the line number alone.
+  local at=${BASH_LINENO[${#BASH_LINENO[@]}-1]}
+  if [[ -n "${_REDLOG_TRACED_AT:-}" ]] && (( at <= _REDLOG_TRACED_AT )) \
+     && [[ "$(_redlog_history_number)" == "${_REDLOG_HISTNUM:-}" ]]; then
+    return
+  fi
+  _REDLOG_TRACED_AT=$at
+  # Where zsh's preexec does it: once per line, before anything is sent. A
+  # switch leaves this terminal stopped, so the check below skips the line.
+  _redlog_check_project
+  local cmd whole=1
+  cmd=$(_redlog_current_line) || { cmd="$BASH_COMMAND"; whole=0; }
+
+  # The operator said stop. Nothing below runs: no command_start, no relay, no
+  # command_end, and not a row marked "not captured" — they did not ask for a
+  # record of what they were doing with the recording off. The stop is in the
+  # record and accounts for the gap. `redlog` is exempt so an operator who has
+  # stopped can still see that they have, and start again. The skip flag keeps
+  # the later simple commands of this same line from starting a record.
+  if [[ "$BASH_COMMAND" != redlog && "$BASH_COMMAND" != "redlog "* ]] && ! _redlog_is_recording; then
+    _REDLOG_SKIP=1
+    return
+  fi
+  _REDLOG_LAST_CMD="$cmd"
+  _REDLOG_CMD_START=$SECONDS
+  _redlog_mint_command_id
+  _REDLOG_CMD_ID=$_redlog_id
+  _REDLOG_CMD_CLASS=native
+  _REDLOG_DIVERT_FAILED=""
+
+  # Only a whole line is classified. When history could not give it, all that
+  # is known is one simple command of it, and deciding "this is relayed" from
+  # the first stage of `a | less` is exactly the mistake FR-029 exists for.
+  if (( whole )) && _redlog_is_running; then
+    local home=$HOME
+    [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
+    _redlog_class=""
+    _redlog_class_of "$cmd" "$home"
+    _REDLOG_CMD_CLASS=$_redlog_class
+    : "${_REDLOG_CMD_CLASS:=native}"
+  fi
+
+  if [[ "$_REDLOG_CMD_CLASS" == "relayed" ]] && ! _redlog_has_project; then
+    _REDLOG_DIVERT_FAILED=1
+    _REDLOG_CMD_CLASS=native
+  elif [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
+    _REDLOG_RELAY_DIR="${TMPDIR:-/tmp}/redlog-relay.$$.$RANDOM$RANDOM"
+    if [[ "$(mkdir -m 700 "$_REDLOG_RELAY_DIR" 2>&1 && echo ok)" == ok ]] \
+       && _redlog_divert "$_REDLOG_RELAY_DIR"; then
+      :
+    else
+      : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+      _REDLOG_RELAY_DIR=""
+      # Said at the end as `not-captured`: the relay was meant to run and did
+      # not, which is a failure, where `native` is a decision.
+      _REDLOG_DIVERT_FAILED=1
+      _REDLOG_CMD_CLASS=native
+    fi
+  fi
+
+  # `class` is the policy; it is not a claim about how this run was captured.
+  # Bash installs no PTY wrapper (zsh does), so a `pty` program runs on the
+  # shell's own terminal and is recorded as metadata only. The record says so
+  # beside the class, as the zsh adapter does for its `existing-shell-function`
+  # case, rather than letting `pty` read as "PTY-captured". `redlog class add
+  # pty` already warns the operator of this; the evidence has to carry it too.
+  _REDLOG_CMD_CAPTURE=""
+  if [[ "$_REDLOG_CMD_CLASS" == "pty" ]]; then
+    _REDLOG_CMD_CAPTURE=',"capture_mode":"native","capture_reason":"no-pty-wrapper"'
+  fi
+
+  _redlog_json_escape "$PWD"
+  _redlog_send_event "command_start" "$cmd" \
+    "{\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"class\":\"$_REDLOG_CMD_CLASS\",\"source\":\"$_REDLOG_EVENT_SOURCE\"$_REDLOG_CMD_CAPTURE}"
+  _redlog_offer_exec_boundary "$cmd"
+}
+
+# What the DEBUG trap runs. Alone when nothing else holds the trap; behind
+# another tool's trap, see `_redlog_arm`. `$1` is the status that other trap
+# ended with, handed back so that under `extdebug` (where a trap's status says
+# whether the command runs) REDLOG neither skips a command the other tool let
+# through nor lets one through that it stopped. Without a trap before it the
+# status is 0: the previous command's `$?` is not an answer to "may this run".
+_redlog_debug_trap() {
+  local rc=${1:-0}
+  local _redlog_bash32_debug=$_REDLOG_BASH32
+  _redlog_trace_command
+  return "$rc"
+}
+
+# The DEBUG trap fires for every simple command, including the ones inside
+# PROMPT_COMMAND. Without this pair the operator's own prompt command (history
+# -a, a prompt function) was recorded as "the command", and because a command
+# was then "in flight" the next real one was dropped: nothing they typed was
+# recorded. Disarm first, re-arm last; the trap only counts while armed.
+#
+# Arming is also where the prompt command is checked, because it is the last
+# thing a prompt runs and the operator's own prompt command has run by then.
+# That command may assign PROMPT_COMMAND: Kali's stock ~/.bashrc starts with
+# `PROMPT_COMMAND="PROMPT_COMMAND=echo"`, so that the first prompt prints no
+# blank line and every later one does. Bash had already read the string it was
+# running, so the first prompt finished, armed, and the first command got its
+# `command_start`; from the second prompt on the prompt command was `echo` and
+# nothing of REDLOG's ran again. That command never ended, and every later one
+# was dropped as "one is already in flight" (#878). So when the prompt command
+# no longer runs `_redlog_prompt_command`, whatever it is now is wrapped again.
+# A test on a variable, no process; the wrap itself is paid only then.
+#
+# `_REDLOG_TRAP_ARMED=1` stays the last command of the body: it is what
+# `$BASH_COMMAND` names when stdin ends at an idle prompt (see the trace).
+_redlog_arm() {
+  [[ "${PROMPT_COMMAND[*]-}" == *_redlog_prompt_command* ]] || _redlog_wrap_prompt_command
+  _REDLOG_TRAP_ARMED=1
+}
+
+# Where REDLOG's trap is put in place, and kept there. Bash keeps one DEBUG
+# trap per shell, and bash-preexec, starship's bash init and atuin all keep
+# their hook in it: a bare `trap '...' DEBUG` took theirs away without a word.
+# This decides, and sets `_REDLOG_TRAP_NEXT` to the trap to install, or to
+# nothing. `$1` is `trap -p DEBUG`.
+#
+#   - Nobody holds the trap: install REDLOG's.
+#   - Someone else does, and REDLOG is not in it: install theirs followed by
+#     REDLOG's, in one trap. Theirs goes first, so it sees `$?`, `$_` and
+#     `$BASH_COMMAND` exactly as it would have without us, and what it prints
+#     goes to the terminal rather than into the command's recorded output.
+#   - REDLOG is already in it (an earlier prompt's, or one a tool chained and
+#     kept): leave it. Matching on our own function name is also what stops a
+#     hook sourced twice from chaining to itself.
+#
+# Looking at every prompt is what covers a tool that sets its trap AFTER we load.
+# That is routine -- bash-preexec installs from its first PROMPT_COMMAND, after
+# the rc that sourced us -- and REDLOG cannot stop it. The prompt command runs
+# after the operator's own, so by the time a command is typed the trap is ours
+# again, with theirs in front. Two limits, both left as they are: a tool that
+# swaps the trap in a typed line costs only the rest of that line, because the
+# record falls back to history at the next prompt (`not-captured`: the line and
+# its status, none of its output); and a tool that replaces it at every prompt
+# is chained to afresh each time rather than stacked, so it cannot grow.
+#
+# Two things about bash itself decide where this runs and how it reads the trap:
+#
+#   - The trap has to be both READ and SET at the prompt command's top level,
+#     which is why the prompt command carries `$(trap -p DEBUG)` and the `trap`
+#     itself rather than a function doing either. A DEBUG trap is invisible
+#     inside a function, a sourced file and a `$( )` alike unless `functrace` is
+#     on (turning that on would change which commands the trap sees). And on
+#     bash before 5.1, as CI's macOS runner showed, a DEBUG trap set INSIDE a
+#     function is thrown away when the function returns whenever a DEBUG trap
+#     already existed: the other tool's trap stayed and REDLOG's never arrived.
+#   - A bash whose `$( )` cannot see the trap even at the top level shows
+#     nothing at every prompt, REDLOG's own trap included. Seeing it once is
+#     proof that it can (`_REDLOG_TRAP_SEEN`). Until then, an empty answer after
+#     REDLOG has installed is not "the operator removed it", and installing
+#     again would take the trap back from a tool at every prompt, so it is left:
+#     such a bash gets REDLOG's trap installed once, as it always did, and no
+#     chaining.
+#
+# `trap -p` prints `trap -- 'body' DEBUG`, quoted for the shell to read back,
+# so `eval set --` is what splits it. `body` can be anything the other tool put
+# there; a `return` or a `$1` in it would meet the trap's own frame, and none of
+# the tools above do either.
+_redlog_trap_plan() {
+  local current=$1 body=""
+  _REDLOG_TRAP_NEXT=""
+  if [[ "$current" == *_redlog_debug_trap* ]]; then
+    _REDLOG_TRAP_SEEN=1
+    return 0
+  fi
+  if [[ -n "$current" ]]; then
+    eval "set -- $current"
+    body=$3
+  elif [[ -n "${_REDLOG_TRAP_INSTALLED:-}" && -z "${_REDLOG_TRAP_SEEN:-}" ]]; then
+    return 0
+  fi
+  _REDLOG_TRAP_INSTALLED=1
+  if [[ -n "$_REDLOG_BASH32" ]]; then
+    # Bash 3.2 runs DEBUG before expanding the command's arguments and
+    # exposes the trap's last argument as $_. Pass the previous value as our
+    # own last argument. A simple command also replaces PIPESTATUS with
+    # its own status, even if the command is an array assignment. Save the
+    # actual statuses, then write them back using arithmetic expansion in a
+    # case word: that performs the assignment without a simple command.
+    if [[ -n "$body" ]]; then
+      _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap "$?" "$_"'
+    else
+      _REDLOG_TRAP_NEXT='case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}" in
+        1::)
+          _redlog_debug_pipeline=("${PIPESTATUS[@]}") _redlog_debug_last=$_
+          _redlog_debug_trap 0 "$_redlog_debug_last"
+          for _redlog_debug_index in "${!_redlog_debug_pipeline[@]}"; do
+            case "$((PIPESTATUS[_redlog_debug_index] = _redlog_debug_pipeline[_redlog_debug_index]))" in esac
+          done ;;
+      esac'
+    fi
+  elif [[ -n "$body" ]]; then
+    # A newline, not `;`: the other tool's last line may end in a comment.
+    # `"$_"` last, on every bash: the shell sets $_ to the last argument of
+    # the trap's command, so without it the operator's next `$_` is our
+    # function's name. Found on bash 5 by the test written for 3.2 (#852).
+    _REDLOG_TRAP_NEXT="$body"$'\n''_redlog_debug_trap "$?" "$_"'
+  else
+    _REDLOG_TRAP_NEXT='_redlog_debug_trap 0 "$_"'
+  fi
+}
+
+
+# A line the DEBUG trap never saw: `( cd x; make )`, `{ a; b; }`, a function
+# definition. A subshell or group compound runs its simple commands where the
+# trap does not follow, so the whole line passes without one `command_start`
+# and the record has a hole exactly where the operator did something.
+#
+# What does show is the history number: typing a line advances it by one
+# whether or not the trap fired. (Not `$HISTCMD`: inside PROMPT_COMMAND it reads
+# a stale 1 on bash 3.2, measured, while `history 1` carries the real number.)
+# So at the prompt, a number that moved by exactly one while nothing was
+# started is a line that ran untraced. Exactly
+# one, on purpose: `history -c`, `history -r` or a hidden line (ignorespace,
+# ignoredups) move it some other way or not at all, and a guess here would
+# write a command the operator did not run. Those stay unrecorded. Only the
+# line and its exit code are known -- the output went to the terminal -- so the
+# row says `not-captured`, which is what happened.
+_redlog_history_number() {
+  local h
+  h=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 1
+  h="${h#"${h%%[![:space:]]*}"}"
+  [[ "$h" == [0-9]* ]] || return 1
+  printf '%s' "${h%%[!0-9]*}"
+}
+
+_redlog_record_untraced_line() {
+  local exit_code=$1 line id num=$2
+  [[ -n "$num" && -n "${_REDLOG_HISTNUM:-}" ]] || return 0
+  (( num == _REDLOG_HISTNUM + 1 )) || return 0
+  # Sent after the line ran, so the project may have changed since the last
+  # one: the same check as a traced line, before the same recording test.
+  _redlog_check_project
+  _redlog_is_recording || return 0
+  line=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 0
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line#*[0-9] }"
+  line="${line#"${line%%[![:space:]]*}"}"
+  # A comment typed at the prompt is in history and ran nothing.
+  [[ -n "$line" && "$line" != "#"* ]] || return 0
+  # A definition runs nothing either, and is the one untraced line that is
+  # not an action: `f() { ...; }` and `function f ...` stay out of the record,
+  # as they always have.
+  [[ "$line" =~ ^[[:space:]]*(function[[:space:]]+)?[A-Za-z_][A-Za-z0-9_:.-]*[[:space:]]*\(\) ]] && return 0
+  [[ "$line" =~ ^[[:space:]]*function[[:space:]] ]] && return 0
+  _redlog_mint_command_id
+  id=$_redlog_id
+  local cwd
+  _redlog_json_escape "$PWD"; cwd=$_redlog_json
+  _redlog_send_event "command_start" "$line" \
+    "{\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"class\":\"native\",\"source\":\"$_REDLOG_EVENT_SOURCE\"}"
+  _redlog_send_event "command_end" "$line" \
+    "{\"exit_code\":$exit_code,\"duration_sec\":0,\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"not-captured\"}"
+}
+
+# bash 3.2 can leave its DEBUG trap switched off for the rest of the shell
+# (#942). It acts on an interrupt at the next place it checks for one, and one
+# of those places is the very end of running a trap's string, after that
+# string's own level has been counted back down (builtins/evalstring.c:
+# `interrupt_state && parse_and_execute_level == 0`). `throw_to_top_level`
+# cleans up after a trap only while that level is above zero (sig.c), so from
+# there the trap stays marked as running, and bash does not start a trap that
+# is already running. A Ctrl-C at a loop the shell itself runs lands there
+# often enough (3 of 20, measured in a bare bash 3.2.57 with a trap of this
+# shape). The interrupted line is recorded; every line after it reaches the
+# record only through `_redlog_record_untraced_line`, as `not-captured`, with
+# no output, until the terminal is closed.
+#
+# `trap - DEBUG`, setting the trap again and an error inside `eval` do not
+# clear the mark (measured). A sourced file that ends in `return` does:
+# `source` cleans up the string parser itself for that case
+# (builtins/evalfile.c), and that cleanup is the one that also clears a trap
+# left running. No process is started, and with no trap stuck the line typed
+# next finds nothing changed. An operator's `set -x` or `set -T` shows this
+# line as it shows the rest of the function. The here-string is a temporary
+# file per prompt.
+#
+# `builtin`, as for `history` above: an operator's own function named `source`
+# would be called in its place at every prompt, and one that does not reach
+# the builtin leaves the trap dead (measured).
+#
+# `|| :` for an operator's `set -e`, under which a line that fails ends the
+# shell: this line fails when the here-string's temporary file cannot be
+# made. Measured with another redirection that fails: the shell ends without
+# `|| :` and stays with it. It does not cover a `/dev/stdin` that cannot be
+# opened; for that bash 3.2 ends a `set -e` shell from inside `source`,
+# whatever follows on the line (measured with a file that does not exist).
+#
+# Called only on bash 3.2. bash 4.2 and 4.3 lose the trap the same way and
+# this line clears it there too; 4.4 does not lose it (measured 2026-12-03).
+# The owner ruled to leave the condition at 3.2: docs/records/2026-12-03 §6.
+_redlog_revive_debug_trap() {
+  builtin source /dev/stdin 2>/dev/null <<<'return 0' || :
+  return 0
+}
+
+_redlog_prompt_command() {
+  local exit_code=$?
+  _REDLOG_TRAP_ARMED=
+  # First, before anything below can run a trap of the operator's: the cleanup
+  # finds the stuck trap through bash's note of the last trap it started, and
+  # an ERR trap that runs to its end erases that note (measured: after one,
+  # this no longer revives the DEBUG trap).
+  [[ -z "$_REDLOG_BASH32" ]] || _redlog_revive_debug_trap
+  [[ -z "${_REDLOG_EXEC_PENDING:-}" ]] || unset _REDLOG_EXEC_PENDING
+  # Once per shell, at the first prompt it can: see `_redlog_report_tools`, which
+  # sets the flag when a report starts. Until then (RedLog down, or this shell
+  # stopped) each prompt runs the recording check the DEBUG trap already pays
+  # per command, so a stopped shell costs nothing new.
+  if [[ -z "${_REDLOG_TOOLS_REPORTED:-}" ]]; then _redlog_report_tools; fi
+  # Nothing started and nothing was deliberately skipped (recording stopped):
+  # the line, if there was one, is the untraced kind.
+  local histnum
+  histnum=$(_redlog_history_number)
+  if [[ -z "$_REDLOG_LAST_CMD" && -z "$_REDLOG_SKIP" ]]; then
+    _redlog_record_untraced_line "$exit_code" "$histnum"
+  fi
+  _REDLOG_HISTNUM="${histnum:-0}"
+  _REDLOG_SKIP=""
+  local extra=""
+  if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
+    # First thing, before anything can print: putting the descriptors back is
+    # what gives the two relays their EOF.
+    exec 1>&8 2>&9
+    exec 8>&- 9>&-
+    : >"$_REDLOG_RELAY_DIR/closed"
+    _redlog_pagers_restore
+    local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
+    extra=$(python3 "$_REDLOG_RELAY" finish \
+      --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
+      --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
+      --exit-code "$exit_code" --duration-sec "$dur" \
+      --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
+      --command-line "$_REDLOG_LAST_CMD" \
+      --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+    : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    _REDLOG_RELAY_DIR=""
+  fi
+  if [[ -n "$_REDLOG_LAST_CMD" ]]; then
+    local duration=""
+    if [[ -n "$_REDLOG_CMD_START" ]]; then
+      duration=$(( SECONDS - _REDLOG_CMD_START ))
+    fi
+    if [[ -z "$extra" ]]; then
+      # No body, and why is the part a reader needs: a command that owns the
+      # terminal was never going to be relayed (a decision); a relay that could
+      # not run is a failure. Same two words as the zsh adapter.
+      local disposition="not-captured"
+      case "$_REDLOG_CMD_CLASS" in
+        native|pty) [[ -n "$_REDLOG_DIVERT_FAILED" ]] || disposition="interactive" ;;
+        redirected) disposition="redirected" ;;
+      esac
+      _redlog_json_escape "$PWD"
+      extra="{\"exit_code\":$exit_code,\"duration_sec\":${duration:-0},\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
+    fi
+    _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+    _REDLOG_LAST_CMD=""
+    _REDLOG_CMD_START=""
+    _REDLOG_CMD_ID=""
+    _REDLOG_CMD_CLASS=""
+    _REDLOG_CMD_CAPTURE=""
+    # After the descriptors are back and after command_end: the same notice,
+    # at the same point, as the zsh adapter's.
+    _redlog_warn_unsaved 1
+  else
+    # An untraced line or `redlog stop` may still have dropped an event.
+    _redlog_warn_unsaved
+  fi
+  return $exit_code
+}
+
+# Empty history at source time is number 0, so a first line that is untraced
+# is still number 1 and is seen.
+_REDLOG_HISTNUM=$(_redlog_history_number)
+: "${_REDLOG_HISTNUM:=0}"
+# The trap itself is installed from the prompt command at the first prompt,
+# behind any trap already there (see `_redlog_trap_plan`). Nothing is recorded
+# before that prompt either way: the trap only counts while armed, and arming
+# is the last thing the prompt command does.
+#
+# The operator's PROMPT_COMMAND runs between the two, whole. Bash 5.1 lets it be
+# an array, each element a command of its own; `${PROMPT_COMMAND:-}` is element
+# 0 alone, so the rest ran after `_redlog_arm`, armed, and were recorded as
+# things the operator typed. An array is wrapped as an array. Before 5.1 an
+# array PROMPT_COMMAND is not run as a prompt command at all (bash reads
+# element 0 as the string it is), so those versions take the string path as
+# they always did. `declare -p`, not `${PROMPT_COMMAND@a}`: the latter is a
+# syntax error on 3.2, and a sourced file that does not parse loads nothing.
+#
+# `$(trap -p DEBUG)` and the `trap` are commands of the prompt command, not a
+# function's, for the reason given at `_redlog_trap_plan`. The read costs one
+# `$( )` a prompt, as `history 1` already does twice. All of it runs disarmed.
+#
+# A function, because it runs again whenever the prompt command has stopped
+# carrying REDLOG's (see `_redlog_arm`). What it wraps is the value as it is
+# now, less any piece of REDLOG's own still in it, so that a second wrap (or a
+# value a parent shell exported) does not leave two tails.
+#
+# An array needs one thing more. A plain `PROMPT_COMMAND=x` on an array assigns
+# element 0, which here is `_redlog_prompt_command`, and leaves the rest. To
+# the operator's code element 0 was its own first element — the one now at
+# index 1 — so that is the one `x` stands in for; kept beside `x` it would run
+# again, replace element 0 again, and add an `x` at every prompt.
+_REDLOG_PC_PLAN='_redlog_trap_plan "$(trap -p DEBUG)"'
+_REDLOG_PC_SET='[[ -z "$_REDLOG_TRAP_NEXT" ]] || trap -- "$_REDLOG_TRAP_NEXT" DEBUG'
+_redlog_wrap_prompt_command() {
+  local piece
+  if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) \
+     && [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    local -a now=("${PROMPT_COMMAND[@]}") kept=()
+    if (( ${#now[@]} > 1 )) && [[ "${now[0]}" != _redlog_prompt_command \
+          && "${now[${#now[@]}-1]}" == _redlog_arm ]]; then
+      case "${now[1]}" in
+        "$_REDLOG_PC_PLAN"|"$_REDLOG_PC_SET"|_redlog_arm) ;;
+        *) unset 'now[1]' ;;
+      esac
+    fi
+    for piece in "${now[@]}"; do
+      case "$piece" in
+        _redlog_prompt_command|"$_REDLOG_PC_PLAN"|"$_REDLOG_PC_SET"|_redlog_arm) ;;
+        *) kept[${#kept[@]}]=$piece ;;
+      esac
+    done
+    PROMPT_COMMAND=(_redlog_prompt_command "${kept[@]}" "$_REDLOG_PC_PLAN" "$_REDLOG_PC_SET" _redlog_arm)
+  else
+    local theirs="${PROMPT_COMMAND:-}"
+    # With the `;` that joined it first, so that no `;;` is left behind.
+    for piece in _redlog_prompt_command "$_REDLOG_PC_PLAN" "$_REDLOG_PC_SET" _redlog_arm; do
+      theirs=${theirs//";$piece"/}
+      theirs=${theirs//"$piece;"/}
+      theirs=${theirs//"$piece"/}
+    done
+    # A trailing `;` or blank in the operator's value would make `;;` a syntax error.
+    theirs="${theirs%"${theirs##*[![:space:];]}"}"
+    if [[ -n "$theirs" ]]; then
+      PROMPT_COMMAND="_redlog_prompt_command;${theirs};${_REDLOG_PC_PLAN};${_REDLOG_PC_SET};_redlog_arm"
+    else
+      PROMPT_COMMAND="_redlog_prompt_command;${_REDLOG_PC_PLAN};${_REDLOG_PC_SET};_redlog_arm"
+    fi
+  fi
+}
+_redlog_wrap_prompt_command
+# A relayed command's directory is removed by the NEXT prompt command. `exit` is
+# a relayed command like any other, and no prompt follows it, so every shell
+# closed on purpose left one behind (#296). Nothing here restores the
+# descriptors: the shell is ending, and the relay treats a missing directory as
+# the end of the command (`redlog-relay.py`, the `not os.path.isdir` test).
+_redlog_exit_cleanup() {
+  [[ -n "${_REDLOG_RELAY_DIR:-}" ]] && rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
+  return 0
+}
+
+# Bash keeps one EXIT trap, and the operator may already hold it. Theirs goes
+# first and ours is added to it, as `_redlog_trap_plan` does for DEBUG. The trap
+# is read through a file because `$(trap -p)` shows nothing before bash 4.4 (a
+# command substitution starts with the traps reset); trusting an empty answer
+# there would replace the operator's trap. With no file to read it, nothing is
+# installed and the sweep at the next load stays the backstop. A trap the
+# operator sets AFTER this loads replaces ours; the same backstop applies.
+_redlog_install_exit_cleanup() {
+  local file body=""
+  file=$(mktemp "${TMPDIR:-/tmp}/redlog-exittrap.XXXXXX" 2>/dev/null) || return 0
+  trap -p EXIT >"$file" 2>/dev/null
+  body=$(<"$file")
+  rm -f "$file"
+  [[ "$body" == *_redlog_exit_cleanup* ]] && return 0
+  if [[ -n "$body" ]]; then
+    eval "set -- $body"
+    # A newline, not `;`: the operator's last line may end in a comment.
+    trap -- "$3"$'\n''_redlog_exit_cleanup' EXIT
+  else
+    trap '_redlog_exit_cleanup' EXIT
+  fi
+}
+_redlog_install_exit_cleanup
+
+# Pin this terminal's identity and starting state before the first prompt.
+# `begin` is idempotent: re-sourcing does not undo a `redlog stop`.
+_redlog_state --action begin >/dev/null 2>&1
+# What `begin` pinned is what the identity file says now, so this is the first
+# sight `_redlog_check_project` compares against: a switch before the first
+# command is then a switch.
+_redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+# Behind the prompt: with thousands left over it is not something to wait for.
+( _redlog_sweep_relay_dirs </dev/null >/dev/null 2>&1 & )

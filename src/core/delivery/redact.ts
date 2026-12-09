@@ -1,0 +1,1024 @@
+// The delivery masking engine (Spec 077 FR-050 to FR-052, revision S46, slice R1).
+//
+// One pure function walks every string of a delivered row's `data`, at any
+// depth, and replaces what the policy names with `[REDACTED:<rule id>]`. It
+// reads no database and keeps no state between calls. The file export paths
+// supply its policy and any saved text.
+//
+// Rules. The header-name rule reads a leaf's NAME and comes first: a leaf or
+// container whose name matches is replaced whole, and inside it no other rule
+// runs. Every other rule is a TEXT rule: a function from the leaf's original
+// text to spans. `scanLeaf` collects the spans of every text rule, merges them
+// (see `mergeSpans`) and builds the output once, so rules never see each
+// other's output and replaced text is never scanned again.
+//
+// A leaf's name is its key; an array element inherits the array's name; in a
+// `[name, value]` pair (an array of two whose first element is a string,
+// itself an array element) the value is named by the first element; in a
+// `{ name, value }` object that is an array element, `value` is named by the
+// text of `name`.
+//
+// The walk (`visit`) does not know which rules exist: a later rule is one more
+// function that `scanLeaf` calls. The text rules of this slice: the operator's
+// denylist (literals, and `/…/` patterns tested per token), loot values,
+// header lines inside text, the credential detector's three sources, the loot
+// and token shapes of secret-patterns.ts, private-key blocks and bearer
+// values, `name=value` and `name: value` text, quoted `"name": "value"` pairs,
+// hex runs after a key word, and the operator's own identifiers (`pii`).
+//
+// The `named` rule reads a NAME with `isSecretName`: a name is secret when its
+// letters, squashed, contain one of ten words (`password`, `apikey`, …), or when
+// one of its words, split at separators and case changes, is one of twelve
+// (`token`, `pwd`, `sid`, …); `key`, `code`, `id`, `user` and `hash` are not
+// names on their own. A key is read as a name where the header-name rule reads
+// it, and a name in text is read at its own value. One closed table exempts a
+// root key from the name rule (`NAMED_EXEMPT_ROOT_KEYS`); the text rules still
+// read that key's text.
+//
+// Left out on purpose: `unredactable[]` (FR-050) comes with attachments. It is
+// absent here, not zeroed.
+//
+// Contract of the walk:
+//   - `row.data` is never mutated. Unchanged subtrees are returned by
+//     reference, a container on the path to a changed leaf is copied, and when
+//     nothing is replaced `data` itself comes back.
+//   - Any replacement drops the top-level `redactions` key: those are write-time
+//     positions, wrong after a replacement.
+//   - Keys, numbers, booleans, null and empty strings are never scanned.
+//   - `data` is depth 1; a container deeper than MAX_WALK_DEPTH (256) is replaced whole.
+
+import { createHash } from 'crypto'
+import { literalAtAnyEscaping, operatorPiiReplacements } from '../operator-pii'
+import { credentialRulesDescription, detectCredentialUse, type CredentialKind } from '../credential-detector'
+import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
+
+export type RedactionRuleId =
+  | 'denylist' | 'loot' | 'header' | 'cookie' | 'too-deep'
+  | 'password-flag' | 'userinfo' | 'bearer' | 'token' | 'private-key'
+  | 'named' | 'hex-key' | 'pii'
+
+/** The 13 ids in declaration order (an object keeps the order of its keys); a
+ *  typed record, so this list cannot drift from the type. */
+const RULE_IDS: Readonly<Record<RedactionRuleId, true>> = {
+  denylist: true, loot: true, header: true, cookie: true, 'too-deep': true,
+  'password-flag': true, userinfo: true, bearer: true, token: true, 'private-key': true,
+  named: true, 'hex-key': true, pii: true
+}
+
+/** Rules represented in a file field after masking. */
+export function redactionMarkerRules(text: string, before: unknown): RedactionRuleId[] {
+  const marker = /\[REDACTED:([a-z-]+)\]/g
+  const existing = new Map<string, number>()
+  if (typeof before === 'string') {
+    for (const match of before.matchAll(marker)) existing.set(match[1], (existing.get(match[1]) ?? 0) + 1)
+  }
+  const rules = new Set<RedactionRuleId>()
+  for (const match of text.matchAll(marker)) {
+    const count = existing.get(match[1]) ?? 0
+    if (count > 0) existing.set(match[1], count - 1)
+    else if (Object.hasOwn(RULE_IDS, match[1])) rules.add(match[1] as RedactionRuleId)
+  }
+  return [...rules]
+}
+
+type TextRuleId = Exclude<RedactionRuleId, 'too-deep'>
+
+/** Who wins when two spans start at the same place: the lower rank. A rule
+ *  that knows the context (a header line, a flag, a URL) comes before a generic
+ *  shape, so a value reads as the same rule in text as it does as a key's value
+ *  (S51 point 3). */
+const TIE_ORDER: Readonly<Record<TextRuleId, number>> = {
+  denylist: 0, 'private-key': 1, cookie: 2, header: 3, userinfo: 4, 'password-flag': 5,
+  named: 6, bearer: 7, token: 8, loot: 9, 'hex-key': 10, pii: 11
+}
+
+/** What the caller knows. A denylist entry that starts with `/`, ends with `/`
+ *  and is longer than 2 characters is a PATTERN, read as `redaction.ts` reads
+ *  it and matched per token of 16 or more characters (a shorter value needs a
+ *  literal entry); one that does not compile makes `deliveryRedactionPolicy`
+ *  throw. Every other entry is a literal: any length, any position, and only
+ *  the literal itself is replaced. */
+export interface DeliveryRedactionInput {
+  denylist: readonly string[]
+  lootValues: readonly string[]
+  /** The operator's identifiers (home path, user name, host name), as the
+   *  caller read them. Absent: the `pii` rule does nothing. A member that is
+   *  absent or not a string is not a rule; the engine never asks the operating
+   *  system. */
+  pii?: { home?: string; user?: string; host?: string }
+}
+
+interface CompiledLiteral {
+  rule: 'denylist' | 'loot'
+  /** Compiled once from literalAtAnyEscaping, flag `g`; literalSpans resets
+   *  `lastIndex` before each scan. */
+  re: RegExp
+}
+
+/** Built once per delivery by deliveryRedactionPolicy(); opaque to callers.
+ *  Every regex is compiled here and not at module load, and every one with the
+ *  `g` flag is reset (`lastIndex = 0`) before each scan. */
+export interface DeliveryRedactionPolicy {
+  /** In no particular order: every match of every literal is collected and
+   *  merged, so the order literals are tried in cannot change the result. */
+  readonly literals: readonly CompiledLiteral[]
+  /** A prefilter over `literals`, or null below PREFILTER_MIN_LITERALS. It only
+   *  skips literals whose regex cannot match a leaf; the output is the same
+   *  with or without it (see buildLiteralIndex). */
+  readonly literalIndex: LiteralIndex | null
+  /** The denylist's `/…/` entries, compiled without flags, each once. */
+  readonly denyPatterns: readonly RegExp[]
+  /** One per `DETECT_AS_LOOT` entry, in its order. */
+  readonly lootShapes: ReadonlyArray<{ re: RegExp; group: number }>
+  readonly tokenShapes: readonly RegExp[]
+  readonly headerLine: RegExp
+  readonly bearer: RegExp
+  readonly pemHeader: RegExp
+  readonly pemFooter: RegExp
+  readonly longRun: RegExp
+  /** `name=value` and `name: value`; flag `g`. */
+  readonly assign: RegExp
+  /** `"name": "value"` at any escaping level; flag `g`. */
+  readonly keyed: RegExp
+  readonly hexRun: RegExp
+  /** Flag `i`, no `g`: only `.test` is used on it. */
+  readonly hexKeyword: RegExp
+  /** The patterns `operatorPiiReplacements` builds, flag `g`; empty without `pii`. */
+  readonly pii: readonly RegExp[]
+  /** Exactly one marker of any rule id. */
+  readonly marker: RegExp
+  /** First 12 hex characters of the sha256 of the BUILT-IN rules' description.
+   *  The same for every input: the operator's values are not in it. */
+  readonly policyVersion: string
+}
+
+/** Literal positions (in `literals`) under the hash of one K-gram of their
+ *  anchor; `always` runs on every leaf. */
+interface LiteralIndex {
+  readonly always: readonly number[]
+  readonly buckets: ReadonlyMap<number, readonly number[]>
+  readonly anchors: readonly string[]
+  /** Where in its anchor the gram a literal is bucketed under starts; aligned with `anchors`. */
+  readonly offsets: readonly number[]
+}
+
+export interface Replacement { field: string; sha256: string }
+export interface RedactionHit { field: string; rule: RedactionRuleId; count: number }
+export interface RedactionOutcome {
+  data: Record<string, unknown>
+  replacements: Replacement[]
+  hits: RedactionHit[]
+}
+
+/** A container below this depth (`data` being 1) is not walked. Stored rows are
+ *  bounded at 64 by the writer; this bounds the recursion for anything else. */
+const MAX_WALK_DEPTH = 256
+const TOO_DEEP_TEXT = '[REDACTED:too-deep]'
+/** The longest marker, `[REDACTED:password-flag]`. */
+const MAX_MARKER_LENGTH = 24
+
+/** The receiver's own four keys (the test compares them with
+ *  RESERVED_DATA_KEYS), the links to other rows, and the write-time positions:
+ *  at the root, the whole subtree is left alone. */
+const SUBTREE_ROOT_KEY = /^(?:_ingest|_raw|_clock_anomaly|_source_time_rejected|_causes|redactions)$/
+/** At the root, a string under one of these keys is left alone. */
+const LEAF_ROOT_KEY = /^(?:subtype|markerId)$/
+/** In a root `*_ref` object, a string under one of these keys is left alone. */
+const REF_MEMBER = /^(?:file|sha256|encoding)$/
+/** Root keys never rewritten for one kind, keyed `<agentType>:<subtype>`. */
+const KIND_SUBTREE_ROOT_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'system:delivery_mark': ['selector']
+}
+
+/** The leaves that are never rewritten, one entry per rule, each with its reason. */
+export const NEVER_REWRITTEN: ReadonlyArray<{ where: string; reason: string }> = [
+  { where: '/_ingest, /_raw, /_clock_anomaly, /_source_time_rejected (subtree)', reason: 'The receiver writes these four keys itself, and rewriting them would break the stamp and raw-sidecar checks that read them.' },
+  { where: '/_causes (subtree)', reason: 'It holds links to other rows, and a rewritten link points at nothing.' },
+  { where: '/subtype (leaf)', reason: 'It is the kind of the row, and a rewritten kind makes the row unreadable to everything that routes on it.' },
+  { where: '/markerId (leaf)', reason: 'It links an amendment to its mark, and a rewritten id detaches the amendment.' },
+  { where: '/redactions (subtree)', reason: 'These are write-time positions and are never scanned; they are dropped from a row that had anything else replaced.' },
+  { where: '/<name>_ref/file, /<name>_ref/sha256, /<name>_ref/encoding (leaves)', reason: 'They point at a stored body and carry its checksum, and a rewritten pointer or checksum fails the verifier; other members of the object are scanned.' },
+  { where: '/selector (subtree, system:delivery_mark rows only)', reason: 'It names the rows a mark covers by id, and rewriting it changes what the mark covers.' }
+]
+
+// ── The policy ──────────────────────────────────────────────────────────────
+
+const isPatternEntry = (e: string): boolean => e.startsWith('/') && e.endsWith('/') && e.length > 2
+
+export function deliveryRedactionPolicy(input: DeliveryRedactionInput): DeliveryRedactionPolicy {
+  const clean = (list: readonly unknown[]): Set<string> =>
+    new Set(list.filter((v): v is string => typeof v === 'string' && v.length > 0))
+  const deny = new Set<string>()
+  const patterns = new Map<string, RegExp>()
+  input.denylist.forEach((entry, index) => {
+    if (typeof entry !== 'string' || entry.length === 0) return
+    if (!isPatternEntry(entry)) { deny.add(entry); return }
+    if (patterns.has(entry)) return
+    try { patterns.set(entry, new RegExp(entry.slice(1, -1))) }
+    // The message never holds the entry: it may be the secret itself.
+    catch { throw new Error(`denylist entry at index ${index} is not a valid pattern`) }
+  })
+  const loot = clean(input.lootValues)
+  for (const v of deny) loot.delete(v)
+  const all: Array<{ rule: 'denylist' | 'loot'; value: string }> = [
+    ...[...deny].map((value) => ({ rule: 'denylist' as const, value })),
+    ...[...loot].map((value) => ({ rule: 'loot' as const, value }))
+  ]
+  const shape = (id: SecretShapeId, extraFlags = ''): RegExp => {
+    const { pattern } = SECRET_SHAPES[id]
+    return new RegExp(pattern.source, pattern.flags + extraFlags)
+  }
+  const literals = all.map(({ rule, value }) => ({ rule, re: new RegExp(literalAtAnyEscaping(value), 'g') }))
+  return {
+    literals,
+    literalIndex: literals.length >= PREFILTER_MIN_LITERALS ? buildLiteralIndex(all.map((a) => a.value)) : null,
+    denyPatterns: [...patterns.values()],
+    // `d` only where a capture group's position is needed.
+    lootShapes: DETECT_AS_LOOT.map(({ shape: id, group }) => ({ re: shape(id, group > 0 ? 'd' : ''), group })),
+    tokenShapes: (Object.keys(TOKEN_SHAPE_IDS) as SecretShapeId[]).map((id) => shape(id)),
+    headerLine: new RegExp(HEADER_LINE_SOURCE, HEADER_LINE_FLAGS),
+    bearer: new RegExp(BEARER_SOURCE, BEARER_FLAGS),
+    pemHeader: new RegExp(PEM_HEADER_SOURCE, 'g'),
+    pemFooter: new RegExp(PEM_FOOTER_SOURCE, 'g'),
+    longRun: new RegExp(LONG_RUN_SOURCE, 'g'),
+    assign: new RegExp(ASSIGN_SOURCE, ASSIGN_FLAGS),
+    keyed: new RegExp(KEYED_SOURCE, KEYED_FLAGS),
+    hexRun: new RegExp(HEX_RUN_SOURCE, HEX_RUN_FLAGS),
+    hexKeyword: new RegExp(HEX_KEYWORD_SOURCE, HEX_KEYWORD_FLAGS),
+    pii: piiPatterns(input.pii),
+    marker: new RegExp(`^\\[REDACTED:(?:${Object.keys(RULE_IDS).join('|')})\\]$`),
+    policyVersion: createHash('sha256').update(builtInRulesDescription(), 'utf8').digest('hex').slice(0, 12)
+  }
+}
+
+/** The patterns `operatorPiiReplacements` builds for these identifiers; the
+ *  engine uses their matches and ignores the replacement strings. */
+function piiPatterns(pii: DeliveryRedactionInput['pii']): RegExp[] {
+  if (!pii) return []
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+  // All three members are passed, an absent one as '': that function falls back
+  // to the operating system (os.homedir() and the like) for a member that is
+  // `undefined`, and this engine must never read the machine it runs on.
+  return operatorPiiReplacements({ home: text(pii.home), user: text(pii.user), host: text(pii.host) }).map(([re]) => re)
+}
+
+// ── Rules ───────────────────────────────────────────────────────────────────
+
+/** The structural rule on a leaf's NAME. The `x-…` form here is wider than the
+ *  one in HEADER_LINE_SOURCE below, on purpose: a name is a whole key and can
+ *  hold anything, while inside text the name must end where its characters do. */
+const CAPTURED_COOKIE_ARRAYS = { '/cookies': true, '/set_cookies': true }
+const URL_QUERY_VALUE = /(?:[?&])([^=&#?]+)=([^&#]*)/g
+
+const HEADER_NAME = /^x-.+-(key|token)$/
+const HEADER_EXACT: Readonly<Record<string, 'header' | 'cookie'>> = {
+  authorization: 'header', 'proxy-authorization': 'header', cookie: 'cookie', 'set-cookie': 'cookie'
+}
+
+/** The header-name rule: the rule id the leaf's name calls for, if any. */
+function headerRule(name: string | undefined): 'header' | 'cookie' | null {
+  if (name === undefined) return null
+  const n = name.toLowerCase()
+  if (Object.prototype.hasOwnProperty.call(HEADER_EXACT, n)) return HEADER_EXACT[n]
+  return HEADER_NAME.test(n) ? 'header' : null
+}
+
+/** The rule id the leaf's name calls for: the header-name rule first, then the
+ *  secret-name test. */
+function nameRule(name: string | undefined): 'header' | 'cookie' | 'named' | null {
+  if (name === undefined) return null
+  return headerRule(name) ?? (isSecretName(name) ? 'named' : null)
+}
+
+/** A name is secret when its letters and digits, squashed and lower-cased,
+ *  contain one of these. `key` is not here: it is too often ordinary data (a
+ *  sort key, a primary key, a cache key); `apikey`, `privatekey` and
+ *  `accesskey` are. */
+const NAME_CONTAINS: Readonly<Record<string, true>> = {
+  password: true, passwd: true, passphrase: true, secret: true, credential: true,
+  apikey: true, accesskey: true, privatekey: true, sessionid: true, sessid: true
+}
+/** Or when one word of it is one of these: split at every run of characters
+ *  outside [A-Za-z0-9], then at case changes, and lower-cased. `key`, `code`,
+ *  `id`, `user` and `hash` are deliberately absent for the same reason. */
+const NAME_SEGMENTS: Readonly<Record<string, true>> = {
+  pass: true, pwd: true, token: true, jwt: true, auth: true, authorization: true,
+  signature: true, sig: true, session: true, sid: true, pin: true, otp: true
+}
+const NAME_SEPARATORS = /[^A-Za-z0-9]+/
+const NAME_CASE_BOUNDARY = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/
+
+function isSecretName(name: string): boolean {
+  const squashed = name.toLowerCase().replace(/[^a-z0-9]/g, '')
+  for (const word of Object.keys(NAME_CONTAINS)) if (squashed.includes(word)) return true
+  for (const piece of name.split(NAME_SEPARATORS)) {
+    for (const segment of piece.split(NAME_CASE_BOUNDARY)) {
+      if (Object.prototype.hasOwnProperty.call(NAME_SEGMENTS, segment.toLowerCase())) return true
+    }
+  }
+  return false
+}
+
+/** Root keys of `data` that the name rule does not read, each with its reason.
+ *  Only the name rule: the key's text is still scanned by every text rule. */
+const NAMED_EXEMPT_ROOT_KEYS: Readonly<Record<string, string>> = {
+  session_id: 'The identifier of an AI source\'s session: RedLog groups rows by it and shows it as the row\'s session. It is an identifier, not a credential.'
+}
+
+interface Span { start: number; end: number; rule: TextRuleId }
+
+// The patterns of the text rules, as sources: each policy compiles its own
+// instances, because a global RegExp carries `lastIndex`.
+
+/** `Name: value` with a header name inside text. The start guard admits a name
+ *  where it follows neither a letter, a digit nor a hyphen (so only the first
+ *  possible start in a run of [A-Za-z0-9-] is tried, which keeps the scan
+ *  linear), or directly after a backslash and `n`, `r` or `t`: the line break
+ *  of JSON-escaped text. A backslash is not in the name class, so a start
+ *  admitted after an escape reads at most to the next backslash: still
+ *  linear. */
+const HEADER_LINE_SOURCE = String.raw`(?:(?<![A-Za-z0-9-])|(?<=\\[nrt]))(authorization|proxy-authorization|cookie|set-cookie|x-[A-Za-z0-9-]+-(?:key|token))[ \t]*:[ \t]*`
+const HEADER_LINE_FLAGS = 'gi'
+
+/** The characters of a name inside text. */
+const NAME_CLASS = String.raw`[A-Za-z0-9_.\-\[\]%]`
+/** `name=value` and `name: value` inside text; group 1 is the name, group 2 the
+ *  separator. A name starts where the character before it is not a NAME_CLASS
+ *  character (any other character, a backslash included, or the start of the
+ *  leaf), or directly after a backslash and `n`, `r` or `t`. Inside a run of
+ *  NAME_CLASS the first alternative admits no position, and the second only the
+ *  position after an escape, so a run is read from its start and from at most
+ *  one more place (the escape's `n`, `r` or `t` is itself a name character, so
+ *  after a JSON-escaped line break the run starts at that letter and the real
+ *  name one character later). A match whose name is not secret resumes one
+ *  character after its start, for that reason. Giving characters back inside
+ *  the name finds no separator at once (the next character is a name
+ *  character), and the whitespace around `:` is read by the one start that
+ *  precedes it. So every character is read a bounded number of times. */
+const ASSIGN_SOURCE = String.raw`(?:(?<!${NAME_CLASS})|(?<=\\[nrt]))(${NAME_CLASS}+)(=|[ \t]*:[ \t]*)`
+const ASSIGN_FLAGS = 'g'
+/** `"name": "value"` at any level of JSON escaping, and with single quotes.
+ *  The key is delimited by its quotes, so it holds any character except a
+ *  quote, a backslash and a line break (a key that holds the other quote
+ *  character is not read: a known limit). The pattern starts AT the opening
+ *  quote, with no leading backslash piece (a quantified backslash piece in
+ *  front is retried at every backslash of a run). A start is a quote character
+ *  and its key run ends at the next quote or backslash, so a character is read
+ *  by the nearest quote before it only; the backslashes and the whitespace
+ *  after the key are read once and give back one by one against a character
+ *  that cannot match. The backslashes before the opening quote are counted by
+ *  the caller, only after a match, and a run of backslashes stands before one
+ *  quote. */
+const KEYED_SOURCE = String.raw`(["'])([^"'\\\r\n]+)(\\*)\1[ \t\r\n]*:[ \t\r\n]*(\\*)(["'])`
+const KEYED_FLAGS = 'g'
+/** 32 or more hex characters that are neither preceded nor followed by a letter
+ *  or digit. The lookbehind admits one start per run. */
+const HEX_RUN_SOURCE = String.raw`(?<![A-Za-z0-9])[0-9a-fA-F]{32}[0-9a-fA-F]*(?![A-Za-z0-9])`
+const HEX_RUN_FLAGS = 'g'
+/** A word that makes a hex run a key. `hash`, `sha`, `md5`, `checksum` and
+ *  `digest` are not here: a file hash is evidence. */
+const HEX_KEYWORD_SOURCE = String.raw`(?<![A-Za-z])(?:key|apikey|secret|token|password|passwd|pwd|ntlm|hmac|auth|session|signature)(?![A-Za-z])`
+const HEX_KEYWORD_FLAGS = 'i'
+/** How far before a hex run the keyword is looked for, on the same line. The
+ *  keyword is tested on the sliced window, so a keyword that begins exactly at
+ *  its first character counts whatever stood before it. */
+const HEX_WINDOW = 64
+/** `Bearer` and at least 16 token characters; the span is group 1. */
+const BEARER_SOURCE = String.raw`(?<![A-Za-z0-9])bearer\s+([A-Za-z0-9_\-.~+/]{16}[A-Za-z0-9_\-.~+/]*=*)`
+const BEARER_FLAGS = 'gid'
+const PEM_HEADER_SOURCE = '-----BEGIN[A-Z ]*PRIVATE KEY-----'
+const PEM_FOOTER_SOURCE = '-----END[A-Z ]*PRIVATE KEY-----'
+/** A token of the write side: 16 or more characters of this class, written
+ *  `X{16}X*` and not `X{n,}` (see secret-patterns.ts). */
+const LONG_RUN_SOURCE = String.raw`[A-Za-z0-9_\-./+=]{16}[A-Za-z0-9_\-./+=]*`
+
+/** The shapes that are issuer tokens (rule `token`). An object, so the module
+ *  holds no array. */
+const TOKEN_SHAPE_IDS: Readonly<Partial<Record<SecretShapeId, true>>> = {
+  github_pat: true, gitlab_pat: true, slack_token: true, npm_token: true,
+  huggingface_token: true, prefixed_api_key: true, google_oauth_client_secret: true, jwt_three_segment: true
+}
+
+// Shapes of secret-patterns.ts that this engine does not use, and why (S51 point 5):
+//   named_secret_assignment  accepts a space as the separator, so the `provided`
+//                            of `invalid token provided` would be replaced; the
+//                            stricter `named` rule (slice R1b-2) replaces it.
+//   der_base64_key           `MII…` base64 is any DER structure, a public
+//                            certificate included; the operator's ruling 44 is
+//                            that encoded content is not masked for its shape.
+//   uri_userinfo_credentials only a fallback for the case where the detector's
+//                            URL scan could not be made linear; it was.
+//   bearer_token             has no minimum length and would replace the `realm`
+//                            of `Bearer realm="…"`; BEARER_SOURCE replaces it.
+//   private_key_block        the delivery rule finds the nearest footer by a
+//                            forward scan (`privateKeySpans`), which is linear.
+
+/** The rule id for a detector source; undefined for the sources the engine
+ *  does not use (`auth_header`: the header-line rule replaces it). */
+function detectorRule(kind: CredentialKind): TextRuleId | undefined {
+  switch (kind) {
+    case 'password_flag': return 'password-flag'
+    case 'url_userinfo': return 'userinfo'
+    default: return undefined
+  }
+}
+
+// ── The literal prefilter ───────────────────────────────────────────────────
+//
+// literalAtAnyEscaping turns every character that JSON does not escape (all but
+// `"`, `\`, `/` and the controls below 0x20) into itself, with nothing optional
+// beside it, so every match of a literal's regex holds each maximal run of such
+// characters as a plain substring. The longest run is the literal's anchor: a
+// leaf without it cannot match, and the literal is skipped. A literal whose
+// anchor is shorter than K code units cannot be indexed and always runs.
+
+const PREFILTER_MIN_LITERALS = 64
+const GRAM = 6
+const GRAM_MASK = 0x3fffffff
+const GRAM_BASE = 31
+
+const isPlainUnit = (code: number): boolean => code >= 0x20 && code !== 0x22 && code !== 0x5c && code !== 0x2f
+
+/** The first longest run of plain code units. */
+function anchorOf(value: string): string {
+  let best = ''
+  let start = 0
+  for (let i = 0; i <= value.length; i++) {
+    if (i < value.length && isPlainUnit(value.charCodeAt(i))) continue
+    if (i - start > best.length) best = value.slice(start, i)
+    start = i + 1
+  }
+  return best
+}
+
+function gramHash(s: string, from: number): number {
+  let h = 0
+  for (let j = 0; j < GRAM; j++) h = (Math.imul(h, GRAM_BASE) + s.charCodeAt(from + j)) | 0
+  return h & GRAM_MASK
+}
+
+// Which gram of the anchor a literal is bucketed under matters. Under the first
+// gram, literals that start alike (one issuer's tokens, one tool's output lines,
+// one hash format) share a bucket, and every place the leaf holds that start
+// costs one `startsWith` per member: measured at 5 to 26 times the old loop on
+// a 128 KiB leaf and 10,000 literals. So each literal takes the first gram of
+// its anchor that has no bucket yet, and when every gram already has one, the
+// gram with the smallest bucket. What is left: literals whose every gram is
+// shared with many others (one letter repeated, in different lengths) still pile
+// into one bucket (500 such literals over a 2,000-character leaf: about a
+// quarter slower than the old loop).
+//
+// Any gram of the anchor is exact. A match holds the whole anchor at some
+// position q; the chosen gram, at offset o, then sits at q + o; the scan reaches
+// that position, finds the literal in the bucket, and the confirmation at
+// (q + o) - o = q succeeds.
+function buildLiteralIndex(values: readonly string[]): LiteralIndex {
+  const always: number[] = []
+  const buckets = new Map<number, number[]>()
+  const anchors: string[] = []
+  const offsets: number[] = []
+  values.forEach((value, position) => {
+    const anchor = anchorOf(value)
+    anchors.push(anchor)
+    if (anchor.length < GRAM) { offsets.push(0); always.push(position); return }
+    let offset = 0
+    let key = gramHash(anchor, 0)
+    let size = buckets.get(key)?.length ?? 0
+    for (let o = 1; size > 0 && o + GRAM <= anchor.length; o++) {
+      const k = gramHash(anchor, o)
+      const n = buckets.get(k)?.length ?? 0
+      if (n < size) { offset = o; key = k; size = n }
+    }
+    offsets.push(offset)
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(position)
+    else buckets.set(key, [position])
+  })
+  return { always, buckets, anchors, offsets }
+}
+
+/** The positions of the literals that may match `text`, ascending. */
+function candidateLiterals(text: string, index: LiteralIndex): number[] {
+  if (text.length < GRAM) return [...index.always]
+  const found = new Set<number>(index.always)
+  // 31^GRAM mod 2^32, to take the oldest code unit out of the rolling hash.
+  let drop = 1
+  for (let j = 0; j < GRAM; j++) drop = Math.imul(drop, GRAM_BASE)
+  let h = 0
+  for (let j = 0; j < GRAM; j++) h = (Math.imul(h, GRAM_BASE) + text.charCodeAt(j)) | 0
+  for (let i = 0; ; i++) {
+    const bucket = index.buckets.get(h & GRAM_MASK)
+    if (bucket) {
+      for (const position of bucket) {
+        if (found.has(position)) continue
+        const at = i - index.offsets[position]
+        if (at >= 0 && text.startsWith(index.anchors[position], at)) found.add(position)
+      }
+    }
+    if (i + GRAM >= text.length) break
+    h = (Math.imul(h, GRAM_BASE) + text.charCodeAt(i + GRAM) - Math.imul(text.charCodeAt(i), drop)) | 0
+  }
+  return [...found].sort((a, b) => a - b)
+}
+
+/** Every match of every literal in the original text, overlapping ones
+ *  included. */
+function literalSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const index = policy.literalIndex
+  const list = index ? candidateLiterals(text, index).map((position) => policy.literals[position]) : policy.literals
+  for (const lit of list) {
+    const re = lit.re
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue }
+      out.push({ start: m.index, end: m.index + m[0].length, rule: lit.rule })
+      re.lastIndex = m.index + 1
+    }
+  }
+}
+
+/** The denylist's pattern entries, as the write side matches them: each run of
+ *  16 or more token characters is tested alone, and a match takes the whole
+ *  run. The runs are collected once per leaf. */
+function denyPatternSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  if (policy.denyPatterns.length === 0) return
+  const re = policy.longRun
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const token = m[0]
+    if (policy.denyPatterns.some((p) => p.test(token))) out.push({ start: m.index, end: m.index + token.length, rule: 'denylist' })
+  }
+}
+
+/** `Name: value` inside text. The span is the value; it runs to a line break,
+ *  or, when the name is directly preceded by a quote, to the closing quote, or
+ *  to the end of the leaf. A two-character `\n` inside JSON-escaped text is not
+ *  a line break: it errs towards removing more. The closing quote is decided by
+ *  counting backslashes, as for JSON text: with `n` backslashes directly before
+ *  the OPENING quote, a same quote character with `c` backslashes directly
+ *  before it closes the value when `c % (2n + 2) === n`; any other is part of
+ *  the value. The value then ends `n` characters before the closing quote
+ *  (those backslashes belong to the quote). One forward pass per value, and the
+ *  scan resumes where the value stopped, so the leaf is read once. */
+function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const re = policy.headerLine
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const start = m.index + m[0].length
+    const before = m.index > 0 ? text[m.index - 1] : ''
+    const quote = before === '"' || before === "'" ? before : ''
+    let n = 0
+    if (quote !== '') for (let i = m.index - 2; i >= 0 && text[i] === '\\'; i--) n++
+    const { end, stop } = valueRange(text, start, quote, n)
+    if (end > start) {
+      const name = m[1].toLowerCase()
+      out.push({ start, end, rule: name === 'cookie' || name === 'set-cookie' ? 'cookie' : 'header' })
+    }
+    re.lastIndex = stop
+  }
+}
+
+/** Where a value that starts at `start` ends: at its closing quote, a real line
+ *  break, or the end of the leaf. With `n` backslashes directly before the
+ *  OPENING quote, a `quote` character with `c` backslashes directly before it
+ *  closes the value when `c % (2n + 2) === n`; the value then ends `n`
+ *  characters before that quote (those backslashes belong to the quote). With
+ *  `quote === ''` nothing closes it. `stop` is where the scan ended, and the
+ *  caller resumes there. One forward pass, carrying the count of consecutive
+ *  backslashes. */
+function valueRange(text: string, start: number, quote: string, n: number): { end: number; stop: number } {
+  const modulus = 2 * n + 2
+  let stop = start
+  let end = -1
+  let run = 0
+  while (stop < text.length) {
+    const c = text[stop]
+    if (c === '\r' || c === '\n') break
+    if (c === quote && run % modulus === n) { end = Math.max(start, stop - n); break }
+    run = c === '\\' ? run + 1 : 0
+    stop++
+  }
+  return { end: end === -1 ? stop : end, stop }
+}
+
+/** Whether `v` is exactly a rule id and `]`: what follows `[REDACTED:` in a marker. */
+function isRuleIdClose(v: string): boolean {
+  return v.endsWith(']') && Object.prototype.hasOwnProperty.call(RULE_IDS, v.slice(0, -1))
+}
+
+/** Where an unquoted `name=value` value stops. */
+const UNQUOTED_STOP = /[&;#\s"'<>]/
+
+/** `name=value` and `name: value` where the name is secret (see ASSIGN_SOURCE).
+ *  The span is the value; the scan resumes where the value scan stopped, so a
+ *  later name is found and no character is read twice. A name that is not
+ *  secret resumes right after its separator. */
+function assignSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const re = policy.assign
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const rule = nameRule(m[1])
+    if (rule === null) { re.lastIndex = m.index + 1; continue }
+    const vs = m.index + m[0].length
+    const before = m.index > 0 ? text[m.index - 1] : ''
+    let k = 0
+    while (text[vs + k] === '\\') k++
+    const q = text[vs + k]
+    let start = vs
+    let end: number
+    let stop: number
+    if (m[2] !== '=' && (before === '"' || before === "'")) {
+      // `-H "Name: value"`: the name's own quote closes the value, as for a
+      // header line. This comes before the value-quote case, or the closing
+      // quote of `"Name:"` would be read as the opening quote of a value.
+      let n = 0
+      for (let i = m.index - 2; i >= 0 && text[i] === '\\'; i--) n++
+      ;({ end, stop } = valueRange(text, vs, before, n))
+    } else if (q === '"' || q === "'") {
+      start = vs + k + 1
+      ;({ end, stop } = valueRange(text, start, q, k))
+    } else if (m[2] === '=') {
+      stop = vs
+      while (stop < text.length && !UNQUOTED_STOP.test(text[stop])) stop++
+      end = stop
+      if (stop < text.length && (text[stop] === '"' || text[stop] === "'")) while (end > vs && text[end - 1] === '\\') end--
+    } else {
+      ;({ end, stop } = valueRange(text, vs, '', 0))
+    }
+    // NAME_CLASS holds `[`, so `word[REDACTED:id]` reads as the name
+    // `word[REDACTED`, a colon and the value `id]`: the engine's own marker
+    // right after a name character. Only that, exactly, is left alone; any
+    // other value after such a name is replaced like any value.
+    if (m[2] === ':' && m[1].endsWith('[REDACTED') && end - start <= MAX_MARKER_LENGTH && isRuleIdClose(text.slice(start, end))) {
+      re.lastIndex = stop
+      continue
+    }
+    if (end > start) out.push({ start, end, rule })
+    re.lastIndex = stop
+  }
+}
+
+/** `"name": "value"` where the name is secret (see KEYED_SOURCE). Only a match
+ *  whose three quotes stand at one escaping level counts: `k` backslashes
+ *  before the opening quote, and as many in groups 3 and 4. The span is the
+ *  value's content. A value that is not a string never matches, and what is
+ *  inside it is read by the other rules. */
+function keyedSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const re = policy.keyed
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    let k = 0
+    for (let i = m.index - 1; i >= 0 && text[i] === '\\'; i--) k++
+    if (m[3].length !== k || m[4].length !== k) { re.lastIndex = m.index + 1; continue }
+    const start = m.index + m[0].length
+    const rule = nameRule(m[2])
+    // A key inside a nested JSON string is still found: resume at the value's quote.
+    if (rule === null) { re.lastIndex = start - 1; continue }
+    const { end, stop } = valueRange(text, start, m[5], k)
+    if (end > start) out.push({ start, end, rule })
+    re.lastIndex = stop
+  }
+}
+
+/** A run of 32 or more hex characters with a key word in the 64 characters
+ *  before it on the same line. */
+function hexKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const re = policy.hexRun
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    let window = text.slice(Math.max(0, m.index - HEX_WINDOW), m.index)
+    const cut = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('\r'))
+    if (cut !== -1) window = window.slice(cut + 1)
+    if (policy.hexKeyword.test(window)) out.push({ start: m.index, end: m.index + m[0].length, rule: 'hex-key' })
+  }
+}
+
+/** The operator's own identifiers, when the policy was given them. */
+function piiSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  for (const re of policy.pii) {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text)) !== null) {
+      if (m[0].length === 0) { re.lastIndex++; continue }
+      out.push({ start: m.index, end: m.index + m[0].length, rule: 'pii' })
+    }
+  }
+}
+
+/** The write-side detector's `password_flag` and `url_userinfo` sources, mapped
+ *  to rule ids. `token_literal` is not asked for: the detector de-duplicates
+ *  each token match against every other entry it reported (entries times
+ *  tokens, quadratic on a large leaf), and this engine's own token shapes cover
+ *  five of its six `TOKEN_SHAPES` while the loot shapes cover the sixth
+ *  (`aws_access_key`), with the same spans. An entry with
+ *  no span is a credential the detector read in a command segment it could not
+ *  find in the original text: its place is unknown, so the whole leaf goes. */
+function detectorSpans(text: string, out: Span[]): void {
+  for (const use of detectCredentialUse(text, { sources: ['password_flag', 'url_userinfo'] })) {
+    const rule = detectorRule(use.kind)
+    if (rule === undefined) continue
+    if (use.span === undefined) out.push({ start: 0, end: text.length, rule })
+    else if (use.span.end > use.span.start) out.push({ start: use.span.start, end: use.span.end, rule })
+  }
+}
+
+/** Every match of one shape: the whole match (group 0), or capture group
+ *  `group`, which is skipped when it did not take part or is empty. */
+function shapeSpans(text: string, re: RegExp, group: number, rule: TextRuleId, out: Span[]): void {
+  re.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    if (m[0].length === 0) { re.lastIndex++; continue }
+    if (group === 0) { out.push({ start: m.index, end: m.index + m[0].length, rule }); continue }
+    const range = m.indices?.[group]
+    if (m[group] === undefined || !range) continue
+    // The backslashes directly before a quote that follows the value belong to
+    // that quote (JSON-escaped text), not to the value.
+    let end = range[1]
+    if (text[end] === '"' || text[end] === "'") while (end > range[0] && text[end - 1] === '\\') end--
+    if (end > range[0]) out.push({ start: range[0], end, rule })
+  }
+}
+
+/** A PEM header to the nearest footer after it; with no footer, to the end of
+ *  the leaf, and the scan stops (a truncated key goes whole). The next header is
+ *  looked for from the footer's end. Forward scans from `lastIndex` only. */
+function privateKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  const header = policy.pemHeader
+  const footer = policy.pemFooter
+  let from = 0
+  for (;;) {
+    header.lastIndex = from
+    const h = header.exec(text)
+    if (h === null) return
+    footer.lastIndex = h.index + h[0].length
+    const f = footer.exec(text)
+    if (f === null) { out.push({ start: h.index, end: text.length, rule: 'private-key' }); return }
+    from = f.index + f[0].length
+    out.push({ start: h.index, end: from, rule: 'private-key' })
+  }
+}
+
+/** Sort by start; same start by the tie order; same rule, longer first. Two
+ *  spans merge when the later starts before the earlier ends (touching spans do
+ *  not); a merged span keeps the rule of its first span. */
+function mergeSpans(found: Span[]): Span[] {
+  found.sort((a, b) => a.start - b.start || TIE_ORDER[a.rule] - TIE_ORDER[b.rule] || b.end - a.end)
+  const merged: Span[] = []
+  for (const s of found) {
+    const last = merged[merged.length - 1]
+    if (last && s.start < last.end) last.end = Math.max(last.end, s.end)
+    else merged.push({ ...s })
+  }
+  return merged
+}
+
+/** Every text rule on the ORIGINAL text of one leaf. */
+function textSpans(text: string, policy: DeliveryRedactionPolicy): Span[] {
+  const found: Span[] = []
+  literalSpans(text, policy, found)
+  denyPatternSpans(text, policy, found)
+  headerLineSpans(text, policy, found)
+  assignSpans(text, policy, found)
+  keyedSpans(text, policy, found)
+  detectorSpans(text, found)
+  for (const { re, group } of policy.lootShapes) shapeSpans(text, re, group, 'loot', found)
+  for (const re of policy.tokenShapes) shapeSpans(text, re, 0, 'token', found)
+  privateKeySpans(text, policy, found)
+  shapeSpans(text, policy.bearer, 1, 'bearer', found)
+  hexKeySpans(text, policy, found)
+  piiSpans(text, policy, found)
+  // A span that is already one marker is not a replacement: a second run would
+  // otherwise relabel the first run's output (`Cookie: [REDACTED:denylist]`
+  // read as a cookie value). The longest marker is 24 characters, so a longer
+  // span is never sliced.
+  return mergeSpans(found).filter((s) => s.end - s.start > MAX_MARKER_LENGTH || !policy.marker.test(text.slice(s.start, s.end)))
+}
+
+
+interface LeafResult { text: string; hits: Array<{ rule: RedactionRuleId; count: number }> }
+
+/** The rules applied to one leaf: its new text and what each rule did, or null. */
+function scanLeaf(text: string, byName: 'header' | 'cookie' | 'named' | null, policy: DeliveryRedactionPolicy, url = false): LeafResult | null {
+  if (byName !== null) {
+    // A leaf that is already one marker, of any rule, is left alone.
+    if (text.length <= MAX_MARKER_LENGTH && policy.marker.test(text)) return null
+    return { text: `[REDACTED:${byName}]`, hits: [{ rule: byName, count: 1 }] }
+  }
+  const originalSpans = textSpans(text, policy)
+  const spans = url ? mergeSpans([...originalSpans, ...encodedQuerySpans(text, policy)]) : originalSpans
+  if (spans.length === 0) return null
+  let out = ''
+  let at = 0
+  const counts = new Map<RedactionRuleId, number>()
+  for (const s of spans) {
+    out += text.slice(at, s.start) + `[REDACTED:${s.rule}]`
+    at = s.end
+    counts.set(s.rule, (counts.get(s.rule) ?? 0) + 1)
+  }
+  out += text.slice(at)
+  if (out === text) return null
+  return { text: out, hits: [...counts].map(([rule, count]) => ({ rule, count })) }
+}
+
+/** Scan decoded query values before a HAR reader decodes them. Replace the
+ * entire original value when its encoding hid a match from the text rules. */
+function encodedQuerySpans(text: string, policy: DeliveryRedactionPolicy): Span[] {
+  const queryStart = text.indexOf('?')
+  const fragment = text.indexOf('#')
+  if (queryStart < 0 || (fragment >= 0 && fragment < queryStart)) return []
+  const query = text.slice(queryStart, fragment < 0 ? undefined : fragment)
+  const found: Span[] = []
+  for (const match of query.matchAll(URL_QUERY_VALUE)) {
+    const [, key, value] = match
+    if (!value || !/[+%]/.test(key + value)) continue
+    const decoded = new URLSearchParams(key + '=' + value).entries().next().value
+    if (!decoded) continue
+    const hit = scanLeaf(decoded[1], nameRule(decoded[0]), policy)
+    if (!hit || hit.hits[0].rule === 'too-deep') continue
+    const end = queryStart + match.index + match[0].length
+    found.push({ start: end - value.length, end, rule: hit.hits[0].rule })
+  }
+  return found
+}
+
+// ── policyVersion ───────────────────────────────────────────────────────────
+
+/** A normalised description of the BUILT-IN rules, and nothing the operator
+ *  supplies. Its hash is `policyVersion`. It covers: the rule ids and the tie
+ *  order; the header-name rule (exact names with their rules, and the `x-…`
+ *  pattern); the secret-name lists, the case-boundary pattern and the
+ *  root-key exemptions; the patterns of the text rules (name assignment, keyed
+ *  pairs, hex runs and their key words, the hex window); the three patterns
+ *  that `operatorPiiReplacements` builds, from fixed placeholders, so a change
+ *  in how it builds them moves the version and none of the operator's values
+ *  is hashed; the sources and flags of the loot
+ *  and token shapes; the never-rewritten table (its prose and the three
+ *  patterns that implement it) and the kind table; the depth bound; the
+ *  detector's description. It does not cover the logic of the functions
+ *  themselves (how a value ends, how spans merge): a change there is a change
+ *  to this file and to its tests, not to this string. */
+function builtInRulesDescription(): string {
+  const source = (re: RegExp): { source: string; flags: string } => ({ source: re.source, flags: re.flags })
+  const table = (id: SecretShapeId): { source: string; flags: string } => source(SECRET_SHAPES[id].pattern)
+  return JSON.stringify({
+    format: 1,
+    ruleIds: Object.keys(RULE_IDS),
+    tieOrder: (Object.keys(TIE_ORDER) as TextRuleId[]).sort((a, b) => TIE_ORDER[a] - TIE_ORDER[b]),
+    headerName: { exact: HEADER_EXACT, pattern: source(HEADER_NAME) },
+    named: {
+      contains: Object.keys(NAME_CONTAINS),
+      segments: Object.keys(NAME_SEGMENTS),
+      separators: source(NAME_SEPARATORS),
+      caseBoundary: source(NAME_CASE_BOUNDARY),
+      exemptRootKeys: NAMED_EXEMPT_ROOT_KEYS
+    },
+    neverRewrittenPatterns: { subtreeRootKey: source(SUBTREE_ROOT_KEY), leafRootKey: source(LEAF_ROOT_KEY), refMember: source(REF_MEMBER) },
+    patterns: {
+      headerLine: { source: HEADER_LINE_SOURCE, flags: HEADER_LINE_FLAGS },
+      bearer: { source: BEARER_SOURCE, flags: BEARER_FLAGS },
+      pemHeader: { source: PEM_HEADER_SOURCE, flags: 'g' },
+      pemFooter: { source: PEM_FOOTER_SOURCE, flags: 'g' },
+      longRun: { source: LONG_RUN_SOURCE, flags: 'g' },
+      assign: { source: ASSIGN_SOURCE, flags: ASSIGN_FLAGS },
+      keyed: { source: KEYED_SOURCE, flags: KEYED_FLAGS },
+      hexRun: { source: HEX_RUN_SOURCE, flags: HEX_RUN_FLAGS },
+      hexKeyword: { source: HEX_KEYWORD_SOURCE, flags: HEX_KEYWORD_FLAGS },
+      unquotedStop: source(UNQUOTED_STOP),
+      hexWindow: HEX_WINDOW
+    },
+    pii: operatorPiiReplacements({ home: 'H', user: 'UUU', host: 'O' }).map(([re]) => source(re)),
+    lootShapes: DETECT_AS_LOOT.map(({ shape, group }) => ({ shape, group, ...table(shape) })),
+    tokenShapes: (Object.keys(TOKEN_SHAPE_IDS) as SecretShapeId[]).map((shape) => ({ shape, ...table(shape) })),
+    neverRewritten: NEVER_REWRITTEN.map((e) => e.where),
+    kindSubtreeRootKeys: KIND_SUBTREE_ROOT_KEYS,
+    maxWalkDepth: MAX_WALK_DEPTH,
+    detector: credentialRulesDescription()
+  })
+}
+
+// ── The walk ────────────────────────────────────────────────────────────────
+
+type Container = Record<string, unknown> | unknown[]
+const isContainer = (v: unknown): v is Container => v !== null && typeof v === 'object'
+
+/** Which children of one container are never rewritten, and the scope of the
+ *  children that are walked. Only the root and a root `*_ref` object have one;
+ *  a key name deeper in the tree is ordinary content. */
+interface Scope {
+  skip(key: string, value: unknown): boolean
+  child(key: string, value: unknown): Scope | null
+}
+
+const REF_SCOPE: Scope = {
+  skip: (key, value) => REF_MEMBER.test(key) && typeof value === 'string',
+  child: () => null
+}
+
+function rootScope(kindSubtree: readonly string[]): Scope {
+  return {
+    skip: (key, value) =>
+      SUBTREE_ROOT_KEY.test(key) || kindSubtree.includes(key) || (LEAF_ROOT_KEY.test(key) && typeof value === 'string'),
+    child: (key, value) => (key.endsWith('_ref') && isContainer(value) && !Array.isArray(value) ? REF_SCOPE : null)
+  }
+}
+
+interface Collector { replacements: Replacement[]; hits: RedactionHit[] }
+
+const sha256Of = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
+const pointerSegment = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1')
+
+/** As depth.ts: an own data property, never through a setter, so a key named
+ *  `__proto__` stays a key. */
+function setOwn(obj: Container, key: string | number, value: unknown): void {
+  Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true })
+}
+
+function copyOf(node: Container): Container {
+  if (Array.isArray(node)) return node.slice()
+  const out = Object.create(Object.getPrototypeOf(node) as object | null) as Record<string, unknown>
+  for (const k of Object.keys(node)) setOwn(out, k, node[k])
+  return out
+}
+
+function record(col: Collector, field: string, text: string, hits: LeafResult['hits']): void {
+  col.replacements.push({ field, sha256: sha256Of(text) })
+  for (const h of hits) col.hits.push({ field, rule: h.rule, count: h.count })
+}
+
+/** `node` with every changed leaf replaced; `node` itself when none changed.
+ *  `name` is what the container is called (inherited by array elements);
+ *  `inArray` says whether the container is itself an array element; `forced`
+ *  is the name rule that an ancestor's name already called for, which holds
+ *  for every non-empty string leaf below. In an object that is an array
+ *  element and has a string member `name`, the member `value` is named by it. */
+function visit(
+  node: Container, depth: number, name: string | undefined, inArray: boolean,
+  ptr: string, scope: Scope | null, policy: DeliveryRedactionPolicy, col: Collector,
+  forced: 'header' | 'cookie' | 'named' | null
+): Container {
+  const isArray = Array.isArray(node)
+  const keys = isArray ? null : Object.keys(node)
+  const n = keys ? keys.length : (node as unknown[]).length
+  const pair = isArray && n === 2 && inArray && typeof (node as unknown[])[0] === 'string'
+  let out: Container | null = null
+  for (let i = 0; i < n; i++) {
+    const key = keys ? keys[i] : String(i)
+    const child = (node as Record<string, unknown>)[key]
+    if (scope?.skip(key, child)) continue
+    const childName = keys
+      ? (inArray && key === 'value' && typeof (node as Record<string, unknown>).name === 'string' ? ((node as Record<string, unknown>).name as string) : key)
+      : pair && i === 1 ? ((node as unknown[])[0] as string) : name
+    const childPtr = `${ptr}/${pointerSegment(key)}`
+    // The name rule is tested where a name is introduced, once: an object
+    // member, or the second element of a pair. An array element inherits its
+    // array's name, which the parent already tested (`forced`).
+    const introduced = keys !== null || (pair && i === 1)
+    let byName: 'header' | 'cookie' | 'named' | null = null
+    if (forced === null && introduced && (typeof child === 'string' ? child.length > 0 : isContainer(child))) {
+      byName = inArray && depth === 3 && key === 'value' && Object.hasOwn(CAPTURED_COOKIE_ARRAYS, ptr.slice(0, ptr.lastIndexOf('/')))
+        ? 'cookie' : nameRule(childName)
+    }
+    // At the root of `data` the name rule does not read the listed keys.
+    if (byName === 'named' && depth === 1 && keys !== null && Object.prototype.hasOwnProperty.call(NAMED_EXEMPT_ROOT_KEYS, key)) byName = null
+    let next: unknown = child
+    if (typeof child === 'string') {
+      if (child.length === 0) continue
+      const res = scanLeaf(child, forced ?? byName, policy, childName === 'url')
+      if (res === null) continue
+      record(col, childPtr, res.text, res.hits)
+      next = res.text
+    } else if (isContainer(child)) {
+      if (depth + 1 > MAX_WALK_DEPTH) {
+        record(col, childPtr, TOO_DEEP_TEXT, [{ rule: 'too-deep', count: 1 }])
+        next = TOO_DEEP_TEXT
+      } else {
+        next = visit(child, depth + 1, childName, isArray, childPtr, scope?.child(key, child) ?? null, policy, col, forced ?? byName)
+      }
+    } else continue
+    if (next === child) continue
+    if (out === null) out = copyOf(node)
+    setOwn(out, keys ? key : i, next)
+  }
+  return out ?? node
+}
+
+export function redactForDelivery(
+  row: { agentType: string; data: Record<string, unknown> },
+  policy: DeliveryRedactionPolicy
+): RedactionOutcome {
+  const kind = row.data.subtype
+  const scope = rootScope(KIND_SUBTREE_ROOT_KEYS[`${row.agentType}:${typeof kind === 'string' ? kind : ''}`] ?? [])
+  const col: Collector = { replacements: [], hits: [] }
+  const walked = visit(row.data, 1, undefined, false, '', scope, policy, col, null) as Record<string, unknown>
+  if (col.replacements.length === 0) return { data: row.data, replacements: [], hits: [] }
+  const data = Object.create(Object.getPrototypeOf(walked) as object | null) as Record<string, unknown>
+  for (const k of Object.keys(walked)) if (k !== 'redactions') setOwn(data, k, walked[k])
+  return { data, replacements: col.replacements, hits: col.hits }
+}

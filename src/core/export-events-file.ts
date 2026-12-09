@@ -1,0 +1,97 @@
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { eventsToNdjson } from './ndjson-export'
+import { operatorPiiReplacements } from './operator-pii'
+import { deliver, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
+import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
+import type { ExportPlan } from './export-plan'
+import type { RedLogEvent } from './db/events'
+
+export type EventFileFormat = 'json' | 'ndjson' | 'timeline'
+export interface EventFileMetadata {
+  config?: unknown
+  exportedAt?: string
+  exportPlan: { id: string; fingerprint: string }
+  selection?: unknown
+  window?: { fromMs: number; toMs: number }
+}
+
+/** Writes one approved event file row by row. The JSON envelope, per-row
+ * indentation, operator-PII scrubbing per written chunk and the NDJSON line
+ * shape are the bytes the earlier main-thread writer produced; changing where
+ * this runs must not change them. */
+export class EventFileWriter {
+  private count = 0
+  private suffix = ''
+  private readonly replacements: Array<[RegExp, string]>
+
+  constructor(private readonly fd: number, private readonly format: EventFileFormat,
+    metadata: EventFileMetadata | null, scrubPii: boolean, private readonly scrubRows = true) {
+    this.replacements = scrubPii ? operatorPiiReplacements() : []
+    if (format === 'ndjson') return
+    const document = JSON.stringify(format === 'timeline'
+      ? { ...metadata, events: [], amendments: [] }
+      : { config: metadata?.config, events: [], exportedAt: metadata?.exportedAt, exportPlan: metadata?.exportPlan }, null, 2)
+    const index = document.lastIndexOf('"events": []') + '"events": '.length
+    this.write(document.slice(0, index))
+    this.suffix = document.slice(index + 2)
+  }
+
+  row(event: RedLogEvent): void {
+    if (this.format === 'ndjson') this.write(eventsToNdjson([event]), this.scrubRows)
+    else this.write((this.count ? ',\n' : '[\n') + JSON.stringify(event, null, 2).split('\n').map(line => '    ' + line).join('\n'), this.scrubRows)
+    this.count++
+  }
+
+  /** Close the envelope, carry the delivery summary (FR-045) and force the
+   * bytes to disk. The caller owns the fd. The summary is the object `deliver`
+   * yields without its `kind`; JSON and timeline put it under a top-level
+   * `delivery` after every other key, NDJSON writes it as a last line. It also
+   * carries `basis`, the state the delivery was worked out from (FR-113). */
+  end(summary: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
+    const record = fileDeliverySummary(summary)
+    if (this.format === 'ndjson') this.write(JSON.stringify({ _delivery: record }) + '\n')
+    else {
+      const tail = this.suffix.endsWith('\n}') ? this.suffix.slice(0, -2) : this.suffix
+      const delivery = JSON.stringify(record, null, 2).split('\n').join('\n  ')
+      this.write((this.count ? '\n  ]' : '[]') + tail + `,\n  "delivery": ${delivery}\n}`)
+    }
+    fs.fsyncSync(this.fd)
+  }
+
+  private write(text: string, scrub = true): void {
+    if (scrub) for (const [re, value] of this.replacements) text = text.replace(re, value)
+    const buffer = Buffer.from(text)
+    let offset = 0
+    while (offset < buffer.length) offset += fs.writeSync(this.fd, buffer, offset, buffer.length - offset)
+  }
+}
+
+/** Read-only worker kernel for JSON / NDJSON / Timeline delivery. Walks what
+ * `deliver` lets leave for the approved plan, digests exactly the rows it writes
+ * and refuses (`source-unavailable`) when the count, that digest or the
+ * delivered ids are not the ones the operator approved. Nothing here runs on the
+ * UI thread. */
+export function writeApprovedEvents(
+  plan: ExportPlan, format: EventFileFormat, metadata: EventFileMetadata | null, fd: number,
+  selection: DeliveryRequest<RedLogEvent>
+): void {
+  const writer = new EventFileWriter(fd, format, metadata, plan.request.scrubPii, false)
+  const digest = createHash('sha256').update('[')
+  let count = 0
+  let delivery: DeliverySummary | null = null
+  for (const item of deliver(selection)) {
+    if (item.kind === 'summary') { delivery = item; continue }
+    // These formats have no chain, so a withheld row leaves no stub.
+    if (item.kind !== 'row') continue
+    if (count++) digest.update(',')
+    digest.update(JSON.stringify(item.row))
+    writer.row(item.row)
+  }
+  digest.update(']')
+  // Verify exactly the bytes written for this delivery, not a second read.
+  if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
+    || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
+  const { kind: _kind, ...summary } = delivery
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope }) })
+}

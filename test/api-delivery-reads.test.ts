@@ -1,0 +1,411 @@
+// Spec 077 T016: the five API reads go through `deliver()`, and the HAR the API
+// answers with leaves a seal (ruling 29).
+//
+// No port: the handler is called directly, the same harness as
+// test/api-bundle-export-worker.test.ts. The project is real (a temp database,
+// the real ingest door, the real marks); only the HTTP server is replaced.
+//
+// A row with no determined target is a question until the operator answers it, so
+// each case answers for the rows it wants delivered with a `deliver` mark, and
+// withholds the others with a `withhold` mark.
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import http from 'node:http'
+import { Readable } from 'node:stream'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-apireads-'))
+process.env.HOME = FAKE_HOME
+process.env.USERPROFILE = FAKE_HOME
+process.env.REDLOG_KEYS_DIR = path.join(FAKE_HOME, 'keys')
+
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void
+let handler: Handler | null = null
+vi.spyOn(http, 'createServer').mockImplementation(((h: Handler) => {
+  handler = h
+  return { listen: (_p: number, _h: string, cb: () => void) => { cb() }, address: () => ({ port: 6660 }), on: () => {}, close: () => {} }
+}) as never)
+
+// The seal writer, with a switch that makes it throw: the HAR route must send
+// nothing when its seal cannot be written.
+const control = vi.hoisted(() => ({ failSeal: null as string | null }))
+vi.mock('../src/core/bundle-export', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/bundle-export')>()
+  return {
+    ...actual,
+    writeExportSeal: (engagementId: string, data: Record<string, unknown>) => {
+      if (control.failSeal) throw new Error(control.failSeal)
+      return actual.writeExportSeal(engagementId, data)
+    }
+  }
+})
+
+const { initDB, closeDB, getDB } = await import('../src/core/db/index')
+const api = await import('../src/core/api-server')
+const marks = await import('../src/core/delivery/marks')
+const ops = await import('../src/core/db/operators')
+const { ingest } = await import('../src/core/ingest')
+const { insertEvent } = await import('../src/core/db/event-write')
+
+let dir = ''
+let token = ''
+const OP = { engagementId: 'eng', operatorId: 'op-primary' }
+
+function call(method: string, url: string, body?: unknown): Promise<{ status: number; raw: Buffer; json: () => any }> {
+  const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage
+  Object.assign(req, {
+    method, url, socket: { remoteAddress: '127.0.0.1' },
+    headers: { host: '127.0.0.1:6660', authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }
+  })
+  return new Promise((resolve) => {
+    let status = 200
+    const res = {
+      headersSent: false, setHeader: () => {},
+      writeHead(s: number) { status = s; this.headersSent = true; return this },
+      end(data?: string | Buffer) { const raw = Buffer.from(data ?? ''); resolve({ status, raw, json: () => JSON.parse(raw.toString('utf8')) }) }
+    } as unknown as http.ServerResponse
+    handler!(req, res)
+  })
+}
+
+const answer = (...ids: string[]): void => { marks.writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids } }, OP) }
+const withhold = (...ids: string[]): void => { marks.writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids } }, OP) }
+const seals = (): Array<Record<string, any>> =>
+  (getDB().prepare("SELECT data FROM events WHERE agent_type = 'system' AND subtype = 'export_sealed' ORDER BY rowid").all() as Array<{ data: string }>)
+    .map((row) => JSON.parse(row.data))
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-apireads-db-'))
+  initDB(dir)
+  ops.createOperator({ id: 'op-primary', name: 'Primary', token: ops.generateToken(), isPrimary: true })
+  api.configureApi({ engagementId: 'eng', operatorId: 'op-primary', operatorName: 'Primary' })
+  await api.startApiServer(0)
+  api.onApiProjectOpen()
+  token = api.getApiToken()
+})
+afterAll(async () => {
+  api.stopApiServer()
+  // The body index sits beside the database and closeDB() does not close it.
+  ;(await import('../src/core/http-body-index')).closeHttpBodyIndex()
+  closeDB()
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.rmSync(FAKE_HOME, { recursive: true, force: true })
+})
+
+describe('the API reads go through deliver() (Spec 077 T016)', () => {
+  it('GET /api/events and /api/events/search leave a withheld row out, count it in excluded, and carry the record', async () => {
+    const target = 'delivery-read.test'
+    const kept = (await call('POST', '/api/events', { target_id: target, data: { command: 'kept by the delivery read' } })).json().id as string
+    const dropped = (await call('POST', '/api/events', { target_id: target, data: { command: 'withheld by the delivery read' } })).json().id as string
+    answer(kept)
+    withhold(dropped)
+
+    const listed = (await call('GET', `/api/events?target_id=${target}&limit=1000`)).json()
+    expect(listed.events.map((e: { id: string }) => e.id)).toEqual([kept])
+    expect(listed.count).toBe(1)
+    expect(listed.excluded).toBe(1)
+    const { delivered, withheld } = listed.delivery.result
+    expect(delivered.chained + delivered.logged).toBe(1)
+    const counts = (tier: Record<string, number>): number => Object.values(tier).reduce((a, b) => a + b, 0)
+    expect(counts(withheld.chained) + counts(withheld.logged)).toBe(1)
+    expect(listed.delivery.basis).toMatchObject({ scopeVersion: null, includeOutOfScope: false })
+    expect(listed.delivery.basis.chainHead).not.toBeNull()
+
+    const found = (await call('GET', `/api/events/search?q=${encodeURIComponent('kept by the delivery read')}`)).json()
+    expect(found.events.map((e: { id: string }) => e.id)).toEqual([kept])
+    expect(found).toMatchObject({ count: 1, excluded: 0, hasMore: false })
+    const hidden = (await call('GET', `/api/events/search?q=${encodeURIComponent('withheld by the delivery read')}`)).json()
+    expect(hidden).toMatchObject({ count: 0, events: [], excluded: 1 })
+  })
+
+  it('GET /api/http-body/<sha> serves a body only while a delivered row still references it', async () => {
+    const body = 'body-held-by-delivery'.padEnd(5000, '.')
+    const row = ingest({
+      agentType: 'scanner',
+      data: { subtype: 'http_response', flow_id: 'body-flow', url: 'https://body.test/', status: 200, response_body: { data: body, encoding: 'text', size: body.length, sha256: '' } },
+      engagementId: 'eng', operatorId: 'op-primary', targetId: 'body.test'
+    }).event
+    const ref = row?.data.response_body_ref as { sha256: string } | undefined
+    if (!row || !ref) throw new Error('the body did not reach the body store')
+    const get = () => call('GET', `/api/http-body/${ref.sha256}`)
+
+    // No scope places the row: it is a question, so the body waits.
+    const waiting = await get()
+    expect(waiting.status).toBe(404)
+    expect(waiting.json()).toEqual({ error: 'body not found' })
+
+    answer(row.id)
+    const served = await get()
+    expect(served.status).toBe(200)
+    expect(served.json()).toMatchObject({ encoding: 'text', file: `${ref.sha256}.body`, delivery: { basis: { includeOutOfScope: false } } })
+    expect(served.json().data).toContain('body-held-by-delivery')
+
+    withhold(row.id)
+    expect((await get()).status).toBe(404)
+  })
+
+  it('masks text in the event list, search and authenticated body reads', async () => {
+    const canary = ['captured', 'body', 'secret'].join('-')
+    const body = ('needle-api-body\npassword=' + canary + '\n').padEnd(5000, '.')
+    const row = ingest({
+      agentType: 'scanner',
+      data: {
+        subtype: 'http_response', flow_id: 'redacted-read', status: 200,
+        url: 'https://read.test/?api_key=' + canary,
+        response_body: { data: body, encoding: 'text', size: body.length, sha256: '' }
+      },
+      ...OP,
+      targetId: 'read.test'
+    }).event!
+    const ref = row.data.response_body_ref as { sha256: string }
+    answer(row.id)
+    for (const url of ['/api/events?target_id=read.test', '/api/events/search?q=needle-api-body']) {
+      const reply = await call('GET', url)
+      expect(reply.status).toBe(200)
+      expect(reply.raw.toString()).not.toContain(canary)
+      const event = reply.json().events.find((candidate: { id: string }) => candidate.id === row.id)
+      expect(event.data.url).toContain('[REDACTED:')
+      expect(event.data.response_body.data).toContain('[REDACTED:')
+      expect(event.data).not.toHaveProperty('response_body_ref')
+    }
+    const route = `/api/http-body/${ref.sha256}`
+    const text = (await call('GET', route)).json()
+    expect(text.redacted).toBe(true)
+    expect(text.data).toContain('[REDACTED:')
+    expect(text.data).not.toContain(canary)
+    const encoded = (await call('GET', route + '?encoding=base64')).json()
+    expect(Buffer.from(encoded.data, 'base64').toString()).toBe(text.data)
+
+    // A project can have the same bytes referenced as both text and binary.
+    // A second delivered reference must never bypass the text mask.
+    const twin = insertEvent('scanner', {
+      subtype: 'http_response', flow_id: 'redacted-read-twin',
+      response_body_ref: { ...ref, encoding: 'base64' }
+    }, { ...OP, targetId: 'read-twin.test' })!
+    answer(twin.id)
+    expect((await call('GET', route)).json().data).toBe(text.data)
+    withhold(row.id)
+    expect((await call('GET', route + '?encoding=base64')).status).toBe(404)
+  })
+
+  it('does not serve the raw copy of terminal output when its bytes or the text beside it were masked', async () => {
+    // The relay sends one chunk twice: cleaned text in `stdout`, the same bytes
+    // raw in `output_body`, which ingest always stores as a base64 body.
+    const canary = ['raw', 'terminal', 'canary'].join('-')
+    const label = ['pass', 'word'].join('')
+    const chunk = (subtype: string, target: string, text: string, raw: string) => {
+      const row = ingest({
+        agentType: 'shell',
+        data: {
+          subtype, command_id: `raw-${target}`, seq: 1, stream: 'stdout', bytes: Buffer.byteLength(raw), stdout: text,
+          output_body: { data: Buffer.from(raw).toString('base64'), encoding: 'base64', size: Buffer.byteLength(raw), sha256: '' }
+        },
+        ...OP,
+        targetId: target
+      }).event!
+      const ref = row.data.output_body_ref as { sha256: string; encoding: string }
+      expect(ref.encoding).toBe('base64')
+      answer(row.id)
+      return { row, ref }
+    }
+    const listed = async (target: string, id: string) => {
+      const reply = await call('GET', `/api/events?target_id=${target}`)
+      expect(reply.raw.toString()).not.toContain(canary)
+      return reply.json().events.find((candidate: { id: string }) => candidate.id === id)
+    }
+    const body = (sha256: string, encoding: string) => call('GET', `/api/http-body/${sha256}?encoding=${encoding}`)
+
+    // The control: raw output with nothing to replace is still served, so the
+    // 404s below are the mask and not a body this route cannot find.
+    const plainText = 'needle-raw-plain: nothing to replace here\n'
+    const plain = chunk('command_output', 'raw-plain.test', plainText, plainText)
+    // The body index learns of a shell row's stored bytes when a search walks them.
+    expect((await call('GET', '/api/events/search?q=needle-raw-plain')).status).toBe(200)
+    expect((await listed('raw-plain.test', plain.row.id)).data.output_body_ref).toMatchObject({ sha256: plain.ref.sha256 })
+    const served = await body(plain.ref.sha256, 'base64')
+    expect(served.status).toBe(200)
+    expect(Buffer.from(served.json().data, 'base64').toString()).toBe(plainText)
+
+    // Text and raw hold the same value.
+    const both = `needle-raw-both\n${label}=${canary}\n`
+    const twin = chunk('command_output', 'raw-twin.test', both, both)
+    const twinEvent = await listed('raw-twin.test', twin.row.id)
+    expect(twinEvent.data.stdout).toContain('[REDACTED:')
+    expect(twinEvent.data).not.toHaveProperty('output_body_ref')
+
+    // A session's raw chunk can hold a value its text chunk does not.
+    const alone = chunk('session_output', 'raw-alone.test', '', `${label}=${canary}-alone\n`)
+    expect(await listed('raw-alone.test', alone.row.id)).not.toHaveProperty('data.output_body_ref')
+
+    expect((await call('GET', '/api/events/search?q=needle-raw-both')).status).toBe(200)
+    for (const ref of [twin.ref, alone.ref]) {
+      for (const encoding of ['text', 'base64']) {
+        const reply = await body(ref.sha256, encoding)
+        expect(reply.status).toBe(404)
+        expect(reply.raw.toString()).not.toContain(canary)
+      }
+    }
+  })
+
+  it('masks a replayable command and its captured text before returning either', async () => {
+    const canary = ['captured', 'replay', 'secret'].join('-')
+    const recordingId = 'rec-redacted'
+    const cast = path.join(dir, 'casts', 'rec-redacted.cast')
+    fs.mkdirSync(path.dirname(cast), { recursive: true })
+    const start = Date.now()
+    const meta = JSON.stringify({ version: 2, timestamp: Math.floor(start / 1000), width: 80, height: 24 }) + '\n'
+    const chunk = JSON.stringify([0.1, 'o', `password=${canary}\n`]) + '\n'
+    fs.writeFileSync(cast, meta + chunk)
+    insertEvent('shell', {
+      subtype: 'session_start', source: 'builtin-terminal', terminalId: 'term-mask', recordingId, castPath: cast
+    }, OP)
+    const end = insertEvent('shell', {
+      subtype: 'command_end', source: 'builtin-terminal', terminalId: 'term-mask', recordingId,
+      command: 'run --password=' + canary, exit_code: 0, duration_sec: 1,
+      io: { off: Buffer.byteLength(meta), len: Buffer.byteLength(chunk) }
+    }, OP)!
+    answer(end.id)
+
+    const reply = await call('POST', '/api/terminal/replay', { eventId: end.id })
+    expect(reply.status).toBe(200)
+    expect(reply.raw.toString()).not.toContain(canary)
+    expect(reply.json().command).toContain('[REDACTED:')
+    expect(reply.json().text).toContain('[REDACTED:')
+    expect(reply.json().delivery.result.redacted).toBe(1)
+    expect(fs.readFileSync(cast, 'utf8')).toContain(canary)
+  })
+
+  it('POST /api/terminal/replay answers a withheld command_end like a missing one, and a delivered one goes on', async () => {
+    const end = insertEvent('shell', {
+      subtype: 'command_end', source: 'builtin-terminal', terminalId: 'term-1', recordingId: 'rec-1', command: 'whoami', exit_code: 0
+    }, OP)!
+    const replay = () => call('POST', '/api/terminal/replay', { eventId: end.id })
+
+    // A row nobody has answered for is withheld; its answer is the missing row's.
+    const withheld = await replay()
+    expect(withheld.status).toBe(404)
+    expect(withheld.json()).toEqual({ error: 'event not found' })
+
+    // Delivered, it gets past the delivery and meets the next check: no cast file.
+    answer(end.id)
+    const delivered = await replay()
+    expect(delivered.status).toBe(404)
+    expect(delivered.json()).toEqual({ error: 'no cast file for this recording' })
+  })
+
+  it('GET /api/export/har seals the HAR it sends: one seal row naming the bytes, written before the answer', async () => {
+    const target = 'har-seal.test'
+    const headerValue = ['canary', 'har', 'header'].join('-')
+    const cookieValue = ['canary', 'har', 'cookie'].join('-')
+    const bodyValue = ['canary', 'har', 'body'].join('-')
+    const queryValue = ['canary', 'har', 'query'].join('-')
+    const ids: string[] = []
+    for (const subtype of ['http_request_start', 'http_response']) {
+      const r = await call('POST', '/api/events', {
+        agent_type: 'scanner', target_id: target,
+        data: {
+          subtype, flow_id: 'har-seal-flow', method: 'GET',
+          url: `https://${target}/sealed?%74oken=${queryValue}&page=2`, status: 200,
+          ...(subtype === 'http_request_start' ? {
+            request_headers: [['Authorization', headerValue]],
+            cookies: [{ name: 'arbitrary', value: cookieValue }]
+          } : { response_body: { data: 'x'.repeat(4200) + '\npassword=' + bodyValue, encoding: 'text' } })
+        }
+      })
+      expect(r.status).toBe(201)
+      ids.push(r.json().id)
+    }
+    answer(...ids)
+    const before = seals().length
+
+    // The directory THIS request made, not whatever else is in the temp directory: other files run in parallel.
+    const made: string[] = []
+    const real = fs.mkdtempSync.bind(fs)
+    const spy = vi.spyOn(fs, 'mkdtempSync').mockImplementation(((prefix: string, ...rest: unknown[]) => {
+      const dir = (real as (p: string, ...r: unknown[]) => string)(prefix, ...rest)
+      if (path.basename(prefix) === 'redlog-har-') made.push(dir)
+      return dir
+    }) as never)
+    let res: Awaited<ReturnType<typeof call>>
+    try {
+      res = await call('GET', `/api/export/har?target_id=${target}`)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(res.status).toBe(200)
+    expect(res.json().log.entries).toHaveLength(1)
+    for (const value of [headerValue, cookieValue, bodyValue, queryValue]) expect(res.raw.toString()).not.toContain(value)
+    const entry = res.json().log.entries[0]
+    expect(entry.request.headers).toContainEqual({ name: 'Authorization', value: '[REDACTED:header]' })
+    expect(entry.request.cookies).toContainEqual({ name: 'arbitrary', value: '[REDACTED:cookie]' })
+    expect(entry.request.queryString).toContainEqual({ name: 'token', value: '[REDACTED:named]' })
+    expect(entry.request.queryString).toContainEqual({ name: 'page', value: '2' })
+    expect(entry.response.content.text).toMatch(/password=\[REDACTED:\w+\]$/)
+    expect(res.json().log._redlog.delivery.redacted).toBe(2)
+
+    const after = seals()
+    expect(after).toHaveLength(before + 1)
+    const { delivery, exportId } = after.at(-1)!
+    expect(delivery).toMatchObject({ v: 1, exportId, format: 'har', destination: 'api' })
+    expect(delivery.result.artifactSha256).toBe(createHash('sha256').update(res.raw).digest('hex'))
+    // The file it was written to is gone.
+    expect(made).toHaveLength(1)
+    expect(fs.existsSync(made[0])).toBe(false)
+  })
+
+  it('GET /api/export/har leaves a withheld flow out of the HAR', async () => {
+    const target = 'har-withheld.test'
+    const ids: string[] = []
+    for (const flow of ['har-kept-flow', 'har-dropped-flow']) {
+      const r = await call('POST', '/api/events', {
+        agent_type: 'scanner', target_id: target,
+        data: { subtype: 'http_request_start', flow_id: flow, method: 'GET', url: `https://${target}/${flow}` }
+      })
+      ids.push(r.json().id)
+    }
+    answer(ids[0])
+    withhold(ids[1])
+    const text = (await call('GET', `/api/export/har?target_id=${target}`)).raw.toString('utf8')
+    expect(text).toContain('har-kept-flow')
+    expect(text).not.toContain('har-dropped-flow')
+  })
+
+  it('GET /api/export/har answers 500 and sends no HAR when its seal cannot be written', async () => {
+    const before = seals().length
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    control.failSeal = 'seal-store-is-down'
+    try {
+      const res = await call('GET', '/api/export/har')
+      expect(res.status).toBe(500)
+      expect(res.json()).toEqual({ error: 'export failed' })
+      expect(res.raw.toString('utf8')).not.toContain('"log"')
+    } finally {
+      control.failSeal = null
+      logged.mockRestore()
+    }
+    expect(seals().length).toBe(before)
+  })
+
+  it('GET /api/config leaves the project exclusion rules out: their pattern text and salt are not delivered', async () => {
+    const pattern = ['*', 'withheld-bank', 'example'].join('.')
+    const saltValue = ['rule', 'salt', 'canary'].join('-')
+    api.configureApi({
+      engagementId: 'eng', operatorId: 'op-primary',
+      configLoader: {
+        getConfig: () => ({
+          scope: { targets: ['kept.example'] },
+          delivery: { rules: [{ id: 'rule-1', action: 'withhold', match: { kind: 'host', pattern }, salt: saltValue, since: 1 }] }
+        }),
+        getTargets: () => ['kept.example']
+      }
+    })
+    const reply = await call('GET', '/api/config')
+    expect(reply.status).toBe(200)
+    expect(reply.json()).toEqual({ scope: { targets: ['kept.example'] } })
+    expect(reply.raw.toString()).not.toContain('withheld-bank')
+    expect(reply.raw.toString()).not.toContain(saltValue)
+  })
+})

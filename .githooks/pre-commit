@@ -1,0 +1,25 @@
+#!/bin/sh
+# Refuses a commit made in the primary checkout (owner decision D30, #872).
+#
+# Every change here is made in a linked worktree (`git worktree add`): the
+# primary checkout is where the app is run from, and several sessions once
+# shared its index and working tree and committed each other's work. A linked
+# worktree has its own git dir under <common>/worktrees/, so "git dir is the
+# common dir" is what the primary checkout looks like.
+#
+# Takes effect only where it is switched on:  git config core.hooksPath .githooks
+# One commit that really belongs here:        REDLOG_ALLOW_PRIMARY_COMMIT=1 git commit …
+
+[ "${REDLOG_ALLOW_PRIMARY_COMMIT:-}" = 1 ] && exit 0
+
+# Both through `cd … && pwd -P`, so the two are spelled the same way on every
+# platform (Git for Windows prints one as C:/… and the shell the other as /c/…).
+git_dir=$(cd "$(git rev-parse --git-dir)" 2>/dev/null && pwd -P) || exit 0
+common_dir=$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || exit 0
+[ "$git_dir" = "$common_dir" ] || exit 0
+
+printf '%s\n' \
+  'pre-commit: this is the primary checkout, and commits are made in a worktree.' \
+  '  git worktree add ../<dir> -b <branch> origin/main' \
+  'For one commit that belongs here: REDLOG_ALLOW_PRIMARY_COMMIT=1 git commit …' >&2
+exit 1

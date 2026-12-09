@@ -1,0 +1,83 @@
+// Spec 076 T008 (US2, FR-032; 13 號 C.1 #19 and #23): an optional source that
+// nobody has asked for has no process and no timer.
+//
+// US2's independent test: new install, new project, and nothing is running that
+// the operator did not start — no mitmdump child, no CDP poll timer. Two sources
+// are named; what main does with each is not the same, and this file says
+// which is which.
+//
+//   #23 managed mitmdump   PASSING PIN. Opening a project starts nothing: mitmdump
+//        is spawned only by the `httpCapture:start` handler and by launching the
+//        capture browser (Spec 019, owner decision D7). These pins keep a project
+//        open from growing a start again.
+//
+//   #19 CDP poll timer     NOT BROKEN AT PROJECT OPEN, today. The timer is
+//        registered by `configureCdpMonitor({ enabled: true })`, and index.ts
+//        calls that in exactly one place, launching the capture browser. A new
+//        project registers none; `onBrowserExit` and `browser:stop` clear it.
+//        The 13 号 report's "keeps polling after the browser exits" was fixed
+//        after it was written. These are passing pins, so that moving the
+//        registration (Phase 8 takes the browser to the host) cannot add a
+//        timer at project open unnoticed. They are source-text pins for
+//        index.ts, which a test cannot import, and behavioural for the
+//        connector, which it can.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+import { managedHttpProxy } from '../../src/main/services/managed-http-proxy'
+import { startCdpMonitor, stopCdpMonitor, configureCdpMonitor } from '../../src/main/services/cdp-connector'
+
+const MAIN_INDEX = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'index.ts'), 'utf8')
+const code = MAIN_INDEX.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+
+describe('#23 managed mitmdump: what a new project does', () => {
+  it('a fresh proxy is stopped', () => {
+    expect(managedHttpProxy.status().state).toBe('stopped')
+  })
+
+  it('index.ts has no project-open decision to start it', () => {
+    expect(code).not.toContain('shouldAutoStartHttpCapture')
+    expect(fs.existsSync(path.join(__dirname, '..', '..', 'src', 'core', 'http-autostart.ts'))).toBe(false)
+  })
+
+  it('index.ts calls startManagedHttpCapture() only where the operator asks', () => {
+    // Four matches: the function declaration, the config-apply dependency (it
+    // restarts a proxy that is already running), the `httpCapture:start`
+    // handler, and `launchCaptureBrowser`. A fifth is a start nobody asked for.
+    expect(code.match(/startManagedHttpCapture\(\)/g)).toHaveLength(4)
+  })
+})
+
+describe('#19 CDP poll timer: what registers it today', () => {
+  afterEach(() => { stopCdpMonitor(); vi.useRealTimers() })
+
+  it('configuring the monitor without enabling it registers no timer', () => {
+    vi.useFakeTimers()
+    configureCdpMonitor({ identity: { projectId: 'p', engagementId: 'e', operatorId: 'o' } })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('starting it registers one 3 s timer, and stopping removes it', () => {
+    vi.useFakeTimers()
+    startCdpMonitor()
+    startCdpMonitor()
+    expect(vi.getTimerCount()).toBe(1)
+    stopCdpMonitor()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('index.ts enables it in exactly one place: launching the capture browser, never at project open', () => {
+    const enables = [...code.matchAll(/configureCdpMonitor\(\{[^}]*enabled:\s*true[^}]*\}\)/g)]
+    expect(enables).toHaveLength(1)
+    // That call sits inside launchCaptureBrowser, after the browser launched.
+    const launch = code.slice(code.indexOf('async function launchCaptureBrowser'))
+    expect(launch.indexOf(enables[0][0])).toBeGreaterThan(-1)
+    expect(launch.indexOf('const result = launchBrowser(')).toBeLessThan(launch.indexOf(enables[0][0]))
+    expect(code.match(/\bstartCdpMonitor\(/g) ?? []).toHaveLength(0)
+  })
+
+  it('index.ts clears it when the browser exits and when it is stopped by hand', () => {
+    expect(code).toMatch(/onBrowserExit\(\(\) => \{\s*stopCdpMonitor\(\)/)
+    expect(code).toMatch(/ipcMain\.handle\('browser:stop', \(\) => \{ stopCdpMonitor\(\)/)
+  })
+})
