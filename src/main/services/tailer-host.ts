@@ -1502,7 +1502,6 @@ function restartAdapter(adapter: TailerAdapter): void {
   const watchTarget = fs.realpathSync(existing)
   const watchDirCanon = path.join(watchTarget, missing)
   const watcher = chokidar.watch(missing ? watchTarget : watchDirCanon, {
-    disableGlobbing: true,
     // Ignore nested hidden paths, not the explicitly authorized transcript
     // root (.codex/.claude). Directories must remain traversable: filtering
     // every non-jsonl path here also filtered all intermediate directories.

@@ -82,6 +82,46 @@ describe('file-watcher / lifecycle', () => {
   })
 })
 
+// chokidar reads no globs since 4.0, so the watcher does the matching itself.
+// A real watcher, because the mocked ones never see a pattern being applied.
+describe('file-watcher / patterns', () => {
+  it('records only what a watch pattern matches, and nothing an ignore pattern does', async () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw-db-'))
+    const watchedDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw-glob-')))
+    try {
+      initDB(projectDir)
+      const operatorId = ensurePrimaryOperator('fw-op', 'File watcher', generateToken()).id
+      fs.mkdirSync(path.join(watchedDir, '.cache', 'node_modules'), { recursive: true })
+      fs.mkdirSync(path.join(watchedDir, 'loot'))
+      await configureFileWatcher({
+        enabled: true, watchPaths: [path.join(watchedDir, '**', '*.pdf')], ignorePatterns: ['**/skipped/**'],
+        identity: { projectId: 'fw-project', engagementId: 'fw-engagement', operatorId }
+      })
+      fs.mkdirSync(path.join(watchedDir, 'skipped'))
+      fs.writeFileSync(path.join(watchedDir, 'notes.txt'), 'not a pdf')
+      fs.writeFileSync(path.join(watchedDir, 'skipped', 'a.pdf'), 'ignored by the setting')
+      fs.writeFileSync(path.join(watchedDir, '.cache', 'node_modules', 'b.pdf'), 'ignored by default, under a hidden folder')
+      // Written last: once it is recorded, the three above had their chance.
+      fs.writeFileSync(path.join(watchedDir, 'loot', 'report.pdf'), 'matches')
+
+      const recorded = (): string[] => queryEvents({ agentType: 'file_transfer', limit: 20 })
+        .map((event) => path.relative(watchedDir, String(event.data.path)))
+      const deadline = Date.now() + 10_000
+      while (!recorded().includes(path.join('loot', 'report.pdf')) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      expect(recorded()).toEqual([path.join('loot', 'report.pdf')])
+    } finally {
+      stopFileWatcher()
+      _resetIngest()
+      try { closeDB() } catch { /* already closed */ }
+      fs.rmSync(projectDir, { recursive: true, force: true })
+      fs.rmSync(watchedDir, { recursive: true, force: true })
+    }
+  }, 15_000)
+})
+
 describe('file-watcher / command correlation integration', () => {
   it('records a delayed file notification as a candidate, not a cause', async () => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-fw-db-'))

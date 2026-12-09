@@ -1,4 +1,6 @@
 import { statSync } from 'fs'
+import path from 'path'
+import picomatch from 'picomatch'
 import { ingestEvent } from '../../core/ingest'
 import { eventBus } from '../../core/event-bus'
 import { noteDbError } from '../../core/capture-health'
@@ -18,7 +20,7 @@ import type { ProjectIdentity } from '../../core/project-runtime'
 // operator enables it on a source tree.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// chokidar is CommonJS; the default export is a namespace with `.watch`.
+// chokidar's namespace has `.watch`, and so does its default export.
 // Loaded lazily so tests that don't import this file don't pay the require
 // cost, and so a `chokidar-not-installed` scenario surfaces a friendly error
 // at start-time rather than at import-time.
@@ -59,6 +61,38 @@ const DEFAULT_IGNORES = [
   '**/.redlog/**',
 ]
 
+// chokidar stopped reading globs in 4.0: a path is a path, and `ignored` takes
+// a function. Both settings still accept patterns, so the matching is done
+// here, with the matcher chokidar 3 used and the option it passed (`dot`), so
+// a pattern means what it meant before.
+const posix = (p: string): string => p.split(path.sep).join('/')
+
+function globMatcher(patterns: string[]): (p: string) => boolean {
+  const match = picomatch(patterns.map(posix), { dot: true })
+  return (p) => match(posix(p))
+}
+
+/** What to hand chokidar, and which of its notifications to keep. A plain path
+ *  is watched whole. A pattern is watched from the directory in front of its
+ *  first wildcard, and only the paths it matches are recorded. */
+function planWatch(entries: string[]): { roots: string[]; admits: (p: string) => boolean } {
+  const roots: string[] = []
+  const whole: string[] = []
+  const patterns: string[] = []
+  for (const entry of entries) {
+    if (!picomatch.scan(posix(entry)).isGlob) { roots.push(entry); whole.push(path.resolve(entry)); continue }
+    const pattern = posix(path.resolve(entry))
+    patterns.push(pattern)
+    roots.push(picomatch.scan(pattern).base || path.parse(path.resolve(entry)).root)
+  }
+  if (patterns.length === 0) return { roots, admits: () => true }
+  const matches = globMatcher(patterns)
+  return {
+    roots,
+    admits: (p) => whole.some((root) => p === root || p.startsWith(root + path.sep)) || matches(p)
+  }
+}
+
 let cfg: FileWatcherConfig = { enabled: false }
 let watcher: ChokidarWatcher | null = null
 // Bumped by every stop, and so by every restart. The restart awaits the
@@ -96,9 +130,11 @@ async function restartFileWatcher(): Promise<void> {
     console.warn('[file-watcher] chokidar not installed; skipping')
     return
   }
-  const ignored = [...DEFAULT_IGNORES, ...(cfg.ignorePatterns ?? [])]
+  const ignored = globMatcher([...DEFAULT_IGNORES, ...(cfg.ignorePatterns ?? [])])
+  const plan = planWatch(paths)
+  const record: typeof emit = (p, subtype, isDir) => { if (plan.admits(p)) emit(p, subtype, isDir) }
   try {
-    watcher = chok.watch(paths, {
+    watcher = chok.watch(plan.roots, {
       ignored,
       persistent: true,
       ignoreInitial: true,          // don't emit for the tree that already exists
@@ -113,11 +149,11 @@ async function restartFileWatcher(): Promise<void> {
       // scanning every git repo. 8 covers most sensible workflow paths.
       depth: 8
     })
-    watcher.on('add', (p) => emit(p, 'file_created'))
-    watcher.on('change', (p) => emit(p, 'file_modified'))
-    watcher.on('unlink', (p) => emit(p, 'file_deleted'))
-    watcher.on('addDir', (p) => emit(p, 'file_created', true))
-    watcher.on('unlinkDir', (p) => emit(p, 'file_deleted', true))
+    watcher.on('add', (p) => record(p, 'file_created'))
+    watcher.on('change', (p) => record(p, 'file_modified'))
+    watcher.on('unlink', (p) => record(p, 'file_deleted'))
+    watcher.on('addDir', (p) => record(p, 'file_created', true))
+    watcher.on('unlinkDir', (p) => record(p, 'file_deleted', true))
     watcher.on('error', () => { /* watcher self-recovers; ignore */ })
     await new Promise<void>((resolve, reject) => {
       watcher?.on('ready', () => resolve())

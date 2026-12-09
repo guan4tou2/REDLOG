@@ -5,6 +5,11 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **chokidar 6.** The file watcher, the PowerShell transcript follower and
+  the agent transcript tailer move from chokidar 3 to 6. chokidar reads no
+  patterns since 4.0, so RedLog now matches them itself, with the matcher
+  chokidar 3 used: a watch path such as `/work/**/*.pdf` and an ignore
+  pattern such as `**/vendor/**` mean what they meant before.
 - **A very long command no longer stalls capture.** Credential detection
   reads every command line for `scheme://user:password@host`. On an unbroken
   run of letters and digits its cost grew with the square of the length: a
