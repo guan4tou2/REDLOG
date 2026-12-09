@@ -49,3 +49,12 @@ describe('settings: removing the CA trust', () => {
     await waitFor(() => expect(screen.queryByTestId('http-capture-listener')).toBeNull())
   })
 })
+
+// Issue #38: the place where an operator chooses between the browser RedLog
+// launches and their own says what their own brings into the record.
+describe('settings: what your own browser brings', () => {
+  it('says that its background requests are recorded too', async () => {
+    draw({ state: 'stopped', url: null })
+    expect(await screen.findByText('settings.browserOwnTrafficHint')).toBeTruthy()
+  })
+})

@@ -1493,6 +1493,7 @@
   "settings.browserIgnoreCert": "忽略憑證錯誤（僅供例外情境）",
   "settings.browserIsolate": "使用專案獨立設定檔",
   "settings.browserNotFound": "找不到 Chromium 系瀏覽器 — 請在上方指定路徑",
+  "settings.browserOwnTrafficHint": "用自己的瀏覽器走這個代理時，瀏覽器本身的背景請求（更新、遙測）也會被記錄。HTTP 頁會列出這些主機，可加入非工作網域。",
   "settings.browserProxy": "Proxy（留空 = 不加 proxy 參數）",
   "settings.browserStartUrl": "起始網址（選填）",
   "settings.categories": "設定分類",

@@ -224,6 +224,7 @@ export default function BrowserPanel({
       </FieldGroup>
       {afterListener}
       <FieldGroup title={t('settings.browser')}>
+        <p className="text-xs text-redlog-text-faint">{t('settings.browserOwnTrafficHint')}</p>
         <button
           onClick={async () => {
             const r = await window.redlog.browser.launch()
