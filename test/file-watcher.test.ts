@@ -100,19 +100,28 @@ describe('file-watcher / patterns', () => {
         ignorePatterns: ['**/skipped/**'],
         identity: { projectId: 'fw-project', engagementId: 'fw-engagement', operatorId }
       })
+      // A failed start is silent in the product; say it here, or the test
+      // below fails with an empty list and no reason.
+      expect(_getWatcherStateForTests().watching).toBe(true)
       fs.mkdirSync(path.join(watchedDir, 'skipped'))
-      fs.writeFileSync(path.join(watchedDir, 'notes.txt'), 'not a pdf')
-      fs.writeFileSync(path.join(watchedDir, 'skipped', 'a.pdf'), 'ignored by the setting')
-      fs.writeFileSync(path.join(watchedDir, '.cache', 'node_modules', 'b.pdf'), 'ignored by default, under a hidden folder')
-      fs.writeFileSync(path.join(plainDir, 'anything.txt'), 'a plain path is watched whole')
-      // Written last: once it is recorded, the ones above had their chance.
-      fs.writeFileSync(path.join(watchedDir, 'loot', 'report.pdf'), 'matches')
+      const write = (round: number): void => {
+        fs.writeFileSync(path.join(watchedDir, 'notes.txt'), `not a pdf ${round}`)
+        fs.writeFileSync(path.join(watchedDir, 'skipped', 'a.pdf'), `ignored by the setting ${round}`)
+        fs.writeFileSync(path.join(watchedDir, '.cache', 'node_modules', 'b.pdf'), `ignored by default, under a hidden folder ${round}`)
+        fs.writeFileSync(path.join(plainDir, 'anything.txt'), `a plain path is watched whole ${round}`)
+        // Written last: once it is recorded, the ones above had their chance.
+        fs.writeFileSync(path.join(watchedDir, 'loot', 'report.pdf'), `matches ${round}`)
+      }
 
       const wanted = [path.join(plainDir, 'anything.txt'), path.join(watchedDir, 'loot', 'report.pdf')].sort()
-      const recorded = (): string[] => queryEvents({ agentType: 'file_transfer', limit: 20 })
-        .map((event) => String(event.data.path)).sort()
+      const recorded = (): string[] => [...new Set(queryEvents({ agentType: 'file_transfer', limit: 50 })
+        .map((event) => String(event.data.path)))].sort()
+      // The operating system can drop the notification for a write made the
+      // moment a watch opens, and nothing follows it. So write again every
+      // 1.5 s — longer than the 500 ms the watcher waits for a file to settle.
       const deadline = Date.now() + 10_000
-      while (!wanted.every((p) => recorded().includes(p)) && Date.now() < deadline) {
+      for (let tick = 0; !wanted.every((p) => recorded().includes(p)) && Date.now() < deadline; tick++) {
+        if (tick % 30 === 0) write(tick / 30)
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
       await new Promise((resolve) => setTimeout(resolve, 700))
