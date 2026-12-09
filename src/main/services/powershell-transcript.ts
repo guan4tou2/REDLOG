@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'fs'
+import { existsSync, readFileSync, readdirSync } from 'fs'
 import path from 'path'
 import { homedir } from 'os'
 import { insertEvent } from '../../core/db/events'
@@ -106,10 +106,28 @@ async function restart(): Promise<void> {
       try { emitted.set(full, parseStartTranscript(readFileSync(full, 'utf-8')).commands.length) }
       catch { /* unreadable — will retry on change */ }
     }
-  } catch { /* dir absent until the hook runs — chokidar still watches it */ }
+  } catch { /* dir absent until the hook runs — the watcher below waits for it */ }
 
   try {
-    watcher = chok.watch(path.join(dir, '*.txt'), {
+    // chokidar reads no globs since 4.0, and the directory may not exist until
+    // the hook first runs. So watch from the nearest folder that does exist,
+    // only as deep as the transcript directory, and admit two things: the
+    // folders that lead to it, and the `.txt` files directly inside it.
+    let existing = dir
+    while (!existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing)
+    const missing = path.relative(existing, dir)
+    watcher = chok.watch(existing, {
+      depth: missing ? missing.split(path.sep).length : 0,
+      ignored: (given: string, stats?: { isFile: () => boolean }) => {
+        // chokidar hands this function forward slashes on every platform.
+        // Compared as given, nothing matches `dir` on Windows and the root
+        // itself is refused: the follower would watch nothing and say so
+        // nowhere.
+        const p = path.resolve(given)
+        if (p === dir) return false
+        if (path.dirname(p) === dir) return stats ? !(stats.isFile() && p.endsWith('.txt')) : false
+        return !dir.startsWith(p.endsWith(path.sep) ? p : p + path.sep)
+      },
       persistent: true,
       ignoreInitial: true,
       awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 }

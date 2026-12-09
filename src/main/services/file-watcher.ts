@@ -1,4 +1,6 @@
-import { statSync } from 'fs'
+import { existsSync, statSync } from 'fs'
+import path from 'path'
+import picomatch from 'picomatch'
 import { ingestEvent } from '../../core/ingest'
 import { eventBus } from '../../core/event-bus'
 import { noteDbError } from '../../core/capture-health'
@@ -18,7 +20,7 @@ import type { ProjectIdentity } from '../../core/project-runtime'
 // operator enables it on a source tree.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// chokidar is CommonJS; the default export is a namespace with `.watch`.
+// chokidar's namespace has `.watch`, and so does its default export.
 // Loaded lazily so tests that don't import this file don't pay the require
 // cost, and so a `chokidar-not-installed` scenario surfaces a friendly error
 // at start-time rather than at import-time.
@@ -59,6 +61,56 @@ const DEFAULT_IGNORES = [
   '**/.redlog/**',
 ]
 
+// chokidar stopped reading globs in 4.0: a path is a path, and `ignored` takes
+// a function. Both settings still accept patterns, so the matching is done
+// here, with the matcher chokidar 3 used and the option it passed (`dot`), so
+// a pattern means what it meant before.
+const posix = (p: string): string => p.split(path.sep).join('/')
+
+function globMatcher(patterns: string[]): (p: string) => boolean {
+  const match = picomatch(patterns.map(posix), { dot: true })
+  return (p) => match(posix(p))
+}
+
+// What makes a watch path a pattern: `*`, a `[…]` class or a `{…}` list. Not a
+// parenthesis and not a lone `?`: chokidar 3 read `C:\Program Files (x86)\x`
+// as a plain path, and so does this.
+const WILDCARD = /\*|\[[^\]]*\]|\{[^}]*\}/
+
+function within(root: string, p: string): boolean {
+  const rel = path.relative(root, p)
+  return rel === '' || !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel))
+}
+
+/** What to hand chokidar, and which of its notifications to keep. A plain path
+ *  is watched whole, and a path that exists is always plain. A pattern is
+ *  watched from the directory in front of its first wildcard, and only what
+ *  the rest of it matches below that directory is recorded — so nothing in the
+ *  directory's own name is ever read as pattern syntax. */
+function planWatch(entries: string[]): { roots: string[]; admits: (p: string) => boolean } {
+  const roots: string[] = []
+  const filters: Array<(p: string) => boolean> = []
+  let patterns = 0
+  for (const entry of entries) {
+    const resolved = path.resolve(entry)
+    if (existsSync(entry) || !WILDCARD.test(entry)) {
+      roots.push(entry)
+      filters.push((p) => within(resolved, p))
+      continue
+    }
+    const root = path.parse(resolved).root
+    const parts = resolved.slice(root.length).split(path.sep)
+    const first = parts.findIndex((part) => WILDCARD.test(part))
+    const base = path.join(root, ...parts.slice(0, first))
+    const match = picomatch(parts.slice(first).join('/'), { dot: true })
+    patterns++
+    roots.push(base)
+    filters.push((p) => within(base, p) && match(posix(path.relative(base, p))))
+  }
+  if (patterns === 0) return { roots, admits: () => true }
+  return { roots, admits: (p) => filters.some((admit) => admit(p)) }
+}
+
 let cfg: FileWatcherConfig = { enabled: false }
 let watcher: ChokidarWatcher | null = null
 // Bumped by every stop, and so by every restart. The restart awaits the
@@ -96,9 +148,11 @@ async function restartFileWatcher(): Promise<void> {
     console.warn('[file-watcher] chokidar not installed; skipping')
     return
   }
-  const ignored = [...DEFAULT_IGNORES, ...(cfg.ignorePatterns ?? [])]
+  const ignored = globMatcher([...DEFAULT_IGNORES, ...(cfg.ignorePatterns ?? [])])
+  const plan = planWatch(paths)
+  const record: typeof emit = (p, subtype, isDir) => { if (plan.admits(p)) emit(p, subtype, isDir) }
   try {
-    watcher = chok.watch(paths, {
+    watcher = chok.watch(plan.roots, {
       ignored,
       persistent: true,
       ignoreInitial: true,          // don't emit for the tree that already exists
@@ -113,11 +167,11 @@ async function restartFileWatcher(): Promise<void> {
       // scanning every git repo. 8 covers most sensible workflow paths.
       depth: 8
     })
-    watcher.on('add', (p) => emit(p, 'file_created'))
-    watcher.on('change', (p) => emit(p, 'file_modified'))
-    watcher.on('unlink', (p) => emit(p, 'file_deleted'))
-    watcher.on('addDir', (p) => emit(p, 'file_created', true))
-    watcher.on('unlinkDir', (p) => emit(p, 'file_deleted', true))
+    watcher.on('add', (p) => record(p, 'file_created'))
+    watcher.on('change', (p) => record(p, 'file_modified'))
+    watcher.on('unlink', (p) => record(p, 'file_deleted'))
+    watcher.on('addDir', (p) => record(p, 'file_created', true))
+    watcher.on('unlinkDir', (p) => record(p, 'file_deleted', true))
     watcher.on('error', () => { /* watcher self-recovers; ignore */ })
     await new Promise<void>((resolve, reject) => {
       watcher?.on('ready', () => resolve())
