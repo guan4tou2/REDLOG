@@ -51,11 +51,15 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
   onAdded: () => void
 }): JSX.Element {
   const { t } = useI18n()
-  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
+  // Nothing is ticked to begin with. The list is every host that only
+  // background requests reached so far, and that includes sites a person also
+  // opens themselves (a search engine, a sign-in page): adding is their choice,
+  // host by host.
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const chosen = hosts.filter(({ host }) => !unchecked.has(host)).map(({ host }) => host)
-  const toggle = useCallback((host: string) => setUnchecked(prev => {
+  const chosen = hosts.filter(({ host }) => checked.has(host)).map(({ host }) => host)
+  const toggle = useCallback((host: string) => setChecked(prev => {
     const next = new Set(prev)
     if (!next.delete(host)) next.add(host)
     return next
@@ -76,7 +80,7 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
           does it: with two dozen hosts it used to sit below the fold. */}
       <ul data-testid="background-hosts-list" className="min-h-0 overflow-y-auto px-5">
         {hosts.map(({ host, requests }) => (
-          <HostChoice key={host} host={host} requests={requests} checked={!unchecked.has(host)} onToggle={toggle} t={t} />
+          <HostChoice key={host} host={host} requests={requests} checked={checked.has(host)} onToggle={toggle} t={t} />
         ))}
       </ul>
       <div className="shrink-0 px-5 py-3 border-t border-redlog-border">
