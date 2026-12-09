@@ -173,7 +173,7 @@ jobs:
         # Per-leg name: the operating systems would otherwise overwrite each
         # other, and which platform failed is half the signal.
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: unit-report-${{ matrix.os }}
           path: |
@@ -264,7 +264,7 @@ jobs:
 
       - name: Upload screenshots + report on failure
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           # Per-shard name: the shards would otherwise overwrite each other.
           name: e2e-artifacts-${{ matrix.shard }}
@@ -280,7 +280,7 @@ jobs:
       # prototypes. Kept on every run: a green run is the one worth looking at.
       - name: Upload visual reference
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-visual-${{ matrix.shard }}
           path: test-results/visual/
