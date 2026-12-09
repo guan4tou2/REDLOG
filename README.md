@@ -456,7 +456,9 @@ Export your project config as a `.yaml` or `.json` profile:
 ## Development
 
 Building from source is for contributors and for platforms without an
-installer (Intel Macs). Use Node 22 (22.14 or later for Node-API 10).
+installer (Intel Macs). Use Node 22 (22.14 or later for Node-API 10): `.nvmrc`
+names the line, CI reads the same file, and `engines` in `package.json` makes
+`npm install` warn on any other.
 `better-sqlite3` ships a Node-API prebuild shared by Node and Electron.
 Building native modules from source requires Python 3 and a C/C++ toolchain.
 
