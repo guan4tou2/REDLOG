@@ -18,7 +18,20 @@ const h = vi.hoisted(() => ({
   /** What Get-NetAdapter returns, or 'fail'. */
   adapters: [] as Array<{ name: string; description: string }> | 'fail',
   ifaces: {} as Record<string, Array<Partial<NetworkInterfaceInfo>>>,
-  commands: [] as string[]
+  commands: [] as string[],
+  /** Resolver instances constructed by the in-process (Windows) DNS read. */
+  resolvers: 0
+}))
+
+// The Windows DNS read is in-process: Node's dns.Resolver, scripted through h.dns.
+vi.mock('dns', () => ({
+  Resolver: class {
+    constructor() { h.resolvers++ }
+    getServers(): string[] {
+      if (h.dns === 'fail') throw new Error('no channel')
+      return h.dns
+    }
+  }
 }))
 
 vi.mock('child_process', () => ({
@@ -64,6 +77,7 @@ beforeEach(() => {
   h.adapters = [{ name: 'Wi-Fi', description: 'Intel(R) Wi-Fi 6E AX211 160MHz' }]
   h.ifaces = { 'Wi-Fi': up('192.168.1.10') }
   h.commands = []
+  h.resolvers = 0
   setVpnAdapters(DEFAULT_VPN_ADAPTERS)
   configureOpsecMonitor((delta) => { events.push(delta) })
 })
@@ -137,6 +151,70 @@ describe('a DNS probe that fails is not a reading (#885)', () => {
     h.dns = ['172.16.0.53']
     await polls(3)
     expect(events).toEqual([{ dns: { from: ['10.0.0.1', '10.0.0.2'], to: ['172.16.0.53'] } }])
+  })
+})
+
+describe('Windows reads the resolvers in-process and says so once when it cannot (#39)', () => {
+  const dnsCommands = (): string[] => h.commands.filter((c) => c.includes('Get-DnsClientServerAddress'))
+
+  it('never starts a DNS process, and reads through a fresh Resolver each poll', async () => {
+    setPlatform('win32')
+    await start()
+    await polls(5)
+    expect(dnsCommands()).toEqual([])
+    expect(h.resolvers).toBe(6)
+  })
+
+  it('a change read in-process is one dns delta after three stable polls', async () => {
+    setPlatform('win32')
+    await start()
+    h.dns = ['172.16.0.53']
+    await polls(2)
+    expect(events).toEqual([])
+    await polls(5)
+    expect(events).toEqual([{ dns: { from: ['10.0.0.1', '10.0.0.2'], to: ['172.16.0.53'] } }])
+    expect(dnsCommands()).toEqual([])
+  })
+
+  describe('the failure line', () => {
+    let warn: ReturnType<typeof vi.spyOn>
+    beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+    afterEach(() => { warn.mockRestore() })
+    const dnsWarns = (): unknown[][] => warn.mock.calls.filter((c) => String(c[0]).startsWith('[opsec] DNS resolvers could not be read'))
+
+    it('one warn per streak, no event, and a second only after a success in between', async () => {
+      setPlatform('win32')
+      await start()
+      h.dns = 'fail'
+      await polls(6)
+      expect(events).toEqual([])
+      expect(dnsWarns()).toHaveLength(1)
+      h.dns = ['10.0.0.1', '10.0.0.2']
+      await polls(2)
+      expect(dnsWarns()).toHaveLength(1)
+      h.dns = 'fail'
+      await polls(4)
+      expect(dnsWarns()).toHaveLength(2)
+      expect(events).toEqual([])
+    })
+
+    it('warns when the very first read fails, and again after a stop and restart', async () => {
+      setPlatform('linux')
+      h.dns = 'fail'
+      await start()
+      await polls(3)
+      expect(dnsWarns()).toHaveLength(1)
+      stopOpsecMonitor()
+      await start()
+      expect(dnsWarns()).toHaveLength(2)
+    })
+
+    it('says nothing while every read works', async () => {
+      setPlatform('win32')
+      await start()
+      await polls(4)
+      expect(dnsWarns()).toHaveLength(0)
+    })
   })
 })
 

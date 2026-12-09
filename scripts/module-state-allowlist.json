@@ -1138,6 +1138,10 @@
       "class": "project-legacy",
       "reason": "Pending DNS change of the open project."
     },
+    "src/main/services/opsec-state.ts#dnsFailureLogged": {
+      "class": "machine",
+      "reason": "Whether this computer's failed DNS read was already written to stderr; cleared by a good read and when the monitor stops."
+    },
     "src/main/services/powershell-transcript.ts#chokidarNS": {
       "class": "app",
       "reason": "Lazily imported module."
