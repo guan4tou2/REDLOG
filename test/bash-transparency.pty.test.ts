@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
-import { runZsh, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
+import { runZsh, relaysLeftBy, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
 // The bash twin of zsh-transparency.pty.test.ts: is the shell the same shell
 // with the adapter loaded? Same keystrokes twice, bare and adapted, compared.
@@ -67,8 +67,8 @@ const RC = [
 // look at its descriptors until all three are written: the one moment at which
 // a relay that reads stdout before stderr gets it wrong, made certain by an
 // event in the shell and not by a sleep. Bare, `gate849` does nothing.
-// `python3` is wrapped only for the relay's `pty` call; the wrapper holds that
-// process's first select() and then runs the shipped relay unchanged.
+// `python3` is wrapped only for the first relay's `pty` call; the wrapper holds
+// that process's first select() and then runs the shipped relay unchanged.
 const ORDER_LINE = 'echo a; echo b >&2; echo c; gate849'
 const orderRc = (adapter: boolean): string => [
   `gate849() { [ -n "$REDLOG_849_GATE" ] && printf 1 > "$REDLOG_849_GATE"; return 0; }`,
@@ -88,7 +88,13 @@ const orderRc = (adapter: boolean): string => [
     `sys.argv = sys.argv[1:]`,
     `runpy.run_path(sys.argv[0], run_name="__main__")`,
     `EOF`,
-    `python3() { if [ "$2" = pty ]; then command python3 "$HOME/gate-select.py" "$@"; else command python3 "$@"; fi; }`
+    // Once. The line under test starts the first relay of this shell, and that
+    // is the one to hold. Held every time, the relay of the closing `exit` waited
+    // on a FIFO nobody would write to again, in a HOME that was then deleted:
+    // it never looked at its owner and never ended (#41). The mark is a file
+    // because the relay is started from a command substitution, whose variables
+    // the shell never sees.
+    `python3() { if [ "$2" = pty ] && [ ! -e "$HOME/gate849.held" ]; then : > "$HOME/gate849.held"; command python3 "$HOME/gate-select.py" "$@"; else command python3 "$@"; fi; }`
   ] : []),
   ''
 ].join('\n')
@@ -188,6 +194,14 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
   // `runZsh` already took bash 3.2's own setpgid line out of every step's output.
   const text = (r: ZshReport, i: number): string => (r.steps[i]?.output ?? '').trim()
   const raw = (r: ZshReport, i: number): string => r.steps[i]?.raw ?? ''
+
+  // #41: a relay ends when its shell does. Each of the eight shells above has
+  // exited, so any relay still alive was started here and never ended.
+  it('leaves no relay running once its shells have exited', async () => {
+    const reports = Object.values(out)
+    expect(reports.filter((r) => typeof r.shell_pid === 'number'), 'the driver reported no shell pid, so nothing below is being asked').toHaveLength(8)
+    expect(await relaysLeftBy(target, reports)).toEqual([])
+  }, 30_000)
 
   it('the baselines ran — otherwise every comparison below is vacuous', () => {
     for (const r of [out.plainBare, out.signalBare]) expect(r.ok, r.error).toBe(true)

@@ -118,6 +118,8 @@ export interface ZshReport {
   exit_code?: number
   transcript: string
   marker: string
+  /** The interactive shell's pid: what its relays were started with as `--owner`. */
+  shell_pid?: number
   spooledEvents?: Record<string, unknown>[]
   /** Wall clock for the shell itself, measured INSIDE the WSL lock.
    *  A caller timing `await runZsh(...)` from outside would be timing the
@@ -388,6 +390,46 @@ export async function runZsh(target: ShellTarget, opts: ZshRunOptions): Promise<
   }
   return withoutBashSetpgidLineInSpooledEvents(
     withoutBashSetpgidLineInSteps({ ...(JSON.parse(run.stdout) as ZshReport), elapsedMs: run.elapsedMs }))
+}
+
+/** The relays that outlived the shells of these runs, as `ps` lines.
+ *
+ *  Every run's shell has exited by the time `runZsh` returns, and a relay ends
+ *  when its owner does, so the answer should be none. It was one per run of each
+ *  transparency suite for as long as nothing asked: a test wrapper held the
+ *  relay of the closing `exit` on a FIFO nobody would write to again, and the
+ *  process sat there, re-parented to pid 1, until the machine was restarted.
+ *
+ *  A relay is matched by `--owner <pid>`, the pid of a shell this suite
+ *  started, so a relay belonging to another suite running beside this one is
+ *  not counted. It is given a moment: a relay notices its owner by polling. */
+export async function relaysLeftBy(
+  target: ShellTarget,
+  reports: ReadonlyArray<ZshReport | undefined>,
+  waitMs = 5_000
+): Promise<string[]> {
+  const owners = reports.map((r) => r?.shell_pid).filter((pid): pid is number => typeof pid === 'number')
+  if (owners.length === 0) return []
+  const owned = new RegExp(`redlog-relay\\.py\\b.*--owner (?:${owners.join('|')})(?:\\s|$)`)
+  const argv = [...target.prefix, 'ps', '-A', '-ww', '-o', 'pid=', '-o', 'args=']
+  // A `ps` that cannot be run is an error, not "none left".
+  const alive = (): Promise<string[]> => new Promise((resolve, reject) => {
+    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'ignore'] })
+    let stdout = ''
+    child.stdout.on('data', (c) => { stdout += String(c) })
+    child.on('error', reject)
+    child.on('close', (status) => {
+      if (status !== 0) reject(new Error(`ps exited ${status}`))
+      else resolve(stdout.split('\n').map((line) => line.trim()).filter((line) => owned.test(line)))
+    })
+  })
+  const deadline = Date.now() + waitMs
+  let left = await alive()
+  while (left.length > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    left = await alive()
+  }
+  return left
 }
 
 export interface ShellRun {
