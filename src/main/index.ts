@@ -84,7 +84,7 @@ import { configureAgentTailer, stopAgentTailer, describeAgentSources } from './s
 import { readHookConfig, saveHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
-import { configureIngest, ingestEvent } from '../core/ingest'
+import { configureIngest, ingestEvent, type AlertRuntimeLike } from '../core/ingest'
 import { watchExternalCommands } from '../core/interrupted-commands'
 import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
@@ -580,7 +580,13 @@ const configApplier = createConfigApplier({
     // producers) needs the loot detector, the alert runtime for scope
     // dispatch, and the cast probe for bracketing built-in-terminal output.
     lootDetector,
-    alertRuntime: { dispatchTargetHit: (input: Parameters<AlertRuntime['dispatchTargetHit']>[0]) => alertRuntime.dispatchTargetHit(input) },
+    alertRuntime: {
+      dispatchTargetHit: (input: Parameters<AlertRuntime['dispatchTargetHit']>[0]) => alertRuntime.dispatchTargetHit(input),
+      scopeExcludes: (target: string) => alertRuntime.scopeExcludes(target)
+      // `scopeExcludes` is optional to ingest, so that a test's stand-in need
+      // not have it. Here it is the whole of the terminal's scope notice:
+      // left out, everything typechecks and the notice is silently off.
+    } satisfies Required<AlertRuntimeLike>,
     castProbe: getCastPosition
   }),
   configureIngest,

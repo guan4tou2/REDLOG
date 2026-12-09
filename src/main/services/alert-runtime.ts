@@ -171,6 +171,9 @@ export class AlertRuntime {
 
   scopeIsConfigured(): boolean { return this.scopePolicy.isConfigured() }
 
+  /** The live scope explicitly excludes this target. */
+  scopeExcludes(target: string): boolean { return this.scopePolicy.excludes(target) }
+
   /** Adherence snapshot for the post-hoc scope report. */
   adherence(): AdherenceRow[] { return this.adherenceCounter.snapshot() }
 
