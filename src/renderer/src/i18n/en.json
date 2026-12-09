@@ -216,7 +216,6 @@
   "capture.summary.http.unset": "HTTP: mitmproxy not installed",
   "capture.summary.http.unverified": "HTTP awaiting tool verification",
   "capture.tag.hookInstalled": "Hook installed ({{shell}})",
-  "capture.tag.hookMissing": "Hook not installed",
   "capture.tag.running": "Running",
   "capture.tag.shell": "shell",
   "capture.terminal": "Terminal",

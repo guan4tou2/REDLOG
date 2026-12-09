@@ -216,7 +216,6 @@
   "capture.summary.http.unset": "HTTP 未安裝 mitmproxy",
   "capture.summary.http.unverified": "HTTP 尚待工具驗證",
   "capture.tag.hookInstalled": "Hook 已安裝（{{shell}}）",
-  "capture.tag.hookMissing": "Hook 未安裝",
   "capture.tag.running": "正在運作",
   "capture.tag.shell": "Shell",
   "capture.terminal": "終端機",
