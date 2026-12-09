@@ -1,6 +1,7 @@
 import { networkInterfaces, hostname } from 'os'
 import { exec } from 'child_process'
 import type { VpnAdapter } from '../../core/config'
+import { readSystemResolvers } from './system-dns'
 
 // OPSEC state a red-teamer needs preserved in the audit log:
 //   • VPN interfaces up/down       — proves the tunnel was actually up
@@ -12,8 +13,10 @@ import type { VpnAdapter } from '../../core/config'
 // Ringmast4r's 7-layer OPSEC stack treats each of these as a first-class event,
 // distinct from public-IP flips (which RedLog already logs). We detect them via
 // Node's os.networkInterfaces() (portable, no shell-out) plus one platform-
-// specific DNS probe (and, on Windows, the adapter descriptions — see
-// refreshAdapterDescriptions). Poll every 30s; on any change, emit a single
+// specific DNS read: in-process on Windows (system-dns.ts, no process started),
+// `scutil --dns` on macOS, /etc/resolv.conf on Linux. On Windows the adapter
+// descriptions are also asked of PowerShell, rarely — see
+// refreshAdapterDescriptions. Poll every 30s; on any change, emit a single
 // event with the delta so the timeline shows one row per shift, not four.
 //
 // A probe that fails is not a reading. "Could not ask" and "asked, and the
@@ -120,12 +123,9 @@ function detectPrimaryMac(): string | null {
 
 /** The resolvers in use, or `null` when they could not be read. */
 async function detectDns(): Promise<string[] | null> {
-  if (process.platform === 'win32') {
-    // Get-DnsClientServerAddress returns one line per adapter+family; grab v4 servers.
-    const out = await run('powershell -NoProfile -Command "(Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses }) -join [char]10"')
-    if (out === null) return null
-    return dedupe(out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))
-  }
+  // Windows reads them in-process: a PowerShell started every 30 s timed out on a
+  // busy or just-woken machine (#39).
+  if (process.platform === 'win32') return readSystemResolvers()
   if (process.platform === 'darwin') {
     // scutil is the authoritative view on macOS (may differ from /etc/resolv.conf).
     const out = await run('scutil --dns')
@@ -194,6 +194,8 @@ let onChanged: OnStateChanged | null = null
 // VPN / MAC / hostname changes fire immediately — they reflect real operator actions.
 const DNS_STABLE_TICKS = 3 // 3 × 30s = 90s stability window
 let dnsPending: { candidate: string[]; from: string[]; ticks: number } | null = null
+/** Set once a failed DNS read has been written to stderr; cleared by a good read. */
+let dnsFailureLogged = false
 
 export function configureOpsecMonitor(cb: OnStateChanged): void { onChanged = cb }
 
@@ -203,6 +205,13 @@ export function startOpsecMonitor(): void {
     let p: Probe
     try { p = await probe() } catch { return }
     const now = p.state
+    // One line per failure streak: a failed read is otherwise invisible.
+    if (!p.dnsKnown) {
+      if (!dnsFailureLogged) {
+        dnsFailureLogged = true
+        console.warn(`[opsec] DNS resolvers could not be read: ${process.platform} probe returned no reading; polls that fail the same way stay silent until one succeeds`)
+      }
+    } else dnsFailureLogged = false
     if (last === null) { last = { state: now, dnsSeeded: p.dnsKnown, vpnSeeded: p.adaptersKnown }; return } // seed silently
     const was = last.state
     if (!last.vpnSeeded && p.adaptersKnown) { was.vpnInterfaces = now.vpnInterfaces; last.vpnSeeded = true }
@@ -250,6 +259,7 @@ export function stopOpsecMonitor(): void {
   if (timer) { clearInterval(timer); timer = null }
   last = null
   dnsPending = null
+  dnsFailureLogged = false
   adapterCache = null
 }
 
