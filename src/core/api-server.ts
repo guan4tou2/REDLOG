@@ -230,14 +230,35 @@ function rejectUnknownFields(res: http.ServerResponse, fields: Iterable<string>,
   return true
 }
 
+/**
+ * The one way a route reads a JSON body. The read yields, and a project switch
+ * or close can land during it; the bearer token that authorised the request
+ * belonged to the project open when it arrived. So the engagement is
+ * snapshotted before the read and rechecked after it, here, and a route that
+ * reads its body through this helper cannot forget to.
+ *
+ * Order: the 409 (`engagement changed; ${what} refused`) comes BEFORE the 400s
+ * for bad JSON or unknown fields. The request no longer belongs to this
+ * project, so its shape is beside the point. Both answer `null`; the caller
+ * returns. `what` names the refused action for the error text.
+ *
+ * A route that does more work after another `await` still rechecks itself
+ * after that await.
+ */
 async function readJsonObject(
   req: http.IncomingMessage,
   res: http.ServerResponse,
+  what: string,
   fields: string[],
   suggestions?: Record<string, string>,
   optional = false
 ): Promise<Record<string, unknown> | null> {
+  const requestEngagement = engagementId
   const raw = await readBody(req)
+  if (!projectOpen || requestEngagement !== engagementId) {
+    json(res, 409, { error: `engagement changed; ${what} refused` })
+    return null
+  }
   if (optional && !raw.length) return {}
   const parsed = parseJsonObjectBody(raw)
   if (!parsed.ok) { json(res, 400, { error: parsed.error }); return null }
@@ -669,12 +690,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/marker' && req.method === 'POST') {
-      const requestEngagement = engagementId
-      const body = await readJsonObject(req, res, ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
+      const body = await readJsonObject(req, res, 'marker', ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
       if (!body) return
-      // Same recheck as /api/events: the body read yields to a project switch,
-      // and the token that authorised this belonged to the project open then.
-      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; marker refused' }); return }
       const event = ingest({ agentType: 'marker', data: {
         title: capMarkerText(body.title, MARKER_TITLE_MAX) || 'Untitled',
         notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
@@ -685,7 +702,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/loot/scan' && req.method === 'POST') {
-      const body = await readJsonObject(req, res, ['text', 'targetId', 'source'], { target: 'targetId', target_id: 'targetId' })
+      const body = await readJsonObject(req, res, 'loot scan', ['text', 'targetId', 'source'], { target: 'targetId', target_id: 'targetId' })
       if (!body) return
       if (!lootDetectorRef) {
         json(res, 503, { error: 'Loot detector not available' })
@@ -706,7 +723,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // proxy path, not engagement traffic, so it is validated and handed on
     // and never ingested.
     if (route === '/api/http-verify' && req.method === 'POST') {
-      const body = await readJsonObject(req, res, ['scheme', 'nonce', 'user_agent', 'rejected'], { userAgent: 'user_agent' })
+      const body = await readJsonObject(req, res, 'capture check', ['scheme', 'nonce', 'user_agent', 'rejected'], { userAgent: 'user_agent' })
       if (!body) return
       const report = parseVerifyReport(body)
       if (!report) { json(res, 400, { error: 'Not a verification report' }); return }
@@ -786,7 +803,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     if (route === '/api/recording' && req.method === 'POST') {
       // An explicit action or nothing changes: any body used to flip recording,
       // so a malformed post from a broken integration paused capture.
-      const body = await readJsonObject(req, res, ['action'])
+      const body = await readJsonObject(req, res, 'recording change', ['action'])
       if (!body) return
       const action = parseRecordingAction(body)
       if (!action) { json(res, 400, { error: 'action must be "pause", "resume" or "toggle"' }); return }
@@ -811,9 +828,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // preceding command_start to command_end.
     if (route === '/api/terminal/replay' && req.method === 'POST') {
       const requestEngagement = engagementId
-      const body = await readJsonObject(req, res, ['eventId'], { event_id: 'eventId' })
+      const body = await readJsonObject(req, res, 'replay', ['eventId'], { event_id: 'eventId' })
       if (!body) return
-      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; replay refused' }); return }
       const eventId = body.eventId
       if (typeof eventId !== 'string' || !eventId) { json(res, 400, { error: 'eventId required' }); return }
       const found = queryEventById(eventId)
@@ -910,9 +926,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
     if (route === '/api/export/bundle' && req.method === 'POST') {
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
-      const requestEngagement = engagementId
-      if (!await readJsonObject(req, res, [], undefined, true)) return
-      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; export refused' }); return }
+      if (!await readJsonObject(req, res, 'export', [], undefined, true)) return
       try {
         const scope = activeExportScope()
         const exporter = bundleExporterRef
@@ -936,12 +950,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // Four-layer redaction, layer 4 — sanitize event bytes for pre-delivery.
     // POST /api/sanitize { event_ids, fields, reason?, dry_run? }
     if (route === '/api/sanitize' && req.method === 'POST') {
-      const requestEngagement = engagementId
-      const body = await readJsonObject(req, res, ['event_ids', 'fields', 'reason', 'dry_run'], { eventIds: 'event_ids', dryRun: 'dry_run' })
+      const body = await readJsonObject(req, res, 'sanitize', ['event_ids', 'fields', 'reason', 'dry_run'], { eventIds: 'event_ids', dryRun: 'dry_run' })
       if (!body) return
-      // Same recheck as /api/events: the body read yields to a project switch,
-      // and the token that authorised this belonged to the project open then.
-      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; sanitize refused' }); return }
       try {
         const result = withEntrance(LEGACY_API, () => sanitize({
           eventIds: Array.isArray(body.event_ids) ? body.event_ids : [],
