@@ -118,6 +118,38 @@ describe('browser background traffic line on the HTTP page', () => {
     expect(add.disabled).toBe(true)
   })
 
+  it('ticks every host with one control, unticks them with the same one, and follows single ticks', async () => {
+    const { patch } = mount(hostsReply)
+    await panel()
+    fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    const all = screen.getByRole('checkbox', { name: 'httpHistory.backgroundSelectAll' }) as HTMLInputElement
+    const telemetry = screen.getByRole('checkbox', { name: 'telemetry.example' }) as HTMLInputElement
+    const update = screen.getByRole('checkbox', { name: 'update.example' }) as HTMLInputElement
+    expect(all.checked).toBe(false)
+    expect(screen.getByTestId('background-hosts-list').contains(all)).toBe(false)
+    fireEvent.click(all)
+    expect([all.checked, telemetry.checked, update.checked]).toEqual([true, true, true])
+    fireEvent.click(all)
+    expect([all.checked, telemetry.checked, update.checked]).toEqual([false, false, false])
+    fireEvent.click(telemetry)
+    expect(all.checked).toBe(false)
+    fireEvent.click(update)
+    expect(all.checked).toBe(true)
+    fireEvent.click(update)
+    fireEvent.click(all)
+    fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect(patch.mock.calls[0][0].ops[0].value).toEqual(['localhost', '127.0.0.1', 'telemetry.example', 'update.example'])
+  })
+
+  it('offers no select-all for a single host', async () => {
+    mount({ ok: true, hosts: [{ host: 'update.example', requests: 3 }], requests: 3 })
+    await panel()
+    fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    expect(screen.getByRole('checkbox', { name: 'update.example' })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'httpHistory.backgroundSelectAll' })).toBeNull()
+  })
+
   it('keeps the list open and says so when the add fails', async () => {
     const { patch } = mount(hostsReply)
     patch.mockResolvedValueOnce({ ok: false })

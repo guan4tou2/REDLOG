@@ -64,6 +64,8 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
     if (!next.delete(host)) next.add(host)
     return next
   }), [])
+  const allChecked = chosen.length === hosts.length
+  const toggleAll = (): void => setChecked(allChecked ? new Set() : new Set(hosts.map(({ host }) => host)))
   const add = async (): Promise<void> => {
     setBusy(true)
     setFailed(false)
@@ -78,6 +80,12 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
       <h3 className="shrink-0 px-5 pt-4 pb-2 text-sm font-semibold text-redlog-text">{t('httpHistory.backgroundListTitle')}</h3>
       {/* Only the list scrolls. What adding does stays beside the button that
           does it: with two dozen hosts it used to sit below the fold. */}
+      {hosts.length > 1 && (
+        <label className="shrink-0 flex min-h-8 items-center gap-2 mx-5 py-1 border-b border-redlog-border text-xs text-redlog-text cursor-pointer">
+          <input type="checkbox" checked={allChecked} onChange={toggleAll} className="w-4 h-4 shrink-0 accent-redlog-accent" />
+          {t('httpHistory.backgroundSelectAll')}
+        </label>
+      )}
       <ul data-testid="background-hosts-list" className="min-h-0 overflow-y-auto px-5">
         {hosts.map(({ host, requests }) => (
           <HostChoice key={host} host={host} requests={requests} checked={checked.has(host)} onToggle={toggle} t={t} />

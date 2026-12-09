@@ -851,6 +851,7 @@
   "httpHistory.backgroundLine": "{{count}} requests look like browser background traffic",
   "httpHistory.backgroundListTitle": "Hosts that look like browser background traffic",
   "httpHistory.backgroundReview": "Review",
+  "httpHistory.backgroundSelectAll": "Select all",
   "httpHistory.captureSettings": "Capture settings",
   "httpHistory.closeDetail": "Close detail",
   "httpHistory.colHost": "Host",
