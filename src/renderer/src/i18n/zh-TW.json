@@ -851,6 +851,7 @@
   "httpHistory.backgroundLine": "有 {{count}} 筆看起來是瀏覽器背景流量",
   "httpHistory.backgroundListTitle": "看起來是瀏覽器背景流量的主機",
   "httpHistory.backgroundReview": "檢視",
+  "httpHistory.backgroundSelectAll": "全選",
   "httpHistory.captureSettings": "擷取設定",
   "httpHistory.closeDetail": "關閉詳情",
   "httpHistory.colHost": "主機",

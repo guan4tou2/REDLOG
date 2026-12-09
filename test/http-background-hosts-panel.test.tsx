@@ -81,14 +81,15 @@ describe('browser background traffic line on the HTTP page', () => {
     expect(screen.queryByTestId('background-hosts-line')).toBeNull()
   })
 
-  it('lists every host checked, and adds only the checked ones after the existing domains', async () => {
+  it('lists every host unchecked, and adds only the ones ticked after the existing domains', async () => {
     const { patch, queryBackgroundHosts } = mount(hostsReply)
     await panel()
     fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
     const telemetry = screen.getByRole('checkbox', { name: 'telemetry.example' }) as HTMLInputElement
     const update = screen.getByRole('checkbox', { name: 'update.example' }) as HTMLInputElement
-    expect([telemetry.checked, update.checked]).toEqual([true, true])
-    fireEvent.click(update)
+    expect([telemetry.checked, update.checked]).toEqual([false, false])
+    fireEvent.click(telemetry)
+    expect([telemetry.checked, update.checked]).toEqual([true, false])
     fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
     expect(patch.mock.calls[0][0]).toEqual({
@@ -103,13 +104,50 @@ describe('browser background traffic line on the HTTP page', () => {
     await waitFor(() => expect(queryBackgroundHosts).toHaveBeenCalledTimes(2))
   })
 
-  it('disables the add button when nothing is checked', async () => {
-    mount(hostsReply)
+  it('opens with nothing to add, and the add button follows the ticks', async () => {
+    const { patch } = mount(hostsReply)
     await panel()
     fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    const add = screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }) as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    fireEvent.click(add)
+    expect(patch).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox', { name: 'telemetry.example' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'update.example' }))
-    expect((screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(add.disabled).toBe(false)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'telemetry.example' }))
+    expect(add.disabled).toBe(true)
+  })
+
+  it('ticks every host with one control, unticks them with the same one, and follows single ticks', async () => {
+    const { patch } = mount(hostsReply)
+    await panel()
+    fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    const all = screen.getByRole('checkbox', { name: 'httpHistory.backgroundSelectAll' }) as HTMLInputElement
+    const telemetry = screen.getByRole('checkbox', { name: 'telemetry.example' }) as HTMLInputElement
+    const update = screen.getByRole('checkbox', { name: 'update.example' }) as HTMLInputElement
+    expect(all.checked).toBe(false)
+    expect(screen.getByTestId('background-hosts-list').contains(all)).toBe(false)
+    fireEvent.click(all)
+    expect([all.checked, telemetry.checked, update.checked]).toEqual([true, true, true])
+    fireEvent.click(all)
+    expect([all.checked, telemetry.checked, update.checked]).toEqual([false, false, false])
+    fireEvent.click(telemetry)
+    expect(all.checked).toBe(false)
+    fireEvent.click(update)
+    expect(all.checked).toBe(true)
+    fireEvent.click(update)
+    fireEvent.click(all)
+    fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    expect(patch.mock.calls[0][0].ops[0].value).toEqual(['localhost', '127.0.0.1', 'telemetry.example', 'update.example'])
+  })
+
+  it('offers no select-all for a single host', async () => {
+    mount({ ok: true, hosts: [{ host: 'update.example', requests: 3 }], requests: 3 })
+    await panel()
+    fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    expect(screen.getByRole('checkbox', { name: 'update.example' })).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'httpHistory.backgroundSelectAll' })).toBeNull()
   })
 
   it('keeps the list open and says so when the add fails', async () => {
@@ -117,6 +155,7 @@ describe('browser background traffic line on the HTTP page', () => {
     patch.mockResolvedValueOnce({ ok: false })
     await panel()
     fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'telemetry.example' }))
     fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
     expect((await screen.findByRole('alert')).textContent).toBe('httpHistory.backgroundAddFailed')
     expect(screen.getByRole('dialog')).toBeTruthy()
@@ -130,6 +169,7 @@ describe('browser background traffic line on the HTTP page', () => {
       patch.mockResolvedValueOnce({ ok: false })
       await panel()
       fireEvent.click(await screen.findByRole('button', { name: 'httpHistory.backgroundReview' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'telemetry.example' }))
       fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
       await screen.findByRole('alert')
       expect(saved).not.toHaveBeenCalled()
@@ -167,6 +207,7 @@ describe('browser background traffic line on the HTTP page', () => {
     expect(list.className).toContain('overflow-y-auto')
     expect(list.contains(screen.getByRole('checkbox', { name: 'update.example' }))).toBe(true)
     expect(list.contains(screen.getByText('httpHistory.backgroundAddEffect'))).toBe(false)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'telemetry.example' }))
     fireEvent.click(screen.getByRole('button', { name: 'httpHistory.backgroundAdd' }))
     expect(list.contains(await screen.findByRole('alert'))).toBe(false)
   })
