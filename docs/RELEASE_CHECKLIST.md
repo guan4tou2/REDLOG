@@ -1,7 +1,7 @@
 # Release checklist
 
 > **Status:** current  
-> **Scope:** steps for cutting a release under the installed-package policy  
+> **Scope:** the steps before and after cutting a release under the installed-package policy. How the workflow builds one is [Releasing](releasing.md); what each platform's package must pass is the [packaged smoke matrix](PACKAGED-SMOKE.md); the script a person follows on an installed build is [Release smoke](RELEASE-SMOKE-TEST.md)  
 > **Last verified:** not re-verified in this pass
 
 Use this checklist for the current installed-package policy. The former
@@ -34,8 +34,8 @@ Record actual run IDs/results; never turn an untested platform into a pass.
 - [ ] macOS ARM: strict final resource seal, isolated installed-app journeys,
   real missing-tool installation and HTTP/HTTPS proof. Ad-hoc sealing is not
   Developer ID signing, notarization or quarantined-download/Dock acceptance.
-- [ ] Record remaining manual/native requirements separately in
-  docs/PACKAGED-SMOKE.md and the release notes, including WSL and the full
+- [ ] Record remaining manual/native requirements separately in a dated record
+  under docs/records/ (listed from docs/PACKAGED-SMOKE.md) and the release notes, including WSL and the full
   first-install stopwatch. Do not mark them passed from source/container tests.
 
 ## Publish and verify

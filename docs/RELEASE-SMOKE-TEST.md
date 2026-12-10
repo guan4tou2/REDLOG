@@ -1,12 +1,12 @@
 # 安裝包人工驗收
 
 > **狀態**：current  
-> **範圍**：安裝包的人工驗收清單  
+> **範圍**：安裝包的人工驗收清單，一個人在已安裝的版本上照著做。發行流程見 [Releasing](releasing.md)，發行前後的步驟見 [Release checklist](RELEASE_CHECKLIST.md)，各平台必過的項目見 [Packaged smoke](PACKAGED-SMOKE.md)  
 > **最後核對**：本次整理未重新核對（not re-verified in this pass）
 
 這份清單補足自動測試碰不到的下載、桌面啟動、系統信任提示與操作摩擦。
-自動測試入口見 [TESTING.md](TESTING.md)，既有結果與未測範圍見
-[PACKAGED-SMOKE.md](PACKAGED-SMOKE.md)。不要把原始碼測試當成正式下載包驗收。
+自動測試入口見 [TESTING.md](TESTING.md)，各平台必過的項目與既有結果的索引見
+[PACKAGED-SMOKE.md](PACKAGED-SMOKE.md)；結果本身是 [records](records/README.md) 裡有日期的紀錄。不要把原始碼測試當成正式下載包驗收。
 
 每次記錄版本、下載 URL、檔案 SHA-256、OS／架構、shell、工具版本與日期。
 每項填 Action / Expected / Actual / Friction，以及 PASS / FAIL / NOT TESTED；
