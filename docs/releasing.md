@@ -1,5 +1,9 @@
 # Releasing
 
+> **Status:** current  
+> **Scope:** how a release and a candidate are cut by `.github/workflows/release.yml`  
+> **Last verified:** 2026-12-10 for the candidate section, against the run that published `v0.20.0-rc.1`; the rest not re-verified in this pass
+
 RedLog releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml). Pushing a `v*` tag to `main` triggers a cross-platform build that packages installers and attaches them to a GitHub Release.
 
 ## Cutting a release
@@ -33,6 +37,26 @@ The workflow has two phases:
 > The build jobs deliberately do NOT publish. Two concurrent `electron-builder --publish always` jobs race to create the release and produce two release objects for one tag — which is how v0.2.1 first shipped mac-only. Collecting artifacts and releasing once avoids the race entirely.
 
 Unsigned macOS/Windows binaries — no Apple/Microsoft cert configured.
+
+## Cutting a candidate
+
+A candidate is a release whose tag carries a pre-release part: `v0.20.0-rc.1`.
+It goes through the same workflow and the same gate. Three things differ:
+
+- **It is published as a pre-release.** The workflow marks any tag with a `-`
+  in its name. GitHub keeps the last full release as "Latest", and
+  `/releases/latest` keeps answering it.
+- **Nobody is offered a candidate by the update check.** macOS and Linux read
+  `/releases/latest`; on Windows the updater is told not to follow
+  pre-releases, which it would otherwise do on a machine that runs one. A
+  machine on a candidate is offered the full release when it exists, and not a
+  later candidate. Testers install each candidate by hand.
+- **`package.json` carries the same pre-release version** (`0.20.0-rc.1`), and
+  the notes file is `docs/RELEASE-v0.20.0-rc.1.md`. The installer names follow
+  the version.
+
+First done for `v0.20.0-rc.1` on 2026-12-10; what was checked on the published
+release is in [the record](records/2026-12-10/DECISIONS.md) (§23, §24).
 
 ## Build variants
 

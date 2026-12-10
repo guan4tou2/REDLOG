@@ -247,7 +247,7 @@ missing-tool skip or the prepared host's automatic transition. Cast geometry
 is checked through the recorded session's castPath, not a retired filename.
 The shipped verifier case records eligible commands before and after a real
 loopback flow. Current candidate results and exact CI revisions are in
-[PR #335](https://github.com/guan4tou2/REDLOG/pull/335); a previous head's green
+PR #335 of the repository before 2026-12-09; a previous head's green
 run does not validate later capture changes.
 
 ## 2026-10-15 historical candidate results (superseded package)
@@ -258,7 +258,7 @@ stale linker signature with no sealed resources. See the sealed candidate
 follow-up below for the replacement artifact and its separate results.
 
 Product revision `1606a2c`; verification revision `bae0415` changes only two
-E2E fixtures. Both are on [PR #335](https://github.com/guan4tou2/REDLOG/pull/335).
+E2E fixtures. Both are on PR #335 of the repository before 2026-12-09.
 The macOS ARM DMG SHA-256 is
 `9d964ea671e39d3441e1c3c8f216841feacdedee6582655dca49783572180686`.
 

@@ -1,5 +1,9 @@
 # Core purpose and capture coverage — 2026-08-21
 
+> **Status:** current  
+> **Scope:** the product core and what capture must cover; supersedes §1 of [DESIGN-PRINCIPLES](DESIGN-PRINCIPLES.md)  
+> **Last verified:** not re-verified in this pass
+
 Outcome of a design review that started from "what is this project actually
 for" and ended up revising the core. **This note contradicts
 `PRODUCT-POSITIONING.md` on one load-bearing point** (see §1) — that document

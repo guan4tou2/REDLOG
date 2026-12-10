@@ -1,5 +1,9 @@
 # RedLog Plugin Development
 
+> **Status:** current  
+> **Scope:** the plugin manifest and what a plugin may add  
+> **Last verified:** not re-verified in this pass
+
 RedLog is extensible through **plugins** — directories with a `plugin.json`
 manifest that add capture integrations, detection rules, event types, and
 bundled transcript tailers. Agent-operable plugin tools have been removed. This guide covers the manifest format,
