@@ -11,8 +11,12 @@ import { load } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
 const root = process.cwd()
-const doc = readFileSync(join(root, 'DESIGN.md'), 'utf8')
-const css = readFileSync(join(root, 'src/renderer/src/styles/index.css'), 'utf8')
+// A Windows checkout has CRLF in .md and .css (core.autocrlf on the runner;
+// .gitattributes pins LF for source only), and every pattern below is written
+// for LF.
+const read = (path: string): string => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n')
+const doc = read('DESIGN.md')
+const css = read('src/renderer/src/styles/index.css')
 
 const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(doc)
 if (!match) throw new Error('DESIGN.md has no YAML front matter')
