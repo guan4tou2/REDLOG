@@ -36,6 +36,31 @@ describe('DashboardIssues', () => {
     expect(screen.queryByTestId('dashboard-issues')).toBeNull()
   })
 
+  // Ruling 63 (2026-12-10): the panel was headed "Needs action 2" over what
+  // the status bar called "Needs attention 1 · Pending 1": three words and
+  // two numbers for one list. Each tier now stands under the bar's own string.
+  it('heads each tier with the words and the count the status bar prints for it', () => {
+    install()
+    raiseIssue({ id: 'scope', tier: 'pending', title: 'Scope is not set' })
+    raiseIssue({ id: 'capture', tier: 'attention', title: 'Capture is dark' })
+    raiseIssue({ id: 'chain', tier: 'attention', title: 'Chain could not be verified' })
+    show()
+    const tiers = Array.from(screen.getByTestId('dashboard-issues').children) as HTMLElement[]
+    expect(tiers.map((el) => el.dataset.testid)).toEqual(['dashboard-issues-attention', 'dashboard-issues-pending'])
+    expect(tiers.map((el) => el.firstElementChild?.textContent)).toEqual(['Needs attention 2', 'Pending 1'])
+    expect(Array.from(tiers[0].querySelectorAll('[data-tier]')).map((el) => (el as HTMLElement).dataset.testid)).toEqual(['dashboard-issue-capture', 'dashboard-issue-chain'])
+    expect(Array.from(tiers[1].querySelectorAll('[data-tier]')).map((el) => (el as HTMLElement).dataset.testid)).toEqual(['dashboard-issue-scope'])
+    expect(screen.getByTestId('dashboard-issues').textContent).not.toContain('Needs action')
+  })
+
+  it('draws no heading for a tier with nothing in it', () => {
+    install()
+    raiseIssue({ id: 'scope', tier: 'pending', title: 'Scope is not set' })
+    show()
+    expect(screen.queryByTestId('dashboard-issues-attention')).toBeNull()
+    expect(screen.getByTestId('dashboard-issues-pending').firstElementChild?.textContent).toBe('Pending 1')
+  })
+
   it('prints what the status bar could only put in a tooltip', () => {
     install()
     raiseIssue({ id: 'capture', tier: 'attention', title: 'Capture is dark', detail: 'Nothing has fed events', view: 'dashboard' })
