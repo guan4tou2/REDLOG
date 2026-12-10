@@ -4,25 +4,18 @@
 
 import fs from 'fs'
 import path from 'path'
+import { shippedFile } from './shipped-file'
 
 const VERIFIER = path.join('tools', 'redlog-verify.py')
 
-/** The places tried, in order, for code located at `dirname`.
- *
- *  - Packaged: the code runs from <resources>/app.asar/out/main and
- *    electron-builder's `extraResources` puts the verifier at
- *    <resources>/tools/redlog-verify.py (app.asar holds only out/ and
- *    resources/).
- *  - A checkout: src/core (a source run) and out/main (electron-vite, the
- *    built export worker) are both two levels below it.
+/** The places tried, in order, for code located at `dirname`. The packaged and
+ *  checkout layouts are described at `shippedFile`.
  *
  *  Never a directory above the checkout, and never the working directory:
  *  either can hold some other verifier, and whatever is found here is shipped
  *  inside the evidence bundle as the one to check it with. */
 function bundleVerifierCandidates(dirname: string): string[] {
-  const asar = dirname.search(/[\\/]app\.asar(?=[\\/]|$)/)
-  if (asar >= 0) return [path.join(dirname.slice(0, asar), VERIFIER)]
-  return [path.join(dirname, '..', '..', VERIFIER)]
+  return [shippedFile(dirname, VERIFIER)]
 }
 
 /** The verifier to copy into a bundle. Throws, naming every place tried, when

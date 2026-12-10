@@ -6,6 +6,7 @@ directories:
 files:
   - out/**/*
   - "!out/optional-ai/**/*"
+  - "!out/cli/**/*"
   - resources/**/*
   - "!resources/installer.nsh"
   # MSBuild's intermediate tree from node-gyp builds of node-pty and
@@ -37,6 +38,16 @@ extraResources:
   # without this line every installed RedLog exported bundles with no verifier.
   - from: tools/redlog-verify.py
     to: tools/redlog-verify.py
+  # The command-line client (D38). The packaged binary cannot run it — the
+  # RunAsNode fuse below is off — so it is run with the operator's own Node,
+  # and Settings ▸ About shows the line to type. The package.json beside it is
+  # where the installed copy reads its version from. It is a generated one
+  # (scripts/build-cli-manifest.mjs), never the repository's own: a file named
+  # here is taken out of app.asar, and app.asar must keep its package.json.
+  - from: cli
+    to: cli
+  - from: out/cli/package.json
+    to: cli/package.json
 # Electron fuses, flipped in the packaged binary just before signing. Dev runs
 # use node_modules/electron and are not affected. scripts/verify-fuses.mjs reads
 # them back from the package (verify:package-resources).

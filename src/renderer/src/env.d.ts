@@ -151,6 +151,8 @@ interface RedLogAPI {
   app: {
     checkForUpdates: () => Promise<void>
     updateStatus: () => Promise<import('../../main/services/update-status').UpdateStatus>
+    /** Where the command-line client is installed; null when this build has none. */
+    cliPath: () => Promise<string | null>
     cancelUpdate: () => Promise<boolean>
     installUpdate: () => Promise<void>
     takeUpdateOutcome: () => Promise<import('../../main/services/update-marker').UpdateOutcome | null>

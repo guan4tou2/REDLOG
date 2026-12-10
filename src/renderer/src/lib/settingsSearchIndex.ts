@@ -522,6 +522,8 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'update.cancel',
     'update.installNow',
     'update.openDownloadPage',
+    'settings.cli',
+    'settings.cliHint',
     'settings.aboutVersion',
     'settings.debugLog',
     'settings.debugLogToggle',

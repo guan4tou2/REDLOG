@@ -17,6 +17,7 @@ import { exportableProfile, writeProfileFile } from '../core/profile-export'
 import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, mergeInitialConfig, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
+import { findCli } from '../core/shipped-file'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
@@ -2064,6 +2065,9 @@ app.whenReady().then(() => {
   ipcMain.handle('app:cancelUpdate', () => cancelUpdateDownload())
   ipcMain.handle('app:installUpdate', () => installReadyUpdate())
   ipcMain.handle('app:takeUpdateOutcome', () => takeUpdateOutcome())
+  // The entry file's own directory: a shared module can be hoisted into
+  // out/main/chunks, one level further down.
+  ipcMain.handle('app:cliPath', () => findCli(__dirname))
   onUpdateStatus((status) => send(mainWindow, 'app:updateStatusChanged', status))
   // --- Debug log (machine-wide switch; see core/debug-log.ts) ---
   ipcMain.handle('debug:status', () => ({ enabled: isDebugLogEnabled(), path: debugLogPath() }))
