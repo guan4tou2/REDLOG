@@ -196,6 +196,21 @@ Markers and findings are still yours to write. RedLog keeps the record; it does 
 | Config diff | Security-relevant setting changes on save | `system.config_changed` with from→to diff on scope / blacklist / enforcement |
 | Recording toggle | Every pause/resume | `system.recording_paused` / `recording_resumed` so timeline gaps are explainable |
 
+### What the capture does not see
+
+The HTTP record holds what passed through RedLog's proxy and was decrypted there. The rest is absent, not hidden:
+
+| Case | What is recorded |
+|------|------------------|
+| A tool or browser that does not use the proxy | No HTTP event. With the connection monitor on, an established TCP connection is recorded as who, where and how long, without content |
+| HTTPS from a client that does not trust RedLog's CA, or that pins its own certificate | The TLS handshake fails at the proxy and the request fails in the client. No HTTP event is written for it |
+| HTTP/3 (QUIC) | The proxy RedLog starts is an ordinary HTTP proxy over TCP. QUIC is UDP and does not pass through it, so a client that speaks HTTP/3 directly leaves no HTTP event. Check with a real request what your client does when a proxy is set |
+| DNS | The proxy RedLog starts has no DNS listener, so name lookups are not recorded. The addon records DNS only under a mitmproxy you start yourself in DNS mode, and only the queries sent to it. System DNS and DNS-over-HTTPS that go elsewhere are not seen |
+| Short connections and SYN scans | The connection monitor reads the OS socket table every two seconds. A connection that opens and closes between two reads is missed, and a SYN scan (`nmap -sS`) completes no handshake and never appears. The command is still recorded |
+| Packets | RedLog stores no packet capture. The optional `pcap-capture` source needs root and writes summaries of connection attempts, not packets. A capture file you made yourself can be added as an evidence file |
+
+A source that is running is not proof that a given client is recorded: verify HTTPS from the client you will use.
+
 ### Timeline & UI
 
 - **Swim-lane Timeline** — 17 lanes (shell, agent, http_navigation, scanner, browser, dns, pivot, screenshot, file_transfer, credential_use, c2_checkin, marker, loot, cleanup, scope, process, system) banded into four collapsible groups: commands / traffic / artifacts / signals. Empty lanes auto-collapse — only what this engagement touched
@@ -447,7 +462,7 @@ Export your project config as a `.yaml` or `.json` profile:
 | Timeline | Custom HTML/CSS swim-lane (zero dependencies) |
 | Screenshot capture | electron `desktopCapturer` + SHA-256 dedup (hash-suffix key) |
 | Terminal | node-pty + @xterm/xterm; asciinema `.cast` recording per pane |
-| DNS logging | dns2 |
+| DNS logging | mitmproxy DNS mode with the RedLog addon (started by the operator) |
 | Config | js-yaml |
 | i18n | Custom React context |
 | Build | electron-builder |
