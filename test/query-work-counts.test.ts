@@ -189,7 +189,11 @@ const PINNED: Array<[name: string, small: Tuple, large: Tuple]> = [
   // page projects nothing new and skips it.
   ['events:activityPage first page', [63, 109, 30000, 30250, 0, 0, 7], [63, 109, 300000, 300250, 0, 0, 7]],
   ['events:activityPage next page', [63, 113, 0, 251, 0, 0, 7], [63, 113, 0, 251, 0, 0, 7]],
-  ['events:sourceSessions', [5, 5, 600, 601, 0, 0, 2], [5, 5, 6000, 6001, 0, 0, 2]],
+  // One JSON.parse more than before the page named the project's sources
+  // (ruling 59, 2026-12-10): the one array of them, whatever the row count.
+  // The statements, the UDF calls and the scans are what they were: the
+  // sources come from the same walk of the stored Events as the page.
+  ['events:sourceSessions', [5, 5, 600, 602, 0, 0, 2], [5, 5, 6000, 6002, 0, 0, 2]],
   ['events:aggregateTargets', [1, 90, 0, 0, 0, 0, 1], [1, 900, 0, 0, 0, 0, 1]],
   ['events:distinctHosts', [1, 60, 0, 0, 0, 0, 1], [1, 500, 0, 0, 0, 0, 1]],
   ['events:distinctAgentTypes', [1, 7, 0, 0, 0, 0, 1], [1, 7, 0, 0, 0, 0, 1]],

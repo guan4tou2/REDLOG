@@ -12,14 +12,14 @@ afterEach(cleanup)
 const snapshot={chainedMaxRowId:1,loggedMaxRowId:0,takenAt:1,chainedCount:1,loggedCount:0,chainedTailId:'a',loggedTailId:null}
 const at=Date.UTC(2026,10,9,15,42)
 const session={projectId:'p',snapshot,token:'selected',source:'claude-code',sessionId:'session',captureSessionId:'capture',anchorEventId:'a',firstAt:at,lastAt:at,eventCount:38} as SourceSession
-const page=(items:SourceSession[],extra:Partial<SourceSessionPage>={}):SourceSessionPage=>({snapshot,items,total:items.length,hasMore:false,nextCursor:null,...extra})
+const page=(items:SourceSession[],extra:Partial<SourceSessionPage>={}):SourceSessionPage=>({snapshot,items,sources:[...new Set(items.map(item=>item.source))].sort(),total:items.length,hasMore:false,nextCursor:null,...extra})
 const make=(i:number):SourceSession=>({...session,token:`t${i}`,sessionId:`conv-${String(i).padStart(2,'0')}`,captureSessionId:`capture-${i}`,lastAt:at-i*60_000,eventCount:i+1})
 function bridge(sourceSessions:(req:SourceSessionRequest)=>Promise<SourceSessionPage>,onNewBatch:(callback:()=>void)=>()=>void=()=>()=>{}):void {
   ;(window as any).redlog={config:{get:async()=>({engagement:{id:'p'}})},events:{sourceSessions,onNewBatch}}
 }
-function Picker({kind='agent',initial=session}:{kind?:'agent'|'shell';initial?:SourceSession|null}):JSX.Element {
+function Picker({kind='agent',initial=session,onSources}:{kind?:'agent'|'shell';initial?:SourceSession|null;onSources?:(sources:string[])=>void}):JSX.Element {
   const [value,setValue]=useState<SourceSession|null>(initial)
-  return <I18nProvider><SourceSessionPicker kind={kind} value={value} onChange={setValue}/><output data-testid="picked">{value?.token ?? 'none'}</output><output data-testid="snapshot">{value?.snapshot.chainedMaxRowId}</output></I18nProvider>
+  return <I18nProvider><SourceSessionPicker kind={kind} value={value} onChange={setValue} onSources={onSources}/><output data-testid="picked">{value?.token ?? 'none'}</output><output data-testid="snapshot">{value?.snapshot.chainedMaxRowId}</output></I18nProvider>
 }
 const trigger=():HTMLElement=>screen.getByRole('button',{name:/^Source session:/})
 const optionTexts=():string[]=>screen.queryAllByRole('option').map(option=>option.textContent ?? '')
@@ -169,4 +169,34 @@ it('bounds what a long paste asks for',async()=>{
   fireEvent.change(field,{target:{value:`${'x'.repeat(100)} 2 3 4 5 6 7 8 9 10`}})
   await waitFor(()=>expect(sessions).toHaveBeenCalledTimes(2))
   expect(sessions.mock.calls[1][0].query).toBe(`${'x'.repeat(64)} 2 3 4 5 6 7 8`)
+})
+
+// Ruling 59 (2026-12-10): the source menu beside this picker is built from
+// what the catalogue says the project holds.
+it('tells its owner the sources the catalogue names, and only an answer for the kind it shows',async()=>{
+  const told=vi.fn()
+  let answerShell:(page:SourceSessionPage)=>void=()=>{}
+  const sessions=vi.fn(async(req:SourceSessionRequest)=>req.kind==='agent'
+    ? page([session],{sources:['claude-code','opencode']})
+    : new Promise<SourceSessionPage>(resolve=>{answerShell=resolve}))
+  bridge(sessions)
+  const view=render(<Picker onSources={told}/>)
+  await waitFor(()=>expect(told).toHaveBeenLastCalledWith(['claude-code','opencode']))
+  expect(told).toHaveBeenCalledTimes(1)
+  // The agent answer is still the known value while the shell read is in flight.
+  view.rerender(<Picker kind="shell" onSources={told}/>)
+  await waitFor(()=>expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({kind:'shell'})))
+  expect(told).toHaveBeenCalledTimes(1)
+  await act(async()=>{answerShell(page([],{sources:['zsh']}))})
+  await waitFor(()=>expect(told).toHaveBeenLastCalledWith(['zsh']))
+})
+
+it('tells nothing when the answer carries no sources, as a main process from before the field does',async()=>{
+  const told=vi.fn()
+  const sessions=vi.fn(async()=>({snapshot,items:[session],total:1,hasMore:false,nextCursor:null}) as unknown as SourceSessionPage)
+  bridge(sessions)
+  render(<Picker onSources={told}/>)
+  fireEvent.click(trigger())
+  await waitFor(()=>expect(optionTexts().length).toBeGreaterThan(1))
+  expect(told).not.toHaveBeenCalled()
 })

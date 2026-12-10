@@ -31,6 +31,11 @@ export interface SourceSession {
 export interface SourceSessionPage {
   snapshot: ActivitySnapshot
   items: SourceSession[]
+  /** Every source that has a Session of this kind in the project at the
+   *  snapshot, sorted. The provider, the search and the cursor narrow `items`,
+   *  never this: it is what a source menu offers, and a menu that lost the
+   *  other sources once one was chosen could not be changed back. */
+  sources: string[]
   total: number
   hasMore: boolean
   nextCursor: string | null
@@ -83,21 +88,27 @@ export function querySourceSessions(req: SourceSessionRequest): SourceSessionPag
       } catch {throw new Error('Invalid source Session cursor or project')}
     }
     const snapshot=readActivitySnapshot(db,old)
-    const rows=db.prepare(`WITH records AS (
+    const answer=db.prepare(`WITH records AS (
       SELECT id,timestamp,engagement_id,session_id,agent_type,data FROM events WHERE engagement_id=? AND agent_type=? AND rowid<=?
       UNION ALL SELECT id,timestamp,engagement_id,session_id,agent_type,data FROM events_logged WHERE engagement_id=? AND agent_type=? AND rowid<=?
     ), keyed AS MATERIALIZED (
       SELECT *,redlog_source_session_v1(engagement_id,session_id,agent_type,data) AS sk FROM records
-    ), sessions AS (
+    ), sessions AS MATERIALIZED (
       SELECT sk,MIN(timestamp) AS firstAt,MAX(timestamp) AS lastAt,COUNT(*) AS eventCount,MIN(id) AS anchorId
       FROM keyed WHERE sk IS NOT NULL GROUP BY sk
     ), filtered AS (SELECT * FROM sessions WHERE 1 ${req.provider ? "AND json_extract(sk,'$[4]')=?" : ''}${terms.map(()=>` AND instr(${HAYSTACK},?)>0`).join('')}),
-    counted AS (SELECT *,COUNT(*) OVER() AS total FROM filtered)
-    SELECT * FROM counted WHERE lastAt<? OR (lastAt=? AND sk>?) ORDER BY lastAt DESC,sk LIMIT ?`).all(req.projectId,req.kind,snapshot.chainedMaxRowId,req.projectId,req.kind,snapshot.loggedMaxRowId,...(req.provider ? [req.provider] : []),...terms,lastAt,lastAt,last,limit+1) as Array<{sk:string;firstAt:number;lastAt:number;eventCount:number;anchorId:string;total:number}>
+    counted AS (SELECT *,COUNT(*) OVER() AS total FROM filtered),
+    page AS (SELECT * FROM counted WHERE lastAt<? OR (lastAt=? AND sk>?) ORDER BY lastAt DESC,sk LIMIT ?)
+    -- One statement, so the stored Events are walked once: the left side is
+    -- always one row, and is the only row when the page is empty.
+    SELECT page.*,named.sources FROM (SELECT json_group_array(DISTINCT json_extract(sk,'$[4]')) AS sources FROM sessions) named
+    LEFT JOIN page ON 1 ORDER BY page.lastAt DESC,page.sk`).all(req.projectId,req.kind,snapshot.chainedMaxRowId,req.projectId,req.kind,snapshot.loggedMaxRowId,...(req.provider ? [req.provider] : []),...terms,lastAt,lastAt,last,limit+1) as Array<{sk:string|null;firstAt:number;lastAt:number;eventCount:number;anchorId:string;total:number;sources:string}>
+    const sources=(JSON.parse(answer[0].sources) as string[]).sort()
+    const rows=answer.filter((row):row is typeof row&{sk:string}=>row.sk!==null)
     if(last && !rows.length) throw new Error('Source Session cursor no longer references a page')
     const hasMore=rows.length>limit, picked=rows.slice(0,limit)
     return {
-      snapshot,
+      snapshot,sources,
       items:picked.map(row=>{
         const tuple=JSON.parse(row.sk) as string[]
         return {projectId:req.projectId,snapshot,token:Buffer.from(row.sk).toString('base64url'),source:tuple[4],sessionId:tuple[5],captureSessionId:tuple[2],anchorEventId:row.anchorId,firstAt:row.firstAt,lastAt:row.lastAt,eventCount:row.eventCount}

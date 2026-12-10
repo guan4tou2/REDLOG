@@ -9,6 +9,7 @@ import { useSharedFilter } from '../lib/FilterContext'
 import { Search, ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
+import { agentSourceName } from '../lib/agentSourceName'
 
 /** A capture source that failed, as the event type its rows carry — so the
  *  alert can narrow the list to it. Sources without a single type of their own
@@ -73,6 +74,13 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const [reading, setReading] = useState<Reading>('activities')
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
+  // The AI sources this project has a conversation from, as the Session
+  // catalogue reports them (ruling 59): a source is offered because it has
+  // something to read, not because this file names it. The chosen one stays
+  // listed while a read is in flight, so the control never shows a value it
+  // does not offer.
+  const [aiSources,setAiSources]=useState<string[]>([])
+  const providerOptions=provider&&!aiSources.includes(provider) ? [...aiSources,provider].sort() : aiSources
   const [sessions,setSessions]=useState<Record<'io'|'ai',SourceSession|null>>({io:null,ai:null})
   const picked=reading==='io'||reading==='ai' ? sessions[reading] : null
   const effectiveQuery=[query,reading==='ai' && provider ? `provider:${provider}` : '',picked ? `source:${picked.token}` : ''].filter(Boolean).join(' ')
@@ -174,9 +182,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       </div>
       {(reading==='io'||reading==='ai') && <div className="flex flex-wrap gap-2 pb-2">
         {reading==='ai' && <select aria-label={t('workspace.provider')} value={provider} onChange={e=>{setProvider(e.target.value);setSessions(prev=>({...prev,ai:null}))}} className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs">
-          <option value="">{t('workspace.allProviders')}</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option>
+          <option value="">{t('workspace.allProviders')}</option>{providerOptions.map(id=><option key={id} value={id}>{agentSourceName(id)}</option>)}
         </select>}
-        <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} value={sessions[reading]} onChange={session=>setSessions(prev=>({...prev,[reading]:session}))} />
+        <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} onSources={reading==='ai'?setAiSources:undefined} value={sessions[reading]} onChange={session=>setSessions(prev=>({...prev,[reading]:session}))} />
       </div>}
     </div>
     {/* The results below keep a scrollbar gutter; this keeps the same one. */}
