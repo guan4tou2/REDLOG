@@ -31,6 +31,10 @@ $script:_RedLogSpoolCap  = 5000     # protects against a runaway loop while RedL
 # PowerShell command twice. A built-in pane keeps the id the app gave it.
 $script:_RedLogSessionId = if ($env:REDLOG_TERMINAL_ID) { $env:REDLOG_TERMINAL_ID } else { "ps-$PID-$([guid]::NewGuid().ToString('N'))" }
 
+# Set once the rest of this file has loaded. `redlog status` is defined before
+# the early return below, so it can tell a terminal whose hook never loaded.
+$script:_RedLogHookLoaded = $false
+
 function _RedLogNewCommandId { [guid]::NewGuid().ToString('N') }
 
 function _RedLogTerminalAllowed {
@@ -42,10 +46,134 @@ function _RedLogTerminalAllowed {
     return $wanted -ceq 'all'
 }
 
+# `redlog status`: is this terminal being recorded? Asked of the running RedLog
+# (`/api/health`, then `/api/recording`), here and nowhere else: nothing on the
+# per-command path asks. Same lines as the POSIX adapters
+# (specs/052-terminal-auto-capture/contracts/shell-commands.md); PowerShell has
+# no per-terminal switch and no mode, so the line carries the project an event
+# sent now would go to, and this terminal's id.
+function _RedLogStatus {
+    $sep = " $([char]0x00B7) "
+    $project = '(none)'
+    try {
+        $ident = Get-Content (Join-Path $script:_RedLogDir 'active-identity.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+        if ($ident.engagementId) { $project = [string]$ident.engagementId }
+    } catch { }
+    $tail = "${sep}project ${project}${sep}terminal $($script:_RedLogSessionId)"
+    $dash = [char]0x2014
+
+    # Nothing is asked of RedLog for a terminal it is set not to record.
+    if (-not $script:_RedLogHookLoaded -or -not (_RedLogTerminalAllowed)) {
+        $wanted = ''
+        try { $wanted = [System.IO.File]::ReadAllText((Join-Path $script:_RedLogDir 'terminal-app')).Trim() } catch { }
+        if (-not $wanted -or $wanted -ceq 'all') {
+            # The setting changed after this shell opened: the hook did not load.
+            return @{ Recording = $false; Line = "this terminal is not recorded $dash RedLog was set to record only another terminal app when it opened; open a new terminal$tail" }
+        }
+        return @{ Recording = $false; Line = "this terminal is not recorded $dash RedLog is set to record only in $wanted$tail" }
+    }
+
+    $app = 'unreachable'
+    if ((Test-Path $script:_RedLogPortFile) -and (Test-Path $script:_RedLogTokenFile)) {
+        $port = ''
+        $token = ''
+        $health = $null
+        $answered = $false
+        # Only a failure of this request, or of reading the two files, is
+        # "not reachable". What follows reads an answer RedLog gave.
+        try {
+            $port  = (Get-Content $script:_RedLogPortFile  -Raw).Trim()
+            $token = (Get-Content $script:_RedLogTokenFile -Raw).Trim()
+            $health = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/health" -Method Get -TimeoutSec 2 -ErrorAction Stop
+            $answered = $true
+        } catch { }
+        if ($answered) {
+            # Only an answer that says so is read as recording or paused;
+            # anything else is "could not be read".
+            $app = 'unread'
+            $open = $null
+            try { $open = $health.projectOpen } catch { }
+            if ($open -is [bool] -and -not $open) {
+                $app = 'no-project'
+            } elseif ($open -is [bool] -and $open) {
+                # The token is only sent where there is a project to ask about.
+                try {
+                    $state = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/recording" -Method Get -Headers @{ 'Authorization' = "Bearer $token" } -TimeoutSec 2 -ErrorAction Stop
+                    $rec = $null
+                    try { $rec = $state.recording } catch { }
+                    if ($rec -is [bool]) { $app = if ($rec) { 'recording' } else { 'paused' } }
+                } catch { }
+            }
+        }
+    }
+    switch ($app) {
+        'recording'   { return @{ Recording = $true;  Line = "recording enabled$tail" } }
+        'paused'      { return @{ Recording = $false; Line = "recording paused$tail" } }
+        'no-project'  { return @{ Recording = $false; Line = "RedLog running, no project open$tail" } }
+        'unreachable' { return @{ Recording = $false; Line = "RedLog not reachable$tail" } }
+        default       { return @{ Recording = $false; Line = "RedLog running, recording state could not be read$tail" } }
+    }
+}
+
+# One name, as in the POSIX adapters. PowerShell has no exit status for a
+# function, so the answer is in $LASTEXITCODE: 0 only while this terminal's
+# commands are being recorded.
+function redlog {
+    param([string]$Sub = 'status')
+    if ($Sub -ne 'status') {
+        # A typo is not silently a no-op. stop, start, mode and class belong to
+        # the bash and zsh adapters; this one has only the question.
+        Write-Host 'usage: redlog status'
+        $global:LASTEXITCODE = 2
+        return
+    }
+    $answer = _RedLogStatus
+    Write-Output $answer.Line
+    $global:LASTEXITCODE = if ($answer.Recording) { 0 } else { 1 }
+}
+
 if (-not (_RedLogTerminalAllowed)) { return }
+# The rest of this file only loads in a terminal that is recorded.
+$script:_RedLogHookLoaded = $true
 
 function _RedLogIsRunning {
     (Test-Path $script:_RedLogPortFile) -and (Test-Path $script:_RedLogTokenFile)
+}
+
+# Why the last event was neither delivered nor kept: 'unreachable' (nothing
+# answered) or 'no-project' (RedLog answered with an HTTP error, which with no
+# identity on disk is the 503 it gives while no project is open). Empty when it
+# was delivered or spooled. The prompt says it once per reason.
+$script:_RedLogUnsaved    = ''
+$script:_RedLogToldReason = ''
+
+function _RedLogHasProject {
+    $identFile = Join-Path $script:_RedLogDir 'active-identity.json'
+    (Test-Path $identFile) -and (Select-String -Path $identFile -Pattern '"engagementId"' -Quiet)
+}
+
+function _RedLogNoteUndelivered {
+    param([string]$Reason)
+    if (_RedLogHasProject) {
+        # Spooled for replay: not lost, nothing to say.
+        $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
+    } else {
+        $script:_RedLogUnsaved = $Reason
+    }
+}
+
+function _RedLogWarnUnsaved {
+    $reason = $script:_RedLogUnsaved
+    if (-not $reason) { return }
+    $script:_RedLogUnsaved = ''
+    # Once per reason: the same reason again is not said, a different one is.
+    if ($reason -eq $script:_RedLogToldReason) { return }
+    $script:_RedLogToldReason = $reason
+    if ($reason -eq 'no-project') {
+        Write-Host '[redlog] no project is open in RedLog; this terminal is not being recorded' -ForegroundColor DarkGray
+    } else {
+        Write-Host '[redlog] RedLog is not reachable; this terminal is not being recorded' -ForegroundColor DarkGray
+    }
 }
 
 # Build a 19-digit padded timestamp (nanoseconds since Unix epoch, approximated
@@ -128,6 +256,7 @@ function _RedLogSendEvent {
 
     if (-not (_RedLogIsRunning)) {
         # No port/token → RedLog is closed. Spool for later drain.
+        _RedLogNoteUndelivered 'unreachable'
         _RedLogSpoolPayload -Json $body
         return
     }
@@ -145,8 +274,13 @@ function _RedLogSendEvent {
         # cost only shows up when the port is stale, which is exactly the
         # case we want to spool for.
         Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -TimeoutSec 2 -ErrorAction Stop | Out-Null
+        $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
     } catch {
         # POST failed (RedLog stopped, port stale, network hiccup) → spool.
+        # An HTTP status means RedLog answered; no response at all means it did not.
+        $answered = $false
+        try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
+        _RedLogNoteUndelivered $(if ($answered) { 'no-project' } else { 'unreachable' })
         _RedLogSpoolPayload -Json $body
     }
 }
@@ -214,6 +348,8 @@ function prompt {
             source_timestamp = $endedAt
             command_id = $commandId
         }
+        # Said once per reason, after the command's own output.
+        _RedLogWarnUnsaved
         $script:_RedLogLastId = $entry.Id
     }
 

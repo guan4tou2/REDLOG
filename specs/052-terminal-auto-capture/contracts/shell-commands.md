@@ -38,6 +38,12 @@ is recording, and it is still not a delivery acknowledgement. The status is the
 same under the caller's `set -e` / `ERR_RETURN`. Start reports the resulting state, including a refusal after a project
 switch, and must not emit `capture_resumed` when the terminal stayed stopped.
 
+The PowerShell adapter defines `redlog` with `status` only. It prints the same
+line heads. It has no per-terminal switch and no mode, so its line carries the
+project an event sent now would go to and the terminal id. The answer is in
+`$LASTEXITCODE`: 0 only while the terminal is recorded. Any other subcommand
+exits 2 and prints `usage: redlog status`.
+
 **Install / uninstall** are not shell commands. They are RedLog actions:
 
 - from the capture card's `terminal` row, which already says "your own terminal
