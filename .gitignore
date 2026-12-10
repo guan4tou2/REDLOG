@@ -18,3 +18,9 @@ Microsoft/
 
 # electron-vite bundles its ESM config here while evaluating build identity.
 /electron.vite.config.[0-9]*.mjs
+
+# Left in the checkout root by tools run from it, not by RedLog: a proxy
+# tool's traffic database, which may hold captured content, and another
+# assistant's notes. Ignored so neither is committed by accident.
+/mitm_mcp_traffic.db
+/.workbuddy-ai/
