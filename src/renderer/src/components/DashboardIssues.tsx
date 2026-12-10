@@ -101,28 +101,42 @@ function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string)
   )
 }
 
+/** One tier under the words the status bar prints for it. The label is the
+ *  status bar's own string, count included, so the two places cannot drift
+ *  into two names or two numbers for one list (ruling 63, 2026-12-10: the
+ *  panel was headed "Needs action 2" over what the bar called "Needs
+ *  attention 1 · Pending 1"). */
+function IssueTierList({ tier, issues, onNavigate }: { tier: Issue['tier']; issues: Issue[]; onNavigate: (v: string) => void }): JSX.Element | null {
+  const { t } = useI18n()
+  if (issues.length === 0) return null
+  return (
+    <div data-testid={`dashboard-issues-${tier}`}>
+      <SectionLabel className="tracking-[0.15em] mb-3">
+        {t(tier === 'attention' ? 'issues.attention' : 'issues.pending', { count: issues.length })}
+      </SectionLabel>
+      <div className="rounded-lg bg-redlog-surface border border-redlog-border shadow-card overflow-hidden">
+        {/* Already oldest-first within the tier: snapshotIssues sorts, and
+            doing it again here would be a second opinion about priority. */}
+        {issues.map((i) => <IssueRow key={i.id} issue={i} onNavigate={onNavigate} />)}
+      </div>
+    </div>
+  )
+}
+
 /** The conditions currently true, or nothing at all. An empty "all clear"
  *  panel is a box that is right 95% of the time and therefore stops being
  *  read on the day it is not. */
 export function DashboardIssues({ onNavigate }: { onNavigate: (v: string) => void }): JSX.Element | null {
   const issues = useIssues()
-  const { t } = useI18n()
   // `since` is printed as an age, so it has to be re-rendered to stay true.
   // Half a minute, because the coarsest thing it prints is minutes.
   useTick(30_000)
   if (issues.length === 0) return null
 
   return (
-    <section data-testid="dashboard-issues">
-      <SectionLabel className="tracking-[0.15em] mb-3 flex items-center gap-2">
-        {t('issues.needsActionTitle')}
-        <span data-testid="dashboard-issues-count" className="rounded border border-redlog-border bg-redlog-elevated px-1.5 font-mono text-xs tabular-nums text-redlog-text-faint">{issues.length}</span>
-      </SectionLabel>
-      <div className="rounded-lg bg-redlog-surface border border-redlog-border shadow-card overflow-hidden">
-        {/* Already attention-first, oldest-first: snapshotIssues sorts, and
-            doing it again here would be a second opinion about priority. */}
-        {issues.map((i) => <IssueRow key={i.id} issue={i} onNavigate={onNavigate} />)}
-      </div>
+    <section data-testid="dashboard-issues" className="space-y-section">
+      <IssueTierList tier="attention" issues={issues.filter((i) => i.tier === 'attention')} onNavigate={onNavigate} />
+      <IssueTierList tier="pending" issues={issues.filter((i) => i.tier === 'pending')} onNavigate={onNavigate} />
     </section>
   )
 }

@@ -923,7 +923,6 @@
   "issues.integrityDetail": "Verify the record on the Evidence page.",
   "issues.ipLookupDetail": "The external IP could not be read, so the IP status is unknown; the local address and relay detection are unaffected.",
   "issues.lasting": "For {{duration}}",
-  "issues.needsActionTitle": "Needs action",
   "issues.pending": "Pending {{count}}",
   "issues.scopeUnknown": "Scope state could not be read",
   "issues.scopeUnknownDetail": "RedLog cannot tell whether a target is in scope, so nothing is shown as in scope while this lasts.",
