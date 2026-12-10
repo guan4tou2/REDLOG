@@ -392,12 +392,16 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
             onClick={handleRecordingClick}
             aria-haspopup={recording === true ? 'dialog' : undefined}
             aria-expanded={recording === true ? popoverOpen : undefined}
-            className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${narrow ? 'flex-1 overflow-hidden' : ''}`}
+            className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors overflow-hidden ${narrow ? 'flex-1' : ''}`}
             title={tooltip}
             aria-label={tooltip}
           >
             <span className={`w-1.5 h-1.5 rounded-full ${dotColor}`} />
-            <span className={`${labelColor} ${narrow ? 'min-w-0 truncate' : ''}`} title={tooltip}>{
+            {/* The label gives way at every width, not only the narrow one.
+                This item is the one the row squeezes, and a label that did
+                not truncate was drawn over the IP state beside it: at
+                800px, "Waiting for events…" is long enough to do it. */}
+            <span className={`${labelColor} min-w-0 truncate`} title={tooltip}>{
               recording === null ? t('overlay.recUnknown') : !recording
                 ? pauseWarn ? `${t('statusBar.paused')} ${pauseMins}m` : t('statusBar.paused')
               : !captureUnknown && (captureVerdict === 'dark' || (recording && !lastEventAt)) ? t('statusBar.captureWaiting')

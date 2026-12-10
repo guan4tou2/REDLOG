@@ -71,6 +71,24 @@ it('shows everything at a wide width', async () => {
   expect(visibleWord('statusbar-zone')).toMatch(/^(UTC|local \(UTC[+-]\d)/)
 })
 
+// At 800px the bar is not narrow (889 layout px), every item is drawn, and the
+// recording item is the one the row squeezes. Its label did not truncate at
+// this width, so "Waiting for events…" was drawn over the IP state beside it.
+// jsdom has no layout: this pins that the label can give way at a wide width
+// too. Whether the row then fits is a real-window check.
+it('lets the recording label truncate at a wide width as well', async () => {
+  width(800)
+  render(<I18nProvider><StatusBar /></I18nProvider>)
+  const item = screen.getByTestId('status-bar-recording')
+  await waitFor(() => expect(item.getAttribute('data-recording')).toBe('on'))
+  expect(screen.getByTestId('status-bar').getAttribute('data-narrow')).toBe('false')
+  expect(item.className).toContain('overflow-hidden')
+  expect(item.className).toContain('min-w-0')
+  const label = item.querySelectorAll('span')[1]
+  expect(label.className).toContain('truncate')
+  expect(label.className).toContain('min-w-0')
+})
+
 // With rules set and nothing observed the chip used to read "SCOPE OK", while a
 // host unrelated to the scope (which produces no observation by default) could
 // be recorded and listed as out of scope on the Targets tab. The chip says what

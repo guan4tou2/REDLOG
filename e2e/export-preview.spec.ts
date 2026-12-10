@@ -130,6 +130,10 @@ test.describe.serial('approved export plan', () => {
 
   test('keeps a failed write visible and retries the selection without losing source evidence', async () => {
     test.skip(process.platform === 'win32', 'This case uses POSIX directory permissions; Windows ACL acceptance is separate')
+    // root writes through a 0555 directory, so the write this case needs to
+    // fail succeeds: in a container run as root it reported a defect that
+    // was not there.
+    test.skip(process.getuid?.() === 0, 'root ignores directory permissions, so the write cannot be made to fail this way')
     const project = await page.evaluate(async () => {
       const active = await window.redlog.project.active()
       return (await window.redlog.project.list()).find(p => p.id === active?.id)!
