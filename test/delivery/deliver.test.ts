@@ -717,6 +717,41 @@ describe('"include out of scope this time" (FR-031 as amended by S19)', () => {
   })
 })
 
+describe('`localInScope` counts delivered in-scope rows on this machine’s own addresses (D39)', () => {
+  const LOCAL_SCOPE: ScopePolicy = { targets: ['127.0.0.1', IN], excludeTargets: [] }
+
+  it('counts the loopback rows that scope lists, and not the other in-scope rows', () => {
+    const rows = [
+      shellRow('lo1', '127.0.0.1'),
+      shellRow('lo2', '127.0.0.1', { command: 'curl localhost:8080' }),
+      shellRow('remote1', IN)
+    ]
+    const summary = summaryOf(drain({ rows, scope: LOCAL_SCOPE }))
+    expect(summary.delivered).toBe(3)
+    expect(summary.localInScope).toBe(2)
+  })
+
+  it('leaves the field out of the summary when there is no such row', () => {
+    const summary = summaryOf(drain({ rows: [shellRow('remote1', IN)], scope: LOCAL_SCOPE }))
+    expect('localInScope' in summary).toBe(false)
+  })
+
+  it('does not count a loopback row delivered by an answer or by this export', () => {
+    const answered = shellRow('ans1', '127.0.0.1')
+    const out = summaryOf(drain({
+      rows: [answered],
+      scope: SCOPED,
+      marks: [ids(1, 'deliver', 'answer', 'ans1')]
+    }))
+    expect(out.deliveredByDecision).toBe(1)
+    expect('localInScope' in out).toBe(false)
+
+    const included = summaryOf(drain({ rows: [shellRow('inc1', '127.0.0.1')], scope: SCOPED, includeOutOfScope: true }))
+    expect(included.includedOutOfScope).toBe(1)
+    expect('localInScope' in included).toBe(false)
+  })
+})
+
 // ── `snapshot` and `rows` are not the same list ────────────────────────────
 
 describe('`snapshot` is every row the answers can be reached through; `rows` is what leaves', () => {

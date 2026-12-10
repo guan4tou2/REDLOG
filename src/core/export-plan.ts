@@ -83,6 +83,8 @@ export interface ExportCounts {
   /** Delivered rows the operator said yes to: a `deliver` answer, or a rule
    *  (ruling 30). Disjoint from `inScope` and `includedOutOfScope`. */
   deliveredByDecision: number
+  /** Delivered in-scope rows whose target is this machine's own address (D39). Present only when above 0. */
+  localInScope?: number
   /** Rows withheld because nobody has answered for them yet. */
   unanswered: number
   /** Rows withheld because the operator excluded them. */

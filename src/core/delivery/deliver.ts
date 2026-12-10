@@ -67,11 +67,11 @@
 //   is handed both.
 
 import type { EventTier } from '../db/event-types'
-import type { ScopePolicy } from '../scope-evaluator'
+import { isLocalTrafficTarget, scopeListsLocalTraffic, type ScopePolicy } from '../scope-evaluator'
 import type { ParsedMark } from './selectors'
 import { resolveRules, type DeliveryRules } from './rules'
 import { idListSha256 } from './record'
-import { resolveRecordedTargets } from './target'
+import { classifyTarget, resolveRecordedTargets } from './target'
 import { applyReplacements, type Replacements } from './transitional-mask'
 import { deliveryOf, resolveMarks, type DeliveryContext, type DeliveryRow, type DeliveryState, type MarkSummary } from './state'
 
@@ -130,6 +130,9 @@ export interface DeliverySummary {
    *  a rule (`rule`). Both tiers. Not in `in-scope`, and not in
    *  `includedOutOfScope`: the three are disjoint (ruling 30). */
   deliveredByDecision: number
+  /** Delivered rows that are in scope by judgement (`in-scope`) and whose target
+   *  is one of this machine's own addresses (D39). Present only when above 0. */
+  localInScope?: number
   redacted: number
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
   marks: MarkSummary
@@ -168,6 +171,7 @@ function summarise(
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>,
   includedOutOfScope: number,
   deliveredByDecision: number,
+  localInScope: number,
   redacted: number,
   marks: MarkSummary,
   deliveredIds: readonly string[],
@@ -185,6 +189,7 @@ function summarise(
     },
     includedOutOfScope,
     deliveredByDecision,
+    ...(localInScope > 0 ? { localInScope } : {}),
     redacted,
     tiers,
     marks,
@@ -219,6 +224,10 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
   const tiers = emptyTiers()
   let includedOutOfScope = 0
   let deliveredByDecision = 0
+  let localInScope = 0
+  // Asked once: with no local address in scope, no row below can be an in-scope
+  // local row, and the target of each delivered row is not resolved a second time.
+  const countLocal = scopeListsLocalTraffic(request.scope.targets)
   let redacted = 0
   // The two lists the record's digests are taken over. Ids, not rows: the rows
   // themselves are yielded and must not be held on to.
@@ -233,6 +242,10 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
       deliveredIds.push(row.id)
       if (state.reason === 'included-this-export') includedOutOfScope += 1
       else if (state.reason === 'answer' || state.reason === 'rule') deliveredByDecision += 1
+      if (countLocal && state.reason === 'in-scope') {
+        const relation = context.targetOf?.(row) ?? classifyTarget(row, context.scope)
+        if (relation.relation === 'in-scope' && isLocalTrafficTarget(relation.target)) localInScope += 1
+      }
       const masked = maskDeliveredRow(row, request.replacementsOf(row.id), request.redact)
       if (masked.changed) redacted += 1
       const item: DeliveredRow<R> = { kind: 'row', row: masked.row, reason: state.reason, redacted: masked.changed }
@@ -255,5 +268,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, deliveredByDecision, redacted, context.marks.summary, deliveredIds, stubIds)
+  yield summarise(tiers, includedOutOfScope, deliveredByDecision, localInScope, redacted, context.marks.summary, deliveredIds, stubIds)
 }
