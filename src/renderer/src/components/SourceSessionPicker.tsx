@@ -6,6 +6,7 @@ import { useReadState } from '../lib/readState'
 import { Button } from './Button'
 import { formatDateTime } from '../lib/time'
 import { isComposing } from '../lib/ime'
+import { agentSourceName } from '../lib/agentSourceName'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -15,16 +16,16 @@ function boundedQuery(text: string): string {
   return text.split(/\s+/).filter(Boolean).slice(0, 8).map(term => term.slice(0, 64)).join(' ')
 }
 
-const SOURCE_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' }
-
 /** Time, source and a stored-event count — what a person recognises a
  *  conversation by. The raw ids are the second line of an option, not this. */
 function sessionLabel(item: SourceSession, t: Translate): string {
-  return `${formatDateTime(item.lastAt)} · ${SOURCE_NAMES[item.source] ?? item.source} · ${t('targets.events', { count: item.eventCount })}`
+  return `${formatDateTime(item.lastAt)} · ${agentSourceName(item.source)} · ${t('targets.events', { count: item.eventCount })}`
 }
 
-export default function SourceSessionPicker({kind,provider,value,onChange}: {
+export default function SourceSessionPicker({kind,provider,value,onChange,onSources}: {
   kind:'agent'|'shell';provider?:string;value:SourceSession|null;onChange:(session:SourceSession|null)=>void
+  /** Told the sources that have a Session of `kind` in this project, each time a read answers. */
+  onSources?:(sources:string[])=>void
 }): JSX.Element {
   const {t}=useI18n()
   const ids=useId()
@@ -61,6 +62,12 @@ export default function SourceSessionPicker({kind,provider,value,onChange}: {
   }
   const page=loaded.state.value?.page
   const items=page?.items ?? []
+  // Only an answer for this kind counts: the value of the last read stays
+  // while the next one is in flight, and it may be the other kind's. A main
+  // process older than this field answers without it; then nothing is told.
+  const sources=loaded.state.phase==='loaded'&&loaded.state.value.request.kind===kind&&Array.isArray(page?.sources)?page.sources:null
+  const sourcesKey=sources?JSON.stringify(sources):null
+  useEffect(()=>{if(sources)onSources?.(sources)},[sourcesKey])
   useEffect(()=>{
     if(refreshSelection.current&&loaded.state.phase==='loaded'){
       refreshSelection.current=false

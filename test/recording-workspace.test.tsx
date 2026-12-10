@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import RecordingWorkspace from '../src/renderer/src/components/RecordingWorkspace'
 
@@ -11,7 +11,9 @@ vi.mock('../src/renderer/src/components/SearchPanel', async () => {
   return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd }: any) => <div data-testid="workspace-search" data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId}>{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
 })
 vi.mock('../src/renderer/src/components/TranscriptView', () => ({ default: ({ reading, externalQuery, active }: any) => <div data-testid={`workspace-${reading}`} data-active={active}><input aria-label={`position-${reading}`} defaultValue="" />{externalQuery}</div> }))
-vi.mock('../src/renderer/src/components/SourceSessionPicker', () => ({default: () => null}))
+// The stand-in keeps the props it was last given: the source menu is built from what the picker reports.
+const picker = vi.hoisted(() => ({ props: null as null | { kind: string; provider?: string; onSources?: (sources: string[]) => void } }))
+vi.mock('../src/renderer/src/components/SourceSessionPicker', () => ({default: (props: any) => { picker.props = props; return null }}))
 // The title row reads capture health for a failing source; null unless a test sets one.
 const capture = vi.hoisted(() => ({ health: null as unknown }))
 vi.mock('../src/renderer/src/lib/useCaptureHealth', () => ({ useCaptureHealthState: () => ({ health: capture.health, status: 'ok', lastOkAt: null, refresh: () => {} }) }))
@@ -19,7 +21,7 @@ vi.mock('../src/renderer/src/lib/useCaptureHealth', () => ({ useCaptureHealthSta
 const source = vi.hoisted(() => ({ agentType: null as string | null, set: (_: string | null) => {} }))
 vi.mock('../src/renderer/src/lib/FilterContext', () => ({ useSharedFilter: () => ({ filter: { agentType: source.agentType }, setAgentType: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
 beforeEach(() => { (window as any).redlog = { recording: { get: async () => true, onChange: () => () => {} } } })
-afterEach(() => { cleanup(); capture.health = null; source.agentType = null; source.set = () => {} })
+afterEach(() => { cleanup(); capture.health = null; source.agentType = null; source.set = () => {}; picker.props = null })
 
 describe('recording workspace', () => {
   it('opens a requested reader without losing its query or mounted reading position', async () => {
@@ -259,5 +261,42 @@ describe('recording workspace arrival from a Timeline event', () => {
     show({ externalQuery: arrival(1) })
     fireEvent.click(screen.getByTestId('stand-in-close-located'))
     expect(box().value).toBe('')
+  })
+})
+
+// Ruling 59 (2026-12-10): the menu named Claude Code and Codex in this file's
+// subject, so a third source could be read only under "all". It now lists the
+// sources the Session catalogue reports for this project.
+describe('recording workspace AI source menu (2026-12-10)', () => {
+  const options = (): string[] => Array.from(screen.getByRole('combobox', { name: 'AI source' }).querySelectorAll('option')).map((o) => `${o.value}=${o.textContent}`)
+  const openAi = (): void => {
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    fireEvent.click(screen.getByRole('tab', { name: 'AI conversations' }))
+  }
+
+  it('offers the sources the catalogue reports, a third one by its id, and none of its own', () => {
+    openAi()
+    expect(options()).toEqual(['=All AI sources'])
+    act(() => picker.props!.onSources!(['claude-code', 'codex', 'opencode']))
+    expect(options()).toEqual(['=All AI sources', 'claude-code=Claude Code', 'codex=Codex', 'opencode=opencode'])
+    act(() => picker.props!.onSources!(['opencode']))
+    expect(options()).toEqual(['=All AI sources', 'opencode=opencode'])
+  })
+
+  it('hands the chosen source to the picker and keeps it listed when a later answer leaves it out', () => {
+    openAi()
+    act(() => picker.props!.onSources!(['claude-code', 'opencode']))
+    fireEvent.change(screen.getByRole('combobox', { name: 'AI source' }), { target: { value: 'opencode' } })
+    expect(picker.props!.provider).toBe('opencode')
+    act(() => picker.props!.onSources!(['claude-code']))
+    expect(options()).toEqual(['=All AI sources', 'claude-code=Claude Code', 'opencode=opencode'])
+    expect(screen.getByRole('combobox', { name: 'AI source' })).toHaveProperty('value', 'opencode')
+  })
+
+  it('takes no sources from the command reading: its picker lists shells', () => {
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    expect(picker.props!.kind).toBe('shell')
+    expect(picker.props!.onSources).toBeUndefined()
   })
 })

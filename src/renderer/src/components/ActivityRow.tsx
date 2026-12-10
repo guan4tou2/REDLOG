@@ -5,6 +5,7 @@ import { eventTitle, type Translate } from '../lib/eventTitle'
 import { titleWithoutExit } from '../lib/timelineCard'
 import { listRow } from '../lib/listRow'
 import { agentTypeLabel } from '../lib/timelineDomain'
+import { agentSourceName } from '../lib/agentSourceName'
 import { formatTime } from '../lib/time'
 import { activityResultLabel } from '../lib/commandStatus'
 
@@ -32,9 +33,7 @@ function rowTitle(item: ActivitySummary, t: Translate): string {
 /** What an operator calls the source of an operation: a named provider, else the
  *  event type as the filter's own source list names it. */
 function sourceName(item: ActivitySummary, t: Translate): string {
-  if (item.provider === 'claude-code') return 'Claude Code'
-  if (item.provider === 'codex') return 'Codex'
-  return item.provider ?? agentTypeLabel(item.anchor.agentType, t)
+  return item.provider ? agentSourceName(item.provider) : agentTypeLabel(item.anchor.agentType, t)
 }
 
 /** Where a row is drawn decides which test ids its cells carry: the list's own,

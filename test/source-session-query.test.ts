@@ -76,3 +76,29 @@ it('refuses an unbounded query instead of cutting it', () => {
   expect(() => ids('a b c d e f g h')).not.toThrow()
   expect(() => querySourceSessions({ projectId: 'eng', kind: 'agent', query: 7 as unknown as string })).toThrow(/query/)
 })
+
+// Ruling 59 (2026-12-10): the AI source menu offers what the project holds,
+// so the catalogue names it. Narrowing the page must not narrow the menu.
+it('names every source of the kind in the project, whatever narrows the page', () => {
+  expect(querySourceSessions({ projectId: 'eng', kind: 'agent' }).sources).toEqual([])
+  say('a', 3_000, 'one', 'opencode')
+  say('b', 2_000, 'two', 'codex')
+  say('c', 1_000, 'three', 'claude-code')
+  say('d', 900, 'four', 'claude-code')
+  add('s', 500, { subtype: 'command_start', shell: 'zsh', terminalId: 't1', command: 'id' }, { type: 'shell' })
+  add('x', 400, { subtype: 'assistant_message', agent: 'elsewhere', session_id: 'other', full: 'x' }, { project: 'other-project' })
+  const all = ['claude-code', 'codex', 'opencode']
+  expect(querySourceSessions({ projectId: 'eng', kind: 'agent' }).sources).toEqual(all)
+  const narrowed = querySourceSessions({ projectId: 'eng', kind: 'agent', provider: 'codex' })
+  expect(narrowed.items.map(item => item.sessionId)).toEqual(['two'])
+  expect(narrowed.sources).toEqual(all)
+  // An empty page still answers: this is the case a join on the page would lose.
+  const none = querySourceSessions({ projectId: 'eng', kind: 'agent', query: 'nothing-like-this' })
+  expect([none.items, none.total, none.sources]).toEqual([[], 0, all])
+  const first = querySourceSessions({ projectId: 'eng', kind: 'agent', limit: 2 })
+  const second = querySourceSessions({ projectId: 'eng', kind: 'agent', limit: 2, cursor: first.nextCursor })
+  expect(first.items.map(item => item.sessionId)).toEqual(['one', 'two'])
+  expect(second.items.map(item => item.sessionId)).toEqual(['three', 'four'])
+  expect([first.sources, second.sources]).toEqual([all, all])
+  expect(querySourceSessions({ projectId: 'eng', kind: 'shell' }).sources).toEqual(['zsh'])
+})
