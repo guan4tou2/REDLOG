@@ -6,6 +6,7 @@ import { DEFAULT_BROWSER } from './browser-defaults'
 import { loadYamlDocument } from './yaml-document'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { CONFIG_INVALID_TAG } from './config-invalid'
+import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
 import type { DeliveryRule } from './delivery/rules'
 
 export interface VpnAdapter {
@@ -221,8 +222,6 @@ export interface RedLogConfig {
     }
   }
 }
-
-const LOCAL_TRAFFIC_RULES: readonly string[] = Object.freeze(['127.0.0.0/8', '::1', 'localhost'])
 
 export const DEFAULT_CONFIG: RedLogConfig = {
   engagement: {

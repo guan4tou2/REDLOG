@@ -154,6 +154,22 @@ export function matchPattern(subject: string, pattern: string): boolean {
   return !p.includes('/') && ipv6ToBigInt(p) === 1n
 }
 
+/** The addresses RedLog treats as this machine's own traffic by default. */
+export const LOCAL_TRAFFIC_RULES: readonly string[] = Object.freeze(['127.0.0.0/8', '::1', 'localhost'])
+
+/** True when `subject` is one of this machine's own addresses (`LOCAL_TRAFFIC_RULES`). */
+export function isLocalTrafficTarget(subject: string | null | undefined): boolean {
+  return !!subject && LOCAL_TRAFFIC_RULES.some(rule => matchPattern(subject, rule))
+}
+
+/** True when one of these scope entries can match one of this machine's own
+ *  addresses: it names one, or it is a range that holds one. A scope without
+ *  such an entry has no in-scope local row, so a caller counting them can skip
+ *  the question for every row. */
+export function scopeListsLocalTraffic(targets: readonly string[]): boolean {
+  return targets.some(entry => normalizePattern(entry).startsWith('127.') || matchPattern('127.0.0.1', entry))
+}
+
 // ─── Adjacency ──────────────────────────────────────────────────────────────
 //
 // Beyond in/out, a target can sit next to scope: the same /24 as an in-scope

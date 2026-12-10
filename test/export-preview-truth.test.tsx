@@ -241,6 +241,14 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
   })
 
+  it('shows how many in-scope rows are local addresses only when there are some (D39)', async () => {
+    await draw(plan({ counts: { ...plan().counts, localInScope: 3 } }))
+    expect(screen.getByTestId('export-inclusion-localInScope').textContent).toBe('3')
+    cleanup()
+    await draw(plan())
+    expect(screen.queryByTestId('export-inclusion-localInScope')).toBeNull()
+  })
+
   it('has no masking vocabulary left', async () => {
     await draw(plan())
     expect(screen.getByRole('dialog').textContent).not.toMatch(/masked|masking|No target|Dropped/i)

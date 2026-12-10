@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyScope, classifyScopeFaces, evaluateScope, hostGroupOf, matchPattern, normalizeSubject } from '../src/core/scope-evaluator'
+import { classifyScope, classifyScopeFaces, evaluateScope, hostGroupOf, isLocalTrafficTarget, matchPattern, normalizeSubject, scopeListsLocalTraffic } from '../src/core/scope-evaluator'
 
 describe('normalizeSubject', () => {
   it('lowercases', () => {
@@ -417,5 +417,42 @@ describe('name and address scope decisions (Spec 077 D17)', () => {
       .toEqual({ status: 'unknown' })
     expect(classifyScopeFaces('excluded.example', '203.0.113.2', { targets: [], excludeTargets: policy.excludeTargets }))
       .toEqual({ status: 'no-scope' })
+  })
+})
+
+describe('isLocalTrafficTarget', () => {
+  it.each(['127.0.0.1', '127.5.6.7', '::1', 'localhost'])('%s is this machine', (subject) => {
+    expect(isLocalTrafficTarget(subject)).toBe(true)
+  })
+
+  it.each(['10.0.0.5', 'example.com', '', null, undefined])('%s is not', (subject) => {
+    expect(isLocalTrafficTarget(subject)).toBe(false)
+  })
+})
+
+describe('scopeListsLocalTraffic', () => {
+  it.each([
+    ['127.0.0.1'], ['localhost'], ['::1'], ['127.0.0.0/8'], ['127.5.0.0/16'], ['127.9.9.9'], ['0.0.0.0/0'], ['LOCALHOST']
+  ])('%s can match this machine', (entry) => {
+    expect(scopeListsLocalTraffic(['10.0.0.5', entry])).toBe(true)
+  })
+
+  it.each([['10.0.0.0/8'], ['example.com'], ['*.example.com'], ['192.168.1.1'], ['2001:db8::/32']])('%s cannot', (entry) => {
+    expect(scopeListsLocalTraffic([entry])).toBe(false)
+  })
+
+  it('is false for an empty scope', () => {
+    expect(scopeListsLocalTraffic([])).toBe(false)
+  })
+
+  // The shortcut in `deliver` rests on this: a subject that is local and in
+  // scope implies an entry this function accepts.
+  it('accepts every scope in which a local subject is in scope', () => {
+    const subjects = ['127.0.0.1', '127.5.6.7', '::1', 'localhost']
+    const scopes = [['127.0.0.1'], ['localhost'], ['::1'], ['127.0.0.0/8'], ['127.5.6.7'], ['127.5.0.0/16'], ['0.0.0.0/0'], ['::/0'], ['10.0.0.5']]
+    for (const targets of scopes) {
+      const anyLocalInScope = subjects.some(s => evaluateScope(s, { targets, excludeTargets: [] }).status === 'in-scope')
+      if (anyLocalInScope) expect(scopeListsLocalTraffic(targets), targets.join()).toBe(true)
+    }
   })
 })

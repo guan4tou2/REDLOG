@@ -62,6 +62,7 @@ interface ResolvedExportPlan extends ExportPlanScopeFile {
     outOfScope: number
     includedOutOfScope: number
     deliveredByDecision: number
+    localInScope?: number
     unanswered: number
     operatorExcluded: number
     cleared: number

@@ -210,4 +210,25 @@ describe('the plan asks deliver() about every selected row', () => {
     expect(open.counts).toMatchObject({ examined: 3, inScope: 1, outOfScope: 1, includedOutOfScope: 1, unanswered: 1, included: 2 })
     expect([...open.selectedEventIds]).toEqual(['row-in', 'row-out'])
   })
+
+  // D39: a scope entry covers every port on its host. With 127.0.0.1 in scope a
+  // forwarded port and an unrelated local service are both delivered, and the
+  // plan says how many of its in-scope rows are this machine's own.
+  it('counts the in-scope rows on a local address, and leaves the count out when there are none', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-plan-local-'))
+    initDB(dir)
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - in.test', '    - 127.0.0.1'].join('\n'))
+    addExportEvent('events', 'row-in', 1000, { targetId: 'in.test', data: { _ingest: { target_via: 'explicit' } } })
+    addExportEvent('events', 'row-forward', 1001, { targetId: '127.0.0.1', data: { _ingest: { target_via: 'explicit' } } })
+    addExportEvent('events', 'row-other', 1002, { targetId: 'localhost', data: { _ingest: { target_via: 'explicit' } } })
+    const project = { id: 'eng-1', name: 'plan', path: dir, createdAt: 1, lastOpened: 1 } as never
+
+    const listed = buildExportPlan(project, { format: 'json' })
+    expect(listed.counts).toMatchObject({ examined: 3, included: 3, inScope: 3, localInScope: 2 })
+
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - in.test'].join('\n'))
+    const unlisted = buildExportPlan(project, { format: 'json' })
+    expect(unlisted.counts.inScope).toBe(1)
+    expect('localInScope' in unlisted.counts).toBe(false)
+  })
 })
