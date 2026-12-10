@@ -158,7 +158,7 @@
 5. 危險操作分三級：可逆→直接執行 + Toast 附復原；不可逆→對話框 + 勾選框；影響證據鏈→輸入專案名確認 + 列出具體後果
 6. 全中文介面，技術詞白名單：`IP · CIDR · SHA-256 · JWT · DNS · HTTP · mitmproxy · MCP · OpenTimestamps · CDP · WSL · hook · token · shell`。固定譯名：Loot→戰利品、Scope→範圍、Marker→標記、**Bookmark→書籤**、Pivot→中繼跳板、Transcript→逐字稿、Anchor→錨定、Chain→證據鏈
    > ▲ **2026-12-10 分歧（裁定 87）**：app 有 `en` 與 `zh-TW` 兩個語系。預設跟著系統語言（中文系統顯示繁體中文，其餘顯示英文），
-   > 可在設定的「一般」頁切換。「全中文」、技術詞白名單與固定譯名適用於 `zh-TW` 語系；`test/i18n-terminology.test.ts` 只檢查那一份。
+   > 可在設定的「外觀與語言」頁切換。「全中文」、技術詞白名單與固定譯名適用於 `zh-TW` 語系；`test/i18n-terminology.test.ts` 只檢查那一份。
    > 每個字串兩個語系檔都要有（`test/i18n-keys.test.ts`）。兩個語系在 repo 搬遷（2026-12-09）之前就已存在，加入它的 commit 不在現在的歷史裡。
 7. 符合 macOS 慣例：設定為單欄(頁面清單,點進去有「← 返回設定」;#590 取代原本的左清單 + 右內容)；⌘. 暫停、⌘K 命令面板、⌘F 頁內搜尋、Esc 逐層退出；破壞性動作在對話框右下（Windows 自動對調）；tooltip 不得是唯一的資訊來源
 8. 可及性硬門檻：文字 ≥4.5:1、非文字狀態元素 ≥3:1、focus 環處處可見、`prefers-reduced-motion` 保留
