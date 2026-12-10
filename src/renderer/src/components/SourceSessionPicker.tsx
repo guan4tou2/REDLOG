@@ -66,8 +66,8 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
   // while the next one is in flight, and it may be the other kind's. A main
   // process older than this field answers without it; then nothing is told.
   const sources=loaded.state.phase==='loaded'&&loaded.state.value.request.kind===kind&&Array.isArray(page?.sources)?page.sources:null
-  const sourcesKey=sources?JSON.stringify(sources):null
-  useEffect(()=>{if(sources)onSources?.(sources)},[sourcesKey])
+  // Keyed on the array each answer brings: one report per read.
+  useEffect(()=>{if(sources)onSources?.(sources)},[sources])
   useEffect(()=>{
     if(refreshSelection.current&&loaded.state.phase==='loaded'){
       refreshSelection.current=false
