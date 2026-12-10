@@ -8,8 +8,9 @@ const http = require('http')
 const os = require('os')
 
 // A checkout and an npm install keep package.json one level up. An installed
-// RedLog ships a copy beside this file instead (electron-builder.yml), because
-// the app's own package.json is inside app.asar, which plain Node cannot read.
+// RedLog ships one beside this file instead, written at build time
+// (scripts/build-cli-manifest.mjs), because the app's own package.json is
+// inside app.asar, which plain Node cannot read.
 let VERSION = 'dev'
 for (const manifest of ['../package.json', './package.json']) {
   try { VERSION = require(manifest).version; break } catch { /* try the next place */ }

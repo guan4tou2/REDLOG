@@ -1229,7 +1229,7 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 
 ### 做了什麼
 
-- `electron-builder.yml` 的 `extraResources` 多兩項：整個 `cli/` 放到 `<resources>/cli/`，`package.json` 另放一份到 `<resources>/cli/package.json`。
+- `electron-builder.yml` 的 `extraResources` 多兩項：整個 `cli/` 放到 `<resources>/cli/`，建置時另寫的一份 `package.json`（`scripts/build-cli-manifest.mjs`，只有名稱與版本）放到 `<resources>/cli/package.json`。
 - CLI 的版本原本只從上一層的 `package.json` 讀。安裝版的那一層沒有這個檔（app 自己的在 `app.asar` 裡，一般的 Node 讀不到），所以安裝後它會自稱 `vdev`。現在找不到上一層時讀旁邊那一份。
 - 設定的「關於」頁在版本下面多一組「命令列工具」：一行可以選取的指令 `node "<安裝路徑>" help`，以及一句說明（用這台機器自己的 Node.js 執行；從 `~/.redlog` 讀 API 埠號與 token；RedLog 開著時才連得上）。路徑由主程序回報；這個建置沒有 CLI 時整組不畫。
 - `scripts/verify-packaged-resources.mjs` 把兩個檔列為必要，並實際執行一次安裝位置上的 `help`，比對它印出的版本與這個建置的版本。
@@ -1241,6 +1241,8 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 - 設定頁只印 `help` 這一行，沒有列出十六個子指令：`help` 自己會列。
 - 沒有把 CLI 放進 `PATH`，也沒有建立捷徑或別名：那要改操作者的 shell 設定檔，D38 沒有說。
 - 位置解析與證據包驗證器共用一個函式（`src/core/shipped-file.ts`），驗證器的行為沒有變。
+
+- 第一版直接把根目錄的 `package.json` 列進 `extraResources`。electron-builder 會把列在那裡的檔案從 `app.asar` 拿掉，兩個安裝冒煙都停在「`package.json` was not found in this archive」。本機的測試與 gate 都看不到這一點，是 CI 打包時才出現的。改成建置時另寫一份之後才通過，並加了一條測試守著「`extraResources` 不得列根目錄的 `package.json`」。
 
 ### 沒有驗證的
 
