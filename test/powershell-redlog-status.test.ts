@@ -1,0 +1,257 @@
+import { beforeEach, afterEach, expect } from 'vitest'
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { requires } from './helpers/requires'
+
+// Two behaviours of the PowerShell hook that the bash and zsh adapters already had:
+//
+//  1. `redlog status` asks the running RedLog (`/api/health`, then
+//     `/api/recording`) and answers with the same line heads, exit 0 only while
+//     this terminal is recorded (the answer is in `$LASTEXITCODE`).
+//  2. An event that was dropped, neither delivered nor spooled because no
+//     project is open, is said once per reason at the next prompt.
+//
+// They run where `pwsh` exists (CI has it on Linux, macOS and Windows; Windows
+// PowerShell 5.1 as well where installed) and skip elsewhere. Assertions use
+// ASCII fragments only: the console code page mangles the middle dot and the
+// em dash the lines carry.
+
+const HOOK = path.resolve(__dirname, '..', 'hooks', 'shell-hook.ps1')
+
+const pwsh = requires('pwsh')
+const shells = pwsh.ok
+  ? ['pwsh', 'powershell'].filter((exe) => spawnSync(exe, ['-NoProfile', '-Command', 'exit 0'], { stdio: 'ignore' }).status === 0)
+  : ['pwsh']
+
+interface App { projectOpen: boolean; recording: boolean; refuseToken?: boolean; recordingBody?: string }
+
+function serve(app: App): Promise<{ port: number; close: () => void; paths: string[] }> {
+  const paths: string[] = []
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      paths.push(`${req.method} ${req.url} auth=${req.headers.authorization ?? ''}`)
+      res.setHeader('Content-Type', 'application/json')
+      if (req.url === '/api/health') { res.end(JSON.stringify({ ok: true, version: 'test', projectOpen: app.projectOpen })); return }
+      if (req.url === '/api/recording' && req.headers.authorization === 'Bearer tok' && !app.refuseToken) {
+        res.end(app.recordingBody ?? JSON.stringify({ recording: app.recording })); return
+      }
+      if (req.url === '/api/recording') { res.statusCode = 401; res.end('{}'); return }
+      res.statusCode = 404; res.end('{}')
+    })
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ port: (server.address() as { port: number }).port, close: () => server.close(), paths })
+    })
+  })
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const s = http.createServer()
+    s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)) })
+  })
+}
+
+/** An app whose `/api/events` answer is read from a file on every request. */
+function serveEvents(modeFile: string): Promise<{ port: number; close: () => void }> {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        let mode = 'ok'
+        try { mode = fs.readFileSync(modeFile, 'utf8').trim() } catch { /* keep ok */ }
+        if (mode === 'reset') { req.socket.destroy(); return }
+        res.setHeader('Content-Type', 'application/json')
+        if (mode === '503') { res.statusCode = 503; res.end(JSON.stringify({ error: 'No project open' })); return }
+        res.end(JSON.stringify({ ok: true }))
+      })
+    })
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ port: (server.address() as { port: number }).port, close: () => server.close() })
+    })
+  })
+}
+
+function makeHome(opts: { port?: number | null; identity?: boolean; terminalApp?: string }): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psstatus-'))
+  const dir = path.join(home, '.redlog')
+  fs.mkdirSync(dir, { recursive: true })
+  if (opts.identity !== false) {
+    fs.writeFileSync(path.join(dir, 'active-identity.json'), JSON.stringify({ engagementId: 'status-project', operatorId: 'status-operator' }))
+  }
+  if (opts.port != null) {
+    fs.writeFileSync(path.join(dir, 'api-port'), String(opts.port))
+    fs.writeFileSync(path.join(dir, 'api-token'), 'tok')
+  }
+  if (opts.terminalApp) fs.writeFileSync(path.join(dir, 'terminal-app'), opts.terminalApp)
+  return home
+}
+
+function collect(exe: string, args: string[], home: string, env: Record<string, string>, stdin?: string[]): Promise<string> {
+  const child = spawn(exe, args, {
+    env: { ...process.env, USERPROFILE: home, HOME: home, ...env },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  let out = ''
+  child.stdout.on('data', (d: Buffer) => { out += d.toString('utf8') })
+  child.stderr.on('data', (d: Buffer) => { out += d.toString('utf8') })
+  const closed = new Promise<void>((resolve) => child.on('close', () => resolve()))
+  for (const c of stdin ?? []) child.stdin.write(`${c}\n`)
+  child.stdin.end()
+  return closed.then(() => out)
+}
+
+async function status(exe: string, home: string, sub = 'status'): Promise<{ out: string; rc: number }> {
+  const command = `. '${HOOK}'; redlog ${sub}; Write-Output "rc=$LASTEXITCODE"`
+  const out = await collect(exe, ['-NoLogo', '-NoProfile', '-Command', command], home, {})
+  return { out, rc: Number(/rc=(\d+)/.exec(out)?.[1] ?? NaN) }
+}
+
+async function typed(exe: string, home: string, commands: string[], env: Record<string, string>): Promise<string> {
+  return collect(exe, ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `. '${HOOK}'`], home, env, commands)
+}
+
+pwsh.describe.each(shells)('%s redlog status', (ps) => {
+  let home = ''
+  let close: (() => void) | null = null
+  beforeEach(() => { home = ''; close = null })
+  afterEach(() => {
+    close?.()
+    if (home) fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  pwsh.it('recording: says so, with the project, exit 0', async () => {
+    const app = await serve({ projectOpen: true, recording: true })
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await status(ps, home)
+    expect(r.out).toContain('recording enabled')
+    expect(r.out).toContain('project status-project')
+    expect(r.rc, r.out).toBe(0)
+    expect(app.paths).toContain('GET /api/recording auth=Bearer tok')
+  }, 60_000)
+
+  pwsh.it('paused: says so, exit non-zero', async () => {
+    const app = await serve({ projectOpen: true, recording: false })
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await status(ps, home)
+    expect(r.out).toContain('recording paused')
+    expect(r.out).not.toContain('recording enabled')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('no project open: says so and does not ask /api/recording', async () => {
+    const app = await serve({ projectOpen: false, recording: true })
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog running, no project open')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+    expect(app.paths.some((p) => p.includes('/api/recording'))).toBe(false)
+  }, 60_000)
+
+  pwsh.it('not reachable: nothing listens on the port the files name', async () => {
+    home = makeHome({ port: await freePort() })
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog not reachable')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('not reachable: no port file', async () => {
+    home = makeHome({})
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog not reachable')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('a refused token is "could not be read"', async () => {
+    const app = await serve({ projectOpen: true, recording: true, refuseToken: true })
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog running, recording state could not be read')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('an answer of another shape is "could not be read"', async () => {
+    const app = await serve({ projectOpen: true, recording: true, recordingBody: '{"state":"on"}' })
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog running, recording state could not be read')
+    expect(r.out).not.toContain('recording enabled')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('a machine set to record one terminal app: says so and asks RedLog nothing', async () => {
+    const app = await serve({ projectOpen: true, recording: true })
+    close = app.close
+    home = makeHome({ port: app.port, terminalApp: 'iTerm' })
+    const r = await status(ps, home)
+    expect(r.out).toContain('this terminal is not recorded')
+    expect(r.out).toContain('record only in iTerm')
+    expect(r.rc, r.out).toBeGreaterThan(0)
+    expect(app.paths).toEqual([])
+  }, 60_000)
+
+  pwsh.it('any other subcommand prints the usage and exits 2', async () => {
+    home = makeHome({})
+    const r = await status(ps, home, 'stop')
+    expect(r.out).toContain('usage: redlog status')
+    expect(r.rc, r.out).toBe(2)
+  }, 60_000)
+
+  pwsh.it('no identity file: the project reads (none)', async () => {
+    const app = await serve({ projectOpen: true, recording: true })
+    close = app.close
+    home = makeHome({ port: app.port, identity: false })
+    const r = await status(ps, home)
+    expect(r.out).toContain('project (none)')
+    expect(r.rc, r.out).toBe(0)
+  }, 60_000)
+})
+
+pwsh.describe.each(shells)('%s says once per reason that a command was not recorded', (ps) => {
+  let home = ''
+  let close: (() => void) | null = null
+  beforeEach(() => { home = ''; close = null })
+  afterEach(() => {
+    close?.()
+    if (home) fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  const reasons = (out: string): string[] => out.split(/\r?\n/).filter((l) => l.includes('not being recorded'))
+    .map((l) => (l.includes('no project is open in RedLog') ? 'no-project' : l.includes('RedLog is not reachable') ? 'unreachable' : l))
+
+  pwsh.it('says a reason once, again on a change, and again after a delivered event', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
+    const modeFile = path.join(dir, 'mode')
+    fs.writeFileSync(modeFile, '503')
+    const app = await serveEvents(modeFile)
+    close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    home = makeHome({ port: app.port, identity: false })
+    const set = (m: string): string => `Set-Content -Path $env:REDLOG_TEST_MODE -Value ${m}`
+    const out = await typed(ps, home, [
+      'Write-Output one', 'Write-Output two', set('reset'), 'Write-Output four', set('503'), set('ok'), set('503')
+    ], { REDLOG_TEST_MODE: modeFile })
+    expect(reasons(out), out).toEqual(['no-project', 'unreachable', 'no-project', 'no-project'])
+  }, 60_000)
+
+  pwsh.it('RedLog closed and no project: one line, however many commands', async () => {
+    home = makeHome({ identity: false })
+    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], {})
+    const said = out.split(/\r?\n/).filter((l) => l.includes('RedLog is not reachable; this terminal is not being recorded'))
+    expect(said, out).toHaveLength(1)
+  }, 60_000)
+
+  pwsh.it('RedLog closed with a project: the events are spooled and nothing is said', async () => {
+    home = makeHome({})
+    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], {})
+    expect(out).not.toContain('not being recorded')
+    const pending = path.join(home, '.redlog', 'pending')
+    expect(fs.existsSync(pending) && fs.readdirSync(pending).some((f) => f.endsWith('.json'))).toBe(true)
+  }, 60_000)
+})
