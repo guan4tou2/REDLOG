@@ -6,7 +6,7 @@
 
 ## 1. 協調者自己定的：切片 R1b 的規則定義
 
-切片 R1（純遮蔽引擎）在擁有者說「等綠再合併」、CI 九項全綠之後合併（#1050，`e79434b6`）。它只有三條規則；FR-050 其餘的規則只有名稱。協調者讀過 `src/core/secret-patterns.ts`、`src/core/credential-detector.ts`、`src/core/operator-pii.ts`、`src/core/redaction.ts` 與 `src/core/loot-detector.ts` 之後，把每一條寫成 [修訂 S51](../../specs/077-personal-content-and-delivery/spec.md)，十四點都是協調者定的，不是裁定。還沒有任何程式照它寫。
+切片 R1（純遮蔽引擎）在擁有者說「等綠再合併」、CI 九項全綠之後合併（#1050，`e79434b6`）。它只有三條規則；FR-050 其餘的規則只有名稱。協調者讀過 `src/core/secret-patterns.ts`、`src/core/credential-detector.ts`、`src/core/operator-pii.ts`、`src/core/redaction.ts` 與 `src/core/loot-detector.ts` 之後，把每一條寫成 [修訂 S51](../../../specs/077-personal-content-and-delivery/spec.md)，十四點都是協調者定的，不是裁定。還沒有任何程式照它寫。
 
 擁有者最可能想推翻的七點：
 
@@ -44,7 +44,7 @@ FR-050 把「本專案 loot 偵測到的值」列進交付的規則集。loot �
 
 涵蓋：跨列的 loot 值在交付時沿 loot 列的 `_causes` 回到來源列重算；不新增儲存；問題裡寫明的三種漏失（沒有來源列的文字、已關閉的規則、來源列已被清掉的值）。
 
-不涵蓋，是協調者定的（[修訂 S52](../../specs/077-personal-content-and-delivery/spec.md) 第 3、4 點）：讀整個專案的 loot 列而不只這次交付的；重算的文字照寫入時的組法。
+不涵蓋，是協調者定的（[修訂 S52](../../../specs/077-personal-content-and-delivery/spec.md) 第 3、4 點）：讀整個專案的 loot 列而不只這次交付的；重算的文字照寫入時的組法。
 
 不涵蓋，還沒有定（S52 第 5 點）：分塊寫入的輸出裡橫跨兩塊的值；沒有 `_causes` 的 loot 列；插件登記的 loot 樣式重算時跑不跑。這三項是協調者在裁定之後讀 `src/core/ingest.ts` 與 `src/core/loot-detector.ts` 時查到的，問的時候沒有告訴擁有者。第一項若最後列為漏失，就是在擁有者接受的三種之外多一種，R2 動工時要回來說。
 
@@ -62,7 +62,7 @@ R1b-1 裡動到現有模組的兩件（`fromUrlUserinfo` 的線性化、`literal
 
 ## 4. 協調者自己定的：切片 R1b-1b（引擎的文字規則）與獨立審查的發現
 
-R1b-1b 把修訂 S51 第 2 到 6 點與第 11 點寫成程式。這一段沒有擁有者的裁定；做法都記在 [修訂 S53](../../specs/077-personal-content-and-delivery/spec.md)。引擎仍沒有呼叫者，所以下面的問題沒有一個到過使用者手上。
+R1b-1b 把修訂 S51 第 2 到 6 點與第 11 點寫成程式。這一段沒有擁有者的裁定；做法都記在 [修訂 S53](../../../specs/077-personal-content-and-delivery/spec.md)。引擎仍沒有呼叫者，所以下面的問題沒有一個到過使用者手上。
 
 ### 獨立審查找到、合併前修掉的
 
@@ -95,7 +95,7 @@ R1b-1b 把修訂 S51 第 2 到 6 點與第 11 點寫成程式。這一段沒有�
 
 ## 5. 協調者自己定的：切片 R1b-2（`named`、`hex-key`、`pii`）與獨立審查的發現
 
-R1b-2 把修訂 S51 第 7 到 9 點寫成程式。這一段沒有擁有者的裁定；做法記在 [修訂 S54](../../specs/077-personal-content-and-delivery/spec.md)。引擎仍沒有呼叫者，所以下面的問題沒有一個到過使用者手上。
+R1b-2 把修訂 S51 第 7 到 9 點寫成程式。這一段沒有擁有者的裁定；做法記在 [修訂 S54](../../../specs/077-personal-content-and-delivery/spec.md)。引擎仍沒有呼叫者，所以下面的問題沒有一個到過使用者手上。
 
 ### 獨立審查找到、提交前修掉的
 
@@ -151,7 +151,7 @@ R1b-2 把修訂 S51 第 7 到 9 點寫成程式。這一段沒有擁有者的裁
 
 涵蓋：插件登記的字面項目在交付時算；插件登記的樣式項目在交付時不執行；問題裡寫明的代價（只有插件樣式認得的值原樣送出）。
 
-不涵蓋，是協調者定的（[修訂 S55](../../specs/077-personal-content-and-delivery/spec.md) 第 3 點）：怎麼判斷一個項目是樣式；只算交付當時啟用中的插件；合併由 R2 的呼叫者做。
+不涵蓋，是協調者定的（[修訂 S55](../../../specs/077-personal-content-and-delivery/spec.md) 第 3 點）：怎麼判斷一個項目是樣式；只算交付當時啟用中的插件；合併由 R2 的呼叫者做。
 
 不涵蓋，還沒有定：交付畫面要不要說明這個代價（R3）。
 
@@ -159,7 +159,7 @@ R1b-2 把修訂 S51 第 7 到 9 點寫成程式。這一段沒有擁有者的裁
 
 ### 背景
 
-引擎的 13 條規則都在 main 了（#1050、#1053、#1055、#1056），沒有呼叫者。R2 把它接到出口。動工前協調者讀程式核對了一個 scout 的報告，定了範圍與切片；R2a 由一個 Sonnet writer 寫，四輪；一個 Sonnet reviewer 做獨立審查。規格的落點是[修訂 S56](../../specs/077-personal-content-and-delivery/spec.md)。
+引擎的 13 條規則都在 main 了（#1050、#1053、#1055、#1056），沒有呼叫者。R2 把它接到出口。動工前協調者讀程式核對了一個 scout 的報告，定了範圍與切片；R2a 由一個 Sonnet writer 寫，四輪；一個 Sonnet reviewer 做獨立審查。規格的落點是[修訂 S56](../../../specs/077-personal-content-and-delivery/spec.md)。
 
 ### 定了什麼
 

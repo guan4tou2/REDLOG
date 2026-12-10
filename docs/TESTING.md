@@ -196,12 +196,14 @@ npx vitest run test/export-workflow-perf.test.ts --no-file-parallelism
 Add `REDLOG_PERF_MAX_STALL_MS=<ms>` to turn the longest stall into a pass/fail
 check. Pick the bound from a measured run on the same machine; a number from
 another machine says nothing. The fixture is synthetic, so this does not stand
-in for the original Windows workload tracked in #660. The smaller, always-on
+in for the original Windows workload tracked in
+[#19](https://github.com/guan4tou2/REDLOG/issues/19) (#660 in the repository before 2026-12-09). The smaller, always-on
 guard against a main-thread scan is `test/export-main-thread-stall.test.ts`.
 
 ## Races a test cannot reproduce
 
-Some loss only happens under load: #333 lost a short command's output in about
+Some loss only happens under load: #333 (a number from the repository before
+2026-12-09) lost a short command's output in about
 1% of runs with the CPU saturated, and never in an idle suite. Do not add a
 stress loop that passes when idle — it proves nothing and reads as coverage.
 Measure the rate with the real helper under load, find the mechanism, then pin

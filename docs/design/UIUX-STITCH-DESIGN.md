@@ -1,5 +1,9 @@
 # RedLog｜Stitch UI/UX 整合設計規格
 
+> **狀態**：draft  
+> **範圍**：跨頁設計決策與 React 整合契約；下方原有的說明欄保留  
+> **最後核對**：本次整理未重新核對（not re-verified in this pass）；內容是 2026-11-06 的快照
+
 > **文件定位**：跨頁設計決策與 React 整合契約（Design Specification），**不是**第二套 Design System、產品功能規格或完成驗收證明。  
 > **建議位置**：`docs/design/UIUX-STITCH-DESIGN.md`  
 > **文件狀態**：Draft — 設計決策彙整，可供實作拆分；各頁正式驗收依下文逐項確認。  
