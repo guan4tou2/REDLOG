@@ -130,6 +130,17 @@ CA（Linux 則放在 `redlog-mitmproxy-<指紋>.crt`），不會動到其他工�
 請用實際請求驗證；nmap SYN 掃描、原始 TCP、SMB、
 LDAP、RDP 不走 HTTP 代理，這樣擷取不到。
 
+**HTTP 擷取看不到的情況。** HTTP 紀錄只有「經過 RedLog 的代理、並在代理上解密」的流量：
+
+- **沒有走代理的工具或瀏覽器**：沒有 HTTP 紀錄。開了連線監看時，已建立的 TCP 連線會記下誰連到哪裡、連了多久，沒有內容。
+- **不信任 RedLog CA 的 client，或綁定自己憑證（certificate pinning）的 app**：TLS 握手在代理上失敗，client 那邊的請求失敗，RedLog 不會寫下這筆請求。
+- **HTTP/3（QUIC）**：RedLog 啟動的是走 TCP 的一般 HTTP 代理，QUIC 是 UDP，不會經過它。直接用 HTTP/3 連線的 client 沒有 HTTP 紀錄；設了代理之後你的 client 實際怎麼連，請用真實請求確認。
+- **DNS**：RedLog 啟動的代理沒有 DNS 監聽，名稱查詢不會被記錄。只有你自己以 DNS 模式啟動、掛著 RedLog addon 的 mitmproxy 會記錄送到它的查詢；系統 DNS 與送往別處的 DoH 看不到。
+- **短連線與 SYN 掃描**：連線監看每 2 秒讀一次系統的連線表，兩次讀取之間開了又關的連線會漏掉；SYN 掃描（`nmap -sS`）不完成握手，不會出現。指令本身仍會記錄。
+- **封包**：RedLog 不保存封包。選用的 `pcap-capture` 來源需要 root，寫下的是連線嘗試的摘要，不是封包。你自己抓的封包檔可以手動加成證據檔。
+
+來源顯示「執行中」不代表某個 client 的流量已被記錄，請從實際要用的 client 驗證 HTTPS。
+
 ### 其他來源：擷取 pack（選用、預設關閉）
 設定 ▸ 其他擷取來源 的每一組來源由一個開關開啟，都是選用的（設定檔裡這一組叫 pack）：
 
