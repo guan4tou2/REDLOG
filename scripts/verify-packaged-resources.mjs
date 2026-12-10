@@ -43,6 +43,10 @@ const required = [
   'hooks/command-class.json',
   // Copied into every evidence bundle; an export refuses to run without it.
   'tools/redlog-verify.py',
+  // The command-line client (D38) and the package.json it reads its version
+  // from. Settings ▸ About prints this path.
+  'cli/redlog-cli.js',
+  'cli/package.json',
   'plugins/starter-pack/plugin.json',
   // Spec 035: a capture pack whose manifest is missing does not run.
   'plugins/pack-host-monitors/plugin.json',
@@ -97,6 +101,17 @@ if (missing.length || legacy.length || buildLeftovers.length) {
   if (missing.length) console.error(`Missing packaged resources: ${missing.join(', ')}`)
   if (legacy.length) console.error(`Removed resources still packaged: ${legacy.join(', ')}`)
   if (buildLeftovers.length) console.error(`Native build intermediates packaged: ${buildLeftovers.join(', ')}`)
+  process.exit(1)
+}
+
+// The packaged client has to start from where it is installed and name this
+// build: `help` reads no token and opens no connection. Run with the Node that
+// runs this script, which is what an operator does too (RunAsNode is off).
+const appVersion = JSON.parse(fs.readFileSync('package.json', 'utf8')).version
+const cliHelp = spawnSync(process.execPath, [path.join(root, 'cli', 'redlog-cli.js'), 'help'], { encoding: 'utf8' })
+if (cliHelp.error || cliHelp.status !== 0 || !cliHelp.stdout.includes(`RedLog CLI v${appVersion}`)) {
+  const said = cliHelp.error?.message ?? `${cliHelp.stderr}${cliHelp.stdout}`.trim().split('\n')[0]
+  console.error(`Packaged CLI did not run, or names another version than ${appVersion}: ${said}`)
   process.exit(1)
 }
 

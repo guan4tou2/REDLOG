@@ -1313,6 +1313,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
   'app:cancelUpdate': 'no-event-content:cancels an update download; the response is a boolean',
   'app:checkForUpdates': 'no-event-content:checks for an app update; the response is its state',
+  'app:cliPath': 'no-event-content:where the command-line client is installed, or null',
   'app:installUpdate': 'no-event-content:installs a downloaded update; the response is its state',
   'app:openExternal': 'no-event-content:opens a URL in the default browser; the response is whether it opened',
   'app:takeUpdateOutcome': 'no-event-content:the last update outcome, no rows',

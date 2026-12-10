@@ -37,6 +37,14 @@ extraResources:
   # without this line every installed RedLog exported bundles with no verifier.
   - from: tools/redlog-verify.py
     to: tools/redlog-verify.py
+  # The command-line client (D38). The packaged binary cannot run it — the
+  # RunAsNode fuse below is off — so it is run with the operator's own Node,
+  # and Settings ▸ About shows the line to type. package.json goes beside it
+  # because that is where the installed copy reads its version from.
+  - from: cli
+    to: cli
+  - from: package.json
+    to: cli/package.json
 # Electron fuses, flipped in the packaged binary just before signing. Dev runs
 # use node_modules/electron and are not affected. scripts/verify-fuses.mjs reads
 # them back from the package (verify:package-resources).

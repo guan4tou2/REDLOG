@@ -21,6 +21,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'hooks/**'
+      - 'cli/**'
       - 'plugins/**'
       - 'optional-plugins/**'
       - 'scripts/verify-packaged-resources.mjs'

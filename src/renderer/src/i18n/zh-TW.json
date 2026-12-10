@@ -1507,6 +1507,8 @@
   "settings.cdpTimeout": "瀏覽器連線測試逾時，請重試。",
   "settings.checkInterval": "檢查間隔（秒）",
   "settings.checkUpdate": "檢查更新",
+  "settings.cli": "命令列工具",
+  "settings.cliHint": "用這台機器自己的 Node.js 執行，RedLog 不內附。它從 ~/.redlog 讀 API 埠號與 token，RedLog 開著時才連得上。",
   "settings.confirmations": "位址變更所需的一致次數",
   "settings.confirmationsHint": "CGNAT 或負載平衡出口每次回應可能不同；要求連續一致可避免徽章亂閃。",
   "settings.connectionMonitorEnableHint": "記錄已建立的連線——IP、埠、協定、持續時間。無 payload、不需 root。補上 proxy 看不到的 SMB、RDP、反向 shell、C2 beacon。",

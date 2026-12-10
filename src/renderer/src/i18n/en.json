@@ -1507,6 +1507,8 @@
   "settings.cdpTimeout": "Browser connection test timed out. Retry the test.",
   "settings.checkInterval": "Check interval (seconds)",
   "settings.checkUpdate": "Check for updates",
+  "settings.cli": "Command-line tool",
+  "settings.cliHint": "Runs with this machine's own Node.js; RedLog does not include one. It reads the API port and token from ~/.redlog and connects only while RedLog is running.",
   "settings.confirmations": "Readings required before the address changes",
   "settings.confirmationsHint": "CGNAT or load-balanced egress can answer differently each poll; requiring identical reads stops the badge flickering.",
   "settings.connectionMonitorEnableHint": "Records established connections — IP, port, protocol, duration. No payload, no root. Sees what the proxy cannot: SMB, RDP, reverse shells, C2 beacons.",

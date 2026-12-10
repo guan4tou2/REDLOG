@@ -100,6 +100,27 @@ function UpdateBlock({ t }: { t: T }): JSX.Element | null {
   )
 }
 
+/** The command-line client that ships beside the app. An installed RedLog
+ *  cannot run it — its RunAsNode fuse is off — so the line names the
+ *  operator's own `node`. The call starts inside a promise: a window whose
+ *  preload predates it draws nothing instead of throwing. */
+function CliGroup({ t }: { t: T }): JSX.Element | null {
+  const [cliPath, setCliPath] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void Promise.resolve().then(() => window.redlog.app.cliPath())
+      .then((found) => { if (live) setCliPath(found) }).catch(() => {})
+    return () => { live = false }
+  }, [])
+  if (!cliPath) return null
+  return (
+    <FieldGroup title={t('settings.cli')}>
+      <p className="text-xs text-redlog-text font-mono break-all select-text cursor-text" data-testid="cli-command">{`node "${cliPath}" help`}</p>
+      <p className="text-xs text-redlog-text-faint">{t('settings.cliHint')}</p>
+    </FieldGroup>
+  )
+}
+
 export default function AboutPage({ t }: {
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
@@ -115,6 +136,7 @@ export default function AboutPage({ t }: {
         </p>
         <UpdateBlock t={t} />
       </FieldGroup>
+      <CliGroup t={t} />
       {debug && (
         <FieldGroup title={t('settings.debugLog')}>
           <CheckRow
