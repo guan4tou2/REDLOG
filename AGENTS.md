@@ -9,6 +9,12 @@ The rules below are additional and apply to every agent working in this repo.
 - Global UI/UX rules, controls and copy, and confirmed design decisions
   (appendix UX-001…): `docs/UIUX-STANDARD.md`. It is the only global UI/UX
   standard; do not start a second one.
+- `DESIGN.md` at the repository root is a digest of that standard in the
+  [DESIGN.md format](https://github.com/google-labs-code/design.md), for people
+  and agents about to change a screen. It is not a second standard: a new rule
+  goes in `UIUX-STANDARD.md` and the digest follows. Where the two disagree the
+  standard holds, and the difference is reported. Its tokens are checked against
+  the stylesheet by `test/design-md.test.ts`; change both together.
 - A feature's requirements and acceptance: its `specs/NNN-*/`. Technical and
   data contracts: `docs/design/DESIGN-*.md`.
 - `docs/archive/` and `docs/records/` (which holds the dated audits, rechecks and
