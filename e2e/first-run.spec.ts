@@ -196,6 +196,11 @@ test.describe.serial('the first run', () => {
     await page.click('[data-testid="first-run-more-sources"]')
     await page.getByRole('button', { name: /Other capture sources/ }).click()
     await page.getByRole('button', { name: 'install', exact: true }).first().click()
+    // D8: that opens the flow, which lists what it will change and waits. The
+    // files below are only there after Install is pressed.
+    await expect(page.getByTestId('record-terminal-preview')).toBeVisible()
+    expect(existsSync(join(tmpHome, '.redlog', 'shell-common.sh'))).toBe(false)
+    await page.getByTestId('record-terminal-install').click()
     // Which adapter "the first available source" is depends on the platform,
     // and so does what it installs. The POSIX adapters are `available: false`
     // on Windows — they need python3 and curl — so the first install there is
