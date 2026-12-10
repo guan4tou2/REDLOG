@@ -54,3 +54,11 @@ commands and coverage owners are in [Testing](../TESTING.md).
 last section marks empty; it is kept for its reasoning. What is next lives in
 [WORK-PLAN](../WORK-PLAN.md) and the [Spec index](../../specs/README.md).
 `src/` and `test/` comments still cite its §2 by its new path.
+
+### Archived 2026-12-10 — superseded UI rules
+
+[控制項與文案](UIUX-CONTROLS-AND-COPY.md) (2026-09-29) was merged into
+[UIUX-STANDARD](../UIUX-STANDARD.md) §25 on 2026-11-07 and marked superseded;
+the rules in force are that section. It is kept for its item-by-item control
+inventory and its before-and-after copy examples. One `src/` comment still
+cites its §5 by its new path.

@@ -566,7 +566,7 @@ Settings↔HUD 連動、capture-health 誠實度(外掛只能改善判定、鏈�
 
 **隱私／非攻擊資訊（2026-09-09 另查，見 `design-project-sync.md`）**：範圍遮蔽只遮**內容**：本文、預覽、`params`、每個 header／cookie 的值、URL 的 query 值、userinfo 與 fragment；host、path 與 header／cookie／參數的**名稱**保留（`scope-sanitize.ts` 檔頭與 `SCOPE_MASKED_FIELDS`）。**無 `target_id` 的事件**只有在 scope 至少列了一個 target 時才遮（標記為 unclassified），只設排除清單時完全不判範圍——大量個人指令繞過；操作員家目錄/使用者名的 `<user>`/`<project>` 清洗只在 `diagnostics.ts`（診斷），**證據包/匯出未清**。
 
-## 25. 控制項與文案（2026-09-29；2026-11-07 併入原 `UIUX-CONTROLS-AND-COPY.md`；原檔標為 SUPERSEDED，暫留作歷史背景）
+## 25. 控制項與文案（2026-09-29；2026-11-07 併入原 `UIUX-CONTROLS-AND-COPY.md`；原檔標為 SUPERSEDED，2026-12-10 移入 `docs/archive/`）
 
 本節只收緊，不放寬既有規則；與其他節衝突時以本節為準。逐項控制項盤點是一次性稽核，結論已併入下列規則，原表可由 git 歷史取得。
 

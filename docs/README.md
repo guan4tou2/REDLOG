@@ -42,7 +42,7 @@
 
 - [Product positioning](PRODUCT-POSITIONING.md)：使用者與產品邊界。
 - [DESIGN.md](../DESIGN.md)：UI 標準的摘要，DESIGN.md 格式，token 由測試對照樣式檔。改畫面前先讀這一頁；規則的來源仍是下一項。
-- [UIUX Standard](UIUX-STANDARD.md)、§25 控制項與文案：現行 UI／文案規則，唯一的全域 UI 標準。[控制項與文案](UIUX-CONTROLS-AND-COPY.md) 已併入 §25，只保留原始論述。
+- [UIUX Standard](UIUX-STANDARD.md)、§25 控制項與文案：現行 UI／文案規則，唯一的全域 UI 標準。[控制項與文案](archive/UIUX-CONTROLS-AND-COPY.md) 已併入 §25，只保留原始論述。
 - [Alert roles](ALERT-ROLES.md)、[Layout reliability](LAYOUT-RELIABILITY.md)：警示語意與布局契約。
 - [Design project sync](design-project-sync.md)：設計與來源對照；同步日期不代表整體驗收完成。
 

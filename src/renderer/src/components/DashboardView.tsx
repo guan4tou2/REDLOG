@@ -134,7 +134,7 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
   // The proxy toggle used to sit here too, in the most expensive strip in the
   // app, for an action taken at most a few times an engagement -- and it
   // already exists in the HTTP card and on Settings > Browser. Three places
-  // for one switch (docs/UIUX-CONTROLS-AND-COPY.md §2, question 3).
+  // for one switch (docs/UIUX-STANDARD.md §25.2, question 3).
   const label = running ? t('browser.stop') : t('browser.launch')
   return (
     <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
