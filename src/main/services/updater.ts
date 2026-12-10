@@ -5,6 +5,7 @@ import { writeUpdateMarker, readUpdateMarker, judgeUpdateOutcome, type UpdateOut
 import { allowQuit, quitDialog, defaultQuitText, type QuitImpact } from '../quit-guard'
 import { UpdateFlow } from './update-flow'
 import { UpdateStatusStore, hasInstallerFor, type UpdateStatus } from './update-status'
+import { isNewerVersion } from '../../core/version-order'
 
 // Windows: in-app auto-download+install via electron-updater (NSIS works
 // unsigned). macOS/Linux: open the GitHub releases page — macOS auto-update
@@ -14,21 +15,6 @@ import { UpdateStatusStore, hasInstallerFor, type UpdateStatus } from './update-
 const OWNER = 'guan4tou2'
 const REPO = 'REDLOG'
 const RELEASES_PAGE = `https://github.com/${OWNER}/${REPO}/releases/latest`
-
-function parseVer(v: string): number[] {
-  return v.replace(/^v/, '').split(/[.\-+]/).map((n) => parseInt(n, 10) || 0)
-}
-
-function isNewer(a: string, b: string): boolean {
-  const A = parseVer(a)
-  const B = parseVer(b)
-  const len = Math.max(A.length, B.length)
-  for (let i = 0; i < len; i++) {
-    const d = (A[i] || 0) - (B[i] || 0)
-    if (d !== 0) return d > 0
-  }
-  return false
-}
 
 const TAG = '[updater]'
 
@@ -93,6 +79,12 @@ function setupWindowsUpdater(): void {
   const { autoUpdater } = require('electron-updater') as typeof import('electron-updater')
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
+  // electron-updater turns this on by itself when the running version is a
+  // candidate (0.20.0-rc.1), and then reads only releases whose tag carries
+  // the same suffix: a machine on rc.1 would be offered rc.2 and never
+  // 0.20.0. Off, it reads GitHub's latest full release on every version,
+  // the same release the check on macOS and Linux reads.
+  autoUpdater.allowPrerelease = false
   autoUpdater.logger = {
     info: (...args: unknown[]) => console.log(TAG, ...args),
     warn: (...args: unknown[]) => console.warn(TAG, ...args),
@@ -276,7 +268,7 @@ async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return true
 
   const remoteVer = result?.updateInfo?.version
-  if (!remoteVer || !isNewer(remoteVer, app.getVersion())) {
+  if (!remoteVer || !isNewerVersion(remoteVer, app.getVersion())) {
     console.log(TAG, `remote=${remoteVer ?? 'none'} local=${app.getVersion()}`)
     store().patch({ stage: 'idle', result: 'upToDate', targetVersion: null, checkedAt: Date.now() })
     return true
@@ -302,7 +294,7 @@ async function browserFallbackUpdate(signal: AbortSignal): Promise<void> {
     return
   }
 
-  if (!isNewer(latest.version, app.getVersion())) {
+  if (!isNewerVersion(latest.version, app.getVersion())) {
     store().patch({ stage: 'idle', result: 'upToDate', targetVersion: null, unfinished: false, checkedAt: Date.now() })
     return
   }

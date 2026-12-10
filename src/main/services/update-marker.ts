@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { isNewerVersion } from '../../core/version-order'
 
 // What the next launch needs to know about an update this one started
 // (Spec 061 FR-006, FR-009). Written just before the restart, read once the
@@ -51,16 +52,10 @@ export function clearUpdateMarker(dir: string): void {
   try { fs.rmSync(path.join(dir, FILE), { force: true }) } catch { /* nothing to clear */ }
 }
 
-/** `a` is at least `b`: dotted numeric versions, a missing part counts as 0. */
+/** `a` is at least `b`. A candidate is not at least its own release:
+ *  0.20.0-rc.1 has not reached 0.20.0. */
 export function versionAtLeast(a: string, b: string): boolean {
-  const parse = (v: string): number[] => v.replace(/^v/, '').split(/[.\-+]/).map((n) => parseInt(n, 10) || 0)
-  const A = parse(a)
-  const B = parse(b)
-  for (let i = 0; i < Math.max(A.length, B.length); i++) {
-    const d = (A[i] || 0) - (B[i] || 0)
-    if (d !== 0) return d > 0
-  }
-  return true
+  return !isNewerVersion(b, a)
 }
 
 /** Whether the update happened is decided by the version that is running now,

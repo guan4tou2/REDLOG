@@ -139,3 +139,19 @@ it('discards an outstanding download offer even if the operator accepts it after
   expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
   expect(updater.getUpdateStatus()).toMatchObject({ offline: false, stage: 'idle', result: null })
 })
+
+it('reads the latest full release on Windows even when the running version is a candidate', async () => {
+  // electron-updater sets allowPrerelease from the running version. Left on,
+  // a machine on 0.20.0-rc.1 is offered only tags with the same suffix and
+  // never 0.20.0.
+  const library = autoUpdater as unknown as { allowPrerelease?: boolean }
+  library.allowPrerelease = true
+  let whenAsked: boolean | undefined
+  autoUpdater.checkForUpdates.mockImplementation(async () => {
+    whenAsked = library.allowPrerelease
+    return release('0.0.0')
+  })
+  await updater.checkForUpdates()
+  expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
+  expect(whenAsked).toBe(false)
+})
