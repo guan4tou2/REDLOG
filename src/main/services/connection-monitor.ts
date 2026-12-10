@@ -6,7 +6,7 @@ import { noteDbError, noteCaptureError, clearCaptureError } from '../../core/cap
 import type { ProjectIdentity } from '../../core/project-runtime'
 import {
   parseSs, parseNetstatBsd, parseNetstatWin, parseLsof, attachLsof,
-  diffConns, indexConns, isCapturable,
+  diffConns, indexConns, isCapturable, connectionPollMs,
   type Connection
 } from '../../core/connection-table'
 
@@ -41,7 +41,6 @@ export interface ConnectionMonitorConfig {
   selfPorts?: number[]
 }
 
-const DEFAULT_POLL_MS = 2000
 // A saturation backstop mirroring process-monitor. A wide `nmap -sT` against a
 // /24 opens thousands of short connections; past this many changes in a poll
 // we record the fact and the count rather than thousands of rows.
@@ -102,7 +101,7 @@ function restart(): void {
     announceLimit()
   }).catch(() => { /* first poll will retry */ })
 
-  const interval = Math.max(1000, cfg.pollMs ?? DEFAULT_POLL_MS)
+  const interval = connectionPollMs(cfg.pollMs)
   pollTimer = setInterval(poll, interval)
 }
 
@@ -121,7 +120,7 @@ function announceLimit(): void {
       subtype: 'connection_capture_started',
       description: 'Connection capture records established connections only; ' +
         'SYN scans (nmap -sS) complete no handshake and are not visible here.',
-      poll_ms: Math.max(1000, cfg.pollMs ?? DEFAULT_POLL_MS)
+      poll_ms: connectionPollMs(cfg.pollMs)
     }, ids())
   } catch (e) { noteDbError('connection-monitor', e) }
 }

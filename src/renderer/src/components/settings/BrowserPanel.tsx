@@ -177,6 +177,17 @@ export default function BrowserPanel({
           </>
         )}
         {afterState}
+        {/* What the proxy cannot record, beside the switch that starts it and
+            closed until asked for (#6, owner ruling of 2026-12-10). */}
+        <details data-testid="http-capture-limits">
+          <summary className="min-h-8 cursor-pointer text-xs text-redlog-text content-center">{t('settings.httpCaptureLimits')}</summary>
+          <ul className="list-disc pl-5 text-xs text-redlog-text-dim space-y-1">
+            <li>{t('settings.httpCaptureLimitsNoProxy')}</li>
+            <li>{t('settings.httpCaptureLimitsUntrusted')}</li>
+            <li>{t('settings.httpCaptureLimitsHttp3')}</li>
+            <li>{t('settings.httpCaptureLimitsDns')}</li>
+          </ul>
+        </details>
       </FieldGroup>
       <FieldGroup title={t('settings.httpListenerGroup')}>
         <NumberField

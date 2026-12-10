@@ -5,6 +5,7 @@ import ExternalCaptureGroup from './ExternalCaptureGroup'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
 import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
+import { connectionPollMs } from '../../../../core/connection-table'
 
 /** Which health row speaks for a pack member. The health ids are the source
  *  names the capture runtime uses; the pack member ids are the config keys. */
@@ -110,7 +111,7 @@ export default function CaptureControlPage({
             only in a system event they might scroll past. */}
         <PackMember
           member="connectionMonitor" sourceId={MEMBER_HEALTH_ID.connectionMonitor} title={t('settings.connectionMonitorGroup')}
-          hint={t('settings.connectionMonitorEnableHint')} warn={t('settings.connectionMonitorSynNote')}
+          hint={t('settings.connectionMonitorEnableHint')} warn={t('settings.connectionMonitorSynNote', { seconds: connectionPollMs(config.connectionMonitor?.pollMs) / 1000 })}
           health={healthOf(MEMBER_HEALTH_ID.connectionMonitor)} packOn={config.packs?.hostMonitors === true}
           config={config} setConfig={setConfig} t={t}
         />
