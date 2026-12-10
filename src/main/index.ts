@@ -71,12 +71,12 @@ import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQu
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
+import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
 import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
 import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
-import { listWslDistros, getNetworkMode, installHook as wslInstallHook, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
+import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -1930,6 +1930,9 @@ app.whenReady().then(() => {
     auditHookChange(hookId, true, r)
     return r
   })
+  // A read: what install would add to which files. Nothing is written, so no
+  // audit row and no cache to drop.
+  ipcMain.handle('hooks:installPreview', (_e, hookId: string) => previewHookInstall(hookId))
   ipcMain.handle('hooks:uninstall', (_e, hookId: string) => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = uninstallHook(hookId)
@@ -1996,6 +1999,8 @@ app.whenReady().then(() => {
   ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
   ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
     wslInstallHook(distro, shell as 'bash' | 'zsh'))
+  ipcMain.handle('wsl:installPreview', (_e, distro: string, shell: string) =>
+    wslPreviewHookInstall(distro, shell as 'bash' | 'zsh'))
   ipcMain.handle('wsl:uninstallHook', (_e, distro: string, shell: string) =>
     wslUninstallHook(distro, shell as 'bash' | 'zsh'))
   ipcMain.handle('wsl:runDiagnostics', (_e, distro: string) =>

@@ -45,7 +45,7 @@ vi.mock('child_process', async (importOriginal) => {
   }
 })
 
-const { installHook, checkHookStatus, invalidateWslCache, windowsPathToWsl, removeWslHooks } = await import('../src/core/wsl-manager')
+const { installHook, previewHookInstall, checkHookStatus, invalidateWslCache, windowsPathToWsl, removeWslHooks } = await import('../src/core/wsl-manager')
 
 function pretendPlatform(p: NodeJS.Platform): () => void {
   const original = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -146,5 +146,76 @@ describe.skipIf(!haveBash)('removing this build\'s WSL hook on uninstall', () =>
     fs.writeFileSync(rc(), before)
     expect(await removeWslHooks()).toEqual([])
     expect(fs.readFileSync(rc(), 'utf8')).toBe(before)
+  })
+})
+
+// D8: the flow shows what an install adds before it adds it. The preview asks
+// the distro, read-only, and installing afterwards must do what it said.
+describe.skipIf(!haveBash)('previewing a WSL hook install', () => {
+  let restore: () => void
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-wsl-rc-'))
+    wslCalls.length = 0
+    invalidateWslCache()
+    restore = pretendPlatform('win32')
+  })
+  afterEach(() => {
+    restore()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  it('says nothing would change when the rc already has this build\'s line', async () => {
+    const before = `# RedLog WSL hook\nsource "${current}"\n`
+    fs.writeFileSync(rc(), before)
+    expect(await previewHookInstall('Ubuntu', 'bash')).toEqual({ changes: [], removes: [], guessed: false })
+    expect(fs.readFileSync(rc(), 'utf8')).toBe(before)
+  })
+
+  it('names the two lines for an rc that exists without them, and writes nothing', async () => {
+    const before = "alias ll='ls -l'\n"
+    fs.writeFileSync(rc(), before)
+    const plan = await previewHookInstall('Ubuntu', 'bash')
+    expect(plan).toEqual({
+      changes: [{ file: '~/.bashrc', lines: ['# RedLog WSL hook', `source "${current}"`], creates: false }],
+      removes: [],
+      guessed: false
+    })
+    expect(fs.readFileSync(rc(), 'utf8')).toBe(before)
+    // The install does what the preview said.
+    expect((await installHook('Ubuntu', 'bash')).success).toBe(true)
+    expect(fs.readFileSync(rc(), 'utf8').endsWith(`\n${plan!.changes[0].lines.join('\n')}\n`)).toBe(true)
+  })
+
+  // The install drops an earlier RedLog line before it appends its own. The
+  // preview names the file it will be taken out of, not only what is added.
+  it('names the rc an earlier build\'s line will be taken out of', async () => {
+    fs.writeFileSync(rc(), `alias ll='ls -l'\n# RedLog WSL hook\nsource "${elsewhere}"\n`)
+    const plan = await previewHookInstall('Ubuntu', 'bash')
+    expect(plan?.changes).toEqual([{ file: '~/.bashrc', lines: ['# RedLog WSL hook', `source "${current}"`], creates: false }])
+    expect(plan?.removes).toEqual(['~/.bashrc'])
+    expect((await installHook('Ubuntu', 'bash')).success).toBe(true)
+    expect(fs.readFileSync(rc(), 'utf8')).not.toContain(elsewhere)
+    expect(sourceLines()).toEqual([`source "${current}"`])
+  })
+
+  it('says the file is new when the distro has no rc', async () => {
+    const plan = await previewHookInstall('Ubuntu', 'bash')
+    expect(plan?.changes).toEqual([{ file: '~/.bashrc', lines: ['# RedLog WSL hook', `source "${current}"`], creates: true }])
+    expect(fs.existsSync(rc())).toBe(false)
+  })
+
+  it('asks the distro the way install does: -d, -e, and nothing behind --', async () => {
+    await previewHookInstall('Ubuntu', 'bash')
+    const call = wslCalls.find((a) => a[0] === '-d')!
+    expect(call.slice(0, 3)).toEqual(['-d', 'Ubuntu', '-e'])
+  })
+})
+
+describe('previewing a WSL hook install off Windows', () => {
+  it('has no distro to ask, and answers null', async () => {
+    const restore = pretendPlatform('linux')
+    try {
+      expect(await previewHookInstall('Ubuntu', 'bash')).toBeNull()
+    } finally { restore() }
   })
 })

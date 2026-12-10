@@ -293,6 +293,7 @@ const api: RedLogAPI = {
     terminalPolicy: () => ipcRenderer.invoke('hooks:terminalPolicy'),
     setTerminalApp: (value: string) => ipcRenderer.invoke('hooks:setTerminalApp', value),
     install: (hookId: string) => ipcRenderer.invoke('hooks:install', hookId),
+    installPreview: (hookId: string) => ipcRenderer.invoke('hooks:installPreview', hookId),
     uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
     removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
@@ -382,6 +383,7 @@ const api: RedLogAPI = {
     listDistros: () => ipcRenderer.invoke('wsl:listDistros'),
     getNetworkMode: () => ipcRenderer.invoke('wsl:getNetworkMode'),
     installHook: (distro: string, shell: string) => ipcRenderer.invoke('wsl:installHook', distro, shell),
+    installPreview: (distro: string, shell: string) => ipcRenderer.invoke('wsl:installPreview', distro, shell),
     uninstallHook: (distro: string, shell: string) => ipcRenderer.invoke('wsl:uninstallHook', distro, shell),
     runDiagnostics: (distro: string) => ipcRenderer.invoke('wsl:runDiagnostics', distro)
   },

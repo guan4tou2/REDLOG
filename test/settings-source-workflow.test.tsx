@@ -13,11 +13,13 @@ function Panel(): JSX.Element {
   return <I18nProvider><HooksPanel hooks={hooks} setHooks={setHooks} t={k => k} /></I18nProvider>
 }
 afterEach(cleanup)
+// D8: the flow previews what an install changes and waits for Install.
+const ONE_CHANGE = { changes: [{ file: '~/.zshrc', lines: ['# RedLog shell hook', 'source x'], creates: false }], removes: [], guessed: false }
 describe('settings source connection', () => {
   it('reads on entry and starts the shared terminal verification only after connect', async () => {
     const install = vi.fn(async () => ({ success: true }))
     Object.assign(window, { redlog: {
-      platform: 'darwin', hooks: { detect: vi.fn(async () => [hook]), install, terminalPolicy: async () => null },
+      platform: 'darwin', hooks: { detect: vi.fn(async () => [hook]), install, installPreview: async () => ONE_CHANGE, terminalPolicy: async () => null },
       runtime: { preflight: async () => ({ checks: [], shell: { hookId: 'shell-zsh', name: 'zsh' } }) },
       events: { onNewBatch: () => () => {} }
     } })
@@ -25,6 +27,9 @@ describe('settings source connection', () => {
     await screen.findByText('Zsh')
     expect(install).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('hook-connect-shell-zsh'))
+    await screen.findByTestId('record-terminal-preview')
+    expect(install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('record-terminal-install'))
     await waitFor(() => expect(install).toHaveBeenCalledWith('shell-zsh'))
     await screen.findByTestId('record-terminal-command')
     expect(screen.queryByTestId('record-terminal-verified')).toBeNull()
@@ -47,9 +52,10 @@ it('keeps the WSL activation attempt mounted while its installed state refreshes
   const distro = { name: 'Kali', state: 'Running', version: 2, isDefault: true, shells: ['zsh'], hookStatus: { zsh: 'not-installed', bash: 'no-shell' } }
   const listDistros = vi.fn().mockResolvedValueOnce([distro]).mockImplementationOnce(() => new Promise(r => { finishRefresh = r }))
   const installHook = vi.fn(async () => ({ success: true }))
-  Object.assign(window, { redlog: { platform: 'win32', wsl: { listDistros, getNetworkMode: async () => 'mirrored', installHook }, events: { onNewBatch: () => () => {} } } })
+  Object.assign(window, { redlog: { platform: 'win32', wsl: { listDistros, getNetworkMode: async () => 'mirrored', installHook, installPreview: async () => ONE_CHANGE }, events: { onNewBatch: () => () => {} } } })
   render(<I18nProvider><WslPanel t={k => k} /></I18nProvider>)
   fireEvent.click(await screen.findByText('settings.shellConnect'))
+  fireEvent.click(await screen.findByTestId('record-terminal-install'))
   await screen.findByTestId('record-terminal-command')
   await waitFor(() => expect(listDistros).toHaveBeenCalledTimes(2))
   await act(async () => finishRefresh([{ ...distro, hookStatus: { zsh: 'installed', bash: 'no-shell' } }]))

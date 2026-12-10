@@ -66,24 +66,32 @@ let bridge: {
   preflight: ReturnType<typeof vi.fn>
   detect: ReturnType<typeof vi.fn>
   install: ReturnType<typeof vi.fn>
+  installPreview: ReturnType<typeof vi.fn>
 }
+
+// D8: the flow reads what an install would change before it installs. Unless a
+// case says otherwise the preview is empty: the hook is already in place, there
+// is nothing to consent to, and the flow goes on to install as it always did.
+const NO_CHANGE = { changes: [], removes: [], guessed: false }
 
 function install(opts: {
   pre?: RuntimePreflight
   hooks?: Hook[]
   platform?: string
   install?: (id: string) => Promise<{ success: boolean; message: string }>
+  installPreview?: (id: string) => Promise<unknown>
 } = {}): void {
   listeners = []
   bridge = {
     preflight: vi.fn(async () => opts.pre ?? preflight()),
     detect: vi.fn(async () => opts.hooks ?? [ZSH, BASH]),
-    install: vi.fn(opts.install ?? (async () => ({ success: true, message: 'ok' })))
+    install: vi.fn(opts.install ?? (async () => ({ success: true, message: 'ok' }))),
+    installPreview: vi.fn(opts.installPreview ?? (async () => NO_CHANGE))
   }
   ;(window as unknown as { redlog: unknown }).redlog = {
     platform: opts.platform ?? 'darwin',
     runtime: { preflight: bridge.preflight },
-    hooks: { detect: bridge.detect, install: bridge.install },
+    hooks: { detect: bridge.detect, install: bridge.install, installPreview: bridge.installPreview },
     events: {
       onNewBatch: (cb: (evs: Ev[]) => void) => {
         listeners.push(cb)
@@ -117,17 +125,24 @@ beforeEach(() => { localStorage.setItem('redlog-locale', 'zh-TW') })
 afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear() })
 
 describe('record my terminal: adapter selection', () => {
-  it('shows the detected shell as recommended and installs the manual choice instead', async () => {
-    install()
+  // D8 changed this contract: opening the flow and changing the selection used
+  // to install, one hook per selection. They only read now (the preview), and
+  // the install follows the click on Install, for the shell selected then.
+  it('shows the detected shell as recommended, previews the manual choice instead, and installs only that on the click', async () => {
+    install({ installPreview: async (id) => ({ changes: [{ file: id === 'shell-zsh' ? '~/.zshrc' : '~/.bashrc', lines: ['x'], creates: false }], removes: [], guessed: false }) })
     draw()
     const zsh = await screen.findByTestId('record-terminal-adapter-shell-zsh')
     expect(zsh.getAttribute('data-selected')).toBe('true')
     expect(await screen.findByTestId('record-terminal-adapter-detected-shell-zsh')).toBeTruthy()
-    await waitFor(() => expect(bridge.install).toHaveBeenCalledWith('shell-zsh'))
+    await waitFor(() => expect(bridge.installPreview).toHaveBeenCalledWith('shell-zsh'))
 
     fireEvent.click(screen.getByTestId('record-terminal-adapter-shell-bash'))
+    await waitFor(() => expect(bridge.installPreview).toHaveBeenCalledWith('shell-bash'))
+    expect((await screen.findByTestId('record-terminal-preview')).textContent).toContain('~/.bashrc')
+    expect(bridge.install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('record-terminal-install'))
     await waitFor(() => expect(bridge.install).toHaveBeenCalledWith('shell-bash'))
-    expect(bridge.install.mock.calls.at(-1)).toEqual(['shell-bash'])
+    expect(bridge.install.mock.calls).toEqual([['shell-bash']])
     expect(screen.getByTestId('record-terminal-adapter-shell-bash').getAttribute('data-selected')).toBe('true')
     expect(screen.getByTestId('record-terminal-adapter-shell-zsh').getAttribute('data-selected')).toBe('false')
   })
@@ -284,7 +299,7 @@ it('PowerShell editions are alternatives rather than two required tools', async 
 
 it('a WSL canary must identify the selected distro, not a host or another distro', async () => {
   install()
-  Object.assign(window.redlog, { wsl: { installHook: vi.fn(async () => ({ success: true, message: 'ok' })) } })
+  Object.assign(window.redlog, { wsl: { installHook: vi.fn(async () => ({ success: true, message: 'ok' })), installPreview: vi.fn(async () => NO_CHANGE) } })
   draw({ kind: 'wsl', shell: 'zsh', distro: 'Ubuntu', label: 'WSL Ubuntu' })
   const command = await commandText()
   for (const wsl_distro of [undefined, 'Kali']) {

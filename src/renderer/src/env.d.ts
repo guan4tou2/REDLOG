@@ -487,6 +487,7 @@ interface RedLogAPI {
   hooks: {
     detect: () => Promise<HookInfo[]>
     install: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
+    installPreview: (hookId: string) => Promise<import('../../core/hook-install-preview').HookInstallPreview | null>
     uninstall: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
     /** Spec 052: what the SHELL will do — the machine's mode and the effective
      *  class lists, defaults with the operator's `redlog class` edits on top.
@@ -552,6 +553,7 @@ interface RedLogAPI {
     listDistros: () => Promise<WslDistro[]>
     getNetworkMode: () => Promise<'mirrored' | 'nat' | 'not-configured'>
     installHook: (distro: string, shell: string) => Promise<{ success: boolean; message: string }>
+    installPreview: (distro: string, shell: string) => Promise<import('../../core/hook-install-preview').HookInstallPreview | null>
     uninstallHook: (distro: string, shell: string) => Promise<{ success: boolean; message: string }>
     runDiagnostics: (distro: string) => Promise<WslDiagnosticResult>
   }

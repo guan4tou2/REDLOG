@@ -83,9 +83,17 @@ let bridge: {
   configSave: ReturnType<typeof vi.fn>
   listDistros: ReturnType<typeof vi.fn>
   wslInstall: ReturnType<typeof vi.fn>
+  installPreview: ReturnType<typeof vi.fn>
 }
 
-function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatus; distros?: WslDistro[]; ignoreCertErrors?: boolean } = {}): void {
+// D8: the flow reads what an install would change and, when that is something,
+// waits for Install. Unless a case passes `preview`, nothing would change (the
+// hook is in place), there is nothing to consent to, and the flow installs as
+// it did before the preview existed.
+const NO_CHANGE = { changes: [], removes: [], guessed: false }
+const ONE_CHANGE = { changes: [{ file: '~/.zshrc', lines: ['# RedLog shell hook', 'source x'], creates: false }], removes: [], guessed: false }
+
+function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatus; distros?: WslDistro[]; ignoreCertErrors?: boolean; preview?: typeof NO_CHANGE } = {}): void {
   listeners = []
   verifyListeners = []
   bridge = {
@@ -103,7 +111,8 @@ function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatu
     verifyInBrowser: vi.fn(async () => ({ ok: true })),
     configSave: vi.fn(async () => true),
     listDistros: vi.fn(async () => opts.distros ?? []),
-    wslInstall: vi.fn(async () => ({ success: true, message: 'ok' }))
+    wslInstall: vi.fn(async () => ({ success: true, message: 'ok' })),
+    installPreview: vi.fn(async () => opts.preview ?? NO_CHANGE)
   }
   ;(window as unknown as { redlog: unknown }).redlog = {
     platform: opts.pre?.platform ?? 'darwin',
@@ -113,7 +122,7 @@ function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatu
       onNewBatch: (cb: (evs: Ev[]) => void) => { listeners.push(cb); return () => { listeners = listeners.filter((l) => l !== cb) } }
     },
     runtime: { preflight: bridge.preflight, install: bridge.runtimeInstall, cancelInstall: vi.fn(async () => true) },
-    hooks: { install: bridge.install, detect: vi.fn(async () => [
+    hooks: { install: bridge.install, installPreview: bridge.installPreview, detect: vi.fn(async () => [
       { id: 'shell-zsh', available: (opts.pre?.platform ?? 'darwin') !== 'win32', installed: false },
       { id: 'shell-bash', available: (opts.pre?.platform ?? 'darwin') !== 'win32', installed: false },
       { id: 'shell-powershell', available: opts.pre?.platform === 'win32', installed: false }
@@ -129,7 +138,7 @@ function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatu
     browser: { launch: bridge.launch },
     config: { get: async () => ({ browser: { ignoreCertErrors: opts.ignoreCertErrors ?? false }, httpCapture: { port: 8080, routeTerminals: false } }), save: bridge.configSave },
     clipboard: { writeText: vi.fn(async () => true), readText: async () => '' },
-    wsl: { listDistros: bridge.listDistros, installHook: bridge.wslInstall }
+    wsl: { listDistros: bridge.listDistros, installHook: bridge.wslInstall, installPreview: vi.fn(async () => opts.preview ?? NO_CHANGE) }
   }
 }
 
@@ -325,7 +334,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
 
 describe('first run: record my terminal', () => {
   it('blocks the install when curl is missing, names curl, and resumes when the operator comes back', async () => {
-    install({ pre: preflight({ missing: ['curl'] }) })
+    install({ pre: preflight({ missing: ['curl'] }), preview: ONE_CHANGE })
     draw()
     fireEvent.click(await screen.findByTestId('capture-prepare-skip'))
     fireEvent.click(await screen.findByTestId('first-run-record-terminal'))
@@ -336,18 +345,22 @@ describe('first run: record my terminal', () => {
     expect(bridge.install).not.toHaveBeenCalled()
 
     // No button for this: the operator went to a terminal, installed curl, and
-    // came back. That return is the re-check, and the click that started this
-    // flow was already consent to install the hook.
+    // came back. That return is the re-check. D8: it is not consent to install
+    // — the re-check stops at the preview, and the Install click installs.
     expect(blocked.textContent).not.toContain('重新檢查')
     bridge.preflight.mockResolvedValue(preflight())
     act(() => { window.dispatchEvent(new Event('focus')) })
+    await screen.findByTestId('record-terminal-preview')
+    expect(bridge.install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('record-terminal-install'))
     await waitFor(() => expect(bridge.install).toHaveBeenCalledWith('shell-zsh'))
   })
 
   it('installs, shows a nonce command, and verifies only on an external command carrying it', async () => {
-    install()
+    install({ preview: ONE_CHANGE })
     draw()
     fireEvent.click(await screen.findByTestId('first-run-record-terminal'))
+    fireEvent.click(await screen.findByTestId('record-terminal-install'))
     await waitFor(() => expect(bridge.install).toHaveBeenCalledWith('shell-zsh'))
     const cmdEl = await screen.findByTestId('record-terminal-command')
     const cmd = cmdEl.textContent ?? ''

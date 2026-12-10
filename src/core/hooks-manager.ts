@@ -10,6 +10,7 @@ import { isDisabled } from './plugins/state'
 import { stopOpenTerminals } from './hook-removal'
 import { readProfilePath } from './powershell-policy'
 import { rcWithoutRetiredHooks, retiredHookLineNumbers } from './retired-hook-lines'
+import type { HookInstallPreview } from './hook-install-preview'
 
 export type InstallMethod = 'claude-settings' | 'shell-source' | 'powershell-profile' | 'manual'
 
@@ -557,9 +558,12 @@ function zshRcPath(home: string): { path: string; guessed: boolean } {
 const BASH_LOGIN_FILES = ['.bash_profile', '.bash_login', '.profile'] as const
 
 /** The one file a login bash reads: the first of the three that exists. */
-function bashLoginFile(home: string): string | null {
+function bashLoginFile(home: string, gone: ReadonlySet<string> = new Set()): string | null {
   for (const name of BASH_LOGIN_FILES) {
     const p = join(home, name)
+    // `gone`: a file the install deletes before it reads the layout. It is
+    // still on disk when a preview asks, but bash will not find it.
+    if (gone.has(p)) continue
     if (existsSync(p)) return p
   }
   return null
@@ -596,7 +600,7 @@ interface RcLayout {
   guessed: boolean
 }
 
-function rcLayout(plugin: PluginManifest, home: string = homedir()): RcLayout {
+function rcLayout(plugin: PluginManifest, home: string = homedir(), gone: ReadonlySet<string> = new Set()): RcLayout {
   const rcName = shellRcFor(plugin)
   const has = (p: string | null, hookName: string): boolean => !!p && (readText(p)?.includes(hookName) ?? false)
   if (rcName === '.zshrc') {
@@ -614,7 +618,7 @@ function rcLayout(plugin: PluginManifest, home: string = homedir()): RcLayout {
   // file it named.
   if (plugin.id === 'shell-bash' && rcName === '.bashrc') {
     const bashrc = join(home, '.bashrc')
-    const login = bashLoginFile(home)
+    const login = bashLoginFile(home, gone)
     const loginText = login ? readText(login) : null
     const writes: RcLayout['writes'] = [{ path: bashrc, block: hookBlock }]
     // No login file at all: a login bash reads nothing, so one is created,
@@ -1281,6 +1285,56 @@ export function installHook(pluginId: string): { success: boolean; message: stri
     case 'manual':
       return { success: false, message: `Manual setup required for ${plugin.name}` }
   }
+}
+
+/** What `installHook` would change in the operator's own files, without
+ *  writing anything. Null when this build cannot install the hook here (an
+ *  unknown id, an rc-file install on Windows, a profile install elsewhere, a
+ *  manual or settings-file hook): the install itself says why.
+ *
+ *  It follows installHook step by step, and test/hook-install-preview.test.ts
+ *  holds the two together by installing after every preview. The files copied
+ *  under ~/.redlog are RedLog's own and are not listed. */
+export function previewHookInstall(pluginId: string): HookInstallPreview | null {
+  const plugin = allManifests().find((p) => p.id === pluginId)
+  if (!plugin) return null
+  if (plugin.installMethod === 'shell-source') {
+    if (process.platform === 'win32') return null
+    const plan = getHookInstallPlan(plugin.id)
+    if (!plan || plan.length === 0) return null
+    const dest = plan[0].target
+    const retired = [...new Set(retiredLinesFor(plugin).map((r) => r.file))]
+    // Install strips the retired lines first and deletes a file that is left
+    // empty, and only then reads the layout: so the layout is read as if
+    // those files were already gone.
+    const gone = new Set(retired.filter((f) => rcWithoutRetiredHooks(readText(f) ?? '') === ''))
+    const layout = rcLayout(plugin, homedir(), gone)
+    const changes: HookInstallPreview['changes'] = []
+    for (const { path, block } of layout.writes) {
+      const before = gone.has(path) || !existsSync(path) ? '' : rcWithoutRetiredHooks(readText(path) ?? '')
+      if (rcWithHook(before, dest, homedir(), block) === before) continue
+      changes.push({
+        file: tildePath(path),
+        lines: block(dest).split('\n').filter((l) => l !== ''),
+        creates: gone.has(path) || !existsSync(path)
+      })
+    }
+    return { changes, removes: retired.map((f) => tildePath(f)), guessed: layout.guessed }
+  }
+  if (plugin.installMethod === 'powershell-profile') {
+    if (process.platform !== 'win32') return null
+    const hookName = installTargetFor(plugin).split(/[\\/]/).pop()!
+    const profiles = resolvedPowershellProfilePaths()
+    const targets = [profiles.windowsPowerShell, ...(commandExists('pwsh') ? [profiles.pwsh] : [])]
+    const changes: HookInstallPreview['changes'] = []
+    for (const profile of targets) {
+      const content = readText(profile) ?? ''
+      if (content.includes(`.redlog\\${hookName}`)) continue
+      changes.push({ file: tildePath(profile), lines: [PS_PROFILE_MARKER, psProfileLine(hookName)], creates: !existsSync(profile) })
+    }
+    return { changes, removes: [], guessed: false }
+  }
+  return null
 }
 
 /** `steps` is present when RedLog cannot do the removal itself: the operator

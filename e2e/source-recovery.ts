@@ -13,6 +13,10 @@ export async function checkSourceRecovery(app: ElectronApplication, page: Page, 
   await expect(page.getByTestId('hook-connect-shell-zsh')).toBeVisible()
   expect(existsSync(join(tmpHome, '.zshrc'))).toBe(false)
   await page.getByTestId('hook-connect-shell-zsh').click()
+  // D8: the flow shows what it will change and waits. Nothing is written yet.
+  await expect(page.getByTestId('record-terminal-preview')).toContainText('.zshrc')
+  expect(existsSync(join(tmpHome, '.zshrc'))).toBe(false)
+  await page.getByTestId('record-terminal-install').click()
   const command = await page.getByTestId('record-terminal-command').textContent()
   expect(command).toMatch(/redlog-ok-/)
   await expect(page.getByTestId('hook-connect-shell-zsh')).toHaveAttribute('aria-expanded', 'true')
