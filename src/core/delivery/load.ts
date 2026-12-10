@@ -62,7 +62,7 @@ import type { ScopePolicy } from '../scope-evaluator'
 import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closure'
 import { deliveryContext, type DeliverableRow, type DeliveryRequest } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
-import { isExcluded, readDeliveryMarks } from './marks'
+import { readDeliveryMarks } from './marks'
 import { deliveryOf, type DeliveryState } from './state'
 import type { ChainHead } from './record'
 import { readDeliveryPolicy } from './rule-store'
@@ -323,10 +323,19 @@ export function activitySelectionStatus(ids: readonly string[]): {
   }
 }
 
-/** The inspector can clear a manual decision even if an exclusion applies again afterward. */
+/** Whether the marks and rules, as they stand now, withhold this row as
+ *  `operator-excluded` (FR-008). The inspector can clear a manual decision
+ *  even if an exclusion applies again afterward, hence `ruleLocked`.
+ *
+ *  Always over the row's closure, also in a project with no rules. A shorter
+ *  read (the asked row and the rows an `ids` selector names) used to answer
+ *  for that case, and it could not see a mark that reaches the row through
+ *  another row of its operation: a `terminal` mark covering an ssh session's
+ *  rows withheld the command at export, and this said the command was not
+ *  excluded (review of ruling 56, 2026-12-10). The closure is the set
+ *  `closure.property.test.ts` holds equal to the whole project. */
 export function exclusionStatus(id: string): { excluded: boolean; ruleLocked: boolean } {
   const { rules, scope } = readDeliveryPolicy(getProjectDir())
-  if (rules.machine.length === 0 && rules.project.length === 0) return { excluded: isExcluded(id), ruleLocked: false }
   const event = queryEventById(id)
   if (!event) return { excluded: false, ruleLocked: false }
   const basis = takeExportSnapshot()

@@ -6,6 +6,9 @@ import type { ActivityAction, ActivityKind, ToolAction } from './activity-contra
 
 type Source = Pick<RedLogEvent, 'id' | 'engagementId' | 'sessionId' | 'agentType' | 'data'>
 const SHELL = new Set(['command_start', 'command_end', 'command_output', 'command'])
+// The interactive session a command opened (`hooks/redlog-session.py`: `ssh
+// host`, a wrapped `nc -lvnp`). Its rows carry that command's `command_id`.
+const SESSION = new Set(['session_start', 'session_output', 'session_end'])
 const TOOLS = new Set(['tool_call', 'tool_result', 'tool_interrupted'])
 // `ws_message`, not the addon's hook name `websocket_message`; nothing writes a
 // `websocket_start` (hooks/mitmproxy-addon.py).
@@ -48,7 +51,16 @@ export function activityKey(event: Source): string {
  *  `sessionId`, `data.shell` and `data.terminalId`; a `command_output` row that
  *  lacks one of them would fall out of its own command. Rows that share the
  *  arm's pair key always share a `command_id`, so `command_id` alone is the
- *  smallest key that satisfies both. Everything else is its own operation: the
+ *  smallest key that satisfies both. The rows of the interactive session a
+ *  command opened are that command's output (R10, FR-022 item 3) and belong to
+ *  its operation: a withhold on the command reaches them, and one on any of
+ *  them reaches the command (owner ruling 56, docs/records/2026-12-10; until
+ *  then `ssh host` marked "not delivered" kept back two rows and delivered
+ *  everything typed and printed in the session). `activityKey` does not group
+ *  them, so here the Activity page shows several rows for what a withhold
+ *  treats as one. A session row with no `command_id` — the built-in
+ *  terminal's recording — is a row of its own.
+ *  Everything else is its own operation: the
  *  `message` arm is not applied (two messages of one transcript are two
  *  operations), and `tcp_*`, `dns_*`, `http_request_dropped` and a row missing
  *  the identity its pairing needs are each a row of their own (D32, rejected
@@ -59,11 +71,11 @@ export function operationKey(event: Source): string {
   // `http` or `tool` arm already IS the operation's identity.
   const arm = (JSON.parse(key) as unknown[])[1]
   if (arm === 'http' || arm === 'tool') return key
-  // A command is a shell row of SHELL that carries an id, whether or not
-  // activityKey could pair it: a `command_output` row with no `terminalId` gets
-  // the `event` arm, and it is still that command's output.
-  const commandId = event.data.command_id
-  if (event.agentType === 'shell' && SHELL.has(String(event.data.subtype ?? '')) && typeof commandId === 'string' && commandId) {
+  // A command is a shell row of SHELL or SESSION that carries an id, whether or
+  // not activityKey could pair it: a `command_output` row with no `terminalId`
+  // gets the `event` arm, and it is still that command's output.
+  const commandId = event.data.command_id, sub = String(event.data.subtype ?? '')
+  if (event.agentType === 'shell' && (SHELL.has(sub) || SESSION.has(sub)) && typeof commandId === 'string' && commandId) {
     return JSON.stringify(['op1', 'command', commandId])
   }
   return JSON.stringify(['op1', 'row', event.id])

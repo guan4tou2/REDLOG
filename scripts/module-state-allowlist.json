@@ -6,6 +6,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/activity-projection.ts#SESSION": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/activity-projection.ts#TOOLS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
