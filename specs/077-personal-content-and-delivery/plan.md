@@ -425,6 +425,7 @@ trigger 例外：SQLite 的主資料庫 trigger 不能參照 temp 表，所以 `
 **限度**：列缺身分欄位時配不成一筆操作（HTTP 列沒有 `flow_id`，AI 列沒有 `tool_use_id` 或工作階段），標記不會帶動它。不為此加欄位或計數；測試釘住現況。
 **修訂（2026-12-04，切片 3b；spec 修訂 S21；協調者定，不是裁定）**：指令的鍵只用 `command_id`，不用 `activityKey` 的 `command` 那一支，也沒有「退回」這一步。實作時讀到：`hooks/redlog-relay.py` 的 `_payload` 寫出的 `command_output` 只帶 `command_id`，不帶 `shell` 與 `terminalId`；`activityKey` 配不成對，給它 `event` 那一支。照上面「決定」的字面，這些輸出列掉出自己的指令。共用 `command` 那一支的列一定共用 `command_id`，所以 `command_id` 是同時滿足這一支與 R33（不得比 #992 扣得少）的最小的鍵。代價：兩個終端機出現相同的 `command_id` 時算同一筆，方向是多扣；今天的 `do-not-export.ts` 也是這樣。HTTP 往返與工具呼叫兩支不變，直接回傳 `activityKey` 的字串。實作是 `operationKey`（`src/core/activity-projection.ts`，在 `activityKey` 旁邊）。另一個釘住的現況：`command_boundary` 列（`src/core/interrupted-commands.ts`）帶 `command_id` 但不在 `SHELL` 集合裡，自己一筆；它不帶指令文字。
 **修訂（2026-12-04，切片 3c；spec 修訂 S22；協調者定，不是裁定）**：`state.ts` 的 `resolveMarks` 照上面「註記怎麼解析」做，另補三件條文沒有說的。(1) 生效的那一筆註記套不上（讀不懂，或選擇器回答「無法判斷」）時整筆操作待確認，不往回找更早的註記。(2) 選擇器整個讀不懂時，標記與 `system:*` 以外的每一筆操作都算被它碰到。(3) 推導列自己是一筆操作，自己的註記有效；它另外承接來源那一筆操作的 `withhold`，來源被扣下時自己的 `deliver` 不成立。**被否決**：(a) 讀不懂的選擇器當成沒有涵蓋任何列：新版寫的 `withhold` 在舊版 app 上會靜默失效，違反 I3；(b) 把推導列併進來源的那一筆操作：標一列 `loot` 會扣下整筆指令，操作者沒有要這個（Q18）；(c) 套不上的註記只讓它可能涵蓋的那幾列待確認：它如果是 `withhold`，其餘的列也該扣下，交出去就收不回。
+**修訂（2026-12-10；spec 修訂 S57；裁定 56）**：指令的操作還包含它開啟的互動工作階段的列：`session_start`、`session_output`、`session_end` 帶 `command_id` 時用同一個鍵。不帶 `command_id` 的工作階段列（內建終端機的錄製列）照舊逐列。`activityKey` 不變，所以 Activity 頁上工作階段列仍是各自一列，與操作的單位不同。
 
 ### D33 Phase 1 到 Phase 3 的遮蔽：今天的行為搬進交付點，Phase 4 取代（spec 修訂 S19）
 

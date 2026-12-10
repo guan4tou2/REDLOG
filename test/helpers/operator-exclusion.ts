@@ -1,4 +1,5 @@
-import { writeDeliveryMark, isExcluded } from '../../src/core/delivery/marks'
+import { writeDeliveryMark } from '../../src/core/delivery/marks'
+import { exclusionStatus } from '../../src/core/delivery/load'
 
 // What the inspector's 「不匯出」 toggle does (the `delivery:setExcluded` handler,
 // src/main/ipc/data-export.ts): one delivery mark on the row, `withhold` to
@@ -17,5 +18,5 @@ export function excludeRow(
 
 /** The ids, of `candidates`, that the marks now leave out as the operator's exclusion. */
 export function excludedAmong(candidates: string[]): string[] {
-  return candidates.filter((id) => isExcluded(id)).sort()
+  return candidates.filter((id) => exclusionStatus(id).excluded).sort()
 }

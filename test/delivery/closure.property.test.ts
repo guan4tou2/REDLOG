@@ -49,7 +49,7 @@ const FAR_FUTURE = 5_000
 // ── The generated project ─────────────────────────────────────────────────
 
 const KINDS = [
-  'cmd_start', 'cmd_out', 'cmd_out_noterm', 'cmd_end',
+  'cmd_start', 'cmd_out', 'cmd_out_noterm', 'cmd_end', 'sess_out', 'sess_out_noid',
   'http_req', 'http_res', 'http_chunk',
   'tool_call', 'tool_result',
   'derived', 'verdict', 'marker', 'system', 'plain'
@@ -84,6 +84,13 @@ function build(specs: readonly RowSpec[]): DeliverableRow[] {
         return chained('shell', { subtype: 'command_end', command_id: `c${s.pool}`, shell: 'zsh', terminalId: `t${s.terminal}`, _ingest: stamp('door') })
       case 'cmd_out':
         return chained('shell', { subtype: 'command_output', command_id: `c${s.pool}`, shell: 'zsh', terminalId: `t${s.terminal}`, _ingest: stamp('door') })
+      // The interactive session a command opened (hooks/redlog-session.py): its
+      // own terminal id, the command's `command_id`. Part of that command's
+      // operation since ruling 56; without the id, a row of its own.
+      case 'sess_out':
+        return chained('shell', { subtype: 'session_output', command_id: `c${s.pool}`, terminalId: `s-t${s.terminal}`, _ingest: stamp('door') })
+      case 'sess_out_noid':
+        return chained('shell', { subtype: 'session_output', terminalId: `s-t${s.terminal}`, _ingest: stamp('door') })
       case 'cmd_out_noterm':
         // A chunk carries no `terminalId` (hooks/redlog-relay.py `_payload`).
         return chained('shell', { subtype: 'command_output', command_id: `c${s.pool}`, shell: 'zsh', _ingest: stamp('door') })
@@ -138,7 +145,8 @@ function buildMark(s: MarkSpec, size: number, order: number): ParsedMark {
     case 1: return parseMark(envelope({ t: 'command_id', commandId: `c${s.pool}` }), order)
     // Bounds that hold only some rows: an output chunk with no `terminalId` is covered by its command's terminal.
     case 2: return parseMark(envelope({ t: 'terminal', terminalId: `t${s.pool % 2}`, from, to }), order)
-    case 3: return parseMark(envelope({ t: 'terminal', terminalId: `t${s.pool % 2}`, from, to: null }), order)
+    // Half of these name a session's own terminal: the mark reaches the command through its session rows.
+    case 3: return parseMark(envelope({ t: 'terminal', terminalId: `${s.a % 2 === 1 ? 's-t' : 't'}${s.pool % 2}`, from, to: null }), order)
     case 4: return parseMark(envelope({ t: 'flow_ids', flowIds: [`f${s.pool}`] }), order)
     case 5: return parseMark(envelope({ t: 'ai_session', sessionId: `s${s.pool % 2}`, from, to }), order)
     case 6: return parseMark(envelope({ t: 'producer', producer: s.pool === 0 ? 'derived' : 'door', from, to }), order)
