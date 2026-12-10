@@ -209,6 +209,40 @@ for full commit body + generated notes.
   whenever its mark is, and asked about when its mark cannot be found
   (Spec 077 S45).
 
+- **Candidates are pre-releases.** A tag with a suffix (`v0.20.0-rc.1`) is
+  published as a GitHub pre-release, so the "latest" release that the README
+  links to and the in-app update check reads stays on the last full release.
+  The update check also orders versions correctly around a candidate: 0.20.0
+  is newer than 0.20.0-rc.1. It used to read the suffix as two more numbers
+  and answer that it was not.
+- **Settings say what HTTP capture does not see.** Browser & HTTP capture
+  ends with one line that opens onto four cases with no HTTP record: a client
+  outside the proxy, an untrusted or pinned certificate, HTTP/3, DNS. The
+  connection monitor warning now gives its poll interval. README and the user
+  guide carry the same list.
+- **Browser background traffic.** The HTTP page says how much of what it
+  shows looks like a browser's own background traffic, and offers the hosts
+  to hide. The list opens with nothing ticked and has a select-all.
+- **A command that hits an excluded target says so** at the next prompt of
+  the terminal that ran it.
+- **Bash keeps recording when `PROMPT_COMMAND` is replaced** outside a
+  prompt.
+- **A session a command opened is withheld with that command** in an export
+  that leaves the command out.
+- **The AI source menu lists the sources that have a session in the
+  project.**
+- **The dashboard's issues panel uses the status bar's two words and
+  counts**: "Needs attention" and "Pending".
+- **The Commands row no longer says "Hook not installed" beside "Running".**
+- **curl's `-u` with the value attached** (`-uuser:pass`) is read as a
+  credential, like the spaced form.
+- **Every API request that reads a JSON body rechecks the project** after
+  the read, and answers `409` when it changed or closed meanwhile. Three
+  routes did not.
+- **Windows reads its DNS resolvers in-process**, without starting
+  PowerShell every 30 seconds.
+- **The HUD's exposed alarm is driven by a timer**, not a CSS animation.
+
 ## v0.19.0 — 2026-11-17
 
 Release. Everything merged since v0.18.6 (#490–#804). The full Chinese notes

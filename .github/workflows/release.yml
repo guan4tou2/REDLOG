@@ -194,5 +194,10 @@ jobs:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           body_path: docs/RELEASE-${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}.md
+          # A candidate (vX.Y.Z-rc.N) is a pre-release. GitHub then keeps
+          # /releases/latest on the last full release, which is what the
+          # README links to and what the in-app update check reads, so a
+          # candidate is never offered to someone running a full release.
+          prerelease: ${{ contains(github.ref_type == 'tag' && github.ref_name || inputs.tag, '-') }}
           fail_on_unmatched_files: true
           files: artifacts/**/*
