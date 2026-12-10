@@ -478,10 +478,15 @@ names the line, CI reads the same file, and `engines` in `package.json` makes
 Building native modules from source requires Python 3 and a C/C++ toolchain.
 
 ```bash
-npm install
+npm install            # not `npm ci`: see below
 npm run dev            # run the app with hot reload
 npm run build          # production build of main + renderer
 ```
+
+Use `npm install`, as CI does. `npm ci` refuses a lock file written by another
+npm major when the two disagree about optional peer packages, and stops with
+"package.json and package-lock.json are not in sync". The dependency versions
+are the lock file's either way.
 
 If `npm run dev` stops with `Electron uninstall`, the install skipped Electron's
 download step (for example `npm install --ignore-scripts`): run
