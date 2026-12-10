@@ -923,7 +923,6 @@
   "issues.integrityDetail": "到證據頁驗證這份紀錄。",
   "issues.ipLookupDetail": "無法取得外部 IP，所以目前的 IP 狀態未知；本機位址與中繼節點的偵測不受影響。",
   "issues.lasting": "持續 {{duration}}",
-  "issues.needsActionTitle": "需要處理",
   "issues.pending": "待處理 {{count}}",
   "issues.scopeUnknown": "讀不到範圍狀態",
   "issues.scopeUnknownDetail": "RedLog 無法判斷目標是否在範圍內，所以在這段期間不會把任何東西顯示為範圍內。",

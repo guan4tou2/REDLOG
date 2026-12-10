@@ -58,11 +58,11 @@ describe('capture card summary', () => {
   })
 })
 
-describe('needs-action panel', () => {
-  it('shows the count as a badge and each condition as how long it has lasted', () => {
+describe('issues panel', () => {
+  it('heads the tier with its count and shows each condition as how long it has lasted', () => {
     raiseIssue({ id: 'scope', tier: 'pending', title: 'Scope is not set', since: Date.now() - 12 * 60_000 })
     render(<I18nProvider><DashboardIssues onNavigate={() => {}} /></I18nProvider>)
-    expect(screen.getByTestId('dashboard-issues-count').textContent).toBe('1')
+    expect(screen.getByTestId('dashboard-issues-pending').textContent).toContain('Pending 1')
     expect(screen.getByTestId('dashboard-issue-scope').textContent).toContain('For 12 min')
   })
 
