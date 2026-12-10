@@ -190,3 +190,12 @@ describe('diffing snapshots into opened and closed', () => {
     expect(connKey(a)).toBe(connKey(b))
   })
 })
+
+describe('how often the socket table is read', () => {
+  it('defaults to two seconds and never goes under one', async () => {
+    const { connectionPollMs } = await import('../src/core/connection-table')
+    expect(connectionPollMs()).toBe(2000)
+    expect(connectionPollMs(5000)).toBe(5000)
+    expect(connectionPollMs(200)).toBe(1000)
+  })
+})

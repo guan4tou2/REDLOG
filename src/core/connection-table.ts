@@ -49,6 +49,13 @@ export interface Connection {
  * ephemeral local port is included because two beacons to the same C2 host are
  * two connections, and collapsing them would undercount the activity.
  */
+/** How often the socket table is read. One second is the floor: a faster
+ *  poll costs a process spawn each time and still misses a shorter connection.
+ *  The settings page quotes this figure, so it is computed in one place. */
+export function connectionPollMs(configured?: number): number {
+  return Math.max(1000, configured ?? 2000)
+}
+
 export function connKey(c: Connection): string {
   return `${baseProto(c.proto)}|${c.localPort}|${c.remoteAddr}|${c.remotePort}`
 }
