@@ -48,7 +48,19 @@ describe('update marker', () => {
     expect(versionAtLeast('1.10.0', '1.9.0')).toBe(true)
     expect(versionAtLeast('1.9.0', '1.10.0')).toBe(false)
     expect(versionAtLeast('v2.0', '2.0.0')).toBe(true)
-    expect(versionAtLeast('1.0.0-rc1', '1.0.0')).toBe(true)
+    // A candidate has not reached its release. This line used to expect
+    // true, from a comparison that read the suffix as more numbers.
+    expect(versionAtLeast('1.0.0-rc1', '1.0.0')).toBe(false)
+    expect(versionAtLeast('1.0.0', '1.0.0-rc1')).toBe(true)
+  })
+
+  it('does not call an update done while a candidate of the target is still running', () => {
+    // On a candidate, the operator opens the download page for the release
+    // and starts the app again without installing it.
+    const toRelease = { ...marker, fromVersion: '0.20.0-rc.1', toVersion: '0.20.0' }
+    expect(judgeUpdateOutcome(toRelease, '0.20.0-rc.1').kind).toBe('not-applied')
+    expect(judgeUpdateOutcome(toRelease, '0.20.0').kind).toBe('completed')
+    expect(judgeUpdateOutcome(toRelease, '0.20.1-rc.1').kind).toBe('completed')
   })
 
   it('remembers whether the operator only went to the download page', () => {

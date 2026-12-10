@@ -214,7 +214,10 @@ for full commit body + generated notes.
   links to and the in-app update check reads stays on the last full release.
   The update check also orders versions correctly around a candidate: 0.20.0
   is newer than 0.20.0-rc.1. It used to read the suffix as two more numbers
-  and answer that it was not.
+  and answer that it was not. The same reading called an update to 0.20.0
+  completed while 0.20.0-rc.1 was still running. On Windows a machine on a
+  candidate is offered the next full release, as on macOS and Linux; no
+  platform is offered a later candidate.
 - **Settings say what HTTP capture does not see.** Browser & HTTP capture
   ends with one line that opens onto four cases with no HTTP record: a client
   outside the proxy, an untrusted or pinned certificate, HTTP/3, DNS. The

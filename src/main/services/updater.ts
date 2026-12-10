@@ -79,6 +79,12 @@ function setupWindowsUpdater(): void {
   const { autoUpdater } = require('electron-updater') as typeof import('electron-updater')
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
+  // electron-updater turns this on by itself when the running version is a
+  // candidate (0.20.0-rc.1), and then reads only releases whose tag carries
+  // the same suffix: a machine on rc.1 would be offered rc.2 and never
+  // 0.20.0. Off, it reads GitHub's latest full release on every version,
+  // the same release the check on macOS and Linux reads.
+  autoUpdater.allowPrerelease = false
   autoUpdater.logger = {
     info: (...args: unknown[]) => console.log(TAG, ...args),
     warn: (...args: unknown[]) => console.warn(TAG, ...args),

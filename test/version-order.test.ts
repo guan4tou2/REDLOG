@@ -28,6 +28,11 @@ describe('which release is newer', () => {
     expect(isNewerVersion('0.20.0-rc.10', '0.20.0-rc.9')).toBe(true)
     expect(isNewerVersion('0.20.0-rc.1', '0.20.0-rc.1')).toBe(false)
     expect(isNewerVersion('0.20.0-rc.1', '0.20.0-beta.3')).toBe(true)
+    // A number sorts before a word, and a longer tag after its own prefix.
+    expect(isNewerVersion('0.20.0-rc', '0.20.0-1')).toBe(true)
+    expect(isNewerVersion('0.20.0-1', '0.20.0-rc')).toBe(false)
+    expect(isNewerVersion('0.20.0-rc.1', '0.20.0-rc')).toBe(true)
+    expect(isNewerVersion('0.20.0-rc', '0.20.0-rc.1')).toBe(false)
   })
 
   it('ignores build metadata', () => {
