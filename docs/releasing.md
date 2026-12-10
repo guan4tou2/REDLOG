@@ -1,7 +1,7 @@
 # Releasing
 
 > **Status:** current  
-> **Scope:** how a release and a candidate are cut by `.github/workflows/release.yml`  
+> **Scope:** how a release and a candidate are cut by `.github/workflows/release.yml`. The steps around a release are the [checklist](RELEASE_CHECKLIST.md); what each package must pass is the [packaged smoke matrix](PACKAGED-SMOKE.md); the script a person follows on an installed build is [Release smoke](RELEASE-SMOKE-TEST.md)  
 > **Last verified:** 2026-12-10 for the candidate section, against the run that published `v0.20.0-rc.1`; the rest not re-verified in this pass
 
 RedLog releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml). Pushing a `v*` tag to `main` triggers a cross-platform build that packages installers and attaches them to a GitHub Release.
