@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { homedir } from 'os'
+import type { HookInstallPreview } from './hook-install-preview'
 
 export interface WslDistro {
   name: string
@@ -227,6 +228,17 @@ const RC_INSTALL_SCRIPT = [
   'printf \'\\n# RedLog WSL hook\\n%s\\n\' "$line" >> "$rc" && echo installed'
 ].join('\n')
 
+// Read-only twin of the install script: says what install would find. Same
+// positional arguments, nothing is written. `replaces` is an rc that holds an
+// earlier RedLog line for this shell (another build's path), which the install
+// drops before it appends its own.
+const RC_PREVIEW_SCRIPT = [
+  'rc="$HOME/$1"; line="source \\"$2\\""',
+  'if [ ! -e "$rc" ]; then echo missing; exit 0; fi',
+  'if grep -qxF "$line" "$rc" 2>/dev/null; then echo present; exit 0; fi',
+  'if grep -qE "RedLog WSL hook|shell-$3-hook" "$rc" 2>/dev/null; then echo replaces; else echo absent; fi'
+].join('\n')
+
 // Uninstall: take this build's line out of ~/.bashrc and ~/.zshrc. $1 and $2
 // are the bash and zsh hook paths; a line for another build stays, being some
 // other install's to remove. The marker goes with the last hook line, and an
@@ -373,6 +385,27 @@ export async function installHook(
     return { success: true, message: `Hook installed in ~/${rcFile}` }
   }
   return { success: false, message: `Failed to write to ~/${rcFile}: ${result.stderr}` }
+}
+
+/** What `installHook` would add to the distro's rc, asked of the distro
+ *  without writing to it. Null off Windows, or when this build has no hook
+ *  file for the shell. */
+export async function previewHookInstall(distro: string, shell: 'bash' | 'zsh'): Promise<HookInstallPreview | null> {
+  if (process.platform !== 'win32') return null
+  const hookPath = resolveHookPath(shell)
+  if (!existsSync(hookPath)) return null
+  const wslHookPath = windowsPathToWsl(hookPath)
+  const rcFile = shell === 'bash' ? '.bashrc' : '.zshrc'
+  const result = await runWsl(['-d', distro, '-e', '/bin/bash', '-c', RC_PREVIEW_SCRIPT, 'redlog', rcFile, wslHookPath, shell])
+  const outcome = result.stdout.toString().trim()
+  if (outcome === 'present') return { changes: [], removes: [], guessed: false }
+  // Any other answer, including none, is read as "would add": the install
+  // itself reports what really happens.
+  return {
+    changes: [{ file: `~/${rcFile}`, lines: ['# RedLog WSL hook', `source "${wslHookPath}"`], creates: outcome === 'missing' }],
+    removes: outcome === 'replaces' ? [`~/${rcFile}`] : [],
+    guessed: false
+  }
 }
 
 /**

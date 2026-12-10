@@ -129,6 +129,11 @@ test.describe.serial('enrolling this machine’s terminals', () => {
     const cta = page.getByRole('button', { name: /install the shell hook/i })
     await expect(cta).toBeVisible()
     await cta.click()
+    // D8: the action opens the flow in the card, which names the rc file it
+    // will add to and waits for Install. Nothing is on disk before that.
+    await expect(page.getByTestId('record-terminal-preview')).toBeVisible()
+    expect(existsSync(join(tmpHome, '.redlog', 'shell-common.sh'))).toBe(false)
+    await page.getByTestId('record-terminal-install').click()
 
     // What one action actually puts on disk: the adapter, the shared
     // transport, the relay and the class policy. A missing support file is

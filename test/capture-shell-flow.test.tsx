@@ -35,6 +35,8 @@ function bridge(result: { success: boolean; message: string } = { success: true,
     hooks: {
       detect: async () => [{ id: 'shell-zsh', name: 'Zsh Shell', available: true, installed: false }],
       install,
+      // D8: the flow shows what the install changes and waits for Install.
+      installPreview: async () => ({ changes: [{ file: '~/.zshrc', lines: ['# RedLog shell hook', 'source x'], creates: false }], removes: [], guessed: false }),
       uninstall: async () => ({ success: true, message: '' })
     },
     events: {
@@ -69,6 +71,9 @@ describe('the capture card\'s shell hook install', () => {
     fireEvent.click(screen.getByText('Install the shell hook'))
 
     const flow = await screen.findByTestId('record-terminal-flow')
+    await screen.findByTestId('record-terminal-preview')
+    expect(install).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('record-terminal-install'))
     await waitFor(() => expect(install).toHaveBeenCalledWith('shell-zsh'))
     await waitFor(() => expect(flow.getAttribute('data-phase')).toBe('waiting-for-activation'))
     // Installed, and the card re-reads health — but that is not the end state.
@@ -91,6 +96,7 @@ describe('the capture card\'s shell hook install', () => {
     bridge({ success: false, message: 'rc file is read-only' })
     draw()
     fireEvent.click(screen.getByText('Install the shell hook'))
+    fireEvent.click(await screen.findByTestId('record-terminal-install'))
     expect(await screen.findByTestId('record-terminal-install-failed')).toBeTruthy()
     expect(toast).toHaveBeenCalledWith('Action failed', expect.objectContaining({ type: 'error', detail: 'rc file is read-only' }))
   })

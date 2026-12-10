@@ -41,7 +41,7 @@ function install(pre: RuntimePreflight): void {
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { commandEvidence: vi.fn(async () => ({ builtin: false, external: false })), query: vi.fn(async () => []), onNewBatch: () => () => {} },
     runtime: { preflight: vi.fn(async () => pre), install: vi.fn() },
-    hooks: { install: vi.fn(async () => ({ success: true, message: 'ok' })) },
+    hooks: { install: vi.fn(async () => ({ success: true, message: 'ok' })), installPreview: vi.fn(async () => ({ changes: [], removes: [], guessed: false })) },
     app: { openExternal: vi.fn(async () => {}) },
     httpCapture: {
       status: vi.fn(async () => ({ state: 'stopped', url: null })),
@@ -51,7 +51,7 @@ function install(pre: RuntimePreflight): void {
     browser: { launch: vi.fn() },
     config: { get: async () => ({}), save: vi.fn(async () => true) },
     clipboard: { writeText: vi.fn(async () => true), readText: async () => '' },
-    wsl: { listDistros: vi.fn(async () => []), installHook: vi.fn() }
+    wsl: { listDistros: vi.fn(async () => []), installHook: vi.fn(), installPreview: vi.fn(async () => ({ changes: [], removes: [], guessed: false })) }
   }
 }
 

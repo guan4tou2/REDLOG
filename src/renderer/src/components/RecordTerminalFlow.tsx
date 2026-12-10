@@ -1,12 +1,17 @@
 // Spec 037: "record my terminal", inline on the first-run screen rather than a
 // trip to Settings.
 //
-// not-installed → installed → waiting-for-activation → verified. The flow only
-// says "connected" once a command carrying this attempt's nonce arrives from
+// not-installed → preview → installed → waiting-for-activation → verified. The
+// flow only says "connected" once a command carrying this attempt's nonce arrives from
 // the operator's own terminal; an install that reported success is still just
 // "installed". Two exits sit beside the happy path: `blocked` (preflight says a
 // dependency is missing — nothing is installed until it is there) and
 // `timed-out` (no event in 60 s — say the likely reasons in plain words).
+//
+// Opening the flow, or changing the shell, only reads: the `preview` phase
+// lists the operator's files the install would change and the lines it adds,
+// and nothing is written until Install is pressed. An install that would change
+// nothing (the hook is already there) skips the preview and goes straight on.
 //
 // The shell is a *recommendation* now, not a decision made for the operator.
 // Preflight answers with the login shell; `hooks.detect()` answers which fixed
@@ -39,6 +44,7 @@ import { requestRunInTerminal } from '../lib/terminalRunner'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { classifyCanaryEvent, mergeCanary, outputCanary, type CanaryResult } from '../lib/outputCanary'
 import type { RedLogEvent } from '../../../core/db/events'
+import type { HookInstallPreview } from '../../../core/hook-install-preview'
 
 export type RecordTarget =
   | { kind: 'host'; hookId: string; label: string }
@@ -49,6 +55,7 @@ type Phase =
   | 'blocked'
   | 'detect-failed'
   | 'unavailable'
+  | 'preview'
   | 'install-failed'
   | 'installed'
   | 'waiting-for-activation'
@@ -87,6 +94,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
   const [phase, setPhase] = useState<Phase>('not-installed')
   const [preflight, setPreflight] = useState<RuntimePreflight | null>(null)
   const [installError, setInstallError] = useState('')
+  const [preview, setPreview] = useState<HookInstallPreview | null>(null)
   const [nonce, setNonce] = useState('')
   const [choices, setChoices] = useState<AdapterChoice[]>([])
   const initialHook = target.kind === 'host' ? target.hookId : null
@@ -146,12 +154,25 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
     onInstallFailed?.(message)
   }
 
-  const run = async (override?: string | null): Promise<void> => {
+  const run = async (override?: string | null, confirmed = false): Promise<void> => {
     const mine = ++attempt.current
     const current = (): boolean => attempt.current === mine
     setPhase('not-installed')
     setInstallError('')
     setNonce('')
+    // Reads what the install would change. True when this attempt is over: it
+    // is stale, the install is unavailable here, or the preview is on screen
+    // waiting for Install. False when nothing would change, so there is
+    // nothing to ask and the install goes on.
+    const stopAtPreview = async (read: () => Promise<HookInstallPreview | null>): Promise<boolean> => {
+      const plan = await read()
+      if (!current()) return true
+      if (!plan) { setPhase('unavailable'); return true }
+      if (plan.changes.length === 0 && plan.removes.length === 0) return false
+      setPreview(plan)
+      setPhase('preview')
+      return true
+    }
     const hookId = target.kind === 'host' ? (override === undefined ? selectedHook : override) : null
     try {
       if (target.kind === 'host') {
@@ -162,6 +183,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
         if (missingDependencies(pf, hookId).length > 0) { setPhase('blocked'); return }
         const choice = choices.find((c) => c.hookId === hookId)
         if (!choice?.available) { setPhase('unavailable'); return }
+        if (!confirmed && (await stopAtPreview(() => window.redlog.hooks.installPreview(hookId)))) return
         const r = await window.redlog.hooks.install(hookId)
         if (!current()) return
         if (!r.success) {
@@ -169,6 +191,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
           return
         }
       } else {
+        if (!confirmed && (await stopAtPreview(() => window.redlog.wsl.installPreview(target.distro, target.shell)))) return
         const r = await window.redlog.wsl.installHook(target.distro, target.shell)
         if (!current()) return
         if (!r.success) {
@@ -203,9 +226,9 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
   }, [detected, selectedHook, target.kind, wslDistro, wslShell])
 
   // Blocked means a dependency was missing, and the operator has gone to
-  // install it. Coming back re-runs the attempt: the click that started this
-  // flow was already consent to install the hook, and it is only the missing
-  // dependency that held it. Every other phase is waiting on an event or on a
+  // install it. Coming back re-runs the attempt, which stops at the preview
+  // again when the install would change something: the dependency was the only
+  // thing that held it, and consent is still the Install click. Every other phase is waiting on an event or on a
   // failure the operator must retry themselves, so none of them re-runs here.
   useRevalidateOnFocus(() => { if (phase === 'blocked') void run() })
 
@@ -275,6 +298,8 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
         <p className="text-redlog-text-dim">
           {detected ? t('firstRun.record.installing', { shell: activeLabel }) : t('firstRun.record.detecting')}
         </p>
+      ) : phase === 'preview' && preview ? (
+        <InstallPreview preview={preview} label={activeLabel} onInstall={() => void run(undefined, true)} />
       ) : phase === 'blocked' ? (
         <div data-testid="record-terminal-missing" className="space-y-2">
           <p className="text-redlog-text">{t('firstRun.record.blocked', { shell: activeLabel })}</p>
@@ -328,6 +353,34 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** D8: what the install will change, before it changes it. The lines are the
+ *  ones the installer appends, read from main, not a description of them. */
+function InstallPreview({ preview, label, onInstall }: {
+  preview: HookInstallPreview
+  label: string
+  onInstall: () => void
+}): JSX.Element {
+  const { t } = useI18n()
+  return (
+    <div data-testid="record-terminal-preview" className="space-y-2">
+      {preview.changes.length > 0 && <p className="text-redlog-text">{t('firstRun.record.previewTitle', { shell: label })}</p>}
+      {preview.changes.map((change) => (
+        <div key={change.file} className="space-y-1">
+          <p className="font-mono text-redlog-text-dim break-all">
+            {change.file}{change.creates ? ` · ${t('firstRun.record.previewCreates')}` : ''}
+          </p>
+          <pre data-testid="record-terminal-preview-lines" className="font-mono whitespace-pre-wrap break-all bg-redlog-surface border border-redlog-border rounded px-2 py-1">{change.lines.join('\n')}</pre>
+        </div>
+      ))}
+      {preview.removes.length > 0 && (
+        <p className="text-redlog-text-dim break-all">{t('firstRun.record.previewRemoves', { files: preview.removes.join(', ') })}</p>
+      )}
+      {preview.guessed && <p className="text-redlog-text-faint">{t('firstRun.record.previewGuessed')}</p>}
+      <Button level="secondary" data-testid="record-terminal-install" onClick={onInstall}>{t('firstRun.record.install')}</Button>
     </div>
   )
 }
