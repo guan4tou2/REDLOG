@@ -9,7 +9,7 @@ import type { UpdateStatus } from '../../../../main/services/update-status'
 // The version and "check for updates" used to live in the title bar, beside
 // the project name. They are read once and pressed almost never, and they were
 // taking the strip that holds the evidence verbs — the controls an operator
-// reaches for while working (docs/UIUX-CONTROLS-AND-COPY.md §2, question 1).
+// reaches for while working (docs/UIUX-STANDARD.md §25.2, question 1).
 //
 // The version stays selectable: a bug report starts with someone copying it.
 

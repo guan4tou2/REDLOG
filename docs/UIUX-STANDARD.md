@@ -157,6 +157,9 @@
 4. 空狀態三件套：會出現什麼／為什麼現在沒有／一顆按鈕
 5. 危險操作分三級：可逆→直接執行 + Toast 附復原；不可逆→對話框 + 勾選框；影響證據鏈→輸入專案名確認 + 列出具體後果
 6. 全中文介面，技術詞白名單：`IP · CIDR · SHA-256 · JWT · DNS · HTTP · mitmproxy · MCP · OpenTimestamps · CDP · WSL · hook · token · shell`。固定譯名：Loot→戰利品、Scope→範圍、Marker→標記、**Bookmark→書籤**、Pivot→中繼跳板、Transcript→逐字稿、Anchor→錨定、Chain→證據鏈
+   > ▲ **2026-12-10 分歧（裁定 87）**：app 有 `en` 與 `zh-TW` 兩個語系。預設跟著系統語言（中文系統顯示繁體中文，其餘顯示英文），
+   > 可在設定的「外觀與語言」頁切換。「全中文」、技術詞白名單與固定譯名適用於 `zh-TW` 語系；`test/i18n-terminology.test.ts` 只檢查那一份。
+   > 每個字串兩個語系檔都要有（`test/i18n-keys.test.ts`）。兩個語系在 repo 搬遷（2026-12-09）之前就已存在，加入它的 commit 不在現在的歷史裡。
 7. 符合 macOS 慣例：設定為單欄(頁面清單,點進去有「← 返回設定」;#590 取代原本的左清單 + 右內容)；⌘. 暫停、⌘K 命令面板、⌘F 頁內搜尋、Esc 逐層退出；破壞性動作在對話框右下（Windows 自動對調）；tooltip 不得是唯一的資訊來源
 8. 可及性硬門檻：文字 ≥4.5:1、非文字狀態元素 ≥3:1、focus 環處處可見、`prefers-reduced-motion` 保留
 
@@ -566,7 +569,7 @@ Settings↔HUD 連動、capture-health 誠實度(外掛只能改善判定、鏈�
 
 **隱私／非攻擊資訊（2026-09-09 另查，見 `design-project-sync.md`）**：範圍遮蔽只遮**內容**：本文、預覽、`params`、每個 header／cookie 的值、URL 的 query 值、userinfo 與 fragment；host、path 與 header／cookie／參數的**名稱**保留（`scope-sanitize.ts` 檔頭與 `SCOPE_MASKED_FIELDS`）。**無 `target_id` 的事件**只有在 scope 至少列了一個 target 時才遮（標記為 unclassified），只設排除清單時完全不判範圍——大量個人指令繞過；操作員家目錄/使用者名的 `<user>`/`<project>` 清洗只在 `diagnostics.ts`（診斷），**證據包/匯出未清**。
 
-## 25. 控制項與文案（2026-09-29；2026-11-07 併入原 `UIUX-CONTROLS-AND-COPY.md`；原檔標為 SUPERSEDED，暫留作歷史背景）
+## 25. 控制項與文案（2026-09-29；2026-11-07 併入原 `UIUX-CONTROLS-AND-COPY.md`；原檔標為 SUPERSEDED，2026-12-10 移入 `docs/archive/`）
 
 本節只收緊，不放寬既有規則；與其他節衝突時以本節為準。逐項控制項盤點是一次性稽核，結論已併入下列規則，原表可由 git 歷史取得。
 

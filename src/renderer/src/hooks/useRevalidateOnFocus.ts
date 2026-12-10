@@ -3,9 +3,9 @@ import { useEffect, useRef } from 'react'
 // The operator leaves RedLog, installs something in a terminal, and comes back.
 // That return is the moment the machine's state changed, and RedLog used to do
 // nothing with it — so every screen that showed a probe result grew a
-// "Re-check" button. Ten of them across four components (see
-// docs/UIUX-CONTROLS-AND-COPY.md §5), all compensating for one behaviour the
-// app did not have.
+// "Re-check" button. Ten of them across four components (the count is in
+// docs/archive/UIUX-CONTROLS-AND-COPY.md §5; the rule is docs/UIUX-STANDARD.md
+// §25.6), all compensating for one behaviour the app did not have.
 //
 // This is that behaviour. It is for re-asking a question whose answer may have
 // gone stale — never for re-running an action that failed. A failed install or
