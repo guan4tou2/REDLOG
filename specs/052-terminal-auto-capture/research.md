@@ -76,15 +76,22 @@ Consequences, each of which is asserted by a test:
   mode from stderr — a pty nobody types into — so it draws a page and never
   reads a key. This was found by running it, not by reasoning: the first
   pty relay hung on exactly that. `PAGER`, `GIT_PAGER`, `MANPAGER` and
-  `SYSTEMD_PAGER` are set to `cat` for the length of a relayed command and put
-  back at the prompt, which is what a pipe gave, accidentally, before.
+  `SYSTEMD_PAGER` point, for the length of a relayed command, at a small script
+  the relay writes into its work directory (`write_pager_wrappers`), and are put
+  back at the prompt. The script runs the operator's own pager on `/dev/tty`,
+  so it pages as usual and its content never reaches the relay: the command's
+  end row says the output was interactive (decision D32). Each value is one
+  word with no whitespace, so `cmd | ${PAGER:-less}` typed at the prompt still
+  works. With no controlling terminal, an operator pager of `cat` or nothing, a
+  work directory path with whitespace, or a `noexec` temporary directory, the
+  variable is `cat` as it was before, and the content is recorded.
 
 **Limits, stated rather than discovered** (the first is asserted by a test; the
 others follow from the code and have not been measured):
 
-- A command line that *expands* those four variables (`echo $PAGER`) sees
-  `cat`: `preexec` runs before expansion, and a command's environment cannot be
-  changed from there. Tested.
+- A command line that *expands* those four variables (`echo $PAGER`) sees the
+  script's path: `preexec` runs before expansion, and a command's environment
+  cannot be changed from there. Tested.
 - A relayed script that runs `less`/`more` directly (not through `$PAGER`) has
   no working keyboard. Ctrl-C recovers it. If it matters, put the program in the
   `native` class (`~/.redlog/command-class.json`).

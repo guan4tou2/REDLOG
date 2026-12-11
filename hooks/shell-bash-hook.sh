@@ -294,8 +294,18 @@ redlog() {
   esac
 }
 
+# While a command is relayed its stdout and stderr are a pty nobody types into,
+# so a pager started on them (`git log`, `man`) would draw one page and never
+# read a key. Each of the four variables points at a script the relay wrote
+# into the work directory ($1): it runs the operator's own pager on the real
+# terminal, so the operator pages as usual and the pager's content is not
+# recorded (the end row says the output was interactive). It is one word with no
+# whitespace, because `cmd | ${PAGER:-less}` typed at the prompt must still
+# work. Where the relay wrote no script (a path with whitespace, a noexec
+# TMPDIR) the variable is `cat`, which is what a pipe used to give: a
+# complete listing, recorded.
 _redlog_pagers_off() {
-  local name
+  local name pager
   for name in PAGER GIT_PAGER MANPAGER SYSTEMD_PAGER; do
     if [[ -n "${!name+set}" ]]; then
       printf -v "_REDLOG_PAGER_WAS_$name" '%s' set
@@ -303,7 +313,11 @@ _redlog_pagers_off() {
     else
       printf -v "_REDLOG_PAGER_WAS_$name" '%s' ''
     fi
-    export "$name=cat"
+    pager=cat
+    if [[ -n "${1:-}" && "$1" != *[[:space:]]* && -x "$1/pager-$name" ]]; then
+      pager="$1/pager-$name"
+    fi
+    export "$name=$pager"
   done
 }
 
@@ -356,7 +370,7 @@ _redlog_divert() {
   [[ -s "$dir/pts" ]] && { IFS= read -r pts_out; IFS= read -r pts_err; } <"$dir/pts"
   if [[ -n "$pts_out" && -n "$pts_err" ]] && exec 1>|"$pts_out" 2>|"$pts_err"; then
     : >"$dir/opened"
-    _redlog_pagers_off
+    _redlog_pagers_off "$dir"
     return 0
   fi
   exec 1>&8 2>&9

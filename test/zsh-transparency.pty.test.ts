@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { requires } from './helpers/requires'
 import { findShellTarget, runZsh, relaysLeftBy, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
@@ -52,6 +53,15 @@ const RC = [
   `unset GIT_PAGER`,
   `cat > $HOME/pager.sh <<'EOF'`,
   `seq 1 200 | \${PAGER:-less}`,
+  `EOF`,
+  // A pager that is not interactive, for `git log`: it names itself and passes
+  // its stdin on. The repository's `core.pager` is this, so git resolves it the
+  // way it does for the operator, with or without the adapter.
+  `cat > $HOME/marker-pager.sh <<'EOF'`,
+  `echo PAGED-BY-OPERATOR-PAGER; cat`,
+  `EOF`,
+  `cat > $HOME/gitrepo.sh <<'EOF'`,
+  `cd $HOME && git init -q repo && cd repo && git config core.pager "sh $HOME/marker-pager.sh" && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m paged-commit-subject`,
   `EOF`,
   `cat > $HOME/winsz.py <<'EOF'`,
   `import os; print(os.get_terminal_size().columns)`,
@@ -118,9 +128,10 @@ const PLAIN = [
 ]
 
 // A command that starts a pager of its own (`git log`, `man`). Bare, the pager
-// draws a page and waits for a key. Under the relay it is switched off — see
-// the LIMIT block — so the same keystrokes are different lists.
-// A redirection makes the relay stand down, so this line is NOT diverted and
+// draws a page and waits for a key. Under the relay it runs the operator's own
+// pager on the real terminal (see the LIMIT block), so the same keystrokes are
+// the same lists in both runs: the line, a wait for `less` to draw, `q`.
+// A redirection makes the relay stand down, so READ_PAGERS is NOT diverted and
 // reads the pager settings as the operator has them. `echo $PAGER` on its own
 // is diverted, and so sees what the relay set — see the LIMIT block.
 const READ_PAGERS = 'echo pager=$PAGER git=${GIT_PAGER-unset} > $HOME/p.txt; cat $HOME/p.txt'
@@ -131,11 +142,11 @@ const PAGER_BARE = [
   READ_PAGERS,
   'echo pager=$PAGER'
 ] as const
-const PAGER_ADAPTED = [
-  'sh $HOME/pager.sh',
-  READ_PAGERS,
-  'echo pager=$PAGER'
-] as const
+// `git log` in a throwaway repository, from the adapted shell only: a real git
+// whose pager is the marker above. Not run where there is no git.
+const hasGit = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0
+const GIT_STEPS = hasGit ? ['sh $HOME/gitrepo.sh', 'cd $HOME/repo', 'git log', 'git log | cat'] : []
+const PAGER_ADAPTED = [...PAGER_BARE, ...GIT_STEPS] as const
 
 const SIGNALS = [
   // Ctrl-C on a command the relay holds. The line's own echo contains the
@@ -320,34 +331,54 @@ describeShell(`terminal transparency, with and without the adapter (${target?.la
   })
 
   describe('LIMIT — differences that are chosen, and written down', () => {
-    it('a pager started by a relayed command is switched off for that command', () => {
-      // Not transparent, on purpose. With a terminal on stderr, `less` takes
-      // its keyboard from it, and that terminal is the relay's, which nobody
-      // types into: the pager draws a page and never reads a key. Measured —
-      // the first version of the pty relay hung on `git log` exactly this way.
-      // Switching the pagers off gives what a pipe used to give.
+    it('a pager started by a relayed command runs on the operator\'s terminal, and its content is not recorded (a script pager and `git log`)', () => {
+      // With a terminal on stderr, `less` takes its keyboard from it, and that
+      // terminal is the relay's, which nobody types into: the pager draws a
+      // page and never reads a key. Measured — the first version of the pty
+      // relay hung on `git log` exactly this way. The pager variables point at
+      // a script the relay wrote, which runs the operator's own pager on
+      // /dev/tty instead; the page is the same as bare, and none of it reaches
+      // the relay, so the record says the output was interactive.
       const bare = out.pagerBare
       const adapted = out.pagerAdapted
       expect(bare.ok, bare.error).toBe(true)
       expect(text(bare, 2), 'the bare shell did not page, so there is nothing to compare').toMatch(/\n?1\n2\n3/)
       expect(adapted.ok, adapted.error, 'the pager held the prompt').toBe(true)
-      // The whole listing is there, not a first page.
-      expect(text(adapted, 0)).toContain('\n200')
-      expect(String(collector.events.find((e) => e.data.subtype === 'command_end'
-        && e.data.command === 'sh $HOME/pager.sh')?.data.stdout)).toContain('200')
+      expect(text(adapted, 2), 'the operator did not see the pager\'s page').toMatch(/\n?1\n2\n3/)
+      const end = collector.events.find((e) => e.data.subtype === 'command_end'
+        && e.data.command === 'sh $HOME/pager.sh')?.data
+      expect(end, 'no command_end for the pager line').toBeTruthy()
+      expect(String(end?.stdout), 'the page was recorded').not.toContain('200')
+      expect(end).toMatchObject({ stdout: '', output_disposition: 'interactive', completeness: 'metadata-only' })
+      if (!hasGit) return
+      // The same with a real `git log`, whose pager the repository names. One
+      // case, not two: a new `it` in this skipped-on-win32 block would move the
+      // skip baseline.
+      const endOf = (line: string): Record<string, unknown> | undefined => collector.events.find(
+        (e) => e.data.subtype === 'command_end' && e.data.command === line)?.data
+      // The operator's pager ran and showed the commit.
+      expect(text(adapted, 7)).toContain('PAGED-BY-OPERATOR-PAGER')
+      expect(text(adapted, 7)).toContain('paged-commit-subject')
+      expect(endOf('git log')).toMatchObject({ stdout: '', output_disposition: 'interactive' })
+      // A pipe: git does not page, so everything went through the relay.
+      expect(text(adapted, 8)).toContain('paged-commit-subject')
+      expect(text(adapted, 8)).not.toContain('PAGED-BY-OPERATOR-PAGER')
+      expect(String(endOf('git log | cat')?.stdout)).toContain('paged-commit-subject')
+      expect(endOf('git log | cat')).toMatchObject({ output_disposition: 'captured' })
     })
 
     it('puts the pager settings back at the prompt, as the operator had them', () => {
-      expect(text(out.pagerAdapted, 1)).toBe('pager=less git=unset')
-      expect(text(out.pagerAdapted, 1)).toBe(text(out.pagerBare, 3))
+      expect(text(out.pagerAdapted, 3)).toBe('pager=less git=unset')
+      expect(text(out.pagerAdapted, 3)).toBe(text(out.pagerBare, 3))
     })
 
-    it('but a command line that EXPANDS the pager variables sees the switched-off value', () => {
+    it('but a command line that EXPANDS the pager variables sees the relay\'s script, not the operator\'s value', () => {
       // preexec runs before the line is expanded, so `echo $PAGER` reads what
-      // the relay has just set. A limit of doing it in the shell's own
-      // environment — a command's environment cannot be changed from preexec.
+      // the relay has just set: a path to its script, one word, not `cat` and
+      // not `less`. A limit of doing it in the shell's own environment — a
+      // command's environment cannot be changed from preexec.
       expect(text(out.pagerBare, 4)).toBe('pager=less')
-      expect(text(out.pagerAdapted, 2)).toBe('pager=cat')
+      expect(text(out.pagerAdapted, 4)).toMatch(/^pager=\S+\/pager-PAGER$/)
     })
   })
 
