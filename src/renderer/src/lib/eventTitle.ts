@@ -224,7 +224,8 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
           size: formatBytes(typeof d.size === 'number' ? d.size : 0),
           hash: typeof d.sha256 === 'string' ? d.sha256.slice(0, 8) : '?'
         })
-        return d.duplicate ? `${title} ${t('eventTitle.artifactAgain')}` : title
+        const again = d.duplicate ? `${title} ${t('eventTitle.artifactAgain')}` : title
+        return d.source === 'terminal' ? `${again} ${t('eventTitle.artifactFromTerminal')}` : again
       }
       const label = String(d.subtype || d.direction || 'transfer')
       const target = d.path || d.filename || d.localPath || d.remotePath || ''

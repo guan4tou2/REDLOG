@@ -41,7 +41,7 @@ when its target is out of scope.
 
 ## Requirements
 
-- **FR-001**: RedLog MUST read only the files the operator picked or dropped.
+- **FR-001**: RedLog MUST read only the files the operator picked or dropped, or named in a `redlog attach` command typed in their own terminal (read without a dialog, since typing the command is the pick; ruling 91, 2026-12-11).
 - **FR-002**: The copy MUST be hashed and the event MUST carry hash, original
   path, size and mtime.
 - **FR-003**: Each failure outcome MUST be reported per file.

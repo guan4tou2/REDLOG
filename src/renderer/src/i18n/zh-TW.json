@@ -405,6 +405,7 @@
   "eventTitle.airgapOn": "air-gap 模式已開啟",
   "eventTitle.artifact": "證據檔案：{{name}}（{{size}}）· sha256 {{hash}}",
   "eventTitle.artifactAgain": "· 已存在",
+  "eventTitle.artifactFromTerminal": "（從終端機附加）",
   "eventTitle.bodyEvicted": "因磁碟空間淘汰了 {{count}} 個已保存內容檔",
   "eventTitle.browserLaunched": "▸ 瀏覽器（{{proxy}}）",
   "eventTitle.browserNoProxy": "未經代理",

@@ -49,6 +49,8 @@ import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
 import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
 import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
 import { LEGACY_API, withEntrance } from './ingest/stamp'
+import { DEFAULT_ARTIFACT_MAX_BYTES, type AddArtifactError } from './artifacts'
+import { addArtifactRow } from './artifact-row'
 import { bodyTargetId } from './ingest/body-target'
 import { isInsideDir } from './paths'
 import { getProjectDir } from './db/index'
@@ -126,6 +128,17 @@ const castOffsetAtStart = new Map<string, number>()
 // Main's test-hooks decision, handed in rather than read here: core runs
 // outside Electron too (CLI, tests) and has no build variant of its own.
 let testHooksEnabled = false
+
+const ARTIFACT_PATH_MAX = 4096
+const ARTIFACT_TERMINAL_MAX = 200
+const ARTIFACT_FAILURES: Record<AddArtifactError, { status: number; text: string }> = {
+  'not-a-file': { status: 400, text: 'not a regular file' },
+  unreadable: { status: 400, text: 'the file could not be read' },
+  empty: { status: 400, text: 'the file is empty' },
+  'too-large': { status: 413, text: `the file is larger than ${DEFAULT_ARTIFACT_MAX_BYTES / (1024 * 1024)} MiB` },
+  'no-space': { status: 507, text: 'no space left in the project folder' },
+  'copy-failed': { status: 500, text: 'the file could not be copied' }
+}
 
 export function configureApi(opts: {
   engagementId: string
@@ -705,6 +718,42 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }, engagementId, operatorId: operator.id,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
       json(res, 201, event && withoutRowId(event))
+      return
+    }
+
+    // A file the operator named in a `redlog attach` command (ruling 91): typing
+    // the command is the pick, so there is no dialog. The row is written under
+    // the legacy-api entrance, as every row this door writes is.
+    if (route === '/api/artifact' && req.method === 'POST') {
+      const body = await readJsonObject(req, res, 'artifact', ['path', 'terminal_id'])
+      if (!body) return
+      const filePath = body.path
+      if (typeof filePath !== 'string' || !filePath || filePath.length > ARTIFACT_PATH_MAX || !path.isAbsolute(filePath)) {
+        json(res, 400, { error: 'path must be an absolute path' })
+        return
+      }
+      const terminalId = body.terminal_id
+      if (terminalId !== undefined && (typeof terminalId !== 'string' || terminalId.length > ARTIFACT_TERMINAL_MAX)) {
+        json(res, 400, { error: 'terminal_id must be a string of at most 200 characters' })
+        return
+      }
+      const outcome = withEntrance(LEGACY_API, () => addArtifactRow(getProjectDir(), filePath, {
+        source: 'terminal', engagementId, operatorId: operator.id, refuseEmpty: true,
+        ...(terminalId ? { terminalId } : {})
+      }))
+      if (!outcome.ok) {
+        const failure = ARTIFACT_FAILURES[outcome.error]
+        json(res, failure.status, { error: failure.text, code: outcome.error })
+        return
+      }
+      if (outcome.eventId === null) {
+        json(res, 500, { error: 'the file was copied but no row was recorded', code: 'not-recorded' })
+        return
+      }
+      json(res, 201, {
+        stored: outcome.stored, sha256: outcome.sha256, size: outcome.bytes,
+        duplicate: outcome.duplicate, event_id: outcome.eventId
+      })
       return
     }
 

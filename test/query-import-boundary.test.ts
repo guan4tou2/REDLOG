@@ -57,7 +57,6 @@ const BASELINE: Record<string, readonly string[]> = {
   'src/core/api-server.ts': ['executeEventQuery', 'queryEvents'],
   'src/main/active-pivots.ts': ['queryEvents'],
   'src/main/index.ts': ['backfillCastIndex', 'queryEvents', 'startHttpBodyIndexCatchUp'],
-  'src/main/ipc/artifacts.ts': ['queryEvents'],
   'src/main/ipc/data-export.ts': ['getReadonlyDB'],
   'src/main/ipc/events.ts': [
     'countEvents', 'distinctAgentTypes', 'distinctHosts', 'executeEventQuery', 'getLootCount', 'module activity-queries',

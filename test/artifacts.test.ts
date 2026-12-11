@@ -61,6 +61,15 @@ describe('addArtifact', () => {
     expect(fs.existsSync(path.join(project, 'artifacts'))).toBe(false)
   })
 
+  it('refuses a zero-byte file with refuseEmpty, before anything is copied; the UI default still takes it', () => {
+    const empty = path.join(outside, 'empty.txt')
+    fs.writeFileSync(empty, '')
+    expect(addArtifact(project, empty, { refuseEmpty: true })).toMatchObject({ ok: false, error: 'empty', bytes: 0 })
+    expect(fs.existsSync(path.join(project, 'artifacts'))).toBe(false)
+    expect(addArtifact(project, empty)).toMatchObject({ ok: true, bytes: 0 })
+    expect(fs.readdirSync(path.join(project, 'artifacts'))).toHaveLength(1)
+  })
+
   it('keeps stored names inside the folder', () => {
     expect(safeArtifactName('../../etc/passwd')).toBe('passwd')
     expect(safeArtifactName('..hidden')).toBe('hidden')

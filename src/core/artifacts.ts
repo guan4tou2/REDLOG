@@ -9,7 +9,8 @@
 // chained event is what proves it was not changed afterwards.
 //
 // RedLog never goes looking for files: nothing here scans a directory or
-// fetches from a target. Only a path the operator picked is read.
+// fetches from a target. Only a path the operator named is read: picked in a
+// dialog, dropped on the window, or typed in a `redlog attach` command.
 //
 // A shell command whose working directory holds the file and which was
 // running when the file was last written is listed as a *possible*
@@ -32,6 +33,8 @@ export type AddArtifactError =
   | 'too-large'
   | 'no-space'
   | 'copy-failed'
+  /** only with `refuseEmpty`: a zero-byte file is not evidence */
+  | 'empty'
 
 export type AddArtifactResult =
   | {
@@ -77,7 +80,7 @@ function hashFile(p: string): string {
 export function addArtifact(
   projectDir: string,
   sourcePath: string,
-  options: { maxBytes?: number } = {}
+  options: { maxBytes?: number; refuseEmpty?: boolean } = {}
 ): AddArtifactResult {
   const originalPath = path.resolve(sourcePath)
   const maxBytes = options.maxBytes ?? DEFAULT_ARTIFACT_MAX_BYTES
@@ -86,6 +89,7 @@ export function addArtifact(
     return { ok: false, error: 'unreadable', originalPath, detail: (e as Error).message }
   }
   if (!stat.isFile()) return { ok: false, error: 'not-a-file', originalPath }
+  if (options.refuseEmpty && stat.size === 0) return { ok: false, error: 'empty', originalPath, bytes: 0 }
   if (stat.size > maxBytes) return { ok: false, error: 'too-large', originalPath, bytes: stat.size }
 
   const dir = path.join(projectDir, ARTIFACTS_DIR)

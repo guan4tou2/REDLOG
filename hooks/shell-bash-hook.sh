@@ -204,6 +204,13 @@ redlog() {
       echo
       return $status_rc
       ;;
+    attach)
+      # In an `if`, as `status` is: the caller's errexit must not end the
+      # command before it has said what became of each file.
+      local attach_rc
+      if _redlog_attach "$@"; then attach_rc=0; else attach_rc=$?; fi
+      return $attach_rc
+      ;;
     stop)
       _redlog_state --action stop --reason operator >/dev/null
       # FR-012: "no events for twenty minutes" must read as a decision, not as
@@ -288,7 +295,7 @@ redlog() {
       esac
       ;;
     *)
-      echo 'usage: redlog status|start|stop|mode auto|manual|class list|add|remove <command>' >&2
+      echo 'usage: redlog status|start|stop|mode auto|manual|class list|add|remove <command>|attach <file>...' >&2
       return 2
       ;;
   esac

@@ -36,7 +36,7 @@ type HudPrefs = import('../../core/hud-prefs').HudPrefs
 /** One picked file's outcome from `artifacts:add` (core/artifacts.ts). */
 type ArtifactAddOutcome =
   | { ok: true; stored: string; sha256: string; bytes: number; originalPath: string; mtime: number; duplicate: boolean; eventId: string | null; relatedCommands: number }
-  | { ok: false; error: 'not-a-file' | 'unreadable' | 'too-large' | 'no-space' | 'copy-failed'; originalPath: string; bytes?: number; detail?: string }
+  | { ok: false; error: 'not-a-file' | 'unreadable' | 'too-large' | 'no-space' | 'copy-failed' | 'empty'; originalPath: string; bytes?: number; detail?: string }
 interface ArtifactAddResponse { canceled: boolean; results: ArtifactAddOutcome[] }
 type ExportPlanScopeFile = Pick<import('../../core/export-plan').ExportPlan, 'scopeFile' | 'scopeFileState'>
 interface ResolvedExportPlan extends ExportPlanScopeFile {

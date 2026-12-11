@@ -112,6 +112,7 @@ const ROUTES: RouteRow[] = [
   { method: 'GET', source: '/api/events/count', probe: '/api/events/count', authed: 200 },
   { method: 'GET', source: String.raw`^\/api\/http-body\/([a-f0-9]{64})$`, probe: `/api/http-body/${HEX64}`, authed: 404 },
   { method: 'POST', source: '/api/marker', probe: '/api/marker', body: NOT_JSON, authed: 400 },
+  { method: 'POST', source: '/api/artifact', probe: '/api/artifact', body: NOT_JSON, authed: 400 },
   { method: 'POST', source: '/api/loot/scan', probe: '/api/loot/scan', body: NOT_JSON, authed: 400 },
   { method: 'POST', source: '/api/http-verify', probe: '/api/http-verify', body: NOT_JSON, authed: 400 },
   { method: 'POST', source: '/api/screenshot', probe: '/api/screenshot', authed: 503 },

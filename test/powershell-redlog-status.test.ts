@@ -6,7 +6,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
 
-// Two behaviours of the PowerShell hook that the bash and zsh adapters already had:
+// Three behaviours of the PowerShell hook that the bash and zsh adapters already had:
+//
+//  0. `redlog attach <file>...` POSTs each named file to `/api/artifact` and says
+//     what became of it (D36, ruling 91; test/shell-attach.test.ts is the POSIX twin).
 //
 //  1. `redlog status` asks the running RedLog (`/api/health`, then
 //     `/api/recording`) and answers with the same line heads, exit 0 only while
@@ -51,6 +54,29 @@ function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const s = http.createServer()
     s.listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)) })
+  })
+}
+
+/** An app that records every `/api/artifact` request and answers it by `mode`. */
+function serveArtifact(mode: 'created' | '503'): Promise<{ port: number; close: () => void; seen: Array<{ url: string; auth: string; body: Record<string, unknown> | null }> }> {
+  const seen: Array<{ url: string; auth: string; body: Record<string, unknown> | null }> = []
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        let body: Record<string, unknown> | null = null
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> } catch { /* recorded as null */ }
+        seen.push({ url: req.url ?? '', auth: req.headers.authorization ?? '', body })
+        res.setHeader('Content-Type', 'application/json')
+        if (mode === '503') { res.statusCode = 503; res.end(JSON.stringify({ error: 'No project open' })); return }
+        res.statusCode = 201
+        res.end(JSON.stringify({ stored: 'artifacts/0123456789ab-scan.nmap', sha256: 'ab12cd34ef56'.repeat(5) + 'abcd', size: 12, duplicate: false, event_id: 'e1' }))
+      })
+    })
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ port: (server.address() as { port: number }).port, close: () => server.close(), seen })
+    })
   })
 }
 
@@ -253,5 +279,82 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
     expect(out).not.toContain('not being recorded')
     const pending = path.join(home, '.redlog', 'pending')
     expect(fs.existsSync(pending) && fs.readdirSync(pending).some((f) => f.endsWith('.json'))).toBe(true)
+  }, 60_000)
+})
+
+pwsh.describe.each(shells)('%s redlog attach', (ps) => {
+  let home = ''
+  let close: (() => void) | null = null
+  beforeEach(() => { home = ''; close = null })
+  afterEach(() => {
+    close?.()
+    if (home) fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  /** Runs `redlog attach <args>` in a work directory holding `scan.nmap` (12 bytes) and `empty.txt`. */
+  const attach = async (exe: string, args: string): Promise<{ out: string; rc: number }> => {
+    const work = path.join(home, 'work')
+    fs.mkdirSync(work, { recursive: true })
+    fs.writeFileSync(path.join(work, 'scan.nmap'), 'twelve bytes')
+    fs.writeFileSync(path.join(work, 'empty.txt'), '')
+    const command = `. '${HOOK}'; Set-Location '${work}'; redlog attach ${args}; Write-Output "rc=$LASTEXITCODE"`
+    const out = await collect(exe, ['-NoLogo', '-NoProfile', '-Command', command], home, {})
+    return { out, rc: Number(/rc=(\d+)/.exec(out)?.[1] ?? NaN) }
+  }
+
+  pwsh.it('attaches a file given relatively: absolute path, terminal id and token sent, one line said, rc 0', async () => {
+    const app = await serveArtifact('created')
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await attach(ps, 'scan.nmap')
+    expect(r.out).toMatch(/\[redlog\] attached scan\.nmap .* sha256 ab12cd34ef56 .* 12 bytes/)
+    expect(r.rc, r.out).toBe(0)
+    expect(app.seen).toHaveLength(1)
+    expect(app.seen[0].url).toBe('/api/artifact')
+    expect(app.seen[0].auth).toBe('Bearer tok')
+    const sent = String(app.seen[0].body?.path)
+    expect(sent.endsWith('scan.nmap')).toBe(true)
+    expect(path.isAbsolute(sent)).toBe(true)
+    expect(String(app.seen[0].body?.terminal_id).length).toBeGreaterThan(0)
+    // PowerShell does not expand a wildcard for a function; the hook does.
+    const w = await attach(ps, 'scan.*')
+    expect(w.out).toMatch(/\[redlog\] attached scan\.nmap /)
+    expect(w.rc, w.out).toBe(0)
+    expect(app.seen).toHaveLength(2)
+    expect(String(app.seen[1].body?.path).endsWith('scan.nmap')).toBe(true)
+  }, 60_000)
+
+  pwsh.it('a missing file and an empty one are said, nothing is asked of RedLog, rc 1', async () => {
+    const app = await serveArtifact('created')
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await attach(ps, 'nope.txt empty.txt')
+    expect(r.out).toContain('[redlog] attach: not a file: nope.txt')
+    expect(r.out).toContain('[redlog] attach: empty file: empty.txt')
+    expect(r.rc, r.out).toBe(1)
+    expect(app.seen).toEqual([])
+  }, 60_000)
+
+  pwsh.it('no project open (503): says so, rc 1', async () => {
+    const app = await serveArtifact('503')
+    close = app.close
+    home = makeHome({ port: app.port })
+    const r = await attach(ps, 'scan.nmap')
+    expect(r.out).toContain('no project is open in RedLog; nothing was attached')
+    expect(r.rc, r.out).toBe(1)
+  }, 60_000)
+
+  pwsh.it('not reachable: nothing listens on the port the files name, rc 1', async () => {
+    home = makeHome({ port: await freePort() })
+    const r = await attach(ps, 'scan.nmap')
+    expect(r.out).toContain('[redlog] attach: RedLog is not reachable; nothing was attached')
+    expect(r.rc, r.out).toBe(1)
+  }, 60_000)
+
+  pwsh.it('no argument: prints the usage, rc 2', async () => {
+    home = makeHome({})
+    const r = await attach(ps, '')
+    expect(r.out).toContain('usage: redlog attach <file>...')
+    expect(r.rc, r.out).toBe(2)
   }, 60_000)
 })

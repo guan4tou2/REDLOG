@@ -405,6 +405,7 @@
   "eventTitle.airgapOn": "Air-gap mode on",
   "eventTitle.artifact": "Evidence file: {{name}} ({{size}}) · sha256 {{hash}}",
   "eventTitle.artifactAgain": "· already stored",
+  "eventTitle.artifactFromTerminal": "(attached from a terminal)",
   "eventTitle.bodyEvicted": "{{count}} saved body file(s) evicted for disk space",
   "eventTitle.browserLaunched": "▸ Browser ({{proxy}})",
   "eventTitle.browserNoProxy": "no proxy",

@@ -115,15 +115,122 @@ function _RedLogStatus {
     }
 }
 
+# `redlog attach <file>...`: copy each named file into the open project as
+# evidence (POST /api/artifact). Typing the command is the pick (ruling 91), so
+# nothing asks first, and it runs whatever this terminal's recording state is:
+# attaching is an explicit act, and no other event is sent. Same rules and the
+# same lines as the POSIX adapters. Returns 0 only when every file was attached.
+function _RedLogAttach {
+    param([string[]]$Files)
+    $dot = [char]0x00B7
+    if (-not $Files -or $Files.Count -eq 0) {
+        Write-Host 'usage: redlog attach <file>...'
+        return 2
+    }
+    $port = ''
+    $token = ''
+    if ((Test-Path $script:_RedLogPortFile) -and (Test-Path $script:_RedLogTokenFile)) {
+        try {
+            $port  = (Get-Content $script:_RedLogPortFile  -Raw).Trim()
+            $token = (Get-Content $script:_RedLogTokenFile -Raw).Trim()
+        } catch { $port = ''; $token = '' }
+    }
+    # PowerShell hands a function its wildcards as they were typed: `redlog
+    # attach scan.*` arrives as one word. A word that names something as it
+    # stands is left alone; any other is tried as a pattern over files.
+    $named = @()
+    foreach ($word in $Files) {
+        $hits = @()
+        if (-not (Test-Path -LiteralPath $word)) {
+            try { $hits = @(Get-Item -Path $word -ErrorAction Stop | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName }) } catch { $hits = @() }
+        }
+        if ($hits.Count -gt 0) { $named += $hits } else { $named += $word }
+    }
+    $failed = 0
+    foreach ($typed in $named) {
+        $full = $null
+        try { $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($typed) } catch { }
+        if (-not $full -or -not (Test-Path -LiteralPath $full -PathType Leaf)) {
+            Write-Host "[redlog] attach: not a file: $typed"; $failed = 1; continue
+        }
+        $length = -1
+        try { $length = (Get-Item -LiteralPath $full -ErrorAction Stop).Length } catch { }
+        if ($length -lt 0) { Write-Host "[redlog] attach: cannot be read: $typed"; $failed = 1; continue }
+        if ($length -eq 0) { Write-Host "[redlog] attach: empty file: $typed"; $failed = 1; continue }
+        if (-not $port -or -not $token) {
+            Write-Host '[redlog] attach: RedLog is not reachable; nothing was attached'
+            return 1
+        }
+        # UTF-8 bytes: Windows PowerShell 5.1 would send a string body as Latin-1.
+        $body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @{ path = $full; terminal_id = $script:_RedLogSessionId }))
+        $result = $null
+        $code = 0
+        $reason = ''
+        try {
+            $result = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/artifact" -Method Post `
+                -Headers @{ 'Authorization' = "Bearer $token" } -ContentType 'application/json' -Body $body -TimeoutSec 60 -ErrorAction Stop
+            $code = 201
+        } catch {
+            # Kept by name: a nested catch below has its own $_.
+            $err = $_
+            $response = $null
+            try { $p = $err.Exception.PSObject.Properties['Response']; if ($p) { $response = $p.Value } } catch { }
+            if ($response) {
+                try { $code = [int]$response.StatusCode } catch { $code = 0 }
+                # The answer's own sentence: PowerShell 7 puts the body in
+                # ErrorDetails, Windows PowerShell 5.1 in the response stream.
+                $text = ''
+                try { if ($err.ErrorDetails -and $err.ErrorDetails.Message) { $text = [string]$err.ErrorDetails.Message } } catch { }
+                if (-not $text) {
+                    try {
+                        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+                        $text = $reader.ReadToEnd()
+                    } catch { }
+                }
+                try { $parsed = $text | ConvertFrom-Json -ErrorAction Stop; if ($parsed.error) { $reason = [string]$parsed.error } } catch { }
+            } else {
+                $code = 0
+            }
+        }
+        if ($code -eq 201) {
+            $hash = ''
+            $size = ''
+            $dup = $false
+            try { $hash = [string]$result.sha256; $size = [string]$result.size; $dup = ($result.duplicate -eq $true) } catch { }
+            if ($hash.Length -gt 12) { $hash = $hash.Substring(0, 12) }
+            $line = "[redlog] attached $(Split-Path -Leaf $full) $dot sha256 $hash $dot $size bytes"
+            if ($dup) { $line += ' (already in the project)' }
+            Write-Host $line
+        } elseif ($code -eq 503) {
+            Write-Host '[redlog] attach: no project is open in RedLog; nothing was attached'
+            return 1
+        } elseif ($code -eq 0) {
+            Write-Host '[redlog] attach: RedLog is not reachable; nothing was attached'
+            return 1
+        } else {
+            if (-not $reason) { $reason = "RedLog answered $code" }
+            Write-Host "[redlog] attach: ${reason}: $typed"
+            $failed = 1
+        }
+    }
+    return $failed
+}
+
 # One name, as in the POSIX adapters. PowerShell has no exit status for a
-# function, so the answer is in $LASTEXITCODE: 0 only while this terminal's
-# commands are being recorded.
+# function, so the answer is in $LASTEXITCODE: for `status`, 0 only while this
+# terminal's commands are being recorded; for `attach`, 0 only when every file
+# was attached. stop, start, mode and class belong to the bash and zsh adapters.
 function redlog {
-    param([string]$Sub = 'status')
+    param([string]$Sub = 'status', [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
+    if ($Sub -eq 'attach') {
+        # The last thing it returns is the status; it writes its lines with Write-Host.
+        $done = @(_RedLogAttach -Files $Rest)
+        $global:LASTEXITCODE = [int]$done[$done.Count - 1]
+        return
+    }
     if ($Sub -ne 'status') {
-        # A typo is not silently a no-op. stop, start, mode and class belong to
-        # the bash and zsh adapters; this one has only the question.
-        Write-Host 'usage: redlog status'
+        # A typo is not silently a no-op.
+        Write-Host 'usage: redlog status|attach <file>...'
         $global:LASTEXITCODE = 2
         return
     }
