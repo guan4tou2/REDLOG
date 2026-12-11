@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-10，`main@199afb24`。這次核對了版本與 tag、CI、規格統計、開放 issue 數、交付遮蔽的呼叫端，以及 12 月 9 日之後合併的 PR。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
+> **最後核對**：2026-12-11，`main@08035301` 加上第二個候選版的準備（版本號、CHANGELOG、發布說明、相依套件的小版本）。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -15,11 +15,28 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 基準 | 核對結果 |
 |---|---|
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
-| 候選版 | `v0.20.0-rc.1`，2026-12-10 發行，標為 pre-release。tag 指向 `main@bcbb929f`。安裝包沒有簽章也沒有公證。**沒有人在任何一台機器上安裝過**；三平台驗收還沒開始，步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.1.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
-| 開發主線 | `199afb24`。它之前的 `bcbb929f` 的 push CI 六項全部通過（三個平台的 unit、Ubuntu 三個 e2e 分片）。`199afb24` 只多一個文件 PR，核對時它的 CI 還在跑。 |
+| 候選版 | `v0.20.0-rc.1`，2026-12-10 發行，標為 pre-release。tag 指向 `main@bcbb929f`。安裝包沒有簽章也沒有公證。**沒有人在任何一台機器上安裝過**；三平台驗收還沒開始，步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.1.md)。它不含 12 月 10 日之後合併的工作，驗收改對 rc.2 做 · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
+| 下一個候選版 | `v0.20.0-rc.2` 已準備好：`package.json` 的版本號、CHANGELOG 與[發布說明](RELEASE-v0.20.0-rc.2.md)都在 `main`。**還沒有發 tag，也還沒有安裝包**；發 tag 要擁有者另外點頭（[裁定 94](records/2026-12-11/DECISIONS.md)）。
+| 開發主線 | `08035301` 之後是相依套件與候選版準備兩個 PR。`d067309c`（#85 合併後）的 push CI 全部通過；`08035301` 只多一個紀錄 PR，核對時它的 CI 還在跑。這一頁寫的時候，那兩個 PR 還沒有合併。 |
 | 規格 | 共 79 份。44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
-12 月 10 日核對時，GitHub 有 32 張開放 issue。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+12 月 11 日核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+
+## 12 月 10 日之後合併的工作
+
+這些**不在** `v0.20.0-rc.1` 裡，會在 `v0.20.0-rc.2` 裡。沒有一項在真實視窗或真實終端機上操作過；自動測試跑了什麼見各 PR。
+
+| 工作 | 操作者現在會看到什麼 | 來源 |
+|---|---|---|
+| 從終端機附加證據檔 | bash、zsh、PowerShell 的 `redlog attach <檔案>...` 把檔案直接加進專案，app 不跳確認框，紀錄標明來源是終端機。本機 API 多了 `POST /api/artifact`。 | [#85](https://github.com/guan4tou2/REDLOG/pull/85)，裁定 91 |
+| 分頁程式 | 錄製期間 `git log`、`man` 用操作者自己的分頁程式畫在自己的終端機上，內容不錄，那一筆標成互動式。 | [#84](https://github.com/guan4tou2/REDLOG/pull/84) |
+| PowerShell | `redlog status` 回報這個終端機有沒有在錄。指令沒被保存時，下一個提示說原因，每種原因一次。 | [#82](https://github.com/guan4tou2/REDLOG/pull/82) |
+| 連接終端機 | 流程先列出會改的檔案與加進去的那幾行，按「安裝」才動手。 | [#81](https://github.com/guan4tou2/REDLOG/pull/81)，裁定 89 |
+| 命令列工具 | 安裝版帶 `redlog-cli.js`，設定 ▸ 關於列出執行它的那一行。 | [#80](https://github.com/guan4tou2/REDLOG/pull/80)，裁定 88 |
+| 匯出預覽 | 範圍內的紀錄有幾筆是這台機器自己的位址，預覽會寫出來。 | [#79](https://github.com/guan4tou2/REDLOG/pull/79) |
+| 狀態列 | 錄製標籤在任何寬度都會截短，不再蓋到 IP 狀態。 | [#74](https://github.com/guan4tou2/REDLOG/pull/74) |
+
+同一段時間定下、沒有改程式的：與平台無關的測試不限定在 Ubuntu 跑（裁定 90）；`.claude/agents` 的定義維持不動（裁定 92）；畫面上的指令文字維持明文，遮罩只在匯出端（裁定 93）。
 
 ## 12 月 9 日之後合併的工作
 
@@ -51,7 +68,7 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 
 ## 持續追蹤的驗收
 
-- **候選版三平台驗收**：`v0.20.0-rc.1` 在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
+- **候選版三平台驗收**：`v0.20.0-rc.2`（發 tag 之後）在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
 - **擷取完整性（071）**：三種寫入入口產生一致的事件，能記錄目標如何決定。保留期清理與匯出流程的部分寫入點已移到共用入口，其餘群組在 T037 逐項追蹤。[071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。舊 #798。
 - **終端機 hook**：沒有開啟專案時已減少轉送程序的成本，macOS 的 Bash 3.2 中斷後續錄也已有修正（舊 #914、#982）。仍開放的項目包括錄製時的指令延遲、WSL 停錄判斷與真人操作驗證。[WSL #36](https://github.com/guan4tou2/REDLOG/issues/36) · [總入口 #35](https://github.com/guan4tou2/REDLOG/issues/35)
 - **大型專案效能**：開啟、時間軸捲動與匯出在原 Windows 11 機器上的量測。[#19](https://github.com/guan4tou2/REDLOG/issues/19)
