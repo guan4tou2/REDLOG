@@ -61,7 +61,8 @@ It goes through the same workflow and the same gate. Three things differ:
 First done for `v0.20.0-rc.1` on 2026-12-10; what was checked on the published
 release is in [the record](records/2026-12-10/DECISIONS.md) (§23, §24).
 `v0.20.0-rc.2` followed on 2026-12-11
-([record](records/2026-12-11/DECISIONS.md), §6 and §7).
+([record](records/2026-12-11/DECISIONS.md), §6 and §7), and `v0.20.0-rc.3` the
+same day with the update-check changes (§10, §11).
 
 ## Build variants
 
