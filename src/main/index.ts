@@ -67,7 +67,7 @@ import {
   getCastPosition, listTerminals, countProxiedTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
-import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, type QuitText } from './quit-guard'
+import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
@@ -1495,6 +1495,13 @@ app.whenReady().then(() => {
     visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
+  // Read here, ahead of the renderer, so a focused terminal cannot take it.
+  // app.quit() goes through before-quit, which asks when something is live.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!isQuitChord(input, process.platform)) return
+    event.preventDefault()
+    app.quit()
+  })
   if (savedState?.isMaximized) mainWindow.maximize()
 
   setTerminalWindow(mainWindow)
@@ -2105,6 +2112,8 @@ app.whenReady().then(() => {
     if (parsed) quitText = parsed
   })
   ipcMain.on('app:setTrayText', (_e, raw: unknown) => { setTrayText(tray, raw) })
+  // The palette's "Quit RedLog": the same quit as the tray's, confirmation included.
+  ipcMain.on('app:quit', () => { app.quit() })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Renderer needs a way to open a URL in the operator's real browser (marks
@@ -2161,7 +2170,8 @@ function currentQuitImpact(): ReturnType<typeof quitImpact> {
     terminals: listTerminals().length,
     proxyState: managedHttpProxy.status().state,
     project: projectRuntime.project()?.name ?? null,
-    externalLastEventAt: externalShellLastEventAt()
+    externalLastEventAt: externalShellLastEventAt(),
+    browserRunning: isBrowserRunning()
   })
 }
 setUpdateImpactProvider(currentQuitImpact)

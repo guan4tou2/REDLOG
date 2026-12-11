@@ -163,6 +163,15 @@ export function appShortcuts(order: readonly string[], isMac: boolean): Shortcut
       scope: 'app'
       // Global accelerator, like the marker chord — deliberately no matcher.
     },
+    {
+      // #102: Ctrl+Q is a terminal key, so Windows and Linux quit on
+      // Ctrl+Shift+Q. Read by the main process ahead of the page (a focused
+      // terminal would otherwise swallow it), so documentation only here.
+      id: 'app:quit',
+      keys: isMac ? '⌘Q' : 'Ctrl+Shift+Q',
+      label: 'palette.quit',
+      scope: 'app'
+    },
     { id: 'term:new', keys: `${m}T`, label: 'dashboard.terminalNewTab', scope: 'terminal' },
     { id: 'term:close', keys: `${m}W`, label: 'dashboard.terminalCloseTab', scope: 'terminal' },
     { id: 'term:cycle', keys: isMac ? '⌘⇧[ ]' : 'Ctrl+Shift+[ ]', label: 'dashboard.terminalCycleTab', scope: 'terminal' },
