@@ -85,6 +85,23 @@ describePowerShell.each(shells.length ? shells : ['PowerShell unavailable'])('th
     expect(ms(end?.source_timestamp)).toBeGreaterThanOrEqual(started)
   }, 60_000)
 
+  it('records a Redlog-Run line once, with the exit code of what it wrapped (#95)', async () => {
+    const events = (await runShell(ps, home, ['Redlog-Run cmd /c exit 4', 'Write-Output after'])) as Array<Spooled & { exit_code?: number }>
+    expect(events.filter((e) => e.subtype === 'command_start').map((e) => e.command)).toEqual(['cmd /c exit 4', 'Write-Output after'])
+    expect(events.filter((e) => e.subtype === 'command_end').map((e) => e.exit_code)).toEqual([4, 0])
+  }, 60_000)
+
+  it('records a partly failed redlog attach as failed (#95)', async () => {
+    const real = path.join(home, 'exists.txt')
+    fs.writeFileSync(real, 'x')
+    const line = `redlog attach '${real}' '${path.join(home, 'missing.txt')}'`
+    const events = (await runShell(ps, home, [line, 'Write-Output after'])) as Array<Spooled & { exit_code?: number }>
+    const ends = events.filter((e) => e.subtype === 'command_end')
+    expect(ends.map((e) => e.command)).toEqual([line, 'Write-Output after'])
+    expect(ends[0].exit_code).not.toBe(0)
+    expect(ends[1].exit_code).toBe(0)
+  }, 60_000)
+
   it('uses the built-in terminal id when the app opened the shell', async () => {
     const events = await runShell(ps, home, ['Write-Output inside'], { REDLOG_TERMINAL_ID: 'term-42' })
     expect(events.length).toBeGreaterThan(0)
