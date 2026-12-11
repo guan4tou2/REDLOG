@@ -697,20 +697,25 @@ export function removeRetiredHookLines(pluginId: string): { success: boolean; me
   }
 }
 
-// Per-command lookup cache. The answer virtually never changes during a
-// session; `invalidateCommandCache()` resets it after an install/uninstall so
-// the next `detectHooks()` re-probes.
-const _cmdCache = new Map<string, boolean>()
+// Per-command lookup cache. `invalidateCommandCache()` resets it after an
+// install/uninstall so the next `detectHooks()` re-probes. A command found
+// stays found; a miss is asked again after MISS_TTL_MS. An operator who
+// installs mitmproxy in a terminal while RedLog is open used to be told it was
+// missing until RedLog restarted, while starting capture already worked (#97).
+const MISS_TTL_MS = 30_000
+const _cmdCache = new Map<string, true | number>()
 export function invalidateCommandCache(): void { _cmdCache.clear(); _zdotdirProbe.clear() }
 
 // A PATH lookup, not a spawned `which` / `where`: one process per probe cost
 // hundreds of milliseconds on Windows, on the main thread (command-lookup.ts).
 // The name comes from a manifest's `requires[]` and is never interpreted.
 function commandExists(cmd: string): boolean {
-  const hit = _cmdCache.get(cmd)
-  if (hit !== undefined) return hit
+  const now = Date.now()
+  const seen = _cmdCache.get(cmd)
+  if (seen === true) return true
+  if (seen !== undefined && now - seen < MISS_TTL_MS) return false
   const found = isOnPath(cmd)
-  _cmdCache.set(cmd, found)
+  _cmdCache.set(cmd, found ? true : now)
   return found
 }
 
@@ -892,8 +897,10 @@ function buildManualSteps(pluginId: string, hookFile: string, available: boolean
         // managed proxy installs mitmproxy for the operator from the capture
         // check, so say where rather than only how.
         ...(available ? [] : [{
-          label: 'This needs mitmdump, which is not on this machine. The HTTP capture '
-            + 'check on the dashboard installs mitmproxy in one click; to do it yourself:',
+          // No "on the dashboard": the one-click install is on the first-run
+          // screen only, and a dashboard with no such button sent the operator
+          // looking for it (#97).
+          label: 'This needs mitmdump, which is not on this machine. Install it, then start HTTP capture again:',
           command: 'uv tool install mitmproxy'
         }]),
         {

@@ -207,7 +207,8 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
   unknown?: string
   onNavigate: (v: string) => void
   onRefresh: () => void
-  onSetup?: () => void
+  /** Opens the Settings page that holds what needs attention. */
+  onSetup?: (page: 'hooks' | 'browser') => void
 }): JSX.Element {
   const { t } = useI18n()
 
@@ -437,6 +438,10 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
   // Settings (FR-014).
   const terminalSource = sources.find((s) => s.id === 'terminal')
   const notEnrolled = !!terminalSource?.hookId && terminalSource.installed !== true
+  // Where "capture settings" goes: the page that holds the problem. It always
+  // opened Commands & terminal, also when HTTP capture was the one not
+  // working (#97).
+  const httpNeedsSetup = http === 'unset' || http === 'off' || http === 'stopped' || http === 'failed'
   const cta = readiness.nextStep !== null
     ? readiness.nextStep.status === 'todo'
       ? { label: t('capture.ctaOpenTerminal'), run: () => onNavigate('terminal') }
@@ -444,6 +449,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
     : notEnrolled && shellFlow === null
       ? { label: t('capture.ctaInstallShellHook'), run: () => { void setInstalled(terminalSource!, true) } }
       : null
+  const setupPage: 'hooks' | 'browser' = cta === null && httpNeedsSetup ? 'browser' : 'hooks'
   const mitmSource = sources.find((s) => s.id === 'mitmproxy')
   // Healthy by verdict, but the HTTP proxy is listening and HTTPS has not been
   // verified: the line above says so in amber, and the headline must not say
@@ -691,7 +697,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
         )}
         <div data-testid="capture-footer" className="flex flex-wrap items-center justify-between gap-2 border-t border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs text-redlog-text-faint">
           <span>{footNote}</span>
-          {onSetup && <Button size="compact" data-testid="capture-open-setup" onClick={onSetup}>{t('capture.openSetup')}</Button>}
+          {onSetup && <Button size="compact" data-testid="capture-open-setup" onClick={() => onSetup(setupPage)}>{t('capture.openSetup')}</Button>}
         </div>
         <div className="border-t border-redlog-border-subtle px-pad">
           <button

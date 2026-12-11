@@ -352,7 +352,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-path-external" className="space-y-1.5 rounded border border-redlog-border-subtle bg-redlog-bg px-3 py-2">
                     <p className="flex flex-wrap items-center gap-1.5 font-medium text-redlog-text">{t('firstRun.paths.external')}
                       <span className="rounded border border-redlog-border bg-redlog-elevated px-1.5 font-mono text-xs text-redlog-text-dim">{t('firstRun.paths.externalTag')}</span></p>
-                    <p className="text-redlog-text-dim">{t('firstRun.paths.externalWhy')}</p>
+                    <p className="text-redlog-text-dim">{t(preflight?.platform === 'win32' ? 'firstRun.paths.externalWhyWindows' : 'firstRun.paths.externalWhy')}</p>
                     <div className="flex flex-wrap gap-2">
                       {hostTarget && (
                         <Button

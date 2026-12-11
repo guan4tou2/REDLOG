@@ -1762,7 +1762,11 @@ app.whenReady().then(() => {
   ipcMain.handle('httpCapture:status', httpCaptureStatus)
   ipcMain.handle('httpCapture:start', () => {
     const status = startManagedHttpCapture()
-    debugLog('httpCapture', 'start', `state=${(status as { state?: string }).state ?? '?'}`)
+    const state = (status as { state?: string }).state
+    debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
+    // mitmdump was found, so a "not installed" the dashboard still holds from
+    // an earlier probe is wrong now: read the hooks again (#97).
+    if (state !== 'unavailable') { invalidateHooksCache(); invalidateHooksDetectCache() }
     return status
   })
   // The panes opened while routing was on keep a proxy URL in their
