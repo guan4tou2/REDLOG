@@ -5,6 +5,56 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **`redlog attach <file>...` adds a file to the project from the terminal
+  (D36).** In bash, zsh and PowerShell, with the hook loaded. The file is
+  copied into the project, hashed and recorded as the Evidence page's "Add
+  file" records it, up to 200 MiB. One line per file says its name, the start
+  of its SHA-256 and its size.
+  - It attaches at once: the app shows no confirmation, because typing the
+    command is the pick. The row says it came from a terminal, and from which
+    one; its title in the activity list ends "(attached from a terminal)".
+  - An empty file is refused. With no project open, or the app not reachable,
+    the command says so and attaches nothing; it does not queue the file for
+    later.
+  - It works while recording is paused and in a terminal set not to record.
+  - The local API has a new route for it, `POST /api/artifact`. Any program
+    that holds the API token can call it and have the app copy a file this
+    user can read into the project. The row's source is how such a file is
+    told apart from one picked in the app.
+- **A pager runs on your terminal again (D32).** While a command was recorded,
+  RedLog set `PAGER`, `GIT_PAGER`, `MANPAGER` and `SYSTEMD_PAGER` to `cat`:
+  `git log` and `man` printed everything at once, and into the record. Your
+  own pager now runs, on your terminal, and what it shows is not recorded. The
+  command's row says "interactive program — output not relayed".
+  - It is decided per run: `git log | cat` and `git --no-pager log` start no
+    pager and are recorded whole. `core.pager` applies as before.
+  - Where a pager could not run, the old behaviour stays: no controlling
+    terminal, a pager you set to `cat`, a temporary directory whose path has a
+    space or that is mounted `noexec`, Windows.
+  - Not run before this release: `man`, `systemctl` and `journalctl`.
+- **PowerShell: `redlog status`, and a line when a command is not saved.**
+  `redlog status` asks the app and says whether this terminal is being
+  recorded, as the bash and zsh hooks do; `$LASTEXITCODE` is 0 only while it
+  is. When a command could not be delivered, the next prompt says why, once
+  per reason: RedLog not reachable, or no project open.
+- **Connecting a terminal shows what will change before it changes (D8).** The
+  flow lists each file an install changes, the lines it adds, whether the
+  file is new, and an earlier RedLog line it removes, and waits for Install.
+  Opening the flow no longer installs anything.
+- **The installed app ships the command-line client (D38).** `redlog-cli.js`
+  is in the app's resources, and Settings > About shows the line to run it
+  with, with the installed path. It runs with your own Node.js: the packaged
+  binary cannot run it.
+- **The export preview counts in-scope rows that are this machine's own
+  addresses (D39).** A scope entry covers every port on its host, so with
+  `127.0.0.1` in scope a forwarded port and an unrelated local service both
+  leave with the export. The preview now says how many such rows there are,
+  and the scope settings say that an entry covers every port.
+- **The recording label in the status bar no longer overlaps the IP state.** At
+  some window widths "Waiting for events…" was drawn over its neighbour. It
+  is cut short at every width now.
+- **Dependencies.** Electron 45.7.0, and minor and patch updates of ws,
+  chokidar, js-yaml, lucide-react, @tanstack/react-virtual and the two fonts.
 - **chokidar 6.** The file watcher, the PowerShell transcript follower and
   the agent transcript tailer move from chokidar 3 to 6. chokidar reads no
   patterns since 4.0, so RedLog now matches them itself, with the matcher
