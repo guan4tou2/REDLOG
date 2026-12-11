@@ -78,6 +78,7 @@ import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
 import { isInternalWslDistro } from '../core/shell-catalog'
+import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -1355,7 +1356,10 @@ if (testHooks.e2e) {
 const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
-    .then((wsl) => debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none'))
+    .then((wsl) => {
+      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+    })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
 }
