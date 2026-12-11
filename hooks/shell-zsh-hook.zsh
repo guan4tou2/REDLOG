@@ -358,13 +358,20 @@ zmodload zsh/zselect 2>/dev/null
 # start `less` the moment stdout is a terminal, and `less` takes its keyboard
 # and its raw mode from stderr — which is now a pty nobody types into, so the
 # pager draws a page and never reads a key. A pipe used to prevent this by
-# accident. The pagers are switched off for the length of a diverted command,
-# which is what a pipe gave, and put back at the prompt.
+# accident. For the length of a diverted command each pager variable points at
+# a script the relay wrote into the work directory: it runs the operator's own
+# pager on the real terminal, so they page as usual, and what the pager shows
+# is not recorded (the end row says the output was interactive). The variable
+# is one word with no whitespace, a path, because `cmd | ${PAGER:-less}` typed
+# at the prompt must still work and zsh does not split an unquoted `$PAGER`.
+# Where the relay wrote no script (a path with whitespace, a noexec TMPDIR) the
+# variable is `cat`, which is what a pipe gave: a complete listing, recorded.
+# They are put back at the prompt.
 typeset -ga _REDLOG_PAGER_VARS=(PAGER GIT_PAGER MANPAGER SYSTEMD_PAGER)
 typeset -gA _REDLOG_PAGER_SAVED
 
 _redlog_pagers_off() {
-  local name
+  local name pager
   _REDLOG_PAGER_SAVED=()
   for name in $_REDLOG_PAGER_VARS; do
     if [[ -n "${(P)name+set}" ]]; then
@@ -372,7 +379,11 @@ _redlog_pagers_off() {
     else
       _REDLOG_PAGER_SAVED[$name]='__redlog_unset__'
     fi
-    export $name=cat
+    pager=cat
+    if [[ -n "${1:-}" && "$1" != *[[:space:]]* && -x "$1/pager-$name" ]]; then
+      pager="$1/pager-$name"
+    fi
+    export $name="$pager"
   done
 }
 
@@ -430,7 +441,7 @@ _redlog_divert() {
   [[ -s "$dir/pts" ]] && pts=("${(@f)$(<"$dir/pts")}")
   if [[ -n "$pts[1]" && -n "$pts[2]" ]] && exec 1>|"$pts[1]" 2>|"$pts[2]"; then
     : >"$dir/opened"
-    _redlog_pagers_off
+    _redlog_pagers_off "$dir"
     # Restore descriptors and drain the command before prompt/theme hooks draw.
     # Preserve their relative order; only our cleanup must run first.
     precmd_functions=(_redlog_precmd "${(@)precmd_functions:#_redlog_precmd}")

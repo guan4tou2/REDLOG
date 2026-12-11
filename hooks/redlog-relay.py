@@ -7,7 +7,7 @@ builder; spec 052 needs the same capture from `preexec`, for every command,
 and two implementations of "record a command's output" would drift. One lives
 here, both callers use it (research.md D2, Principle III).
 
-Four modes, two callers:
+Five modes, two callers:
 
     redlog-relay.py run --event-out PATH [--max-bytes N] [--cwd DIR]
                         [--captured-by NAME] [--command-id ID]
@@ -24,6 +24,14 @@ Four modes, two callers:
         by anything here and keeps its terminal, stdin and job control. What
         it is handed in place of the terminal is a pseudo-terminal, not a pipe
         — see `pty_pipe`.
+
+    redlog-relay.py pager NAME WORK_DIR [ARG...]
+
+        What `PAGER`, `GIT_PAGER`, `MANPAGER` and `SYSTEMD_PAGER` point at, as
+        a generated script, for the length of a diverted command (see
+        `write_pager_wrappers`): the operator's own pager, run on the real
+        terminal, so its content never reaches the relay. `finish` says the
+        command's output was interactive when it ran.
 
     redlog-relay.py boot --home DIR --session ID       -> the pty list
 
@@ -557,6 +565,109 @@ def touch(path):
         pass
 
 
+PAGER_NAMES = ("PAGER", "GIT_PAGER", "MANPAGER", "SYSTEMD_PAGER")
+
+
+def write_pager_wrappers(work_dir):
+    """One small script per pager variable, in the work directory.
+
+    A diverted command's stdout and stderr are a pseudo-terminal the relay
+    reads, so a pager started on them draws a page nobody can read a key for.
+    The adapters used to point the four variables at `cat`; they now point
+    them at these scripts, which run the operator's own pager on the real
+    terminal (`pager` mode), where it works as it does without RedLog. What it
+    shows is not recorded, and `finish` says so.
+
+    The scripts restore the operator's values first: this process was started
+    before the adapter switched the variables, so `os.environ` still holds them.
+    A value is one word with no whitespace, which is why the variable is a file
+    path. No scripts, and so `cat`, where one could not run: a path with
+    whitespace, a `noexec` mount, Windows. Whatever goes wrong here is
+    swallowed — unrecorded paging is fine, a relay that does not start is not.
+    """
+    if sys.platform == "win32" or not work_dir:
+        return
+    work_dir = os.path.abspath(work_dir)
+    if re.search(r"\s", work_dir):
+        return
+    written = []
+    try:
+        # `os.ST_NOEXEC` is not defined everywhere (not in macOS's Python),
+        # and where it is not, the adapter's own `-x` test is what notices.
+        if os.statvfs(work_dir).f_flag & getattr(os, "ST_NOEXEC", 0):
+            return
+        restore = []
+        for name in PAGER_NAMES:
+            if name in os.environ:
+                restore.append("%s=%s; export %s" % (name, shlex.quote(os.environ[name]), name))
+            else:
+                restore.append("unset %s" % name)
+        me = os.path.abspath(__file__)
+        for name in PAGER_NAMES:
+            path = os.path.join(work_dir, "pager-" + name)
+            body = "#!/bin/sh\n%s\nexec %s %s pager %s %s \"$@\"\n" % (
+                "\n".join(restore), shlex.quote(sys.executable), shlex.quote(me),
+                name, shlex.quote(work_dir))
+            written.append(path)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(os.fsencode(body))
+            os.chmod(path, 0o700)
+    except Exception:
+        for path in written:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def pager_command(name):
+    """The operator's own pager for NAME, from the environment as they set it."""
+    env = os.environ
+    if name == "GIT_PAGER":
+        if "GIT_PAGER" in env:
+            return env["GIT_PAGER"]
+        try:
+            import subprocess
+            done = subprocess.run(["git", "var", "GIT_PAGER"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+            if done.returncode == 0:
+                return os.fsdecode(done.stdout).rstrip("\n")
+        except Exception:
+            pass
+        return env.get("PAGER", "less")
+    if name == "MANPAGER":
+        return env["MANPAGER"] if "MANPAGER" in env else env.get("PAGER", "less -sR")
+    if name == "SYSTEMD_PAGER":
+        return env["SYSTEMD_PAGER"] if "SYSTEMD_PAGER" in env else env.get("PAGER", "less")
+    return env.get("PAGER", "less")
+
+
+def pager_mode(argv):
+    """Run the operator's pager on the real terminal, or `cat` if there is none.
+
+    `cat` is what the adapters used before: the content flows to the relay and
+    is recorded. It is also the answer to an operator whose own pager is `cat`
+    or empty, and to a command with no controlling terminal.
+    """
+    name = argv[0] if argv else "PAGER"
+    work_dir = argv[1] if len(argv) > 1 else ""
+    args = argv[2:]
+    command = pager_command(name)
+    if command.strip() in ("", "cat"):
+        os.execvp("cat", ["cat"] + args)
+    try:
+        tty = os.open("/dev/tty", os.O_WRONLY)
+    except OSError:
+        os.execvp("cat", ["cat"] + args)
+    if work_dir:
+        touch(os.path.join(work_dir, "paged"))
+    os.dup2(tty, 1)
+    os.dup2(tty, 2)
+    os.close(tty)
+    os.execv("/bin/sh", ["sh", "-c", command + ' "$@"', "redlog-pager"] + args)
+
+
 def emit(opts, code, started_at, out, err):
     # `out`/`err` are None when the command never started. The difference
     # between "it produced nothing" and "nothing was ever held" is the whole
@@ -846,6 +957,9 @@ def pty_pipe(argv):
         "stream": Stream(os.fdopen(master, "rb", buffering=0, closefd=False), sys.stdout.buffer, opts["max_bytes"]),
     }]
     names = [os.ttyname(slave)] * 2
+    # Before the shell is told it may go on: it reads these when it switches
+    # the pager variables, right after it opens the pty.
+    write_pager_wrappers(directory)
 
     capture = ForegroundOutput(opts, {leg["name"]: leg["stream"] for leg in legs})
 
@@ -1067,6 +1181,16 @@ def finish(argv):
         completeness, disposition = "truncated", "captured"
     else:
         completeness, disposition = "complete", "captured"
+
+    # A pager the operator's own terminal ran (`pager` mode) leaves this flag
+    # beside the part. What it showed never came through here.
+    paged = bool(opts["stdout_part"]) and os.path.exists(
+        os.path.join(os.path.dirname(opts["stdout_part"]), "paged"))
+    if paged and disposition == "captured":
+        if stdout_bytes == 0:
+            completeness, disposition = "metadata-only", "interactive"
+        elif completeness == "complete":
+            completeness = "partial"
 
     event = {
         "exit_code": int_or(opts["exit_code"], 0),
@@ -2293,7 +2417,8 @@ def write_json(path, payload):
 def main():
     modes = {"run": run, "pty": pty_pipe, "finish": finish,
              "classify": classify, "policy": policy_field,
-             "state": state_cmd, "detect": detect_cmd, "boot": boot_cmd}
+             "state": state_cmd, "detect": detect_cmd, "boot": boot_cmd,
+             "pager": pager_mode}
     mode = modes.get(sys.argv[1]) if len(sys.argv) > 1 else None
     if mode is None:
         sys.stderr.write(__doc__)

@@ -106,10 +106,12 @@ describeShell(`auto capture in an enrolled bash (${target.label})`, () => {
     expect(end?.data).toMatchObject({ output_disposition: 'redirected', completeness: 'metadata-only' })
   })
 
-  it('switches pagers off for the command and puts them back at the prompt', () => {
+  it('points the pagers at the relay\'s script for the command', () => {
+    // One word, a path: `cmd | ${PAGER:-less}` typed at the prompt keeps
+    // working. Not `cat` (no script was written) and not `less` (not set).
     const during = events(collector.events, 'command_end', 'pager=')[0]
-    expect(during?.data.stdout).toContain('pager=cat')
-    expect(report.steps[7].output).toContain('pager=cat')
+    expect(during?.data.stdout).toMatch(/pager=\S+\/pager-PAGER\n/)
+    expect(report.steps[7].output).toMatch(/pager=\S+\/pager-PAGER/)
   })
 })
 

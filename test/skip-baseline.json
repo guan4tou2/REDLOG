@@ -58,7 +58,7 @@
     }
   },
   "win32": {
-    "skippedCases": 860,
+    "skippedCases": 869,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -104,6 +104,7 @@
       "test/relay-dir-exit.pty.test.ts": 7,
       "test/relay-dir-sweep.pty.test.ts": 10,
       "test/relay-late-output.test.ts": 1,
+      "test/relay-pager.test.ts": 9,
       "test/relay-pty-boundary.test.ts": 7,
       "test/runtime-preflight.test.ts": 1,
       "test/secret-patterns-linear.test.ts": 1,

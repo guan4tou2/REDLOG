@@ -352,11 +352,15 @@ requires('posix-shell').describe('bash adapter when PROMPT_COMMAND is replaced o
     try {
       const relay = path.join(dir, 'relay')
       fs.mkdirSync(relay)
+      // What the relay writes beside `pts`; this step does not start a relay.
+      for (const name of ['PAGER', 'GIT_PAGER', 'MANPAGER', 'SYSTEMD_PAGER']) fs.writeFileSync(path.join(relay, `pager-${name}`), '', { mode: 0o700 })
       // The state a relayed line leaves for the prompt to undo: descriptors
-      // 8 and 9 holding the terminal, the pagers swapped, the relay directory.
-      const diverted = `exec 8>&1 9>&2; _redlog_pagers_off; _REDLOG_RELAY_DIR=${relay}; PROMPT_COMMAND=:`
+      // 8 and 9 holding the terminal, the pagers swapped to the relay's
+      // scripts, the relay directory.
+      const diverted = `exec 8>&1 9>&2; _redlog_pagers_off ${relay}; echo "DIV<$PAGER|$GIT_PAGER>" >&2; _REDLOG_RELAY_DIR=${relay}; PROMPT_COMMAND=:`
       const CHECK = `echo "CHK<pager=$PAGER fd8=$( { : >&8; } 2>/dev/null && echo open || echo closed) relay=\${_REDLOG_RELAY_DIR:-none}>" >&2`
       const out = runRaw(null, ['export PAGER=less', diverted, CHECK])
+      expect(marks(out, 'DIV')).toEqual([`${relay}/pager-PAGER|${relay}/pager-GIT_PAGER`])
       expect(marks(out, 'CHK')).toEqual(['pager=less fd8=closed relay=none'])
       expect(fs.existsSync(relay)).toBe(false)
       expect(rows(out).filter((r) => r.kind === 'command_boundary')).toHaveLength(1)
