@@ -46,11 +46,14 @@ It goes through the same workflow and the same gate. Three things differ:
 - **It is published as a pre-release.** The workflow marks any tag with a `-`
   in its name. GitHub keeps the last full release as "Latest", and
   `/releases/latest` keeps answering it.
-- **Nobody is offered a candidate by the update check.** macOS and Linux read
-  `/releases/latest`; on Windows the updater is told not to follow
-  pre-releases, which it would otherwise do on a machine that runs one. A
-  machine on a candidate is offered the full release when it exists, and not a
-  later candidate. Testers install each candidate by hand.
+- **Only a machine that already runs a candidate is offered one.** A machine
+  on a full release reads `/releases/latest`, and on Windows the updater does
+  not follow pre-releases. A machine on a candidate reads the list of
+  published releases and is offered the newest of any kind: the next
+  candidate, or the full release once it exists (ruling 98,
+  [record](records/2026-12-11/DECISIONS.md) §9). `v0.20.0-rc.1` and
+  `v0.20.0-rc.2` predate this and are offered only a full release; the first
+  candidate a tester installs is always installed by hand.
 - **`package.json` carries the same pre-release version** (`0.20.0-rc.1`), and
   the notes file is `docs/RELEASE-v0.20.0-rc.1.md`. The installer names follow
   the version.

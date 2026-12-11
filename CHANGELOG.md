@@ -18,7 +18,16 @@ for full commit body + generated notes.
   - A version you have answered about is not asked about again until RedLog
     restarts. The button in About asks again.
   - A development build does not check by itself.
-  - The check still reads the latest full release: a candidate is not offered.
+- **A machine that runs a candidate is offered the next candidate.** On a
+  version with a suffix (`0.20.0-rc.2`) the update check looks at every
+  published release and offers the newest, candidate or full: rc.3 while that
+  is the newest, then 0.20.0. A machine on a full release is not affected: it
+  reads the latest full release and is never offered a candidate.
+  - This starts with the candidate that carries the change. rc.1 and rc.2 read
+    only the latest full release, so they are not told about a later
+    candidate; install the next one by hand.
+  - On Windows the candidate downloads inside RedLog like any update. If the
+    updater cannot read it, the release page is offered instead.
 - **`redlog attach <file>...` adds a file to the project from the terminal
   (D36).** In bash, zsh and PowerShell, with the hook loaded. The file is
   copied into the project, hashed and recorded as the Evidence page's "Add
@@ -280,8 +289,8 @@ for full commit body + generated notes.
   is newer than 0.20.0-rc.1. It used to read the suffix as two more numbers
   and answer that it was not. The same reading called an update to 0.20.0
   completed while 0.20.0-rc.1 was still running. On Windows a machine on a
-  candidate is offered the next full release, as on macOS and Linux; no
-  platform is offered a later candidate.
+  candidate is offered the next full release, as on macOS and Linux. (A later
+  candidate is offered too, from the candidate after rc.2: see above.)
 - **Settings say what HTTP capture does not see.** Browser & HTTP capture
   ends with one line that opens onto four cases with no HTTP record: a client
   outside the proxy, an untrusted or pinned certificate, HTTP/3, DNS. The

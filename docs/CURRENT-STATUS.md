@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-11，`main@ea7c0646`，也就是 `v0.20.0-rc.2` 的 tag 指向的 commit。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
+> **最後核對**：2026-12-11，`main@ea7c0646`，也就是 `v0.20.0-rc.2` 的 tag 指向的 commit。同一天之後合併的更新檢查變更另列在「rc.2 之後合併的工作」。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -21,6 +21,15 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 規格 | 共 79 份。44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
 12 月 11 日核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+
+## rc.2 之後合併的工作
+
+這些**不在** `v0.20.0-rc.2` 裡。只有單元測試，沒有在安裝版或真實視窗上看過。
+
+| 工作 | 操作者現在會看到什麼 | 來源 |
+|---|---|---|
+| 自動檢查更新 | 安裝版每次啟動、每次回到選擇專案畫面時查一次，有新版就跳提示。回答過的版本這次執行期間不再自動問。沒有開關；開發版不自動查。 | [#90](https://github.com/guan4tou2/REDLOG/pull/90)，裁定 96、97 |
+| 候選版的更新 | 執行候選版的機器會被提示更新的候選版，正式版出來後提示正式版。執行正式版的機器不受影響。 | 裁定 98 |
 
 ## 12 月 10 日之後合併的工作
 
@@ -50,7 +59,7 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 交付 | 一道指令開啟的工作階段，隨那道指令一起扣下。`curl -u` 連寫的帳密會被認成憑證。 | [#64](https://github.com/guan4tou2/REDLOG/pull/64)、[#50](https://github.com/guan4tou2/REDLOG/pull/50) |
 | 儀表板與來源 | 問題面板用狀態列的詞與數字。AI 來源選單列出專案實際有的來源。擷取頁的指令列不再同時顯示「未安裝」與「執行中」。 | [#68](https://github.com/guan4tou2/REDLOG/pull/68)、[#66](https://github.com/guan4tou2/REDLOG/pull/66)、[#56](https://github.com/guan4tou2/REDLOG/pull/56) |
 | 效能與平台 | Windows 讀 DNS 解析器不再每 30 秒起一個 PowerShell。HUD 的外洩警示改用計時器。 | [#54](https://github.com/guan4tou2/REDLOG/pull/54)、[#51](https://github.com/guan4tou2/REDLOG/pull/51) |
-| 更新檢查 | 執行候選版的機器會被告知有正式版，不會被告知已是最新。沒有平台會被推送下一個候選版。 | [#72](https://github.com/guan4tou2/REDLOG/pull/72) |
+| 更新檢查 | 執行候選版的機器會被告知有正式版，不會被告知已是最新。rc.1 與 rc.2 不會被提示下一個候選版；這一點在 2026-12-11 改了（裁定 98），從 rc.2 之後的候選版起生效。 | [#72](https://github.com/guan4tou2/REDLOG/pull/72) |
 | API | 每次讀 JSON 本文都重新確認專案。 | [#55](https://github.com/guan4tou2/REDLOG/pull/55) |
 
 ## 12 月 7 日以前合併的工作

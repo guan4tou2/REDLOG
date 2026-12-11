@@ -35,3 +35,6 @@ export function isNewerVersion(a: string, b: string): boolean {
   }
   return false
 }
+
+/** A version with a pre-release part: a candidate (`0.20.0-rc.1`). */
+export function isPreRelease(version: string): boolean { return parts(version).pre.length > 0 }

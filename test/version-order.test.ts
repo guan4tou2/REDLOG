@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isNewerVersion } from '../src/core/version-order'
+import { isNewerVersion, isPreRelease } from '../src/core/version-order'
 
 // The update check asks one question: is the published release newer than the
 // one running? Candidates (vX.Y.Z-rc.N) made the old answer wrong in one
@@ -38,5 +38,19 @@ describe('which release is newer', () => {
   it('ignores build metadata', () => {
     expect(isNewerVersion('0.20.0+build.7', '0.20.0')).toBe(false)
     expect(isNewerVersion('0.20.1+build.7', '0.20.0')).toBe(true)
+  })
+})
+
+describe('which versions are candidates', () => {
+  it('is true for a version with a pre-release part', () => {
+    expect(isPreRelease('0.20.0-rc.1')).toBe(true)
+    expect(isPreRelease('v0.20.0-rc.1')).toBe(true)
+    expect(isPreRelease('1.0.0-beta')).toBe(true)
+  })
+
+  it('is false for a full release, with or without build metadata', () => {
+    expect(isPreRelease('0.20.0')).toBe(false)
+    expect(isPreRelease('v1.2.3')).toBe(false)
+    expect(isPreRelease('1.0.0+build.5')).toBe(false)
   })
 })
