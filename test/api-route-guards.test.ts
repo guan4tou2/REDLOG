@@ -103,7 +103,7 @@ describe('POST /api/recording needs an explicit action', () => {
 })
 
 describe('a JSON body must be an object', () => {
-  const ROUTES = ['/api/events', '/api/marker', '/api/loot/scan', '/api/http-verify',
+  const ROUTES = ['/api/events', '/api/marker', '/api/artifact', '/api/loot/scan', '/api/http-verify',
     '/api/terminal/replay', '/api/sanitize', '/api/export/bundle', '/api/recording']
 
   it.each(ROUTES)('null on %s is a 400 with a fixed message, not a 500 with internals', async (route) => {

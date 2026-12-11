@@ -1,6 +1,6 @@
 # Contract: what the operator can type
 
-The whole operator-facing surface. Six commands, because the point of the
+The whole operator-facing surface. Seven commands, because the point of the
 feature is that there is nothing to type for the ordinary case.
 
 | Command | Does | Notes |
@@ -11,8 +11,9 @@ feature is that there is nothing to type for the ordinary case.
 | `redlog mode auto\|manual` | switches the machine's mode | no reinstall (FR-021) |
 | `redlog class list\|add\|remove <cmd>` | moves a command between handling classes | `add` to the PTY class warns that local suspension is lost (FR-028) |
 | `redlog note "<text>"` | an operator note, attributed to this terminal | optional; drop if it duplicates the existing marker path |
+| `redlog attach <file>...` | copies each named file into the open project as evidence, with no confirmation (D36; typing the command is the pick, ruling 91) | works whatever this terminal's recording state; the row says `source: terminal` and carries this terminal's id; exit 0 only when every file was attached (see below) |
 
-**Namespacing**: one `redlog` function with subcommands, not six globals. The
+**Namespacing**: one `redlog` function with subcommands, not seven globals. The
 installed block in `.zshrc` therefore defines one name, which is also what
 makes uninstall verifiable (FR-016).
 
@@ -38,11 +39,24 @@ is recording, and it is still not a delivery acknowledgement. The status is the
 same under the caller's `set -e` / `ERR_RETURN`. Start reports the resulting state, including a refusal after a project
 switch, and must not emit `capture_resumed` when the terminal stayed stopped.
 
-The PowerShell adapter defines `redlog` with `status` only. It prints the same
-line heads. It has no per-terminal switch and no mode, so its line carries the
-project an event sent now would go to and the terminal id. The answer is in
-`$LASTEXITCODE`: 0 only while the terminal is recorded. Any other subcommand
-exits 2 and prints `usage: redlog status`.
+`redlog attach` makes each argument absolute without resolving symlinks, refuses
+what is not a readable, non-empty regular file before asking RedLog, and sends
+`POST /api/artifact` (`path`, `terminal_id`). Under WSL and Git Bash the path is
+sent in Windows spelling, since RedLog reads the file where it runs. It prints
+`[redlog] attached <name> · sha256 <12 hex> · <n> bytes`, with ` (already in the
+project)` for bytes the project already holds, and one `[redlog] attach: …` line
+on stderr per file it could not attach. With no project open, or RedLog not
+reachable, it stops at that file: the rest would fail the same way. No argument
+prints `usage: redlog attach <file>...` and exits 2.
+
+The PowerShell adapter defines `redlog` with `status` and `attach`. `status`
+prints the same line heads. It has no per-terminal switch and no mode, so its
+line carries the project an event sent now would go to and the terminal id. The
+answer is in `$LASTEXITCODE`: for `status`, 0 only while the terminal is
+recorded; for `attach`, 0 only when every file was attached. `attach` works in a
+terminal RedLog is set not to record, as it does in bash and zsh, and expands a
+wildcard itself, since PowerShell hands a function `scan.*` as typed. Any other
+subcommand exits 2 and prints `usage: redlog status|attach <file>...`.
 
 **Install / uninstall** are not shell commands. They are RedLog actions:
 

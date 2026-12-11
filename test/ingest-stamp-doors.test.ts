@@ -219,7 +219,7 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
 
   it('names every writer it imports', () => {
     expect(writerImports().filter((n) => !READ_ONLY[n] && n !== 'ingest').sort()).toEqual(
-      ['anchorNow', 'exportBundle', 'sanitize', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
+      ['addArtifactRow', 'anchorNow', 'exportBundle', 'sanitize', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
   })
 
   it('every call of a writer is inside withEntrance(LEGACY_API, …) on the same line', () => {

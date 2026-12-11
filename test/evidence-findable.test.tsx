@@ -37,6 +37,12 @@ describe('a file the operator added reads as evidence they can find', () => {
     expect(eventTitle(event({ ...ARTIFACT, duplicate: true }))).toContain('already stored')
   })
 
+  it('says a file attached from a terminal came from one, and a picked file does not', () => {
+    expect(eventTitle(event({ ...ARTIFACT, source: 'terminal', terminalId: 'term-1' }))).toMatch(/report\.xml.*\(attached from a terminal\)$/)
+    expect(eventTitle(event({ ...ARTIFACT, source: 'terminal', duplicate: true }))).toMatch(/already stored \(attached from a terminal\)$/)
+    expect(eventTitle(event(ARTIFACT))).not.toContain('terminal')
+  })
+
   it('titles a transfer RedLog detected itself as a transfer, not as an added file', () => {
     expect(eventTitle(event({ direction: 'upload', path: '/tmp/x.bin', size: 10 }))).toBe('Upload /tmp/x.bin (10B)')
   })

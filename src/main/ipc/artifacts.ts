@@ -1,52 +1,33 @@
-// Operator-added local artifacts (#221). Only a file the operator chose is
-// read: either picked in the main process's own file dialog, or dropped on
-// the window — and a drop is confirmed in a main-process dialog listing the
-// files before anything is copied, so a path handed in by the renderer is
-// never read on the renderer's word alone.
+// Operator-added local artifacts (#221). Only a file the operator named is
+// read, and there are three ways to name one: picked in the main process's own
+// file dialog; dropped on the window, which is confirmed in a main-process
+// dialog listing the files before anything is copied, so a path handed in by
+// the renderer is never read on the renderer's word alone; or typed in a
+// `redlog attach <file>` command in the operator's own terminal (ruling 91,
+// 2026-12-11), which is read without a dialog because typing the command is
+// the pick. That row says `source: 'terminal'`; the other two say `operator`.
 
 import path from 'path'
 import { dialog, shell, type IpcMain } from 'electron'
 import { resolveEvidenceFile } from '../../core/evidence-file'
 import type { IpcContext } from './types'
 import type { ProjectMeta } from '../../core/project-manager'
-import { ingestEvent } from '../../core/ingest'
 import { getProjectDir } from '../../core/project-manager'
 import { loadConfig } from '../../core/config'
 import { operatorSelectedTarget } from './target-context'
-import { queryEvents } from '../../core/db/event-queries'
-import { addArtifact, artifactRelatedCommands, type ArtifactAddOutcome, type ArtifactAddResponse } from '../../core/artifacts'
+import { type ArtifactAddOutcome, type ArtifactAddResponse } from '../../core/artifacts'
+import { addArtifactRow } from '../../core/artifact-row'
 
-const RELATED_WINDOW_MS = 24 * 60 * 60 * 1000
 /** A drop larger than this is almost certainly a mistake, not evidence. */
 const MAX_DROPPED = 50
 
 function addFiles(proj: ProjectMeta, files: string[], selectedTarget: string | null): ArtifactAddOutcome[] {
   const projectDir = getProjectDir(proj)
   const config = loadConfig(projectDir)
-  const results: ArtifactAddOutcome[] = []
-  for (const file of files) {
-    const r = addArtifact(projectDir, file)
-    if (!r.ok) { results.push(r); continue }
-    let related: ReturnType<typeof artifactRelatedCommands> = []
-    try {
-      related = artifactRelatedCommands(r.originalPath, r.mtime, queryEvents({
-        agentType: 'shell', since: r.mtime - RELATED_WINDOW_MS, before: r.mtime + RELATED_WINDOW_MS, limit: 5000
-      }))
-    } catch { /* a hint only; the artifact is still recorded */ }
-    const ev = ingestEvent('file_transfer', {
-      subtype: 'artifact_added',
-      source: 'operator',
-      path: r.originalPath,
-      stored: r.stored,
-      sha256: r.sha256,
-      size: r.bytes,
-      mtime: r.mtime,
-      ...(r.duplicate ? { duplicate: true } : {}),
-      ...(related.length > 0 ? { related_commands: related } : {})
-    }, { engagementId: config.engagement.id, operatorId: config.operator.id, bypassPause: true, ...operatorSelectedTarget(selectedTarget) })
-    results.push({ ...r, eventId: ev?.id ?? null, relatedCommands: related.length })
-  }
-  return results
+  return files.map((file) => addArtifactRow(projectDir, file, {
+    source: 'operator', engagementId: config.engagement.id, operatorId: config.operator.id,
+    target: operatorSelectedTarget(selectedTarget)
+  }))
 }
 
 const label = (value: unknown, fallback: string): string =>

@@ -1356,6 +1356,125 @@ _redlog_status() {
   return 1
 }
 
+# Where RedLog listens and the token for it, from the two files it leaves in
+# `_REDLOG_DIR`: `_redlog_api_base` (http://host:port) and `_redlog_api_token`.
+# Fails, setting neither, when a file is missing or empty. The host is resolved
+# as `_redlog_status` and `_redlog_send_event` resolve it.
+_redlog_api_endpoint() {
+  local port="" token="" host=""
+  _redlog_api_base=""
+  _redlog_api_token=""
+  _redlog_is_running || return 1
+  _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
+  _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
+  _redlog_text=""
+  [[ -n "$port" && -n "$token" ]] || return 1
+  host=${_REDLOG_HOST:-}
+  if [[ -z "$host" ]]; then
+    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
+  fi
+  _redlog_api_base="http://${host}:${port}"
+  _redlog_api_token=$token
+}
+
+# `redlog attach <file>...`: copy each named file into the open project as
+# evidence (POST /api/artifact). Typing the command is the pick (ruling 91), so
+# nothing asks first, and it runs whatever this terminal's recording state is:
+# attaching is an explicit act, and no other event is sent. An explicit command,
+# not the per-command path, so a process (curl, and the path converter under
+# WSL / Git Bash) is fine here. 0 only when every file was attached.
+#
+# The app's answer is read with parameter expansion, no JSON tool. zsh: the
+# same `noerrreturn` as `_redlog_status`, and nothing here relies on word
+# splitting.
+_redlog_attach() {
+  [[ -n "${ZSH_VERSION:-}" ]] && setopt localoptions noerrreturn noerrexit
+  if (( $# == 0 )); then
+    printf '%s\n' 'usage: redlog attach <file>...' >&2
+    return 2
+  fi
+  local arg f sent payload reply code body rest value token="" base="" term curl_rc failed=0
+  local q='"' rb='}' nl=$'\n'
+  if _redlog_api_endpoint; then
+    base=$_redlog_api_base; token=$_redlog_api_token
+  fi
+  _redlog_api_base=""; _redlog_api_token=""
+  _redlog_json_escape "${_REDLOG_SESSION_ID:-}"; term=$_redlog_json
+  for arg in "$@"; do
+    f=$arg
+    case "${OSTYPE:-}" in
+      cygwin*|msys*|win32*) [[ $f == /* || $f == [A-Za-z]:* ]] || f="$PWD/$f" ;;
+      *) [[ $f == /* ]] || f="$PWD/$f" ;;
+    esac
+    if [[ ! -f "$f" ]]; then
+      printf '%s\n' "[redlog] attach: not a file: $arg" >&2; failed=1; continue
+    fi
+    if [[ ! -r "$f" ]]; then
+      printf '%s\n' "[redlog] attach: cannot be read: $arg" >&2; failed=1; continue
+    fi
+    if [[ ! -s "$f" ]]; then
+      printf '%s\n' "[redlog] attach: empty file: $arg" >&2; failed=1; continue
+    fi
+    if [[ -z "$base" ]]; then
+      printf '%s\n' "[redlog] attach: RedLog is not reachable; nothing was attached" >&2
+      return 1
+    fi
+    # RedLog reads the file where it runs: the Windows spelling under WSL and
+    # Git Bash, the path as it is anywhere else.
+    sent=$f
+    if [[ -n "${WSL_DISTRO_NAME:-}" ]] && command -v wslpath >/dev/null 2>&1; then
+      sent=$(wslpath -w "$f" 2>/dev/null) || sent=$f
+    elif command -v cygpath >/dev/null 2>&1; then
+      sent=$(cygpath -w "$f" 2>/dev/null) || sent=$f
+    fi
+    _redlog_json_escape "$sent"
+    payload="{\"path\":\"$_redlog_json\",\"terminal_id\":\"$term\"}"
+    # Status and body in one call, no temporary file. `curl` is written here,
+    # not inside the `$(...)`, for the reason `_redlog_status_get` gives.
+    reply=$(_redlog_curl_authed "$token" --noproxy '*' -s --connect-timeout 2 --max-time 60 \
+      -X POST -H 'Content-Type: application/json' --data-binary @- \
+      -w '\n%{http_code}' "$base/api/artifact" 2>/dev/null <<<"$payload")
+    curl_rc=$?
+    code=${reply##*"$nl"}
+    body=${reply%"$nl"*}
+    [[ "$reply" == *"$nl"* ]] || body=""
+    case "$code" in
+      201)
+        rest=${body#*"${q}sha256${q}:${q}"}
+        value=${rest%%"$q"*}
+        printf '[redlog] attached %s · sha256 %s' "${f##*/}" "${value:0:12}"
+        rest=${body#*"${q}size${q}:"}
+        value=${rest%%,*}
+        value=${value%%"$rb"*}
+        printf ' · %s bytes' "$value"
+        case "$body" in *"${q}duplicate${q}:true"*) printf ' (already in the project)' ;; esac
+        printf '\n'
+        ;;
+      503)
+        printf '%s\n' "[redlog] attach: no project is open in RedLog; nothing was attached" >&2
+        return 1
+        ;;
+      000|"")
+        if [[ $curl_rc -eq 28 ]]; then
+          printf '%s\n' "[redlog] attach: RedLog did not answer within 60 s; check the project before attaching again: $arg" >&2
+          failed=1; continue
+        fi
+        printf '%s\n' "[redlog] attach: RedLog is not reachable; nothing was attached" >&2
+        return 1
+        ;;
+      *)
+        value=""
+        rest=${body#*"${q}error${q}:${q}"}
+        [[ "$rest" != "$body" ]] && value=${rest%%"$q"*}
+        [[ -n "$value" ]] || value="RedLog answered $code"
+        printf '%s\n' "[redlog] attach: $value: $arg" >&2
+        failed=1
+        ;;
+    esac
+  done
+  return $failed
+}
+
 # One GET to RedLog, body on stdout. `curl` is written here, not inside the
 # `$(…)` that calls it: a shell reads a command substitution again when it runs,
 # and an alias made after the hook loaded would stand in for curl there.

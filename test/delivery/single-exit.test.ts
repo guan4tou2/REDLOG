@@ -492,7 +492,7 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'capture',
     why: 'the hook-spool drain: reads pause state and the store, then writes the waiting rows'
   },
-  'src/main/ipc/artifacts.ts': {
+  'src/core/artifact-row.ts': {
     role: 'capture',
     why: "reads nearby shell rows to store them as related_commands on the artifact_added row it writes"
   },
@@ -870,6 +870,7 @@ const ROUTES: Record<string, Label> = {
   'POST /api/events/seed': 'capture',
   'POST /api/marker': 'capture',
   'POST /api/screenshot': 'capture',
+  'POST /api/artifact': 'capture',
   'POST /api/loot/scan': 'capture',
 
   // ── no-event-content: returns no stored event content ────────────────────

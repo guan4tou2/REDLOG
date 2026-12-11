@@ -202,6 +202,18 @@ or notes. To list marks, `GET /api/events?agent_type=marker`.
 
 ---
 
+### Evidence files
+
+#### `POST /api/artifact`
+
+**Body:** `{ path, terminal_id? }` — `path` is an absolute path on this machine, at most 4096 characters; `terminal_id` is at most 200.
+
+Copies the file into the project's `artifacts/` and records an `artifact_added` row with `source: "terminal"`. This is what `redlog attach <file>` calls: typing the command is the pick, so there is no dialog. A zero-byte file is refused.
+
+**Response:** `201` with `{ stored, sha256, size, duplicate, event_id }`. Failures answer `{ error, code }`: `400` for `not-a-file`, `unreadable` or `empty` (and for a `path` that is not absolute), `413` for `too-large` (200 MiB), `507` for `no-space`, `500` for `copy-failed`. `503` when no project is open.
+
+---
+
 ### Screenshot
 
 #### `POST /api/screenshot`
@@ -411,6 +423,7 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/events/count` | yes | Events |
 | POST | `/api/marker` | yes | Markers |
 | POST | `/api/loot/scan` | yes | Loot |
+| POST | `/api/artifact` | yes | Evidence files |
 | POST | `/api/screenshot` | yes | Screenshot |
 | GET | `/api/status` | yes | Status |
 | GET | `/api/capture` | yes | Status |

@@ -205,6 +205,13 @@ redlog() {
       print
       return $status_rc
       ;;
+    attach)
+      # In an `if`, as `status` is: ERR_RETURN must not end the command before
+      # it has said what became of each file.
+      local attach_rc
+      if _redlog_attach "$@"; then attach_rc=0; else attach_rc=$?; fi
+      return $attach_rc
+      ;;
     stop)
       _redlog_state --action stop --reason operator >/dev/null
       # FR-012. "No events for twenty minutes" reads very differently as "the
@@ -314,7 +321,7 @@ redlog() {
     *)
       # Rule 3: an unknown subcommand prints the list and exits non-zero, so a
       # typo is not silently a no-op.
-      print -u2 -- 'usage: redlog status|start|stop|mode auto|manual|class list|add|remove <command>'
+      print -u2 -- 'usage: redlog status|start|stop|mode auto|manual|class list|add|remove <command>|attach <file>...'
       return 2
       ;;
   esac
