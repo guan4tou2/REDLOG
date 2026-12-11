@@ -86,8 +86,12 @@ describePowerShell.each(shells.length ? shells : ['PowerShell unavailable'])('th
   }, 60_000)
 
   it('records a Redlog-Run line once, with the exit code of what it wrapped (#95)', async () => {
-    const events = (await runShell(ps, home, ['Redlog-Run cmd /c exit 4', 'Write-Output after'])) as Array<Spooled & { exit_code?: number }>
-    expect(events.filter((e) => e.subtype === 'command_start').map((e) => e.command)).toEqual(['cmd /c exit 4', 'Write-Output after'])
+    // A script that exits 4: the same on Windows PowerShell and on pwsh on
+    // Linux, where there is no `cmd`.
+    const script = path.join(home, 'exit4.ps1')
+    fs.writeFileSync(script, 'exit 4' + String.fromCharCode(10))
+    const events = (await runShell(ps, home, [`Redlog-Run '${script}'`, 'Write-Output after'])) as Array<Spooled & { exit_code?: number }>
+    expect(events.filter((e) => e.subtype === 'command_start').map((e) => e.command)).toEqual([script, 'Write-Output after'])
     expect(events.filter((e) => e.subtype === 'command_end').map((e) => e.exit_code)).toEqual([4, 0])
   }, 60_000)
 
