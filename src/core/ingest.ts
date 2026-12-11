@@ -64,7 +64,16 @@ export interface AlertRuntimeLike {
 
 /** Live byte position of a built-in terminal's .cast, for bracketing a
  *  command's output. main/terminal-manager owns the pty, so it is injected. */
-export type CastProbe = (terminalId: string) => { castPath: string; offset: number; truncated: boolean } | null
+/** The pane's cast: its current size, or with `at`, its size at that moment
+ *  (null when the pane cannot place the time). `start` and `end` say which way
+ *  to resolve a time that falls inside a burst of output. */
+export type CastProbe = (terminalId: string, at?: { ms: number; edge: 'start' | 'end' }) => { castPath: string; offset: number; truncated: boolean } | null
+
+/** An end that arrives this long after it happened was not sent as the command
+ *  finished — the hook spooled it — and the cast has grown since (#94). */
+const LATE_END_MS = 1500
+/** Output the PTY delivers after the shell's own end time: a ConPTY hop. */
+const END_SETTLE_MS = 250
 
 let lootDetectorRef: LootDetectorLike | null = null
 let alertRuntimeRef: AlertRuntimeLike | null = null
@@ -671,17 +680,34 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
     // Bracket this command's output by byte range in the session .cast. The
     // bytes stay on disk; only the reference enters the chain.
     const termId = terminalIdentity(data)
+    //
+    // The ends are the command's own times (`source_timestamp`), not when its
+    // events arrived (#94). PowerShell's prompt hook sends start and end
+    // together after the command ran, and a spooled WSL event arrives a minute
+    // late: by arrival, the two ends are the same size and the output is lost.
+    // Arrival still bounds both — nothing written after an event arrived can
+    // belong to it — and stays the answer for an end that arrived promptly.
     if (termId && data.source === 'builtin-terminal' && castProbe) {
       const pos = castProbe(termId)
       if (pos) {
+        const at = fieldNumber(data.source_timestamp)
+        const timed = Number.isFinite(at) && at > 0
         if (isStart) {
-          castOffsetAtStart.set(termId, pos.offset)
+          const then = timed ? castProbe(termId, { ms: at, edge: 'start' }) : null
+          castOffsetAtStart.set(termId, then ? Math.min(then.offset, pos.offset) : pos.offset)
         } else if (data.subtype === 'command_end') {
           const from = castOffsetAtStart.get(termId)
           castOffsetAtStart.delete(termId)
-          data.io = from === undefined
+          // A late end the pane can no longer place is not bracketed: up to
+          // arrival would take in the commands that ran since.
+          let to: number | null = pos.offset
+          if (timed && Date.now() - at > LATE_END_MS) {
+            const then = castProbe(termId, { ms: at + END_SETTLE_MS, edge: 'end' })
+            to = then ? Math.min(then.offset, pos.offset) : null
+          }
+          data.io = from === undefined || to === null
             ? { stream: 'cast', ref: pos.castPath, unbracketed: true, truncated: pos.truncated }
-            : { stream: 'cast', ref: pos.castPath, off: from, len: Math.max(0, pos.offset - from), truncated: pos.truncated }
+            : { stream: 'cast', ref: pos.castPath, off: from, len: Math.max(0, to - from), truncated: pos.truncated }
         }
       }
     }
