@@ -184,17 +184,17 @@ describe('updater.ts wiring', () => {
   })
 
   it('checks once at a time', () => {
-    expect(src).toMatch(/if \(inFlight\) return inFlight/)
+    expect(src).toMatch(/if \(inFlight\) \{[^}]*return inFlight\.promise/)
   })
 
   it('makes no request in air-gap mode before looking at the flag', () => {
     const run = src.slice(src.indexOf('async function runCheck'))
     expect(run.indexOf('if (airgap)')).toBeGreaterThan(-1)
     // Both ways of asking the network are reached only through runCheck.
-    expect(run.indexOf('await windowsAutoUpdate(signal)')).toBeGreaterThan(-1)
-    expect(run.indexOf('await browserFallbackUpdate(signal)')).toBeGreaterThan(-1)
-    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await windowsAutoUpdate(signal)'))
-    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await browserFallbackUpdate(signal)'))
+    expect(run.indexOf('await windowsAutoUpdate(signal, request)')).toBeGreaterThan(-1)
+    expect(run.indexOf('await browserFallbackUpdate(signal, request)')).toBeGreaterThan(-1)
+    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await windowsAutoUpdate(signal, request)'))
+    expect(run.indexOf('if (airgap)')).toBeLessThan(run.indexOf('await browserFallbackUpdate(signal, request)'))
     expect(src.match(/windowsAutoUpdate\(/g)?.length).toBe(2) // declaration + the one call
     expect(src.match(/browserFallbackUpdate\(/g)?.length).toBe(2)
   })

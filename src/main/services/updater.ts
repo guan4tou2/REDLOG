@@ -110,6 +110,16 @@ const zh = (): boolean => app.getLocale().toLowerCase().startsWith('zh')
 let flow: UpdateFlow | null = null
 let downloadToken: import('electron-updater').CancellationToken | null = null
 
+// Rulings 96 and 97 (2026-12-11): RedLog looks for an update by itself, at
+// every launch and each time the project picker comes up. A check nobody
+// pressed must not ask the same question twice in one run, so the version the
+// operator has answered about is remembered until the app quits. Only the
+// About button asks about it again.
+let answeredVersion: string | null = null
+/** Who asked for the check in flight. A press while an unasked check is
+ *  running turns it into an asked one. */
+interface CheckRequest { auto: boolean }
+
 /** Stop a download in progress. False when there is none to stop. */
 export function cancelUpdateDownload(): boolean { return flow?.cancel() ?? false }
 /** Restart into a downloaded update, after the restart question. */
@@ -130,19 +140,23 @@ function getFlow(autoUpdater: typeof import('electron-updater').autoUpdater): Up
       },
       quitAndInstall: () => autoUpdater.quitAndInstall(false, true)
     },
-    askDownload: async (version) => (await dialog.showMessageBox({
-      type: 'info',
-      buttons: zh() ? ['下載', '稍後'] : ['Download', 'Later'],
-      defaultId: 0,
-      cancelId: 1,
-      title: zh() ? '有新版本' : 'Update available',
-      message: zh()
-        ? `RedLog ${version} 可用（目前 ${app.getVersion()}）`
-        : `RedLog ${version} is available (you have ${app.getVersion()})`,
-      detail: zh()
-        ? '下載在背景進行，擷取不受影響。下載完成後不會自動重新啟動，由你決定何時安裝。'
-        : 'The download runs in the background and recording is not affected. It will not restart on its own; you choose when to install.'
-    })).response === 0,
+    askDownload: async (version) => {
+      const yes = (await dialog.showMessageBox({
+        type: 'info',
+        buttons: zh() ? ['下載', '稍後'] : ['Download', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+        title: zh() ? '有新版本' : 'Update available',
+        message: zh()
+          ? `RedLog ${version} 可用（目前 ${app.getVersion()}）`
+          : `RedLog ${version} is available (you have ${app.getVersion()})`,
+        detail: zh()
+          ? '下載在背景進行，擷取不受影響。下載完成後不會自動重新啟動，由你決定何時安裝。'
+          : 'The download runs in the background and recording is not affected. It will not restart on its own; you choose when to install.'
+      })).response === 0
+      answeredVersion = version
+      return yes
+    },
     announceReady: async (version) => (await dialog.showMessageBox({
       type: 'info',
       buttons: zh() ? ['稍後', '安裝並重新啟動'] : ['Later', 'Install and restart'],
@@ -232,7 +246,7 @@ function getFlow(autoUpdater: typeof import('electron-updater').autoUpdater): Up
 // result nobody has to decide on does not need to interrupt anyone.
 let pendingWindowsCheck: Promise<import('electron-updater').UpdateCheckResult | null> | null = null
 
-async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
+async function windowsAutoUpdate(signal: AbortSignal, request: CheckRequest): Promise<boolean> {
   if (process.platform !== 'win32') return false
   try {
     setupWindowsUpdater()
@@ -248,7 +262,13 @@ async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
   // goes straight to the restart question, which is how "later" is found again.
   const current = flow?.status().state
   if (current === 'downloading' || current === 'installing') return true
-  if (current === 'ready') { await flow!.install(); return true }
+  if (current === 'ready') {
+    // A downloaded update waits for the operator; an unasked check does not
+    // raise the restart question.
+    if (request.auto) return true
+    await flow!.install()
+    return true
+  }
 
   let result: Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>
   try {
@@ -276,6 +296,8 @@ async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
 
   console.log(TAG, `remote=${remoteVer} local=${app.getVersion()}`)
   store().patch({ stage: 'available', result: null, targetVersion: remoteVer, checkedAt: Date.now() })
+  // The operator has answered about this version in this run; About shows it.
+  if (request.auto && answeredVersion === remoteVer) return true
   // The library would reuse an abandoned download that is still settling.
   // Report the fresh check now. A later press can offer a fresh download.
   if (!downloadToken && !signal.aborted) await getFlow(autoUpdater).offer(remoteVer)
@@ -285,7 +307,7 @@ async function windowsAutoUpdate(signal: AbortSignal): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // macOS / Linux: open-browser fallback (original behaviour)
 // ---------------------------------------------------------------------------
-async function browserFallbackUpdate(signal: AbortSignal): Promise<void> {
+async function browserFallbackUpdate(signal: AbortSignal, request: CheckRequest): Promise<void> {
   console.log(TAG, 'using browser fallback path')
   const latest = await fetchLatest(signal)
   if (signal.aborted) return
@@ -309,6 +331,8 @@ async function browserFallbackUpdate(signal: AbortSignal): Promise<void> {
 
   store().patch({ stage: 'available', result: null, targetVersion: latest.version, releaseUrl: latest.url, checkedAt: Date.now() })
   if (signal.aborted) return
+  // The operator has answered about this version in this run; About shows it.
+  if (request.auto && answeredVersion === latest.version) return
   const detail = process.platform === 'darwin'
     ? (zh() ? 'macOS 版請前往下載頁手動更新（自動安裝需程式簽章）。' : 'On macOS, download the installer and replace the app yourself (automatic install needs code signing).')
     : (zh() ? '前往下載頁取得最新安裝檔。' : 'Open the download page to get the latest installer.')
@@ -323,6 +347,8 @@ async function browserFallbackUpdate(signal: AbortSignal): Promise<void> {
       : `RedLog ${latest.version} is available (you have ${app.getVersion()})`,
     detail
   })
+  // Any answer counts: "Later", or going to the download page.
+  if (!signal.aborted) answeredVersion = latest.version
   if (!signal.aborted && r.response === 0) {
     // RedLog restarts nothing on this path, so there is no pause to mark in the
     // chain and nothing to anchor; only the version aimed for is remembered, so
@@ -370,15 +396,15 @@ export function setUpdaterAirgap(v: boolean): void {
     : { offline: v })
 }
 
-async function runCheck(signal: AbortSignal): Promise<void> {
+async function runCheck(signal: AbortSignal, request: CheckRequest): Promise<void> {
   if (airgap) {
     // No request is made. About says why, and where the setting is.
     console.log(TAG, 'skipped (air-gap mode)')
     store().patch({ stage: 'unavailable', result: 'airgap', checkedAt: Date.now() })
     return
   }
-  // Only the About button calls this (ruling 7: no check at launch), so a
-  // development build checks too when asked.
+  // A development build checks when the About button asks; the unasked check
+  // leaves development builds alone (see autoCheckForUpdates).
   console.log(TAG, `check starting (platform=${process.platform})`)
 
   // A download or a ready update is not a check in progress; leave its state.
@@ -388,26 +414,31 @@ async function runCheck(signal: AbortSignal): Promise<void> {
 
   // Windows: in-app download+install. Falls back to browser on failure.
   if (process.platform === 'win32') {
-    const handled = await windowsAutoUpdate(signal)
+    const handled = await windowsAutoUpdate(signal, request)
     if (handled || signal.aborted) return
   }
 
   // macOS / Linux / Windows fallback
-  await browserFallbackUpdate(signal)
+  await browserFallbackUpdate(signal, request)
 }
 
 // One check at a time: a second press while one runs gets that one, not a
 // second request and a second dialog.
-let inFlight: { controller: AbortController; promise: Promise<void> } | null = null
+let inFlight: { controller: AbortController; promise: Promise<void>; request: CheckRequest } | null = null
 
-export function checkForUpdates(): Promise<void> {
-  if (inFlight) return inFlight.promise
+function startCheck(auto: boolean): Promise<void> {
+  if (inFlight) {
+    // A press joins the check already running, and makes it an asked one.
+    if (!auto) inFlight.request.auto = false
+    return inFlight.promise
+  }
+  const request: CheckRequest = { auto }
   const controller = new AbortController()
   const { signal } = controller
   const { promise, resolve, reject } = Promise.withResolvers<void>()
-  inFlight = { controller, promise }
+  inFlight = { controller, promise, request }
   signal.addEventListener('abort', () => resolve(), { once: true })
-  void runCheck(signal)
+  void runCheck(signal, request)
     .catch((e: unknown) => {
       if (signal.aborted) return
       console.error(TAG, 'check failed unexpectedly:', (e as Error).message)
@@ -416,4 +447,14 @@ export function checkForUpdates(): Promise<void> {
     .finally(() => { if (inFlight?.controller === controller) inFlight = null })
     .then(resolve, reject)
   return promise
+}
+
+/** The About button. */
+export function checkForUpdates(): Promise<void> { return startCheck(false) }
+
+/** The check nobody pressed: at launch and when the project picker comes up
+ *  (rulings 96, 97). Not in a development build, which no installer updates. */
+export function autoCheckForUpdates(): Promise<void> {
+  if (!app.isPackaged) return Promise.resolve()
+  return startCheck(true)
 }

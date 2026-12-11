@@ -15,6 +15,7 @@ const api: RedLogAPI = {
   platform: process.platform,
   app: {
     checkForUpdates: () => ipcRenderer.invoke('app:checkForUpdates'),
+    autoCheckForUpdates: () => ipcRenderer.invoke('app:autoCheckForUpdates') as Promise<void>,
     updateStatus: () => ipcRenderer.invoke('app:updateStatus') as Promise<import('../main/services/update-status').UpdateStatus>,
     cliPath: () => ipcRenderer.invoke('app:cliPath') as Promise<string | null>,
     cancelUpdate: () => ipcRenderer.invoke('app:cancelUpdate') as Promise<boolean>,

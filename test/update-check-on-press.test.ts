@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 
-// Ruling 7: the update check runs only when the operator presses "Check for
-// updates". With no launch check there is no "silent" check any more, so the
-// one the button asks for is never skipped for being an unpackaged build —
-// it used to be, for every caller that did not say `manual: true`.
+// The About button's check runs packaged or not. The unasked check (rulings 96
+// and 97: at launch and at the project picker) does not run in a development
+// build, which no installer updates.
 
 vi.mock('electron', () => ({
   app: { isPackaged: false, getVersion: () => '0.0.0-test', getPath: () => os.tmpdir() },
@@ -27,5 +26,17 @@ describe('the update check', () => {
       await checkForUpdates()
     } finally { Object.defineProperty(process, 'platform', platform) }
     expect(asked.some((u) => u.includes('api.github.com'))).toBe(true)
+  })
+
+  it('does not run the unasked check in a development build', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    try {
+      const { autoCheckForUpdates } = await import('../src/main/services/updater')
+      await expect(autoCheckForUpdates()).resolves.toBeUndefined()
+    } finally { Object.defineProperty(process, 'platform', platform) }
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

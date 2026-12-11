@@ -316,6 +316,19 @@ export default function App(): JSX.Element {
     return () => { alive = false }
   }, [])
 
+  // Rulings 96 and 97: look for an update at every launch, once the restore
+  // has answered so a restored project's offline mode is already in force, and
+  // again each time the project picker comes up. Main decides whether to ask
+  // the release server and whether to say anything; a running window whose
+  // preload predates this method skips it.
+  const pickerShown = !restoring && !project
+  useEffect(() => {
+    if (!restoring) void window.redlog.app.autoCheckForUpdates?.().catch(() => {})
+  }, [restoring])
+  useEffect(() => {
+    if (pickerShown) void window.redlog.app.autoCheckForUpdates?.().catch(() => {})
+  }, [pickerShown])
+
   // Settings renames the project; the title bar reads this state.
   useEffect(() => {
     const onRenamed = (e: Event): void => {

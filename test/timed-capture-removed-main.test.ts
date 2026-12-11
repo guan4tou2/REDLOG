@@ -5,9 +5,10 @@ import path from 'path'
 import { DEFAULT_CONFIG, loadConfig, prepareOpenConfig } from '../src/core/config'
 
 // Ruling 7 (2026-11-12, carried out 2026-11-18): main takes no screenshot on
-// a timer or when a command ends, and does not look for an update on its own.
-// The migration rule above the ruling's table: a config key is ignored when
-// read and never deleted from the operator's file.
+// a timer or when a command ends. Rulings 96 and 97 (2026-12-11) replaced the
+// "no update check of its own" half: the window asks at launch and at the
+// project picker, with no timer. The migration rule above the ruling's table:
+// a config key is ignored when read and never deleted from the operator's file.
 
 const h = vi.hoisted(() => ({ events: [] as Array<{ type: string; data: Record<string, unknown> }>, dir: '' }))
 const image = {
@@ -100,15 +101,19 @@ describe('an old project file with the removed keys', () => {
   })
 })
 
-describe('the update check runs only when pressed', () => {
+describe('the update check runs when the window asks, never on a timer', () => {
   // Text, not behaviour: the launch sequence is the body of main's whenReady
   // callback, which no harness here runs (test/helpers/project-lifecycle-trace
-  // extracts startProject / stopProject only). What the check does when it is
-  // asked is behavioural: test/update-check-on-press.test.ts.
-  it('main has one call to the check, the About button\'s IPC handler', () => {
+  // extracts startProject / stopProject only). What the checks do when asked
+  // is behavioural: test/update-check-on-press.test.ts, update-auto-check.test.ts.
+  it('main calls the check from two IPC handlers only: About\'s press and the window\'s unasked ask', () => {
     const index = read('src/main/index.ts')
-    const calls = [...index.matchAll(/checkForUpdates\(/g)].map((m) => index.slice(Math.max(0, m.index! - 60), m.index))
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toContain("ipcMain.handle('app:checkForUpdates'")
+    const pressed = [...index.matchAll(/(?<![A-Za-z])checkForUpdates\(/g)].map((m) => index.slice(Math.max(0, m.index! - 60), m.index))
+    expect(pressed).toHaveLength(1)
+    expect(pressed[0]).toContain("ipcMain.handle('app:checkForUpdates'")
+    const unasked = [...index.matchAll(/autoCheckForUpdates\(/g)].map((m) => index.slice(Math.max(0, m.index! - 120), m.index))
+    expect(unasked).toHaveLength(1)
+    expect(unasked[0]).toContain("ipcMain.handle('app:autoCheckForUpdates'")
+    expect(unasked[0]).toContain('testHooks.e2e')
   })
 })

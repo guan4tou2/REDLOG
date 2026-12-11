@@ -1282,6 +1282,10 @@
       "class": "app",
       "reason": "Update outcome."
     },
+    "src/main/services/updater.ts#answeredVersion": {
+      "class": "app",
+      "reason": "The release version the operator has answered about this run, so the unasked check asks once."
+    },
     "src/main/services/updater.ts#inFlight": {
       "class": "app",
       "reason": "Update check in flight."

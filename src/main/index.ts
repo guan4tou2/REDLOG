@@ -99,7 +99,7 @@ import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './service
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
 import { whoHoldsPort, reclaimOrphanProxy, recordProxyOwner, orphanDepsFor, proxyOwnerFile } from './services/port-holder'
 import { detectLink, linkForDisplay, type NetworkLink } from './services/network-info'
-import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, setUpdateOutcome, takeUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
+import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, autoCheckForUpdates, setUpdateOutcome, takeUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
 import { readUpdateMarker, clearUpdateMarker, judgeUpdateOutcome } from './services/update-marker'
 import { recordUpdateOutcome } from '../core/update-anchor'
 import { contentSecurityPolicy } from '../core/csp'
@@ -2066,6 +2066,10 @@ app.whenReady().then(() => {
 
   // --- Updates ---
   ipcMain.handle('app:checkForUpdates', () => checkForUpdates())
+  // The window asks at launch and when the project picker comes up (rulings 96,
+  // 97). The e2e harness never reaches the release server and never gets a
+  // native dialog it cannot answer.
+  ipcMain.handle('app:autoCheckForUpdates', () => (testHooks.e2e ? undefined : autoCheckForUpdates()))
   ipcMain.handle('app:updateStatus', () => getUpdateStatus())
   ipcMain.handle('app:cancelUpdate', () => cancelUpdateDownload())
   ipcMain.handle('app:installUpdate', () => installReadyUpdate())
@@ -2107,9 +2111,10 @@ app.whenReady().then(() => {
       return { ok: false, error: (e as Error).message }
     }
   })
-  // Ruling 7 (2026-11-12): RedLog does not look for an update by itself; the
-  // check runs when the operator presses it in About. A `update-check-off`
-  // flag file an older version left in userData is not read and not removed.
+  // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
+  // window asks for a check at launch and at the project picker. There is still
+  // no timer here and no switch for it. A `update-check-off` flag file an older
+  // version left in userData is not read and not removed.
   restoreUnfinishedUpdate()
 
   app.on('activate', () => {
