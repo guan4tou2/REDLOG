@@ -1,4 +1,4 @@
-import { RotateCw, TriangleAlert, X } from 'lucide-react'
+import { RotateCw, TriangleAlert } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -429,11 +429,13 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
           >
             <TabState tab={tab} />
             <span data-testid="terminal-tab-name" title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))} className={`truncate max-w-[100px] ${tab.alive ? '' : 'italic text-redlog-text-faint'}`}>{tabName(tab, tabs, fallbackName(tab))}</span>
+            {/* A warning mark, not a cross: a cross beside the tab's own close
+                × read as a second close button, and closed a tab (#102). */}
             {tab.alive && tab.lastExit !== undefined && tab.lastExit !== 0 && (
               <span
                 className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >{isFailedExit(tab.lastExit) && <X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />}{tab.lastExit}</span>
+              >{isFailedExit(tab.lastExit) && <TriangleAlert size={12} strokeWidth={1.5} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
