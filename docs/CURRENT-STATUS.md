@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-11，`main@08035301` 加上第二個候選版的準備（版本號、CHANGELOG、發布說明、相依套件的小版本）。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
+> **最後核對**：2026-12-11，`main@c1b54c4f` 加上第二個候選版的準備（版本號、CHANGELOG、發布說明）。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -17,7 +17,7 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
 | 候選版 | `v0.20.0-rc.1`，2026-12-10 發行，標為 pre-release。tag 指向 `main@bcbb929f`。安裝包沒有簽章也沒有公證。**沒有人在任何一台機器上安裝過**；三平台驗收還沒開始，步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.1.md)。它不含 12 月 10 日之後合併的工作，驗收改對 rc.2 做 · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
 | 下一個候選版 | `v0.20.0-rc.2` 已準備好：`package.json` 的版本號、CHANGELOG 與[發布說明](RELEASE-v0.20.0-rc.2.md)都在 `main`。**還沒有發 tag，也還沒有安裝包**；發 tag 要擁有者另外點頭（[裁定 94](records/2026-12-11/DECISIONS.md)）。
-| 開發主線 | `08035301` 之後是相依套件與候選版準備兩個 PR。`d067309c`（#85 合併後）的 push CI 全部通過；`08035301` 只多一個紀錄 PR，核對時它的 CI 還在跑。這一頁寫的時候，那兩個 PR 還沒有合併。 |
+| 開發主線 | `c1b54c4f`，是相依套件小版本的合併（[#87](https://github.com/guan4tou2/REDLOG/pull/87)，含 Electron 45.7.0）；它在 PR 上的九項檢查全部通過（三個平台的 unit、三個 e2e 分片、Linux 與 Windows 的安裝冒煙、GitGuardian）。候選版準備的 PR 合併後的那個 commit 才是出 rc.2 的地方。 |
 | 規格 | 共 79 份。44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
 12 月 11 日核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
