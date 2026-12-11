@@ -5,6 +5,20 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **RedLog looks for an update by itself again.** At every launch, and each
+  time the project picker comes up, it asks GitHub for the latest release. When
+  there is a newer one a dialog says so, as it does after "Check for updates"
+  in About. Since 2026-11-18 the check ran only from that button, which the
+  project picker has no way to reach.
+  - It is one request to `api.github.com` per launch and per return to the
+    picker. There is no switch for it.
+  - Offline mode is a setting of a project, so the check follows the project
+    opened last in this run. A launch that lands on the picker has opened
+    none, and the request is sent.
+  - A version you have answered about is not asked about again until RedLog
+    restarts. The button in About asks again.
+  - A development build does not check by itself.
+  - The check still reads the latest full release: a candidate is not offered.
 - **`redlog attach <file>...` adds a file to the project from the terminal
   (D36).** In bash, zsh and PowerShell, with the hook loaded. The file is
   copied into the project, hashed and recorded as the Evidence page's "Add

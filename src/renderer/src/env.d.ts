@@ -150,6 +150,8 @@ interface RedLogAPI {
   platform: string
   app: {
     checkForUpdates: () => Promise<void>
+    /** The check nobody pressed: asked at launch and at the project picker. */
+    autoCheckForUpdates: () => Promise<void>
     updateStatus: () => Promise<import('../../main/services/update-status').UpdateStatus>
     /** Where the command-line client is installed; null when this build has none. */
     cliPath: () => Promise<string | null>

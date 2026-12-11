@@ -1312,6 +1312,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
   'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
+  'app:autoCheckForUpdates': 'no-event-content:the unasked app-update check; the response is empty',
   'app:cancelUpdate': 'no-event-content:cancels an update download; the response is a boolean',
   'app:checkForUpdates': 'no-event-content:checks for an app update; the response is its state',
   'app:cliPath': 'no-event-content:where the command-line client is installed, or null',
