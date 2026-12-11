@@ -41,7 +41,7 @@ RedLog captures **nothing** until a source is wired up. Being open is not enough
 | **mitmproxy (HTTP)** | HTTP/S traffic (the main source for web bounties) | `mitmdump -s /path/to/redlog/hooks/mitmproxy-addon.py` and route your browser through it (or use the one-click Proxied Browser) | Yes |
 | **mitmproxy (DNS)** | DNS queries + responses; useful when target resolution matters (subdomain takeover, DoH bypass checks) | `mitmdump --mode dns@5353 -s /path/to/redlog/hooks/mitmproxy-addon.py` — point the target at 127.0.0.1:5353. Root required for port 53. | Yes |
 | **RedLog terminal** | Commands run inside RedLog's own terminal pane, **with output** (asciinema `.cast`) | Built in, always on | — |
-| **Browser console (CDP)** | `console.error`/`warn`/`log` + uncaught exceptions from every open tab | Enabled automatically once you launch Chrome through the Proxied Browser (uses port 9222 by default) | Yes |
+| **Browser console (CDP)** | `console.error`/`warn`/`log` + uncaught exceptions from every open tab | Enabled automatically once you launch Chrome through the Proxied Browser (read over a private pipe; no debugging port is opened) | Yes |
 | **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default; add absolute paths. | Yes |
 | **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
 
@@ -248,11 +248,11 @@ The Dashboard's **Launch capture browser** button starts a Chromium-based browse
 |---|---|
 | `--proxy-server=<your proxy>` | mitmproxy sees the traffic, so it lands in the timeline as `scanner` events |
 | `--proxy-bypass-list=<-loopback>` | Chrome bypasses the proxy for localhost by default — this re-enables capture for local targets |
-| `--remote-debugging-port=<port>` | QuickMarks can read the active tab's URL and title |
+| `--remote-debugging-pipe` | RedLog reads navigation and the console over the browser's own pipe. No TCP port is opened, so no other program can find or drive the browser (#99). Setting `cdpPort` to `0` leaves the pipe off too |
 | `--user-data-dir=<project>/browser-profile` | Project-local profile, so none of this touches your daily browsing |
 | `--ignore-certificate-errors` | Required for mitmproxy's interception cert |
 
-Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, CDP port, and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it (`cdpTransport: pipe`), and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
 
 Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 
@@ -260,7 +260,7 @@ Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 browser:
   binary: ""                        # blank = auto-detect Chrome/Chromium/Brave/Edge
   proxy: "http://127.0.0.1:8080"    # blank = no proxy flag
-  cdpPort: 9222
+  cdpPort: 9222                     # a Chrome you start yourself, for QuickMarks; 0 = do not read the capture browser
   isolateProfile: true
   ignoreCertErrors: true
   startUrl: ""

@@ -93,7 +93,7 @@ import { setTailerContributionSink, type TailerLike } from '../core/plugins/tail
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit } from './services/browser-launcher'
+import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
@@ -1807,16 +1807,15 @@ app.whenReady().then(() => {
     const result = launchBrowser(browserCfg, projectDir, { trustSpki })
 
     if (result.ok) {
-      setCdpPort(browserCfg.cdpPort)
-      // Start polling the browser for URL changes so every navigation lands in
-      // the timeline as an http_navigation event. Silent no-op once the browser
-      // exits — the poll fails, no event fires.
-      configureCdpMonitor({ identity: open, enabled: true })
+      // Read the browser over its pipe so every navigation lands in the
+      // timeline as an http_navigation event, and its console as browser rows.
+      configureCdpMonitor({ identity: open, enabled: true, pipe: browserPipe() })
       const event = insertEvent('system', {
         subtype: 'browser_launched',
         binary: result.binary,
         proxy: browserCfg.proxy || null,
-        cdpPort: browserCfg.cdpPort,
+        // #99: how RedLog reads this browser. There is no debugging port.
+        cdpTransport: 'pipe',
         isolatedProfile: browserCfg.isolateProfile,
         pid: result.pid
       }, open)

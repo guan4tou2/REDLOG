@@ -22,14 +22,26 @@ describe('browser launcher args', () => {
     expect(args.some((a) => a.startsWith('--proxy'))).toBe(false)
   })
 
-  it('enables CDP on the configured port so the mark form can read the tab', () => {
-    const args = buildArgs({ ...DEFAULT_BROWSER, cdpPort: 9333 }, PROFILE)
-    expect(args).toContain('--remote-debugging-port=9333')
+  // #99: an unauthenticated TCP port let any local program drive a browser
+  // logged in to the target, and a fixed one let another Chrome on it be
+  // recorded as this one. The capture browser is read over its pipe only.
+  it('drives the browser over the debugging pipe and opens no debugging port', () => {
+    for (const cdpPort of [9222, 9333]) {
+      const args = buildArgs({ ...DEFAULT_BROWSER, cdpPort }, PROFILE)
+      expect(args).toContain('--remote-debugging-pipe')
+      expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false)
+    }
   })
 
-  it('omits CDP when the port is zero', () => {
+  it('opens no debugging channel at all when the port is zero, as before', () => {
     const args = buildArgs({ ...DEFAULT_BROWSER, cdpPort: 0 }, PROFILE)
-    expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false)
+    expect(args.some((a) => a.startsWith('--remote-debugging'))).toBe(false)
+  })
+
+  it('still passes a debugging port the operator adds themselves', () => {
+    const args = buildArgs({ ...DEFAULT_BROWSER, extraArgs: ['--remote-debugging-port=9444'] }, PROFILE)
+    expect(args).toContain('--remote-debugging-pipe')
+    expect(args).toContain('--remote-debugging-port=9444')
   })
 
   it('isolates the profile so proxy flags never touch the daily browser', () => {
