@@ -5,6 +5,7 @@ import { removeHookWithUndo } from '../../lib/hookRemoval'
 import { RecordTerminalFlow } from '../RecordTerminalFlow'
 import { RuntimePreparation } from '../CapturePreparation'
 import { shellNameForHook } from '../../lib/terminalActivation'
+import { requestNewTerminalTab } from '../../lib/terminalRunner'
 import { shellAdapterFilename } from '../../../../core/shell-flavour'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
 import { useReadState } from '../../lib/readState'
@@ -148,7 +149,12 @@ export default function HooksPanel({ hooks, setHooks, t }: {
   // A function that returns JSX, called below — not a component, so nothing
   // remounts. The same row serves the main list and the "other platforms" group.
   const renderRow = (hook: HookInfo): JSX.Element => {
-      const name = hook.id === 'shell-bash' && platform === 'win32' ? t('settings.hookName.gitBash') : hook.name
+      // Git Bash on Windows is recorded in the built-in terminal and nowhere
+      // else: its rc file is not installed into (Audit P0-3), so "Connect"
+      // could only ever end in "unavailable" (#100). The card says where it
+      // records and opens that tab instead.
+      const gitBash = hook.id === 'shell-bash' && platform === 'win32'
+      const name = gitBash ? t('settings.hookName.gitBash') : hook.name
       const isManual = hook.installMethod === 'manual' && !hook.stepsAreOptional
       const hasSteps = !!hook.manualSteps?.length
       const isOpen = expanded === hook.id
@@ -181,10 +187,15 @@ export default function HooksPanel({ hooks, setHooks, t }: {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-redlog-text-dim mt-0.5 break-words">{hookDescription(hook, t)}</p>
+              <p className="text-xs text-redlog-text-dim mt-0.5 break-words">{gitBash ? t('settings.gitBashBuiltinOnly') : hookDescription(hook, t)}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-            {hook.available && shellNameForHook(hook.id) && read.state.value !== null && read.state.phase !== 'failed' && (
+            {gitBash && hook.available && (
+              <Button size="compact" data-testid="hook-open-git-bash" onClick={() => requestNewTerminalTab('git-bash')}>
+                {t('settings.gitBashOpenTab')}
+              </Button>
+            )}
+            {!gitBash && hook.available && shellNameForHook(hook.id) && read.state.value !== null && read.state.phase !== 'failed' && (
               <Button size="compact" data-testid={`hook-connect-${hook.id}`}
                 aria-expanded={connecting === hook.id}
                 aria-controls={connecting === hook.id ? `hook-connection-${hook.id}` : undefined}

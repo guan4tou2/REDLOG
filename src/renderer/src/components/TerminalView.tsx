@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import { useI18n } from '../i18n'
-import { takePendingCommand, onRunInTerminal } from '../lib/terminalRunner'
+import { takePendingCommand, onRunInTerminal, readyTerminalTarget, takePendingShell, onNewTerminalTab } from '../lib/terminalRunner'
 import { readClipboard, writeClipboard } from '../lib/clipboard'
 import { toast, UNDO_MS } from './Toast'
 import { castHistory, endedRecording, type CastHistory, type EndedRecording } from '../lib/terminalRecordingSummary'
@@ -196,7 +196,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // records it like any other command — which is the point, since setting
   // capture up used to be the one part of an engagement that left no trace.
   const deliver = useCallback((command: string) => {
-    const target = activeTab ?? tabs[0]?.id
+    const target = readyTerminalTarget(tabs, activeTab)
     if (!target) return false
     window.redlog.terminal.write(target, command)
     setActiveTab(target)
@@ -280,6 +280,9 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     if (didInit.current) return   // StrictMode runs this twice in dev
     didInit.current = true
     if (tabs.length > 0) return
+    // A tab Settings asked for (#100): opened beside the adopted ones, or in
+    // place of the default one.
+    const wanted = takePendingShell() ?? undefined
     // Adopt the shells that are already running before starting a new one.
     // This component keeps its tab list in local state, so navigating away and
     // back used to mount with an empty list and spawn a second pty while the
@@ -289,7 +292,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     // session they left, with its history.
     void (window.redlog.terminal.list() ?? Promise.resolve([]))
       .then((live) => {
-        if (!Array.isArray(live) || live.length === 0) { addTab(); return }
+        if (!Array.isArray(live) || live.length === 0) { addTab(wanted); return }
         setTabs(live.map((s) => ({
           id: s.id, pid: s.pid, alive: true,
           // What the pane last did, as main remembers it: the tab has no event
@@ -303,10 +306,16 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
         })))
         setActiveTab(lastActiveTabId && live.some((s) => s.id === lastActiveTabId) ? lastActiveTabId : live[0].id)
         tabCounter = Math.max(tabCounter, live.length)
+        if (wanted) addTab(wanted)
       })
-      .catch(() => addTab())
+      .catch(() => addTab(wanted))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => onNewTerminalTab(() => {
+    const shellId = takePendingShell()
+    if (shellId) addTab(shellId)
+  }), [addTab])
 
   // Remember the tab the operator is in. A mount starts with none, and that
   // must not erase what the last mount left behind.

@@ -77,6 +77,7 @@ import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
+import { isInternalWslDistro } from '../core/shell-catalog'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -1995,7 +1996,9 @@ app.whenReady().then(() => {
   })
 
   // --- WSL ---
-  ipcMain.handle('wsl:listDistros', () => listWslDistros())
+  // What Settings and first run show: not Docker Desktop's plumbing (#101).
+  // The full list stays in wsl-manager, where removal walks every distro.
+  ipcMain.handle('wsl:listDistros', async () => (await listWslDistros()).filter((d) => !isInternalWslDistro(d.name)))
   ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
   ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
     wslInstallHook(distro, shell as 'bash' | 'zsh'))

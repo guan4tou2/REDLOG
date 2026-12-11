@@ -46,7 +46,7 @@ import { EvidencePage } from './components/EvidencePage'
 import type { SettingsPage } from './components/Settings'
 import { isMac } from './lib/platform'
 import { FilterProvider } from './lib/FilterContext'
-import { onRunInTerminal } from './lib/terminalRunner'
+import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
 import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
 import { addArtifactsWithFeedback, addDroppedWithFeedback } from './lib/addArtifacts'
@@ -91,6 +91,7 @@ export default function App(): JSX.Element {
   // receive it. The command itself is held by lib/terminalRunner until the
   // view mounts, so this only has to do the navigating.
   useEffect(() => onRunInTerminal(() => setView('terminal')), [])
+  useEffect(() => onNewTerminalTab(() => setView('terminal')), [])
   // Event to focus when the Timeline opens (set by a jump); cleared by every
   // page move (`navigate`) so a normal Timeline visit scrolls to "now".
   const [focusEvent, setFocusEvent] = useState<{ id: string; ts: number } | null>(null)
