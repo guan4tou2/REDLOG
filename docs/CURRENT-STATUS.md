@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-11，`main@ea7c0646`，也就是 `v0.20.0-rc.2` 的 tag 指向的 commit。同一天之後合併的更新檢查變更另列在「rc.2 之後合併的工作」。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
+> **最後核對**：2026-12-11，`main@69ed4e59`，也就是 `v0.20.0-rc.3` 的 tag 指向的 commit。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -15,17 +15,16 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 基準 | 核對結果 |
 |---|---|
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
-| 候選版 | `v0.20.0-rc.2`，2026-12-11 發行，標為 pre-release。tag 指向 `main@ea7c0646`。安裝包沒有簽章也沒有公證。**沒有人在任何一台機器上安裝過**；三平台驗收還沒開始，步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.2.md) · [裁定 95](records/2026-12-11/DECISIONS.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
-| 下一個候選版 | `v0.20.0-rc.3` 已準備好：`package.json` 的版本號與[發布說明](RELEASE-v0.20.0-rc.3.md)都在 `main`。它與 rc.2 只差更新檢查（下方「rc.2 之後合併的工作」）。擁有者已同意在 `main` 的 CI 全綠後推 tag（[裁定 99](records/2026-12-11/DECISIONS.md)）；這一頁寫的時候還沒有推。 |
-| 前一個候選版 | `v0.20.0-rc.1`，2026-12-10 發行，tag 指向 `main@bcbb929f`。沒有人安裝過，發行頁還在。它不含 12 月 10 日之後合併的工作，驗收改對 rc.2 做。[發布說明](RELEASE-v0.20.0-rc.1.md) |
-| 開發主線 | `ea7c0646`，候選版準備（[#88](https://github.com/guan4tou2/REDLOG/pull/88)）的合併，在相依套件小版本（[#87](https://github.com/guan4tou2/REDLOG/pull/87)，含 Electron 45.7.0）之後。它的 push CI 六項全部通過（三個平台的 unit、Ubuntu 三個 e2e 分片）。這一頁之後的 commit 只改文件。 |
+| 候選版 | `v0.20.0-rc.3`，2026-12-11 發行，標為 pre-release。tag 指向 `main@69ed4e59`。與 rc.2 只差更新檢查。安裝包沒有簽章也沒有公證。**沒有人在任何一台機器上安裝過**；三平台驗收還沒開始，步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
+| 之前的候選版 | `v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`）。沒有人安裝過，發行頁都還在。兩版都不會自己檢查更新，也不會被提示下一個候選版；驗收改對 rc.3 做。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
+| 開發主線 | `69ed4e59`，第三個候選版準備（[#92](https://github.com/guan4tou2/REDLOG/pull/92)）的合併。它的 push CI 六項全部通過（三個平台的 unit、Ubuntu 三個 e2e 分片）。這一頁之後的 commit 只改文件。 |
 | 規格 | 共 79 份。44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
 12 月 11 日核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
 
 ## rc.2 之後合併的工作
 
-這些**不在** `v0.20.0-rc.2` 裡，會在 `v0.20.0-rc.3` 裡。只有單元測試，沒有在安裝版或真實視窗上看過。
+這些**不在** `v0.20.0-rc.2` 裡，在 `v0.20.0-rc.3` 裡。只有單元測試，沒有在安裝版或真實視窗上看過；裝了 rc.3 的機器要等下一個版本發行才看得到提示。
 
 | 工作 | 操作者現在會看到什麼 | 來源 |
 |---|---|---|
@@ -78,7 +77,7 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 
 ## 持續追蹤的驗收
 
-- **候選版三平台驗收**：`v0.20.0-rc.2` 在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
+- **候選版三平台驗收**：`v0.20.0-rc.3` 在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
 - **擷取完整性（071）**：三種寫入入口產生一致的事件，能記錄目標如何決定。保留期清理與匯出流程的部分寫入點已移到共用入口，其餘群組在 T037 逐項追蹤。[071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。舊 #798。
 - **終端機 hook**：沒有開啟專案時已減少轉送程序的成本，macOS 的 Bash 3.2 中斷後續錄也已有修正（舊 #914、#982）。仍開放的項目包括錄製時的指令延遲、WSL 停錄判斷與真人操作驗證。[WSL #36](https://github.com/guan4tou2/REDLOG/issues/36) · [總入口 #35](https://github.com/guan4tou2/REDLOG/issues/35)
 - **大型專案效能**：開啟、時間軸捲動與匯出在原 Windows 11 機器上的量測。[#19](https://github.com/guan4tou2/REDLOG/issues/19)
