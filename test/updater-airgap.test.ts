@@ -140,10 +140,10 @@ it('discards an outstanding download offer even if the operator accepts it after
   expect(updater.getUpdateStatus()).toMatchObject({ offline: false, stage: 'idle', result: null })
 })
 
-it('reads the latest full release on Windows even when the running version is a candidate', async () => {
-  // electron-updater sets allowPrerelease from the running version. Left on,
-  // a machine on 0.20.0-rc.1 is offered only tags with the same suffix and
-  // never 0.20.0.
+it('never follows pre-releases on Windows when the running version is a full release', async () => {
+  // The running version here is 1.0.0, a full release, so the library must
+  // read GitHub's latest full release even if its own flag was left on.
+  // Machines that run a candidate are covered by update-candidate-win.test.ts.
   const library = autoUpdater as unknown as { allowPrerelease?: boolean }
   library.allowPrerelease = true
   let whenAsked: boolean | undefined

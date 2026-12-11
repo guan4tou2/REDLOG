@@ -5,7 +5,7 @@ import { writeUpdateMarker, readUpdateMarker, judgeUpdateOutcome, type UpdateOut
 import { allowQuit, quitDialog, defaultQuitText, type QuitImpact } from '../quit-guard'
 import { UpdateFlow } from './update-flow'
 import { UpdateStatusStore, hasInstallerFor, type UpdateStatus } from './update-status'
-import { isNewerVersion } from '../../core/version-order'
+import { isNewerVersion, isPreRelease } from '../../core/version-order'
 
 // Windows: in-app auto-download+install via electron-updater (NSIS works
 // unsigned). macOS/Linux: open the GitHub releases page — macOS auto-update
@@ -41,11 +41,16 @@ export function restoreUnfinishedUpdate(): void {
 }
 export function onUpdateStatus(listener: (status: UpdateStatus) => void): () => void { return store().onChange(listener) }
 
-async function fetchLatest(signal: AbortSignal): Promise<{ version: string; url: string; assets: string[] } | null> {
+interface Release { version: string; url: string; assets: string[]; prerelease: boolean }
+interface GitHubRelease { tag_name?: string; html_url?: string; draft?: boolean; prerelease?: boolean; assets?: Array<{ name?: string }> }
+
+// One request to the GitHub API: the timeout, the status check and the JSON.
+// Null when it failed, said in the log unless the check was abandoned.
+async function githubJson(path: string, signal: AbortSignal): Promise<unknown | null> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 8000)
   try {
-    const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`, {
+    const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/${path}`, {
       headers: { 'User-Agent': 'RedLog', Accept: 'application/vnd.github+json' },
       signal: AbortSignal.any([signal, controller.signal])
     })
@@ -54,17 +59,55 @@ async function fetchLatest(signal: AbortSignal): Promise<{ version: string; url:
       console.warn(TAG, `GitHub API responded ${res.status}`)
       return null
     }
-    const data = (await res.json()) as { tag_name?: string; html_url?: string; assets?: Array<{ name?: string }> }
-    if (!data.tag_name) return null
-    const ver = data.tag_name.replace(/^v/, '')
-    console.log(TAG, `latest release: ${ver}`)
-    return { version: ver, url: data.html_url || RELEASES_PAGE, assets: (data.assets ?? []).map((a) => String(a.name ?? '')) }
+    return await res.json()
   } catch (e) {
     if (!signal.aborted) console.warn(TAG, 'fetch failed:', (e as Error).message)
     return null
   } finally {
     clearTimeout(timeout)
   }
+}
+
+function toRelease(data: GitHubRelease): Release | null {
+  if (!data.tag_name) return null
+  return {
+    version: data.tag_name.replace(/^v/, ''),
+    url: data.html_url || RELEASES_PAGE,
+    assets: (data.assets ?? []).map((a) => String(a.name ?? '')),
+    prerelease: data.prerelease === true
+  }
+}
+
+/** GitHub's latest full release: never a candidate, never a draft. */
+async function fetchLatest(signal: AbortSignal): Promise<Release | null> {
+  const data = await githubJson('releases/latest', signal)
+  if (!data) return null
+  const release = toRelease({ ...(data as GitHubRelease), prerelease: false })
+  if (release) console.log(TAG, `latest release: ${release.version}`)
+  return release
+}
+
+/** The newest published release of any kind, by version order and not by the
+ *  order GitHub lists them in. Drafts are not published and are skipped. */
+async function fetchNewest(signal: AbortSignal): Promise<Release | null> {
+  const data = await githubJson('releases?per_page=30', signal)
+  if (!Array.isArray(data)) return null
+  let newest: Release | null = null
+  for (const entry of data as GitHubRelease[]) {
+    if (entry.draft === true) continue
+    const release = toRelease(entry)
+    if (release && (!newest || isNewerVersion(release.version, newest.version))) newest = release
+  }
+  if (newest) console.log(TAG, `newest release: ${newest.version}`)
+  return newest
+}
+
+// Ruling 98 (2026-12-11): a machine on a candidate is offered the newest
+// published release of any kind, so a tester on rc.1 hears about rc.2 and,
+// later, about the full release. A machine on a full release reads GitHub's
+// latest full release and is never offered a candidate.
+function fetchOffered(signal: AbortSignal): Promise<Release | null> {
+  return isPreRelease(app.getVersion()) ? fetchNewest(signal) : fetchLatest(signal)
 }
 
 // ---------------------------------------------------------------------------
@@ -80,10 +123,10 @@ function setupWindowsUpdater(): void {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
   // electron-updater turns this on by itself when the running version is a
-  // candidate (0.20.0-rc.1), and then reads only releases whose tag carries
-  // the same suffix: a machine on rc.1 would be offered rc.2 and never
-  // 0.20.0. Off, it reads GitHub's latest full release on every version,
-  // the same release the check on macOS and Linux reads.
+  // candidate, and then reads only releases whose tag carries the same
+  // suffix: a machine on rc.1 would never be offered 0.20.0. So it starts
+  // off, and windowsAutoUpdate turns it on for the one check where RedLog's
+  // own lookup found that the newest release is a candidate (ruling 98).
   autoUpdater.allowPrerelease = false
   autoUpdater.logger = {
     info: (...args: unknown[]) => console.log(TAG, ...args),
@@ -270,6 +313,22 @@ async function windowsAutoUpdate(signal: AbortSignal, request: CheckRequest): Pr
     return true
   }
 
+  // A machine on a candidate: ask GitHub which release is the newest of any
+  // kind. Only when that is a candidate newer than this one does the library
+  // follow pre-releases, for this check. Otherwise, and on every machine that
+  // runs a full release, it reads the latest full release as before.
+  let candidate: Release | null = null
+  // The lookup did not answer. The library can still find a full release, but
+  // without the list this check cannot say "up to date".
+  let lookupFailed = false
+  if (isPreRelease(app.getVersion())) {
+    const newest = await fetchNewest(signal)
+    if (signal.aborted) return true
+    lookupFailed = newest === null
+    if (newest?.prerelease && isNewerVersion(newest.version, app.getVersion())) candidate = newest
+  }
+  autoUpdater.allowPrerelease = candidate !== null
+
   let result: Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>
   try {
     // No cancellation API. The library coalesces checks while one is pending,
@@ -281,6 +340,11 @@ async function windowsAutoUpdate(signal: AbortSignal, request: CheckRequest): Pr
     result = await pendingWindowsCheck
   } catch (e) {
     if (signal.aborted) return true
+    if (candidate) {
+      // The release page is how a candidate is installed by hand.
+      console.warn(TAG, `could not read candidate ${candidate.version} via electron-updater, offering the release page:`, (e as Error).message)
+      return false
+    }
     console.error(TAG, 'checkForUpdates failed:', (e as Error).message)
     store().patch({ stage: 'failed', result: 'failed', checkedAt: Date.now() })
     return true
@@ -288,9 +352,15 @@ async function windowsAutoUpdate(signal: AbortSignal, request: CheckRequest): Pr
   if (signal.aborted) return true
 
   const remoteVer = result?.updateInfo?.version
+  if (candidate && (!remoteVer || !isNewerVersion(remoteVer, app.getVersion()))) {
+    console.log(TAG, `electron-updater answered ${remoteVer ?? 'none'} for candidate ${candidate.version}, offering the release page`)
+    return false
+  }
   if (!remoteVer || !isNewerVersion(remoteVer, app.getVersion())) {
     console.log(TAG, `remote=${remoteVer ?? 'none'} local=${app.getVersion()}`)
-    store().patch({ stage: 'idle', result: 'upToDate', targetVersion: null, checkedAt: Date.now() })
+    store().patch(lookupFailed
+      ? { stage: 'failed', result: 'failed', checkedAt: Date.now() }
+      : { stage: 'idle', result: 'upToDate', targetVersion: null, checkedAt: Date.now() })
     return true
   }
 
@@ -309,7 +379,7 @@ async function windowsAutoUpdate(signal: AbortSignal, request: CheckRequest): Pr
 // ---------------------------------------------------------------------------
 async function browserFallbackUpdate(signal: AbortSignal, request: CheckRequest): Promise<void> {
   console.log(TAG, 'using browser fallback path')
-  const latest = await fetchLatest(signal)
+  const latest = await fetchOffered(signal)
   if (signal.aborted) return
   if (!latest) {
     store().patch({ stage: 'failed', result: 'failed', checkedAt: Date.now() })
