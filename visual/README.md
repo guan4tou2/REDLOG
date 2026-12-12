@@ -11,11 +11,13 @@
 | `npm run visual:preview` | 獨立預覽。開啟下方任一畫面，完成後關閉伺服器。 |
 | `node node_modules/typescript/bin/tsc -p visual/tsconfig.json` | 檢查預覽及測試型別。 |
 | `npm run test:visual` | 獨立啟動 Chromium，檢查互動、幾何、焦點與已核准畫面。缺少基準也會失敗。 |
-| `npm run visual:compare -- origin/main` | 在同一瀏覽器渲染指定 Git 版本與工作目錄。開啟 `test-results/visual-comparison/index.html` 檢視四組對照。 |
+| `npm run visual:compare -- origin/main` | 在同一瀏覽器渲染指定 Git 版本與工作目錄。開啟 `test-results/visual-comparison/index.html` 檢視五組對照。 |
 
 預覽可直接打開[鍵盤操作](http://127.0.0.1:4389/?lang=en)、[唯讀欄位](http://127.0.0.1:4389/?lang=en&view=readonly)、[空狀態](http://127.0.0.1:4389/?view=empty&lang=zh-TW&scale=1.4)、[外觀](http://127.0.0.1:4389/?view=general&lang=zh-TW&scale=1.4)、[慢速與重試](http://127.0.0.1:4389/?view=about&lang=en&slow)。預覽使用自己來源的 localStorage。要重現初始狀態，使用新的瀏覽器內容環境。
 
 ## 如何判讀
+
+- [專案選擇器](http://127.0.0.1:4389/?view=picker&lang=zh-TW)使用記憶體內的清單。分別加上 `&fail`、`&empty`、`&loading` 或 `&many` 可重現首次讀取失敗、空清單、持續載入和 200 筆資料。開啟後只回顯名稱。驗收涵蓋搜尋、改名、焦點返回、新增對話框和草稿。輸入法測試以合成鍵盤事件驗證選字期間的 Esc，系統選字窗與 VoiceOver 仍需在安裝版人工驗收。
 
 - [問題分類](http://127.0.0.1:4389/?view=issues&lang=zh-TW)同時呈現首頁與狀態列，使用合成資料。加 `&extra` 令兩組數量不同，加 `&empty` 驗證空狀態。測試比對分類、實際列數與按鈕名稱，並量測窄窗下按鈕是否被裁切。
 - 側欄測試在 800 × 720 與 390 × 310 以 Tab 走完每個按鈕。Electron 的 `app-shell.spec.ts` 另在 800 × 720 走訪首頁。每一步取四邊中點的焦點環與相鄰背景（狀態列取外側，其餘取內側留白），記錄對比值至 `tab-order.json`。任一邊缺少強調色或低於 3:1 時附上畫面。此抽樣不能判斷四角是否完整。
