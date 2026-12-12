@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { writeClipboard } from '../lib/clipboard'
 import { Button, FIELD_FOCUS_RING } from './Button'
 
@@ -10,12 +10,20 @@ export function LocalPath({ path, t, testId, children }: {
   children?: ReactNode
 }): JSX.Element {
   const [copy, setCopy] = useState<'idle' | 'pending' | 'done' | 'failed'>('idle')
+  const attempt = useRef(0)
   const copyPath = async (): Promise<void> => {
+    const id = ++attempt.current
     setCopy('pending')
-    setCopy(await writeClipboard(path) ? 'done' : 'failed')
+    const copied = await writeClipboard(path)
+    if (id === attempt.current) setCopy(copied ? 'done' : 'failed')
   }
   return (
-    <details className="min-w-0 text-xs" onToggle={e => { if (!e.currentTarget.open) setCopy('idle') }}>
+    <details className="min-w-0 text-xs" onToggle={e => {
+      if (!e.currentTarget.open) {
+        attempt.current++
+        setCopy('idle')
+      }
+    }}>
       <summary className={`w-fit min-h-8 content-center cursor-pointer text-redlog-text-dim ${FIELD_FOCUS_RING}`}>{t('localPath.show')}</summary>
       <p tabIndex={0} className={`my-1 max-h-[min(6rem,14vh)] overflow-auto break-all select-text font-mono text-redlog-text ${FIELD_FOCUS_RING}`}><span data-testid={testId}>{path}</span></p>
       <div className="flex flex-wrap items-center gap-2">

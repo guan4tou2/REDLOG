@@ -747,7 +747,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
           data-testid={`settings-save-${saveState}`}
           className="flex flex-wrap items-center gap-x-3 gap-y-1"
         >
-          <span role="status" className={`text-xs ${saveState === 'failed' ? 'text-red-400' : saveState === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'}`}>
+          <span role={saveState === 'failed' ? 'alert' : 'status'} className={`text-xs ${saveState === 'failed' ? 'text-red-400' : saveState === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'}`}>
             {t(saveState === 'failed' && conflictAt.current ? 'settings.save.conflict' : `settings.save.${saveState}`)}
           </span>
           {saveState === 'failed' && (conflictAt.current ? (

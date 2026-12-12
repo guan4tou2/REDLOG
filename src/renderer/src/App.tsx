@@ -452,7 +452,7 @@ export default function App(): JSX.Element {
             and this one closes a project. */}
         <ControlBoundary name={t('app.closeProject')}>
           <button
-            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text focus-visible:ring-redlog-text-dim/40 ${narrow ? 'flex-1 mr-caption' : 'ml-2'}`}
+            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${narrow ? 'flex-1 mr-caption' : 'ml-2'}`}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             data-testid="titlebar-leave-project"
             onClick={async () => {
@@ -502,7 +502,7 @@ export default function App(): JSX.Element {
               onClick={() => { void captureScreenshotWithFeedback(t) }}
               aria-label={t('app.evidenceShot')}
               title={`${t('app.evidenceShot')} · ${formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)}`}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border focus-visible:ring-redlog-text-dim/40`}
+              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
             >
               <Camera size={14} strokeWidth={1.75} aria-hidden />
             </button>
@@ -512,7 +512,7 @@ export default function App(): JSX.Element {
               onClick={() => { void addArtifactsWithFeedback(t, openInTimelineNow) }}
               aria-label={t('app.evidenceFile')}
               title={t('app.evidenceFile')}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border focus-visible:ring-redlog-text-dim/40`}
+              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
             >
               <FilePlus size={14} strokeWidth={1.75} aria-hidden />
             </button>
@@ -521,7 +521,7 @@ export default function App(): JSX.Element {
               /* A command button, so it carries the brand accent rather than a
                  raw red the palette has no token for (§1: brand red fills a verb
                  you can press; danger red reports a state). */
-              className={`${TITLEBAR_CONTROL} bg-redlog-accent/10 text-redlog-accent border-redlog-accent/25 hover:bg-redlog-accent/20 focus-visible:ring-redlog-accent/40`}
+              className={`${TITLEBAR_CONTROL} bg-redlog-accent/10 text-redlog-accent border-redlog-accent/25 hover:bg-redlog-accent/20`}
               title={isMac ? '⌘⇧M' : 'Ctrl+Shift+M'}
             >
               {t('app.mark')}

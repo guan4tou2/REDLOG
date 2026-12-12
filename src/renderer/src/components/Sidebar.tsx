@@ -3,6 +3,7 @@ import { SIDEBAR_COLLAPSED_EVENT, setSidebarCollapsed, storedSidebarCollapsed } 
 import {
   Gauge, ChevronRight, Files, Crosshair,
   Search, Rows3, ArrowLeftRight, Settings as SettingsIcon, type LucideIcon, PanelLeft } from 'lucide-react'
+import { FIELD_FOCUS_RING } from './Button'
 import { useI18n } from '../i18n'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 
@@ -113,7 +114,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
           of the two carried `mt-auto` changed with the row count, so the
           footer moved as pages appeared. Three fixed bands instead: rows that
           scroll, then the hint, then the footer. */}
-      <div className="flex-1 min-h-0 overflow-y-auto rl-thin-scroll space-y-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto rl-thin-scroll space-y-0.5 -m-1 p-1 scroll-p-1">
         {items.map((item) => {
           const isActive = primaryViewFor(active) === item.id
           // The view's own number, never its position in what happens to be
@@ -129,7 +130,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
               title={`${item.label}${chordLabel}`}
               aria-label={`${item.label}${chordLabel.replace(' · ', ' — ')}`}
               aria-current={isActive ? 'page' : undefined}
-              className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 px-2 ${
+              className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left ${FIELD_FOCUS_RING} relative px-2 ${
                 isActive
                   ? 'text-redlog-accent'
                   : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'
@@ -182,7 +183,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
             title={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-label={collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
             aria-expanded={!collapsed}
-            className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
+            className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left ${FIELD_FOCUS_RING} text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] px-2`}
           >
             <PanelLeft size={NAV_ICON_SIZE} strokeWidth={NAV_ICON_STROKE} aria-hidden className="shrink-0" />
             {!collapsed && <span className="text-xs leading-none truncate font-medium">{t('sidebar.collapse')}</span>}
@@ -194,7 +195,7 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
           title={`${t('sidebar.config')} · ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-label={`${t('sidebar.config')} — ${isMac ? '⌘' : 'Ctrl+'}9`}
           aria-current={active === 'settings' ? 'page' : undefined}
-          className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left relative px-2 ${
+          className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left ${FIELD_FOCUS_RING} relative px-2 ${
             active === 'settings'
               ? 'text-redlog-accent'
               : 'text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]'

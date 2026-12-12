@@ -115,6 +115,16 @@ function ConfirmDialogInner({ state, close, t }: {
   const initialFocus = level === 'chain' ? typedField : level === 'irreversible' ? ackBox : confirmBtn
   useFocusTrap(dialog, true, initialFocus)
 
+  // Focusing the acknowledgement at the bottom of a long dialog scrolls
+  // past the title and consequences. Start at the readable top instead.
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const body = content.current
+    if (!body || body.scrollHeight <= body.clientHeight || body.contains(document.activeElement)) return
+    body.tabIndex = 0
+    body.focus({ preventScroll: true })
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return }
@@ -148,7 +158,7 @@ function ConfirmDialogInner({ state, close, t }: {
         className="bg-redlog-surface border border-redlog-border rounded-xl shadow-2xl max-w-sm w-full max-h-full min-h-0 flex flex-col overflow-hidden animate-toast-in outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <div data-testid="confirm-content" className="min-h-0 overflow-y-auto px-5 py-4 [overflow-wrap:anywhere]">
+        <div ref={content} data-testid="confirm-content" className="min-h-0 overflow-y-auto px-5 py-4 [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-redlog-accent">
           <h3 className="text-sm font-semibold text-redlog-text break-words mb-2">{state.title}</h3>
           <p className="text-xs text-redlog-text-dim leading-relaxed">{state.message}</p>
 
@@ -170,7 +180,7 @@ function ConfirmDialogInner({ state, close, t }: {
                 type="checkbox"
                 checked={acked}
                 onChange={(e) => setAcked(e.target.checked)}
-                className="mt-0.5 w-4 h-4 shrink-0 accent-redlog-danger"
+                className={`mt-0.5 w-4 h-4 shrink-0 accent-redlog-danger ${FIELD_FOCUS_RING}`}
               />
               <span className="min-w-0 flex-1">{state.ackLabel ?? t('confirm.ackDefault')}</span>
             </label>

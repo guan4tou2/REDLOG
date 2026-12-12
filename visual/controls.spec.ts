@@ -1,0 +1,208 @@
+import { test, expect, type Page } from '@playwright/test'
+import { measureFocus } from './focus'
+
+async function open(page: Page, query: string) {
+  await page.goto('/?' + query)
+  await expect(page.getByRole('main')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+}
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+async function fits(page: Page) {
+  const clipped = await page.locator('#root,main,button,[role=dialog],h1,h2,h3,p,label,[role=alert]').evaluateAll(nodes =>
+    // The icon-only button uses an absolutely positioned pseudo-element
+    // outside its bounds to enlarge the hit target. It contains no label.
+    nodes.filter(el => !(el.matches('button[aria-label]') && !el.textContent) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0).map(el => el.outerHTML.slice(0, 95)))
+  expect(clipped).toEqual([])
+}
+
+test('controls · keyboard, validation, confirmation and return focus', async ({ page }) => {
+  await open(page, 'lang=en')
+  const field = page.getByLabel('Typeface')
+  await page.keyboard.press('Tab')
+  await expect(button(page, 'Close')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(field).toBeFocused()
+  await expect(page).toHaveScreenshot('controls.png')
+  await field.fill('')
+  await expect(field).toHaveAccessibleDescription('Enter a typeface.')
+  await expect(button(page, 'Apply')).toBeDisabled()
+  await field.fill('Noto Sans TC')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Space')
+  await expect(button(page, 'Tabular figures')).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Tab')
+  const trigger = button(page, 'Remove')
+  await expect(trigger).toBeFocused()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  const check = dialog.getByRole('checkbox')
+  await expect(check).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Remove' })).toBeDisabled()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(check).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(field).toHaveValue('Noto Sans TC')
+})
+
+test('narrow · large text, long names and empty state', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 })
+  await open(page, 'lang=zh-TW&scale=1.4&density=tight')
+  const field = page.getByRole('textbox')
+  await field.fill('字型版本2026'.repeat(50))
+  await button(page, '移除').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(page.getByTestId('confirm-content')).toBeFocused()
+  await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
+  await fits(page)
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('checkbox')).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(page.getByTestId('confirm-actions')).toBeInViewport({ ratio: 1 })
+  await dialog.getByRole('button', { name: '移除' }).click()
+  await fits(page)
+  await expect(page).toHaveScreenshot('empty.png')
+  await button(page, '選擇其他資料夾').click()
+  await expect(field).toBeVisible()
+})
+
+test('read-only, disabled and selected controls survive forced colors', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' })
+  await open(page, 'lang=en&view=readonly')
+  const field = page.getByLabel('Typeface')
+  await expect(field).not.toBeEditable()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveCSS('outline-style', 'solid')
+  await expect(button(page, 'Undo')).toBeDisabled()
+  await expect(page).toHaveScreenshot('contrast.png')
+})
+
+test('preferences · persisted state, cancellation, reset and focus', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 500 })
+  await open(page, 'view=general&lang=zh-TW')
+  await button(page, 'UTC').click()
+  await button(page, '最大').click()
+  await button(page, '重設版面').click()
+  await expect(page.getByRole('dialog')).toContainText('140%')
+  await expect(page).toHaveScreenshot('reset.png')
+  await page.keyboard.press('Escape')
+  await expect(button(page, '重設版面')).toBeFocused()
+  await page.reload()
+  await expect(button(page, '最大')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, '重設版面').click()
+  await button(page, '重設').click()
+  await expect(button(page, '正常')).toBeFocused()
+  await expect(button(page, 'UTC')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button(page, '重設版面')).toHaveCount(0)
+})
+
+test('preference matrix · both languages, zoom, density and window sizes', async ({ page }) => {
+  test.setTimeout(90_000)
+  for (const [width, height] of [[390, 500], [800, 500], [1280, 800], [1440, 900], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    for (const lang of ['en', 'zh-TW']) {
+      for (const scale of [1, 1.1, 1.25, 1.4]) {
+        for (const density of ['comfortable', 'tight']) {
+          await test.step([width, lang, scale, density].join(' · '), async () => {
+            await open(page, new URLSearchParams({ view: 'general', lang, scale: String(scale), density }).toString())
+            await expect(page.getByText(Math.round(scale * 100) + '%', { exact: true })).toBeVisible()
+            await expect(page.locator('html')).toHaveAttribute('lang', lang)
+            expect(await page.locator('html').getAttribute('data-density')).toBe(density === 'tight' ? 'tight' : null)
+            await fits(page)
+            expect(await page.locator('button').evaluateAll(nodes => nodes.every(el =>
+              Math.min(el.getBoundingClientRect().height, el.getBoundingClientRect().width) >= 24))).toBe(true)
+          })
+        }
+      }
+    }
+  }
+})
+
+test('slow read · stable layout, retry, long path, failed save and copy', async ({ page }) => {
+  await page.clock.install()
+  await open(page, 'lang=en&view=about&slow')
+  const toggle = page.getByTestId('debug-log-toggle')
+  await expect(toggle).not.toBeChecked()
+  const top = async () => (await toggle.boundingBox())!.y
+  const start = await top()
+  await page.clock.fastForward(400)
+  await expect(page.getByRole('status')).toContainText('Loading')
+  expect(await top()).toBeCloseTo(start, 0)
+  await page.clock.fastForward(1800)
+  await expect(page.getByRole('status')).toContainText('Loading')
+  expect(await top()).toBeCloseTo(start, 0)
+  await page.clock.fastForward(1200)
+  await expect(page.getByRole('alert')).toContainText('update status')
+  expect(await top()).toBeCloseTo(start, 0)
+  await expect(page).toHaveScreenshot('retry.png')
+  await button(page, 'Retry').click()
+  await expect(page.getByTestId('update-state')).toHaveText('Not checked yet.')
+  expect(await top()).toBeCloseTo(start, 0)
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(page.getByRole('alert')).toContainText('Could not save')
+  await page.setViewportSize({ width: 390, height: 500 })
+  await page.getByText('Storage location', { exact: true }).click()
+  const path = page.getByTestId('debug-log-path')
+  await expect(path).toBeVisible()
+  expect(await path.evaluate(el => el.parentElement!.scrollHeight > el.parentElement!.clientHeight)).toBe(true)
+  await button(page, 'Copy path').click()
+  await expect(page.getByText('Could not copy to the clipboard')).toBeVisible()
+  await fits(page)
+  await button(page, 'Copy path').click()
+  await expect(page.getByText('Copied to clipboard')).toBeVisible()
+  await expect(page.getByText('Could not copy to the clipboard')).toHaveCount(0)
+})
+
+test('motion · hover, unchanging disabled state and reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await open(page, 'lang=en')
+  const apply = button(page, 'Apply')
+  const disabled = button(page, 'Undo')
+  const color = (el: typeof apply) => el.evaluate(node => getComputedStyle(node).backgroundColor)
+  const idleColor = await color(apply)
+  const disabledColor = await color(disabled)
+  await expect(apply).toHaveCSS('transition-duration', '0.15s')
+  await apply.hover()
+  await expect.poll(() => color(apply)).not.toBe(idleColor)
+  await disabled.hover()
+  await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished)))
+  expect(await color(disabled)).toBe(disabledColor)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await apply.evaluate(el => parseFloat(getComputedStyle(el).transitionDuration))).toBeLessThan(0.001)
+  await button(page, 'Remove').click()
+  expect(await page.getByRole('dialog').evaluate(el => parseFloat(getComputedStyle(el).animationDuration))).toBeLessThan(0.001)
+})
+
+test.describe('touch emulation', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  test('touch controls have room and retain their state', async ({ page }) => {
+    await open(page, 'lang=en&view=general')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    const smallest = await page.locator('button').evaluateAll(nodes =>
+      Math.min(...nodes.map(el => Math.min(el.getBoundingClientRect().height, el.getBoundingClientRect().width))))
+    expect(smallest).toBeGreaterThanOrEqual(43.98)
+    await button(page, 'Largest').tap()
+    await button(page, 'Reset layout').tap()
+    await button(page, 'Cancel').tap()
+    await expect(button(page, 'Largest')).toHaveAttribute('aria-pressed', 'true')
+    await fits(page)
+  })
+})
+
+for (const [width, height, scale] of [[800, 720, 1], [390, 310, 1.4]]) {
+  test('Tab focus contrast · sidebar ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height })
+    await open(page, 'view=sidebar&lang=en&scale=' + scale)
+    const count = await page.getByRole('navigation').getByRole('button').count()
+    expect(count).toBeGreaterThan(1)
+    expect(await measureFocus(page, info)).toHaveLength(count)
+  })
+}

@@ -1,0 +1,36 @@
+# 桌面控制項驗收
+
+產品規則以 [UIUX-STANDARD](../docs/UIUX-STANDARD.md) 為準。此目錄只供開發與測試。預覽載入正式 React 元件、字型、樣式和翻譯。「關於」的更新、日誌和剪貼簿使用合成回應，沒有 Electron、實際資料或外部服務。字型選擇畫面是共用元件樣本，沒有新增產品設定頁。
+
+## 看畫面與重現問題
+
+沿用專案的 Node 22、package-lock.json 與本機依賴。乾淨的驗收環境可用 `npm ci --ignore-scripts --no-audit --no-fund`，請勿在有人使用的工作目錄重裝。用 `node node_modules/playwright/cli.js install --only-shell chromium` 安裝對應瀏覽器。
+
+| 指令 | 結果 |
+| --- | --- |
+| `npm run visual:preview` | 獨立預覽。開啟下方任一畫面，完成後關閉伺服器。 |
+| `node node_modules/typescript/bin/tsc -p visual/tsconfig.json` | 檢查預覽及測試型別。 |
+| `npm run test:visual` | 獨立啟動 Chromium，檢查互動、幾何、焦點與已核准畫面。缺少基準也會失敗。 |
+| `npm run visual:compare -- origin/main` | 在同一瀏覽器渲染指定 Git 版本與工作目錄。開啟 `test-results/visual-comparison/index.html` 檢視四組對照。 |
+
+預覽可直接打開[鍵盤操作](http://127.0.0.1:4389/?lang=en)、[唯讀欄位](http://127.0.0.1:4389/?lang=en&view=readonly)、[空狀態](http://127.0.0.1:4389/?view=empty&lang=zh-TW&scale=1.4)、[外觀](http://127.0.0.1:4389/?view=general&lang=zh-TW&scale=1.4)、[慢速與重試](http://127.0.0.1:4389/?view=about&lang=en&slow)。預覽使用自己來源的 localStorage。要重現初始狀態，使用新的瀏覽器內容環境。
+
+## 如何判讀
+
+- 側欄測試在 800 × 720 與 390 × 310 以 Tab 走完每個按鈕。Electron 的 `app-shell.spec.ts` 另在 800 × 720 走訪首頁。每一步取四邊中點的焦點環與內側留白，記錄對比值至 `tab-order.json`。任一邊缺少強調色或低於 3:1 時附上畫面。此抽樣不能判斷四角是否完整。
+- 先看測試失敗的操作步驟，再比較預期、實際與差異圖。PR 對照採用同一份預覽和依賴，僅替換來源版本。差異圖黑色區域代表像素相同，差異數量不代表品質分數。
+- 基準目前適用 macOS。Windows 與 Linux 的 CI 用 `npm run test:visual -- --ignore-snapshots` 執行相同的互動檢查，並在各自的環境跑 `npm run visual:compare`。Electron 視窗及實體觸控仍須分開驗收。
+- 只有確認預期設計變更後，才在對應平台用 `npm run test:visual -- --grep '測試名稱' --update-snapshots` 更新受影響的圖，再用一般模式檢查。不要把失敗畫面直接覆蓋進基準。
+- [PR 工作流程](../.github/workflows/desktop-visual.yml)保留 14 天的測試與對照產物。一般回歸檢查使用已提交基準，PR 比對另外使用目標提交，兩者互不覆寫。
+- 390 × 500 是窄窗，390 × 844 是模擬觸控。雙語矩陣另含 800 × 500、1280 × 800、1440 × 900、1920 × 1080，逐一檢查 100%、110%、125%、140% 以及兩種密度。
+
+## 設計參考與按需工具
+
+| 審查問題 | 參考 | 先在預覽確認 |
+| --- | --- | --- |
+| 哪些資訊第一次看到就需要？ | [Uizze](https://uizze.com/)、[Inspora](https://www.inspora.design/)、[extract-taste](https://github.com/ibelick/skills) | 隱藏次要入口後是否仍知道下一步 |
+| 控制項有無重複實作？ | [shadcn/ui](https://ui.shadcn.com/docs)、[Panelo](https://www.paneloui.com/) | 先找現有 Button、Field、EmptyState、ConfirmDialog |
+| 焦點是否可見、操作是否可逆？ | [Vercel](https://vercel.com/design/guidelines)、[Impeccable](https://github.com/pbakaus/impeccable) | Tab、Shift+Tab、Esc、強制色彩、拒絕寫入 |
+| 細節是否穩定？ | [Jakub Krehel](https://github.com/jakubkrehel/make-interfaces-feel-better)、[Emil Kowalski](https://aiforui.dev/polish) | 長文字、等寬數字、載入跳動、觸控、減少動態 |
+
+有 Codex skill-installer 時可執行 `sh visual/install-skills.sh`。十份參考依上游提交分目錄快取在 `node_modules/.cache/design-skills`。按當前問題單獨讀取輸出的 SKILL.md 路徑。安裝不執行第三方技能，也不寫入全域規則。CI 與產品啟動均不依賴這些檔案。

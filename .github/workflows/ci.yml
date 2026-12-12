@@ -325,6 +325,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-visual-${{ matrix.shard }}
-          path: test-results/visual/
+          path: |
+            test-results/visual/
+            test-results/**/tab-order.json
           if-no-files-found: ignore
           retention-days: 14

@@ -24,26 +24,33 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 export type ButtonLevel = 'primary' | 'secondary' | 'quiet' | 'danger'
 
+// Use the same outside ring for pointer-sized controls and text fields.
+// Full opacity keeps the indicator distinct from the dark ring offset.
+export const FIELD_FOCUS_RING =
+  'focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent'
+
+const CONTROL_STATES =
+  `${FIELD_FOCUS_RING} transition-colors duration-150 ease-out disabled:opacity-40 disabled:cursor-not-allowed`
+
 // `border` is here, not on the levels: a level that sets only a border COLOUR
 // paints nothing, which is how the quiet button stayed invisible until hover —
 // what looked like an edge was the hover fill. Every level now has a 1px box
 // and chooses what colour it is.
 const BASE =
-  'inline-flex min-w-0 max-w-full items-center justify-center gap-1.5 rounded-lg font-medium border whitespace-normal [overflow-wrap:anywhere] ' +
-  'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ' +
-  'focus-visible:ring-offset-redlog-bg disabled:opacity-40 disabled:cursor-not-allowed'
+  'inline-flex min-w-0 max-w-full items-center justify-center gap-1.5 rounded-lg font-medium border whitespace-normal [overflow-wrap:anywhere] pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] pointer-coarse:min-w-[calc(44px/var(--app-zoom,0.9))] ' +
+  CONTROL_STATES
 
 const LEVEL: Record<ButtonLevel, string> = {
   // The verb. At most one per screen (§4). Dark text, like every fill in this
   // palette — see the `on-*` tokens for why white fails on all of them.
-  primary: 'border-transparent bg-redlog-accent text-redlog-on-accent hover:bg-redlog-accent-hover focus-visible:ring-redlog-accent/40',
-  secondary: 'border-redlog-border bg-redlog-elevated text-redlog-text hover:bg-redlog-elevated-hover focus-visible:ring-redlog-text-dim/40',
+  primary: 'border-transparent bg-redlog-accent text-redlog-on-accent enabled:hover:bg-redlog-accent-hover',
+  secondary: 'border-redlog-border bg-redlog-elevated text-redlog-text enabled:hover:bg-redlog-elevated-hover',
   // Bordered, not bare. "Quiet" is about weight, not about whether the
   // operator can see where the control is: an unframed label gives no hit
   // area and no edge, so its target has to be guessed.
-  quiet: 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated aria-pressed:bg-redlog-elevated aria-pressed:text-redlog-text aria-pressed:border-redlog-text-dim focus-visible:ring-redlog-text-dim/40',
+  quiet: 'border-redlog-border text-redlog-text-dim enabled:hover:text-redlog-text enabled:hover:bg-redlog-elevated aria-pressed:bg-redlog-elevated aria-pressed:text-redlog-text aria-pressed:border-redlog-text-dim aria-pressed:underline underline-offset-4',
   // The only other fill in the system.
-  danger: 'border-transparent bg-redlog-danger text-redlog-on-danger hover:bg-redlog-danger-hover focus-visible:ring-redlog-danger/40'
+  danger: 'border-transparent bg-redlog-danger text-redlog-on-danger enabled:hover:bg-redlog-danger-hover'
 }
 
 /** The title-bar strip. It is 40px tall, so its controls are 28px rather than
@@ -53,8 +60,7 @@ const LEVEL: Record<ButtonLevel, string> = {
  *  browser toggle beside two icon buttons of a third height. */
 export const TITLEBAR_CONTROL =
   'inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded border text-xs font-medium ' +
-  'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ' +
-  'focus-visible:ring-offset-redlog-bg disabled:opacity-50'
+  CONTROL_STATES
 
 /** What can be clicked, for a control drawn at 24px or a little over.
  *
@@ -68,16 +74,10 @@ export const HIT_AREA = 'relative after:absolute after:-inset-0.5'
 /** The same for a control drawn at 20px. */
 export const HIT_AREA_20 = 'relative after:absolute after:-inset-1'
 
-/** Keyboard focus on a text field, select or textarea: the button's ring,
- *  outside the border (§25.4), in the accent. A border colour alone is not a
- *  focus indicator anyone can find on a dark field. */
-export const FIELD_FOCUS_RING =
-  'focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent/40'
-
 /** Same box, sized for a single icon. */
 export const TITLEBAR_ICON = TITLEBAR_CONTROL.replace('px-2.5', 'w-7 px-0')
 
-export const SELECTED_CHIP = 'bg-redlog-elevated border-redlog-border text-redlog-text focus-visible:ring-redlog-accent/40'
+export const SELECTED_CHIP = 'bg-redlog-elevated border-redlog-border text-redlog-text focus-visible:ring-redlog-accent'
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   level?: ButtonLevel

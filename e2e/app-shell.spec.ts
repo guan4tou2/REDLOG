@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { measureFocus } from '../visual/focus'
 import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, type RedLogBridge } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
@@ -60,6 +61,21 @@ test.describe.serial('project-flow: project flow', () => {
     expect(projects[0]).toMatchObject({ name: 'e2e-flow', id: expect.any(String) })
 
     await page.screenshot({ path: test.info().outputPath('project-opened.png') })
+  })
+
+  test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
+    test.setTimeout(60_000)
+    await resizeMainWindow(app, 800, 720)
+    try {
+      await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
+      const steps = await measureFocus(page, info)
+      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
+      expect(steps.some(step => step.name === 'settings')).toBe(true)
+      expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
+      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
+    } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
   })
 
   test('primary workspace shortcuts and pinned settings switch views', async () => {

@@ -129,7 +129,7 @@ export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text'
             title={hint}
             aria-label={hint}
             tabIndex={0}
-            className="text-xs leading-none text-redlog-text-faint hover:text-redlog-text cursor-help focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-accent/40 rounded"
+            className={`inline-grid place-items-center min-w-7 min-h-7 text-xs leading-none text-redlog-text-faint hover:text-redlog-text cursor-help rounded ${FIELD_FOCUS_RING}`}
           >&#9432;</span>
         )}
       </div>
@@ -146,9 +146,9 @@ export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text'
         // `cursor-not-allowed` on a read-only field was wrong twice over: it is
         // not disabled, and copying the value is the first thing anyone does
         // with it -- a bug report starts there.
-        className={`${type === 'number' ? 'w-32 max-w-full' : 'w-full'} bg-redlog-surface border border-redlog-border rounded px-2 py-1.5 text-xs font-mono ${readOnly ? 'text-redlog-text-dim select-text cursor-text' : 'text-redlog-text focus:border-red-500'} ${FIELD_FOCUS_RING}`}
+        className={`${type === 'number' ? 'w-32 max-w-full tabular-nums' : 'w-full'} min-h-[var(--control-h)] bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs font-mono ${readOnly ? 'text-redlog-text-dim select-text cursor-text' : 'text-redlog-text'} ${FIELD_FOCUS_RING}`}
       />
-      {error && <p id={errorId} role="alert" className="text-xs text-red-400 mt-1">{error}</p>}
+      {error && <p id={errorId} role="alert" className="text-xs text-redlog-danger mt-1 [overflow-wrap:anywhere]">{error}</p>}
     </div>
   )
 }

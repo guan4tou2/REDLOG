@@ -357,6 +357,18 @@ select {
   cursor: grabbing !important;
 }
 
+/* Forced colors removes box shadows, including Tailwind's focus rings. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  [aria-pressed="true"] {
+    border-color: Highlight;
+    text-decoration: underline;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

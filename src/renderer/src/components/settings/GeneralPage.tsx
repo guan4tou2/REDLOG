@@ -125,7 +125,7 @@ function UiScaleControl({ t }: { t: (key: string, vars?: Record<string, string |
           onClick={() => change(opt.value)}
         >{t(opt.labelKey)}</Button>
       ))}
-      <span className="text-xs text-redlog-text-faint font-mono">{percent}%</span>
+      <span className="text-xs text-redlog-text-faint font-mono tabular-nums">{percent}%</span>
       {(scale !== DEFAULT_UI_SCALE || density !== null) && (
         <Button size="compact" level="quiet" onClick={() => void resetLayout()}>{t('preferences.resetLayout')}</Button>
       )}

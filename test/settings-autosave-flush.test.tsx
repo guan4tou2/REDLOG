@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Settings from '../src/renderer/src/components/Settings'
 import { ToastContainer, toast } from '../src/renderer/src/components/Toast'
@@ -146,24 +146,29 @@ describe('the settings autosave does not lose a change on the way out', () => {
     })
     change(await ready())
     await screen.findByTestId('settings-save-failed', {}, { timeout: 3000 })
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    const expectSaveAlert = (): void => {
+      expect(within(screen.getByTestId('settings-save-failed')).getByRole('alert')).toBeTruthy()
+      expect(screen.getAllByRole('alert')).toHaveLength(3)
+    }
+    expectSaveAlert()
 
     view.unmount()
     expect(screen.getAllByRole('alert')).toHaveLength(3)
     mount()
     await screen.findByTestId('settings-save-failed')
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    expectSaveAlert()
 
     saveError = null
     saveResult = false
     fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
     await waitFor(() => expect(screen.queryByTestId('settings-save-failed')).not.toBeNull())
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    expectSaveAlert()
 
     saveResult = true
     fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
     await waitFor(() => expect(screen.queryByTestId('settings-save-saved')).not.toBeNull())
-    expect(screen.getAllByRole('alert').map(x => x.textContent)).toHaveLength(2)
+    expect(within(screen.getByTestId('settings-save-saved')).getByRole('status')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
     expect(screen.getByText('Other project save failed')).toBeTruthy()
     expect(screen.getByText('Evidence export failed')).toBeTruthy()
   })

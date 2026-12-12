@@ -261,7 +261,11 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
         <p className="font-mono text-sm text-redlog-text select-text cursor-text">
           RedLog v{__APP_VERSION__} · {__APP_BUILD__}
         </p>
-        <UpdateBlock t={t} />
+        {/* Reserve a method line, a status line and the action while the
+            status is pending. Longer translations can still grow. */}
+        <div className="min-h-[calc(1.25rem+1.6rem+0.75rem+var(--control-h))]">
+          <UpdateBlock t={t} />
+        </div>
       </FieldGroup>
       <CliGroup t={t} />
       <FieldGroup title={t('settings.debugLog')}>
