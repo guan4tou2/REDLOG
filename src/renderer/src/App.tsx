@@ -12,6 +12,7 @@ import TimelinePanel from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker from './components/ProjectPicker'
+import { ProjectStorageStatus } from './components/ProjectStorageStatus'
 import { TargetView } from './components/TargetView'
 import { ScopeStatus } from './components/ScopeStatus'
 import { LootPanel } from './components/LootPanel'
@@ -405,7 +406,7 @@ export default function App(): JSX.Element {
   // it. A hidden page still takes live batches — for one trail, that is the price.
   const origin = (id: View, page: JSX.Element, mounted = false): JSX.Element | null => (view === id || keep === id || mounted)
     ? <div key={`${id}:${project.id}`} ref={(el) => { originRoots.current[id] = el }} data-origin={id} hidden={view !== id} inert={view !== id} className="h-full min-h-0">
-        <ErrorBoundary label={id} projectName={project.name} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
+        <ErrorBoundary label={id} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
       </div>
     : null
 
@@ -546,7 +547,7 @@ export default function App(): JSX.Element {
           {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
-          <ErrorBoundary label={view} projectName={project.name} onGoHome={() => setView('dashboard')}>
+          <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
             {view === 'dashboard' && <DashboardView onNavigate={link} firstRun={firstRunActive} projectName={project.name} />}
             {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
@@ -573,6 +574,7 @@ export default function App(): JSX.Element {
       {/* Above the status bar and outside the view-root: a session replay keeps
           playing here when the operator switches views (§14). */}
       <ReplayDrawer />
+      <ProjectStorageStatus />
       <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
       <CommandPalette
         open={paletteOpen}

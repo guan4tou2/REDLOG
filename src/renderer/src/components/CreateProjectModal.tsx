@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronRight, FolderOpen, Upload, X } from 'lucide-react'
+import { ChevronRight, Upload, X } from 'lucide-react'
+import { LocalPath } from './LocalPath'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { Button } from './Button'
@@ -174,15 +175,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
           </label>
           {nameMissing && <p role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
 
-          {root && (
-            <div>
-              <p className="mb-1.5 text-xs text-redlog-text-dim">{t('project.storageLabel')}</p>
-              <div data-testid="create-project-root" className="flex items-center gap-2 rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text-dim">
-                <FolderOpen size={14} aria-hidden className="shrink-0" />
-                <span className="truncate" title={root}>{root}</span>
-              </div>
-            </div>
-          )}
+          {root && <LocalPath path={root} t={t} testId="create-project-root" />}
 
           <div className="overflow-hidden rounded-lg border border-redlog-border bg-redlog-elevated/40">
             <button type="button" data-testid="create-project-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((v) => !v)}

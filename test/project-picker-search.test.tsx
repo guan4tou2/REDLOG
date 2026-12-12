@@ -70,8 +70,11 @@ describe('matching and states (FR-002, FR-003)', () => {
     type('a e')
     expect(screen.getByTestId('project-search-count').textContent).toMatch(/^\d \/ 6$/)
     type('zzz')
-    fireEvent.click(screen.getByTestId('project-search-clear'))
+    const clear = screen.getByTestId('project-search-clear')
+    clear.focus()
+    fireEvent.click(clear)
     expect(box().value).toBe('')
+    expect(document.activeElement).toBe(box())
     expect(screen.getByTestId('project-search-count').textContent).toBe('6')
   })
   it('keeps the box and the query when a deletion empties the matches', async () => {

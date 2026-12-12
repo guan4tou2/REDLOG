@@ -49,10 +49,9 @@ test.describe.serial('read failures and a small window (#298)', () => {
     await page.reload()
     await expect(status).toHaveAttribute('data-state', 'failed')
     await expect(status).toHaveAttribute('role', 'alert')
-    // Says the listing failed — not that there is nothing, and not that the
-    // evidence is gone.
-    await expect(status).toContainText('Your projects are still on disk')
-    await expect(status).toContainText('database is locked')
+    await expect(status).toContainText('Check access to the storage folder')
+    await expect(status).not.toContainText('database is locked')
+    await expect(page.getByTestId('project-new')).toBeDisabled()
     await expect(page.getByText('No projects yet')).toHaveCount(0)
 
     await answerChannel('project:list', [])

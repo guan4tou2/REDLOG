@@ -31,7 +31,6 @@ const ALLOWED: Allowed[] = [
   { file: C + 'ConfirmDialog.tsx', snippet: 'max-w-sm w-full max-h-full', kind: 'dialog' },
   { file: C + 'CreateProjectModal.tsx', snippet: 'panelClassName="w-full max-w-xl m-4', kind: 'dialog' },
   { file: C + 'ErrorBoundary.tsx', snippet: "t('fatal.why')", kind: 'state' },
-  { file: C + 'ErrorBoundary.tsx', snippet: '{error.message}', kind: 'state' },
   { file: C + 'ErrorBoundary.tsx', snippet: 'w-full max-w-xl text-left mt-1', kind: 'state' },
   { file: C + 'EventMarker.tsx', snippet: 'max-w-[30%] shrink-0 truncate', kind: 'control' },
   { file: C + 'FirstRunView.tsx', snippet: 'sm:max-w-sm', kind: 'control' },

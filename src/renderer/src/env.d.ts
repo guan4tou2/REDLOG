@@ -160,7 +160,7 @@ interface RedLogAPI {
     takeUpdateOutcome: () => Promise<import('../../main/services/update-marker').UpdateOutcome | null>
     onUpdateOutcomeReady: (cb: () => void) => () => void
     onUpdateStatus: (cb: (status: import('../../main/services/update-status').UpdateStatus) => void) => () => void
-    openExternal: (url: string) => Promise<void>
+    openExternal: (url: string) => Promise<{ ok: true } | { ok: false; error: string }>
     setQuitText: (text: Record<string, string>) => void
     setTrayText: (text: Record<string, string>) => void
   }
@@ -184,6 +184,9 @@ interface RedLogAPI {
     scopeSummaries: () => Promise<Record<string, ProjectScopeSummary>>
     /** The directory new projects are created in. */
     root: () => Promise<string>
+    availableBytes: () => Promise<number | null>
+    canRestoreIndex: () => Promise<boolean>
+    restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
     open: (id: string) => Promise<ProjectMeta | null>
     delete: (id: string) => Promise<boolean>
