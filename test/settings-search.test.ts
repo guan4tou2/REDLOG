@@ -15,6 +15,23 @@ const read = (f: string): string =>
   fs.readFileSync(path.join(__dirname, '..', 'src/renderer/src/components', f), 'utf8')
 
 describe('settings search', () => {
+  it.each([en, zh])('finds local preferences by synonym, full-width text or a single typo', dict => {
+    for (const q of ['字級', '文字大小', 'ｚｏｏｍ', 'font   size', 'scle', 'densiyt']) {
+      expect(searchSettings(q, tr(dict)).some(hit => hit.key === 'settings.uiScale')).toBe(true)
+    }
+    for (const q of ['updaets', 'updat', 'versoin', '升級']) {
+      expect(searchSettings(q, tr(dict)).some(hit => hit.key === 'settings.aboutVersion')).toBe(true)
+    }
+    expect(searchSettings('UTC', tr(dict)).some(hit => hit.key === 'settings.displayZone')).toBe(true)
+    expect(searchSettings('utx', tr(dict)).some(hit => hit.key === 'settings.displayZone')).toBe(false)
+    expect(searchSettings('zoom', tr(dict), 0)).toEqual([])
+  })
+
+  it.each([[en, 'updates'], [zh, '更新']] as const)('points to the stable update group instead of transient status and action labels', (dict, query) => {
+    expect(searchSettings(query, tr(dict)).filter(hit => hit.page === 'about'))
+      .toEqual([{ page: 'about', key: 'settings.aboutVersion', text: dict['settings.aboutVersion'] }])
+  })
+
   it('finds project identity and handoff on the project/scope page, away from display preferences', () => {
     for (const key of ['settings.engagement', 'settings.operatorGroup', 'settings.handoffProfile']) {
       expect(SETTINGS_SEARCH_KEYS.scope).toContain(key)
@@ -57,6 +74,14 @@ describe('settings search', () => {
     const hits = searchSettings('戰利品', tr(zh))
     expect(hits.some((h) => h.page === 'loot' && h.text.includes('戰利品'))).toBe(true)
     expect(searchSettings('保存', tr(zh)).some((h) => h.page === 'retention')).toBe(true)
+  })
+
+  it.each([en, zh])('finds each retention budget and the delivery rules heading in the current language', (dict) => {
+    for (const key of ['settings.rotationHttpBodies', 'settings.rotationCastStore', 'settings.rotationScreenshots', 'settings.retentionLoggedTier', 'settings.deliveryRules']) {
+      const label = tr(dict)(key)
+      const hits = searchSettings(label, tr(dict)).filter(hit => hit.page === 'retention')
+      expect(hits).toEqual([{ page: 'retention', key, text: label }])
+    }
   })
 
   it('returns nothing for an empty query, and nothing for a key with no translation', () => {

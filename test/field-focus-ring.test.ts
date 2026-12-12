@@ -43,7 +43,7 @@ const read = (rel: string): string => fs.readFileSync(path.join(COMPONENTS, rel)
 
 describe('text fields show keyboard focus with a ring', () => {
   it('the shared ring is the buttons\' ring: 2px, outside the border, in the accent', () => {
-    for (const token of ['focus-visible:ring-2', 'focus-visible:ring-offset-2', 'focus-visible:ring-redlog-accent/40']) {
+    for (const token of ['focus-visible:ring-2', 'focus-visible:ring-offset-2', 'focus-visible:ring-redlog-accent']) {
       expect(FIELD_FOCUS_RING.split(' ')).toContain(token)
     }
   })

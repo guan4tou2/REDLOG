@@ -7,6 +7,7 @@ import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
 import { visibleWindowBounds } from './window-bounds'
+import { availableProjectBytes } from './project-storage'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording, setTrayText } from './tray'
 import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
@@ -55,7 +56,7 @@ import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } f
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
-  getProjectDir as getProjectPath, ProjectMeta
+  canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, ProjectMeta
 } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
@@ -1573,6 +1574,9 @@ app.whenReady().then(() => {
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
   ipcMain.handle('project:root', () => projectsRoot())
+  ipcMain.handle('project:availableBytes', () => availableProjectBytes(projectsRoot()))
+  ipcMain.handle('project:canRestoreIndex', () => !projectRuntime.current() && canRestoreProjectIndex())
+  ipcMain.handle('project:restoreIndex', () => !projectRuntime.current() && restoreProjectIndex())
   ipcMain.handle('project:create', (_e, name: string, initialConfig?: Partial<RedLogConfig>) => {
     const project = createProject(name)
     // The engagement is the project. Every new project used to inherit the
@@ -2084,10 +2088,10 @@ app.whenReady().then(() => {
     setDebugLogEnabled(on === true)
     return { enabled: isDebugLogEnabled(), path: debugLogPath() }
   })
-  ipcMain.handle('debug:reveal', () => {
+  ipcMain.handle('debug:reveal', async () => {
     const file = debugLogPath()
     if (fs.existsSync(file)) shell.showItemInFolder(file)
-    else void shell.openPath(path.dirname(file))
+    else if (await shell.openPath(path.dirname(file))) throw new Error('Could not open the log folder')
   })
   ipcMain.on('app:setQuitText', (_e, raw: unknown) => {
     const parsed = parseQuitText(raw)

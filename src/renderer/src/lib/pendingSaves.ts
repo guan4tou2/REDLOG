@@ -6,24 +6,29 @@
 // gone, was refused for having no active project, and nothing said so. The
 // change the operator had just made was lost.
 //
-// So anything holding an unsaved change registers here, and closing a project
-// flushes them first. A failed flush stops the close: the operator is still in
-// the project, the change is still on screen, and they can try again.
+// Closing flushes the current form and any detached draft for the active
+// project. A failed flush leaves the project open and the draft recoverable.
 
 import { toast } from '../components/Toast'
 
 type Flush = () => Promise<boolean>
 
-const flushers = new Set<Flush>()
+const flushers = new Map<Flush, string | undefined>()
 
-export function registerPendingSave(flush: Flush): () => void {
-  flushers.add(flush)
+export function registerPendingSave(flush: Flush, projectId?: string): () => void {
+  flushers.set(flush, projectId)
   return () => { flushers.delete(flush) }
 }
 
 /** Write every pending change now. True when all of them were saved. */
 export async function flushPendingSaves(): Promise<boolean> {
-  const results = await Promise.all([...flushers].map((f) => f().catch(() => false)))
+  if (flushers.size === 0) return true
+  const scoped = [...flushers.values()].some((projectId) => projectId !== undefined)
+  const active = scoped ? await window.redlog.project.active().catch(() => undefined) : null
+  if (active === undefined) return false
+  const results = await Promise.all([...flushers]
+    .filter(([, projectId]) => projectId === undefined || projectId === active?.id)
+    .map(([flush]) => flush().catch(() => false)))
   return results.every(Boolean)
 }
 

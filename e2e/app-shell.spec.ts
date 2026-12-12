@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { measureFocus } from '../visual/focus'
 import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, type RedLogBridge } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
@@ -240,6 +241,23 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('dashboard-scope-state')).toHaveText('Not set')
     await page.getByTestId('dashboard-open-activity').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
+  })
+
+  test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
+    test.setTimeout(60_000)
+    // The preceding dashboard check left the populated project on Activity.
+    await page.locator('nav [data-view-btn="dashboard"]').click()
+    await resizeMainWindow(app, 800, 720)
+    try {
+      await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
+      const steps = await measureFocus(page, info)
+      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
+      expect(steps.some(step => step.name === 'settings')).toBe(true)
+      expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
+      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
+    } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
   })
 
   test('the transcript is reached through the Activity input/output tab', async () => {

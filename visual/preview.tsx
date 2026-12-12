@@ -1,0 +1,114 @@
+import { createRoot } from 'react-dom/client'
+import { useState } from 'react'
+import { FolderOpen, X } from 'lucide-react'
+import '@ui/styles/fonts'
+import '@ui/styles/index.css'
+import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
+import Sidebar from '@ui/components/Sidebar'
+import { IconButton } from '@ui/components/IconButton'
+import { Field } from '@ui/components/settings/SettingsShared'
+import { ConfirmDialogContainer, confirmGraded } from '@ui/components/ConfirmDialog'
+import { EmptyState } from '@ui/components/EmptyState'
+import { LoadingSpinner } from '@ui/components/Feedback'
+import GeneralPage from '@ui/components/settings/GeneralPage'
+import AboutPage from '@ui/components/settings/AboutPage'
+import { I18nProvider, useI18n } from '@ui/i18n'
+import { applyDensity, resolveDensity } from '@ui/lib/density'
+import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
+
+const params = new URLSearchParams(location.search)
+const view = params.get('view') || 'controls'
+if (view === 'sidebar') {
+  const zero = async () => 0
+  Object.assign(window, { redlog: {
+    events: { getCount: zero, onNewBatch: () => () => {} },
+    chain: { length: zero }, loot: { getCount: zero, countIsPartial: async () => false },
+    scope: { getObservationCount: zero, isConfigured: async () => false }
+  } })
+}
+// Synthetic local data only. No clipboard access, updates or external links.
+if (view === 'about') {
+  let reads = 0
+  let copies = 0
+  Object.assign(window, { redlog: {
+    platform: 'darwin',
+    app: {
+      cliPath: async () => null,
+      onUpdateStatus: () => () => {},
+      updateStatus: async () => {
+        if (params.has('slow') && !reads++) {
+          await new Promise(resolve => setTimeout(resolve, 3000))
+          throw Error('offline')
+        }
+        return { stage: 'idle', method: 'in-app', packaged: true, checkedAt: null }
+      },
+      checkForUpdates: async () => false
+    },
+    debug: {
+      status: async () => ({ enabled: false, path: '/example/' + '資料夾'.repeat(120) }),
+      set: async () => { throw Error('read only') },
+      reveal: async () => { throw Error('unavailable') }
+    },
+    clipboard: { writeText: async () => ++copies > 1 }
+  } })
+}
+if (params.has('lang')) localStorage.setItem('redlog-locale', params.get('lang')!)
+if (params.has('scale')) localStorage.setItem(UI_SCALE_KEY, params.get('scale')!)
+const scale = parseUiScale(localStorage.getItem(UI_SCALE_KEY))
+document.body.style.setProperty('--app-zoom', String(zoomFor(scale)))
+applyDensity(resolveDensity(scale, params.get('density')))
+
+function Preview() {
+  const { locale, t } = useI18n()
+  const zh = locale === 'zh-TW'
+  const [value, setValue] = useState('Noto Sans TC')
+  const [pressed, setPressed] = useState(true)
+  const [empty, setEmpty] = useState(view === 'empty')
+  if (view === 'sidebar') return <main className="flex h-full">
+    <Sidebar active="dashboard" onNavigate={() => {}} />
+  </main>
+  if (view === 'frame') return <main className="flex h-full flex-col">
+    <header className="h-10 flex items-center px-4">
+      <button type="button" className={TITLEBAR_CONTROL}>Close</button>
+    </header>
+    <details className="flex-1 p-pad"><summary>Details</summary></details>
+    <footer className="rl-status-bar h-7 border-t border-redlog-border px-3 flex items-center overflow-hidden">
+      <button type="button" className="min-h-6 min-w-6 px-1.5 py-0.5 text-xs rounded">Status</button>
+    </footer>
+  </main>
+  const label = zh ? '字型' : 'Typeface'
+  const remove = async () => {
+    if (await confirmGraded({
+      level: 'irreversible',
+      title: zh ? '移除字型' : 'Remove typeface',
+      message: value,
+      confirmLabel: zh ? '移除' : 'Remove'
+    })) setEmpty(true)
+  }
+  return <main className="mx-auto max-w-xl p-pad space-y-section">
+    {view === 'general' ? <GeneralPage /> : view === 'about' ? <AboutPage t={t} /> : view === 'loading' ? <LoadingSpinner label={t('common.loading')} /> :
+      empty ? <EmptyState icon={FolderOpen} title={zh ? '可用字型' : 'Available typefaces'}
+        reason={zh ? '這個資料夾沒有字型。' : 'This folder contains no typefaces.'}
+        action={{ label: zh ? '選擇其他資料夾' : 'Choose another folder', onClick: () => setEmpty(false) }}
+        secondary={{ label: zh ? '使用系統預設字型' : 'Use system default', onClick: () => setEmpty(false) }} /> :
+      <>
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-lg font-semibold">{zh ? '顯示偏好' : 'Display preferences'}</h1>
+          <IconButton label={zh ? '關閉' : 'Close'} onClick={() => setEmpty(true)}><X size={16} strokeWidth={1.5} /></IconButton>
+        </header>
+        <Field label={label} value={value} onChange={setValue} readOnly={view === 'readonly'}
+          error={value ? undefined : zh ? '請輸入字型名稱。' : 'Enter a typeface.'} />
+        <div className="flex flex-wrap gap-gap items-center">
+          <Button level="quiet" aria-pressed={pressed} onClick={() => setPressed(!pressed)}>{zh ? '等寬數字' : 'Tabular figures'}</Button>
+          <span className={pressed ? 'tabular-nums' : ''}>10,248</span>
+        </div>
+        <div className="flex flex-wrap gap-gap items-center">
+          <Button onClick={remove}>{zh ? '移除' : 'Remove'}</Button>
+          <Button disabled>{zh ? '復原' : 'Undo'}</Button>
+          <Button level="primary" disabled={!value} onClick={() => setEmpty(true)}>{zh ? '套用' : 'Apply'}</Button>
+        </div>
+      </>}
+  </main>
+}
+
+createRoot(document.getElementById('root')!).render(<I18nProvider><Preview /><ConfirmDialogContainer /></I18nProvider>)

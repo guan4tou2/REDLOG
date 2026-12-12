@@ -729,7 +729,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
         aria-haspopup="dialog"
         aria-label={t('export.title')}
         title={narrow ? t('export.title') : undefined}
-        className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover focus-visible:ring-redlog-accent/40`}
+        className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover`}
       >
         <Download size={13} strokeWidth={1.5} aria-hidden />
         {!narrow && t('export.title')}

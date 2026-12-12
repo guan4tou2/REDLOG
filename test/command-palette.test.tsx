@@ -7,6 +7,8 @@ import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { CommandPalette } from '../src/renderer/src/components/CommandPalette'
+import { applyDensity, DENSITY_KEY } from '../src/renderer/src/lib/density'
+import { UI_SCALE_KEY } from '../src/renderer/src/lib/uiScale'
 import { toast, toastUndo } from '../src/renderer/src/components/Toast'
 import { isSettingControlKey, looksLikeLabel, paletteSettingsHits } from '../src/renderer/src/lib/paletteSettings'
 import { searchSettings } from '../src/renderer/src/lib/settingsSearch'
@@ -87,6 +89,30 @@ const type = (value: string): void => {
 }
 
 describe('command palette', () => {
+  it('toggles the displayed density at large scale and can return to automatic without changing zoom', async () => {
+    try {
+      localStorage.setItem(UI_SCALE_KEY, '1.4')
+      applyDensity('tight')
+      open()
+      type('density')
+      expect(screen.queryByTitle(en['palette.densityAuto'])).toBeNull()
+      fireEvent.click(await screen.findByTitle(en['palette.densityComfortable']))
+      expect(document.documentElement.dataset.density).toBeUndefined()
+      expect(localStorage.getItem(DENSITY_KEY)).toBe('comfortable')
+      cleanup()
+      open()
+      type('density')
+      fireEvent.click(await screen.findByTitle(en['palette.densityAuto']))
+      expect(document.documentElement.dataset.density).toBe('tight')
+      expect(localStorage.getItem(DENSITY_KEY)).toBeNull()
+      expect(localStorage.getItem(UI_SCALE_KEY)).toBe('1.4')
+    } finally {
+      applyDensity('comfortable')
+      localStorage.removeItem(UI_SCALE_KEY)
+      localStorage.removeItem(DENSITY_KEY)
+    }
+  })
+
   it.each([true, false])('updates the workspace only if a failed switch closed the old project (closed=%s)', async (closed) => {
     const current = { id: 'a', name: 'project-a' }
     // The first read is the palette's own, taken when it opens; the next two are the switch's.

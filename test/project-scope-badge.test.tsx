@@ -147,16 +147,24 @@ describe('badge follows the project id, not the row', () => {
   it('a late answer from an earlier query is dropped after the list is read again', async () => {
     const first = deferred<Summaries>()
     const second = deferred<Summaries>()
-    let calls = 0
+    const scopeSummaries = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    mount({ projects: [project('a', 'Alpha')], scopeSummaries })
+    await screen.findByRole('button', { name: 'Alpha' })
+    await waitFor(() => expect(scopeSummaries).toHaveBeenCalledTimes(1))
+    cleanup()
     let listCalls = 0
     const list = vi.fn(async () => {
       listCalls++
       if (listCalls === 1) throw new Error('boom')
       return [project('a', 'Alpha')]
     })
-    mount({ projects: [], list, scopeSummaries: () => (++calls === 1 ? first.promise : second.promise) })
-    fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+    mount({ projects: [], list, scopeSummaries })
+    const retry = await screen.findByRole('button', { name: /retry/i })
+    // A failed index read must not start a second request for its rows.
+    expect(scopeSummaries).toHaveBeenCalledTimes(1)
+    fireEvent.click(retry)
     await screen.findByRole('button', { name: 'Alpha' })
+    await waitFor(() => expect(scopeSummaries).toHaveBeenCalledTimes(2))
     await act(async () => { second.resolve({ a: { state: 'set', count: 7 } }) })
     await waitFor(() => expect(badgeIn(screen.getByRole('button', { name: 'Alpha' }).closest('div') as HTMLElement)?.textContent).toBe('7 targets'))
     // The first query answers last, with a different story. It must not land.

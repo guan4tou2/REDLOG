@@ -5,7 +5,7 @@
 // on screen at the default zoom (HIT_AREA).
 
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { HIT_AREA } from './Button'
+import { FIELD_FOCUS_RING, HIT_AREA } from './Button'
 
 export function IconButton({ label, children, className = '', ...rest }: {
   label: string
@@ -16,7 +16,7 @@ export function IconButton({ label, children, className = '', ...rest }: {
       type="button"
       aria-label={label}
       title={label}
-      className={`${HIT_AREA} inline-flex items-center justify-center min-w-6 min-h-6 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent/40 ${className}`}
+      className={`${HIT_AREA} inline-flex items-center justify-center min-w-6 min-h-6 rounded ${FIELD_FOCUS_RING} disabled:opacity-40 disabled:cursor-not-allowed ${className}`}
       {...rest}
     >
       {children}

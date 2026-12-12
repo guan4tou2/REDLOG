@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.check.json",
+  "compilerOptions": {
+    "paths": { "@ui/*": ["../src/renderer/src/*"] }
+  },
+  "include": ["*.ts", "*.tsx", "../src/renderer/src/*.d.ts"]
+}
