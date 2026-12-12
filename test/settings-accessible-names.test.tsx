@@ -7,8 +7,8 @@
 // HUD. Computed here, Network had two (the custom VPN adapter's name and
 // pattern boxes, placeholder only) and HUD one (the pass-through opacity
 // slider beside its own label); both now take the name already on screen.
-import { act, cleanup, render } from '@testing-library/react'
-import { computeAccessibleName } from 'dom-accessibility-api'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { computeAccessibleDescription, computeAccessibleName } from 'dom-accessibility-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Settings, { type SettingsPage } from '../src/renderer/src/components/Settings'
 import { I18nProvider } from '../src/renderer/src/i18n'
@@ -76,6 +76,27 @@ function nameless(root: Element): string[] {
 
 
 const PAGES: SettingsPage[] = ['hooks', 'captureControl', 'browser', 'scope', 'network', 'loot', 'retention', 'general', 'hud', 'plugins', 'about']
+
+it.each([
+  ['en', 'Use an isolated project profile', /personal profile.*console messages/i],
+  ['zh-TW', '使用專案獨立設定檔', /個人設定檔.*主控台訊息/]
+] as const)('describes personal profile limitations only while relevant (%s, #109)', async (locale, name, warning) => {
+  localStorage.setItem('redlog-locale', locale)
+  render(<I18nProvider><Settings request={{ page: 'browser' }} /></I18nProvider>)
+  const box = await screen.findByRole('checkbox', { name, checked: true })
+  expect(computeAccessibleDescription(box)).toBe('')
+  expect(screen.queryByText(warning)).toBeNull()
+
+  fireEvent.click(box)
+  const notice = screen.getByText(warning)
+  expect(notice.getAttribute('role')).toBe('status')
+  expect(computeAccessibleName(box)).toBe(name)
+  expect(computeAccessibleDescription(box)).toBe(notice.textContent)
+
+  fireEvent.click(box)
+  expect(box.hasAttribute('aria-describedby')).toBe(false)
+  expect(screen.queryByText(warning)).toBeNull()
+})
 
 describe.each(PAGES)('settings page %s', (page) => {
   it('names every control', async () => {

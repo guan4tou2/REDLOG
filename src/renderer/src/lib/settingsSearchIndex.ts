@@ -296,6 +296,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.browserNotFound',
     'settings.browserStartUrl',
     'settings.browserIsolate',
+    'settings.browserPersonalProfileWarning',
     'settings.browserIgnoreCert',
     'settings.browserProxy',
     'settings.cdpPort',
