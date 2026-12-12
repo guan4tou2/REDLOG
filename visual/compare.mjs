@@ -14,6 +14,7 @@ mkdirSync(output, { recursive: true })
 const temp = mkdtempSync(resolve(output, 'source-'))
 const scenes = [
   ['focus', 'lang=en', 800],
+  ['picker', 'view=picker&lang=zh-TW', 800],
   ['display', 'view=general&lang=zh-TW&scale=1.4', 390],
   ['empty', 'view=empty&lang=en&scale=1.4', 390],
   ['about', 'view=about&lang=en', 800]
@@ -35,7 +36,8 @@ async function render(browser, dir, side) {
       await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
       await page.goto(origin + '?' + query)
       await page.locator('main').waitFor({ timeout: 5000 })
-      if (name === 'focus') {
+      if (name === 'picker') await page.getByRole('option').first().waitFor({ timeout: 5000 })
+      if (name === 'focus' || name === 'picker') {
         await page.keyboard.press('Tab')
         await page.keyboard.press('Tab')
       }
@@ -81,7 +83,7 @@ try {
     })
     writeFileSync(resolve(output, name + '-diff.png'), Buffer.from(diff, 'base64'))
     console.log(name, changed, 'changed pixels against', base.slice(0, 8))
-    const title = { focus: '鍵盤焦點', display: '介面縮放', empty: '空白狀態', about: '關於' }[name]
+    const title = { focus: '鍵盤焦點', picker: '專案搜尋', display: '介面縮放', empty: '空白狀態', about: '關於' }[name]
     sections.push(`<section><h2>${title} <small>${changed.toLocaleString('en')} px</small></h2><div>
       ${['before', 'after', 'diff'].map((side, i) => {
         const label = ['變更前', '變更後', '像素差異'][i]

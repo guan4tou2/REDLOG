@@ -127,6 +127,7 @@ function ConfirmDialogInner({ state, close, t }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (isComposing(e)) return
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return }
       // Enter only confirms once armed, and never from inside the typed field
       // while it is still wrong — otherwise the gate is one keystroke of
@@ -134,7 +135,7 @@ function ConfirmDialogInner({ state, close, t }: {
       // Nor from a focused button: Enter there is that button's own click.
       // This listener is on the window, so it used to confirm with focus on
       // Cancel, and its preventDefault suppressed the click that cancels.
-      if (e.key !== 'Enter' || !armed || isComposing(e)) return
+      if (e.key !== 'Enter' || !armed) return
       if ((e.target as HTMLElement | null)?.closest?.('button')) return
       e.preventDefault(); close(true)
     }

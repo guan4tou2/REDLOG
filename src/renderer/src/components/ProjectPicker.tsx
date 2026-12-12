@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
@@ -7,7 +7,7 @@ import { formatFreshness, formatDate, formatSize } from '../lib/time'
 import { confirm, confirmChainImpact } from './ConfirmDialog'
 import { dismissToast, toast } from './Toast'
 import { runMutation } from '../lib/mutation'
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { StagedLoading } from './Feedback'
 import { IconButton } from './IconButton'
 import { ProjectStorageStatus } from './ProjectStorageStatus'
@@ -124,18 +124,35 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const listRef = useRef<HTMLDivElement | null>(null)
   const { t } = useI18n()
 
+  // The name button only exists again after the editor unmounts. Don't
+  // move focus back if the user already tabbed or clicked away while saving.
+  const renameInput = useRef<HTMLInputElement>(null)
+  const returnToRow = useRef<string | null>(null)
+  function finishRename(id: string): void {
+    if (document.activeElement === renameInput.current) returnToRow.current = id
+    setRenamingId(null)
+  }
+  useLayoutEffect(() => {
+    const id = returnToRow.current
+    if (renamingId !== null || id === null) return
+    returnToRow.current = null
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(id)}"]`)
+    // The new name may no longer match the search.
+    ;(row ?? searchRef.current)?.focus()
+  }, [renamingId])
+
   async function handleRenameCommit(id: string): Promise<void> {
     if (renamingPending) return
     const name = renameValue.trim()
     const orig = projects.find((p) => p.id === id)?.name
-    if (!name || name === orig) { setRenamingId(null); return }
+    if (!name || name === orig) { finishRename(id); return }
     setRenamingPending(true)
     try {
       const res = await window.redlog.project.rename(id, name)
       if (res.ok) {
         dismissToast(`rename:${id}`)
         setProjects((prev) => prev.map((p) => p.id === id ? { ...p, name: res.name ?? name } : p))
-        setRenamingId(null)
+        finishRename(id)
         return
       }
     } catch { /* Use the same recovery cue as a refused rename. */ }
@@ -216,7 +233,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const searching = search.trim() !== ''
   // Stitch 01: one row is always selected — the first match unless the
   // operator moved it — and Enter opens the selected row, from the list or
-  // from the search box. A click selects; a double click opens.
+  // from the search box. A single click opens the row.
   const selected = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null
   const selectedIndex = selected ? filtered.indexOf(selected) : -1
   const move = (step: number): void => {
@@ -273,7 +290,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
         <div className="relative mb-3" hidden={listFailed && !hasRecent}>
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
-            className="w-full bg-redlog-bg border border-redlog-border-subtle rounded-lg pl-9 pr-3.5 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-redlog-accent/40" />
+            className={`w-full bg-redlog-bg border border-redlog-border-subtle rounded-lg pl-9 pr-3.5 py-2 font-mono text-xs ${FIELD_FOCUS_RING}`} />
         </div>
         <div ref={listRef} role="listbox" aria-label={t('project.recent')} data-testid="project-list" className="min-h-16 empty:min-h-0 space-y-1 overflow-y-auto pr-1 py-1" aria-busy={!!opening || listStatus === 'loading'} onKeyDown={onListKeyDown}>
           {filtered.map(p => {
@@ -288,14 +305,14 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
               title={t('project.created', { date: formatDate(p.createdAt) })}
               onClick={() => { setSelectedId(p.id); void handleOpen(p.id) }}
               className={`${ROW_GRID} group cursor-pointer transition-colors ${isSel ? 'bg-redlog-elevated border-redlog-border' : 'border-transparent hover:bg-redlog-elevated/60 hover:border-redlog-border-subtle'}`}>
-            {renamingId === p.id ? <input autoFocus readOnly={renamingPending} aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
+            {renamingId === p.id ? <input ref={renameInput} autoFocus readOnly={renamingPending} aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
               if (isComposing(e) || renamingPending) return
               if (e.key === 'Enter') { e.preventDefault(); void handleRenameCommit(p.id) }
-              if (e.key === 'Escape') { e.preventDefault(); dismissToast(`rename:${p.id}`); setRenamingId(null) }
-            }} onBlur={() => void handleRenameCommit(p.id)} className="min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1" /> :
+              if (e.key === 'Escape') { e.preventDefault(); dismissToast(`rename:${p.id}`); finishRename(p.id) }
+            }} onBlur={() => void handleRenameCommit(p.id)} className={`min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 ${FIELD_FOCUS_RING}`} /> :
             <button data-project-row={p.id} data-project-open type="button" disabled={listFailed || !!opening} aria-label={label} tabIndex={isSel ? 0 : -1}
               onFocus={() => setSelectedId(p.id)}
-              className="min-w-0 text-left rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 disabled:opacity-60">
+              className={`min-w-0 text-left rounded py-0.5 ${FIELD_FOCUS_RING} disabled:opacity-60`}>
               <span title={p.name} className="block [overflow-wrap:anywhere] @min-[40rem]:truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
               {duplicateName && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.id}</span>}
             </button>}

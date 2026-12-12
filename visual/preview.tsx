@@ -5,6 +5,7 @@ import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
+import ProjectPicker from '@ui/components/ProjectPicker'
 import StatusBar from '@ui/components/StatusBar'
 import { DashboardIssues } from '@ui/components/DashboardIssues'
 import { raiseIssue } from '@ui/lib/issues'
@@ -21,6 +22,25 @@ import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
+if (view === 'picker') {
+  const names = params.has('many') ? Array.from({ length: 200 }, (_, i) => `春季排版 ${i + 1}`)
+    : ['春季排版', 'Summer', '秋季排版']
+  const rows = names.map((name, i) => ({ id: String(i), name, createdAt: Date.now(), lastOpened: Date.now() }))
+  let fail = params.has('fail')
+  Object.assign(window, { redlog: { project: {
+    list: async () => {
+      if (fail) { fail = false; throw new Error('Preview unavailable') }
+      if (params.has('loading')) return new Promise(() => {})
+      return params.has('empty') ? [] : [...rows]
+    },
+    scopeSummaries: async () => Object.fromEntries(rows.map(p => [p.id, { state: 'unset' }])),
+    rename: async (id: string, name: string) => {
+      rows[Number(id)] = { ...rows[Number(id)], name }
+      return { ok: true, name }
+    },
+    open: async (id: string) => rows.find(p => p.id === id)
+  } } })
+}
 if (view === 'sidebar' || view === 'issues') {
   const zero = async () => 0
   const subscribe = () => () => {}
@@ -79,6 +99,10 @@ function Preview() {
   const [value, setValue] = useState('Noto Sans TC')
   const [pressed, setPressed] = useState(true)
   const [empty, setEmpty] = useState(view === 'empty')
+  const [opened, setOpened] = useState('')
+  if (view === 'picker') return <main className="h-full">
+    {opened ? <output>{opened}</output> : <ProjectPicker onProjectOpen={p => setOpened(p.name)} />}
+  </main>
   if (view === 'sidebar') return <main className="flex h-full">
     <Sidebar active="dashboard" onNavigate={() => {}} />
   </main>
