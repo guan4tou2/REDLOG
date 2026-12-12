@@ -1,6 +1,5 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
-import AboutPage from './settings/AboutPage'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
 import { registerPendingSave } from '../lib/pendingSaves'
 import { dismissToast, toast } from './Toast'
@@ -25,6 +24,8 @@ import DeliveryRulesGroup from './settings/DeliveryRulesGroup'
 import { searchSettings, type SettingsHit } from '../lib/settingsSearch'
 import { isComposing } from '../lib/ime'
 import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatchOp, type ConfigSaveResult } from '../../../core/config-patch'
+
+const AboutPage = lazy(() => import('./settings/AboutPage'))
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
 export type SettingsPage =
@@ -739,7 +740,11 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
           selectedId={pluginDetail} onSelect={setPluginDetail}
           onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}
-        {tab === 'about' && <AboutPage t={t} />}
+        {tab === 'about' && (
+          <Suspense fallback={<StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton home={false} />} />}>
+            <AboutPage t={t} />
+          </Suspense>
+        )}
       </div>
 
       {saveState !== 'idle' && <div data-testid="settings-save-bar" className="shrink-0 min-w-0 px-pad py-2 border-t border-redlog-border bg-redlog-surface">

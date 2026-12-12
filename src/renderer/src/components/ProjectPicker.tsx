@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
@@ -20,9 +21,9 @@ import { configInvalidDetail } from '../../../core/config-invalid'
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 // Measure the panel's usable width so this also responds to the app's CSS zoom.
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
-const ROW_META = 'col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @min-[40rem]:col-span-1 @min-[40rem]:col-start-2 @min-[40rem]:row-start-1'
-const ROW_ACTIONS = 'col-start-2 row-start-1 flex items-center gap-1 @min-[40rem]:col-start-3'
+const ROW_GRID = 'grid grid-cols-1 items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 @min-[18rem]:grid-cols-[minmax(0,1fr)_auto] @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+const ROW_META = 'row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @min-[18rem]:col-span-2 @min-[40rem]:col-span-1 @min-[40rem]:col-start-2 @min-[40rem]:row-start-1'
+const ROW_ACTIONS = 'flex items-center gap-1 justify-self-end @min-[18rem]:col-start-2 @min-[18rem]:row-start-1 @min-[40rem]:col-start-3'
 
 /** What the picker shows for one project's scope (Spec 068 US2). `undefined`
  *  means the answer has not arrived: the badge is BLANK then, never "not set".
@@ -78,8 +79,11 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     [listFailed]
   )
   const canRestore = recoveryRead.phase === 'loaded' && recoveryRead.value === true
-  const nameCounts = new Map<string, number>()
-  for (const p of projects) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
+  const nameCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const p of projects) counts.set(p.name, (counts.get(p.name) ?? 0) + 1)
+    return counts
+  }, [projects])
   // Folder IDs stay unique and do not expose the user's home directory.
   const projectLabel = (p: ProjectMeta): string => (nameCounts.get(p.name) ?? 0) > 1 ? `${p.name} (${p.id})` : p.name
   // Scope badges. A separate read that starts once the list has loaded
@@ -229,18 +233,70 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   }
 
   const hasRecent = projects.length > 0
-  const filtered = projects.filter(p => matchesQuery(p.name, search))
   const searching = search.trim() !== ''
+  const filtered = useMemo(() => search.trim() ? projects.filter(p => matchesQuery(p.name, search)) : projects, [projects, search])
+  const today = formatDate(Date.now())
   // Stitch 01: one row is always selected — the first match unless the
   // operator moved it — and Enter opens the selected row, from the list or
   // from the search box. A single click opens the row.
   const selected = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null
   const selectedIndex = selected ? filtered.indexOf(selected) : -1
+  // Keep ordinary lists in normal flow. For larger lists retain the current
+  // keyboard target and any editor, even when scrolled far out of view.
+  const windowed = filtered.length > 50
+  const [focusedRow, setFocusedRow] = useState<number | null>(null)
+  const editing = renamingId === null ? -1 : filtered.findIndex(p => p.id === renamingId)
+  const estimate = useRef(44)
+  const rows = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    enabled: windowed,
+    count: windowed ? filtered.length : 0,
+    getScrollElement: () => listRef.current,
+    getItemKey: useCallback((index: number) => filtered[index].id, [filtered]),
+    estimateSize: () => estimate.current,
+    overscan: 4, gap: 4, paddingStart: 4, paddingEnd: 4,
+    rangeExtractor: range => {
+      const indices = new Set(defaultRangeExtractor(range))
+      for (const i of [0, selectedIndex, editing, focusedRow]) {
+        if (i !== null && i >= 0 && i < range.count) indices.add(i)
+      }
+      return [...indices].sort((a, b) => a - b)
+    }
+  })
+  const visibleRows = windowed ? rows.getVirtualItems() : filtered.map((_, index) => ({ index, start: 0 }))
+  const measuring = windowed && visibleRows.length > 0
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!measuring || !list) return
+    // At narrow widths a row wraps. Re-estimate unmounted rows from a
+    // representative sample in layout pixels (before the app's CSS zoom).
+    let width = 0
+    const observer = new ResizeObserver(() => {
+      const sizes = Array.from(list.querySelectorAll<HTMLElement>('[role=option]'), el => el.offsetHeight).sort((a, b) => a - b)
+      if (!sizes.length) return
+      const height = sizes[Math.floor(sizes.length / 2)]
+      if (width === list.clientWidth && estimate.current === height) return
+      width = list.clientWidth
+      estimate.current = height
+      rows.measure()
+    })
+    observer.observe(list)
+    // Fonts and the asynchronous badges can change row height without
+    // resizing the scrollport. Keep the first row as a stable probe.
+    const first = list.querySelector('[role=option]')
+    if (first) observer.observe(first)
+    return () => observer.disconnect()
+  }, [rows, measuring, filtered])
+  const focusAfterMove = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusAfterMove.current || !selected) return
+    focusAfterMove.current = false
+    listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(selected.id)}"]`)?.focus()
+  }, [selected])
   const move = (step: number): void => {
     if (filtered.length === 0) return
     const next = filtered[(selectedIndex + step + filtered.length) % filtered.length]
+    focusAfterMove.current = next !== selected
     setSelectedId(next.id)
-    listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(next.id)}"]`)?.focus()
   }
   const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     // Rename and the row's own buttons keep their keys.
@@ -292,8 +348,13 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
             className={`w-full bg-redlog-bg border border-redlog-border-subtle rounded-lg pl-9 pr-3.5 py-2 font-mono text-xs ${FIELD_FOCUS_RING}`} />
         </div>
-        <div ref={listRef} role="listbox" aria-label={t('project.recent')} data-testid="project-list" className="min-h-16 empty:min-h-0 space-y-1 overflow-y-auto pr-1 py-1" aria-busy={!!opening || listStatus === 'loading'} onKeyDown={onListKeyDown}>
-          {filtered.map(p => {
+        <div ref={listRef} role="listbox" aria-label={t('project.recent')} data-testid="project-list"
+          className={`min-h-16 empty:min-h-0 overflow-y-auto pr-1 ${windowed ? 'relative' : 'space-y-1 py-1'}`}
+          aria-busy={!!opening || listStatus === 'loading'} onKeyDown={onListKeyDown}
+          onFocusCapture={windowed ? e => setFocusedRow(Number(e.target.closest<HTMLElement>('[role=option]')?.dataset.index)) : undefined}>
+          {windowed && <div aria-hidden style={{ height: rows.getTotalSize() }} />}
+          {visibleRows.map(({ index, start }) => {
+            const p = filtered[index]
             const isSel = selected?.id === p.id
             const duplicateName = (nameCounts.get(p.name) ?? 0) > 1
             const label = projectLabel(p)
@@ -302,6 +363,9 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
             const opened = formatFreshness(p.lastOpened, t)
             const openedDay = formatDate(p.lastOpened)
             return <div key={p.id} role="option" aria-selected={isSel} data-testid="project-row" data-selected={isSel || undefined}
+              aria-setsize={filtered.length} aria-posinset={index + 1}
+              ref={windowed ? rows.measureElement : undefined} data-index={index}
+              style={windowed ? { position: 'absolute', left: 0, right: '0.25rem', top: start } : undefined}
               title={t('project.created', { date: formatDate(p.createdAt) })}
               onClick={() => { setSelectedId(p.id); void handleOpen(p.id) }}
               className={`${ROW_GRID} group cursor-pointer transition-colors ${isSel ? 'bg-redlog-elevated border-redlog-border' : 'border-transparent hover:bg-redlog-elevated/60 hover:border-redlog-border-subtle'}`}>
@@ -319,7 +383,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
             <div className={ROW_META}>
               <ScopeBadge summary={scopeFor(p.id)} t={t} />
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
-                {opening === p.id ? t('project.opening') : openedDay && openedDay !== formatDate(Date.now()) ? `${opened} · ${openedDay}` : opened}
+                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
               </span>
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-dim @min-[40rem]:w-16 @min-[40rem]:text-right">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
             </div>
