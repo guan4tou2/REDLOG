@@ -78,7 +78,7 @@ function BrokenControl({ name, error, onRetry }: {
       onClick={onRetry}
       aria-label={`${label} — ${t('common.retry')}`}
       title={`${label} — ${t('common.retry')}\n${error.message}`}
-      className={`${TITLEBAR_ICON} bg-redlog-danger/10 text-redlog-danger border-redlog-danger/25 hover:bg-redlog-danger/20 focus-visible:ring-redlog-danger/40`}
+      className={`${TITLEBAR_ICON} bg-redlog-danger/10 text-redlog-danger border-redlog-danger/25 hover:bg-redlog-danger/20`}
     >
       <TriangleAlert size={16} strokeWidth={1.5} aria-hidden />
     </button>

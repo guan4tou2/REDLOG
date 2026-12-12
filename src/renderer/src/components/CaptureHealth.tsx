@@ -699,12 +699,12 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
           <span>{footNote}</span>
           {onSetup && <Button size="compact" data-testid="capture-open-setup" onClick={() => onSetup(setupPage)}>{t('capture.openSetup')}</Button>}
         </div>
-        <div className="border-t border-redlog-border-subtle px-pad">
+        <div className="border-t border-redlog-border-subtle px-pad py-1">
           <button
             data-testid="capture-more-sources"
             aria-expanded={manage}
             onClick={() => setManage((m) => !m)}
-            className="min-h-9 w-full text-left text-xs font-medium text-redlog-text-dim hover:text-redlog-text"
+            className="min-h-7 w-full text-left text-xs font-medium text-redlog-text-dim hover:text-redlog-text"
             title={t('capture.auditHint')}
           >
             {t('capture.manageWithHidden', { count: sources.length })} <span aria-hidden>{manage ? '▴' : '▾'}</span>

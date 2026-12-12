@@ -1,7 +1,7 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
 import { Globe } from 'lucide-react'
-import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
+import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { SectionLabel } from './SectionLabel'
 import IPStatusCard from './IPStatusCard'
@@ -216,7 +216,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
 
   if (loading) {
     return (
-      <div role="status" aria-label={t('common.loading')} data-testid="dashboard-loading" className="p-pad overflow-auto h-full"><div className={`${PAGE_BODY} space-y-section`}>
+      <div role="status" aria-label={t('common.loading')} data-testid="dashboard-loading" className="p-pad overflow-auto scroll-p-1 h-full"><div className={`${PAGE_BODY} space-y-section`}>
         {[40, 32, 20].map((height) => (
           <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad animate-pulse" style={{ minHeight: `${height / 4}rem` }}>
             <div className="h-3 w-32 max-w-full bg-redlog-elevated rounded mb-3" />
@@ -250,7 +250,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
   }
 
   return (
-    <div className="p-pad overflow-auto h-full"><div className={`${PAGE_BODY} space-y-section`}>
+    <div className="p-pad overflow-auto scroll-p-1 h-full"><div className={`${PAGE_BODY} space-y-section`}>
       <div data-testid="dashboard-header">
         <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.dashboard')}</h1>
       </div>
@@ -347,7 +347,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
       )}
 
       <details data-testid="dashboard-shortcuts" className="group">
-        <summary className="cursor-pointer select-none text-xs text-redlog-text-dim hover:text-redlog-text">
+        <summary className={`${FIELD_FOCUS_RING} cursor-pointer select-none text-xs text-redlog-text-dim hover:text-redlog-text`}>
           {t('dashboard.shortcuts')}
         </summary>
         <div className="mt-3 rounded-lg bg-redlog-surface border border-redlog-border p-pad shadow-card">

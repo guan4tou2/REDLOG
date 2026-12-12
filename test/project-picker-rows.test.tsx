@@ -5,9 +5,10 @@
 // and the only focused control on the screen was always "create a project",
 // even for someone who came back to open one.
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProjectPicker from '../src/renderer/src/components/ProjectPicker'
+import { ConfirmDialogContainer } from '../src/renderer/src/components/ConfirmDialog'
 import { ToastContainer } from '../src/renderer/src/components/Toast'
 import { I18nProvider } from '../src/renderer/src/i18n'
 
@@ -17,19 +18,20 @@ const project = (id: string, name: string) => ({ id, name, createdAt: 1, lastOpe
 
 function mount(opts: { projects?: ReturnType<typeof project>[]; rename?: () => Promise<unknown> } = {}) {
   const open = vi.fn(async () => project('p1', 'Proj'))
+  const remove = vi.fn(async () => true)
   ;(window as unknown as { redlog: unknown }).redlog = {
     project: {
       list: async () => opts.projects ?? [],
       create: async (name: string) => project('new', name),
       open,
-      delete: async () => true,
+      delete: remove,
       rename: opts.rename ?? (async () => ({ ok: true }))
     },
     config: { importProfile: async () => ({ status: 'cancelled' }), get: async () => ({}), save: async () => true },
     ip: { getStatus: async () => ({ internalIP: null }) }
   }
-  render(<I18nProvider><ProjectPicker onProjectOpen={vi.fn()} /><ToastContainer /></I18nProvider>)
-  return { open }
+  render(<I18nProvider><ProjectPicker onProjectOpen={vi.fn()} /><ToastContainer /><ConfirmDialogContainer /></I18nProvider>)
+  return { open, remove }
 }
 
 describe('project list', () => {
@@ -102,13 +104,18 @@ describe('project list', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
-  it('says why a rename was refused instead of snapping back silently', async () => {
-    mount({ projects: [project('p1', 'Proj')], rename: async () => ({ ok: false, error: 'locked by another window' }) })
+  it('keeps the name on a failed rename and clears the error after retry', async () => {
+    const rename = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true })
+    mount({ projects: [project('p1', 'Proj')], rename })
     fireEvent.click(await screen.findByRole('button', { name: 'Rename' }))
     const field = screen.getByDisplayValue('Proj')
     fireEvent.change(field, { target: { value: 'Renamed' } })
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(await screen.findByText('Could not rename the project')).toBeTruthy()
+    fireEvent.keyDown(screen.getByDisplayValue('Renamed'), { key: 'Enter' })
+    expect(await screen.findByRole('button', { name: 'Renamed' })).toBeTruthy()
+    expect(screen.queryByText('Could not rename the project')).toBeNull()
+    expect(rename).toHaveBeenCalledTimes(2)
   })
   it('does not rename or cancel on the Enter and Escape that belong to an input method', async () => {
     const rename = vi.fn(async () => ({ ok: true }))
@@ -135,13 +142,26 @@ describe('project list', () => {
     expect((row as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('keeps duplicate names distinguishable by their paths', async () => {
-    mount({ projects: [project('a', 'Same'), project('b', 'Same')] })
-    await screen.findAllByRole('button', { name: 'Same' })
-    expect(screen.getByText('/tmp/a')).toBeTruthy()
-    expect(screen.getByText('/tmp/b')).toBeTruthy()
+  it('distinguishes duplicate names by folder ID without exposing the account path', async () => {
+    const { remove } = mount({ projects: [project('a', 'Same'), project('b', 'Same')] })
+    await screen.findByRole('button', { name: 'Same (a)' })
+    expect(screen.getByRole('button', { name: 'Same (b)' })).toBeTruthy()
+    expect(screen.getByText('a')).toBeTruthy()
+    expect(screen.getByText('b')).toBeTruthy()
+    expect(screen.getByTestId('project-list').textContent).not.toContain('/tmp/')
     // Stitch 01 / Spec 068 D1′: the search box is always there.
     expect(screen.queryByRole('searchbox')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete project Same (b)' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Delete Project?' }))
+    expect(dialog.getByText(/Deleting Same \(b\) is permanent/)).toBeTruthy()
+    expect(dialog.queryByText(/Same \(a\)/)).toBeNull()
+    const confirm = dialog.getByRole<HTMLButtonElement>('button', { name: 'Delete permanently' })
+    expect(confirm.disabled).toBe(true)
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Same' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith('b'))
   })
 
 })

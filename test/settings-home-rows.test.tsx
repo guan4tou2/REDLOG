@@ -62,6 +62,28 @@ const home = async (): Promise<HTMLElement> => {
 const row = (id: string): HTMLElement => document.querySelector(`[data-settings-page="${id}"]`) as HTMLElement
 
 describe('the Settings home', () => {
+  it('moves between search and results, returns to the same match and respects composition', async () => {
+    await home()
+    const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
+    fireEvent.change(search, { target: { value: 'font size' } })
+    const row = screen.getByText(en['settings.uiScale']).closest('button')!
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    expect(screen.queryByTestId('settings-back')).toBeNull()
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(row)
+    fireEvent.keyDown(row, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(search)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(document.activeElement?.textContent).toBe(en['settings.uiScale'])
+    fireEvent.click(screen.getByTestId('settings-back'))
+    const result = screen.getByText(en['settings.uiScale']).closest('button')!
+    expect(document.activeElement).toBe(result)
+    expect(screen.getByDisplayValue('font size')).toBeTruthy()
+    fireEvent.keyDown(result, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByDisplayValue(''))
+    expect(screen.queryByTestId('settings-search-results')).toBeNull()
+  })
+
   it('names each row exactly as the page it opens names itself', async () => {
     // The page heading is `pageLabel.get(tab)`; the row must read the same
     // map, not a home-only key of its own.
@@ -133,8 +155,8 @@ describe('the Settings home', () => {
     expect(screen.queryByTestId('settings-home-value-browser')).toBeNull()
   })
 
-  // Scope beside every row of the project block, retention included: it is in
-  // the project's own file and sat under "other" with nothing beside it.
+  // Retention settings share a page with cleanup and delivery rules that can
+  // apply to the machine as well as the current project.
   it('groups the rows by what they belong to, with the version last', async () => {
     const root = await home()
     const groups = Array.from(root.querySelectorAll('nav section')).map((sec) => ({
@@ -145,7 +167,8 @@ describe('the Settings home', () => {
       { name: en['settings.home.group.project'], rows: ['scope', 'network', 'loot', 'retention'] },
       { name: 'This machine', rows: ['general', 'hud', 'plugins', 'about'] }
     ])
-    for (const id of groups[1].rows) expect(row(id as string).textContent, id as string).toContain(en['settings.home.badge.project'])
+    for (const id of ['scope', 'network', 'loot']) expect(row(id).textContent, id).toContain(en['settings.home.badge.project'])
+    expect(row('retention').textContent).toContain(en['settings.home.badge.mixed'])
   })
 
   it('shows nothing, not 0, when a count could not be read', async () => {

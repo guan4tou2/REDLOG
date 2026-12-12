@@ -22,14 +22,13 @@ vi.mock('os', async (importOriginal) => {
 
 // Import after mock is set up — module-level constants capture tmpHome
 const pm = await import('../src/core/project-manager')
+const redlogDir = path.join(tmpHome, '.redlog')
+const indexPath = path.join(redlogDir, 'projects.json')
+const backupPath = `${indexPath}.bak`
 
 describe('project-manager', () => {
   beforeEach(() => {
-    // Clean slate between tests: delete the index file and projects dir
-    const indexPath = path.join(tmpHome, '.redlog', 'projects.json')
-    if (fs.existsSync(indexPath)) fs.unlinkSync(indexPath)
-    const projectsDir = path.join(tmpHome, '.redlog', 'projects')
-    if (fs.existsSync(projectsDir)) fs.rmSync(projectsDir, { recursive: true, force: true })
+    fs.rmSync(redlogDir, { recursive: true, force: true })
   })
 
   afterAll(() => {
@@ -62,11 +61,109 @@ describe('project-manager', () => {
       pm.createProject('Alpha')
       pm.createProject('Beta')
 
-      const indexPath = path.join(tmpHome, '.redlog', 'projects.json')
       expect(fs.existsSync(indexPath)).toBe(true)
 
       const index = JSON.parse(fs.readFileSync(indexPath, 'utf-8'))
       expect(index.recent).toHaveLength(2)
+    })
+
+    it('keeps the previous index and removes the empty folder if the index write fails', () => {
+      const original = pm.createProject('Original')
+      const originalIndex = fs.readFileSync(indexPath)
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('write failed') })
+      try {
+        expect(() => pm.createProject('New')).toThrow('write failed')
+      } finally { rename.mockRestore() }
+      expect(fs.readFileSync(indexPath)).toEqual(originalIndex)
+      expect(fs.readFileSync(backupPath)).toEqual(originalIndex)
+      expect(fs.readdirSync(pm.projectsRoot())).toEqual([original.id])
+    })
+  })
+
+  describe('project index recovery', () => {
+    it('leaves a damaged index and project folder alone until an explicit restore', () => {
+      const original = pm.createProject('Original')
+      const damaged = Buffer.from([0xff, 0x7b])
+      fs.writeFileSync(indexPath, damaged)
+
+      expect(() => pm.listProjects()).toThrow('Project index is invalid')
+      expect(() => pm.renameProject(original.id, 'Changed')).toThrow('Project index is invalid')
+      expect(() => pm.deleteProject(original.id)).toThrow('Project index is invalid')
+      expect(() => pm.createProject('New')).toThrow('Project index is invalid')
+      expect(fs.readFileSync(indexPath)).toEqual(damaged)
+      expect(fs.readdirSync(pm.projectsRoot())).toEqual([original.id])
+
+      expect(pm.canRestoreProjectIndex()).toBe(true)
+      expect(fs.readFileSync(indexPath)).toEqual(damaged)
+      expect(pm.restoreProjectIndex()).toBe(true)
+      expect(pm.listProjectEntries()).toEqual([original])
+      expect(pm.restoreProjectIndex()).toBe(false)
+      const preserved = fs.readdirSync(redlogDir).find((name) => name.startsWith('projects.json.damaged-'))!
+      expect(fs.readFileSync(path.join(redlogDir, preserved))).toEqual(damaged)
+    })
+
+    it('recognises a missing index with existing projects as a recoverable error', () => {
+      const original = pm.createProject('Original')
+      fs.unlinkSync(indexPath)
+      expect(() => pm.listProjects()).toThrow('Project index does not list')
+      expect(() => pm.createProject('New')).toThrow('Project index does not list')
+      expect(fs.existsSync(indexPath)).toBe(false)
+      expect(pm.restoreProjectIndex()).toBe(true)
+      expect(pm.listProjectEntries()).toEqual([original])
+    })
+
+    it('does not restore a backup that omits a project on disk', () => {
+      pm.createProject('Older')
+      const oldBackup = fs.readFileSync(backupPath)
+      pm.createProject('Newer')
+      const invalid = '{"recent":[]}'
+      fs.writeFileSync(indexPath, invalid)
+      fs.writeFileSync(backupPath, oldBackup)
+
+      expect(pm.canRestoreProjectIndex()).toBe(false)
+      expect(pm.restoreProjectIndex()).toBe(false)
+      expect(fs.readFileSync(indexPath, 'utf-8')).toBe(invalid)
+    })
+
+    it('drops removed project folders from an old backup', () => {
+      const kept = pm.createProject('Kept')
+      const deleted = pm.createProject('Deleted')
+      const oldBackup = fs.readFileSync(backupPath)
+      expect(pm.deleteProject(deleted.id)).toBe(true)
+      fs.writeFileSync(backupPath, oldBackup)
+      fs.writeFileSync(indexPath, '{')
+
+      expect(pm.restoreProjectIndex()).toBe(true)
+      expect(pm.listProjectEntries()).toEqual([kept])
+      expect(JSON.parse(fs.readFileSync(indexPath, 'utf-8')).recent).toEqual([kept])
+      expect(fs.existsSync(deleted.path)).toBe(false)
+    })
+
+    it('does not offer a backup whose projects are all unavailable', () => {
+      const project = pm.createProject('Moved')
+      fs.renameSync(project.path, path.join(tmpHome, project.id))
+      fs.writeFileSync(indexPath, '{')
+
+      expect(pm.canRestoreProjectIndex()).toBe(false)
+      expect(pm.restoreProjectIndex()).toBe(false)
+      expect(fs.readFileSync(indexPath, 'utf-8')).toBe('{')
+    })
+
+    it('rejects invalid metadata even in a parseable index or backup', () => {
+      const p = pm.createProject('Original')
+      const malformed = [
+        { recent: [p, p] },
+        { recent: [{ ...p, lastOpened: 'yesterday' }] },
+        { recent: [{ ...p, path: tmpHome }] }
+      ]
+      for (const index of malformed) {
+        const text = JSON.stringify(index)
+        fs.writeFileSync(indexPath, text)
+        fs.writeFileSync(backupPath, text)
+        expect(() => pm.listProjects()).toThrow('Project index is invalid')
+        expect(pm.canRestoreProjectIndex()).toBe(false)
+        expect(pm.restoreProjectIndex()).toBe(false)
+      }
     })
   })
 
@@ -90,6 +187,15 @@ describe('project-manager', () => {
 
       const list = pm.listProjects()
       expect(list).toHaveLength(0)
+    })
+
+    it('omits size if a file could not be measured', () => {
+      const project = pm.createProject('Partial size')
+      fs.writeFileSync(path.join(project.path, 'sample.txt'), 'example')
+      const lstat = vi.spyOn(fs, 'lstatSync').mockImplementationOnce(() => { throw new Error('read failed') })
+      try {
+        expect(pm.listProjects()).toEqual([{ ...project, dbSize: undefined }])
+      } finally { lstat.mockRestore() }
     })
   })
 

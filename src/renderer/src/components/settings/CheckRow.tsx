@@ -18,7 +18,7 @@ import type { ReactNode } from 'react'
 // with its description): the box aligns to the first line instead of floating
 // to the middle of a paragraph.
 
-export function CheckRow({ checked, onChange, label, children, align = 'center', disabled, testId, inputTestId, ariaLabel }: {
+export function CheckRow({ checked, onChange, label, children, align = 'center', disabled, testId, inputTestId, ariaLabel, describedBy }: {
   checked: boolean
   /** Receives the next value, plus the raw event for a caller that needs it. */
   onChange: (next: boolean, event: React.ChangeEvent<HTMLInputElement>) => void
@@ -33,6 +33,7 @@ export function CheckRow({ checked, onChange, label, children, align = 'center',
   /** Overrides the visible label as the accessible name, for a row whose
    *  visible text is a short id and whose real meaning is longer. */
   ariaLabel?: string
+  describedBy?: string
 }): JSX.Element {
   return (
     <label
@@ -48,6 +49,7 @@ export function CheckRow({ checked, onChange, label, children, align = 'center',
         onChange={(e) => onChange(e.target.checked, e)}
         data-testid={inputTestId}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         className={`w-4 h-4 shrink-0 accent-red-600 ${align === 'start' ? 'mt-0.5' : ''}`}
       />
       <span className="min-w-0 flex-1 text-xs text-redlog-text">{label}</span>

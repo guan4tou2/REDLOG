@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId } from 'react'
 import { formatDateTime } from '../../lib/time'
 import { toast } from '../Toast'
 import { DEFAULT_CAPTURE_PORT, DEFAULT_CAPTURE_HOST } from '../../lib/defaults'
@@ -27,6 +27,7 @@ export default function BrowserPanel({
   afterListener?: React.ReactNode
 }): JSX.Element {
   const b = config.browser ?? { ...DEFAULT_BROWSER, extraArgs: [] }
+  const profileNoticeId = useId()
   const httpCapture = config.httpCapture ?? { port: DEFAULT_CAPTURE_PORT, listenHost: DEFAULT_CAPTURE_HOST }
   const listenHost = (httpCapture.listenHost ?? DEFAULT_CAPTURE_HOST) || DEFAULT_CAPTURE_HOST
   const exposed = !isLoopbackHost(listenHost)
@@ -250,11 +251,17 @@ export default function BrowserPanel({
           {detected ? t('settings.browserDetected', { path: detected }) : t('settings.browserNotFound')}
         </p>
         <Field label={t('settings.browserStartUrl')} value={b.startUrl} onChange={(v) => patch({ startUrl: v })} />
-        <CheckRow
-          checked={b.isolateProfile}
-          onChange={(on) => patch({ isolateProfile: on })}
-          label={t('settings.browserIsolate')}
-        />
+        <div>
+          <CheckRow
+            checked={b.isolateProfile}
+            onChange={(on) => patch({ isolateProfile: on })}
+            label={t('settings.browserIsolate')}
+            describedBy={b.isolateProfile ? undefined : profileNoticeId}
+          />
+          <p id={profileNoticeId} role="status" className="pl-6 text-xs text-amber-400 empty:sr-only">
+            {!b.isolateProfile && t('settings.browserPersonalProfileWarning')}
+          </p>
+        </div>
         <CheckRow
           checked={b.ignoreCertErrors}
           onChange={(on) => patch({ ignoreCertErrors: on })}

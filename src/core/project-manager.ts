@@ -1,7 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { mkdirPrivate } from './private-fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { readProjectScope, type ProjectScopeSummary } from './config'
 
 export interface ProjectMeta {
@@ -19,33 +20,139 @@ interface ProjectsIndex {
 
 const PROJECTS_DIR = path.join(os.homedir(), '.redlog', 'projects')
 const INDEX_PATH = path.join(os.homedir(), '.redlog', 'projects.json')
+const INDEX_BACKUP_PATH = `${INDEX_PATH}.bak`
 
 function ensureDir(dir: string): void {
   if (!fs.existsSync(dir)) mkdirPrivate(dir)
 }
 
-function loadIndex(): ProjectsIndex {
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+}
+
+function projectFolderExists(dir: string): boolean {
   try {
-    return JSON.parse(fs.readFileSync(INDEX_PATH, 'utf-8'))
-  } catch {
-    return { recent: [] }
+    if (fs.statSync(dir).isDirectory()) return true
+    throw new Error('Project path is not a directory')
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
   }
+}
+
+function projectFolders(): string[] {
+  try {
+    return fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => entry.name)
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
+  }
+}
+
+function readIndexBytes(): Buffer | null {
+  try {
+    return fs.readFileSync(INDEX_PATH)
+  } catch (error) {
+    if (isMissing(error)) return null
+    throw error
+  }
+}
+
+function isTimestamp(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
+}
+
+function isProjectMeta(value: unknown): value is ProjectMeta {
+  if (!value || typeof value !== 'object') return false
+  const p = value as Partial<ProjectMeta>
+  return typeof p.id === 'string' && /^[a-z0-9-]+$/.test(p.id)
+    && p.path === path.join(PROJECTS_DIR, p.id)
+    && typeof p.name === 'string' && p.name.trim() !== ''
+    && isTimestamp(p.createdAt) && isTimestamp(p.lastOpened)
+    && (p.dbSize === undefined || (Number.isSafeInteger(p.dbSize) && p.dbSize >= 0))
+}
+
+function parseIndex(bytes: Buffer): ProjectsIndex {
+  let value: { recent?: unknown } | null
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    throw new Error('Project index is invalid')
+  }
+  const recent = value?.recent
+  if (!Array.isArray(recent) || !recent.every(isProjectMeta) || new Set(recent.map((p) => p.id)).size !== recent.length) {
+    throw new Error('Project index is invalid')
+  }
+  return value as ProjectsIndex
+}
+
+function indexFromDisk(bytes: Buffer | null): ProjectsIndex {
+  const index = bytes === null ? { recent: [] } : parseIndex(bytes)
+  if (index.recent.length === 0 && projectFolders().length > 0) {
+    throw new Error('Project index does not list the projects on disk')
+  }
+  return index
+}
+
+function loadIndex(): ProjectsIndex {
+  return indexFromDisk(readIndexBytes())
 }
 
 function saveIndex(index: ProjectsIndex): void {
   ensureDir(path.dirname(INDEX_PATH))
-  fs.writeFileSync(INDEX_PATH, JSON.stringify(index, null, 2), { encoding: 'utf-8', mode: 0o600 })
+  const text = JSON.stringify(index, null, 2)
+  writePrivateFileAtomic(INDEX_PATH, text)
+  try {
+    writePrivateFileAtomic(INDEX_BACKUP_PATH, text)
+  } catch {
+    // The index has already committed. The previous backup is still intact.
+    console.warn('[projects] could not refresh the project index backup')
+  }
+}
+
+function indexRecovery(): { original: Buffer | null; index: ProjectsIndex } | null {
+  try {
+    const original = readIndexBytes()
+    try {
+      indexFromDisk(original)
+      return null
+    } catch { /* Replacing the index requires a matching backup. */ }
+
+    const index = parseIndex(fs.readFileSync(INDEX_BACKUP_PATH))
+    const existing = index.recent.filter((project) => projectFolderExists(project.path))
+    if (index.recent.length > 0 && existing.length === 0) return null
+    // An older backup may miss a project written just before the index failed.
+    // Keep that failure visible rather than restoring an incomplete list.
+    const ids = new Set(existing.map((project) => project.id))
+    if (projectFolders().some((name) => !ids.has(name))) return null
+    return { original, index: { ...index, recent: existing } }
+  } catch {
+    return null
+  }
+}
+
+export function canRestoreProjectIndex(): boolean {
+  return indexRecovery() !== null
+}
+
+export function restoreProjectIndex(): boolean {
+  const recovery = indexRecovery()
+  if (!recovery) return false
+  if (recovery.original !== null) {
+    fs.writeFileSync(`${INDEX_PATH}.damaged-${randomUUID()}`, recovery.original, { flag: 'wx', mode: 0o600, flush: true })
+  }
+  saveIndex(recovery.index)
+  return true
 }
 
 function dirSize(dir: string): number {
   let total = 0
-  try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) total += dirSize(full)
-      else try { total += fs.statSync(full).size } catch { /* skip */ }
-    }
-  } catch { /* skip */ }
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    total += entry.isDirectory() ? dirSize(full) : fs.lstatSync(full).size
+  }
   return total
 }
 
@@ -58,12 +165,14 @@ export function projectsRoot(): string {
 
 export function listProjectEntries(): ProjectMeta[] {
   return loadIndex().recent
-    .filter((p) => fs.existsSync(p.path))
+    .filter((p) => projectFolderExists(p.path))
     .sort((a, b) => b.lastOpened - a.lastOpened)
 }
 
 export function listProjects(): ProjectMeta[] {
-  return listProjectEntries().map((p) => ({ ...p, dbSize: dirSize(p.path) }))
+  return listProjectEntries().map((p) => {
+    try { return { ...p, dbSize: dirSize(p.path) } } catch { return { ...p, dbSize: undefined } }
+  })
 }
 
 /** One scope answer per project id, for the picker's badge (Spec 068). Read
@@ -95,12 +204,9 @@ export function cleanProjectName(name: unknown): string | null {
 export function createProject(rawName: string): ProjectMeta {
   const name = cleanProjectName(rawName)
   if (!name) throw new Error('A project needs a name')
+  const index = loadIndex()
   const id = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 30)}-${Date.now().toString(36)}`
   const projectPath = path.join(PROJECTS_DIR, id)
-
-  ensureDir(projectPath)
-  ensureDir(path.join(projectPath, 'screenshots'))
-
   const now = Date.now()
   const meta: ProjectMeta = {
     id,
@@ -110,9 +216,19 @@ export function createProject(rawName: string): ProjectMeta {
     path: projectPath
   }
 
-  const index = loadIndex()
-  index.recent.unshift(meta)
-  saveIndex(index)
+  ensureDir(PROJECTS_DIR)
+  fs.mkdirSync(projectPath, { mode: 0o700 })
+  const screenshots = path.join(projectPath, 'screenshots')
+  try {
+    mkdirPrivate(screenshots)
+    index.recent.unshift(meta)
+    saveIndex(index)
+  } catch (error) {
+    // Clean up only the empty directories from this attempt.
+    try { fs.rmdirSync(screenshots) } catch { /* keep any files that appeared */ }
+    try { fs.rmdirSync(projectPath) } catch { /* keep any files that appeared */ }
+    throw error
+  }
 
   return meta
 }
@@ -120,7 +236,7 @@ export function createProject(rawName: string): ProjectMeta {
 export function openProject(id: string): ProjectMeta | null {
   const index = loadIndex()
   const project = index.recent.find((p) => p.id === id)
-  if (!project || !fs.existsSync(project.path)) return null
+  if (!project || !projectFolderExists(project.path)) return null
 
   project.lastOpened = Date.now()
   index.recent = [project, ...index.recent.filter((p) => p.id !== id)]
@@ -154,7 +270,7 @@ export function deleteProject(id: string, activeId?: string | null): boolean {
   // Directory first. If rmSync throws (a locked file, permissions) the index
   // entry stays, so the project is still listed and can be deleted again,
   // rather than vanishing from the list while its folder stays on disk.
-  if (fs.existsSync(project.path)) {
+  if (projectFolderExists(project.path)) {
     fs.rmSync(project.path, { recursive: true, force: true })
   }
   index.recent = index.recent.filter((p) => p.id !== id)

@@ -1,0 +1,59 @@
+name: Desktop control review
+
+on:
+  pull_request:
+    paths:
+      - 'src/renderer/src/**'
+      - 'visual/**'
+      - 'package*.json'
+      - '.github/workflows/desktop-visual.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-visual-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  controls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: node node_modules/playwright/cli.js install --only-shell chromium
+      - run: node node_modules/typescript/bin/tsc -p visual/tsconfig.json
+      # The committed images were reviewed on macOS. Compare PR renders on
+      # each host, but never compare screenshots across font rasterizers.
+      - if: runner.os == 'macOS'
+        run: npm run test:visual
+      - if: runner.os != 'macOS'
+        run: npm run test:visual -- --ignore-snapshots
+      - name: Render the base and proposed controls with the same fixtures
+        if: always() && !cancelled()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: npm run visual:compare -- "$BASE_SHA"
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: desktop-controls-${{ matrix.os }}
+          path: |
+            test-results/visual/
+            test-results/visual-comparison/*.png
+            test-results/visual-comparison/index.html
+            visual/baselines/darwin/*.png
+          retention-days: 14
