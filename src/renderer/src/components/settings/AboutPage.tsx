@@ -59,7 +59,6 @@ function sameUpdate(a: UpdateStatus, b: UpdateStatus): boolean {
 }
 
 function UpdateBlock({ t }: { t: T }): JSX.Element {
-  const app = window.redlog.app
   const [read, setRead] = useState<ReadState<UpdateStatus>>(initialRead)
   const [attempt, setAttempt] = useState(0)
   const [pending, setPending] = useState<PendingAction | null>(null)
@@ -67,6 +66,9 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
   const running = useRef<PendingAction | null>(null)
 
   useEffect(() => {
+    // A bridge getter can return a fresh wrapper on each access. Only a
+    // requested retry should restart the subscription and initial read.
+    const app = window.redlog.app
     let live = true
     let pushed = false
     setRead(readStarted)
@@ -84,7 +86,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
       (error) => { if (live && !pushed) setRead(prev => readFailed(prev, describeError(error))) }
     )
     return () => { live = false; off?.() }
-  }, [app, attempt])
+  }, [attempt])
 
   const status = read.value
   if (read.phase === 'failed') {
@@ -127,6 +129,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
   if (showAirgap && !activeUpdate) text = t('update.state.airgap')
   else if (busy && pending.action.id === 'check') text = t('update.state.checking')
 
+  const app = window.redlog.app
   const check = {
     id: 'check', label: status.stage === 'failed' ? t('common.retry') : t('settings.checkUpdate'),
     failureKey: 'update.checkFailed', run: () => app.checkForUpdates()
