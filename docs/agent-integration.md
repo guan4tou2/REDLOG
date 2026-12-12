@@ -252,7 +252,7 @@ The Dashboard's **Launch capture browser** button starts a Chromium-based browse
 | `--user-data-dir=<project>/browser-profile` | Project-local profile, so none of this touches your daily browsing |
 | `--ignore-certificate-errors` | Required for mitmproxy's interception cert |
 
-Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it (`cdpTransport: pipe`), and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it (`cdpTransport`: `pipe`, or `none` when `cdpPort` is `0` and no pipe was opened), and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
 
 Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 
@@ -260,7 +260,7 @@ Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 browser:
   binary: ""                        # blank = auto-detect Chrome/Chromium/Brave/Edge
   proxy: "http://127.0.0.1:8080"    # blank = no proxy flag
-  cdpPort: 9222                     # a Chrome you start yourself, for QuickMarks; 0 = do not read the capture browser
+  cdpPort: 9222                     # a Chrome you start yourself, for QuickMarks; 0 = no pipe to the capture browser and no port read
   isolateProfile: true
   ignoreCertErrors: true
   startUrl: ""
