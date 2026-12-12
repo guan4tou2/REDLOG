@@ -5,6 +5,9 @@ import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
+import StatusBar from '@ui/components/StatusBar'
+import { DashboardIssues } from '@ui/components/DashboardIssues'
+import { raiseIssue } from '@ui/lib/issues'
 import { IconButton } from '@ui/components/IconButton'
 import { Field } from '@ui/components/settings/SettingsShared'
 import { ConfirmDialogContainer, confirmGraded } from '@ui/components/ConfirmDialog'
@@ -18,13 +21,25 @@ import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
-if (view === 'sidebar') {
+if (view === 'sidebar' || view === 'issues') {
   const zero = async () => 0
+  const subscribe = () => () => {}
   Object.assign(window, { redlog: {
-    events: { getCount: zero, onNewBatch: () => () => {} },
-    chain: { length: zero }, loot: { getCount: zero, countIsPartial: async () => false },
-    scope: { getObservationCount: zero, isConfigured: async () => false }
+    events: { getCount: zero, onNewBatch: subscribe },
+    chain: { length: zero, anchors: async () => [] }, loot: { getCount: zero, countIsPartial: async () => false },
+    scope: { getObservationCount: zero, isConfigured: async () => view === 'issues' },
+    project: { active: async () => null },
+    capture: { health: async () => ({ verdict: 'healthy', sources: [] }) },
+    ip: { getStatus: async () => null, onStatus: subscribe },
+    recording: { get: async () => false, onChange: subscribe },
+    overlay: { isVisible: async () => false, onVisibilityChanged: subscribe }
   } })
+}
+if (view === 'issues' && !params.has('empty')) {
+  const zh = params.get('lang') === 'zh-TW'
+  raiseIssue({ id: 'save', tier: 'attention', title: zh ? '儲存失敗' : 'Save failed' })
+  raiseIssue({ id: 'sync', tier: 'pending', title: zh ? '等待同步' : 'Awaiting sync' })
+  if (params.has('extra')) raiseIssue({ id: 'update', tier: 'pending', title: zh ? '有可用更新' : 'Update available' })
 }
 // Synthetic local data only. No clipboard access, updates or external links.
 if (view === 'about') {
@@ -66,6 +81,10 @@ function Preview() {
   const [empty, setEmpty] = useState(view === 'empty')
   if (view === 'sidebar') return <main className="flex h-full">
     <Sidebar active="dashboard" onNavigate={() => {}} />
+  </main>
+  if (view === 'issues') return <main className="flex h-full flex-col">
+    <div className="flex-1 min-h-0 overflow-auto p-pad"><DashboardIssues onNavigate={() => {}} /></div>
+    <StatusBar onDashboard />
   </main>
   if (view === 'frame') return <main className="flex h-full flex-col">
     <header className="h-10 flex items-center px-4">
