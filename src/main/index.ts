@@ -93,7 +93,7 @@ import { setTailerContributionSink, type TailerLike } from '../core/plugins/tail
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit } from './services/browser-launcher'
+import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
@@ -1807,16 +1807,19 @@ app.whenReady().then(() => {
     const result = launchBrowser(browserCfg, projectDir, { trustSpki })
 
     if (result.ok) {
-      setCdpPort(browserCfg.cdpPort)
-      // Start polling the browser for URL changes so every navigation lands in
-      // the timeline as an http_navigation event. Silent no-op once the browser
-      // exits — the poll fails, no event fires.
-      configureCdpMonitor({ identity: open, enabled: true })
+      // Read the browser over its pipe so every navigation lands in the
+      // timeline as an http_navigation event, and its console as browser rows.
+      const pipe = browserPipe()
+      configureCdpMonitor({ identity: open, enabled: true, pipe })
       const event = insertEvent('system', {
         subtype: 'browser_launched',
         binary: result.binary,
         proxy: browserCfg.proxy || null,
-        cdpPort: browserCfg.cdpPort,
+        // #99: how RedLog reads this browser. There is no debugging port, and
+        // with `cdpPort: 0` there is no pipe either -- so say which. A pipe that
+        // was opened but never answers (Chrome and Edge on the operator's own
+        // profile) still reads 'pipe' here; telling those apart needs a reply.
+        cdpTransport: pipe ? 'pipe' : 'none',
         isolatedProfile: browserCfg.isolateProfile,
         pid: result.pid
       }, open)
@@ -1835,7 +1838,18 @@ app.whenReady().then(() => {
   })
 
   // --- CDP ---
-  ipcMain.handle('cdp:getTab', () => getActiveBrowserTab())
+  // The mark form reads a Chrome the operator started with a debugging port
+  // only on the port the project's settings name, read on every call: 0 keeps
+  // RedLog off any port it did not open, and a changed port applies without
+  // a press of "Test connection" first. Taken from the config applied to the
+  // open project, not the file. No project open, no port.
+  function configuredCdpPort(): number {
+    const open = projectRuntime.current()
+    const applied = configApplier.applied()
+    if (!open || !applied || applied.generation !== open.generation) return 0
+    return { ...DEFAULT_BROWSER, ...(applied.input.config.browser ?? {}) }.cdpPort
+  }
+  ipcMain.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
   ipcMain.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
 
   // --- Config Profile Export/Import ---

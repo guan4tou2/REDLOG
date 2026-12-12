@@ -261,15 +261,6 @@ export default function BrowserPanel({
           label={t('settings.browserIgnoreCert')}
         />
         <Field label={t('settings.browserProxy')} value={b.proxy} onChange={(v) => patch({ proxy: v })} />
-        <NumberField
-          label={t('settings.cdpPort')}
-          value={b.cdpPort}
-          min={1}
-          max={65535}
-          onCommit={(n) => patch({ cdpPort: n })}
-          invalid={t('settings.numberInvalidRange', { min: 1, max: 65535 })}
-          pending={t('settings.numberPending')}
-        />
       </FieldGroup>
     </>
   )

@@ -126,7 +126,16 @@ export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustS
       ? `--proxy-bypass-list=<-loopback>;*.${OFFLINE_SUFFIX}`
       : '--proxy-bypass-list=<-loopback>')
   }
-  if (cfg.cdpPort > 0) args.push(`--remote-debugging-port=${cfg.cdpPort}`)
+  // #99: the protocol runs over the pipe on fds 3 and 4 (spawned below), not a
+  // TCP port. A port has no authentication, so any local program could drive
+  // a browser logged in to the target; a fixed one also let another Chrome on
+  // it be mistaken for this one. The port number is no longer passed: it is
+  // for reading a Chrome the operator started themselves. Zero still means
+  // what it always did here, that RedLog does not read this browser at all,
+  // so an operator who turned that off is not turned back on. Someone who
+  // wants a port on this browser too can add one in extraArgs; Chrome serves
+  // both.
+  if (cfg.cdpPort > 0) args.push(PIPE_FLAG)
   if (cfg.isolateProfile) {
     args.push(`--user-data-dir=${profileDir}`)
     args.push('--no-first-run', '--no-default-browser-check')
@@ -147,7 +156,20 @@ export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustS
   return args.filter(Boolean)
 }
 
+const PIPE_FLAG = '--remote-debugging-pipe'
+
 let child: ChildProcess | null = null
+let childHasPipe = false
+
+/** The running capture browser's protocol pipe, or null. The shape is the
+ *  connector's `CdpPipe`, restated rather than imported so the launcher does
+ *  not become an importer of the capture-browser extension. */
+export function browserPipe(): { input: NodeJS.WritableStream; output: NodeJS.ReadableStream } | null {
+  if (!isBrowserRunning() || !childHasPipe) return null
+  const input = child?.stdio[3] as NodeJS.WritableStream | null | undefined
+  const output = child?.stdio[4] as NodeJS.ReadableStream | null | undefined
+  return input && output ? { input, output } : null
+}
 
 // The launcher already learned the browser was gone -- `child.on('exit')` --
 // and told nobody. So closing the window yourself left the title-bar control
@@ -202,7 +224,10 @@ export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { tr
   const args = buildArgs(cfg, profileDir, opts)
 
   try {
-    child = spawn(binary, args, { detached: true, stdio: 'ignore' })
+    // fds 3 and 4 are the --remote-debugging-pipe. Chrome exits when they
+    // close, so a RedLog that dies takes its capture browser with it.
+    childHasPipe = args.includes(PIPE_FLAG)
+    child = spawn(binary, args, { detached: true, stdio: childHasPipe ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore' })
     child.unref()
     child.on('exit', () => { child = null; announceExit() })
     return { ok: true, pid: child.pid, binary, args, profileDir }

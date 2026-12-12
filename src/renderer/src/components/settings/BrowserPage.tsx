@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { RuntimePreparation } from '../CapturePreparation'
 import { HttpCaptureStep } from '../HttpCaptureStep'
 import { DEFAULT_CDP_PORT } from '../../lib/defaults'
-import { FieldGroup, type ConfigState } from './SettingsShared'
+import { FieldGroup, NumberField, type ConfigState } from './SettingsShared'
+import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
 import BrowserPanel from './BrowserPanel'
 import { useReadState } from '../../lib/readState'
 import { SetupAndTeardown } from './ManualStepList'
@@ -70,6 +71,19 @@ export default function BrowserPage({
           </details>}
         </>} />
       <FieldGroup title={t('settings.cdp')}>
+        {/* #99: the port of a Chrome the operator starts themselves. RedLog's
+            capture browser is read over a pipe and never opens it, so it sits
+            here, with the command that opens it, not among that browser's
+            settings. */}
+        <NumberField
+          label={t('settings.cdpPort')}
+          value={port}
+          min={1}
+          max={65535}
+          onCommit={(n) => setConfig({ ...config, browser: { ...DEFAULT_BROWSER, ...config.browser, cdpPort: n } })}
+          invalid={t('settings.numberInvalidRange', { min: 1, max: 65535 })}
+          pending={t('settings.numberPending')}
+        />
         <p className="text-xs text-redlog-text-faint mb-2">
           {t('settings.cdpHint', { command: chromeCommand, port })}
         </p>
