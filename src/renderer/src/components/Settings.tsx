@@ -1,9 +1,10 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import AboutPage from './settings/AboutPage'
 import { useI18n } from '../i18n'
 import { registerPendingSave } from '../lib/pendingSaves'
 import { dismissToast, toast } from './Toast'
+import { StagedLoading } from './Feedback'
 import type { ConfigState, HookInfo } from './settings/SettingsShared'
 import { isWindows } from './settings/SettingsShared'
 import WslPanel from './WslPanel'
@@ -21,7 +22,8 @@ import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
 import RetentionPage from './settings/RetentionPage'
 import DeliveryRulesGroup from './settings/DeliveryRulesGroup'
-import { searchSettings } from '../lib/settingsSearch'
+import { searchSettings, type SettingsHit } from '../lib/settingsSearch'
+import { isComposing } from '../lib/ime'
 import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatchOp, type ConfigSaveResult } from '../../../core/config-patch'
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
@@ -30,7 +32,7 @@ export type SettingsPage =
   | 'scope' | 'network' | 'loot' | 'retention'
   | 'general' | 'hud' | 'plugins' | 'about'
 
-type HomeBadge = 'local' | 'project' | 'perProject'
+type HomeBadge = 'local' | 'project' | 'perProject' | 'mixed'
 interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
 
 /** The settings home: blocks of one-line rows, each the page's own name (the
@@ -44,10 +46,9 @@ const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeR
   { key: 'capture', rows: [
     { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'agents', label: 'settings.pageAgents', badge: 'perProject' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
   ] },
-  // What is stored in this project's own file. Retention is: it sat under
-  // "other" with no scope beside it.
+  // Project settings and adjacent retention and privacy controls.
   { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'loot', label: 'settings.pageLoot', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'project' }
+    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'loot', label: 'settings.pageLoot', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
   ] },
   // What belongs to this machine whichever project is open, the version last.
   { key: 'machine', rows: [
@@ -112,8 +113,9 @@ function SettingsHomeRow({ row, title, value, onOpen, t }: {
   return (
     <button
       data-settings-page={row.id}
+      data-settings-entry={`${row.id}:${row.label}`}
       onClick={onOpen}
-      className="w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-white/[0.03] first:rounded-t-lg last:rounded-b-lg"
+      className={`w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-white/[0.03] first:rounded-t-lg last:rounded-b-lg ${FIELD_FOCUS_RING}`}
     >
       <span className="flex-1 min-w-0 flex items-center gap-2">
         <span data-testid={`settings-home-title-${row.id}`} className="text-sm font-medium text-redlog-text truncate" title={title}>{title}</span>
@@ -122,6 +124,23 @@ function SettingsHomeRow({ row, title, value, onOpen, t }: {
       {value && <span data-testid={`settings-home-value-${row.id}`} className={`shrink-0 text-xs tabular-nums ${value.attention ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{value.text}</span>}
       <span aria-hidden="true" className="shrink-0 text-xs text-redlog-text-dim">›</span>
     </button>
+  )
+}
+
+function SettingsSkeleton({ home }: { home: boolean }): JSX.Element {
+  return (
+    <div className="p-pad space-y-4">
+      <div className={`rounded bg-redlog-elevated ${home ? 'h-7 w-24' : 'h-8 w-48 max-w-full'}`} />
+      {home && <div className="h-10 rounded bg-redlog-elevated" />}
+      {(home ? HOME_SECTIONS.map((section) => section.rows.length) : [3]).map((rows, index) => (
+        <div key={index} className="space-y-1">
+          <div className="h-4 w-24 rounded bg-redlog-elevated" />
+          <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border-subtle bg-redlog-surface">
+            {Array.from({ length: rows }, (_, i) => <div key={i} className="h-10" />)}
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -175,10 +194,16 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
   }
 }
 
-/** What Settings had not managed to save when it was left. Kept until a save
- *  of it succeeds, so leaving after a failed save and coming back shows the
- *  operator's edit again instead of the file. */
-let unsavedDraft: { projectId: string | undefined; baseline: ConfigState; draft: ConfigState } | null = null
+interface SaveConflict { config: ConfigState; paths: ConfigPatchOp['path'][] }
+interface ParkedDraft {
+  work: Promise<boolean> | null
+  recover: () => { baseline: ConfigState; draft: ConfigState; conflict: SaveConflict | null }
+  unregister: () => void
+}
+
+// A detached form can still be saving. Keep its flusher and draft with the
+// owning project until the write succeeds or that project's form takes over.
+const parkedDrafts = new Map<string | undefined, ParkedDraft>()
 
 const stripBase = (op: ConfigPatchOp): ConfigPatchOp => {
   const { base: _base, baseAbsent: _absent, ...rest } = op
@@ -188,6 +213,10 @@ const stripBase = (op: ConfigPatchOp): ConfigPatchOp => {
 const pinTo = (source: unknown, path: ConfigPatchOp['path']): ConfigPatchOp => {
   const value = valueAtPath(source, path)
   return value === undefined ? { path, unset: true } : { path, value }
+}
+const cancelTimer = (timer: { current: ReturnType<typeof setTimeout> | null }): void => {
+  if (timer.current !== null) clearTimeout(timer.current)
+  timer.current = null
 }
 
 /** A link to one capture source is written `settings/captureControl?source=<id>`
@@ -201,23 +230,21 @@ function pageOfSource(page: SettingsPage, sourceId?: string | null): SettingsPag
 /** `request` is the page a link asked for (lib/navigation.ts). A new object
  *  per request, so asking again for the same page switches back to it. */
 export default function Settings({ request = null }: { request?: { page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null } = {}): JSX.Element {
-  // Two copies of the config. `baseline` is the file as this page last saw
-  // it; `config` (and `draft`, the same value readable outside a render) is
-  // what the operator sees and edits. A save sends the difference, each field
-  // with its baseline value, so main writes only what was changed here and
-  // refuses — rather than overwrites — a field someone else changed meanwhile.
+  // The form edits the draft. Each patch uses the baseline for conflict
+  // checks, while the home summary reads the latest confirmed config.
   const [config, setConfigState] = useState<ConfigState | null>(null)
+  const [confirmed, setConfirmed] = useState<ConfigState | null>(null)
   const baseline = useRef<ConfigState | null>(null)
   const draft = useRef<ConfigState | null>(null)
-  const setConfig = useCallback((next: ConfigState): void => { draft.current = next; setConfigState(next) }, [])
-  const adopt = (nextBaseline: ConfigState, nextDraft: ConfigState): void => {
+  const adopt = (fresh: ConfigState, nextBaseline: ConfigState, nextDraft: ConfigState): void => {
     baseline.current = nextBaseline
     draft.current = nextDraft
+    setConfirmed(fresh)
     setConfigState(nextDraft)
   }
   const unsaved = (): ConfigPatchOp[] => (baseline.current && draft.current ? diffConfig(baseline.current, draft.current) : [])
-  // The file as it was when the last save was refused for a conflict.
-  const conflictAt = useRef<ConfigState | null>(null)
+  const conflictAt = useRef<SaveConflict | null>(null)
+  const failed = useRef(false)
   // `null` is the home list. Settings is one column: a list of pages, and a
   // page opened from it with a way back (#590) — no second sidebar. A link that
   // names a page (`request`) lands on that page directly.
@@ -233,30 +260,60 @@ export default function Settings({ request = null }: { request?: { page: Setting
   // The capture source (health id) the Capture sources page should land on:
   // from a dashboard warning (`request.sourceId`) or from a plugin's detail.
   const [captureFocus, setCaptureFocus] = useState<string | null>(request?.sourceId ?? null)
+  const [pageQuery, setPageQuery] = useState('')
+  const [findText, setFindText] = useState<SettingsHit | null>(null)
+  const pane = useRef<HTMLDivElement | null>(null)
+  const pageHeading = useRef<HTMLHeadingElement | null>(null)
+  const homeSearch = useRef<HTMLInputElement | null>(null)
+  const homeOrigin = useRef<{ entry: string; scrollTop: number } | null>(null)
+  const returnedHome = useRef(false)
+  const openHomePage = (page: SettingsPage, key: string, hit?: SettingsHit): void => {
+    homeOrigin.current = { entry: `${page}:${key}`, scrollTop: pane.current?.scrollTop ?? 0 }
+    setFindText(hit ?? null)
+    setTab(page)
+  }
   useEffect(() => {
     if (!request) return
     setTab(pageOfSource(request.page, request.sourceId))
     setCaptureFocus(request.sourceId ?? null)
+    setFindText(null)
   }, [request])
-  const [pageQuery, setPageQuery] = useState('')
-  // The setting a search result points at: after its page renders, the text is
-  // scrolled into view and marked briefly.
-  const [findText, setFindText] = useState<{ key: string; text: string } | null>(null)
-  const pane = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (pane.current) pane.current.scrollTop = 0
+  useLayoutEffect(() => {
+    const root = pane.current
+    if (!root) return
+    const origin = homeOrigin.current
+    if (tab === null) {
+      const row = origin && root.querySelector<HTMLElement>(`[data-settings-entry="${origin.entry}"]`)
+      const target = row ?? homeSearch.current
+      if (origin || returnedHome.current) target?.focus({ preventScroll: true })
+      root.scrollTop = row && origin ? origin.scrollTop : 0
+      homeOrigin.current = null
+      returnedHome.current = false
+    } else {
+      root.scrollTop = 0
+      if (origin) pageHeading.current?.focus({ preventScroll: true })
+    }
   }, [tab])
   useEffect(() => {
-    if (!findText || !pane.current) return
+    if (!findText || findText.page !== tab || !pane.current) return
     const root = pane.current
     const locate = (): boolean => {
-      const els = Array.from(root.querySelectorAll<HTMLElement>('h3, label, p, span, button'))
+      const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, [title]'))
       const el = root.querySelector<HTMLElement>(`[data-settings-key="${findText.key}"]`)
+        ?? els.find((e) => e.textContent?.trim() === findText.text || e.title === findText.text)
         ?? els.find((e) => e.textContent?.includes(findText.text))
       if (!el) return false
-      el.scrollIntoView?.({ block: 'center' })
-      el.classList.add('ring-1', 'ring-redlog-accent', 'rounded')
-      setTimeout(() => el.classList.remove('ring-1', 'ring-redlog-accent', 'rounded'), 1600)
+      // A delayed match may arrive after the operator already moved on.
+      if (document.activeElement === pageHeading.current) {
+        const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, [tabindex]')
+        const target = control?.matches(':disabled') ? el : control ?? el
+        if (target === el && !el.hasAttribute('tabindex') && el.tabIndex < 0) el.tabIndex = -1
+        target.focus({ preventScroll: true })
+        el.scrollIntoView?.({ block: 'nearest' })
+      }
+      const highlight = ['ring-1', 'ring-redlog-accent', 'rounded'].filter((name) => !el.classList.contains(name))
+      el.classList.add(...highlight)
+      setTimeout(() => el.classList.remove(...highlight), 1600)
       setFindText(null)
       return true
     }
@@ -266,9 +323,6 @@ export default function Settings({ request = null }: { request?: { page: Setting
     observer.observe(root, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [findText, tab])
-  // Three states, not one flag. The bar used to show only "saved", so a write
-  // in flight and a write that had failed both looked like nothing had
-  // happened.
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [hooks, setHooks] = useState<HookInfo[]>([])
   const { t } = useI18n()
@@ -283,6 +337,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
   // without a manual "save & apply" click. Debounced 350ms so text-input typing
   // coalesces into a single write instead of one per keystroke.
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const live = useRef(true)
   const inFlight = useRef<Promise<boolean> | null>(null)
 
@@ -290,31 +345,48 @@ export default function Settings({ request = null }: { request?: { page: Setting
   // rejection was not handled, so nothing ever said the settings could not be
   // read or offered to try again (#223).
   const [loadFailed, setLoadFailed] = useState(false)
+  const readGeneration = useRef(0)
   const loadConfig = (): void => {
     setLoadFailed(false)
-    window.redlog.config.get()
-      .then((c) => {
-        if (!live.current) return
-        const fresh = c as ConfigState
-        // An edit that never saved comes back onto the file as it is now, and
-        // the autosave below tries it again.
-        const kept = unsavedDraft && unsavedDraft.projectId === fresh.engagement?.id ? unsavedDraft : null
-        unsavedDraft = null
-        if (kept) { const r = rebaseDraft(kept.baseline, kept.draft, fresh); adopt(r.baseline, r.draft) }
-        else adopt(fresh, fresh)
-      })
-      .catch(() => { if (live.current) setLoadFailed(true) })
+    const generation = ++readGeneration.current
+    const isCurrent = (): boolean => live.current && generation === readGeneration.current
+    void (async () => {
+      let fresh = await window.redlog.config.get() as ConfigState
+      if (!isCurrent()) return
+      let kept = parkedDrafts.get(fresh.engagement?.id)
+      while (kept?.work) {
+        await kept.work
+        if (!isCurrent()) return
+        fresh = await window.redlog.config.get() as ConfigState
+        if (!isCurrent()) return
+        kept = parkedDrafts.get(fresh.engagement?.id)
+      }
+      if (!kept) { adopt(fresh, fresh, fresh); return }
+      const previous = kept.recover()
+      const r = rebaseDraft(previous.baseline, previous.draft, fresh)
+      adopt(fresh, r.baseline, r.draft)
+      conflictAt.current = previous.conflict
+      failed.current = true
+      setSaveState('failed')
+      kept.unregister()
+      parkedDrafts.delete(fresh.engagement?.id)
+      dismissToast(`settings-save:${fresh.engagement?.id}`)
+    })().catch(() => { if (isCurrent()) setLoadFailed(true) })
   }
 
   const writeConfig = useCallback(async (): Promise<boolean> => {
     // One write at a time, each computed against the baseline the one before
     // it left.
     while (inFlight.current) await inFlight.current
+    if (conflictAt.current) return false
     const base = baseline.current
     const sent = draft.current
     if (!base || !sent) return true
     const ops = diffConfig(base, sent)
-    if (ops.length === 0) return true
+    if (ops.length === 0) {
+      if (live.current && savedTimer.current === null) setSaveState('idle')
+      return true
+    }
     // The project this form was loaded from. `engagement.id` is the project
     // id — main treats it as the durable attribution boundary — so passing it
     // back lets main refuse a write aimed at a project the operator has since
@@ -322,7 +394,22 @@ export default function Settings({ request = null }: { request?: { page: Setting
     // engagement.
     const projectId = sent.engagement?.id
     const failureKey = `settings-save:${projectId}`
+    cancelTimer(saveTimer)
+    cancelTimer(savedTimer)
     if (live.current) setSaveState('saving')
+    const showFailure = (): boolean => {
+      failed.current = unsaved().length > 0
+      if (!failed.current) {
+        dismissToast(failureKey)
+        const fresh = conflictAt.current?.config
+        if (live.current && fresh) adopt(fresh, fresh, fresh)
+        conflictAt.current = null
+        if (live.current) setSaveState('idle')
+        return false
+      }
+      if (live.current && (conflictAt.current || saveTimer.current === null)) setSaveState('failed')
+      return true
+    }
     const write = (async (): Promise<boolean> => {
       let res: ConfigSaveResult
       try {
@@ -330,21 +417,23 @@ export default function Settings({ request = null }: { request?: { page: Setting
       } catch {
         // Nothing is put back: the draft is still the draft until a save of
         // it succeeds.
-        if (live.current) setSaveState('failed')
-        toast(t('toast.saveFailed'), { type: 'error', key: failureKey })
+        if (showFailure() && !live.current) toast(t('toast.saveFailed'), { type: 'error', key: failureKey })
+        return false
+      }
+      if (!res.ok) {
+        if (res.reason === 'conflict') {
+          const config = res.config as ConfigState
+          conflictAt.current = { config, paths: res.conflicts.map((conflict) => conflict.path) }
+          cancelTimer(saveTimer)
+          if (live.current) setConfirmed(config)
+        }
+        if (showFailure() && !live.current) toast(t('toast.saveFailed'), { type: 'error', key: failureKey })
         return false
       }
       window.dispatchEvent(new CustomEvent('redlog:config-saved', { detail: { source: 'settings' } }))
-      if (!res.ok) {
-        if (res.reason === 'conflict') {
-          conflictAt.current = res.config as ConfigState
-          toast(t('toast.saveConflict'), { type: 'error', key: failureKey })
-        }
-        if (live.current) setSaveState('failed')
-        return false
-      }
       dismissToast(failureKey)
       conflictAt.current = null
+      failed.current = false
       // Main's file is the new baseline. Edits made while this write was on
       // its way are carried onto it; the ones that were not part of this
       // write keep their old baseline value, so a change someone else made to
@@ -356,9 +445,14 @@ export default function Settings({ request = null }: { request?: { page: Setting
       const nextDraft = applyConfigPatch(fresh, later.map(stripBase)).config
       const nextBaseline = applyConfigPatch(fresh, later.filter((op) => !written.has(JSON.stringify(op.path))).map((op) => pinTo(base, op.path))).config
       if (live.current) {
-        adopt(nextBaseline, nextDraft)
-        setSaveState('saved')
-        setTimeout(() => { if (live.current) setSaveState('idle') }, 1500)
+        adopt(fresh, nextBaseline, nextDraft)
+        if (unsaved().length === 0) {
+          setSaveState('saved')
+          savedTimer.current = setTimeout(() => {
+            savedTimer.current = null
+            setSaveState((state) => state === 'saved' ? 'idle' : state)
+          }, 1500)
+        }
       } else {
         baseline.current = nextBaseline
         draft.current = nextDraft
@@ -370,36 +464,65 @@ export default function Settings({ request = null }: { request?: { page: Setting
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Retry. After a conflict it is the operator choosing their value: the
-  // fields they changed are written over what is there now.
-  const retry = (): void => {
-    const disk = conflictAt.current
-    if (disk && baseline.current && draft.current) {
-      baseline.current = applyConfigPatch(baseline.current, unsaved().map((op) => pinTo(disk, op.path))).config
+  // Schedule only edits. Updating the form from a save response must not
+  // schedule an extra attempt that could silently retry a later failure.
+  const scheduleSave = (): void => {
+    cancelTimer(saveTimer)
+    cancelTimer(savedTimer)
+    if (!inFlight.current && unsaved().length === 0) {
+      setSaveState('idle')
+      dismissToast(`settings-save:${draft.current?.engagement?.id}`)
+      if (conflictAt.current) {
+        const fresh = confirmed ?? conflictAt.current.config
+        adopt(fresh, fresh, fresh)
+      }
       conflictAt.current = null
+      failed.current = false
+      return
     }
-    void writeConfig()
+    if (conflictAt.current) return
+    setSaveState('saving')
+    saveTimer.current = setTimeout(() => { saveTimer.current = null; void writeConfig() }, 350)
+  }
+  const setConfig = (next: ConfigState): void => {
+    draft.current = next
+    setConfigState(next)
+    scheduleSave()
   }
 
-  useEffect(() => {
-    if (!config) return
-    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null }
-    // A config read from main, or put back after a save, is not an edit.
-    if (unsaved().length === 0) return
-    saveTimer.current = setTimeout(() => { saveTimer.current = null; void writeConfig() }, 350)
-    return () => { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null } }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config])
+  const resolveConflict = (keepDraft: boolean): void => {
+    const conflict = conflictAt.current
+    if (!conflict || !baseline.current || !draft.current) return
+    const fresh = confirmed ?? conflict.config
+    // A choice covers the fields in this conflict. Changes to other fields
+    // still use their original baseline and can raise a separate conflict.
+    const pins = conflict.paths.map((path) => pinTo(keepDraft ? conflict.config : fresh, path))
+    const base = applyConfigPatch(baseline.current, pins).config
+    const next = keepDraft ? draft.current : applyConfigPatch(draft.current, pins).config
+    const rebased = rebaseDraft(base, next, fresh)
+    adopt(fresh, rebased.baseline, rebased.draft)
+    conflictAt.current = null
+    if (unsaved().length > 0) void writeConfig()
+    else scheduleSave()
+  }
 
   // Another page or view saved (Targets ▸ Add to scope, the capture card).
   // Take what it wrote, and keep this page's own unsaved edits on top.
   useEffect(() => {
+    let latest = 0
     const onOutsideSave = (e: Event): void => {
       if ((e as CustomEvent<{ source?: string } | undefined>).detail?.source === 'settings') return
+      const request = ++latest
+      const base = baseline.current
+      if (!base) return
       window.redlog.config.get().then((raw) => {
-        if (!live.current || !baseline.current || !draft.current) return
-        const r = rebaseDraft(baseline.current, draft.current, raw as ConfigState)
-        adopt(r.baseline, r.draft)
+        if (!live.current || request !== latest || baseline.current !== base || !draft.current) return
+        const fresh = raw as ConfigState
+        // A late notification can read the next project while the current
+        // form is still mounted. Never transfer this draft to its identity.
+        if (fresh.engagement?.id !== base.engagement?.id) return
+        const r = rebaseDraft(base, draft.current, fresh)
+        adopt(fresh, r.baseline, r.draft)
       }).catch(() => {})
     }
     window.addEventListener('redlog:config-saved', onOutsideSave)
@@ -407,42 +530,53 @@ export default function Settings({ request = null }: { request?: { page: Setting
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Settings is unmounted by navigating away — App renders it as
-  // `view === 'settings' && <Settings/>`. A change made within 350ms of
-  // leaving is flushed rather than dropped: the IPC completes in main whether
-  // or not this component is still on screen. Until a save of it succeeds the
-  // edit is also kept for the next time Settings opens.
-  //
-  // `live` is re-armed in setup: React.StrictMode mounts, cleans up and mounts
-  // again in development, and a ref that only ever went false left the form
-  // unable to show any save state after the first cleanup (#223).
+  const flushDraft = async (): Promise<boolean> => {
+    cancelTimer(saveTimer)
+    while (inFlight.current || unsaved().length > 0) {
+      if (!(await writeConfig())) return unsaved().length === 0
+    }
+    return true
+  }
+
+  // Keep the detached flusher registered for a project close immediately
+  // after leaving Settings. An in-flight write can make a reverted draft
+  // dirty again when it lands, so wait for it even when the current diff is empty.
   useEffect(() => {
     live.current = true
+    const unregister = registerPendingSave(flushDraft)
     return () => {
       live.current = false
-      if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null }
+      unregister()
+      cancelTimer(saveTimer)
+      cancelTimer(savedTimer)
       const b = baseline.current
       const d = draft.current
-      if (!b || !d || diffConfig(b, d).length === 0) return
-      const kept = { projectId: d.engagement?.id, baseline: b, draft: d }
-      unsavedDraft = kept
-      void writeConfig().then((ok) => { if (ok && unsavedDraft === kept) unsavedDraft = null })
+      if (!b || !d || (!inFlight.current && unsaved().length === 0)) return
+      const projectId = d.engagement?.id
+      const flush = (): Promise<boolean> => {
+        if (kept.work) return kept.work
+        kept.work = flushDraft().then((ok) => {
+          if (ok) {
+            if (parkedDrafts.get(projectId) === kept) parkedDrafts.delete(projectId)
+            kept.unregister()
+          }
+          return ok
+        }).finally(() => { kept.work = null })
+        return kept.work
+      }
+      const kept: ParkedDraft = {
+        work: null,
+        recover: () => ({ baseline: baseline.current ?? b, draft: draft.current ?? d, conflict: conflictAt.current }),
+        unregister: registerPendingSave(flush, projectId)
+      }
+      parkedDrafts.set(projectId, kept)
+      if (inFlight.current || !failed.current) void flush()
+      else toast(t('toast.saveFailed'), { type: 'error', key: `settings-save:${projectId}` })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Closing the project must not outrun this form (#223): App flushes every
-  // registered save before it calls project.close(), and stops if one fails.
-  useEffect(() => registerPendingSave(async () => {
-    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null }
-    // A write already on its way is waited for; whatever it did not save is
-    // still in the draft, and is tried once more here.
-    if (inFlight.current) await inFlight.current
-    return unsaved().length > 0 ? writeConfig() : true
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [])
-
-  if (!config) {
+  if (!config || !confirmed) {
     return loadFailed ? (
       <div data-testid="settings-load-failed" role="status" className="p-4 text-xs space-y-2">
         <p className="font-semibold text-redlog-text">{t('settings.loadFailedTitle')}</p>
@@ -451,28 +585,75 @@ export default function Settings({ request = null }: { request?: { page: Setting
           onClick={loadConfig}
         >{t('common.retry')}</Button>
       </div>
-    ) : <div className="p-4 text-redlog-text-dim">{t('settings.loading')}</div>
+    ) : <StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton home={tab === null} />} />
   }
 
   const q = pageQuery.trim().toLowerCase()
   const pageLabel = new Map(HOME_SECTIONS.flatMap(section => section.rows.map(row => [row.id, t(row.label)] as const)))
-  const hits = searchSettings(pageQuery, t, 30, window.redlog.platform)
+  const hits = tab === null ? searchSettings(pageQuery, t, undefined, window.redlog.platform) : []
   // Page-name matches and field matches share one result list.
   const matchedPages = HOME_SECTIONS.flatMap(section => section.rows)
-    .filter(row => q && pageLabel.get(row.id)?.toLowerCase().includes(q))
+    .filter(row => tab === null && q && pageLabel.get(row.id)?.toLowerCase().includes(q))
   for (const row of matchedPages) {
     if (!hits.some(hit => hit.page === row.id)) hits.push({ page: row.id, key: row.label, text: pageLabel.get(row.id)! })
   }
 
+  const onSearchKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (isComposing(e) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.key === 'Escape' && pageQuery) {
+      e.preventDefault()
+      e.stopPropagation()
+      setPageQuery('')
+      homeSearch.current?.focus()
+      return
+    }
+    if (!hits.length || !['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return
+    const rows = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-settings-entry]'))
+    if (e.key === 'Enter') {
+      if (e.target === homeSearch.current) { e.preventDefault(); rows[0]?.click() }
+      return
+    }
+    const at = rows.indexOf(e.target as HTMLButtonElement)
+    const next = e.key === 'ArrowDown' ? at + 1 : at < 0 ? rows.length - 1 : at - 1
+    e.preventDefault()
+    const destination = rows[next] ?? homeSearch.current
+    destination?.focus()
+  }
+
+  const back = (): void => {
+    if (tab === 'plugins' && pluginDetail !== null) { setPluginDetail(null); return }
+    returnedHome.current = true
+    setFindText(null)
+    setTab(null)
+  }
+
+  const onDetailKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.defaultPrevented || isComposing(e) || e.ctrlKey || e.shiftKey) return
+    const keyboardBack = window.redlog.platform === 'darwin'
+      ? e.metaKey && e.key === '[' : e.altKey && e.key === 'ArrowLeft'
+    const escape = e.key === 'Escape' && !e.altKey && !e.metaKey
+    if (!(escape || (keyboardBack && homeOrigin.current))) return
+    e.preventDefault()
+    e.stopPropagation()
+    const details = (e.target as HTMLElement).closest('details[open]')
+    if (escape && details instanceof HTMLDetailsElement) {
+      details.open = false
+      details.querySelector('summary')?.focus()
+      return
+    }
+    back()
+  }
+
   return (
-    <div className="relative flex flex-col h-full">
-      {/* Content scrolls; its bottom padding leaves room for the save bar, so
-          the last field can be scrolled clear of it. */}
-      <div ref={pane} data-testid="settings-content" data-page={tab ?? 'home'} className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad pb-12 space-y-4 [overflow-wrap:anywhere]">
+    <div className="flex flex-col h-full">
+      <div ref={pane} data-testid="settings-content" data-page={tab ?? 'home'}
+        onKeyDown={tab === 'general' || tab === 'about' ? onDetailKey : undefined}
+        className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad space-y-4 [overflow-wrap:anywhere]">
         {tab === null ? (
-          <div className="space-y-4" data-testid="settings-home">
+          <div className="space-y-4" data-testid="settings-home" onKeyDown={onSearchKey}>
             <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.settings')}</h1>
             <input
+              ref={homeSearch}
               value={pageQuery}
               onChange={(e) => setPageQuery(e.target.value)}
               placeholder={t('settings.searchSettings')}
@@ -480,7 +661,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
               className={`w-full px-3 py-2 bg-redlog-elevated border border-redlog-border rounded text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent/60 ${FIELD_FOCUS_RING}`}
             />
             {q !== '' && hits.length === 0 && (
-              <p className="py-4 text-xs text-redlog-text-faint text-center">
+              <p role="status" className="py-4 text-xs text-redlog-text-faint text-center">
                 {t('settings.noSettingMatches', { query: pageQuery })}
               </p>
             )}
@@ -495,8 +676,8 @@ export default function Settings({ request = null }: { request?: { page: Setting
                       {rows.map((row) => (
                         <SettingsHomeRow key={row.id} row={row} t={t}
                           title={pageLabel.get(row.id) ?? row.id}
-                          value={homeValue(row.id, config, homeCounts, window.redlog.platform, t)}
-                          onOpen={() => setTab(row.id)} />
+                          value={homeValue(row.id, confirmed, homeCounts, window.redlog.platform, t)}
+                          onOpen={() => openHomePage(row.id, row.label)} />
                       ))}
                     </div>
                   </section>
@@ -509,11 +690,12 @@ export default function Settings({ request = null }: { request?: { page: Setting
                 <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border-subtle bg-redlog-surface">
                   {hits.map((h) => (
                     <button
-                      key={`${h.page}:${h.text}`}
-                      onClick={() => { setTab(h.page); setFindText({ key: h.key, text: h.text }) }}
-                      className="w-full text-left px-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03]"
+                      key={`${h.page}:${h.key}`}
+                      data-settings-entry={`${h.page}:${h.key}`}
+                      onClick={() => openHomePage(h.page, h.key, h)}
+                      className={`w-full text-left px-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] ${FIELD_FOCUS_RING}`}
                     >
-                      <span className="block truncate" title={h.text}>{h.text}</span>
+                      <span className="block [overflow-wrap:anywhere]">{h.text}</span>
                       <span className="block text-redlog-text-faint">{pageLabel.get(h.page)}</span>
                     </button>
                   ))}
@@ -523,11 +705,10 @@ export default function Settings({ request = null }: { request?: { page: Setting
           </div>
         ) : (
           <div className="flex items-center gap-3 pb-1">
-            <Button size="compact" level="quiet" data-testid="settings-back"
-              onClick={() => { if (tab === 'plugins' && pluginDetail !== null) setPluginDetail(null); else setTab(null) }}>
+            <Button size="compact" level="quiet" data-testid="settings-back" onClick={back}>
               ← {tab === 'plugins' && pluginDetail !== null ? t('plugins.back') : t('nav.backTo', { view: t('sidebar.settings') })}
             </Button>
-            <h2 className="text-sm font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
+            <h2 ref={pageHeading} tabIndex={-1} className="text-sm font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
           </div>
         )}
         {tab === 'general' && <GeneralPage />}
@@ -561,24 +742,21 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'about' && <AboutPage t={t} />}
       </div>
 
-      {/* The bar exists only while it has something to say: a write in
-          flight, one that landed, one that failed. It floats over the bottom
-          of the page rather than taking a row from the column, so the pane
-          does not shrink — and the page does not jump — when it appears. */}
-      {saveState !== 'idle' && <div data-testid="settings-save-bar" className="absolute inset-x-0 bottom-0 px-4 py-2 border-t border-redlog-border bg-redlog-surface flex flex-wrap items-center gap-x-3">
-        <span
+      {saveState !== 'idle' && <div data-testid="settings-save-bar" className="shrink-0 min-w-0 px-pad py-2 border-t border-redlog-border bg-redlog-surface">
+        <div
           data-testid={`settings-save-${saveState}`}
-          role="status"
-          className={`text-xs ${saveState === 'failed' ? 'text-red-400' : saveState === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'}`}
+          className="flex flex-wrap items-center gap-x-3 gap-y-1"
         >
-          {t(`settings.save.${saveState}`)}
-          {saveState === 'failed' && (
-            <button
-              onClick={retry}
-              className="ml-2 underline hover:text-red-300"
-            >{t('settings.save.retry')}</button>
-          )}
-        </span>
+          <span role="status" className={`text-xs ${saveState === 'failed' ? 'text-red-400' : saveState === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'}`}>
+            {t(saveState === 'failed' && conflictAt.current ? 'settings.save.conflict' : `settings.save.${saveState}`)}
+          </span>
+          {saveState === 'failed' && (conflictAt.current ? (
+            <>
+              <Button size="compact" level="quiet" onClick={() => resolveConflict(true)}>{t('settings.save.applyDraft')}</Button>
+              <Button size="compact" level="quiet" onClick={() => resolveConflict(false)}>{t('settings.save.keepSaved')}</Button>
+            </>
+          ) : <Button size="compact" level="quiet" onClick={() => { void writeConfig() }}>{t('settings.save.retry')}</Button>)}
+        </div>
       </div>}
     </div>
   )

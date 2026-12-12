@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FieldGroup } from './SettingsShared'
 import { CheckRow } from './CheckRow'
-import { Button } from '../Button'
+import { Button, FIELD_FOCUS_RING } from '../Button'
+import { StagedLoading } from '../Feedback'
+import { LocalPath } from '../LocalPath'
 import { formatDateTime } from '../../lib/time'
-import { runMutation } from '../../lib/mutation'
+import { describeError, initialRead, readFailed, readStarted, readSucceeded, useReadState, type ReadState } from '../../lib/readState'
 import type { UpdateStatus } from '../../../../main/services/update-status'
 
 // The version and "check for updates" used to live in the title bar, beside
@@ -42,29 +44,134 @@ function methodText(s: UpdateStatus, platform: string, t: T): string {
   return t('update.method.downloadPage')
 }
 
-function UpdateBlock({ t }: { t: T }): JSX.Element | null {
-  const [status, setStatus] = useState<UpdateStatus | null>(null)
+type UpdateAction = {
+  id: 'check' | 'cancel' | 'install' | 'open-page'
+  label: string
+  failureKey: string
+  run: () => Promise<boolean | void>
+}
+
+type PendingAction = { action: UpdateAction; status: UpdateStatus }
+
+function sameUpdate(a: UpdateStatus, b: UpdateStatus): boolean {
+  return a.stage === b.stage && a.offline === b.offline && a.targetVersion === b.targetVersion
+    && a.checkedAt === b.checkedAt && a.unfinished === b.unfinished
+}
+
+function UpdateBlock({ t }: { t: T }): JSX.Element {
+  const app = window.redlog.app
+  const [read, setRead] = useState<ReadState<UpdateStatus>>(initialRead)
+  const [attempt, setAttempt] = useState(0)
+  const [pending, setPending] = useState<PendingAction | null>(null)
+  const [failedAction, setFailedAction] = useState<{ key: string; status: UpdateStatus } | null>(null)
+  const running = useRef<PendingAction | null>(null)
+
   useEffect(() => {
     let live = true
-    void window.redlog.app.updateStatus().then((s) => { if (live) setStatus(s) }).catch(() => {})
-    const off = window.redlog.app.onUpdateStatus((s) => { if (live) setStatus(s) })
-    return () => { live = false; off() }
-  }, [])
-  if (!status) return null
+    let pushed = false
+    setRead(readStarted)
+    const accept = (status: UpdateStatus): void => {
+      setRead(readSucceeded(status))
+      setFailedAction(failure => failure && sameUpdate(failure.status, status) ? failure : null)
+    }
+    const off = app.onUpdateStatus?.((status) => {
+      if (!live) return
+      pushed = true
+      accept(status)
+    })
+    void Promise.resolve().then(() => app.updateStatus()).then(
+      (status) => { if (live && !pushed) accept(status) },
+      (error) => { if (live && !pushed) setRead(prev => readFailed(prev, describeError(error))) }
+    )
+    return () => { live = false; off?.() }
+  }, [app, attempt])
 
-  const offline = status.offline === true
-  const busy = status.stage === 'checking' || status.stage === 'downloading' || status.stage === 'installing'
-  const showDownloadPage = !offline && (status.stage === 'failed' || (status.method === 'download-page' && status.stage === 'available')
-    || (status.stage === 'unavailable' && status.result === 'noInstaller'))
-  const showAirgap = offline || (status.stage === 'unavailable' && status.result === 'airgap')
+  const status = read.value
+  if (read.phase === 'failed') {
+    return (
+      <div className="space-y-1.5" data-testid="update-block">
+        <p role="alert" className="text-xs text-redlog-text">{t('update.statusFailed')}</p>
+        <Button onClick={() => setAttempt(n => n + 1)}>{t('common.retry')}</Button>
+      </div>
+    )
+  }
+  if (!status) {
+    return <StagedLoading label={t('common.loading')} skeleton={<div className="h-8 rounded bg-redlog-elevated" />} />
+  }
+
+  async function runAction(action: UpdateAction, started: UpdateStatus): Promise<void> {
+    if (running.current && sameUpdate(running.current.status, started)) return
+    const request = { action, status: started }
+    running.current = request
+    setPending(request)
+    setFailedAction(null)
+    const reportFailure = (): void => {
+      if (running.current === request) setFailedAction({ key: action.failureKey, status: started })
+    }
+    try {
+      if (await action.run() === false) reportFailure()
+    } catch {
+      reportFailure()
+    } finally {
+      if (running.current === request) {
+        running.current = null
+        setPending(null)
+      }
+    }
+  }
+
+  const showAirgap = status.offline === true || (status.stage === 'unavailable' && status.result === 'airgap')
   const activeUpdate = status.stage === 'downloading' || status.stage === 'ready' || status.stage === 'installing'
+  const busy = pending !== null && sameUpdate(pending.status, status)
+  let text = stateText(status, t)
+  if (showAirgap && !activeUpdate) text = t('update.state.airgap')
+  else if (busy && pending.action.id === 'check') text = t('update.state.checking')
+
+  const check = {
+    id: 'check', label: status.stage === 'failed' ? t('common.retry') : t('settings.checkUpdate'),
+    failureKey: 'update.checkFailed', run: () => app.checkForUpdates()
+  } satisfies UpdateAction
+  const downloadPage = {
+    id: 'open-page', label: t('update.openDownloadPage'), failureKey: 'update.openPageFailed',
+    run: async () => (await app.openExternal(status.releaseUrl)).ok
+  } satisfies UpdateAction
+
+  let action: UpdateAction | null = null
+  let otherAction: UpdateAction | null = null
+  if (status.stage === 'downloading') {
+    action = { id: 'cancel', label: t('update.cancel'), failureKey: 'update.cancelFailed', run: () => app.cancelUpdate() }
+  } else if (status.stage === 'ready' && status.method === 'in-app') {
+    action = { id: 'install', label: t('update.installNow'), failureKey: 'update.installFailed', run: () => app.installUpdate() }
+  } else if (!showAirgap && status.stage !== 'checking' && status.stage !== 'installing') {
+    if ((status.method === 'download-page' && status.stage === 'available')
+        || (status.stage === 'unavailable' && status.result === 'noInstaller')) {
+      action = downloadPage
+      otherAction = check
+    } else {
+      action = check
+      if (status.stage === 'failed') otherAction = downloadPage
+    }
+  }
+
+  function actionButton(choice: UpdateAction, currentStatus: UpdateStatus): JSX.Element {
+    return (
+      <Button
+        disabled={busy}
+        onClick={() => void runAction(choice, currentStatus)}
+        data-testid={`update-${choice.id}`}
+      >
+        {choice.label}
+      </Button>
+    )
+  }
+
   return (
     <div className="space-y-1.5" data-testid="update-block">
       <p className="text-xs text-redlog-text-dim" data-testid="update-method">
         {methodText(status, window.redlog.platform, t)}
         {status.packaged ? '' : ` · ${t('update.devBuild')}`}
       </p>
-      <p className="text-sm text-redlog-text" role="status" data-testid="update-state">{showAirgap && !activeUpdate ? t('update.state.airgap') : stateText(status, t)}</p>
+      <p className="text-sm text-redlog-text" role="status" data-testid="update-state">{text}</p>
       {showAirgap && (
         <p className="text-xs text-redlog-text-faint" data-testid="update-airgap-hint">{t('update.airgapHint')}</p>
       )}
@@ -76,26 +183,16 @@ function UpdateBlock({ t }: { t: T }): JSX.Element | null {
           {t('update.checkedAt', { time: formatDateTime(status.checkedAt) })}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button level="secondary" disabled={offline || busy} onClick={() => void window.redlog.app.checkForUpdates()} data-testid="update-check">
-          {!offline && status.stage === 'checking' ? t('update.checking') : !offline && status.stage === 'failed' ? t('common.retry') : t('settings.checkUpdate')}
-        </Button>
-        {status.stage === 'downloading' && (
-          <Button level="secondary" onClick={() => void window.redlog.app.cancelUpdate()} data-testid="update-cancel">
-            {t('update.cancel')}
-          </Button>
-        )}
-        {status.stage === 'ready' && status.method === 'in-app' && (
-          <Button level="secondary" onClick={() => void runMutation(() => window.redlog.app.installUpdate(), { failed: t('update.state.failed'), isFailure: () => false })} data-testid="update-install">
-            {t('update.installNow')}
-          </Button>
-        )}
-        {showDownloadPage && (
-          <Button level="secondary" onClick={() => void window.redlog.app.openExternal(status.releaseUrl)} data-testid="update-open-page">
-            {t('update.openDownloadPage')}
-          </Button>
-        )}
-      </div>
+      {failedAction && sameUpdate(failedAction.status, status) && (
+        <p role="alert" className="text-xs text-redlog-text">{t(failedAction.key)}</p>
+      )}
+      {action && actionButton(action, status)}
+      {otherAction && (
+        <details className="text-xs">
+          <summary className={`w-fit min-h-8 content-center cursor-pointer text-redlog-text-dim ${FIELD_FOCUS_RING}`}>{t('update.otherActions')}</summary>
+          {actionButton(otherAction, status)}
+        </details>
+      )}
     </div>
   )
 }
@@ -121,13 +218,40 @@ function CliGroup({ t }: { t: T }): JSX.Element | null {
   )
 }
 
-export default function AboutPage({ t }: {
-  t: (key: string, vars?: Record<string, string | number>) => string
-}): JSX.Element {
+type DebugPreference = Awaited<ReturnType<Window['redlog']['debug']['status']>>
+function validPreference(value: DebugPreference): DebugPreference {
+  if (typeof value?.enabled !== 'boolean' || typeof value.path !== 'string') throw Error('Invalid log setting')
+  return value
+}
+
+export default function AboutPage({ t }: { t: T }): JSX.Element {
   // The switch is machine-wide and lives in main (a flag file the zsh helper
   // also reads), so it is read from there rather than from project config.
-  const [debug, setDebug] = useState<{ enabled: boolean; path: string } | null>(null)
-  useEffect(() => { void window.redlog.debug.status().then(setDebug) }, [])
+  const { state, retry, update } = useReadState(async () => validPreference(await window.redlog.debug.status()))
+  const debug = state.value
+  const [saving, setSaving] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null)
+  const [revealFailed, setRevealFailed] = useState(false)
+  const save = async (on: boolean): Promise<void> => {
+    if (!debug || saving) return
+    setSaving(true)
+    setUnconfirmed(null)
+    update(() => ({ ...debug, enabled: on }))
+    try {
+      const saved = validPreference(await window.redlog.debug.set(on))
+      update(() => saved)
+      if (saved.enabled !== on) setUnconfirmed(on)
+    } catch {
+      // The main process may have saved before the response failed.
+      update(() => debug)
+      setUnconfirmed(on)
+      retry()
+    } finally { setSaving(false) }
+  }
+  const reveal = async (): Promise<void> => {
+    try { await window.redlog.debug.reveal(); setRevealFailed(false) }
+    catch { setRevealFailed(true) }
+  }
   return (
     <div className="space-y-4">
       <FieldGroup title={t('settings.aboutVersion')}>
@@ -137,28 +261,34 @@ export default function AboutPage({ t }: {
         <UpdateBlock t={t} />
       </FieldGroup>
       <CliGroup t={t} />
-      {debug && (
-        <FieldGroup title={t('settings.debugLog')}>
-          <CheckRow
-            inputTestId="debug-log-toggle"
-            checked={debug.enabled}
-            onChange={(on) => {
-              // Show the choice at once, then take main's word for it: it
-              // is the one that owns the flag file.
-              setDebug({ ...debug, enabled: on })
-              void window.redlog.debug.set(on).then(setDebug, () => window.redlog.debug.status().then(setDebug))
-            }}
-            label={t('settings.debugLogToggle')}
-          />
-          <p className="text-xs text-redlog-text-faint">{t('settings.debugLogHint')}</p>
-          <p className="text-xs text-redlog-text-faint font-mono break-all select-text cursor-text" data-testid="debug-log-path">{debug.path}</p>
-          <div>
-            <Button level="secondary" onClick={() => void window.redlog.debug.reveal()}>
-              {t('settings.debugLogReveal')}
-            </Button>
-          </div>
-        </FieldGroup>
-      )}
+      <FieldGroup title={t('settings.debugLog')}>
+        {state.phase === 'failed' ? (
+          <>
+            <p role="alert" className="text-xs text-redlog-danger">{t('preferences.logReadFailed')}</p>
+            <Button size="compact" onClick={retry}>{t('common.retry')}</Button>
+          </>
+        ) : !debug ? (
+          <StagedLoading label={t('common.loading')} skeleton={<div className="h-8 rounded bg-redlog-elevated" />} />
+        ) : (
+          <>
+            <CheckRow
+              inputTestId="debug-log-toggle"
+              checked={debug.enabled}
+              disabled={saving || state.phase === 'loading'}
+              onChange={on => { void save(on) }}
+              label={t('settings.debugLogToggle')}
+            />
+            {state.phase === 'loaded' && unconfirmed !== null && debug.enabled !== unconfirmed && (
+              <p role="alert" className="text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>
+            )}
+            <p className="text-xs text-redlog-text-faint">{t('settings.debugLogHint')}</p>
+            <LocalPath path={debug.path} t={t} testId="debug-log-path">
+              <Button size="compact" level="quiet" onClick={() => void reveal()}>{t('settings.debugLogReveal')}</Button>
+              {revealFailed && <p role="alert" className="text-xs text-redlog-danger">{t('preferences.folderFailed')}</p>}
+            </LocalPath>
+          </>
+        )}
+      </FieldGroup>
     </div>
   )
 }

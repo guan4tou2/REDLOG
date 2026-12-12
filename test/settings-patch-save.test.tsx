@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Settings, { type SettingsPage } from '../src/renderer/src/components/Settings'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import { closeProjectAfterSaves } from '../src/renderer/src/lib/pendingSaves'
 
 // Settings at its boundary with main, with main played by an in-memory file.
 //
@@ -114,6 +115,27 @@ const failedShown = async (): Promise<void> => {
 const settle = (ms = 600): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 describe('a save writes only what the page changed', () => {
+  it('never carries a draft into another project on an outside save, or announces a rejected patch', async () => {
+    mount('retention')
+    const days = await findInput('7')
+    fireEvent.change(days, { target: { value: '48' } })
+    fireEvent.blur(days)
+    disk = { ...initial(), engagement: { id: 'other-project' } }
+    window.dispatchEvent(new CustomEvent('redlog:config-saved'))
+    let announced = false
+    const saved = (): void => { announced = true }
+    window.addEventListener('redlog:config-saved', saved)
+    try {
+      await failedShown()
+      expect(announced).toBe(false)
+      expect(writes).toEqual([])
+      expect(at(disk, ['retention', 'loggedTier', 'keepDays'])).toBe(7)
+      expect(inputWithValue('48')).toBeDefined()
+    } finally {
+      window.removeEventListener('redlog:config-saved', saved)
+    }
+  })
+
   it('shows the saved offline switch and persists a flip through config patch', async () => {
     window.localStorage.setItem('redlog-locale', 'en')
     disk = { ...disk, network: { ...(disk.network as object), offline: true } }
@@ -139,6 +161,7 @@ describe('a save writes only what the page changed', () => {
   })
 
   it('refuses, and says so, when the same field changed elsewhere to something else', async () => {
+    window.localStorage.setItem('redlog-locale', 'en')
     mount('network')
     const interval = await findInput('61')
     disk = { ...disk, network: { ...(disk.network as object), checkInterval: 90 } }
@@ -147,9 +170,50 @@ describe('a save writes only what the page changed', () => {
     await failedShown()
     expect(at(disk, ['network', 'checkInterval'])).toBe(90)
     expect(inputWithValue('45')).toBeDefined()
-    // Retry is the operator choosing their value over the other one.
-    fireEvent.click(document.querySelector('[data-testid="settings-save-failed"] button')!)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(await closeProjectAfterSaves()).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply my changes' }))
     await waitFor(() => expect(at(disk, ['network', 'checkInterval'])).toBe(45), { timeout: 3000 })
+  })
+
+  it('keeps saved conflict values without discarding unrelated edits', async () => {
+    window.localStorage.setItem('redlog-locale', 'en')
+    mount('network')
+    const interval = await findInput('61')
+    const confirmations = await findInput('3')
+    disk = { ...disk, network: { ...(disk.network as object), checkInterval: 90 } }
+    fireEvent.change(interval, { target: { value: '45' } })
+    fireEvent.blur(interval)
+    fireEvent.change(confirmations, { target: { value: '4' } })
+    fireEvent.blur(confirmations)
+    await failedShown()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep saved values' }))
+    await waitFor(() => expect(at(disk, ['network', 'confirmations'])).toBe(4))
+    expect(at(disk, ['network', 'checkInterval'])).toBe(90)
+    expect(inputWithValue('90')).toBeDefined()
+  })
+
+  it('does not treat a decision on one conflict as permission to overwrite another', async () => {
+    window.localStorage.setItem('redlog-locale', 'en')
+    mount('network')
+    const interval = await findInput('61')
+    const confirmations = await findInput('3')
+    disk = { ...disk, network: { ...(disk.network as object), checkInterval: 90, confirmations: 5 } }
+    fireEvent.change(interval, { target: { value: '45' } })
+    fireEvent.blur(interval)
+    await failedShown()
+
+    fireEvent.change(confirmations, { target: { value: '4' } })
+    fireEvent.blur(confirmations)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply my changes' }))
+    await failedShown()
+    expect(at(disk, ['network', 'confirmations'])).toBe(5)
+    expect(writes).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep saved values' }))
+    await waitFor(() => expect(at(disk, ['network', 'checkInterval'])).toBe(45))
+    expect(at(disk, ['network', 'confirmations'])).toBe(5)
   })
 
   it('is not a conflict when the other writer wrote the same value', async () => {

@@ -97,7 +97,7 @@ export interface HookInfo {
   stepsAreOptional?: boolean
 }
 
-export function FieldGroup({ title, children }: { title: string; children: React.ReactNode }): JSX.Element {
+export function FieldGroup({ title, children }: { title: React.ReactNode; children: React.ReactNode }): JSX.Element {
   return (
     <div className="space-y-2">
       <SectionLabel>{title}</SectionLabel>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, ReactNode } from 'react'
 import en from './en.json'
 import zhTW from './zh-TW.json'
 
@@ -10,8 +10,10 @@ const locales: Record<Locale, Record<string, string>> = {
 }
 
 function detectLocale(): Locale {
-  const stored = localStorage.getItem('redlog-locale') as Locale | null
-  if (stored && locales[stored]) return stored
+  try {
+    const stored = localStorage.getItem('redlog-locale')
+    if (stored === 'en' || stored === 'zh-TW') return stored
+  } catch { /* fall back to the system language */ }
   const nav = navigator.language
   if (nav.startsWith('zh')) return 'zh-TW'
   return 'en'
@@ -24,7 +26,7 @@ function interpolate(template: string, vars?: Record<string, string | number>): 
 
 interface I18nContextValue {
   locale: Locale
-  setLocale: (l: Locale) => void
+  setLocale: (l: Locale) => boolean
   t: (key: string, vars?: Record<string, string | number>) => string
 }
 
@@ -33,9 +35,14 @@ const I18nContext = createContext<I18nContextValue>(null!)
 export function I18nProvider({ children }: { children: ReactNode }): JSX.Element {
   const [locale, setLocaleState] = useState<Locale>(detectLocale)
 
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
+
   const setLocale = useCallback((l: Locale) => {
+    try { localStorage.setItem('redlog-locale', l) } catch { return false }
     setLocaleState(l)
-    localStorage.setItem('redlog-locale', l)
+    return true
   }, [])
 
   const t = useCallback((key: string, vars?: Record<string, string | number>): string => {

@@ -23,33 +23,40 @@ export default function RetentionPage({
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
   return (
-    <FieldGroup title={t('settings.retentionGroup')}>
-      <p className="text-xs text-redlog-text-faint">{t('settings.rotationHint')}</p>
-      {([
-        ['httpBodies', 'settings.rotationHttpBodies'],
-        ['casts', 'settings.rotationCastStore'],
-        ['screenshots', 'settings.rotationScreenshots']
-      ] as const).map(([store, label]) => (
+    <>
+      <FieldGroup title={
+        <span className="flex items-baseline gap-2">
+          <span>{t('settings.retentionGroup')}</span>
+          <span className="font-normal normal-case tracking-normal">{t('settings.home.badge.project')}</span>
+        </span>
+      }>
+        <p className="text-xs text-redlog-text-faint">{t('settings.rotationHint')}</p>
+        {([
+          ['httpBodies', t('settings.rotationHttpBodies')],
+          ['casts', t('settings.rotationCastStore')],
+          ['screenshots', t('settings.rotationScreenshots')]
+        ] as const).map(([store, label]) => (
+          <NumberField
+            key={store}
+            label={label}
+            value={Math.round((config.retention?.[store]?.maxBytes ?? 0) / 1024 / 1024)}
+            min={0}
+            onCommit={(n) => setConfig({ ...config, retention: { ...config.retention, [store]: { ...config.retention?.[store], maxBytes: n * 1024 * 1024 } } })}
+            invalid={t('settings.numberInvalidMin', { min: 0 })}
+            pending={t('settings.numberPending')}
+          />
+        ))}
+        <p className="text-xs text-redlog-text-faint">{t('settings.retentionLoggedTierHint')}</p>
         <NumberField
-          key={store}
-          label={t(label)}
-          value={Math.round((config.retention?.[store]?.maxBytes ?? 0) / 1024 / 1024)}
+          label={t('settings.retentionLoggedTier')}
+          value={config.retention?.loggedTier?.keepDays ?? 0}
           min={0}
-          onCommit={(n) => setConfig({ ...config, retention: { ...config.retention, [store]: { ...config.retention?.[store], maxBytes: n * 1024 * 1024 } } })}
+          onCommit={(n) => setConfig({ ...config, retention: { ...config.retention, loggedTier: { ...config.retention?.loggedTier, keepDays: n } } })}
           invalid={t('settings.numberInvalidMin', { min: 0 })}
           pending={t('settings.numberPending')}
         />
-      ))}
-      <p className="text-xs text-redlog-text-faint">{t('settings.retentionLoggedTierHint')}</p>
-      <NumberField
-        label={t('settings.retentionLoggedTier')}
-        value={config.retention?.loggedTier?.keepDays ?? 0}
-        min={0}
-        onCommit={(n) => setConfig({ ...config, retention: { ...config.retention, loggedTier: { ...config.retention?.loggedTier, keepDays: n } } })}
-        invalid={t('settings.numberInvalidMin', { min: 0 })}
-        pending={t('settings.numberPending')}
-      />
+      </FieldGroup>
       <UnattributedSpoolRow t={t} />
-    </FieldGroup>
+    </>
   )
 }

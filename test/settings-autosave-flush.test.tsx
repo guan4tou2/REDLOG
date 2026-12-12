@@ -18,6 +18,8 @@ let saveError: Error | null = null
 /** The order main saw the calls in: `save` and `close`. */
 const calls: string[] = []
 let getConfig: () => Promise<unknown>
+let activeProject = 'proj-a'
+let disk: Record<string, unknown>
 
 const CONFIG = {
   engagement: { id: 'proj-a', name: 'A' },
@@ -28,7 +30,7 @@ const CONFIG = {
   processMonitor: {},
   connectionMonitor: {},
   fileWatcher: {},
-  scope: { targets: [], excludeTargets: [], personalDomains: [] }
+  scope: { targets: [], excludeTargets: [], personalDomains: [], warnOnViolation: true }
 }
 
 function installBridge(): void {
@@ -52,10 +54,11 @@ function installBridge(): void {
           for (const k of op.path.slice(0, -1)) cur = (cur[k] ??= {}) as Record<string, unknown>
           cur[op.path[op.path.length - 1]] = op.value
         }
+        disk = structuredClone(config)
         return { ok: true, config, revision: String(saves.length) }
       }
     },
-    project: { active: async () => ({ id: 'proj-a', name: 'A' }), close: async () => { calls.push('close') } },
+    project: { active: async () => ({ id: activeProject, name: 'Active' }), close: async () => { calls.push('close') } },
     hooks: { detect: async () => [], install: async () => ({ success: true, message: '' }) },
     plugins: { list: async () => [], eventTypes: async () => [] },
     operators: { list: async () => [] }
@@ -82,7 +85,9 @@ describe('the settings autosave does not lose a change on the way out', () => {
     calls.length = 0
     saveResult = true
     saveError = null
-    getConfig = async () => structuredClone(CONFIG)
+    activeProject = 'proj-a'
+    disk = structuredClone(CONFIG)
+    getConfig = async () => structuredClone(disk)
     installBridge()
   })
   // No fake timers. The debounce is 350ms, so real waits are enough, and
@@ -133,20 +138,27 @@ describe('the settings autosave does not lose a change on the way out', () => {
 
   it('clears only this project save error after a successful retry', async () => {
     saveError = new Error('EACCES')
-    render(<I18nProvider><Settings request={{ page: 'scope' }} /><ToastContainer /></I18nProvider>)
+    render(<I18nProvider><ToastContainer /></I18nProvider>)
+    const view = mount()
     act(() => {
       toast('Other project save failed', { type: 'error', key: 'settings-save:proj-b' })
       toast('Evidence export failed', 'error')
     })
     change(await ready())
     await screen.findByTestId('settings-save-failed', {}, { timeout: 3000 })
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+
+    view.unmount()
     expect(screen.getAllByRole('alert')).toHaveLength(3)
+    mount()
+    await screen.findByTestId('settings-save-failed')
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
 
     saveError = null
     saveResult = false
     fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
     await waitFor(() => expect(screen.queryByTestId('settings-save-failed')).not.toBeNull())
-    expect(screen.getAllByRole('alert')).toHaveLength(3)
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
 
     saveResult = true
     fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
@@ -193,6 +205,69 @@ describe('the settings autosave does not lose a change on the way out', () => {
       expect(await closeProjectAfterSaves()).toBe(true)
       expect(calls).toEqual(['close'])
     })
+
+    it('waits after unmount and saves a revert made while the first write was in flight', async () => {
+      let release!: (ok: boolean) => void
+      saveResult = new Promise((resolve) => { release = resolve })
+      const view = mount()
+      const toggle = await ready()
+      change(toggle)
+      await waitFor(() => expect(calls).toEqual(['save']))
+      change(toggle)
+      expect(toggle.checked).toBe(true)
+      view.unmount()
+
+      const closing = closeProjectAfterSaves()
+      await Promise.resolve()
+      expect(calls).toEqual(['save'])
+      saveResult = true
+      release(true)
+      expect(await closing).toBe(true)
+      expect(calls).toEqual(['save', 'save', 'close'])
+      expect((disk.scope as { warnOnViolation: boolean }).warnOnViolation).toBe(true)
+    })
+
+    it('retains a failed detached draft for its own project only', async () => {
+      saveResult = false
+      const first = mount()
+      change(await ready())
+      await screen.findByTestId('settings-save-failed')
+      first.unmount()
+      expect(await closeProjectAfterSaves()).toBe(false)
+      const projectA = disk
+
+      activeProject = 'proj-b'
+      disk = { ...structuredClone(CONFIG), engagement: { id: 'proj-b', name: 'B' } }
+      const second = mount()
+      expect((await ready()).checked).toBe(true)
+      expect(await closeProjectAfterSaves()).toBe(true)
+      second.unmount()
+
+      activeProject = 'proj-a'
+      disk = projectA
+      mount()
+      expect((await ready()).checked).toBe(false)
+      expect(screen.getByTestId('settings-save-failed')).toBeTruthy()
+      saveResult = true
+      fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
+      await screen.findByTestId('settings-save-saved')
+    })
+  })
+
+  it('waits on quick remount and uses the first write result without sending it twice', async () => {
+    let release!: (ok: boolean) => void
+    saveResult = new Promise((resolve) => { release = resolve })
+    const first = mount()
+    change(await ready())
+    await waitFor(() => expect(calls).toEqual(['save']))
+    first.unmount()
+
+    mount()
+    await act(async () => {})
+    expect(screen.queryByTestId('settings-content')).toBeNull()
+    release(true)
+    expect((await ready()).checked).toBe(false)
+    expect(calls).toEqual(['save'])
   })
 
   it('says when the settings could not be read, and loads them on retry', async () => {

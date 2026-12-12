@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent, act } from '@testing-library/react'
+import { render, cleanup, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import AboutPage from '../src/renderer/src/components/settings/AboutPage'
 import en from '../src/renderer/src/i18n/en.json'
 import zhTW from '../src/renderer/src/i18n/zh-TW.json'
@@ -18,15 +18,15 @@ const base: UpdateStatus = {
   unfinished: false
 }
 
-function draw(initial: Partial<UpdateStatus>, platform = 'darwin') {
+function draw(initial: Partial<UpdateStatus>, platform = 'darwin', read = async () => ({ ...base, ...initial })) {
   let push: (s: UpdateStatus) => void = () => {}
   const app = {
     checkForUpdates: vi.fn(async () => {}),
-    updateStatus: vi.fn(async () => ({ ...base, ...initial })),
+    updateStatus: vi.fn(read),
     onUpdateStatus: vi.fn((cb: (s: UpdateStatus) => void) => { push = cb; return () => {} }),
     cancelUpdate: vi.fn(async () => true),
     installUpdate: vi.fn(async () => {}),
-    openExternal: vi.fn(async () => {})
+    openExternal: vi.fn(async (_url: string): ReturnType<Window['redlog']['app']['openExternal']> => ({ ok: true }))
   }
   ;(window as unknown as { redlog: unknown }).redlog = {
     platform,
@@ -54,6 +54,10 @@ describe('About: update status', () => {
     draw({ stage: 'failed', result: 'failed' })
     expect(await state()).toBe('update.state.failed')
     expect(screen.getByTestId('update-check').textContent).toBe('common.retry')
+    const alternatives = screen.getByText('update.otherActions').closest('details')!
+    expect(alternatives.open).toBe(false)
+    fireEvent.click(screen.getByText('update.otherActions'))
+    expect(alternatives.open).toBe(true)
     fireEvent.click(screen.getByTestId('update-open-page'))
     expect(window.redlog.app.openExternal).toHaveBeenCalledWith('https://example.test/releases')
   })
@@ -69,7 +73,7 @@ describe('About: update status', () => {
     expect(await state()).toBe('update.state.failed')
     push({ offline: true })
     expect(await state()).toBe('update.state.airgap')
-    expect((screen.getByTestId('update-check') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByTestId('update-check')).toBeNull()
     push({})
     expect(await state()).toBe('update.state.failed')
   })
@@ -103,14 +107,13 @@ describe('About: update status', () => {
   it('does not let a check start while one runs, and says so', async () => {
     draw({ stage: 'checking' })
     expect(await state()).toBe('update.state.checking')
-    const button = screen.getByTestId('update-check') as HTMLButtonElement
-    expect(button.disabled).toBe(true)
-    expect(button.textContent).toBe('update.checking')
+    expect(screen.queryByTestId('update-check')).toBeNull()
   })
 
   it('shows download progress and can cancel it', async () => {
     const { app } = draw({ stage: 'downloading', targetVersion: '2.0.0', progress: 40, method: 'in-app' })
     expect(await state()).toBe('update.state.downloading|version=2.0.0,percent=40')
+    expect(screen.queryByTestId('update-check')).toBeNull()
     fireEvent.click(screen.getByTestId('update-cancel'))
     expect(app.cancelUpdate).toHaveBeenCalled()
   })
@@ -128,6 +131,89 @@ describe('About: update status', () => {
     expect(await state()).toBe('update.state.notChecked')
     push({ stage: 'available', targetVersion: '2.0.0' })
     expect(await state()).toBe('update.state.available|version=2.0.0')
+  })
+
+  it('reports a failed status read and retries without checking for an update', async () => {
+    const { app } = draw({}, 'darwin', async () => { throw new Error('internal') })
+    expect((await screen.findByRole('alert')).textContent).toBe('update.statusFailed')
+    app.updateStatus.mockResolvedValueOnce({ ...base, result: 'upToDate' })
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(await state()).toBe('update.state.upToDate')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(app.updateStatus).toHaveBeenCalledTimes(2)
+    expect(app.checkForUpdates).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pushed status when the earlier read rejects or answers later', async () => {
+    const reads = [
+      Promise.withResolvers<UpdateStatus>(),
+      Promise.withResolvers<UpdateStatus>()
+    ]
+    for (const [index, read] of reads.entries()) {
+      const { push } = draw({}, 'darwin', () => read.promise)
+      push({ stage: 'available', targetVersion: '2.0.0' })
+      await act(() => {
+        if (index === 0) read.resolve(base)
+        else read.reject(new Error('old read failed'))
+      })
+      expect(await state()).toBe('update.state.available|version=2.0.0')
+      expect(screen.queryByRole('alert')).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('keeps a refused download cancellation available for retry', async () => {
+    const { app } = draw({ stage: 'downloading', targetVersion: '2.0.0', method: 'in-app' })
+    app.cancelUpdate.mockResolvedValueOnce(false)
+    fireEvent.click(await screen.findByTestId('update-cancel'))
+    expect((await screen.findByRole('alert')).textContent).toBe('update.cancelFailed')
+    fireEvent.click(screen.getByTestId('update-cancel'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(app.cancelUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a download page refusal beside the available update', async () => {
+    const { app } = draw({ stage: 'available', targetVersion: '2.0.0' })
+    app.openExternal.mockResolvedValueOnce({ ok: false, error: 'internal' })
+    fireEvent.click(await screen.findByTestId('update-open-page'))
+    expect((await screen.findByRole('alert')).textContent).toBe('update.openPageFailed')
+    expect(await state()).toBe('update.state.available|version=2.0.0')
+  })
+
+  it('shows an install rejection while the update remains ready, and can retry', async () => {
+    const { app } = draw({ stage: 'ready', targetVersion: '2.0.0', method: 'in-app' })
+    app.installUpdate.mockRejectedValueOnce(new Error('internal'))
+    fireEvent.click(await screen.findByTestId('update-install'))
+    expect((await screen.findByRole('alert')).textContent).toBe('update.installFailed')
+    expect(await state()).toBe('update.state.ready|version=2.0.0')
+    fireEvent.click(screen.getByTestId('update-install'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(app.installUpdate).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows cancelling in-progress downloads and ignores the older check rejection', async () => {
+    const check = Promise.withResolvers<void>()
+    const { app, push } = draw({ method: 'in-app' })
+    app.checkForUpdates.mockReturnValueOnce(check.promise)
+    await state()
+    fireEvent.click(screen.getByTestId('update-check'))
+    fireEvent.click(screen.getByTestId('update-check'))
+    expect(app.checkForUpdates).toHaveBeenCalledTimes(1)
+    push({ stage: 'downloading', targetVersion: '2.0.0' })
+    fireEvent.click(screen.getByTestId('update-cancel'))
+    expect(app.cancelUpdate).toHaveBeenCalledTimes(1)
+    await act(() => check.reject(new Error('old action failed')))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a rejected check when its result is still current', async () => {
+    const { app } = draw({})
+    app.checkForUpdates.mockRejectedValueOnce(new Error('internal'))
+    fireEvent.click(await screen.findByTestId('update-check'))
+    expect((await screen.findByRole('alert')).textContent).toBe('update.checkFailed')
+    fireEvent.click(screen.getByTestId('update-check'))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(app.checkForUpdates).toHaveBeenCalledTimes(2)
   })
 
   it('names a development build', async () => {

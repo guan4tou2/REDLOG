@@ -5,7 +5,8 @@ import { useI18n } from '../i18n'
 import type { HostAggregate } from '../../../core/db/events'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { DEFAULT_ORDER, primaryLabelKey, NUMBERED_SLOTS } from '../lib/sidebarOrder'
-import { applyDensity, resolveDensity, storedDensity, DENSITY_KEY } from '../lib/density'
+import { saveDensity, storedDensity } from '../lib/density'
+import { storedUiScale } from '../lib/uiScale'
 import { formatWhen, formatFreshness } from '../lib/time'
 import { paletteSettingsHits } from '../lib/paletteSettings'
 import { settingsTarget } from '../lib/navigation'
@@ -267,14 +268,22 @@ export function CommandPalette({
       run: () => { void toggleRecordingWithFeedback(t) }
     })
 
-    const density = resolveDensity(1, storedDensity())
+    // At large scales the automatic density is already tight. Toggle what
+    // the window actually displays, even when storage is unavailable.
+    const tight = document.documentElement.dataset.density === 'tight'
     add({
       id: 'view:density', kind: 'action',
-      label: density === 'tight' ? t('palette.densityComfortable') : t('palette.densityTight'),
+      label: tight ? t('palette.densityComfortable') : t('palette.densityTight'),
       run: () => {
-        const next = density === 'tight' ? 'comfortable' : 'tight'
-        try { localStorage.setItem(DENSITY_KEY, next) } catch { /* quota */ }
-        applyDensity(next)
+        const next = tight ? 'comfortable' : 'tight'
+        try { saveDensity(next, storedUiScale()) } catch { toast(t('palette.densityNotSaved'), 'error') }
+      }
+    })
+    if (storedDensity() !== null) add({
+      id: 'view:densityAuto', kind: 'action',
+      label: t('palette.densityAuto'),
+      run: () => {
+        try { saveDensity(null, storedUiScale()) } catch { toast(t('palette.densityNotSaved'), 'error') }
       }
     })
 

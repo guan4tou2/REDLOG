@@ -67,9 +67,10 @@ export function getDisplayZone(): DisplayZone {
   return zone
 }
 
-export function setDisplayZone(next: DisplayZone): void {
-  try { localStorage.setItem(ZONE_KEY, next) } catch { /* this window still follows it */ }
+export function setDisplayZone(next: DisplayZone): boolean {
+  try { localStorage.setItem(ZONE_KEY, next) } catch { return false }
   changeZone(next)
+  return true
 }
 
 // The HUD is another window. `storage` fires there, never in the window that
