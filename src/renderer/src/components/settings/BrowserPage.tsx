@@ -32,6 +32,9 @@ export default function BrowserPage({
   const chromeCommand = platform === 'win32' ? 'chrome.exe'
     : platform === 'darwin' ? 'open -a "Google Chrome" --args'
       : 'google-chrome'
+  // #108: Chrome 136 and later ignore the debugging port on the default
+  // profile, so the command names another folder. Measured with Chrome 158.
+  const chromeProfileDir = platform === 'win32' ? '%TEMP%\\redlog-chrome' : '/tmp/redlog-chrome'
   useEffect(() => {
     setConnection({ phase: 'idle' })
     return () => { request.current++ }
@@ -85,7 +88,7 @@ export default function BrowserPage({
           pending={t('settings.numberPending')}
         />
         <p className="text-xs text-redlog-text-faint mb-2">
-          {t('settings.cdpHint', { command: chromeCommand, port })}
+          {t('settings.cdpHint', { command: chromeCommand, port, dir: chromeProfileDir })}
         </p>
         <Button level="secondary" disabled={connection.phase === 'loading'} onClick={() => void checkConnection()}>
           {connection.phase === 'loading' ? t('common.loading') : connection.phase === 'failed' ? t('common.retry') : t('settings.testConnection')}
