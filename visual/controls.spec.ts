@@ -218,3 +218,44 @@ test('Tab focus contrast · frame and native disclosure', async ({ page }, info)
   const steps = await measureFocus(page, info)
   expect(steps.map(step => step.inset)).toEqual([false, false, true])
 })
+
+test('dashboard and status bar use the same issue labels and counts (#40)', async ({ page }) => {
+  for (const [lang, attention, pending] of [
+    ['zh-TW', '需要注意', '待處理'],
+    ['en', 'Needs attention', 'Pending']
+  ]) {
+    for (const [width, height, scale, state] of [
+      [1400, 900, 1, 'mixed'], [800, 720, 1, 'mixed'], [800, 720, 1.4, 'extra'],
+      [533, 400, 1.4, 'mixed'], [400, 300, 1, 'mixed'],
+      [390, 844, 1.4, 'mixed'], [390, 844, 1.4, 'empty']
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await open(page, 'view=issues&lang=' + lang + '&scale=' + scale + '&' + state)
+      await expect(page.getByTestId('status-bar-recording')).toHaveAttribute('data-recording', 'off')
+      const bar = page.getByTestId('status-bar')
+      if (width >= 800 && scale === 1) expect(await bar.evaluate(el => (el as HTMLElement).offsetHeight)).toBe(28)
+      const clipped = await bar.getByRole('button').evaluateAll(buttons => buttons.filter(button => {
+        const rect = button.getBoundingClientRect()
+        return rect.left < 0 || rect.right > innerWidth + 1 || rect.width < 1 || rect.height < 1 ||
+          rect.top < 0 || rect.bottom > innerHeight + 1
+      }).map(button => button.getAttribute('data-testid')))
+      expect(clipped, lang + ' at ' + width).toEqual([])
+      for (const [tier, text] of [['attention', attention], ['pending', pending]]) {
+        const group = page.getByTestId('dashboard-issues-' + tier)
+        const counter = page.getByTestId('status-bar-' + tier)
+        if (state === 'empty') {
+          await expect(group).toHaveCount(0)
+          await expect(counter).toHaveCount(0)
+          continue
+        }
+        const count = tier === 'pending' && state === 'extra' ? 2 : 1
+        const label = text + ' ' + count
+        await expect(group.locator('[data-tier]')).toHaveCount(count)
+        await expect(group.locator('> :first-child')).toHaveText(label)
+        await expect(counter).toHaveText(label)
+        await expect(counter).toHaveAccessibleName(label)
+        await expect(counter).toBeInViewport({ ratio: 1 })
+      }
+    }
+  }
+})
