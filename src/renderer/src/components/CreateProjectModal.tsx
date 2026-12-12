@@ -179,7 +179,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
 
           <div className="rounded-lg border border-redlog-border bg-redlog-elevated/40">
             <button type="button" data-testid="create-project-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((v) => !v)}
-              className={`flex w-full items-center justify-between gap-2 rounded-[inherit] px-3.5 py-3 text-left hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`}>
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-left hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`}>
               <span className="flex items-center gap-2 text-xs font-semibold text-redlog-text">
                 <ChevronRight size={14} aria-hidden className={`transition-transform ${advancedOpen ? 'rotate-90' : ''}`} />
                 {t('project.advanced')}
