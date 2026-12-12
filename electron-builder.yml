@@ -20,6 +20,14 @@ files:
 # here was removed in 2026-08 — `mcp/` no longer exists and every build was
 # printing "file source doesn't exist" for it.)
 extraResources:
+  # Vite bundles the renderer's icons and font subsets. Keep the notices
+  # without shipping the complete source packages a second time.
+  - from: node_modules/@fontsource/jetbrains-mono/LICENSE
+    to: licenses/jetbrains-mono.txt
+  - from: node_modules/@fontsource/noto-sans-tc/LICENSE
+    to: licenses/noto-sans-tc.txt
+  - from: node_modules/lucide-react/LICENSE
+    to: licenses/lucide-react.txt
   # Optional AI packages are inert here; install copies only the selected package.
   - from: out/optional-ai
     to: optional-ai

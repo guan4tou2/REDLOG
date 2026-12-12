@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { build, preview } from 'vite'
 import config from './vite.config.mjs'
+import { checkPicker, measurePicker } from './picker-performance.mjs'
 
 const base = execFileSync('git', ['rev-parse', '--verify', '--end-of-options',
   (process.argv[2] || 'origin/main') + '^{commit}'], { encoding: 'utf8' }).trim()
@@ -30,6 +31,12 @@ async function render(browser, dir, side) {
   await build(options)
   const server = await preview(options)
   try {
+    const measurements = []
+    for (const [width, scale] of [[800, 1], [800, 1.4], [390, 1.4]]) {
+      const result = await measurePicker(browser, server.resolvedUrls.local[0], width, scale)
+      console.log(side, width, scale, 'rows', result.rows, 'p95 ms', result.p95Ms, 'heap bytes', result.heapBytes)
+      measurements.push(result)
+    }
     for (const [name, query, width] of scenes) {
       const page = await browser.newPage({ viewport: { width, height: 500 }, reducedMotion: 'reduce' })
       const origin = server.resolvedUrls.local[0]
@@ -46,19 +53,21 @@ async function render(browser, dir, side) {
       await page.screenshot({ path: resolve(output, name + '-' + side + '.png'), animations: 'disabled', caret: 'hide' })
       await page.close()
     }
+    return measurements
   } finally {
     await server.close()
   }
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--enable-precise-memory-info'] })
 try {
   const archive = execFileSync('git', ['archive', base, 'src'], { maxBuffer: 32 * 1024 * 1024 })
   // Let Node set the directory. Git Bash tar cannot parse a native Windows
   // drive path passed to -C.
   execFileSync('tar', ['-xf', '-'], { input: archive, cwd: temp })
-  await render(browser, temp, 'before')
-  await render(browser, '.', 'after')
+  const before = await render(browser, temp, 'before')
+  const after = await render(browser, '.', 'after')
+  writeFileSync(resolve(output, 'picker-performance.json'), JSON.stringify({ base, before, after }, null, 2))
   const page = await browser.newPage()
   const sections = []
   for (const [name] of scenes) {
@@ -100,6 +109,7 @@ try {
     figure{margin:0}img{display:block;max-width:100%;margin-top:8px;outline:1px solid #4a4a53}
     @media(max-width:800px){div{grid-template-columns:1fr}}
     </style><h1>共用元件比對 <small>基準 ${base.slice(0, 8)}</small></h1>${sections.join('')}</html>`)
+  checkPicker(before, after)
 } finally {
   await browser.close()
   rmSync(temp, { recursive: true, force: true })

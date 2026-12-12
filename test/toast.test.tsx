@@ -19,6 +19,38 @@ const advance = async (ms: number): Promise<void> => {
 }
 
 describe('toast lifetime', () => {
+  it('needs no polling for sticky messages and sleeps until a deadline', async () => {
+    vi.useFakeTimers()
+    mount()
+    const idle = vi.getTimerCount()
+    act(() => { toast('sticky', 'error') })
+    expect(vi.getTimerCount()).toBe(idle)
+    act(() => { toast('first', { duration: 500 }); toast('second', { duration: 700 }) })
+    expect(vi.getTimerCount()).toBe(idle + 1)
+    await advance(500)
+    expect(screen.queryByText('first')).toBeNull()
+    expect(screen.getByText('second')).toBeTruthy()
+    await advance(200)
+    expect(screen.queryByText('second')).toBeNull()
+    expect(vi.getTimerCount()).toBe(idle)
+  })
+
+  it('defers visual cleanup while hidden, catching up on return', async () => {
+    vi.useFakeTimers()
+    mount()
+    const hidden = vi.spyOn(document, 'hidden', 'get')
+    try {
+      act(() => { toast('short', { duration: 100 }) })
+      hidden.mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      await advance(200)
+      expect(screen.getByText('short')).toBeTruthy()
+      hidden.mockReturnValue(false)
+      fireEvent(document, new Event('visibilitychange'))
+      expect(screen.queryByText('short')).toBeNull()
+    } finally { hidden.mockRestore() }
+  })
+
   it('expires a success but never an error', async () => {
     vi.useFakeTimers()
     mount()

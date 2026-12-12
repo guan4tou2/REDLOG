@@ -102,7 +102,9 @@ test('picker · loading, long list and wraparound', async ({ page }) => {
   await expect(page.getByTestId('project-list-status')).toHaveAttribute('data-state', 'loading')
   await expect(page.getByRole('listbox')).toHaveAttribute('aria-busy', 'true')
   await open(page, 'view=picker&lang=en&many&scale=1.4')
-  await expect(page.getByRole('option')).toHaveCount(200)
+  await expect(page.getByTestId('project-search-count')).toHaveText('200')
+  await expect(page.getByRole('option').first()).toHaveAttribute('aria-setsize', '200')
+  expect(await page.getByRole('option').count()).toBeLessThan(40)
   const search = page.getByRole('searchbox')
   await search.focus()
   await page.keyboard.press('Tab')
@@ -110,10 +112,47 @@ test('picker · loading, long list and wraparound', async ({ page }) => {
   const last = button(page, '春季排版 200')
   await expect(last).toBeFocused()
   await expect(last).toBeInViewport({ ratio: 1 })
+  await expect(last.locator('..')).toHaveAttribute('aria-posinset', '200')
+  await page.keyboard.press('ArrowDown')
+  await expect(button(page, '春季排版 1')).toBeFocused()
+  await expect(button(page, '春季排版 1')).toBeInViewport({ ratio: 1 })
   await search.fill('200')
   await expect(page.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')
   await expect(page.locator('output')).toHaveText('春季排版 200')
+})
+
+test('picker · long list across resize, scroll and rename', async ({ page }) => {
+  await open(page, 'view=picker&lang=en&many&scale=1.4')
+  const list = page.getByRole('listbox')
+  await expect(page.getByRole('option').first()).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 500 })
+  // Changing width reflows the rows. Wait for the measured scroll extent
+  // and the actual midpoint to agree before trying to interact with it.
+  await expect.poll(() => list.evaluate(async el => {
+    await document.fonts.ready
+    const height = el.scrollHeight
+    el.scrollTop = (height - el.clientHeight) / 2
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    if (el.scrollHeight !== height) return false
+    const viewport = el.getBoundingClientRect()
+    const row = el.querySelector('[aria-posinset="101"]')?.getBoundingClientRect()
+    return !!row && row.top < viewport.bottom && row.bottom > viewport.top
+  })).toBe(true)
+  const mid = page.getByRole('option').filter({ has: button(page, '春季排版 101') })
+  await mid.hover()
+  await mid.getByRole('button', { name: 'Rename' }).click()
+  const edit = page.getByRole('textbox')
+  await edit.fill('Winter')
+  await list.evaluate(el => { el.scrollTop = 0 })
+  await expect(button(page, '春季排版 2')).toBeVisible()
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Winter')).toBeFocused()
+  await expect(button(page, 'Winter')).toBeInViewport({ ratio: 1 })
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(button(page, '春季排版 200')).toBeInViewport({ ratio: 1 })
+  await fits(page)
 })
 
 test('controls · keyboard, validation, confirmation and return focus', async ({ page }) => {
