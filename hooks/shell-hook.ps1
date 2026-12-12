@@ -110,7 +110,14 @@ function _RedLogStatus {
         'recording'   { return @{ Recording = $true;  Line = "recording enabled$tail" } }
         'paused'      { return @{ Recording = $false; Line = "recording paused$tail" } }
         'no-project'  { return @{ Recording = $false; Line = "RedLog running, no project open$tail" } }
-        'unreachable' { return @{ Recording = $false; Line = "RedLog not reachable$tail" } }
+        'unreachable' {
+            # With a project known, each command is spooled, and RedLog takes
+            # the spool in every 30 s while that project is open (#101).
+            $ident = Join-Path $script:_RedLogDir 'active-identity.json'
+            $kept = (Test-Path $ident) -and (Select-String -Path $ident -Pattern '"engagementId"' -Quiet)
+            if ($kept) { return @{ Recording = $false; Line = "RedLog not reachable; commands are kept and taken in within a minute while the project is open, their output is not$tail" } }
+            return @{ Recording = $false; Line = "RedLog not reachable$tail" }
+        }
         default       { return @{ Recording = $false; Line = "RedLog running, recording state could not be read$tail" } }
     }
 }
@@ -216,6 +223,21 @@ function _RedLogAttach {
     return $failed
 }
 
+# A function's answer for the line it ran on (#95). A function that only sets
+# $LASTEXITCODE leaves `$?` true, and the prompt reads `$?` first: a partly
+# failed `redlog attach` was recorded as exit 0. Keyed by the line's history id
+# so that it answers for that line and no other.
+$script:_RedLogOwnExit = $null
+function _RedLogSetOwnExit {
+    param([long]$HistoryId, [int]$Code)
+    $global:LASTEXITCODE = $Code
+    $script:_RedLogOwnExit = @{ Id = $HistoryId; Code = $Code }
+}
+
+# A line Redlog-Run already reported, with its own start, end and exit code.
+# The prompt does not report it a second time (#95).
+$script:_RedLogWrappedId = -1
+
 # One name, as in the POSIX adapters. PowerShell has no exit status for a
 # function, so the answer is in $LASTEXITCODE: for `status`, 0 only while this
 # terminal's commands are being recorded; for `attach`, 0 only when every file
@@ -225,18 +247,18 @@ function redlog {
     if ($Sub -eq 'attach') {
         # The last thing it returns is the status; it writes its lines with Write-Host.
         $done = @(_RedLogAttach -Files $Rest)
-        $global:LASTEXITCODE = [int]$done[$done.Count - 1]
+        _RedLogSetOwnExit $MyInvocation.HistoryId ([int]$done[$done.Count - 1])
         return
     }
     if ($Sub -ne 'status') {
         # A typo is not silently a no-op.
         Write-Host 'usage: redlog status|attach <file>...'
-        $global:LASTEXITCODE = 2
+        _RedLogSetOwnExit $MyInvocation.HistoryId 2
         return
     }
     $answer = _RedLogStatus
     Write-Output $answer.Line
-    $global:LASTEXITCODE = if ($answer.Recording) { 0 } else { 1 }
+    _RedLogSetOwnExit $MyInvocation.HistoryId $(if ($answer.Recording) { 0 } else { 1 })
 }
 
 if (-not (_RedLogTerminalAllowed)) { return }
@@ -434,6 +456,8 @@ function prompt {
         $cmd = $entry.CommandLine
         $duration = [int]($entry.EndExecutionTime - $entry.StartExecutionTime).TotalSeconds
         $exitCode = if ($success) { 0 } elseif ($nativeExit) { $lastExit } else { 1 }
+        $own = $script:_RedLogOwnExit
+        if ($own -and $own.Id -eq $entry.Id -and $own.Code -ne 0 -and $exitCode -eq 0) { $exitCode = $own.Code }
 
         # WHEN each thing happened, not when this prompt drew. Both rows are
         # sent here, after the command finished, so without the history's own
@@ -443,17 +467,19 @@ function prompt {
         # the same reason (shell-common.sh).
         $startedAt = ([DateTimeOffset]$entry.StartExecutionTime).ToUnixTimeMilliseconds()
         $endedAt   = ([DateTimeOffset]$entry.EndExecutionTime).ToUnixTimeMilliseconds()
-        $commandId = _RedLogNewCommandId
-        _RedLogSendEvent -Subtype 'command_start' -Command $cmd -Extra @{
-            cwd = (Get-Location).Path
-            source_timestamp = $startedAt
-            command_id = $commandId
-        }
-        _RedLogSendEvent -Subtype 'command_end' -Command $cmd -Extra @{
-            exit_code = $exitCode
-            duration_sec = $duration
-            source_timestamp = $endedAt
-            command_id = $commandId
+        if ($entry.Id -ne $script:_RedLogWrappedId) {
+            $commandId = _RedLogNewCommandId
+            _RedLogSendEvent -Subtype 'command_start' -Command $cmd -Extra @{
+                cwd = (Get-Location).Path
+                source_timestamp = $startedAt
+                command_id = $commandId
+            }
+            _RedLogSendEvent -Subtype 'command_end' -Command $cmd -Extra @{
+                exit_code = $exitCode
+                duration_sec = $duration
+                source_timestamp = $endedAt
+                command_id = $commandId
+            }
         }
         # Said once per reason, after the command's own output.
         _RedLogWarnUnsaved
@@ -478,9 +504,9 @@ function prompt {
 # *_truncated fields, and passes the output through to the terminal so
 # nothing looks different from running the command bare.
 #
-# The normal prompt hook will ALSO fire for the Redlog-Run invocation
-# itself. That's fine — the wrapper's command_end lands with the
-# structured fields; the plain one just has metadata.
+# The prompt hook does not report the line again: it was one command, and a
+# second row for it said exit 0 beside the wrapper's real code (#95). A wrapper
+# that ran bare, sending nothing, leaves the line to the prompt.
 #
 # Usage:
 #   Redlog-Run nmap -sV target.com
@@ -620,6 +646,7 @@ function Redlog-Run {
         # earliest it can have begun is the command's start.
         output_started_at = $startMs
     }
+    $script:_RedLogWrappedId = $MyInvocation.HistoryId
 
     try { Remove-Item -Path $stdoutFile -Force -ErrorAction SilentlyContinue } catch {}
     try { Remove-Item -Path $stderrFile -Force -ErrorAction SilentlyContinue } catch {}

@@ -39,3 +39,43 @@ export function onRunInTerminal(handler: (command: string) => void): () => void 
   window.addEventListener(EVENT, listener)
   return () => window.removeEventListener(EVENT, listener)
 }
+
+/** The pane a waiting command can be typed into now, or null to keep holding
+ *  it (#98). A tab exists before its shell does: until the spawn returns a PID
+ *  there is no pty, and main drops what is written to one that does not exist
+ *  — the first "run in terminal" after launch used to vanish that way. A pane
+ *  whose shell has exited takes nothing either. */
+export function readyTerminalTarget(
+  tabs: ReadonlyArray<{ id: string; pid: number; alive: boolean }>,
+  activeTab: string | null
+): string | null {
+  const id = activeTab ?? tabs[0]?.id
+  const tab = tabs.find((t) => t.id === id)
+  return tab && tab.alive && tab.pid > 0 ? tab.id : null
+}
+
+const NEW_TAB_EVENT = 'redlog:new-terminal-tab'
+
+/** A shell to open a tab in, held like `pending` until the view mounts. */
+let pendingShell: string | null = null
+
+/** Open a built-in terminal tab running this shell (a shell catalog id). On
+ *  Windows, Git Bash is recorded only there (#100), so Settings sends the
+ *  operator to it instead of offering an install that cannot happen. */
+export function requestNewTerminalTab(shellId: string): void {
+  pendingShell = shellId
+  window.dispatchEvent(new CustomEvent(NEW_TAB_EVENT, { detail: shellId }))
+}
+
+/** The shell waiting for a tab, cleared as it is handed over. */
+export function takePendingShell(): string | null {
+  const s = pendingShell
+  pendingShell = null
+  return s
+}
+
+export function onNewTerminalTab(handler: () => void): () => void {
+  const listener = (): void => handler()
+  window.addEventListener(NEW_TAB_EVENT, listener)
+  return () => window.removeEventListener(NEW_TAB_EVENT, listener)
+}

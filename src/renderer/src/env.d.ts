@@ -163,6 +163,7 @@ interface RedLogAPI {
     openExternal: (url: string) => Promise<void>
     setQuitText: (text: Record<string, string>) => void
     setTrayText: (text: Record<string, string>) => void
+    quit: () => void
   }
   debug: {
     status: () => Promise<{ enabled: boolean; path: string }>

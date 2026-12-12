@@ -183,7 +183,16 @@ pwsh.describe.each(shells)('%s redlog status', (ps) => {
     home = makeHome({ port: await freePort() })
     const r = await status(ps, home)
     expect(r.out).toContain('RedLog not reachable')
+    // A project is known, so the commands are spooled: said, with what is not (#101).
+    expect(r.out).toContain('commands are kept and taken in within a minute while the project is open, their output is not')
     expect(r.rc, r.out).toBeGreaterThan(0)
+  }, 60_000)
+
+  pwsh.it('not reachable with no project known: promises nothing is kept (#101)', async () => {
+    home = makeHome({ port: await freePort(), identity: false })
+    const r = await status(ps, home)
+    expect(r.out).toContain('RedLog not reachable')
+    expect(r.out).not.toContain('commands are kept')
   }, 60_000)
 
   pwsh.it('not reachable: no port file', async () => {

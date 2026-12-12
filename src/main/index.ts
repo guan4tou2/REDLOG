@@ -67,7 +67,7 @@ import {
   getCastPosition, listTerminals, countProxiedTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
-import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, type QuitText } from './quit-guard'
+import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
@@ -77,6 +77,8 @@ import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
+import { isInternalWslDistro } from '../core/shell-catalog'
+import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -1354,7 +1356,10 @@ if (testHooks.e2e) {
 const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
-    .then((wsl) => debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none'))
+    .then((wsl) => {
+      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+    })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
 }
@@ -1490,6 +1495,13 @@ app.whenReady().then(() => {
     visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
+  // Read here, ahead of the renderer, so a focused terminal cannot take it.
+  // app.quit() goes through before-quit, which asks when something is live.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!isQuitChord(input, process.platform)) return
+    event.preventDefault()
+    app.quit()
+  })
   if (savedState?.isMaximized) mainWindow.maximize()
 
   setTerminalWindow(mainWindow)
@@ -1757,7 +1769,11 @@ app.whenReady().then(() => {
   ipcMain.handle('httpCapture:status', httpCaptureStatus)
   ipcMain.handle('httpCapture:start', () => {
     const status = startManagedHttpCapture()
-    debugLog('httpCapture', 'start', `state=${(status as { state?: string }).state ?? '?'}`)
+    const state = (status as { state?: string }).state
+    debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
+    // mitmdump was found, so a "not installed" the dashboard still holds from
+    // an earlier probe is wrong now: read the hooks again (#97).
+    if (state !== 'unavailable') { invalidateHooksCache(); invalidateHooksDetectCache() }
     return status
   })
   // The panes opened while routing was on keep a proxy URL in their
@@ -1995,7 +2011,9 @@ app.whenReady().then(() => {
   })
 
   // --- WSL ---
-  ipcMain.handle('wsl:listDistros', () => listWslDistros())
+  // What Settings and first run show: not Docker Desktop's plumbing (#101).
+  // The full list stays in wsl-manager, where removal walks every distro.
+  ipcMain.handle('wsl:listDistros', async () => (await listWslDistros()).filter((d) => !isInternalWslDistro(d.name)))
   ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
   ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
     wslInstallHook(distro, shell as 'bash' | 'zsh'))
@@ -2094,6 +2112,8 @@ app.whenReady().then(() => {
     if (parsed) quitText = parsed
   })
   ipcMain.on('app:setTrayText', (_e, raw: unknown) => { setTrayText(tray, raw) })
+  // The palette's "Quit RedLog": the same quit as the tray's, confirmation included.
+  ipcMain.on('app:quit', () => { app.quit() })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Renderer needs a way to open a URL in the operator's real browser (marks
@@ -2150,7 +2170,8 @@ function currentQuitImpact(): ReturnType<typeof quitImpact> {
     terminals: listTerminals().length,
     proxyState: managedHttpProxy.status().state,
     project: projectRuntime.project()?.name ?? null,
-    externalLastEventAt: externalShellLastEventAt()
+    externalLastEventAt: externalShellLastEventAt(),
+    browserRunning: isBrowserRunning()
   })
 }
 setUpdateImpactProvider(currentQuitImpact)

@@ -98,6 +98,16 @@ describe('release.yml cannot produce a smoke build', () => {
     expect(s.some((x) => /verify:package-resources:smoke|--smoke/.test(x.run ?? ''))).toBe(false)
   })
 
+  it('refuses to build a release whose build id would say +local (#96)', () => {
+    const build = s.findIndex((x) => x.run?.trim() === 'npm run build')
+    const guard = s.findIndex((x) => /git status --porcelain --untracked-files=normal/.test(x.run ?? '') && /exit 1/.test(x.run ?? ''))
+    expect(build).toBeGreaterThan(-1)
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(build)
+    // Nothing between the guard and the build may dirty the tree again.
+    for (const step of s.slice(guard + 1, build)) expect(step.run ?? '', step.name).not.toMatch(/npm (install|ci)/)
+  })
+
   it('the release verifier script takes no variant from the environment', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
     expect(pkg.scripts['verify:package-resources']).toBe('node scripts/verify-packaged-resources.mjs')
