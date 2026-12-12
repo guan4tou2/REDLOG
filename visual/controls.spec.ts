@@ -127,9 +127,19 @@ test('picker · long list across resize, scroll and rename', async ({ page }) =>
   const list = page.getByRole('listbox')
   await expect(page.getByRole('option').first()).toBeVisible()
   await page.setViewportSize({ width: 390, height: 500 })
-  await list.evaluate(el => { el.scrollTop = el.scrollHeight / 2 })
-  const mid = page.getByRole('option').filter({ has: button(page, '春季排版 102') })
-  await expect(mid).toBeAttached()
+  // Changing width reflows the rows. Wait for the measured scroll extent
+  // and the actual midpoint to agree before trying to interact with it.
+  await expect.poll(() => list.evaluate(async el => {
+    await document.fonts.ready
+    const height = el.scrollHeight
+    el.scrollTop = (height - el.clientHeight) / 2
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    if (el.scrollHeight !== height) return false
+    const viewport = el.getBoundingClientRect()
+    const row = el.querySelector('[aria-posinset="101"]')?.getBoundingClientRect()
+    return !!row && row.top < viewport.bottom && row.bottom > viewport.top
+  })).toBe(true)
+  const mid = page.getByRole('option').filter({ has: button(page, '春季排版 101') })
   await mid.hover()
   await mid.getByRole('button', { name: 'Rename' }).click()
   const edit = page.getByRole('textbox')

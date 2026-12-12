@@ -333,14 +333,9 @@ test.describe('chrome-selection', () => {
       // where the version now is.
       await openView(page, 'settings')
       await openSettingsPage(page, 'about')
-      const sel = await page.evaluate(() => {
-        const el = [...document.querySelectorAll('p')].find((p) => /v\d/.test(p.textContent ?? ''))
-        if (!el) return null
-        return { text: el.textContent ?? '', userSelect: getComputedStyle(el).userSelect }
-      })
-      expect(sel, 'no version on the About page').not.toBeNull()
-      expect(sel!.text).toMatch(/v\d/)
-      expect(sel!.userSelect).toBe('text')
+      const version = page.locator('p').filter({ hasText: /^\s*RedLog v\d/ })
+      await expect(version, 'no version on the About page').toBeVisible()
+      await expect(version).toHaveCSS('user-select', 'text')
       // Leave the app where this test found it: the cases below are about the
       // chrome, and they should not inherit a settings view from this one.
       await openView(page, 'dashboard')
