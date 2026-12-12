@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
-import { Button } from '@ui/components/Button'
+import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
 import { IconButton } from '@ui/components/IconButton'
 import { Field } from '@ui/components/settings/SettingsShared'
@@ -66,6 +66,15 @@ function Preview() {
   const [empty, setEmpty] = useState(view === 'empty')
   if (view === 'sidebar') return <main className="flex h-full">
     <Sidebar active="dashboard" onNavigate={() => {}} />
+  </main>
+  if (view === 'frame') return <main className="flex h-full flex-col">
+    <header className="h-10 flex items-center px-4">
+      <button type="button" className={TITLEBAR_CONTROL}>Close</button>
+    </header>
+    <details className="flex-1 p-pad"><summary>Details</summary></details>
+    <footer className="rl-status-bar h-7 border-t border-redlog-border px-3 flex items-center overflow-hidden">
+      <button type="button" className="min-h-6 min-w-6 px-1.5 py-0.5 text-xs rounded">Status</button>
+    </footer>
   </main>
   const label = zh ? '字型' : 'Typeface'
   const remove = async () => {

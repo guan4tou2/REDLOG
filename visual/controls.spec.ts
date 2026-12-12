@@ -1,3 +1,4 @@
+import { release } from 'node:os'
 import { test, expect, type Page } from '@playwright/test'
 import { measureFocus } from './focus'
 
@@ -91,7 +92,10 @@ test('preferences · persisted state, cancellation, reset and focus', async ({ p
   await button(page, '最大').click()
   await button(page, '重設版面').click()
   await expect(page.getByRole('dialog')).toContainText('140%')
-  await expect(page).toHaveScreenshot('reset.png')
+  // macOS 15 (Darwin 24) wraps the sentence after 調. On macOS 27 it
+  // wraps after 整。 Keep a reviewed image for each without relaxing the diff.
+  const macOS15 = process.platform === 'darwin' && release().startsWith('24.')
+  await expect(page).toHaveScreenshot(macOS15 ? 'reset-macos15.png' : 'reset.png')
   await page.keyboard.press('Escape')
   await expect(button(page, '重設版面')).toBeFocused()
   await page.reload()
@@ -206,3 +210,11 @@ for (const [width, height, scale] of [[800, 720, 1], [390, 310, 1.4]]) {
     expect(await measureFocus(page, info)).toHaveLength(count)
   })
 }
+
+test('Tab focus contrast · frame and native disclosure', async ({ page }, info) => {
+  await page.setViewportSize({ width: 800, height: 720 })
+  await open(page, 'view=frame&lang=en')
+  expect(await page.locator('footer').evaluate(node => (node as HTMLElement).offsetHeight)).toBe(28)
+  const steps = await measureFocus(page, info)
+  expect(steps.map(step => step.inset)).toEqual([false, false, true])
+})

@@ -63,21 +63,6 @@ test.describe.serial('project-flow: project flow', () => {
     await page.screenshot({ path: test.info().outputPath('project-opened.png') })
   })
 
-  test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
-    test.setTimeout(60_000)
-    await resizeMainWindow(app, 800, 720)
-    try {
-      await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
-      const steps = await measureFocus(page, info)
-      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
-      expect(steps.some(step => step.name === 'settings')).toBe(true)
-      expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
-      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
-    } finally {
-      await resizeMainWindow(app, ...initialSize)
-    }
-  })
-
   test('primary workspace shortcuts and pinned settings switch views', async () => {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     const viewRoot = page.locator('[data-testid="view-root"]')
@@ -256,6 +241,23 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('dashboard-scope-state')).toHaveText('Not set')
     await page.getByTestId('dashboard-open-activity').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
+  })
+
+  test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
+    test.setTimeout(60_000)
+    // The preceding dashboard check left the populated project on Activity.
+    await page.locator('nav [data-view-btn="dashboard"]').click()
+    await resizeMainWindow(app, 800, 720)
+    try {
+      await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
+      const steps = await measureFocus(page, info)
+      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
+      expect(steps.some(step => step.name === 'settings')).toBe(true)
+      expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
+      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
+    } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
   })
 
   test('the transcript is reached through the Activity input/output tab', async () => {

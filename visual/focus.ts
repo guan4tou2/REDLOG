@@ -24,6 +24,7 @@ export async function measureFocus(page: Page, info: TestInfo) {
       return {
         order: Array.from(document.querySelectorAll('*')).indexOf(el),
         name: el.getAttribute('data-testid') || el.getAttribute('data-view-btn') || el.getAttribute('aria-label') || el.tagName,
+        inset: parseFloat(style.outlineOffset) < 0,
         visible: el.matches(':focus-visible'), ring: style.boxShadow, outline: style.outline,
         x, y, width, height
       }
@@ -48,8 +49,8 @@ export async function measureFocus(page: Page, info: TestInfo) {
         const sample = (d: number) => pixel(c.x + (1 + dx) * c.width / 2 + dx * d, c.y + (1 + dy) * c.height / 2 + dy * d)
         const gap = sample(0.5)
         let ratio = 0
-        for (let d = 1.5; d < 6; d++) {
-          const ring = sample(d)
+        for (let d = 1.5; d < (c.inset ? 3 : 6); d++) {
+          const ring = sample(c.inset ? -d : d)
           // Match the opaque focus token, allowing for fractional zoom.
           if (ring[3] && gap[3] && Math.abs(ring[0] - 215) <= 15 && Math.abs(ring[1] - 95) <= 12 && Math.abs(ring[2] - 99) <= 12) {
             ratio = Math.max(ratio, (lum(ring) + 0.05) / (lum(gap) + 0.05))

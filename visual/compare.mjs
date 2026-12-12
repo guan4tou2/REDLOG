@@ -52,7 +52,9 @@ async function render(browser, dir, side) {
 const browser = await chromium.launch()
 try {
   const archive = execFileSync('git', ['archive', base, 'src'], { maxBuffer: 32 * 1024 * 1024 })
-  execFileSync('tar', ['-xf', '-', '-C', temp], { input: archive })
+  // Let Node set the directory. Git Bash tar cannot parse a native Windows
+  // drive path passed to -C.
+  execFileSync('tar', ['-xf', '-'], { input: archive, cwd: temp })
   await render(browser, temp, 'before')
   await render(browser, '.', 'after')
   const page = await browser.newPage()
