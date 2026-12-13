@@ -6,7 +6,8 @@
 
 - **比對函式**:現有的空白分詞 AND 比對是 `pluginViewModel.ts` 的 `matchesQuery`,只有插件頁用。搜尋要用同一個語意,所以抽成共用模組(`lib/textQuery.ts`),兩處改引用,不複製第三份;`verify:architecture` 會擋住殘留的重複匯出。
 - **搜尋元件狀態**:查詢字串是 `ProjectPicker` 內的狀態,不持久化。顯示條件看 `projects.length`(篩選前)。搜尋框要在 `projects.map` 區塊之外穩定存在,不能隨結果數卸載(D1 焦點要求)。
-- **Enter 與輸入法**：搜尋框沿用 `isComposing` 保護（含 keyCode 229）。有非空白查詢且選取名稱可見才呼叫 `handleOpen`，已捲出視野則只捲回。
+- **Enter 與輸入法**：搜尋框沿用 `isComposing` 保護（含 keyCode 229）。有非空白查詢且名稱按鈕完整可見才呼叫 `handleOpen`，部分捲出視野則只捲回。忽略 keydown 的 `repeat`。
+- **返回位置**：視窗以記憶體保存最近開啟的 id、捲動值與估計列高。長清單在量測後校正，焦點已移開就不介入。
 - **範圍摘要(資料層)**:新增 `core` 的純函式 `readProjectScope(projectDir)`,回傳 `set | unset | unknown`,**不經過 `loadConfig`**:
   1. `config.yaml` 不存在 → `unset`;存在但讀取／YAML 解析失敗 → `unknown`。
   2. 取 `scope.targets`;若有 `scope.scopeFile`,用 `readScopeFile`(它會回報 `unreadable`／`invalid`)——失敗 → 整體 `unknown`,不回報部分數量。

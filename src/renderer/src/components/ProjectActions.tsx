@@ -35,6 +35,9 @@ export function ProjectActions({ trigger, onClose, onRename, onDelete }: Props):
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
       window.removeEventListener('resize', onClose)
+      // Resize and scroll can remove the menu while it still owns focus.
+      // A click into another control retains its native focus behaviour.
+      if (panel.contains(document.activeElement)) trigger.focus({ preventScroll: true })
     }
   }, [trigger, onClose])
 
@@ -47,6 +50,7 @@ export function ProjectActions({ trigger, onClose, onRename, onDelete }: Props):
     <div ref={menu} role="menu" aria-label={trigger.getAttribute('aria-label') ?? undefined}
       className="fixed z-40 min-w-40 rounded-lg border border-redlog-border bg-redlog-surface p-1.5 text-redlog-text shadow-xl"
       onKeyDown={e => {
+        if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
         if (e.key === 'Tab') { close(); return }
         if (!['Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
         e.preventDefault()

@@ -103,6 +103,8 @@ describe('Enter in the search box (FR-004, D3′)', () => {
     type('ta')
     const first = screen.getByRole('button', { name: 'Beta Web' }).closest('[role="option"]')
     expect(first?.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(box(), { key: 'Enter', repeat: true })
+    expect(open).not.toHaveBeenCalled()
     enter()
     await waitFor(() => expect(open).toHaveBeenCalledWith('p1'))
   })

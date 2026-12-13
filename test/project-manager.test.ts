@@ -27,6 +27,11 @@ const indexPath = path.join(redlogDir, 'projects.json')
 const backupPath = `${indexPath}.bak`
 
 describe('project-manager', () => {
+  it('never splits a surrogate pair at the project name limit', () => {
+    const prefix = 'A'.repeat(pm.PROJECT_NAME_MAX - 1)
+    expect(pm.cleanProjectName(prefix + '𠮷')).toBe(prefix)
+    expect(pm.cleanProjectName(prefix + '春季')).toBe(prefix + '春')
+  })
   beforeEach(() => {
     fs.rmSync(redlogDir, { recursive: true, force: true })
   })

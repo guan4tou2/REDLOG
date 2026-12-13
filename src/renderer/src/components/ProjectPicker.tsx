@@ -18,11 +18,12 @@ import { useReadState } from '../lib/readState'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
 import { configInvalidDetail } from '../../../core/config-invalid'
+import { PROJECT_NAME_MAX } from '../../../core/project-name'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 // Measure the panel's usable width so this also responds to the app's CSS zoom.
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+const ROW_GRID = 'grid min-h-[var(--row-h)] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--gap)] gap-y-1 rounded-lg border px-[var(--gap)] py-[calc(var(--gap)/2)] @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
 const ROW_META = 'col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @min-[40rem]:col-span-1 @min-[40rem]:col-start-2 @min-[40rem]:row-start-1'
 const ROW_ACTIONS = 'col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-3'
 
@@ -56,11 +57,15 @@ function summaryFor(answer: Record<string, ProjectScopeSummary> | null, id: stri
   return { state: 'unknown' }
 }
 
+// Kept by this window only. Never persist a query or a project name.
+export type PickerPosition = { id: string; top: number; rowHeight: number }
+
 interface ProjectPickerProps {
+  position?: { current: PickerPosition | null }
   onProjectOpen: (project: { id: string; name: string }) => void
 }
 
-export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JSX.Element {
+export default function ProjectPicker({ onProjectOpen, position }: ProjectPickerProps): JSX.Element {
   // The list is a read that can be pending, empty, or fail — three different
   // screens (#298). `projects` is what is known; `listRead.phase` says how far
   // to trust it. A failed refresh keeps the last known list.
@@ -111,7 +116,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const [restoringIndex, setRestoringIndex] = useState(false)
   const restorePending = useRef(false)
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => position?.current?.id ?? null)
   const [opening, setOpening] = useState<string | null>(null)
   const openPending = useRef(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -121,8 +126,17 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const createRef = useRef<HTMLButtonElement>(null)
   const [actions, setActions] = useState<{ project: ProjectMeta; trigger: HTMLButtonElement } | null>(null)
   const closeActions = useCallback(() => setActions(null), [])
-  useEffect(() => () => { dismissToast('picker-renamed') }, [])
+  const [renamed, setRenamed] = useState<{ id: string; name: string } | null>(null)
+  const showRenamed = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!renamed) return
+    const timer = setTimeout(() => {
+      if (document.activeElement !== showRenamed.current) setRenamed(null)
+    }, UNDO_MS)
+    return () => clearTimeout(timer)
+  }, [renamed])
   function startRename(project: ProjectMeta): void {
+    setRenamed(null)
     setSelectedId(project.id)
     setRenameValue(project.name)
     setRenamingId(project.id)
@@ -173,16 +187,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
         const saved = res.name ?? name
         setProjects((prev) => prev.map(p => p.id === id ? { ...p, name: saved } : p))
         finishRename(id)
-        if (!matchesQuery(saved, search)) {
-          toast(t('project.renamed', { name: saved }), {
-            type: 'success', key: 'picker-renamed', duration: UNDO_MS,
-            action: { label: t('project.showRenamed'), onClick: () => {
-              setSearch('')
-              setSelectedId(id)
-              focusAfterMove.current = true
-            } }
-          })
-        }
+        if (!matchesQuery(saved, search)) setRenamed({ id, name: saved })
         return
       }
     } catch { /* Use the same recovery cue as a refused rename. */ }
@@ -215,7 +220,10 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     setOpening(id)
     try {
       const project = await window.redlog.project.open(id)
-      if (project) onProjectOpen({ id: project.id, name: project.name })
+      if (project) {
+        if (position) position.current = { id, top: listRef.current?.scrollTop ?? 0, rowHeight: estimate.current }
+        onProjectOpen({ id: project.id, name: project.name })
+      }
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
     } catch (e) {
       const message = String((e as Error)?.message ?? e)
@@ -257,6 +265,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     })
     if (res.ok) {
       const active = document.activeElement
+      setRenamed(prev => prev?.id === id ? null : prev)
       restoreAfterDelete.current = active === document.body || active === trigger
       setProjects((prev) => prev.filter((p) => p.id !== id))
     }
@@ -283,7 +292,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const windowed = filtered.length > 50
   const [focusedRow, setFocusedRow] = useState<number | null>(null)
   const editing = renamingId === null ? -1 : filtered.findIndex(p => p.id === renamingId)
-  const estimate = useRef(44)
+  const estimate = useRef(position?.current?.rowHeight ?? 44)
   const rows = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     enabled: windowed,
     count: windowed ? filtered.length : 0,
@@ -301,6 +310,29 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   })
   const visibleRows = windowed ? rows.getVirtualItems() : filtered.map((_, index) => ({ index, start: 0 }))
   const measuring = windowed && visibleRows.length > 0
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const previous = position?.current
+    if (!list || !position || !previous || listRead.phase !== 'loaded' || (windowed && !measuring)) return
+    position.current = null
+    if (selected?.id !== previous.id || document.activeElement !== document.body) return
+    const name = list.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
+    if (!name) return
+    name.focus({ preventScroll: true })
+    const restore = (): void => {
+      if (document.activeElement !== name) return
+      // A more recent lastOpened can move this project to the top.
+      list.scrollTop = selectedIndex === 0 ? 0 : previous.top
+      name.closest('[role=option]')?.scrollIntoView?.({ block: 'nearest' })
+    }
+    restore()
+    // ResizeObserver replaces estimates after the first animation frame.
+    // The scroll range can still be too short in that frame.
+    if (windowed) {
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore) })
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [listRead.phase, measuring, position, selected, selectedIndex, windowed])
   useLayoutEffect(() => {
     const list = listRef.current
     if (!measuring || !list) return
@@ -332,9 +364,11 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   }, [search])
   useLayoutEffect(() => {
     if (!focusAfterMove.current || !selected) return
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
+    if (!row) return
     focusAfterMove.current = false
-    listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(selected.id)}"]`)?.focus()
-  }, [selected])
+    row.focus()
+  }, [selected, renamed, measuring])
   const move = (step: number): void => {
     if (filtered.length === 0) return
     const next = filtered[(selectedIndex + step + filtered.length) % filtered.length]
@@ -342,6 +376,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     setSelectedId(next.id)
   }
   const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
     // Rename and the row's own buttons keep their keys.
     if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && !e.target.hasAttribute('data-project-row'))) return
     if (isComposing(e) || !selected || listFailed || opening || renamingId) return
@@ -353,7 +388,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     }
     else if (e.key === 'ArrowDown') { e.preventDefault(); move(1) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
-    else if (e.key === 'Enter' && selected) { e.preventDefault(); void handleOpen(selected.id) }
+    else if (e.key === 'Enter') { e.preventDefault(); openVisibleSelection() }
   }
   // In the search box the arrows stay with the text. Enter opens the selected
   // match, never one the operator cannot see; an Enter that confirms an
@@ -361,14 +396,18 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (e.key !== 'Enter' || isComposing(e)) return
     e.preventDefault()
-    if (!searching || !selected) return
+    if (!e.repeat && searching) openVisibleSelection()
+  }
+  function openVisibleSelection(): void {
+    if (!selected) return
     const list = listRef.current
     const current = list?.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
     if (!list || !current) return
     const bounds = list.getBoundingClientRect()
     const name = current.getBoundingClientRect()
-    if (bounds.height && (name.bottom <= bounds.top || name.top >= bounds.bottom)) {
-      current.scrollIntoView({ block: 'nearest' })
+    // Allow half a pixel of rounding at fractional zoom.
+    if (bounds.height && (name.top < Math.max(0, bounds.top) - 0.5 || name.bottom > Math.min(innerHeight, bounds.bottom) + 0.5)) {
+      current.scrollIntoView({ block: 'center' })
       return
     }
     void handleOpen(selected.id)
@@ -379,7 +418,9 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     : hasRecent ? null : 'empty'
   // A query that no longer matches the selected row moves the selection to the
   // first match, so the highlight is always on something Enter would open.
-  useEffect(() => { if (selectedId && !filtered.some((p) => p.id === selectedId)) setSelectedId(null) }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (listRead.phase === 'loaded' && selectedId && !filtered.some(p => p.id === selectedId)) setSelectedId(null)
+  }, [filtered, listRead.phase, selectedId])
 
   return (
     <div className="h-full flex flex-col bg-redlog-bg text-redlog-text" data-testid="project-picker">
@@ -412,7 +453,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
         </div>}
         <div ref={listRef} role="listbox" hidden={listStatus === 'empty'} aria-label={t('project.recent')} data-testid="project-list"
           className={`min-h-16 empty:min-h-0 overflow-y-auto pr-1 ${windowed ? 'relative' : 'space-y-1 py-1'}`}
-          aria-busy={!!opening || listStatus === 'loading'} onKeyDown={onListKeyDown}
+          aria-busy={!!opening || renamingPending || listStatus === 'loading'} onKeyDown={onListKeyDown}
           onScroll={actions ? closeActions : undefined}
           onFocusCapture={windowed ? e => setFocusedRow(Number(e.target.closest<HTMLElement>('[role=option]')?.dataset.index)) : undefined}>
           {windowed && <div aria-hidden style={{ height: rows.getTotalSize() }} />}
@@ -437,15 +478,15 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
               }}
               onClick={() => { if (!renamingId) { setSelectedId(p.id); void handleOpen(p.id) } }}
               className={`${ROW_GRID} group cursor-pointer transition-colors ${isSel ? 'bg-redlog-elevated border-redlog-border' : 'border-transparent hover:bg-redlog-elevated/60 hover:border-redlog-border-subtle'}`}>
-            {renamingId === p.id ? <input ref={renameInput} autoFocus readOnly={renamingPending} aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
+            {renamingId === p.id ? <input ref={renameInput} maxLength={PROJECT_NAME_MAX} autoFocus readOnly={renamingPending} aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
               if (isComposing(e) || renamingPending) return
-              if (e.key === 'Enter') { e.preventDefault(); void handleRenameCommit(p.id) }
+              if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) void handleRenameCommit(p.id) }
               if (e.key === 'Escape') { e.preventDefault(); dismissToast(`rename:${p.id}`); finishRename(p.id) }
             }} onBlur={() => void handleRenameCommit(p.id)} className={`min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 ${FIELD_FOCUS_RING}`} /> :
             <button data-project-row={p.id} data-project-open type="button" disabled={listFailed || !!opening} aria-label={label} tabIndex={isSel ? 0 : -1}
               aria-keyshortcuts="F2 Shift+F10" onFocus={() => setSelectedId(p.id)}
               className={`min-w-0 text-left rounded py-0.5 ${FIELD_FOCUS_RING} disabled:opacity-60`}>
-              <span title={p.name} className="block [overflow-wrap:anywhere] @min-[40rem]:truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
+              <span title={p.name} className="line-clamp-2 [overflow-wrap:anywhere] @min-[40rem]:block @min-[40rem]:truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
               {duplicateName && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.id}</span>}
             </button>}
             <div className={ROW_META}>
@@ -472,12 +513,23 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
         {actions && <ProjectActions trigger={actions.trigger} onClose={closeActions}
           onRename={() => startRename(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
-          <div className="py-8 text-center space-y-2">
+          <div className={`text-center space-y-2 ${renamed ? 'py-1' : 'py-8'}`}>
             <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
             {searching && <Button level="quiet" type="button" data-testid="project-search-clear" onClick={() => { setSearch(''); searchRef.current?.focus() }}>{t('project.clearSearch')}</Button>}
           </div>
         )}
 
+        {renamed && (
+          <div className="mt-2 flex shrink-0 flex-wrap items-center justify-center gap-2 text-xs">
+            <span role="status" title={renamed.name} className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{t('project.renamed', { name: renamed.name })}</span>
+            <Button ref={showRenamed} size="compact" level="quiet" onClick={() => {
+              focusAfterMove.current = true
+              setSearch('')
+              setSelectedId(renamed.id)
+              setRenamed(null)
+            }}>{t('project.showRenamed')}</Button>
+          </div>
+        )}
         {listStatus === 'loading' && (
           <div data-testid="project-list-status" data-state="loading" className="flex min-h-0 flex-col">
             <StagedLoading label={t('project.listLoading')} skeleton={(

@@ -11,7 +11,7 @@ import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
-import ProjectPicker from './components/ProjectPicker'
+import ProjectPicker, { type PickerPosition } from './components/ProjectPicker'
 import { ProjectStorageStatus } from './components/ProjectStorageStatus'
 import { TargetView } from './components/TargetView'
 import { ScopeStatus } from './components/ScopeStatus'
@@ -79,6 +79,7 @@ function PaneLoading(): JSX.Element {
 
 export default function App(): JSX.Element {
   const [project, setProject] = useState<{ id: string; name: string } | null>(null)
+  const pickerPosition = useRef<PickerPosition | null>(null)
   // `project.active()` is an IPC round trip. Until it answers, `project` is
   // null, which used to render the picker and then replace it with the restored
   // project — a flash of the project list on every launch for anyone who had
@@ -389,7 +390,7 @@ export default function App(): JSX.Element {
     return (
       <>
         <div className="h-full flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker onProjectOpen={(p) => { setProject(p); setView('dashboard') }} /></div>
+          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject(p); setView('dashboard') }} /></div>
           <PickerTerminals />
         </div>
         <ToastContainer />

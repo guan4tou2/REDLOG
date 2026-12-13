@@ -1,11 +1,11 @@
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
-import ProjectPicker from '@ui/components/ProjectPicker'
+import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
 import { ToastContainer } from '@ui/components/Toast'
 import StatusBar from '@ui/components/StatusBar'
 import { DashboardIssues } from '@ui/components/DashboardIssues'
@@ -23,6 +23,12 @@ import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
+const Settings = lazy(() => import('@ui/components/Settings'))
+if (view === 'settings') {
+  Object.assign(window, { redlog: {
+    platform: 'darwin', config: { get: async () => ({ engagement: { id: 'preview' } }) }
+  } })
+}
 if (view === 'picker') {
   const names = params.has('many') ? Array.from({ length: 200 }, (_, i) => `春季排版 ${i + 1}`)
     : ['春季排版', 'Summer', '秋季排版']
@@ -36,10 +42,15 @@ if (view === 'picker') {
     },
     scopeSummaries: async () => Object.fromEntries(rows.map(p => [p.id, { state: 'unset' }])),
     rename: async (id: string, name: string) => {
-      rows[Number(id)] = { ...rows[Number(id)], name }
+      const index = rows.findIndex(p => p.id === id)
+      rows[index] = { ...rows[index], name }
       return { ok: true, name }
     },
-    open: async (id: string) => rows.find(p => p.id === id)
+    open: async (id: string) => {
+      const selected = rows.find(p => p.id === id)
+      if (selected && params.has('recent')) rows.unshift(...rows.splice(rows.indexOf(selected), 1))
+      return selected
+    }
   } } })
 }
 if (view === 'sidebar' || view === 'issues') {
@@ -101,8 +112,11 @@ function Preview() {
   const [pressed, setPressed] = useState(true)
   const [empty, setEmpty] = useState(view === 'empty')
   const [opened, setOpened] = useState('')
+  const position = useRef<PickerPosition | null>(null)
+  if (view === 'settings') return <main className="h-full"><Suspense><Settings /></Suspense></main>
   if (view === 'picker') return <main className="h-full">
-    {opened ? <output>{opened}</output> : <ProjectPicker onProjectOpen={p => setOpened(p.name)} />}
+    {opened ? <><output>{opened}</output><button onClick={() => setOpened('')}>Back</button></>
+      : <ProjectPicker position={position} onProjectOpen={p => setOpened(p.name)} />}
     <ToastContainer />
   </main>
   if (view === 'sidebar') return <main className="flex h-full">

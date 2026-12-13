@@ -1,4 +1,5 @@
 import { Button } from '../Button'
+import { SaveStatus } from '../Feedback'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n, type Locale } from '../../i18n'
 import { confirmGraded } from '../ConfirmDialog'
@@ -34,7 +35,7 @@ export default function GeneralPage(): JSX.Element {
               {LOCALE_LABELS[l]}
             </Button>
           ))}
-          {languageFailed && <p role="alert" className="w-full text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
+          {languageFailed && <div className="w-full"><SaveStatus state="failed">{t('preferences.saveFailed')}</SaveStatus></div>}
         </div>
       </div>
       <DisplayZoneControl t={t} />
@@ -77,7 +78,7 @@ function DisplayZoneControl({ t }: { t: (key: string, vars?: Record<string, stri
             onClick={() => setFailed(!setDisplayZone(z))}
           >{t(z === 'local' ? 'settings.displayZoneLocal' : 'settings.displayZoneUtc')}</Button>
         ))}
-        {failed && <p role="alert" className="w-full text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
+        {failed && <div className="w-full"><SaveStatus state="failed">{t('preferences.saveFailed')}</SaveStatus></div>}
         <p className="w-full text-xs text-redlog-text-faint">{t('settings.displayZoneHint')}</p>
       </div>
     </div>
@@ -135,7 +136,7 @@ function UiScaleControl({ t }: { t: (key: string, vars?: Record<string, string |
       {(scale !== DEFAULT_UI_SCALE || density !== null) && (
         <Button size="compact" level="quiet" onClick={() => void resetLayout()}>{t('preferences.resetLayout')}</Button>
       )}
-      {failed && <p role="alert" className="w-full text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
+      {failed && <div className="w-full"><SaveStatus state="failed">{t('preferences.saveFailed')}</SaveStatus></div>}
     </div>
   )
 }

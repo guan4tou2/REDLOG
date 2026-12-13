@@ -8,6 +8,9 @@
 
 ## S1 — 搜尋(US1)
 
+- [x] T022 鍵盤自動重複、名稱部分可見、關閉選單回焦、改名後重新篩選、200 筆清單返回與重新排序（FR-004、FR-006、FR-007）。
+- [x] T023 建立及兩處改名共用長度上限，驗收長名稱、窄窗操作與 UTF-16 邊界（FR-008）。
+
 - [x] T002 [US1] 先 RED:`matchesQuery` 從 `pluginViewModel.ts` 抽到 `lib/textQuery.ts`,兩處引用同一份;既有插件測試維持綠(FR-002)。
 - [x] T003 [US1] `test/project-picker-search.test.tsx` 與讀取狀態測試依篩選前總數判斷，至少一筆才顯示搜尋框（FR-001）。
 - [x] T004 [US1] 先 RED:輸入使結果為 0 或 1 筆,搜尋框仍在且 `document.activeElement` 是它(FR-001)。
