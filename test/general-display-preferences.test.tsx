@@ -30,7 +30,7 @@ it('does not write on mount, previews the current layout, and only resets the tw
   mount()
   expect(write).not.toHaveBeenCalled()
   expect(screen.queryByText('Reset layout')).toBeNull()
-  fireEvent.click(button('Largest'))
+  fireEvent.click(button('140%'))
   expect(document.documentElement.dataset.density).toBe('tight')
   act(() => saveDensity('comfortable', 1.4))
   fireEvent.click(button('Reset layout'))
@@ -42,7 +42,7 @@ it('does not write on mount, previews the current layout, and only resets the tw
   fireEvent.click(button('Reset layout'))
   fireEvent.click(button('Reset'))
   await waitFor(() => expect(screen.queryByText('Reset layout')).toBeNull())
-  expect(document.activeElement).toBe(button('Normal'))
+  expect(document.activeElement).toBe(button('100%'))
   expect(document.body.style.getPropertyValue('--app-zoom')).toBe('0.9')
   expect(localStorage.getItem(UI_SCALE_KEY)).toBeNull()
   expect(localStorage.getItem(DENSITY_KEY)).toBeNull()
@@ -62,7 +62,7 @@ it('shows the reset after a manual density change and hides it on returning to a
 
 it('keeps the previous layout on a failed second removal and recovers on retry', async () => {
   mount()
-  fireEvent.click(button('Large'))
+  fireEvent.click(button('110%'))
   act(() => saveDensity('tight', 1.1))
   const remove = Storage.prototype.removeItem
   const deny = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
@@ -72,7 +72,7 @@ it('keeps the previous layout on a failed second removal and recovers on retry',
   fireEvent.click(button('Reset layout'))
   fireEvent.click(button('Reset'))
   expect(await screen.findByRole('alert')).toBeTruthy()
-  expect(button('Large').getAttribute('aria-pressed')).toBe('true')
+  expect(button('110%').getAttribute('aria-pressed')).toBe('true')
   expect(localStorage.getItem(UI_SCALE_KEY)).toBe('1.1')
   expect(localStorage.getItem(DENSITY_KEY)).toBe('tight')
   deny.mockRestore()
@@ -99,7 +99,7 @@ it('keeps the previous zoom readable when both reset and rollback fail, then rec
   expect(localStorage.getItem(UI_SCALE_KEY)).toBeNull()
   expect(storedUiScale()).toBe(1.4)
   mount()
-  expect(button('Largest').getAttribute('aria-pressed')).toBe('true')
+  expect(button('140%').getAttribute('aria-pressed')).toBe('true')
   vi.restoreAllMocks()
   recoverLayoutReset()
   expect(localStorage.getItem(UI_SCALE_KEY)).toBe('1.4')
@@ -137,13 +137,13 @@ it('survives denied storage and changes language, time zone and scale only after
   const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied)
   recoverLayoutReset()
   mount()
-  for (const name of ['繁體中文', 'UTC', 'Largest']) {
+  for (const name of ['繁體中文', 'UTC', '140%']) {
     fireEvent.click(button(name))
     expect(button(name).getAttribute('aria-pressed')).toBe('false')
   }
   expect(screen.getAllByRole('alert')).toHaveLength(3)
   write.mockRestore()
-  for (const name of ['UTC', 'Largest', '繁體中文']) fireEvent.click(button(name))
+  for (const name of ['UTC', '140%', '繁體中文']) fireEvent.click(button(name))
   expect(document.documentElement.lang).toBe('zh-TW')
   expect(screen.queryByRole('alert')).toBeNull()
 })

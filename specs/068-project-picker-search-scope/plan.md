@@ -6,7 +6,7 @@
 
 - **比對函式**:現有的空白分詞 AND 比對是 `pluginViewModel.ts` 的 `matchesQuery`,只有插件頁用。搜尋要用同一個語意,所以抽成共用模組(`lib/textQuery.ts`),兩處改引用,不複製第三份;`verify:architecture` 會擋住殘留的重複匯出。
 - **搜尋元件狀態**:查詢字串是 `ProjectPicker` 內的狀態,不持久化。顯示條件看 `projects.length`(篩選前)。搜尋框要在 `projects.map` 區塊之外穩定存在,不能隨結果數卸載(D1 焦點要求)。
-- **Enter 與輸入法**:`onKeyDown` 檢查 `e.nativeEvent.isComposing` 與 `keyCode === 229`;只有「非空白查詢且 matches.length === 1」才呼叫既有的 `handleOpen`。
+- **Enter 與輸入法**：搜尋框沿用 `isComposing` 保護（含 keyCode 229）。有非空白查詢且選取名稱可見才呼叫 `handleOpen`，已捲出視野則只捲回。
 - **範圍摘要(資料層)**:新增 `core` 的純函式 `readProjectScope(projectDir)`,回傳 `set | unset | unknown`,**不經過 `loadConfig`**:
   1. `config.yaml` 不存在 → `unset`;存在但讀取／YAML 解析失敗 → `unknown`。
   2. 取 `scope.targets`;若有 `scope.scopeFile`,用 `readScopeFile`(它會回報 `unreadable`／`invalid`)——失敗 → 整體 `unknown`,不回報部分數量。
@@ -28,7 +28,7 @@
 ## S1 — 搜尋(US1)
 
 - 抽出 `lib/textQuery.ts`(`matchesQuery`),插件頁改引用,既有插件測試維持綠。
-- `ProjectPicker`:搜尋框（≥ 6 總數）、符合數、0 筆文案與清除、Enter 規則、IME 保護、焦點保留。
+- `ProjectPicker` 依 D1′、D3′ 顯示搜尋框與符合數，區分初次使用與無符合項目。保留輸入法保護與焦點，將改名和刪除收進同一個操作選單。
 
 ## S2 — 範圍摘要查詢(US2 資料層)
 

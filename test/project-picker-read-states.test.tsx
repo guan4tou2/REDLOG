@@ -54,16 +54,14 @@ describe('project list read state', () => {
   it('an empty answer is its own state', async () => {
     mount(async () => [])
     await waitFor(() => expect(status().getAttribute('data-state')).toBe('empty'))
-    expect(screen.getByTestId('project-search-count').textContent).toBe('0')
+    expect(screen.queryByTestId('project-search-count')).toBeNull()
   })
 
-  // The keyboard hints are gone at any count (2026-11-12 reduction list); the
-  // search box and the create action stay with no project (Spec 068 D1').
-  it('shows no keyboard hints, and keeps the search box and the create action with no project', async () => {
+  it('keeps one primary action and no redundant search in the empty state', async () => {
     mount(async () => [])
     await waitFor(() => expect(status().getAttribute('data-state')).toBe('empty'))
     expect(screen.getByTestId('project-picker').querySelector('kbd')).toBeNull()
-    expect(screen.getByTestId('project-search')).toBeTruthy()
+    expect(screen.queryByTestId('project-search')).toBeNull()
     expect(screen.getByTestId('project-new')).toBeTruthy()
   })
 

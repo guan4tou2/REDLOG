@@ -267,6 +267,9 @@ export default function Settings({ request = null }: { request?: { page: Setting
   const pageHeading = useRef<HTMLHeadingElement | null>(null)
   const homeSearch = useRef<HTMLInputElement | null>(null)
   const homeOrigin = useRef<{ entry: string; scrollTop: number } | null>(null)
+  // Keep offsets in this settings visit only. A search hit or a direct
+  // link always takes precedence over the last reading position.
+  const offsets = useRef(new Map<SettingsPage, number>())
   const returnedHome = useRef(false)
   const openHomePage = (page: SettingsPage, key: string, hit?: SettingsHit): void => {
     homeOrigin.current = { entry: `${page}:${key}`, scrollTop: pane.current?.scrollTop ?? 0 }
@@ -291,7 +294,8 @@ export default function Settings({ request = null }: { request?: { page: Setting
       homeOrigin.current = null
       returnedHome.current = false
     } else {
-      root.scrollTop = 0
+      const top = origin && !findText ? offsets.current.get(tab) ?? 0 : 0
+      root.scrollTop = top
       if (origin) pageHeading.current?.focus({ preventScroll: true })
     }
   }, [tab])
@@ -299,14 +303,16 @@ export default function Settings({ request = null }: { request?: { page: Setting
     if (!findText || findText.page !== tab || !pane.current) return
     const root = pane.current
     const locate = (): boolean => {
-      const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, [title]'))
+      const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, summary, [title]'))
       const el = root.querySelector<HTMLElement>(`[data-settings-key="${findText.key}"]`)
         ?? els.find((e) => e.textContent?.trim() === findText.text || e.title === findText.text)
         ?? els.find((e) => e.textContent?.includes(findText.text))
       if (!el) return false
       // A delayed match may arrive after the operator already moved on.
       if (document.activeElement === pageHeading.current) {
-        const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, [tabindex]')
+        const disclosure = el.closest('details')
+        if (disclosure) disclosure.open = true
+        const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, summary, [tabindex]')
         const target = control?.matches(':disabled') ? el : control ?? el
         if (target === el && !el.hasAttribute('tabindex') && el.tabIndex < 0) el.tabIndex = -1
         target.focus({ preventScroll: true })
@@ -623,6 +629,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
 
   const back = (): void => {
     if (tab === 'plugins' && pluginDetail !== null) { setPluginDetail(null); return }
+    if (tab && pane.current) offsets.current.set(tab, pane.current.scrollTop)
     returnedHome.current = true
     setFindText(null)
     setTab(null)
