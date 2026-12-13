@@ -8,6 +8,7 @@ import { Modal } from './Modal'
 import { ListField } from './settings/SettingsShared'
 import { parseScopeInput } from '../lib/scopeInput'
 import { isComposing } from '../lib/ime'
+import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import { profileSummary, profileToInitialConfig, type ImportedProfile, type ProfileFailure } from '../../../core/profile-import'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -167,7 +168,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
         <div data-testid="create-project-body" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
           <label className="block text-xs font-medium text-redlog-text">
             {t('project.name')} <span aria-hidden className="text-redlog-accent">*</span>
-            <input ref={nameInput} aria-required aria-invalid={nameMissing || undefined}
+            <input ref={nameInput} maxLength={PROJECT_NAME_MAX} aria-required aria-invalid={nameMissing || undefined}
               aria-describedby={nameMissing ? `${titleId}-name-error` : undefined} value={name} disabled={busy}
               onChange={(e) => { setName(e.target.value); if (e.target.value.trim()) setNameMissing(false) }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); void handleCreate() } }}

@@ -2,6 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { randomUUID } from 'node:crypto'
+import { PROJECT_NAME_MAX } from './project-name'
+export { PROJECT_NAME_MAX } from './project-name'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { readProjectScope, type ProjectScopeSummary } from './config'
 
@@ -190,14 +192,11 @@ export function summarizeProjectScopes(
   return out
 }
 
-/** Longest project name kept; create and rename apply the same rule. */
-export const PROJECT_NAME_MAX = 120
-
 /** A project name as stored: trimmed and cut to the limit, or null when
  *  nothing is left. */
 export function cleanProjectName(name: unknown): string | null {
   if (typeof name !== 'string') return null
-  const clean = name.trim().slice(0, PROJECT_NAME_MAX)
+  const clean = name.trim().slice(0, PROJECT_NAME_MAX).replace(/[\uD800-\uDBFF]$/, '')
   return clean || null
 }
 

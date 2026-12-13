@@ -12,7 +12,7 @@
 | `node node_modules/typescript/bin/tsc -p visual/tsconfig.json` | 檢查預覽及測試型別。 |
 | `npm run test:visual` | 獨立啟動 Chromium，檢查互動、幾何、焦點與已核准畫面。缺少基準也會失敗。 |
 | `npm run test:clear-cache` | 在目前工作目錄停止測試後，按需清除 Vitest 結果與模組快取。下次測試會重建快取。 |
-| `npm run visual:compare -- origin/main` | 在同一瀏覽器渲染指定 Git 版本與工作目錄。開啟 `test-results/visual-comparison/index.html` 檢視五組對照。 |
+| `npm run visual:compare -- origin/main` | 在同一瀏覽器渲染指定 Git 版本與工作目錄。開啟 `test-results/visual-comparison/index.html` 檢視六組對照。 |
 
 預覽可直接打開[鍵盤操作](http://127.0.0.1:4389/?lang=en)、[唯讀欄位](http://127.0.0.1:4389/?lang=en&view=readonly)、[空狀態](http://127.0.0.1:4389/?view=empty&lang=zh-TW&scale=1.4)、[外觀](http://127.0.0.1:4389/?view=general&lang=zh-TW&scale=1.4)、[慢速與重試](http://127.0.0.1:4389/?view=about&lang=en&slow)。預覽使用自己來源的 localStorage。要重現初始狀態，使用新的瀏覽器內容環境。
 
@@ -22,11 +22,14 @@
 
 每次載入 200 筆資料，在 800 × 500 的 100%、140% 及 390 × 500 的 140% 下，先暖機 4 輪，再做 20 輪搜尋。每輪從一筆清空搜尋，計算輸入事件到讀取清單高度所需的時間，包含同步排版。這項量測不涵蓋 GPU 呈現、Electron 全程序記憶體或讀檔時間。
 
+較長的對照可用 `PICKER_SOAK=1 npm run visual:compare -- origin/main`。兩個版本的每種尺寸各跑 600 輪，每 100 輪記錄一次回收後的堆積用量，依序存入 `retained`。
+
 目標為 P95 低於 16.7 ms。CI 避免把機器負載誤判為退步，超過 16.7 ms 且比基準多 50% 才擋下，超過 100 ms 一律擋下。其餘檢查包含掛載至多 40 列、頁面至多 850 個元素、GC 後相對暖機或基準的堆積增量至多 1 MiB。短測無法排除長時間使用的記憶體洩漏。
 
 ## 如何判讀
 
-- [專案選擇器](http://127.0.0.1:4389/?view=picker&lang=zh-TW)使用記憶體內的清單。分別加上 `&fail`、`&empty`、`&loading` 或 `&many` 可重現首次讀取失敗、空清單、持續載入和 200 筆資料。開啟後只回顯名稱。驗收涵蓋搜尋、改名、焦點返回、新增對話框和草稿。輸入法測試以合成鍵盤事件驗證選字期間的 Esc，系統選字窗與 VoiceOver 仍需在安裝版人工驗收。
+- [專案選擇器](http://127.0.0.1:4389/?view=picker&lang=zh-TW)使用記憶體內的清單。分別加上 `&fail`、`&empty`、`&loading` 或 `&many` 可重現首次讀取失敗、空清單、持續載入和 200 筆資料。開啟後回顯名稱，可用 Back 返回。加 `&recent` 模擬最近開啟的列移到最前面。驗收涵蓋搜尋、改名、焦點返回、新增對話框和草稿。輸入法測試以合成鍵盤事件驗證選字期間的 Esc，系統選字窗與 VoiceOver 仍需在安裝版人工驗收。
+- [設定首頁](http://127.0.0.1:4389/?view=settings&lang=zh-TW&scale=1.4) 以合成設定檢查標題、摘要、搜尋與外觀頁。驗收搜尋 → 展開啟動說明 → Esc 收合 → Esc 返回搜尋結果 → Esc 清除 → 開啟外觀 → Tab → 返回原列。
 - 搜尋框空白時按 Enter 不開啟專案。選取項捲出畫面後，第一次 Enter 只帶回該項。另驗收右鍵、Shift+F10、F2、觸控操作選單、取消刪除與改名後找回該列。
 
 - [問題分類](http://127.0.0.1:4389/?view=issues&lang=zh-TW)同時呈現首頁與狀態列，使用合成資料。加 `&extra` 令兩組數量不同，加 `&empty` 驗證空狀態。測試比對分類、實際列數與按鈕名稱，並量測窄窗下按鈕是否被裁切。

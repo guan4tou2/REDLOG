@@ -62,6 +62,30 @@ for (const [lang, width] of [['zh-TW', 800], ['en', 390]] as const) {
   })
 }
 
+test('picker · rename notice keeps both routes usable at 140%', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 })
+  await open(page, 'view=picker&lang=zh-TW&scale=1.4')
+  const search = page.getByRole('searchbox')
+  await search.fill('Summer')
+  await search.press('Tab')
+  await page.keyboard.press('F2')
+  const name = '長專案名稱'.repeat(24)
+  const input = page.getByRole('textbox')
+  await input.fill(name + '尾')
+  await expect(input).toHaveValue(name)
+  await input.press('Enter')
+  await expect(page.getByTitle(name, { exact: true })).toBeVisible()
+  await page.getByTestId('project-search-clear').click({ trial: true })
+  const show = button(page, '在清單中查看')
+  await expect(show).toBeInViewport({ ratio: 1 })
+  await search.fill('長專案')
+  await expect(button(page, name)).toBeVisible()
+  await show.click()
+  await expect(search).toHaveValue('')
+  await expect(button(page, name)).toBeFocused()
+  await expect(button(page, name)).toBeInViewport({ ratio: 1 })
+})
+
 test('picker · changing the search result and leaving the editor', async ({ page }) => {
   await open(page, 'view=picker&lang=en')
   const search = page.getByRole('searchbox')
@@ -99,6 +123,7 @@ test('picker · composition and draft survive cancelling a candidate', async ({ 
   const field = page.getByRole('dialog').getByRole('textbox').first()
   await page.getByTestId('create-project-submit').click()
   await expect(field).toHaveAccessibleDescription('請輸入專案名稱')
+  await expect(field).toHaveAttribute('maxlength', '120')
   await field.fill('字型')
   await expect(field).toHaveAccessibleDescription('')
   await field.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
@@ -133,6 +158,67 @@ test('picker · no hidden activation or horizontal overflow after filtering', as
   await expect(button(page, '春季排版 1')).toBeInViewport()
   await search.press('Enter')
   await expect(page.locator('output')).toHaveText('春季排版 1')
+})
+
+test('picker · a sliver of the name and held Enter cannot open a project', async ({ page }) => {
+  await open(page, 'view=picker&many&scale=1.4')
+  const search = page.getByRole('searchbox')
+  await search.fill('春季')
+  const first = button(page, '春季排版 1')
+  await expect(first).toBeInViewport({ ratio: 1 })
+  await first.evaluate(name => {
+    const list = name.closest('[role=listbox]')!
+    list.scrollTop = (name.getBoundingClientRect().bottom - list.getBoundingClientRect().top - 2) / parseFloat(getComputedStyle(document.body).zoom)
+  })
+  await expect(first).not.toBeInViewport({ ratio: 0.5 })
+  await page.keyboard.down('Enter')
+  await expect(first).toBeInViewport({ ratio: 1 })
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(search).toBeFocused()
+  await expect(page.locator('output')).toHaveCount(0)
+  await search.press('Enter')
+  await expect(page.locator('output')).toHaveText('春季排版 1')
+})
+
+test('picker · resize and scroll close the menu without losing focus', async ({ page }) => {
+  await open(page, 'view=picker&many&scale=1.4')
+  const trigger = page.locator('[data-project-actions]').first()
+  const menu = page.getByRole('menu')
+  await trigger.click()
+  await expect(menu).toBeVisible()
+  await page.setViewportSize({ width: 700, height: 490 })
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.press('Enter')
+  await expect(menu).toBeVisible()
+  const list = page.getByRole('listbox')
+  await list.evaluate(el => { el.scrollTop = 350 })
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(await list.evaluate(el => el.scrollTop)).toBeGreaterThan(300)
+})
+
+test('picker · returns to the open row even after recent projects reorder', async ({ page }) => {
+  for (const order of ['', '&recent']) {
+    await open(page, 'view=picker&many&scale=1.4' + order)
+    const list = page.getByRole('listbox')
+    const last = button(page, '春季排版 200')
+    await expect(button(page, '春季排版 1')).toBeVisible()
+    await expect.poll(() => list.evaluate(el => {
+      el.scrollTop = el.scrollHeight
+      const row = el.querySelector('[aria-posinset="200"]')
+      return !!row && row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
+    })).toBe(true)
+    const before = await list.evaluate(el => el.scrollTop)
+    await last.click()
+    await button(page, 'Back').click()
+    await expect(last).toBeFocused()
+    await expect(last).toBeInViewport({ ratio: 1 })
+    await expect(last.locator('..')).toHaveAttribute('aria-posinset', order ? '1' : '200')
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(order ? 0 : before, 0)
+    await expect(page.getByRole('searchbox')).toHaveValue('')
+  }
 })
 
 test('picker · context shortcut, Escape, focus and outside dismissal', async ({ page }) => {
@@ -280,6 +366,53 @@ test('read-only, disabled and selected controls survive forced colors', async ({
   await expect(field).toHaveCSS('outline-style', 'solid')
   await expect(button(page, 'Undo')).toBeDisabled()
   await expect(page).toHaveScreenshot('contrast.png')
+})
+
+test('settings · search, disclosure, back and keyboard return across densities', async ({ page }) => {
+  for (const [width, density] of [[390, 'tight'], [900, 'comfortable']] as const) {
+    await page.setViewportSize({ width, height: 500 })
+    await open(page, `view=settings&lang=en&scale=1.4&density=${density}`)
+    const home = page.getByTestId('settings-home')
+    const search = home.getByRole('textbox')
+    await search.fill('absent'.repeat(60))
+    await fits(page)
+    await search.press('Escape')
+    await search.fill('At startup')
+    const result = page.getByTestId('settings-search-results').getByText('At startup', { exact: true })
+    await result.click()
+    const summary = page.locator('summary')
+    await expect(summary).toBeFocused()
+    await expect(page.locator('details')).toHaveAttribute('open', '')
+    await summary.press('Escape')
+    await expect(page.locator('details')).not.toHaveAttribute('open', '')
+    await summary.press('Escape')
+    await expect(result.locator('..')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(search).toBeFocused()
+    const general = home.locator('[data-settings-page=general]')
+    await general.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 2 })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(button(page, 'English')).toBeFocused()
+    await page.keyboard.press('Meta+[')
+    await expect(general).toBeFocused()
+    await expect(general).toBeInViewport({ ratio: 1 })
+    await fits(page)
+  }
+})
+
+test('idle · no continuous animations on loaded picker and settings pages', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (const view of ['picker', 'settings', 'general']) {
+    await open(page, 'view=' + view)
+    if (view === 'settings') await expect(page.getByTestId('settings-home')).toBeVisible()
+    if (view === 'picker') await expect(page.getByRole('option')).toHaveCount(3)
+    const running = await page.evaluate(() => document.getAnimations().filter(a =>
+      a.playState === 'running' && a.effect?.getTiming().iterations === Infinity
+    ).length)
+    expect(running).toBe(0)
+  }
 })
 
 test('preferences · persisted state, cancellation, reset and focus', async ({ page }) => {

@@ -1322,6 +1322,7 @@
   "project.listLoading": "Reading the project list…",
   "project.name": "Project name",
   "project.nameRequired": "Enter a project name",
+  "project.nameSaved": "Project name saved",
   "project.newTitle": "Create new project",
   "project.noResults": "No matching projects",
   "project.noResultsFor": "No project matches “{{query}}”",

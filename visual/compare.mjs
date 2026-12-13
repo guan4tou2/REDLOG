@@ -16,6 +16,7 @@ const temp = mkdtempSync(resolve(output, 'source-'))
 const scenes = [
   ['focus', 'lang=en', 800],
   ['picker', 'view=picker&lang=zh-TW', 800],
+  ['settings', 'view=settings&lang=zh-TW&scale=1.4', 390],
   ['display', 'view=general&lang=zh-TW&scale=1.4', 390],
   ['empty', 'view=empty&lang=en&scale=1.4', 390],
   ['about', 'view=about&lang=en', 800]
@@ -43,6 +44,7 @@ async function render(browser, dir, side) {
       await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
       await page.goto(origin + '?' + query)
       await page.locator('main').waitFor({ timeout: 5000 })
+      if (name === 'settings') await page.getByTestId('settings-home').waitFor({ timeout: 5000 })
       if (name === 'picker') await page.getByRole('option').first().waitFor({ timeout: 5000 })
       if (name === 'focus' || name === 'picker') {
         await page.keyboard.press('Tab')

@@ -38,7 +38,7 @@ export async function measurePicker(browser, origin, width, scale) {
       }
       await frame()
       await frame()
-      return times.sort((a, b) => a - b).map(ms => Number(ms.toFixed(2)))
+      return times.map(ms => Number(ms.toFixed(2)))
     }, n)
     const heap = async () => {
       await page.requestGC()
@@ -46,14 +46,24 @@ export async function measurePicker(browser, origin, width, scale) {
     }
     await sample(4)
     const before = await heap()
-    const times = await sample(20)
-    const after = await heap()
+    // Keep CI short. For a soak, sample retained heap every 100 cycles
+    // instead of relying on one GC at the end of a long run.
+    const soak = process.env.PICKER_SOAK === '1'
+    const times = []
+    const retained = []
+    for (let i = 0; i < (soak ? 6 : 1); i++) {
+      times.push(...await sample(soak ? 100 : 20))
+      retained.push(await heap())
+    }
+    times.sort((a, b) => a - b)
+    const after = retained.at(-1)
+    const mid = times.length / 2
     const dom = await page.evaluate(() => ({
       elements: document.querySelectorAll('*').length,
       rows: document.querySelectorAll('[role=option]').length
     }))
-    return { width, scale, ...dom, heapBytes: after, heapDelta: after - before,
-      medianMs: (times[9] + times[10]) / 2, p95Ms: times[18], times }
+    return { width, scale, ...dom, heapBytes: after, heapDelta: after - before, retained,
+      medianMs: (times[mid - 1] + times[mid]) / 2, p95Ms: times[Math.ceil(times.length * 0.95) - 1], times }
   } finally {
     await page.close()
   }

@@ -62,6 +62,23 @@ const home = async (): Promise<HTMLElement> => {
 const row = (id: string): HTMLElement => document.querySelector(`[data-settings-page="${id}"]`) as HTMLElement
 
 describe('the Settings home', () => {
+  it('keeps a search jump separate from the normal reading position', async () => {
+    await home()
+    const pane = screen.getByTestId('settings-content')
+    fireEvent.click(row('general'))
+    pane.scrollTop = 46
+    fireEvent.click(screen.getByTestId('settings-back'))
+    const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
+    fireEvent.change(search, { target: { value: 'font size' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(pane.scrollTop).toBe(0)
+    pane.scrollTop = 243
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    fireEvent.click(row('general'))
+    expect(pane.scrollTop).toBe(46)
+  })
+
   it('expands a startup search result and gives the disclosure keyboard focus', async () => {
     await home()
     const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
