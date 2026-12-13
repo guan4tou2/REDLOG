@@ -473,7 +473,7 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
           onRename={() => startRename(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
           <div className="py-8 text-center space-y-2">
-            <p role="status" className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
+            <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
             {searching && <Button level="quiet" type="button" data-testid="project-search-clear" onClick={() => { setSearch(''); searchRef.current?.focus() }}>{t('project.clearSearch')}</Button>}
           </div>
         )}
