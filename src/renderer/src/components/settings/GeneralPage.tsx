@@ -5,7 +5,7 @@ import { confirmGraded } from '../ConfirmDialog'
 import { useDisplayZone, setDisplayZone } from '../../lib/time'
 import { applyDensity, resetLayoutPreferences, resolveDensity, storedDensity, subscribeDensity } from '../../lib/density'
 import { UI_SCALE_KEY, UI_SCALE_OPTIONS, DEFAULT_UI_SCALE, storedUiScale, zoomFor } from '../../lib/uiScale'
-import { FieldGroup } from './SettingsShared'
+import { SectionLabel } from '../SectionLabel'
 import { isMac, isWindows } from '../../lib/platform'
 import { formatAccelerator, QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../../lib/shortcuts'
 
@@ -14,14 +14,17 @@ const LOCALE_LABELS: Record<Locale, string> = {
   'zh-TW': '繁體中文'
 }
 
+const ROW = 'grid items-start gap-2 @min-[32rem]:grid-cols-[11rem_minmax(0,1fr)] @min-[32rem]:gap-4'
+
 export default function GeneralPage(): JSX.Element {
   const { t, locale, setLocale } = useI18n()
   const [languageFailed, setLanguageFailed] = useState(false)
 
   return (
-    <>
-      <FieldGroup title={t('settings.language')}>
-        <div className="flex flex-wrap gap-2">
+    <div className="@container space-y-section">
+      <div className={ROW}>
+        <SectionLabel className="pt-1">{t('settings.language')}</SectionLabel>
+        <div role="group" aria-label={t('settings.language')} className="flex flex-wrap gap-2">
           {(Object.keys(LOCALE_LABELS) as Locale[]).map((l) => (
             <Button size="compact" level="quiet"
               key={l}
@@ -31,18 +34,19 @@ export default function GeneralPage(): JSX.Element {
               {LOCALE_LABELS[l]}
             </Button>
           ))}
+          {languageFailed && <p role="alert" className="w-full text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
         </div>
-        {languageFailed && <p role="alert" className="text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
-        {/* In the language group rather than a group of its own: both say how
-            this machine reads the app, and the settings page holds its group
-            count (settings-ia test). */}
-        <DisplayZoneControl t={t} />
-      </FieldGroup>
-      <FieldGroup title={t('settings.uiScale')}>
+      </div>
+      <DisplayZoneControl t={t} />
+      <div className={ROW}>
+        <SectionLabel className="pt-1">{t('settings.uiScale')}</SectionLabel>
         <UiScaleControl t={t} />
-      </FieldGroup>
-      <FieldGroup title={t('settings.startupGroup')}>
-        <div className="space-y-1.5">
+      </div>
+      <details>
+        <summary className="w-fit cursor-pointer rounded py-1.5 text-xs font-semibold text-redlog-text-dim hover:text-redlog-text pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))]">
+          {t('settings.startupGroup')}
+        </summary>
+        <div className="mt-1 space-y-1.5">
           {/* The login-shell PATH probe is a no-op on Windows (login-path.ts). */}
           {!isWindows && <p className="text-xs text-redlog-text-dim">{t('settings.startupLoginPath')}</p>}
           <p className="text-xs text-redlog-text-dim">{t('settings.startupShortcuts', {
@@ -50,8 +54,8 @@ export default function GeneralPage(): JSX.Element {
             shot: formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)
           })}</p>
         </div>
-      </FieldGroup>
-    </>
+      </details>
+    </div>
   )
 }
 
@@ -63,9 +67,9 @@ function DisplayZoneControl({ t }: { t: (key: string, vars?: Record<string, stri
   const zone = useDisplayZone()
   const [failed, setFailed] = useState(false)
   return (
-    <div className="space-y-1.5 pt-2">
-      <p className="text-xs text-redlog-text-dim">{t('settings.displayZone')}</p>
-      <div className="flex flex-wrap gap-2">
+    <div className={ROW}>
+      <SectionLabel className="pt-1">{t('settings.displayZone')}</SectionLabel>
+      <div role="group" aria-label={t('settings.displayZone')} className="flex flex-wrap gap-2">
         {(['local', 'utc'] as const).map((z) => (
           <Button size="compact" level="quiet"
             key={z}
@@ -73,9 +77,9 @@ function DisplayZoneControl({ t }: { t: (key: string, vars?: Record<string, stri
             onClick={() => setFailed(!setDisplayZone(z))}
           >{t(z === 'local' ? 'settings.displayZoneLocal' : 'settings.displayZoneUtc')}</Button>
         ))}
+        {failed && <p role="alert" className="w-full text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
+        <p className="w-full text-xs text-redlog-text-faint">{t('settings.displayZoneHint')}</p>
       </div>
-      {failed && <p role="alert" className="text-xs text-redlog-danger">{t('preferences.saveFailed')}</p>}
-      <p className="text-xs text-redlog-text-faint">{t('settings.displayZoneHint')}</p>
     </div>
   )
 }
@@ -116,16 +120,18 @@ function UiScaleControl({ t }: { t: (key: string, vars?: Record<string, string |
     if (accepted) change(DEFAULT_UI_SCALE, true)
   }
   return (
-    <div className="flex flex-wrap gap-2 items-center">
-      {UI_SCALE_OPTIONS.map((opt) => (
-        <Button size="compact" level="quiet"
-          key={opt.value}
-          ref={opt.value === DEFAULT_UI_SCALE ? normal : undefined}
-          aria-pressed={Math.abs(scale - opt.value) < 0.01}
-          onClick={() => change(opt.value)}
-        >{t(opt.labelKey)}</Button>
-      ))}
-      <span className="text-xs text-redlog-text-faint font-mono tabular-nums">{percent}%</span>
+    <div className="space-y-2">
+      <div role="group" aria-label={t('settings.uiScale')} className="flex flex-wrap gap-2">
+        {UI_SCALE_OPTIONS.map(value => (
+          <Button size="compact" level="quiet" className="tabular-nums"
+            key={value}
+            ref={value === DEFAULT_UI_SCALE ? normal : undefined}
+            aria-pressed={Math.abs(scale - value) < 0.01}
+            onClick={() => change(value)}
+          >{Math.round(value * 100)}%</Button>
+        ))}
+        {!UI_SCALE_OPTIONS.includes(scale) && <span className="self-center text-xs tabular-nums">{percent}%</span>}
+      </div>
       {(scale !== DEFAULT_UI_SCALE || density !== null) && (
         <Button size="compact" level="quiet" onClick={() => void resetLayout()}>{t('preferences.resetLayout')}</Button>
       )}

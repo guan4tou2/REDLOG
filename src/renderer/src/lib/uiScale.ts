@@ -29,12 +29,7 @@ export const BASE_ZOOM = 0.9
 export const DEFAULT_UI_SCALE = 1
 export const MAX_UI_SCALE = 1.6
 
-export const UI_SCALE_OPTIONS: ReadonlyArray<{ value: number; labelKey: string }> = [
-  { value: 1, labelKey: 'settings.uiScale.normal' },
-  { value: 1.1, labelKey: 'settings.uiScale.large' },
-  { value: 1.25, labelKey: 'settings.uiScale.xlarge' },
-  { value: 1.4, labelKey: 'settings.uiScale.xxlarge' }
-]
+export const UI_SCALE_OPTIONS: readonly number[] = [1, 1.1, 1.25, 1.4]
 
 /** Anything unparseable, out of range, or absent reads as the default. */
 export function parseUiScale(raw: string | null): number {

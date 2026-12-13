@@ -126,7 +126,8 @@ describe('badge follows the project id, not the row', () => {
     mount({ projects: six, scopeSummaries: async () => answer })
     await waitFor(() => expect(badgeIn(screen.getByRole('button', { name: 'Beta' }).closest('div') as HTMLElement)?.textContent).toBe('2 targets'))
     const betaRow = screen.getByRole('button', { name: 'Beta' }).closest('div') as HTMLElement
-    fireEvent.click(within(betaRow).getByRole('button', { name: 'Rename' }))
+    fireEvent.click(within(betaRow).getByRole('button', { name: 'Actions for Beta' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     const field = screen.getByDisplayValue('Beta')
     fireEvent.change(field, { target: { value: 'Beta-2' } })
     fireEvent.keyDown(field, { key: 'Enter' })

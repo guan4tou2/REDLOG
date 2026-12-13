@@ -167,13 +167,14 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
         <div data-testid="create-project-body" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
           <label className="block text-xs font-medium text-redlog-text">
             {t('project.name')} <span aria-hidden className="text-redlog-accent">*</span>
-            <input ref={nameInput} aria-required aria-invalid={nameMissing || undefined} value={name} disabled={busy}
+            <input ref={nameInput} aria-required aria-invalid={nameMissing || undefined}
+              aria-describedby={nameMissing ? `${titleId}-name-error` : undefined} value={name} disabled={busy}
               onChange={(e) => { setName(e.target.value); if (e.target.value.trim()) setNameMissing(false) }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); void handleCreate() } }}
               placeholder={t('project.placeholder')}
               className={`mt-1.5 block w-full rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text ${FIELD_FOCUS_RING}`} />
           </label>
-          {nameMissing && <p role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
+          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
 
           {root && <LocalPath path={root} t={t} testId="create-project-root" />}
 

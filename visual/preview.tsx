@@ -6,6 +6,7 @@ import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
 import ProjectPicker from '@ui/components/ProjectPicker'
+import { ToastContainer } from '@ui/components/Toast'
 import StatusBar from '@ui/components/StatusBar'
 import { DashboardIssues } from '@ui/components/DashboardIssues'
 import { raiseIssue } from '@ui/lib/issues'
@@ -102,6 +103,7 @@ function Preview() {
   const [opened, setOpened] = useState('')
   if (view === 'picker') return <main className="h-full">
     {opened ? <output>{opened}</output> : <ProjectPicker onProjectOpen={p => setOpened(p.name)} />}
+    <ToastContainer />
   </main>
   if (view === 'sidebar') return <main className="flex h-full">
     <Sidebar active="dashboard" onNavigate={() => {}} />
