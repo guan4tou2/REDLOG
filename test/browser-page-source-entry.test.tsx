@@ -82,11 +82,12 @@ function BrowserWithLocale(): JSX.Element {
 }
 
 it.each([
-  ['win32', 'chrome.exe'],
-  ['darwin', 'open -a "Google Chrome" --args'],
-  ['linux', 'google-chrome']
-])('shows the Chrome command for %s', async (platform, command) => {
+  ['win32', 'chrome.exe', '%TEMP%\\redlog-chrome'],
+  ['darwin', 'open -a "Google Chrome" --args', '/tmp/redlog-chrome'],
+  ['linux', 'google-chrome', '/tmp/redlog-chrome']
+])('shows the Chrome command for %s', async (platform, command, dir) => {
   ;(window as any).redlog = { platform, hooks: { detect: async () => [] } }
   await act(async () => { render(<I18nProvider><BrowserWithLocale /></I18nProvider>) })
-  expect(screen.getByText(`Launch Chrome: ${command} --remote-debugging-port=9229`)).toBeTruthy()
+  // #108: the default profile gets no debugging port, so the command names another folder and says why.
+  expect(screen.getByText(`Launch Chrome: ${command} --remote-debugging-port=9229 --user-data-dir=${dir}. Chrome 136 and later open this port only for a profile folder other than the default.`)).toBeTruthy()
 })
