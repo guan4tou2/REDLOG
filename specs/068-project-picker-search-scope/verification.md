@@ -1,11 +1,21 @@
 # Verification: 專案選擇畫面 — 搜尋與範圍狀態徽章
 
-**狀態**：Draft。Windows 原生 Electron 版面尚未驗收。
+**狀態**：Implemented。T001–T026 已完成。尚缺本分支完整驗證與工作流程紀錄，未列 Verified。
+
+## 2026-12-15 Windows 原生版面
+
+- T021 使用 Windows 11 build 26340、Electron 45.7.0、獨立暫存設定目錄。以 `visual/vite.config.mjs` 搭配相對資源路徑建置，隱藏的原生 BrowserWindow 以 `loadFile` 載入 `view=picker` 合成資料，未載入應用程式的 preload 或實際專案。
+- 繁中與英文各跑 800 × 620、390 × 620，兩種尺寸各測介面比例 1 和 1.4，8 組均通過。字型載入後確認三個徽章依序為 set、unknown、unset，且寬高大於零、未超出列或水平裁切。搜尋 Summer 後只剩 unknown，仍在列內且搜尋框保有焦點。
+- 同次 Windows 與 Ubuntu 24.04（WSL）各 31 項 Chromium 預覽測試通過。這些檢查不涵蓋安裝、原生視窗裝飾、完整應用程式啟動或 [#12](https://github.com/guan4tou2/REDLOG/issues/12) 人工驗收。
+
+## 2026-12-15 Windows 搜尋反應時間
+
+同一台 Windows 的隱藏 Electron 獨立預覽，繁中、390 × 620、比例 1.4，200 筆合成資料。交替輸入 `200` 與清空，暖機 5 輪後記錄 30 輪。從程式送出輸入到 MutationObserver 讀到預期筆數及非零列高，搜尋中位數 2.6 ms、P95 3.5 ms，清除中位數 4.85 ms、P95 6.6 ms。每次更新後焦點均在搜尋框。兩次使用動畫幀的嘗試逾時，未計入。此數據僅涵蓋 DOM 更新和版面讀取，未量測螢幕實際繪製、磁碟讀取或安裝版效能。
 
 ## 2026-12-15 規格與介面複核
 
 - T025 的[徽章測試](../../test/project-scope-badge.test.tsx)共 11 項通過。缺少原因時仍顯示未知，額外診斷中的本機路徑未出現在畫面或提示。含此檔在內的 13 個獨立介面測試檔共 128 項通過。
-- T026 在 Windows 以合成資料執行 `npm run test:visual -- --grep "picker ·"`，Chromium 16 項通過，包含 200 筆清單、捲動、視窗縮放與重新命名。`tsc -p visual/tsconfig.json` 通過。T021 的 Windows 原生視窗仍待驗收。
+- T026 在 Windows 以合成資料執行 `npm run test:visual -- --grep "picker ·"`，Chromium 16 項通過，包含 200 筆清單、捲動、視窗縮放與重新命名。`tsc -p visual/tsconfig.json` 通過。T021 的 Windows 原生結果見上方紀錄。
 
 ## 2026-12-15 儲存位置鍵盤重試
 
@@ -22,7 +32,7 @@
 - Windows 11（26340）、Chrome 158.0.8127.108，獨立預覽使用合成資料。執行 `visual/controls.spec.ts` 中名稱包含 `picker ·` 的案例，16 項全數通過。重跑時使用 `npm run test:visual -- --grep "picker ·"`，此次另以本機設定指定 Chrome 通道。
 - 新增的繁中、英文案例在 390 × 620、140% 下檢查三種徽章的左右邊界。原預覽把所有專案標成未設定，兩個案例都在第一個徽章失敗。改用三種狀態後，篩選到 Summer 仍顯示未知，焦點留在搜尋框。未修改產品程式碼。
 - 依當時 Windows CI 設定執行 `npm run test:visual -- --ignore-snapshots`，Playwright Chromium 30 項通過，含選擇器 16 項。視覺測試型別檢查通過。當時僅有 macOS 固定截圖基準，後續已補 Windows 與 Linux。另以 `npm run visual:compare -- origin/main` 在相同環境與合成資料下比對 6 個畫面，各有 0 個像素不同。
-- 待驗收：以 Windows 原生 Electron 視窗核對專案列與徽章布局。[#12](https://github.com/guan4tou2/REDLOG/issues/12) 的安裝版人工驗收另計。
+- 此階段待核對的 Windows 原生版面已於上方 T021 補測。
 
 ## 2026-11-05 S3 紀錄
 

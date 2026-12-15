@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/project-picker-search-scope-badge`
 **Created**: 2026-11-05
-**Status**: Draft
+**Status**: Implemented
 **Input**: 2026-11-05 提供的專案啟動介面設計稿與 `ProjectPicker.tsx`／`project-manager.ts`／`config.ts` 現況審查(見 implementation-notes.md)。
 
 ## 決策與範圍

@@ -1,12 +1,12 @@
 # Spec 索引
 
-2026-12-15 依 `main@4b5e397` 核對 001–079 的正式狀態。舊版原生驗收表沿用當時的結果，不移作新版驗收。
+2026-12-15 依 `main@4b5e397` 核對 001–079，另納入本分支 068 的 Windows 原生版面結果。舊版原生驗收表沿用當時的結果，不移作新版驗收。
 
 下一批與依賴見 [工作計畫](../docs/WORK-PLAN.md)；領域語意見 [domain](../docs/domain/glossary.md)。
 
 ## 狀態如何讀
 
-共 79 份，含 44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計取自各份 `spec.md` 的 Status 欄位。
+共 79 份，含 44 份 Verified、7 份 Implemented、26 份 Draft、2 份 Withdrawn。統計取自各份 `spec.md` 的 Status 欄位。
 
 - `spec.md`：需求與正式狀態；`plan.md`：實作安排；`tasks.md`：執行項；`verification.md`／acceptance：測試及原生證據。部分舊 Draft 沒有完整 plan／tasks，先按現況補足而非增加平行 spec。
 - Implemented 表示不能當成未實作重做；Draft 可包含已合併的局部實作。unchecked 代表整項尚未完成，不代表其中每個子步驟都沒有程式碼。
@@ -38,7 +38,7 @@
 | [065 統一探索與管理入口 — 插件列表與詳情](065-plugin-explore-and-manage/spec.md) | Draft | 設定→插件改為可搜尋列表＋詳情與「需處理」篩選,建立五維度 View Model;A 批次止於 Renderer,B 接官方整合統一入口與雙向定位。 |
 | [066 統一探索與管理入口 — 官方整合入口、雙向定位與擷取健康](066-plugin-integration-entry/spec.md) | Draft | 插件頁成為官方整合安裝／更新／解除安裝的唯一入口;移除 AgentsPanel 重複操作並改跳轉;插件與擷取來源雙向定位;衝突／錯誤進需處理;擷取健康維度接線。B 批次,C 另立。 |
 | [067 官方整合安裝邊界 — 目錄失敗隔離、收據與衝突恢復(C 批次)](067-plugin-install-boundary/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec。 |
-| [068 專案選擇畫面 — 搜尋與範圍狀態徽章](068-project-picker-search-scope/spec.md) | Draft | Windows 和 Ubuntu 的 Chromium 已驗證鍵盤重試與版面。T021 待 Windows 原生 Electron 驗收。[驗證紀錄](068-project-picker-search-scope/verification.md) |
+| [068 專案選擇畫面 — 搜尋與範圍狀態徽章](068-project-picker-search-scope/spec.md) | Implemented | T021 Windows 原生 Electron 獨立預覽 8 組通過。完整分支驗證與流程紀錄尚未齊備。[驗證紀錄](068-project-picker-search-scope/verification.md) |
 | [069 活動紀錄與時間軸 — 對齊 Stitch 設計決策](069-activity-timeline-alignment/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
 | [070 截取來源、設定導航與外部工具整合](070-capture-sources-and-integrations/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
 | [071 核心蓋章的事件身分與來源、單一寫入契約](071-event-provenance-and-ingestion-contract/spec.md) | Draft | Phase 1、2 與部分 Phase 3 已合併，包括核心蓋章、入口等價、目標來源及部分直接寫入遷移。T037 各檔案群、T038／T039 的差額見[任務](071-event-provenance-and-ingestion-contract/tasks.md)。 |

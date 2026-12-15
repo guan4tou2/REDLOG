@@ -45,5 +45,5 @@
 
 ## Verification / Dependencies
 
-- macOS arm64 原生 Electron e2e;Windows 路徑與檔案鎖由單元測試涵蓋。
+- macOS arm64 原生 Electron e2e。Windows 路徑與檔案鎖由單元測試涵蓋，專案列與徽章另以 Windows 原生 Electron 視窗檢查。
 - 不依賴 067 C 批次;與 #571(啟動與 UI 規劃)可能同動 `ProjectPicker.tsx`,開工前先看該 PR 是否已觸碰同一區塊。
