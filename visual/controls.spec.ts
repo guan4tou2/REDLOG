@@ -26,6 +26,29 @@ test('picker · Tab contrast across the list', async ({ page }, info) => {
   expect(await measureFocus(page, info)).toHaveLength(4)
 })
 
+for (const lang of ['zh-TW', 'en']) {
+  test(`picker · scope badges stay in their rows after filtering · ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 620 })
+    await open(page, `view=picker&lang=${lang}&scale=1.4`)
+    const badges = page.getByTestId('project-scope-badge')
+    await expect(badges).toHaveCount(3)
+    await expect(badges.nth(0)).toHaveAttribute('data-state', 'set')
+    await expect(badges.nth(1)).toHaveAttribute('data-state', 'unknown')
+    await expect(badges.nth(2)).toHaveAttribute('data-state', 'unset')
+    expect(await badges.evaluateAll(nodes => nodes.every(el => {
+      const badge = el.getBoundingClientRect()
+      const row = el.closest('[role=option]')!.getBoundingClientRect()
+      return badge.width > 0 && badge.left >= Math.max(0, row.left) - 1 &&
+        badge.right <= Math.min(innerWidth, row.right) + 1 && el.scrollWidth <= el.clientWidth + 1
+    }))).toBe(true)
+    const search = page.getByRole('searchbox')
+    await search.fill('Summer')
+    await expect(badges).toHaveCount(1)
+    await expect(badges).toHaveAttribute('data-state', 'unknown')
+    await expect(search).toBeFocused()
+  })
+}
+
 for (const [lang, width] of [['zh-TW', 800], ['en', 390]] as const) {
   test(`picker · retry, edit and navigate · ${lang}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 500 })
