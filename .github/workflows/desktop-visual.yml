@@ -29,12 +29,8 @@ jobs:
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - run: node node_modules/playwright/cli.js install --only-shell chromium
       - run: node node_modules/typescript/bin/tsc -p visual/tsconfig.json
-      # The committed images were reviewed on macOS. Compare PR renders on
-      # each host, but never compare screenshots across font rasterizers.
-      - if: runner.os == 'macOS'
-        run: npm run test:visual
-      - if: runner.os != 'macOS'
-        run: npm run test:visual -- --ignore-snapshots
+      # The snapshot path includes the platform so font rendering stays local.
+      - run: npm run test:visual
       - name: Render the base and proposed controls with the same fixtures
         if: always() && !cancelled()
         env:
@@ -50,5 +46,5 @@ jobs:
             test-results/visual-comparison/*.png
             test-results/visual-comparison/index.html
             test-results/visual-comparison/picker-performance.json
-            visual/baselines/darwin/*.png
+            visual/baselines/*/*.png
           retention-days: 14
