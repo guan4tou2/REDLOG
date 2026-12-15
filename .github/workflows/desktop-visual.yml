@@ -27,6 +27,13 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --ignore-scripts --no-fund --no-audit
+      # The bundled Traditional Chinese subset omits fullwidth punctuation.
+      # Use the Linux baseline's fallback for （）， instead of missing glyphs.
+      - name: Install Linux punctuation fallback
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-arphic-uming
       - run: node node_modules/playwright/cli.js install --only-shell chromium
       - run: node node_modules/typescript/bin/tsc -p visual/tsconfig.json
       # The snapshot path includes the platform so font rendering stays local.
