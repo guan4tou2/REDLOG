@@ -87,7 +87,8 @@ describe('project list read state', () => {
     expect(screen.queryByTestId('project-list-status')).toBeNull()
     expect(screen.queryByText('Reading the project list…')).toBeNull()
     expect(screen.getByTestId<HTMLButtonElement>('project-new').disabled).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    // The list renders before the recovery effect moves focus.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox')))
     expect(list).toHaveBeenCalledTimes(2)
   })
 
