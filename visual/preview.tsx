@@ -98,7 +98,10 @@ if (view === 'about') {
       set: async () => { throw Error('read only') },
       reveal: async () => { throw Error('unavailable') }
     },
-    clipboard: { writeText: async () => ++copies > 1 }
+    clipboard: { writeText: async () => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      return ++copies > 1
+    } }
   } })
 }
 if (params.has('lang')) localStorage.setItem('redlog-locale', params.get('lang')!)

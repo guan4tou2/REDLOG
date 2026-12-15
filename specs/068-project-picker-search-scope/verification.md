@@ -2,6 +2,13 @@
 
 **狀態**：Draft。Windows 原生 Electron 版面尚未驗收。
 
+## 2026-12-15 儲存位置鍵盤重試
+
+- RED：在獨立預覽延遲剪貼簿回應，使用 Enter 複製。第一次失敗後，按鈕失去焦點，`toBeFocused()` 失敗。
+- GREEN：共用的 `LocalPath` 在等待期間保留焦點並拒絕重複操作。390 × 500 下第一次失敗後可直接按 Enter 重試，成功後焦點仍留在按鈕。
+- [元件測試](../../test/local-path.test.tsx) 另驗證重複按下只寫入一次、回應不搶走已移開的焦點，以及收合後的延遲失敗不覆蓋新結果。此次以獨立 Vitest 設定執行 12 個介面測試檔，共 100 項通過。
+- Windows 11 與 Ubuntu 24.04（WSL）使用 Chromium 160.0.8195.19，各自執行 `npm run test:visual`，均通過 30 項，包含五張各平台基準圖。測試使用合成資料及模擬剪貼簿，未啟動原生 Electron。
+
 ## 2026-12-15 複核
 
 - [main 的 CI（cae64fb）](https://github.com/guan4tou2/REDLOG/actions/runs/49093984252) 在 Windows、macOS、Ubuntu 通過型別、規格、架構、i18n、建置、Vitest 及跳過項目核對。Linux 的三組 Electron e2e 均通過。這次 CI 涵蓋主分支，未包含下列新增測試。
