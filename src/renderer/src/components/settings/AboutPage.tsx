@@ -238,6 +238,25 @@ function validPreference(value: DebugPreference): DebugPreference {
   return value
 }
 
+function RevealLogFolder({ t }: { t: T }): JSX.Element {
+  const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle')
+  const reveal = async (): Promise<void> => {
+    if (state === 'pending') return
+    setState('pending')
+    try { await window.redlog.debug.reveal(); setState('idle') }
+    catch { setState('failed') }
+  }
+  return (
+    <>
+      <Button type="button" size="compact" level="quiet" aria-disabled={state === 'pending'}
+        className="aria-disabled:cursor-wait aria-disabled:opacity-40" onClick={() => void reveal()}>
+        {t('settings.debugLogReveal')}
+      </Button>
+      {state === 'failed' && <p role="alert" className="text-xs text-redlog-danger">{t('preferences.folderFailed')}</p>}
+    </>
+  )
+}
+
 export default function AboutPage({ t }: { t: T }): JSX.Element {
   // The switch is machine-wide and lives in main (a flag file the zsh helper
   // also reads), so it is read from there rather than from project config.
@@ -245,7 +264,6 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
   const debug = state.value
   const [saving, setSaving] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState<boolean | null>(null)
-  const [revealFailed, setRevealFailed] = useState(false)
   const save = async (on: boolean): Promise<void> => {
     if (!debug || saving) return
     setSaving(true)
@@ -261,10 +279,6 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
       setUnconfirmed(on)
       retry()
     } finally { setSaving(false) }
-  }
-  const reveal = async (): Promise<void> => {
-    try { await window.redlog.debug.reveal(); setRevealFailed(false) }
-    catch { setRevealFailed(true) }
   }
   return (
     <div className="space-y-4">
@@ -301,8 +315,7 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
             )}
             <p className="text-xs text-redlog-text-faint">{t('settings.debugLogHint')}</p>
             <LocalPath path={debug.path} t={t} testId="debug-log-path">
-              <Button size="compact" level="quiet" onClick={() => void reveal()}>{t('settings.debugLogReveal')}</Button>
-              {revealFailed && <p role="alert" className="text-xs text-redlog-danger">{t('preferences.folderFailed')}</p>}
+              <RevealLogFolder key={debug.path} t={t} />
             </LocalPath>
           </>
         )}

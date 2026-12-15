@@ -482,6 +482,27 @@ test('preference matrix · both languages, zoom, density and window sizes', asyn
   }
 })
 
+test('about · folder retry keeps keyboard focus at 140%', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 })
+  await page.clock.install()
+  await open(page, 'lang=en&view=about&scale=1.4')
+  await page.getByText('Storage location', { exact: true }).click()
+  const reveal = button(page, 'Show in folder')
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000))
+  await reveal.press('Enter')
+  await expect(reveal).toBeDisabled()
+  await expect(reveal).toBeFocused()
+  await page.clock.fastForward(400)
+  await expect(page.getByRole('alert')).toContainText('Could not open the folder')
+  await expect(reveal).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.clock.fastForward(400)
+  await expect(reveal).toBeEnabled()
+  await expect(reveal).toBeFocused()
+  await fits(page)
+})
+
 test('slow read · stable layout, retry, long path, failed save and copy', async ({ page }) => {
   await page.clock.install()
   await open(page, 'lang=en&view=about&slow')
