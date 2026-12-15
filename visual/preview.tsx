@@ -96,9 +96,15 @@ if (view === 'about') {
     debug: {
       status: async () => ({ enabled: false, path: '/example/' + '資料夾'.repeat(120) }),
       set: async () => { throw Error('read only') },
-      reveal: async () => { throw Error('unavailable') }
+      reveal: async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+        throw Error('unavailable')
+      }
     },
-    clipboard: { writeText: async () => ++copies > 1 }
+    clipboard: { writeText: async () => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      return ++copies > 1
+    } }
   } })
 }
 if (params.has('lang')) localStorage.setItem('redlog-locale', params.get('lang')!)
