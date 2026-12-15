@@ -38,7 +38,7 @@
 | [065 統一探索與管理入口 — 插件列表與詳情](065-plugin-explore-and-manage/spec.md) | Draft | 設定→插件改為可搜尋列表＋詳情與「需處理」篩選,建立五維度 View Model;A 批次止於 Renderer,B 接官方整合統一入口與雙向定位。 |
 | [066 統一探索與管理入口 — 官方整合入口、雙向定位與擷取健康](066-plugin-integration-entry/spec.md) | Draft | 插件頁成為官方整合安裝／更新／解除安裝的唯一入口;移除 AgentsPanel 重複操作並改跳轉;插件與擷取來源雙向定位;衝突／錯誤進需處理;擷取健康維度接線。B 批次,C 另立。 |
 | [067 官方整合安裝邊界 — 目錄失敗隔離、收據與衝突恢復(C 批次)](067-plugin-install-boundary/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec。 |
-| [068 專案選擇畫面 — 搜尋與範圍狀態徽章](068-project-picker-search-scope/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 verification。 |
+| [068 專案選擇畫面 — 搜尋與範圍狀態徽章](068-project-picker-search-scope/spec.md) | Draft | 三平台 CI 與 Windows Chrome 專案選擇器測試通過。T021 待 Windows 原生 Electron 版面驗收。[驗證紀錄](068-project-picker-search-scope/verification.md) |
 | [069 活動紀錄與時間軸 — 對齊 Stitch 設計決策](069-activity-timeline-alignment/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
 | [070 截取來源、設定導航與外部工具整合](070-capture-sources-and-integrations/spec.md) | Draft | 2026-11-11 補列；剩餘工作未在索引核對，見該 spec 與 tasks。 |
 | [071 核心蓋章的事件身分與來源、單一寫入契約](071-event-provenance-and-ingestion-contract/spec.md) | Draft | Phase 1、2 與部分 Phase 3 已合併，包括核心蓋章、入口等價、目標來源及部分直接寫入遷移。T037 各檔案群、T038／T039 的差額見[任務](071-event-provenance-and-ingestion-contract/tasks.md)。 |
@@ -48,7 +48,7 @@
 | [075 來源描述、單一狀態模型與外掛 manifest v2](075-source-status-and-plugin-manifest/spec.md) | Draft | Phase 1 測試已合併（#749）。#1038 暫停兩項約束遷移的測試。來源狀態模型與 manifest 的分工見[任務](075-source-status-and-plugin-manifest/tasks.md)。 |
 | [076 擴充功能模型與機器層級的擷取來源](076-extensions-and-machine-scoped-sources/spec.md) | Draft | Phase 1 測試已合併（#754）。Phase 6 的擴充功能讀取依賴 077 的遮蔽引擎。各能力的啟用條件見[任務](076-extensions-and-machine-scoped-sources/tasks.md)。 |
 | [077 交付邊界與內容生命週期](077-personal-content-and-delivery/spec.md) | Draft | 匯出及 API 的交付判斷已切換（#1029）。遮蔽引擎與 loot 值重算已合併（截至 #1057），四種匯出格式仍待接線。[任務與遮蔽切片](077-personal-content-and-delivery/tasks.md) |
-| [078 時間軸指令區間——每個終端機一條軌](078-timeline-command-intervals/spec.md) | Draft | S1–S3 已合併（#832、#834、#835）。S4 的不完整區間顯示與 S5 的 e2e、效能、文件仍有未勾項。[逐項任務](078-timeline-command-intervals/tasks.md) |
+| [078 時間軸指令區間——每個終端機一條軌](078-timeline-command-intervals/spec.md) | Draft | S1–S3 已合併（#832、#834、#835），T051 介面規格與 T053 術語已對齊。待 S4 不完整區間顯示及 S5 的 e2e 與效能量測。[逐項任務](078-timeline-command-intervals/tasks.md) |
 | [079 保存內容索引以有界切片追趕，搜尋頁說明進度](079-body-index-catch-up-in-slices/spec.md) | Implemented | 2026-11-30 起草並實作（issue #881）。主行程仍是共用索引唯一的寫入者；完整走訪改為從零水位以 50 ms 的片推進，開專案後在背景進行，追趕期間搜尋回答已背書的部分並顯示進度。單次停頓的下限是一個參照；把寫入者移到 `heavy` 仍屬 074 FR-040。未標 Verified：issue 的驗收（Windows 上單次停頓不超過 1 秒）未在原機器重量。 |
 
 ### 071–075 的跨規格順序
