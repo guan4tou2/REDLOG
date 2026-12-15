@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FieldGroup } from './SettingsShared'
 import { CheckRow } from './CheckRow'
 import { Button, FIELD_FOCUS_RING } from '../Button'
@@ -64,6 +64,13 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [failedAction, setFailedAction] = useState<{ key: string; status: UpdateStatus } | null>(null)
   const running = useRef<PendingAction | null>(null)
+  const retryFocused = useRef(false)
+  const primary = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (read.phase === 'loading' || !retryFocused.current) return
+    retryFocused.current = false
+    if (document.activeElement === document.body) primary.current?.focus()
+  }, [read.phase])
 
   useEffect(() => {
     // A bridge getter can return a fresh wrapper on each access. Only a
@@ -93,7 +100,10 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
     return (
       <div className="space-y-1.5" data-testid="update-block">
         <p role="alert" className="text-xs text-redlog-text">{t('update.statusFailed')}</p>
-        <Button onClick={() => setAttempt(n => n + 1)}>{t('common.retry')}</Button>
+        <Button ref={primary} onClick={e => {
+          retryFocused.current = document.activeElement === e.currentTarget
+          setAttempt(n => n + 1)
+        }}>{t('common.retry')}</Button>
       </div>
     )
   }
@@ -159,6 +169,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
   function actionButton(choice: UpdateAction, currentStatus: UpdateStatus): JSX.Element {
     return (
       <Button
+        ref={choice === action ? primary : undefined}
         disabled={busy}
         onClick={() => void runAction(choice, currentStatus)}
         data-testid={`update-${choice.id}`}
