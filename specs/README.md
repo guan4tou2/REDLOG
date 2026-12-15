@@ -21,7 +21,7 @@
 | [048 Pane Target Derivation](048-pane-target-derivation/spec.md) | Draft | 舊 target 推導設計；先與 064 投影、target identity 對帳。 |
 | [049 Capture Settings Information Architecture](049-capture-settings-ia/spec.md) | Draft | 設定分類已部分由 062／064 T024 承接；逐需求核對。 |
 | [050 Per-Agent Capture Members](050-per-agent-capture-members/spec.md) | Implemented | 程式存在；未標 Verified，不能等同完整原生驗收。 |
-| [051 Settings Scope Axis](051-settings-scope-axis/spec.md) | Draft | 機器／專案 scope axis 設計；核對現有儲存歸屬與 064 設定。 |
+| [051 Settings Scope Axis](051-settings-scope-axis/spec.md) | Draft | FR-002 的分頁與 UX-003、064 FR-040 的三區首頁有衝突。欄位儲存歸屬另行核對。 |
 | [052 Terminal Auto-Capture](052-terminal-auto-capture/spec.md) | Draft | 自動擷取已有實作；T044 Kali shell upgrade、T045 首次設定／100 指令量測未齊。 |
 | [053 Causal Graph View](053-causal-graph-view/spec.md) | Implemented | 可信 causal graph 已存在；不再恢復 host 聚合 API。 |
 | [054 What Belongs in the Inspector's Header](054-inspector-header-scopes/spec.md) | Draft | Inspector 控制範圍設計；與 064 閱讀／導覽 parity 對帳。 |
