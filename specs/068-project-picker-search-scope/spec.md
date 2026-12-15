@@ -87,7 +87,7 @@ FR-001、FR-004 與驗收條件依此讀。
 
 #### 範圍狀態(US2)
 
-- **FR-010** 新增唯讀查詢,對清單中每個專案回傳範圍摘要,三態:`{ state: 'set', count }`、`{ state: 'unset' }`、`{ state: 'unknown', reason }`。`count` 為實際生效的範圍(`scope.targets` 與 scope 檔條目合併去重)。
+- **FR-010** 唯讀查詢以專案識別碼為鍵，值為 `{ state: 'set', count }`、`{ state: 'unset' }` 或 `{ state: 'unknown' }`。`count` 為實際生效的範圍（`scope.targets` 與範圍檔條目合併去重）。依下方資料模型，`reason` 為選填。未知狀態不依賴此欄位，畫面與工具提示均不直接顯示原始診斷。
 - **FR-011** `unknown` 的條件:`config.yaml` 存在但無法讀取或解析;**任何**已宣告的 scope 檔 `unreadable`／`invalid`(整體為 `unknown`,不回報部分數量)。`config.yaml` 不存在視為 `unset`。**不得**透過會吞錯誤的 `loadConfig` 取得此判斷。
 - **FR-012** 該查詢不寫入任何檔案、不改變 `lastOpened`、不開啟專案資料庫。
 - **FR-013** 單一專案的失敗只影響那一列。查詢整體失敗時,清單照常顯示且可操作,每一列顯示「範圍未知」(**不是**「未設定範圍」,也不是空白);載入中則留白。
@@ -99,7 +99,7 @@ FR-001、FR-004 與驗收條件依此讀。
 
 ### Key Entities
 
-- **範圍摘要**:`{ projectId, state: 'set' | 'unset' | 'unknown', count?, reason? }`,每次進入選擇畫面讀取一次,僅供顯示。
+- **範圍摘要**：`Record<projectId, ProjectScopeSummary>`，值的三態見 FR-010。每次進入或重新整理清單時讀取，僅供顯示。
 - **清單篩選**:元件內的字串狀態,不持久化。
 
 ## Success Criteria *(mandatory)*
@@ -114,7 +114,7 @@ FR-001、FR-004 與驗收條件依此讀。
 
 ## Assumptions
 
-- 專案數量為數十個以內;不做分頁或虛擬捲動。
+- 清單一次載入，不做分頁。長清單可僅渲染部分列，但搜尋、結果總數與鍵盤導航涵蓋全部符合項目。驗收涵蓋 200 筆專案。
 - 範圍摘要在進入選擇畫面(或重新整理)時讀取一次,不輪詢;使用者在別處改了範圍,下次進入畫面才會更新。
 - 不改建立流程、不新增「開啟本機專案」入口(與本規格無關)。
-- 驗收在 macOS 原生 Electron;Windows 路徑與檔案鎖行為以單元測試涵蓋。
+- macOS 原生 Electron 驗收涵蓋操作流程。Windows 路徑與檔案鎖行為以單元測試涵蓋，專案列與徽章版面另依 T021 在 Windows 原生 Electron 驗收。

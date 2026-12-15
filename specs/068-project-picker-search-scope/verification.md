@@ -2,6 +2,11 @@
 
 **狀態**：Draft。Windows 原生 Electron 版面尚未驗收。
 
+## 2026-12-15 規格與介面複核
+
+- T025 的[徽章測試](../../test/project-scope-badge.test.tsx)共 11 項通過。缺少原因時仍顯示未知，額外診斷中的本機路徑未出現在畫面或提示。含此檔在內的 13 個獨立介面測試檔共 128 項通過。
+- T026 在 Windows 以合成資料執行 `npm run test:visual -- --grep "picker ·"`，Chromium 16 項通過，包含 200 筆清單、捲動、視窗縮放與重新命名。`tsc -p visual/tsconfig.json` 通過。T021 的 Windows 原生視窗仍待驗收。
+
 ## 2026-12-15 儲存位置鍵盤重試
 
 - T024 路徑切換：原本換成另一個路徑時仍展開，先前的複製結果也會留在畫面上。修正後，同一路徑重繪維持原狀，換路徑才收合並清除回饋。焦點在收合區內才回到摘要，區外焦點維持原位。另以延遲失敗驗證舊回應不影響新路徑。
@@ -16,7 +21,7 @@
 - [main 的 CI（cae64fb）](https://github.com/guan4tou2/REDLOG/actions/runs/49093984252) 在 Windows、macOS、Ubuntu 通過型別、規格、架構、i18n、建置、Vitest 及跳過項目核對。Linux 的三組 Electron e2e 均通過。這次 CI 涵蓋主分支，未包含下列新增測試。
 - Windows 11（26340）、Chrome 158.0.8127.108，獨立預覽使用合成資料。執行 `visual/controls.spec.ts` 中名稱包含 `picker ·` 的案例，16 項全數通過。重跑時使用 `npm run test:visual -- --grep "picker ·"`，此次另以本機設定指定 Chrome 通道。
 - 新增的繁中、英文案例在 390 × 620、140% 下檢查三種徽章的左右邊界。原預覽把所有專案標成未設定，兩個案例都在第一個徽章失敗。改用三種狀態後，篩選到 Summer 仍顯示未知，焦點留在搜尋框。未修改產品程式碼。
-- 依 Windows CI 設定執行 `npm run test:visual -- --ignore-snapshots`，Playwright Chromium 30 項通過，含選擇器 16 項。視覺測試型別檢查通過。專案的固定截圖基準僅適用於 macOS。另以 `npm run visual:compare -- origin/main` 在相同環境與合成資料下比對 6 個畫面，各有 0 個像素不同。
+- 依當時 Windows CI 設定執行 `npm run test:visual -- --ignore-snapshots`，Playwright Chromium 30 項通過，含選擇器 16 項。視覺測試型別檢查通過。當時僅有 macOS 固定截圖基準，後續已補 Windows 與 Linux。另以 `npm run visual:compare -- origin/main` 在相同環境與合成資料下比對 6 個畫面，各有 0 個像素不同。
 - 待驗收：以 Windows 原生 Electron 視窗核對專案列與徽章布局。[#12](https://github.com/guan4tou2/REDLOG/issues/12) 的安裝版人工驗收另計。
 
 ## 2026-11-05 S3 紀錄
