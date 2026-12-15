@@ -85,3 +85,24 @@ it('names the built-in Windows bash hook Git Bash and keeps the WSL hook distinc
     expect(screen.queryByText('Bash Shell')).toBeNull()
   } finally { cleanup() }
 })
+
+it('offers no Connect for Git Bash on Windows, and opens its built-in terminal tab instead (#100)', async () => {
+  try {
+    const hooks = [hook('shell-bash', { name: 'Bash Shell' }), hook('shell-powershell', { name: 'PowerShell' })]
+    ;(window as unknown as { redlog: unknown }).redlog = {
+      platform: 'win32',
+      hooks: { detect: async () => hooks, terminalPolicy: async () => null }
+    }
+    const asked: string[] = []
+    const listener = (e: Event): void => { asked.push((e as CustomEvent<string>).detail) }
+    window.addEventListener('redlog:new-terminal-tab', listener)
+    await act(async () => {
+      render(<HooksPanel hooks={hooks} setHooks={() => {}} t={(k) => (en as Record<string, string>)[k] ?? k} />)
+    })
+    expect(screen.queryByTestId('hook-connect-shell-bash')).toBeNull()
+    expect(screen.getByText(en['settings.gitBashBuiltinOnly'])).toBeTruthy()
+    await act(async () => { screen.getByTestId('hook-open-git-bash').click() })
+    expect(asked).toEqual(['git-bash'])
+    window.removeEventListener('redlog:new-terminal-tab', listener)
+  } finally { cleanup() }
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildShellCatalog, isHookable, type ShellProbe } from '../src/core/shell-catalog'
+import { buildShellCatalog, isHookable, isInternalWslDistro, type ShellProbe } from '../src/core/shell-catalog'
 
 const GIT_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe'
 const PWSH7 = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
@@ -80,4 +80,13 @@ describe('shell catalog', () => {
     expect(new Set(cat.map((s) => s.id)).size).toBe(cat.length)
   })
 
+})
+
+describe('isInternalWslDistro (#101)', () => {
+  it('names the Docker Desktop distros, in any case, and nothing else', () => {
+    expect(isInternalWslDistro('docker-desktop')).toBe(true)
+    expect(isInternalWslDistro('Docker-Desktop-Data')).toBe(true)
+    expect(isInternalWslDistro('Ubuntu-24.04')).toBe(false)
+    expect(isInternalWslDistro('kali-linux')).toBe(false)
+  })
 })
