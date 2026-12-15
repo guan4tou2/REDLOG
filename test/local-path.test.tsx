@@ -5,6 +5,48 @@ import { LocalPath } from '../src/renderer/src/components/LocalPath'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('requires a fresh disclosure for a different path and discards the old copy result', async () => {
+  const writeText = vi.fn().mockResolvedValue(true)
+  vi.stubGlobal('redlog', { clipboard: { writeText } })
+  const view = (path: string) => <LocalPath path={path} t={key => key} />
+  const { rerender } = render(view('/first'))
+  const summary = screen.getByText('localPath.show')
+  fireEvent.click(summary)
+  const copy = screen.getByRole('button')
+  copy.focus()
+  fireEvent.click(copy)
+  await screen.findByRole('status')
+  rerender(view('/first'))
+  expect(summary.closest('details')?.open).toBe(true)
+  rerender(view('/second'))
+  expect(summary.closest('details')?.open).toBe(false)
+  expect(document.activeElement).toBe(summary)
+  fireEvent.click(summary)
+  expect(screen.queryByRole('status')).toBeNull()
+  fireEvent.click(screen.getByRole('button'))
+  await screen.findByRole('status')
+  expect(writeText.mock.calls).toEqual([['/first'], ['/second']])
+})
+
+it('ignores an old pending write without moving focus from another control', async () => {
+  const late = Promise.withResolvers<boolean>()
+  const writeText = vi.fn().mockReturnValueOnce(late.promise)
+  vi.stubGlobal('redlog', { clipboard: { writeText } })
+  const view = (path: string) => <><input /><LocalPath path={path} t={key => key} /></>
+  const { rerender } = render(view('/first'))
+  const summary = screen.getByText('localPath.show')
+  fireEvent.click(summary)
+  fireEvent.click(screen.getByRole('button'))
+  screen.getByRole('textbox').focus()
+  rerender(view('/second'))
+  expect(document.activeElement).toBe(screen.getByRole('textbox'))
+  expect(summary.closest('details')?.open).toBe(false)
+  fireEvent.click(summary)
+  await act(async () => { late.resolve(false); await late.promise })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('button').getAttribute('aria-disabled')).toBe('false')
+})
+
 it('hides paths by default and retries an explicit copy without submitting the parent form', async () => {
   const writeText = vi.fn().mockRejectedValueOnce(Error('failed')).mockResolvedValue(true)
   vi.stubGlobal('redlog', { clipboard: { writeText } })

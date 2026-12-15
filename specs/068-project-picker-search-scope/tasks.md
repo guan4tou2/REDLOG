@@ -37,7 +37,7 @@
 - [x] T019 e2e(`e2e/project-picker-search-scope.spec.ts`):6 個專案顯示搜尋框;損毀 `config.yaml` 的專案顯示「範圍未知」;只用範圍檔的專案顯示數量;篩選至單一專案後 Enter 開啟的是正確專案。
 - [x] T020 回歸:既有專案清單 e2e、`project-list-status`、鍵盤開啟、插件頁搜尋(因 T002 的抽取)。
 - [ ] T021 [驗證紀錄](verification.md)：`main@cae64fb` 五道 gate 與建置通過。Windows 和 Ubuntu 的 Chromium 版面檢查已完成，仍待 Windows 原生 Electron 版面驗收，維持 Draft。
-- [x] T022 儲存位置複製時保留焦點，延遲期間不重複寫入，失敗可直接按 Enter 重試。驗證見 [元件測試](../../test/local-path.test.tsx) 與 [鍵盤操作](../../visual/controls.spec.ts)。
+- [x] T024 儲存位置複製時保留焦點，延遲期間不重複寫入，失敗可直接按 Enter 重試。路徑變更時重新收合，舊回應不得覆蓋新狀態。驗證見 [元件測試](../../test/local-path.test.tsx) 與 [鍵盤操作](../../visual/controls.spec.ts)。
 
 ## 明確排除
 

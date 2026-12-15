@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { writeClipboard } from '../lib/clipboard'
 import { Button, FIELD_FOCUS_RING } from './Button'
 
@@ -11,6 +11,16 @@ export function LocalPath({ path, t, testId, children }: {
 }): JSX.Element {
   const [copy, setCopy] = useState<'idle' | 'pending' | 'done' | 'failed'>('idle')
   const attempt = useRef(0)
+  const details = useRef<HTMLDetailsElement>(null)
+  // Disclosure and clipboard feedback apply only to the path the user saw.
+  useLayoutEffect(() => {
+    attempt.current++
+    setCopy('idle')
+    const panel = details.current
+    if (!panel?.open) return
+    if (panel.contains(document.activeElement)) panel.querySelector('summary')?.focus()
+    panel.open = false
+  }, [path])
   const copyPath = async (): Promise<void> => {
     if (copy === 'pending') return
     const id = ++attempt.current
@@ -19,7 +29,7 @@ export function LocalPath({ path, t, testId, children }: {
     if (id === attempt.current) setCopy(copied ? 'done' : 'failed')
   }
   return (
-    <details className="min-w-0 text-xs" onToggle={e => {
+    <details ref={details} className="min-w-0 text-xs" onToggle={e => {
       if (!e.currentTarget.open) {
         attempt.current++
         setCopy('idle')
