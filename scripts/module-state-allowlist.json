@@ -334,6 +334,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/config.ts#legacyPackPluginDisabled": {
+      "class": "app",
+      "reason": "The reader of this computer's plugin state, handed over once by main/config-store.ts as the main process loads; core/config.ts cannot import it because the renderer reaches this file. It holds a function, not a project's data, and is the same for every project."
+    },
     "src/core/content-contract.ts#BODY_REF_FIELDS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

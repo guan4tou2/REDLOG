@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
@@ -6,6 +6,11 @@ import os from 'os'
 import { loadConfig, prepareOpenConfig } from '../src/core/config'
 import { isOptionalCaptureOn, readLegacyCapturePacks, OPTIONAL_CAPTURE_SOURCES } from '../src/core/optional-capture'
 import { loadPlugins } from '../src/core/plugins/loader'
+// The main process's config writer is what hands `loadConfig` this computer's
+// plugin state (core/config.ts does not read it: the renderer imports that
+// file). Loaded here as the app loads it, so the conversion below runs wired
+// the way it runs in production.
+import '../src/main/config-store'
 
 // One switch per optional capture source (#138 S1, 2026-12-22). The capture
 // packs of Spec 035 — a bundled plugin, a pack switch and a member switch in
@@ -242,6 +247,29 @@ describe('optional capture: the conversion through loadConfig', () => {
     disablePlugins('pack-host-monitors', 'pack-windows-output')
     withProject('optionalCapture:\n  fileWatcher: true\n', (dir) => {
       expect(loadConfig(dir).optionalCapture).toEqual({ ...ALL_OFF, fileWatcher: true })
+    })
+  })
+})
+
+describe('optional capture: a legacy file read before the plugin state is supplied', () => {
+  // core/config.ts starts with no reader for ~/.redlog/plugins/state.json and
+  // takes every pack as disabled until main/config-store.ts supplies one. A
+  // path that forgets the wiring records less than before, never more.
+  it('starts nothing', async () => {
+    vi.resetModules()
+    const fresh = await import('../src/core/config')
+    withProject('packs:\n  hostMonitors: true\n  windowsOutput: true\n', (dir) => {
+      expect(fresh.loadConfig(dir).optionalCapture).toEqual(ALL_OFF)
+    })
+  })
+
+  it('and reads this computer\'s state once the main process has loaded', async () => {
+    vi.resetModules()
+    const fresh = await import('../src/core/config')
+    await import('../src/main/config-store')
+    disablePlugins('pack-windows-output')
+    withProject('packs:\n  hostMonitors: true\n  windowsOutput: true\n', (dir) => {
+      expect(fresh.loadConfig(dir).optionalCapture).toEqual({ fileWatcher: true, connectionMonitor: true, processMonitor: true, powershellTranscript: false })
     })
   })
 })

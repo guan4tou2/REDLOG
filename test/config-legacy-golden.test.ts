@@ -36,6 +36,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DEFAULT_CONFIG, loadConfig, saveConfig, type RedLogConfig } from '../src/core/config'
+import '../src/main/config-store'
 
 const DIR = path.join(__dirname, 'fixtures', 'config-legacy')
 const GOLDEN = path.join(DIR, 'loaded.golden.json')
@@ -128,6 +129,8 @@ const lf = (s: string): string => s.replace(/\r\n/g, '\n')
 
 // A file with a pack switched on is converted by asking this computer's plugin
 // state (~/.redlog/plugins/state.json): read an empty home, not the developer's.
+// main/config-store.ts is what supplies that state to `loadConfig`; it is
+// imported above so the fixtures load wired as they are in the app.
 const prevHome = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME }
 let home: string
 beforeAll(() => {

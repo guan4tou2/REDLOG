@@ -8,7 +8,6 @@ import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
 import { readLegacyCapturePacks } from './optional-capture'
-import { isDisabled as isPluginDisabled } from './plugins/state'
 import type { DeliveryRule } from './delivery/rules'
 
 export interface VpnAdapter {
@@ -396,6 +395,21 @@ function parseFailure(e: unknown): string {
   return 'not valid YAML'
 }
 
+/** Whether a capture pack's bundled plugin was disabled on this computer: the
+ *  third of the three conditions under which a project file from before
+ *  2026-12-22 recorded a source (core/optional-capture.ts). The answer is in
+ *  ~/.redlog/plugins/state.json, which this module does not read itself: the
+ *  renderer reaches this file for DEFAULT_CONFIG, and every Node-importing
+ *  file that comes along with it is counted (test/kinds/registry-pure.test.ts).
+ *  The main process hands the reader over when it loads
+ *  (main/config-store.ts). Until it has, every pack counts as disabled, so a
+ *  legacy file read without it starts nothing. */
+let legacyPackPluginDisabled: (pluginId: string) => boolean = () => true
+
+export function setLegacyPackPluginState(isDisabled: (pluginId: string) => boolean): void {
+  legacyPackPluginDisabled = isDisabled
+}
+
 export function readConfig(projectDir: string): ConfigRead {
   const file = path.join(projectDir, 'config.yaml')
   let raw: string
@@ -417,7 +431,7 @@ export function readConfig(projectDir: string): ConfigRead {
   // A file from before the capture packs were removed is read as the switches
   // that record what it recorded; the next save writes those and not the old
   // keys. The plugin state is this computer's: a pack disabled here did not run.
-  const current = readLegacyCapturePacks(parsed as Record<string, unknown>, isPluginDisabled)
+  const current = readLegacyCapturePacks(parsed as Record<string, unknown>, legacyPackPluginDisabled)
   const merged = deepMerge(defaults() as unknown as Record<string, unknown>, current) as unknown as RedLogConfig
   return { kind: 'ok', config: withProjectEngagement(merged, projectDir) }
 }
