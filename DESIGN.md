@@ -217,5 +217,5 @@ components:
 - **Don't** 用 `danger` 標示數字，或替每個分類配一個顏色。
 - **Don't** 在頁面層級加 `max-w-*` 或 `mx-auto`：`test/page-width.test.ts` 會擋下。
 - **Don't** 新增原生 `<button>` 而不調整 `test/raw-button-ratchet.test.ts` 的基準並說明屬於哪一種。
-- **Don't** 把已確認的設計決定默默改回。標準的附錄（UX-001 到 UX-009）列了哪些已經定案。
+- **Don't** 把已確認的設計決定默默改回。標準的附錄（UX-001 到 UX-010）列了哪些已經定案。
 - **Don't** 把這一頁當成規則的來源去擴寫。新規則寫進標準，這裡只跟著更新摘要。
