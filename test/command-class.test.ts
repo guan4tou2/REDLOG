@@ -1461,7 +1461,18 @@ describe('programName', () => {
     expect(programName(['/usr/bin/ls', '-la'])).toBe('ls')
     expect(programName(['sudo', 'vim', 'x'])).toBe('vim')
     expect(programName(['proxychains', 'nmap', '-sV', 'x'])).toBe('nmap')
-    expect(programName(['timeout', '30', 'nmap', '-sV', 'x'])).toBe('nmap')
+  })
+
+  // #134 added wrappers for choosing how a line is captured. The name is the
+  // key of an export rule and what makes `-p` a password, so it still stops
+  // where it stopped.
+  it('keeps the name a rule or a password reading knows a line by', () => {
+    expect(programName(['timeout', '30', 'nmap', '-sV', 'x'])).toBe('timeout')
+    expect(programName(['rlwrap', 'nc', '-lvnp', '4444'])).toBe('rlwrap')
+    expect(programName(['sshpass', '-p', 'x', 'ssh', 'admin@10.0.0.5'])).toBe('sshpass')
+    expect(classifyCommand(['sshpass', '-p', 'x', 'ssh', 'admin@10.0.0.5'])).toBe(classifyCommand(['ssh', 'admin@10.0.0.5']))
+    expect(programName(['sudo', 'sshpass', '-p', 'x', 'ssh', 'h'])).toBe('sshpass')
+    for (const name of shipped.nameWrappers) expect(Object.keys(shipped.wrappers)).toContain(name)
   })
 
   it('is empty when there is no program', () => {

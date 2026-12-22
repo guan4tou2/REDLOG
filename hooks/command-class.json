@@ -47,7 +47,13 @@
     "",
     "wrapperOperands: how many words of its own a wrapper takes before the",
     "command, after its flags: `timeout 30 nc` is nc, not 30. A relay that",
-    "does not know this key reads such a line as it did before, relayed."
+    "does not know this key reads such a line as it did before, relayed.",
+    "",
+    "nameWrappers: the wrappers a command is still named past when RedLog",
+    "asks what program a line ran, for the export's per-program rules and for",
+    "reading `-p` as a password. Only these: a rule an operator wrote for",
+    "`sshpass` or `timeout` goes on matching the lines it matched, and",
+    "`sshpass -p` stays a password. The relay does not read this key."
   ],
   "native": ["nc", "ncat", "netcat", "stty", "nvim", "nano", "emacs", "less", "more", "man", "tmux", "screen", "zellij", "top", "htop", "btop", "vim", "vi", "claude", "codex"],
   "pty": ["socat", "ssh", "pwncat-cs"],
@@ -105,5 +111,6 @@
   },
   "wrapperOperands": {
     "timeout": 1
-  }
+  },
+  "nameWrappers": ["sudo", "env", "proxychains", "proxychains4"]
 }
