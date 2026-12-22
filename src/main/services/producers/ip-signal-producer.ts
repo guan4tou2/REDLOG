@@ -20,10 +20,10 @@
 // immune to public IP-echo rate limits), HTTP fallback for networks that
 // block the outbound DNS.
 
-import os from 'os'
 import { isIPv4 } from 'net'
 import { Resolver } from 'dns/promises'
 import type { AlertBus, IPChangeSignal } from '../../../core/alert'
+import { readPrimaryInterface } from '../primary-interface'
 
 export type IPMode = 'dns' | 'http' | 'auto'
 
@@ -100,30 +100,6 @@ async function getExternalIPviaHTTP(providers: string[], signal: AbortSignal): P
     }
   }
   throw new Error('All IP providers failed')
-}
-
-function getInternalIP(): string | null {
-  const interfaces = os.networkInterfaces()
-  let v6Fallback: string | null = null
-  let v4Fallback: string | null = null
-  const VIRTUAL_RE = /vmware|virtualbox|vbox|hyper-v|docker|veth|br-|virbr/i
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name] ?? []) {
-      if (iface.internal) continue
-      if (iface.family === 'IPv4') {
-        if (iface.address.startsWith('169.254.')) continue  // link-local
-        if (VIRTUAL_RE.test(name)) {
-          if (!v4Fallback) v4Fallback = iface.address
-          continue
-        }
-        return iface.address
-      }
-      if (iface.family === 'IPv6' && !iface.address.startsWith('fe80') && !v6Fallback) {
-        v6Fallback = iface.address
-      }
-    }
-  }
-  return v4Fallback ?? v6Fallback
 }
 
 export interface IPProducerConfig {
@@ -256,11 +232,14 @@ export class IPSignalProducer {
     } catch (err) {
       error = err instanceof Error ? err.message : 'unknown IP fetch error'
     }
-    if (signal.aborted) error = 'offline (air-gap)'
     // Display only: failing to read the interfaces must not cost the external
     // read its result.
     let internal: string | null = null
-    try { internal = getInternalIP() } catch { /* shown as — */ }
+    try { internal = (await readPrimaryInterface()).address } catch { /* shown as — */ }
+    // After the last await, not before it: a switch to air-gap that lands while
+    // the interfaces are being read must still turn this read stale. Nothing
+    // below here waits, so the state written is the state that was checked.
+    if (signal.aborted) error = 'offline (air-gap)'
     const now = Date.now()
 
     if (error) {

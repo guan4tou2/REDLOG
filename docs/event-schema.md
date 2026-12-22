@@ -308,6 +308,13 @@ One event per polling cycle (30 s) with a delta of what changed. Delta keys:
 `dns` (resolver list), `hostname`. Detected via Node's `os.networkInterfaces()`
 plus `scutil --dns` / `/etc/resolv.conf` / `Get-DnsClientServerAddress`.
 
+`primaryMac` is the hardware address of the adapter the default route leaves
+through, the same adapter the internal IP is read from
+(`src/main/services/primary-interface.ts`). The route is asked of the kernel
+with a UDP `connect()`, which transmits nothing. When the route leaves through
+a tunnel, which has no hardware address, it is the first adapter on a network
+that has one. Before 2026-12-22 it was the first adapter the system listed.
+
 ### `system.config_changed` events
 
 Emitted on every `config:save` where a security-relevant field changed. Diffed
