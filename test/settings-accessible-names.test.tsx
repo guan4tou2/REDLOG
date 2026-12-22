@@ -101,8 +101,14 @@ it.each([
 describe.each(PAGES)('settings page %s', (page) => {
   it('names every control', async () => {
     render(<I18nProvider><Settings request={{ page }} /></I18nProvider>)
-    // Let the config and the page's own reads land.
-    await act(async () => { await new Promise((r) => setTimeout(r, 60)) })
+    // About loads on demand. Require both its chunk and its own reads to
+    // finish before inspecting names, even on a slow CI worker.
+    if (page === 'about') {
+      await screen.findByTestId('debug-log-toggle', {}, { timeout: 5000 })
+      await screen.findByTestId('update-state')
+    } else {
+      await act(async () => { await new Promise((r) => setTimeout(r, 60)) })
+    }
     // More than the back button: the page body itself drew.
     expect(document.querySelectorAll(CONTROLS).length).toBeGreaterThan(1)
     const missing = nameless(document.body)

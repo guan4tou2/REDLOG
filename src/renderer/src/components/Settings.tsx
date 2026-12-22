@@ -1,10 +1,9 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
-import AboutPage from './settings/AboutPage'
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
 import { registerPendingSave } from '../lib/pendingSaves'
 import { dismissToast, toast } from './Toast'
-import { StagedLoading } from './Feedback'
+import { SaveStatus, StagedLoading } from './Feedback'
 import type { ConfigState, HookInfo } from './settings/SettingsShared'
 import { isWindows } from './settings/SettingsShared'
 import WslPanel from './WslPanel'
@@ -25,6 +24,8 @@ import DeliveryRulesGroup from './settings/DeliveryRulesGroup'
 import { searchSettings, type SettingsHit } from '../lib/settingsSearch'
 import { isComposing } from '../lib/ime'
 import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatchOp, type ConfigSaveResult } from '../../../core/config-patch'
+
+const AboutPage = lazy(() => import('./settings/AboutPage'))
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
 export type SettingsPage =
@@ -107,6 +108,8 @@ function useHomeCounts(onHome: boolean): HomeReads {
   return { lootRules, plugins, shells, capture }
 }
 
+const SETTINGS_ROW = `w-full text-left px-pad py-[calc(var(--gap)*0.75)] min-h-[max(var(--row-h),calc(32px/var(--app-zoom,0.9)))] pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] hover:bg-redlog-elevated first:rounded-t-lg last:rounded-b-lg ${FIELD_FOCUS_RING}`
+
 function SettingsHomeRow({ row, title, value, onOpen, t }: {
   row: HomeRow; title: string; value: HomeValue | null; onOpen: () => void; t: (k: string, v?: Record<string, string | number>) => string
 }): JSX.Element {
@@ -115,14 +118,14 @@ function SettingsHomeRow({ row, title, value, onOpen, t }: {
       data-settings-page={row.id}
       data-settings-entry={`${row.id}:${row.label}`}
       onClick={onOpen}
-      className={`w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-white/[0.03] first:rounded-t-lg last:rounded-b-lg ${FIELD_FOCUS_RING}`}
+      className={`${SETTINGS_ROW} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--gap)] gap-y-1 @min-[32rem]:grid-cols-[minmax(0,1fr)_auto_auto]`}
     >
-      <span className="flex-1 min-w-0 flex items-center gap-2">
-        <span data-testid={`settings-home-title-${row.id}`} className="text-sm font-medium text-redlog-text truncate" title={title}>{title}</span>
+      <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span data-testid={`settings-home-title-${row.id}`} className="text-sm font-medium text-redlog-text">{title}</span>
         {row.badge && <span className="shrink-0 text-xs px-1.5 rounded border border-redlog-border-subtle text-redlog-text-dim">{t(`settings.home.badge.${row.badge}`)}</span>}
       </span>
-      {value && <span data-testid={`settings-home-value-${row.id}`} className={`shrink-0 text-xs tabular-nums ${value.attention ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{value.text}</span>}
-      <span aria-hidden="true" className="shrink-0 text-xs text-redlog-text-dim">›</span>
+      {value && <span data-testid={`settings-home-value-${row.id}`} className={`min-w-0 col-start-1 row-start-2 @min-[32rem]:col-start-2 @min-[32rem]:row-start-1 text-xs tabular-nums ${value.attention ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{value.text}</span>}
+      <span aria-hidden="true" className="col-start-2 row-start-1 @min-[32rem]:col-start-3 text-xs text-redlog-text-dim">›</span>
     </button>
   )
 }
@@ -265,15 +268,20 @@ export default function Settings({ request = null }: { request?: { page: Setting
   const pane = useRef<HTMLDivElement | null>(null)
   const pageHeading = useRef<HTMLHeadingElement | null>(null)
   const homeSearch = useRef<HTMLInputElement | null>(null)
-  const homeOrigin = useRef<{ entry: string; scrollTop: number } | null>(null)
+  const homeOrigin = useRef<{ entry: string; scrollTop: number; fromSearch: boolean } | null>(null)
+  // Keep offsets in this settings visit only. A search hit or a direct
+  // link always takes precedence over the last reading position.
+  const offsets = useRef(new Map<SettingsPage, number>())
   const returnedHome = useRef(false)
   const openHomePage = (page: SettingsPage, key: string, hit?: SettingsHit): void => {
-    homeOrigin.current = { entry: `${page}:${key}`, scrollTop: pane.current?.scrollTop ?? 0 }
+    homeOrigin.current = { entry: `${page}:${key}`, scrollTop: pane.current?.scrollTop ?? 0, fromSearch: !!hit }
     setFindText(hit ?? null)
     setTab(page)
   }
   useEffect(() => {
     if (!request) return
+    homeOrigin.current = null
+    if (pane.current) pane.current.scrollTop = 0
     setTab(pageOfSource(request.page, request.sourceId))
     setCaptureFocus(request.sourceId ?? null)
     setFindText(null)
@@ -287,25 +295,38 @@ export default function Settings({ request = null }: { request?: { page: Setting
       const target = row ?? homeSearch.current
       if (origin || returnedHome.current) target?.focus({ preventScroll: true })
       root.scrollTop = row && origin ? origin.scrollTop : 0
+      row?.scrollIntoView?.({ block: 'nearest' })
       homeOrigin.current = null
       returnedHome.current = false
     } else {
-      root.scrollTop = 0
-      if (origin) pageHeading.current?.focus({ preventScroll: true })
+      const top = origin && !findText ? offsets.current.get(tab) ?? 0 : 0
+      root.scrollTop = top
+      if (origin) {
+        // After restoring a long page, focus a visible control instead
+        // of leaving keyboard users on a heading above the viewport.
+        const bounds = root.getBoundingClientRect()
+        const visible = top > 0 && Array.from(root.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary,a[href]')).find(el => {
+          const box = el.getBoundingClientRect()
+          return el.tabIndex >= 0 && box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom
+        })
+        ;(visible || pageHeading.current)?.focus({ preventScroll: true })
+      }
     }
   }, [tab])
   useEffect(() => {
     if (!findText || findText.page !== tab || !pane.current) return
     const root = pane.current
     const locate = (): boolean => {
-      const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, [title]'))
+      const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, summary, [title]'))
       const el = root.querySelector<HTMLElement>(`[data-settings-key="${findText.key}"]`)
         ?? els.find((e) => e.textContent?.trim() === findText.text || e.title === findText.text)
         ?? els.find((e) => e.textContent?.includes(findText.text))
       if (!el) return false
       // A delayed match may arrive after the operator already moved on.
       if (document.activeElement === pageHeading.current) {
-        const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, [tabindex]')
+        const disclosure = el.closest('details')
+        if (disclosure) disclosure.open = true
+        const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, summary, [tabindex]')
         const target = control?.matches(':disabled') ? el : control ?? el
         if (target === el && !el.hasAttribute('tabindex') && el.tabIndex < 0) el.tabIndex = -1
         target.focus({ preventScroll: true })
@@ -600,6 +621,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
 
   const onSearchKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (isComposing(e) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
     if (e.key === 'Escape' && pageQuery) {
       e.preventDefault()
       e.stopPropagation()
@@ -622,6 +644,9 @@ export default function Settings({ request = null }: { request?: { page: Setting
 
   const back = (): void => {
     if (tab === 'plugins' && pluginDetail !== null) { setPluginDetail(null); return }
+    if (tab && pane.current && homeOrigin.current && !homeOrigin.current.fromSearch) {
+      offsets.current.set(tab, pane.current.scrollTop)
+    }
     returnedHome.current = true
     setFindText(null)
     setTab(null)
@@ -650,7 +675,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
         onKeyDown={tab === 'general' || tab === 'about' ? onDetailKey : undefined}
         className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad space-y-4 [overflow-wrap:anywhere]">
         {tab === null ? (
-          <div className="space-y-4" data-testid="settings-home" onKeyDown={onSearchKey}>
+          <div className="@container space-y-4" data-testid="settings-home" onKeyDown={onSearchKey}>
             <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.settings')}</h1>
             <input
               ref={homeSearch}
@@ -661,11 +686,11 @@ export default function Settings({ request = null }: { request?: { page: Setting
               className={`w-full px-3 py-2 bg-redlog-elevated border border-redlog-border rounded text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent/60 ${FIELD_FOCUS_RING}`}
             />
             {q !== '' && hits.length === 0 && (
-              <p role="status" className="py-4 text-xs text-redlog-text-faint text-center">
+              <p role="status" title={pageQuery} className="line-clamp-2 my-4 text-xs text-redlog-text-faint text-center">
                 {t('settings.noSettingMatches', { query: pageQuery })}
               </p>
             )}
-            {!q && <nav aria-label={t('settings.categories')} className="space-y-5">
+            {!q && <nav aria-label={t('settings.categories')} className="space-y-section">
               {HOME_SECTIONS.map((sec) => {
                 const rows = sec.rows
                 if (rows.length === 0) return null
@@ -693,7 +718,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
                       key={`${h.page}:${h.key}`}
                       data-settings-entry={`${h.page}:${h.key}`}
                       onClick={() => openHomePage(h.page, h.key, h)}
-                      className={`w-full text-left px-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.03] ${FIELD_FOCUS_RING}`}
+                      className={`${SETTINGS_ROW} text-xs text-redlog-text-dim`}
                     >
                       <span className="block [overflow-wrap:anywhere]">{h.text}</span>
                       <span className="block text-redlog-text-faint">{pageLabel.get(h.page)}</span>
@@ -739,7 +764,11 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
           selectedId={pluginDetail} onSelect={setPluginDetail}
           onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}
-        {tab === 'about' && <AboutPage t={t} />}
+        {tab === 'about' && (
+          <Suspense fallback={<StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton home={false} />} />}>
+            <AboutPage t={t} />
+          </Suspense>
+        )}
       </div>
 
       {saveState !== 'idle' && <div data-testid="settings-save-bar" className="shrink-0 min-w-0 px-pad py-2 border-t border-redlog-border bg-redlog-surface">
@@ -747,9 +776,9 @@ export default function Settings({ request = null }: { request?: { page: Setting
           data-testid={`settings-save-${saveState}`}
           className="flex flex-wrap items-center gap-x-3 gap-y-1"
         >
-          <span role={saveState === 'failed' ? 'alert' : 'status'} className={`text-xs ${saveState === 'failed' ? 'text-red-400' : saveState === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'}`}>
+          <SaveStatus state={saveState}>
             {t(saveState === 'failed' && conflictAt.current ? 'settings.save.conflict' : `settings.save.${saveState}`)}
-          </span>
+          </SaveStatus>
           {saveState === 'failed' && (conflictAt.current ? (
             <>
               <Button size="compact" level="quiet" onClick={() => resolveConflict(true)}>{t('settings.save.applyDraft')}</Button>

@@ -1,10 +1,15 @@
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import Sidebar from '@ui/components/Sidebar'
+import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
+import { ToastContainer } from '@ui/components/Toast'
+import StatusBar from '@ui/components/StatusBar'
+import { DashboardIssues } from '@ui/components/DashboardIssues'
+import { raiseIssue } from '@ui/lib/issues'
 import { IconButton } from '@ui/components/IconButton'
 import { Field } from '@ui/components/settings/SettingsShared'
 import { ConfirmDialogContainer, confirmGraded } from '@ui/components/ConfirmDialog'
@@ -18,13 +23,57 @@ import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
-if (view === 'sidebar') {
-  const zero = async () => 0
+const Settings = lazy(() => import('@ui/components/Settings'))
+if (view === 'settings') {
   Object.assign(window, { redlog: {
-    events: { getCount: zero, onNewBatch: () => () => {} },
-    chain: { length: zero }, loot: { getCount: zero, countIsPartial: async () => false },
-    scope: { getObservationCount: zero, isConfigured: async () => false }
+    platform: 'darwin', config: { get: async () => ({ engagement: { id: 'preview' } }) }
   } })
+}
+if (view === 'picker') {
+  const names = params.has('many') ? Array.from({ length: 200 }, (_, i) => `春季排版 ${i + 1}`)
+    : ['春季排版', 'Summer', '秋季排版']
+  const rows = names.map((name, i) => ({ id: String(i), name, createdAt: Date.now(), lastOpened: Date.now() }))
+  let fail = params.has('fail')
+  Object.assign(window, { redlog: { project: {
+    list: async () => {
+      if (fail) { fail = false; throw new Error('Preview unavailable') }
+      if (params.has('loading')) return new Promise(() => {})
+      return params.has('empty') ? [] : [...rows]
+    },
+    scopeSummaries: async () => Object.fromEntries(rows.map(p => [p.id,
+      p.id === '0' ? { state: 'set', count: 3 } : p.id === '1' ? { state: 'unknown' } : { state: 'unset' }
+    ])),
+    rename: async (id: string, name: string) => {
+      const index = rows.findIndex(p => p.id === id)
+      rows[index] = { ...rows[index], name }
+      return { ok: true, name }
+    },
+    open: async (id: string) => {
+      const selected = rows.find(p => p.id === id)
+      if (selected && params.has('recent')) rows.unshift(...rows.splice(rows.indexOf(selected), 1))
+      return selected
+    }
+  } } })
+}
+if (view === 'sidebar' || view === 'issues') {
+  const zero = async () => 0
+  const subscribe = () => () => {}
+  Object.assign(window, { redlog: {
+    events: { getCount: zero, onNewBatch: subscribe },
+    chain: { length: zero, anchors: async () => [] }, loot: { getCount: zero, countIsPartial: async () => false },
+    scope: { getObservationCount: zero, isConfigured: async () => view === 'issues' },
+    project: { active: async () => null },
+    capture: { health: async () => ({ verdict: 'healthy', sources: [] }) },
+    ip: { getStatus: async () => null, onStatus: subscribe },
+    recording: { get: async () => false, onChange: subscribe },
+    overlay: { isVisible: async () => false, onVisibilityChanged: subscribe }
+  } })
+}
+if (view === 'issues' && !params.has('empty')) {
+  const zh = params.get('lang') === 'zh-TW'
+  raiseIssue({ id: 'save', tier: 'attention', title: zh ? '儲存失敗' : 'Save failed' })
+  raiseIssue({ id: 'sync', tier: 'pending', title: zh ? '等待同步' : 'Awaiting sync' })
+  if (params.has('extra')) raiseIssue({ id: 'update', tier: 'pending', title: zh ? '有可用更新' : 'Update available' })
 }
 // Synthetic local data only. No clipboard access, updates or external links.
 if (view === 'about') {
@@ -47,9 +96,15 @@ if (view === 'about') {
     debug: {
       status: async () => ({ enabled: false, path: '/example/' + '資料夾'.repeat(120) }),
       set: async () => { throw Error('read only') },
-      reveal: async () => { throw Error('unavailable') }
+      reveal: async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+        throw Error('unavailable')
+      }
     },
-    clipboard: { writeText: async () => ++copies > 1 }
+    clipboard: { writeText: async () => {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      return ++copies > 1
+    } }
   } })
 }
 if (params.has('lang')) localStorage.setItem('redlog-locale', params.get('lang')!)
@@ -64,8 +119,20 @@ function Preview() {
   const [value, setValue] = useState('Noto Sans TC')
   const [pressed, setPressed] = useState(true)
   const [empty, setEmpty] = useState(view === 'empty')
+  const [opened, setOpened] = useState('')
+  const position = useRef<PickerPosition | null>(null)
+  if (view === 'settings') return <main className="h-full"><Suspense><Settings /></Suspense></main>
+  if (view === 'picker') return <main className="h-full">
+    {opened ? <><output>{opened}</output><button onClick={() => setOpened('')}>Back</button></>
+      : <ProjectPicker position={position} onProjectOpen={p => setOpened(p.name)} />}
+    <ToastContainer />
+  </main>
   if (view === 'sidebar') return <main className="flex h-full">
     <Sidebar active="dashboard" onNavigate={() => {}} />
+  </main>
+  if (view === 'issues') return <main className="flex h-full flex-col">
+    <div className="flex-1 min-h-0 overflow-auto p-pad"><DashboardIssues onNavigate={() => {}} /></div>
+    <StatusBar onDashboard />
   </main>
   if (view === 'frame') return <main className="flex h-full flex-col">
     <header className="h-10 flex items-center px-4">

@@ -59,15 +59,18 @@ describe('project list', () => {
 
   it('rename and delete on a row do not open it', async () => {
     const { open } = mount({ projects: [project('p1', 'Proj')] })
-    const rename = await screen.findByRole('button', { name: 'Rename' })
-    const remove = screen.getByRole('button', { name: 'Delete project' })
-    expect(rename.getAttribute('title')).toBe('Rename')
-    expect(remove.getAttribute('title')).toBe('Delete project')
-    expect(remove.textContent).toBe('Delete project')
-    fireEvent.click(rename)
+    const trigger = await screen.findByRole('button', { name: 'Actions for Proj' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(trigger)
+    const rename = screen.getByRole('menuitem', { name: 'Rename' })
+    expect(document.activeElement).toBe(rename)
+    fireEvent.keyDown(rename, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Delete project' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     fireEvent.click(screen.getByDisplayValue('Proj'))
-    fireEvent.click(remove)
-    await Promise.resolve()
     expect(open).not.toHaveBeenCalled()
   })
 
@@ -107,7 +110,7 @@ describe('project list', () => {
   it('keeps the name on a failed rename and clears the error after retry', async () => {
     const rename = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true })
     mount({ projects: [project('p1', 'Proj')], rename })
-    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Proj' }), { key: 'F2' })
     const field = screen.getByDisplayValue('Proj')
     fireEvent.change(field, { target: { value: 'Renamed' } })
     fireEvent.keyDown(field, { key: 'Enter' })
@@ -120,7 +123,7 @@ describe('project list', () => {
   it('does not rename or cancel on the Enter and Escape that belong to an input method', async () => {
     const rename = vi.fn(async () => ({ ok: true }))
     mount({ projects: [project('p1', 'Proj')], rename })
-    fireEvent.click(await screen.findByRole('button', { name: 'Rename' }))
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Proj' }), { key: 'F2' })
     const field = screen.getByDisplayValue('Proj')
     fireEvent.change(field, { target: { value: 'にほんご' } })
     fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
@@ -152,7 +155,8 @@ describe('project list', () => {
     // Stitch 01 / Spec 068 D1′: the search box is always there.
     expect(screen.queryByRole('searchbox')).not.toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete project Same (b)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Same (b)' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Delete Project?' }))
     expect(dialog.getByText(/Deleting Same \(b\) is permanent/)).toBeTruthy()
     expect(dialog.queryByText(/Same \(a\)/)).toBeNull()

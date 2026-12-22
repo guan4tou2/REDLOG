@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 import AboutPage from '../src/renderer/src/components/settings/AboutPage'
 
 const t = (key: string): string => key
@@ -50,6 +50,39 @@ describe('settings: debug log switch', () => {
     expect(screen.getByText('preferences.saveFailed')).toBeTruthy()
     fireEvent.click(toggle)
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('keeps focus and opens the folder only once while waiting', async () => {
+    const debug = draw(true)
+    let finish!: () => void
+    debug.reveal.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+    fireEvent.click(await screen.findByText('localPath.show'))
+    const button = screen.getByText('settings.debugLogReveal')
+    button.focus()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(debug.reveal).toHaveBeenCalledTimes(1)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(button)
+    await act(async () => finish())
+    expect(button.getAttribute('aria-disabled')).not.toBe('true')
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('ignores a late folder error after the log location changes', async () => {
+    const debug = draw(true)
+    let fail!: () => void
+    debug.reveal.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+      fail = () => reject(Error('old folder'))
+    }))
+    fireEvent.click(await screen.findByText('localPath.show'))
+    fireEvent.click(screen.getByText('settings.debugLogReveal'))
+    debug.set.mockResolvedValueOnce({ enabled: false, path: '/new/debug.log' })
+    fireEvent.click(screen.getByTestId('debug-log-toggle'))
+    await screen.findByText('/new/debug.log')
+    await act(async () => fail())
+    fireEvent.click(screen.getByText('localPath.show'))
+    expect(screen.queryByText('preferences.folderFailed')).toBeNull()
   })
 
   it('shows the current state and the file path', async () => {

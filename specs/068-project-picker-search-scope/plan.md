@@ -5,18 +5,20 @@
 ## Technical Context
 
 - **比對函式**:現有的空白分詞 AND 比對是 `pluginViewModel.ts` 的 `matchesQuery`,只有插件頁用。搜尋要用同一個語意,所以抽成共用模組(`lib/textQuery.ts`),兩處改引用,不複製第三份;`verify:architecture` 會擋住殘留的重複匯出。
-- **搜尋元件狀態**:查詢字串是 `ProjectPicker` 內的狀態,不持久化。顯示條件看 `projects.length`(篩選前)。搜尋框要在 `projects.map` 區塊之外穩定存在,不能隨結果數卸載(D1 焦點要求)。
-- **Enter 與輸入法**:`onKeyDown` 檢查 `e.nativeEvent.isComposing` 與 `keyCode === 229`;只有「非空白查詢且 matches.length === 1」才呼叫既有的 `handleOpen`。
+- **搜尋元件狀態**：查詢只保存在 `ProjectPicker` 內。篩選前至少有一筆專案才顯示搜尋框。搜尋框放在清單外，篩選結果變成零筆仍保留焦點（D1′）。
+- **長清單**：先在完整清單比對名稱。符合項目超過 50 筆時用 `useVirtualizer`，保留第一列、選取列、編輯列與有焦點的列。以 `aria-setsize` 與 `aria-posinset` 表示完整結果的筆數與位置。
+- **Enter 與輸入法**：搜尋框沿用 `isComposing` 保護（含 keyCode 229）。有非空白查詢且名稱按鈕完整可見才呼叫 `handleOpen`，部分捲出視野則只捲回。忽略 keydown 的 `repeat`。
+- **返回位置**：視窗以記憶體保存最近開啟的 id、捲動值與估計列高。長清單在量測後校正，焦點已移開就不介入。
 - **範圍摘要(資料層)**:新增 `core` 的純函式 `readProjectScope(projectDir)`,回傳 `set | unset | unknown`,**不經過 `loadConfig`**:
   1. `config.yaml` 不存在 → `unset`;存在但讀取／YAML 解析失敗 → `unknown`。
   2. 取 `scope.targets`;若有 `scope.scopeFile`,用 `readScopeFile`(它會回報 `unreadable`／`invalid`)——失敗 → 整體 `unknown`,不回報部分數量。
   3. 合併去重(與 `snapshotScope` 同一語意)後計數;0 → `unset`。
   `snapshotScope` 本身吞掉範圍檔錯誤,所以不直接呼叫它;去重規則抽成共用的小函式讓兩者共用,避免「範圍」有兩種意思。
 - **IPC**:新 handler `project:scopeSummaries`(唯讀):對 `listProjects()` 的每個專案各自 try/catch 呼叫 `readProjectScope`,回傳以專案 id 為鍵的結果;單一專案例外只影響該 id。不更新 `lastOpened`、不開資料庫(FR-012)。preload 與 `env.d.ts` 加型別。
-- **渲染端查詢世代**:選擇畫面進入或重新整理時遞增世代編號;回傳時比對世代與專案 id,不符丟棄(FR-017)。結果存成 `Map<id, summary>`,列以 `p.id` 取值,不以索引。清單先 render,徽章位置在結果到達前留白(不是「未設定」)。查詢整體 reject → 每列「範圍未知」。
+- **渲染端查詢世代**：清單載入後，`useReadState` 依清單讀取狀態重新查詢並忽略過期回應。摘要以 `Record<string, ProjectScopeSummary>` 傳回，列以 `p.id` 取值（FR-017）。等待時留白，整體查詢失敗時每列顯示「範圍未知」。缺少或無效的項目只影響對應列。未知狀態不需要傳送原始診斷。
 - **徽章元件**:模組層級的小元件(不在 `ProjectPicker` 內宣告,見 CLAUDE.md React 規則)。三態文案走 i18n;`unset` 用提示色而非警報色,沿用 `scopeIssue` 的語氣。
-- **i18n**:`project.search`(aria-label)、`project.searchPlaceholder`、`project.searchCount`、`project.noMatches`、`project.clearSearch`、`project.scope.set`(單複數安全)、`project.scope.unset`、`project.scope.unknown`;en／zh-TW 同步,跑 `gen:settings-search`。
-- **已存在可沿用**:`useReadState`／`project-list-status`(載入／空／失敗)、`formatSize`、同名專案顯示日期。
+- **i18n**：`project.search`（可及名稱）、`project.searchPlaceholder`、`project.noResultsFor`、`project.clearSearch`、`project.scope.one`、`project.scope.many`、`project.scope.unset`、`project.scope.unknown`。兩語系共用 `role="status"` 顯示數量，篩選時顯示符合數／總數。
+- **同名專案**：依完整清單判定重名，名稱下方與可及名稱均保留資料夾識別碼。完整路徑由共用的 `LocalPath` 收合顯示。
 
 ## Constitution Check
 
@@ -28,7 +30,7 @@
 ## S1 — 搜尋(US1)
 
 - 抽出 `lib/textQuery.ts`(`matchesQuery`),插件頁改引用,既有插件測試維持綠。
-- `ProjectPicker`:搜尋框（≥ 6 總數）、符合數、0 筆文案與清除、Enter 規則、IME 保護、焦點保留。
+- `ProjectPicker` 依 D1′、D3′ 顯示搜尋框與符合數，區分初次使用與無符合項目。保留輸入法保護與焦點，將改名和刪除收進同一個操作選單。
 
 ## S2 — 範圍摘要查詢(US2 資料層)
 
@@ -43,5 +45,5 @@
 
 ## Verification / Dependencies
 
-- macOS arm64 原生 Electron e2e;Windows 路徑與檔案鎖由單元測試涵蓋。
+- macOS arm64 原生 Electron e2e。Windows 路徑與檔案鎖由單元測試涵蓋，專案列與徽章另以 Windows 原生 Electron 視窗檢查。
 - 不依賴 067 C 批次;與 #571(啟動與 UI 規劃)可能同動 `ProjectPicker.tsx`,開工前先看該 PR 是否已觸碰同一區塊。

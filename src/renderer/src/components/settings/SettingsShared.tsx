@@ -111,10 +111,11 @@ export function FieldGroup({ title, children }: { title: React.ReactNode; childr
 // and the labels alone do not say which of them is stamped on every event and
 // which is a display string -- so the operator cannot tell the evidence field
 // from the cosmetic one sitting directly beneath it.
-export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text', readOnly = false, hint, error }: {
+export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text', readOnly = false, hint, error, maxLength, status }: {
   label: string; value: string; onChange: (v: string) => void; onBlur?: () => void
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
-  type?: string; readOnly?: boolean; hint?: string; error?: string | null
+  type?: string; readOnly?: boolean; hint?: string; error?: string | null; maxLength?: number
+  status?: React.ReactNode
 }): JSX.Element {
   const id = useId()
   const hintId = `${id}-hint`
@@ -132,10 +133,12 @@ export function Field({ label, value, onChange, onBlur, onKeyDown, type = 'text'
             className={`inline-grid place-items-center min-w-7 min-h-7 text-xs leading-none text-redlog-text-faint hover:text-redlog-text cursor-help rounded ${FIELD_FOCUS_RING}`}
           >&#9432;</span>
         )}
+        {status && <span className="ml-auto">{status}</span>}
       </div>
       <input
         id={id}
         type={type}
+        maxLength={maxLength}
         value={value}
         readOnly={readOnly}
         aria-describedby={[hint ? hintId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined}

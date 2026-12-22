@@ -3,11 +3,12 @@ import { ChevronRight, Upload, X } from 'lucide-react'
 import { LocalPath } from './LocalPath'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { Modal } from './Modal'
 import { ListField } from './settings/SettingsShared'
 import { parseScopeInput } from '../lib/scopeInput'
 import { isComposing } from '../lib/ime'
+import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import { profileSummary, profileToInitialConfig, type ImportedProfile, type ProfileFailure } from '../../../core/profile-import'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -159,7 +160,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-redlog-border-subtle px-6 py-4">
           <h2 id={titleId} className="text-sm font-semibold tracking-wider text-redlog-text">{t('project.newTitle')}</h2>
           <button type="button" data-testid="create-project-close" aria-label={t('common.close')} disabled={busy} onClick={close}
-            className="rounded-lg p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40">
+            className={`rounded-lg p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}>
             <X size={18} aria-hidden />
           </button>
         </div>
@@ -167,19 +168,20 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
         <div data-testid="create-project-body" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">
           <label className="block text-xs font-medium text-redlog-text">
             {t('project.name')} <span aria-hidden className="text-redlog-accent">*</span>
-            <input ref={nameInput} aria-required aria-invalid={nameMissing || undefined} value={name} disabled={busy}
+            <input ref={nameInput} maxLength={PROJECT_NAME_MAX} aria-required aria-invalid={nameMissing || undefined}
+              aria-describedby={nameMissing ? `${titleId}-name-error` : undefined} value={name} disabled={busy}
               onChange={(e) => { setName(e.target.value); if (e.target.value.trim()) setNameMissing(false) }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); void handleCreate() } }}
               placeholder={t('project.placeholder')}
-              className="mt-1.5 block w-full rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text focus:outline-none focus:ring-2 focus:ring-redlog-accent/40" />
+              className={`mt-1.5 block w-full rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text ${FIELD_FOCUS_RING}`} />
           </label>
-          {nameMissing && <p role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
+          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
 
           {root && <LocalPath path={root} t={t} testId="create-project-root" />}
 
-          <div className="overflow-hidden rounded-lg border border-redlog-border bg-redlog-elevated/40">
+          <div className="rounded-lg border border-redlog-border bg-redlog-elevated/40">
             <button type="button" data-testid="create-project-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((v) => !v)}
-              className="flex w-full items-center justify-between gap-2 px-3.5 py-3 text-left hover:bg-redlog-elevated">
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-left hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`}>
               <span className="flex items-center gap-2 text-xs font-semibold text-redlog-text">
                 <ChevronRight size={14} aria-hidden className={`transition-transform ${advancedOpen ? 'rotate-90' : ''}`} />
                 {t('project.advanced')}

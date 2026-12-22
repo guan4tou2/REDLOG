@@ -166,17 +166,26 @@ export function ToastContainer(): JSX.Element | null {
     return (): void => { _push = () => {}; _dismiss = () => {} }
   }, [push])
 
-  // Prune by deadline on a steady interval. Each toast carries its own, so a
-  // burst can never extend the oldest one's life (audit finding P0 #6).
-  const live = toasts.length > 0
+  // Only the next visual deadline needs a timer. A persistent error can stay
+  // for hours. Deferred actions have independent timers and must still run.
+  const deadline = Math.min(...toasts.map(x => x.expiresAt))
   useEffect(() => {
-    if (!live) return
-    const iv = setInterval(() => {
+    if (!Number.isFinite(deadline)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = (): void => {
+      clearTimeout(timer)
+      if (document.hidden) return
       const now = Date.now()
-      setToasts((prev) => prev.filter((x) => x.expiresAt > now))
-    }, 250)
-    return () => clearInterval(iv)
-  }, [live])
+      if (now < deadline) timer = setTimeout(schedule, Math.min(deadline - now, 2_147_483_647))
+      else setToasts(prev => prev.filter(x => x.expiresAt > now))
+    }
+    schedule()
+    document.addEventListener('visibilitychange', schedule)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', schedule)
+    }
+  }, [deadline])
 
   if (toasts.length === 0) return null
 
@@ -186,7 +195,7 @@ export function ToastContainer(): JSX.Element | null {
     <div
       // Non-modal notifications must not intercept controls inside a modal.
       // Errors stay queued/announced and remain visible after the dialog closes.
-      className="fixed bottom-12 right-4 z-40 flex flex-col gap-2 pointer-events-none select-text max-w-[380px]"
+      className="fixed bottom-12 right-4 z-40 flex flex-col gap-2 pointer-events-none select-text max-w-[min(380px,calc(100%-2rem))] [overflow-wrap:anywhere]"
       aria-live="polite"
       aria-atomic="false"
     >

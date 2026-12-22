@@ -33,7 +33,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { EXAMPLES, type Example } from '../kinds/examples'
 import { addExportEvent } from '../helpers/export-fixtures'
 import { classifyTier } from '../../src/core/db/event-write'

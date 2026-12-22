@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { useFocusTrap } from '../lib/useFocusTrap'
+import { isComposing } from '../lib/ime'
 
 export function Modal({
   open, onClose, label, children, panelClassName, backdropClassName, testId,
@@ -34,7 +35,7 @@ export function Modal({
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || isComposing(e)) return
       e.preventDefault()
       e.stopPropagation()
       onClose()

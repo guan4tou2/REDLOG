@@ -10,9 +10,9 @@
 
 ## 桌面介面與本機資料保護
 
-**共用元件驗收**　[Chromium 驗收與前後對照](../visual/README.md)已涵蓋焦點、對話框、空狀態、外觀與關於頁。五組 macOS 基準畫面搭配雙語、四級縮放、兩種密度與五組視窗尺寸。觸控、強制色彩與慢速回應採模擬。原生 Electron、Windows 和 Linux 畫面仍待分平台驗收。§25.4 已記錄的 quiet 邊框與欄位圓角分歧保留供裁定。
+**共用元件驗收**　[Chromium 驗收與前後對照](../visual/README.md)已涵蓋焦點、對話框、空狀態、外觀與關於頁。五組 macOS 基準畫面搭配雙語、四級縮放、兩種密度與五組視窗尺寸。觸控、強制色彩與慢速回應採模擬。[#107 的三平台控制項驗收](https://github.com/guan4tou2/REDLOG/actions/runs/48994395999)與 [Ubuntu Electron 首頁驗收](https://github.com/guan4tou2/REDLOG/actions/runs/48994395934)已通過。安裝版實機驗收仍由 #12、#111 追蹤。§25.4 已記錄的 quiet 邊框與欄位圓角分歧保留供裁定。
 
-2026-12-12 依 `5cbd09e5` 及本次工作分支核對。以下優先序只用於桌面改善，原有版本與跨規格順序維持在下節。「已改」指工作分支有實作，原生驗收與發版另計。
+2026-12-13 依 `main@018640c6` 核對桌面介面。以下優先序只用於桌面改善，原有版本與跨規格順序維持在下節。「已改」指已有實作，原生驗收與發版另計。
 
 沿用[產品原則](design/DESIGN-PRINCIPLES.md)及[介面規範](UIUX-STANDARD.md) §3、§25、§26。[DESIGN.md](../DESIGN.md) 是摘要。先檢查操作者能否認出目前專案、預判變更影響、從失敗回到原處。保留專案選擇器、設定首頁與單欄詳情、關於、既有確認框。移除重複的載入文字與搜尋結果，避免另設健康儀表板、復原精靈或第二組設定。
 
@@ -29,7 +29,7 @@
 | P1.5 隱私複核 | 在既有預覽核對附件清單、排除項、版本與實際結果，失敗不留下可誤認為完成的紀錄。 | 部分。已改規則移除與診斷。其餘依下節處理，版本歷史不重複保存私人原文。 |
 | P2 操作細節 | 鍵盤返回與焦點、長名稱、窄窗、高縮放、捲動、複製失敗、耗時操作進度與取消皆可辨識。 | 外觀及關於支援搜尋別名、常用英文拼字容錯和鍵盤返回。三處儲存位置共用收合、換行、捲動與複製。維持作業系統減少動態效果偏好。其餘頁面、跨頁長任務一致性待驗收。 |
 
-本輪依 [068 邊界條件](../specs/068-project-picker-search-scope/spec.md) 區分清單讀取失敗與成功讀到零筆。後者仍有搜尋框，前者沒有可用的列時只保留復原相關操作。原 064 FR-040 的五分類與 UX-003 的三區決議不一致，已將規格對齊現行決議。
+依 [068 邊界條件](../specs/068-project-picker-search-scope/spec.md)，清單讀取失敗且沒有可用資料時以重試為主。成功讀到空清單時隱藏搜尋框，以建立專案為主。已有專案但篩選結果為零時保留搜尋框和清除入口。原 064 FR-040 的五分類與 UX-003 的三區決議不一致，已將規格對齊現行決議。
 
 **本輪驗收**　隔離測試涵蓋索引損壞、過期備份、寫入失敗、設定衝突、跨專案通知、診斷及雙語介面。Chromium 以合成資料與模擬橋接操作繁中 800 × 500、英文 1280 × 800，另以兩語系 390 px 窄窗測試。已驗證取消及還原、改名重試、低空間警示消退、設定重試與衝突選擇、搜尋返回焦點、更新狀態重讀、診斷複製與空白回報網址。窄窗與模擬橋接不涵蓋行動裝置或原生 Electron。發版前仍需在隔離資料目錄驗證跨程序關閉、重新啟動及作業系統權限。
 
@@ -55,11 +55,13 @@
 
 | 工作 | 依賴與下一個可查驗的結果 |
 |---|---|
+| Windows 介面 [#102](https://github.com/guan4tou2/REDLOG/issues/102) | 鍵盤焦點與繁中按鈕文案已分別合併至 [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#120](https://github.com/guan4tou2/REDLOG/pull/120)。[#105](https://github.com/guan4tou2/REDLOG/pull/105) 仍開啟，安裝版驗收另見 [#111](https://github.com/guan4tou2/REDLOG/issues/111)。 |
+| 建置識別 [#96](https://github.com/guan4tou2/REDLOG/issues/96) | #105 已提出建置前檢查。仍缺發行產物識別的核對與下一個候選版「關於」頁的實機證據。 |
 | 擷取完整性（071）與後續架構（072–076） | 071 的直接寫入遷移先按 T037 的檔案群對帳。T038／T039 收斂寫入契約。074 承接讀取工作執行緒，076 的擴充功能讀取等待 077 遮蔽前提。跨規格配對沿用[規格索引](../specs/README.md)與 [071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。 |
 | 名稱與位址（077 Phase 5） | SSH 跳轉與工作階段目標已驗收。續做直接連線位址、時間化名稱對應及範圍分類，再驗證目標頁與交付一致。 |
 | 範圍版本與匯入／匯出 | 擁有者排定在交付邊界之後處理。077 Phase 10 需能重建事件當時的授權，並記錄交付採用的範圍版本。之後再接匯入／匯出操作流程。[優先順序原文](records/2026-11-13/DECISIONS.md) |
-| 時間軸（078） | S4 補只有開始事件、限定時間、資料尚未載完或讀取失敗時的呈現。S5 補 e2e、效能量測及介面規格核可。[078 任務](../specs/078-timeline-command-intervals/tasks.md) |
+| 時間軸（078） | S4 補只有開始事件、限定時間、資料尚未載完或讀取失敗時的呈現。S5 的介面規格已核可，術語已補齊，待 e2e 與效能量測。[078 任務](../specs/078-timeline-command-intervals/tasks.md)收尾後，再依 [#33 D29](https://github.com/guan4tou2/REDLOG/issues/33) 拆分 `Timeline.tsx`。拆分時沿用既有鍵盤、焦點與版面測試，維持互動行為。 |
 | 首次使用與 shell 擷取 | 12 月 1 日已處理八張決定單的方向。[#35](https://github.com/guan4tou2/REDLOG/issues/35)（舊 #874）是總入口，各子單留言記部分完成項。例：#24（舊 #855）沒有重現也沒有原始指令，2026-12-10 已關閉；#36（舊 #878）留有 shell 停錄後的狀態回報與原生驗收。[決定紀錄](records/2026-12-01/DECISIONS.md) · [#24](https://github.com/guan4tou2/REDLOG/issues/24) · [#36](https://github.com/guan4tou2/REDLOG/issues/36) |
-| 效能與原生驗收 | 079 待在原 Windows 11 主機、以原專案副本量測單次停頓是否在 1 秒內。大型專案整體操作另由 [#19](https://github.com/guan4tou2/REDLOG/issues/19) 追蹤（舊 #660 併入舊 #587，即 #19）。搬遷前有一份待合併的 Windows 19.8 萬事件量測 PR（舊 #742），PR 沒有搬過來。安裝與錄製流程按候選版本、平台在 [062](../specs/062-recording-workflow-consolidation/manual-acceptance.md)、[064](../specs/064-recording-first-workspace/contract-acceptance.md) 回填實測證據。[079 驗收](../specs/079-body-index-catch-up-in-slices/verification.md) · [跨平台總單 #12](https://github.com/guan4tou2/REDLOG/issues/12)（舊 #457） |
+| 效能與原生驗收 | 079 待在原 Windows 11 主機、以原專案副本量測單次停頓是否在 1 秒內。大型專案整體操作另由 [#19](https://github.com/guan4tou2/REDLOG/issues/19) 追蹤（舊 #660 併入舊 #587，即 #19）。[Windows 19.8 萬事件量測](records/2026-11-13/PERF-660-WINDOWS-198K.md)已收錄。冷啟動、取消及切換專案仍由 #19 追蹤，兩項停頓複測見 [#23](https://github.com/guan4tou2/REDLOG/issues/23)。安裝與錄製流程按候選版本、平台在 [062](../specs/062-recording-workflow-consolidation/manual-acceptance.md)、[064](../specs/064-recording-first-workspace/contract-acceptance.md) 回填實測證據。[079 驗收](../specs/079-body-index-catch-up-in-slices/verification.md) · [跨平台總單 #12](https://github.com/guan4tou2/REDLOG/issues/12)（舊 #457） |
 
 其餘工作按[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen)查詢。2026-12-09 逐張盤點了當時的 53 張：各自還剩什麼、建議的處理順序與待回答的事在[開啟中的 issue：盤點與改善計畫](records/2026-12-09/ISSUE-PLAN.md)；順序定案後寫回本頁。10–11 月的批次、19 張 issue 當時的歸屬，以及 062／064 驗收分工，保存在整理前的計畫（舊 repository 的 `2a00fd86`）；那個 commit 在這個 repository 查不到。

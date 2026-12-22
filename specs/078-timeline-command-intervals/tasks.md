@@ -46,6 +46,6 @@
 ## S5 e2e、文件、效能
 
 - [ ] T050 `e2e/timeline-track.spec.ts` 新增 describe `timeline-command-tracks`（SC-005、SC-006）；更新 `:525` 的標題與註解。
-- [ ] T051 擁有者核可後修訂 `docs/UIUX-STANDARD.md` §6 與 Spec 069 FR-008（spec「與既有文件的衝突」）。
+- [x] T051 2026-12-15 擁有者核可，已修訂 [UIUX §6](../../docs/UIUX-STANDARD.md#6-時間軸) 與 [Spec 069 FR-008](../069-activity-timeline-alignment/spec.md)。
 - [ ] T052 `REDLOG_PERF` 的區間量測（FR-083）。
-- [ ] T053 `docs/domain/glossary.md` 加入指令區間、終端軌、選取列、事件列。
+- [x] T053 [領域術語表](../../docs/domain/glossary.md) 加入指令區間、終端軌、選取列、事件列。

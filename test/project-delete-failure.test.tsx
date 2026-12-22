@@ -24,7 +24,8 @@ describe('deleting a project from the picker', () => {
   it('keeps the row and says so when main throws', async () => {
     const del = vi.fn(async () => { throw new Error('EBUSY') })
     mount(del)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Alpha Recon' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }))
     await waitFor(() => expect(del).toHaveBeenCalled())
     expect(await screen.findByText('Could not delete the project')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Alpha Recon' })).toBeTruthy()
@@ -33,14 +34,17 @@ describe('deleting a project from the picker', () => {
   it('keeps the row and says so when main answers false', async () => {
     const del = vi.fn(async () => false)
     mount(del)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Alpha Recon' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }))
     expect(await screen.findByText('Could not delete the project')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Alpha Recon' })).toBeTruthy()
   })
 
   it('removes the row when main answers true', async () => {
     mount(async () => true)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete project' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for Alpha Recon' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Alpha Recon' })).toBeNull())
+    expect(document.activeElement).toBe(screen.getByTestId('project-new'))
   })
 })

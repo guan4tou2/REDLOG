@@ -6,6 +6,11 @@
 
 **Status**: Draft
 
+**Review (2026-12-15)**: FR-002 proposes scope tabs. [UX-003](../../docs/UIUX-STANDARD.md)
+and [064 FR-040](../064-recording-first-workspace/spec.md) specify a three-section home and
+single-column detail pages. Keep FR-002 open for reconciliation before changing
+navigation. The grouping alone does not establish where each value is stored.
+
 **Input**: Settings mixes machine-level and engagement-level values with nothing
 marking which is which. An operator handing a project to a verifier cannot tell
 what travels with it. Burp and VS Code both make scope a first-class axis of the

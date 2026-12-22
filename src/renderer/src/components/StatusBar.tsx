@@ -307,7 +307,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
     <div
       data-testid="status-bar"
       data-narrow={narrow ? 'true' : 'false'}
-      className={`rl-status-bar h-7 bg-redlog-bg border-t border-redlog-border flex items-center px-3 text-xs font-mono shrink-0 select-none whitespace-nowrap overflow-hidden ${narrow ? 'gap-2' : 'gap-3'}`}
+      className={`rl-status-bar bg-redlog-bg border-t border-redlog-border flex items-center px-3 text-xs font-mono shrink-0 select-none whitespace-nowrap ${narrow ? 'min-h-7 flex-wrap gap-x-2 gap-y-1' : 'h-7 gap-3 overflow-hidden'}`}
     >
       {/* §9: persistent faults pinned to the left, split by whether they
           affect the evidence. Attention cannot be dismissed — it clears when
@@ -375,7 +375,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
                 : `${t('statusBar.captureWaiting')}\n${t('statusBar.lastEventNever')}`
         return (
           <div
-            className={`relative flex min-w-0 ${narrow ? 'flex-1' : ''}`}
+            className={`relative flex ${narrow ? 'min-w-6 grow basis-16' : 'min-w-0'}`}
             onKeyDown={(e) => {
               if (e.key !== 'Escape' || !popoverOpen) return
               e.preventDefault()

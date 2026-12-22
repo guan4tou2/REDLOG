@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
+import { PROJECT_NAME_MAX } from '../../../../core/project-name'
 import { useI18n } from '../../i18n'
 import { toast } from '../Toast'
 import { Button } from '../Button'
+import { SaveStatus } from '../Feedback'
 import { FieldGroup, Field, type ConfigState } from './SettingsShared'
 
 export default function ProjectSettings({ config, setConfig }: { config: ConfigState; setConfig: (c: ConfigState) => void }): JSX.Element {
@@ -31,6 +33,12 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
   // A failed rename keeps what was typed and says it was not saved. Putting
   // the old name back without a word read as the input being dropped.
   const [renameError, setRenameError] = useState<string | null>(null)
+  const [renameStatus, setRenameStatus] = useState<'saving' | 'saved' | null>(null)
+  useEffect(() => {
+    if (renameStatus !== 'saved') return
+    const timer = setTimeout(() => setRenameStatus(null), 1500)
+    return () => clearTimeout(timer)
+  }, [renameStatus])
   // One rename at a time. A commit asked for while one is in flight (the field
   // left again, or Retry) is held and sent when the first answers, so the
   // newer name is neither sent twice nor dropped.
@@ -42,6 +50,8 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
     const name = typed.current.trim()
     if (!project || !name || name === project.name) { showName(project?.name ?? ''); setRenameError(null); return }
     renaming.current = true
+    setRenameError(null)
+    setRenameStatus('saving')
     let res: { ok: boolean; name?: string; error?: string }
     try {
       res = await window.redlog.project.rename(project.id, name)
@@ -53,6 +63,7 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
     const held = heldCommit.current
     heldCommit.current = false
     if (!res.ok) {
+      setRenameStatus(null)
       // `rename-refused` is the main process's code, not words for the operator.
       // The field keeps whatever it holds now, which is what Retry sends.
       const why = res.error && res.error !== 'rename-refused' ? ` (${res.error})` : ''
@@ -66,8 +77,13 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
     // Unchanged since it was sent: show the name as stored. Changed and left
     // again meanwhile: send the newer one. Changed and still being typed in:
     // leave it for its own commit.
-    if (typed.current.trim() === name) showName(final)
-    else if (held) await commitProjectName()
+    if (typed.current.trim() === name) {
+      showName(final)
+      setRenameStatus('saved')
+    } else {
+      setRenameStatus(null)
+      if (held) await commitProjectName()
+    }
   }
   // The operator ID names a signer, and a save applies it to every source at
   // once. So it is committed when the field is left, not per keystroke (a
@@ -90,7 +106,14 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
           field — four lines of prose here would bury the four inputs. */}
       <FieldGroup title={t('settings.engagement')}>
         <Field label={t('settings.id')} value={config.engagement.id} onChange={() => {}} readOnly hint={t('settings.engagementIdHint')} />
-        <Field label={t('settings.name')} value={projectName} onChange={(v) => { showName(v); setRenameError(null) }} onBlur={() => { void commitProjectName() }} readOnly={!project} hint={t('settings.engagementNameHint')} error={renameError} />
+        <Field label={t('settings.name')} value={projectName} maxLength={PROJECT_NAME_MAX}
+          onChange={(v) => { showName(v); setRenameError(null); setRenameStatus(null) }}
+          onBlur={() => { void commitProjectName() }} readOnly={!project}
+          hint={t('settings.engagementNameHint')} error={renameError}
+          status={renameStatus && <SaveStatus state={renameStatus}>
+            {t(renameStatus === 'saving' ? 'settings.save.saving' : 'project.nameSaved')}
+          </SaveStatus>}
+        />
         {renameError && <Button size="compact" level="quiet" className="self-start" onClick={() => { void commitProjectName() }}>{t('common.retry')}</Button>}
         {loadFailed && <div role="alert" className="text-xs text-redlog-danger">
           {t('settings.projectLoadFailed')} <Button size="compact" level="quiet" onClick={() => setLoadAttempt(n => n + 1)}>{t('common.retry')}</Button>

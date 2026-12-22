@@ -9,7 +9,7 @@
 
 import { createHash } from 'crypto'
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { deliveryRedactionPolicy, redactForDelivery, type RedactionOutcome } from '../../src/core/delivery/redact'
 import { EXAMPLES } from '../kinds/examples'
 
@@ -215,8 +215,8 @@ const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
 const OPTS = { numRuns: RUNS, seed: SEED }
 
 describe('redactForDelivery properties (FR-092, engine level)', () => {
-  it('1. no leaf of the output holds a canary, plain or JSON-escaped once or twice', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('1. no leaf of the output holds a canary, plain or JSON-escaped once or twice', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const { row, out } = run(c)
       for (const leaf of model(row.agentType, out.data).leaves) {
         if (leaf.exempt) continue
@@ -225,8 +225,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('2. replacements are exactly the leaves that changed, each hash and pointer right', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('2. replacements are exactly the leaves that changed, each hash and pointer right', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const { row, out } = run(c)
       const inLeaves = model(row.agentType, row.data).leaves
       const outLeaves = model(row.agentType, out.data).leaves
@@ -246,8 +246,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('3. nothing is added, removed or reordered except top-level redactions', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('3. nothing is added, removed or reordered except top-level redactions', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const { row, out } = run(c)
       if (out.replacements.length === 0) expect(out.data).toBe(row.data)
       else {
@@ -257,8 +257,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('4. every planted leaf has a hit; literal hits cover the planted leaves', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('4. every planted leaf has a hit; literal hits cover the planted leaves', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const { row, planted, out } = run(c)
       const named = new Map(model(row.agentType, row.data).leaves.map((l) => [pointer(l.path), l.headered]))
       const hitFields = new Set(out.hits.map((h) => h.field))
@@ -269,8 +269,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('5. with nothing planted and no header-named leaf, data comes back as the same object', () => {
-    fc.assert(fc.property(fc.record({ row: rowArb, canaries: canaryPartsArb }), ({ row, canaries }) => {
+  it('5. with nothing planted and no header-named leaf, data comes back as the same object', async () => {
+    await fc.assert(fc.property(fc.record({ row: rowArb, canaries: canaryPartsArb }), ({ row, canaries }) => {
       const data = structuredClone(row.data) as Obj
       const m = model(row.agentType, data)
       const wouldChange = m.leaves.some((l) => !l.exempt && l.text.length > 0 && l.headered && !/^\[REDACTED:(header|cookie)\]$/.test(l.text))
@@ -283,8 +283,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('6. a second pass changes nothing, and the input is not mutated', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('6. a second pass changes nothing, and the input is not mutated', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const { row, before, policy, out } = run(c)
       expect(row.data).toEqual(before)
       expect(JSON.stringify(row.data)).toBe(JSON.stringify(before))
@@ -294,8 +294,8 @@ describe('redactForDelivery properties (FR-092, engine level)', () => {
     }), OPTS)
   })
 
-  it('7. a canary planted inside the never-rewritten table stays as planted', () => {
-    fc.assert(fc.property(caseArb, (c) => {
+  it('7. a canary planted inside the never-rewritten table stays as planted', async () => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const row = { agentType: c.row.agentType, data: structuredClone(c.row.data) as Obj }
       const planted = plant(row, c.canaries, c.plants, true)
       const texts = new Map(planted.map((p) => [p, resolve(row.data, p)]))
@@ -348,10 +348,10 @@ describe('redactForDelivery: the literal prefilter is exact (R2a-2)', () => {
     })
   )
 
-  it('the engine with the index equals the engine without it, and something is replaced', () => {
+  it('the engine with the index equals the engine without it, and something is replaced', async () => {
     let replacedRuns = 0
     let indexedRuns = 0
-    fc.assert(fc.property(caseArb, (c) => {
+    await fc.assert(fc.property(caseArb, (c) => {
       const denylist = c.lits.filter((_, i) => !c.toLoot[i])
       const lootValues = c.lits.filter((_, i) => c.toLoot[i])
       const policy = deliveryRedactionPolicy({ denylist, lootValues })

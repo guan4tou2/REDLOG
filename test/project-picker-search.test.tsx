@@ -41,7 +41,7 @@ describe('shared matcher (FR-002)', () => {
 })
 
 describe('search box visibility (FR-001, D1′)', () => {
-  it('is shown whatever the number of projects', async () => {
+  it('is shown as soon as the library has one project', async () => {
     mount(many(1)); await screen.findByRole('button', { name: 'Alpha Recon' })
     expect(box()).toBeTruthy()
     cleanup()
@@ -80,18 +80,31 @@ describe('matching and states (FR-002, FR-003)', () => {
   it('keeps the box and the query when a deletion empties the matches', async () => {
     mount(many(6)); await screen.findByRole('button', { name: 'Alpha Recon' })
     type('beta')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete project' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Beta Web' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete project' }))
     await waitFor(() => expect(screen.getByTestId('project-search-count').textContent).toBe('0 / 5'))
     expect(box().value).toBe('beta')
   })
 })
 
 describe('Enter in the search box (FR-004, D3′)', () => {
+  it('keeps focus and does not open a project on an empty or whitespace-only query', async () => {
+    const { open } = mount(many(3))
+    await screen.findByRole('button', { name: 'Alpha Recon' })
+    box().focus()
+    enter()
+    type('   '); enter()
+    expect(open).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(box())
+  })
+
   it('opens the selected match — the first one, highlighted', async () => {
     const { open } = mount(many(6)); await screen.findByRole('button', { name: 'Alpha Recon' })
     type('ta')
     const first = screen.getByRole('button', { name: 'Beta Web' }).closest('[role="option"]')
     expect(first?.getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(box(), { key: 'Enter', repeat: true })
+    expect(open).not.toHaveBeenCalled()
     enter()
     await waitFor(() => expect(open).toHaveBeenCalledWith('p1'))
   })

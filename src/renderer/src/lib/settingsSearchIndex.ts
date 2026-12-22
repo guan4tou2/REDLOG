@@ -538,10 +538,10 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'update.otherActions',
     'settings.cli',
     'settings.cliHint',
+    'settings.debugLogReveal',
     'settings.aboutVersion',
     'settings.debugLog',
     'settings.debugLogToggle',
-    'settings.debugLogHint',
-    'settings.debugLogReveal'
+    'settings.debugLogHint'
   ]
 }

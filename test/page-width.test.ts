@@ -44,7 +44,7 @@ const ALLOWED: Allowed[] = [
   { file: C + 'TerminalView.tsx', snippet: 'truncate max-w-[100px]', kind: 'control' },
   { file: C + 'Timeline.tsx', snippet: 'timeline-load-failed', kind: 'state' },
   { file: C + 'TimelineHelpModal.tsx', snippet: 'w-[560px] max-w-[92vw]', kind: 'dialog' },
-  { file: C + 'Toast.tsx', snippet: 'max-w-[380px]', kind: 'dialog' },
+  { file: C + 'Toast.tsx', snippet: 'max-w-[min(380px,calc(100%-2rem))]', kind: 'dialog' },
   { file: C + 'TranscriptView.tsx', snippet: 'flex-1 max-w-md bg-redlog-surface', kind: 'control' },
   { file: C + 'settings/NetworkPage.tsx', snippet: 'truncate max-w-[240px]', kind: 'control' },
   { file: C + 'settings/PluginsPanel.tsx', snippet: 'p-pad max-w-md mx-4', kind: 'dialog' },
