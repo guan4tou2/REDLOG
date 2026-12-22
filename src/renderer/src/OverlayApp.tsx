@@ -6,6 +6,7 @@ import { formatTime, formatFreshness, useDisplayZone } from './lib/time'
 import { useTick } from './lib/useTick'
 import { hudWindowWidth, hudWindowHeight } from '../../core/overlay-layout'
 import { shownIpSafety } from '../../core/alert/ip-safety'
+import { linkLabel } from './lib/linkLabel'
 
 // The simple-1112 HUD (docs/UIUX-STANDARD.md §8; design 10-hud): a near-black
 // panel inside a hairline frame, four corner marks in the state colour (dashed
@@ -342,8 +343,7 @@ export default function OverlayApp(): JSX.Element {
 
   const safety = shownIpSafety(status)
   const link = status?.link
-  const linkText = link?.type === 'wifi' ? (link.name || 'Wi-Fi')
-    : link?.type === 'wired' ? t('overlay.wired') : ''
+  const linkText = linkLabel(link, t)
   const STATE = { safe: HUD.green, exposed: HUD.danger, unknown: HUD.amber }[safety]
   const LABEL = { safe: t('overlay.safeIp'), exposed: t('overlay.exposedIp'), unknown: t('overlay.ipUnknown') }[safety]
   const STATUS_TXT = { safe: t('ip.safeIp'), exposed: t('ip.exposedIp'), unknown: t('ip.unknownIp') }[safety]

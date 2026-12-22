@@ -12,6 +12,17 @@ import type { ManualStep } from './SettingsShared'
 // redirect that exists only in a TypeScript return value is a teardown the
 // operator does not have.
 
+// RedLog's own steps are built in core, which has no locale: a step carries an
+// `id` and the interface looks its text up, the way `hookDescription` does for
+// a hook's description. A step without an id (a plugin's) or without a
+// translation shows the label it was given.
+function stepLabel(step: ManualStep, t: (key: string) => string): string {
+  if (!step.id) return step.label
+  const key = `settings.hookStep.${step.id}`
+  const localized = t(key)
+  return localized === key ? step.label : localized
+}
+
 export function ManualStepList({ steps, note, t, startIndex = 1 }: {
   steps: readonly ManualStep[]
   /** One line under the list, e.g. "RedLog cannot run these for you". */
@@ -27,7 +38,7 @@ export function ManualStepList({ steps, note, t, startIndex = 1 }: {
       {steps.map((step, i) => (
         <div key={i}>
           <p className="text-xs text-redlog-text-dim leading-relaxed">
-            <span className="text-redlog-text-dim">{startIndex + i}.</span> {step.label}
+            <span className="text-redlog-text-dim">{startIndex + i}.</span> {stepLabel(step, t)}
           </p>
           {step.command && (
             <div className="flex items-center gap-2 mt-1">

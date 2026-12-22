@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
 vi.mock('../src/main/services/primary-interface', () => ({
   readPrimaryInterface: async (): Promise<PrimaryInterface> => {
     if (h.primary === 'throw') throw new Error('uv_interface_addresses failed')
-    return h.primary ?? { address: null, mac: null, adapter: null }
+    return h.primary ?? { address: null, mac: null, adapter: null, tunnel: null }
   }
 }))
 
@@ -58,7 +58,7 @@ import { detectLink } from '../src/main/services/network-info'
 
 const realPlatform = process.platform
 const setPlatform = (p: NodeJS.Platform): void => { Object.defineProperty(process, 'platform', { value: p, configurable: true }) }
-const on = (adapter: string, mac: string, address = '192.168.1.20'): PrimaryInterface => ({ address, mac, adapter })
+const on = (adapter: string, mac: string, address = '192.168.1.20'): PrimaryInterface => ({ address, mac, adapter, tunnel: null })
 
 beforeEach(() => {
   h.primary = null
@@ -215,6 +215,26 @@ describe('Linux', () => {
     await detectLink()
     expect(h.shell).toEqual([])
     expect(h.direct[0]).toEqual({ file: 'iwgetid', args: ['wl$(id)', '-r'] })
+  })
+})
+
+// The internal IP is the tunnel's when the route leaves through one. The name
+// beside it used to be the SSID of the Wi-Fi underneath: a 100.x address shown
+// with a network that address is not on.
+describe('a route that leaves through a tunnel', () => {
+  it.each(['win32', 'darwin', 'linux'] as const)('is named after the tunnel adapter on %s, and no tool is run', async (platform) => {
+    setPlatform(platform)
+    // A Wi-Fi is joined underneath, and it is the hardware adapter.
+    h.primary = { address: '100.64.0.5', mac: '02:00:00:00:00:20', adapter: 'Wi-Fi', tunnel: 'Tailscale' }
+    h.radios = ['Wi-Fi']
+    expect(await detectLink()).toEqual({ type: 'tunnel', name: 'Tailscale' })
+    expect([h.shell, h.direct]).toEqual([[], []])
+  })
+
+  it('with no hardware adapter beside it is still the tunnel', async () => {
+    setPlatform('linux')
+    h.primary = { address: '10.8.0.2', mac: null, adapter: null, tunnel: 'tun0' }
+    expect(await detectLink()).toEqual({ type: 'tunnel', name: 'tun0' })
   })
 })
 

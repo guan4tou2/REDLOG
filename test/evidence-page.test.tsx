@@ -64,15 +64,16 @@ describe('verify block: standing rows', () => {
     await waitFor(() => expect(screen.getByTestId('standing-signatures').textContent).toBe('100 of 120'))
   })
 
-  it('shows no standing rows on the two views, and no tab is selected on the Evidence page', async () => {
+  it('shows no standing rows on the two views, and the overview tab is the one selected on the Evidence page', async () => {
     install()
     render(<I18nProvider><EvidenceHeader page="loot" onNavigate={vi.fn()} /></I18nProvider>)
     expect(screen.queryByTestId('evidence-standing')).toBeNull()
     expect(screen.getByRole('tab', { selected: true }).textContent).toMatch(/Loot/)
     cleanup()
     mountHeader()
-    expect(screen.queryAllByRole('tab', { selected: true })).toHaveLength(0)
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['screenshots', 'loot'])
+    // #138 S3: the overview is a tab, so the page it stands for selects it.
+    expect(screen.getByRole('tab', { selected: true }).getAttribute('data-view-btn')).toBe('evidence')
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['evidence', 'screenshots', 'loot'])
   })
 })
 

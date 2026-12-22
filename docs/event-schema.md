@@ -315,6 +315,14 @@ with a UDP `connect()`, which transmits nothing. When the route leaves through
 a tunnel, which has no hardware address, it is the first adapter on a network
 that has one. Before 2026-12-22 it was the first adapter the system listed.
 
+A changed `primaryMac` has two causes, and the event keeps them apart. When the
+route moved to another adapter (a dock, another network), the delta also carries
+`primaryAdapter` with the two adapter names, and the event is titled as an
+adapter change. When the same adapter has a new address, `primaryAdapter` is
+absent: that is what randomization looks like. `current.primaryAdapter` is the
+adapter's name at the time of the event. Events written before 2026-12-22 carry
+neither.
+
 ### `system.config_changed` events
 
 Emitted on every `config:save` where a security-relevant field changed. Diffed
@@ -425,6 +433,8 @@ Terminal response/error metadata records `stream_state`, `stream_bytes_observed`
 
 HTTP selection exports include only the segments inside the approved snapshot. HAR keeps raw segment bodies in `_redlog.streamChunks` with event ID, sequence, offset and content encoding; it does not fabricate one fully decoded response. Bundle uses the existing Event/body-ref attachment contract. Reading and search remain per saved segment; no logical SSE parser or cross-segment text-search guarantee is introduced.
 
-`scanner.ws_message` retains observed order, direction, original message size and the bounded captured body. `scanner.websocket_end` records the close code, observed message count, known unqueued bytes and ended/interrupted state. HAR preserves captured messages in `_redlog.webSocketMessages` with raw binary bodies; a stream remains incomplete rather than implying the entire conversation was captured. This does not establish a bound for mitmproxy’s own WebSocket message history or certify multi-hour memory usage.
+`scanner.ws_message` retains observed order, direction, original message size and the bounded captured body. `scanner.websocket_end` records the close code, observed message count, known unqueued bytes and ended/interrupted state. HAR preserves captured messages in `_redlog.webSocketMessages` with raw binary bodies; a stream remains incomplete rather than implying the entire conversation was captured.
+
+A HAR entry or partial flow with stream rows also carries `_redlog.streamCompletion`: `{ state: "end-observed", saved }`, `{ state: "known-partial", saved, observed?, missing? }` or `{ state: "completion-unknown", saved, closed }`, the same three states the HTTP detail shows. It is derived from the rows in that HAR alone. A close row left out of the export reads `completion-unknown` with `closed: false`, and segments left out count as missing against the close's observed count: the field describes the document, not the capture. A flow with no stream rows has no such field. This does not establish a bound for mitmproxy’s own WebSocket message history or certify multi-hour memory usage.
 
 HTTP body sidecars are written to a unique temporary file and published under their content hash only after the write succeeds. Existing content is verified before reuse; a partial or corrupt file cannot silently become successful evidence on retry.

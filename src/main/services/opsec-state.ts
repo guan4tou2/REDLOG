@@ -29,6 +29,8 @@ import { readPrimaryInterface } from './primary-interface'
 export interface OpsecState {
   vpnInterfaces: string[]  // sorted, deduped names of active VPN-shaped ifaces
   primaryMac: string | null
+  /** The system's name for the adapter `primaryMac` belongs to. */
+  primaryAdapter: string | null
   hostname: string
   dnsServers: string[]     // sorted, deduped
 }
@@ -152,6 +154,7 @@ async function probe(): Promise<Probe> {
     state: {
       vpnInterfaces: detectVpnInterfaces(),
       primaryMac: primary.mac,
+      primaryAdapter: primary.adapter,
       hostname: hostname(),
       dnsServers: dns ?? []
     },
@@ -166,6 +169,10 @@ type OnStateChanged = (delta: OpsecStateDelta, current: OpsecState) => void
 export interface OpsecStateDelta {
   vpn?: { from: string[]; to: string[] }
   primaryMac?: { from: string | null; to: string | null }
+  /** Beside `primaryMac`, when the address changed because the default route
+   *  moved to another adapter. Absent when the same adapter has a new address,
+   *  which is what randomization looks like. */
+  primaryAdapter?: { from: string | null; to: string | null }
   hostname?: { from: string; to: string }
   dns?: { from: string[]; to: string[] }
 }
@@ -208,7 +215,12 @@ export function startOpsecMonitor(): void {
     if (!last.dnsSeeded && p.dnsKnown) { was.dnsServers = now.dnsServers; last.dnsSeeded = true }
     const delta: OpsecStateDelta = {}
     if (!arrEq(was.vpnInterfaces, now.vpnInterfaces)) delta.vpn = { from: was.vpnInterfaces, to: now.vpnInterfaces }
-    if (was.primaryMac !== now.primaryMac) delta.primaryMac = { from: was.primaryMac, to: now.primaryMac }
+    if (was.primaryMac !== now.primaryMac) {
+      delta.primaryMac = { from: was.primaryMac, to: now.primaryMac }
+      // Docking, undocking or changing network moves the route to an adapter
+      // with a different address. Without the names that reads as a changed MAC.
+      if (was.primaryAdapter !== now.primaryAdapter) delta.primaryAdapter = { from: was.primaryAdapter, to: now.primaryAdapter }
+    }
     if (was.hostname !== now.hostname) delta.hostname = { from: was.hostname, to: now.hostname }
 
     // DNS: debounced — only emit after the new value holds for DNS_STABLE_TICKS polls.

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Spec 069 T019: the evidence heading and its two tabs. A count appears only
+// Spec 069 T019: the evidence heading and its tabs. A count appears only
 // where it is a total over the project — loot's page counts matches inside
 // events, so a second number for it would disagree with the page.
 
@@ -18,7 +18,7 @@ function install(shots = 14): void {
   }
 }
 const onNavigate = vi.fn()
-const mount = (page: 'screenshots' | 'loot' = 'screenshots'): void => {
+const mount = (page: 'evidence' | 'screenshots' | 'loot' = 'screenshots'): void => {
   render(<I18nProvider><EvidenceHeader page={page} onNavigate={onNavigate} /></I18nProvider>)
 }
 beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en'); onNavigate.mockReset(); bookmarksList.mockClear() })
@@ -32,24 +32,41 @@ it('counts screenshots over the project, and gives loot no second number', async
   expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType: 'screenshot' } })
 })
 
-it('has exactly the screenshots and loot tabs, and makes no bookmarks call', async () => {
+it('has exactly the overview, screenshots and loot tabs, and makes no bookmarks call', async () => {
   install()
   mount()
-  expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['screenshots', 'loot'])
+  expect(screen.getAllByRole('tab').map((t) => t.getAttribute('data-view-btn'))).toEqual(['evidence', 'screenshots', 'loot'])
   expect(screen.queryByRole('tab', { name: /Bookmarks/ })).toBeNull()
   await waitFor(() => expect(screen.getByTestId('tab-count-screenshots')).toBeTruthy())
   expect(bookmarksList).not.toHaveBeenCalled()
 })
 
-it('moves between the two pages by click and by arrow key', async () => {
+it('moves between the three pages by click and by arrow key, wrapping at both ends', async () => {
   install()
   mount('loot')
   fireEvent.click(screen.getByRole('tab', { name: /Screens/ }))
   expect(onNavigate).toHaveBeenCalledWith('screenshots')
   fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowRight' })
-  expect(onNavigate).toHaveBeenLastCalledWith('screenshots')
+  expect(onNavigate).toHaveBeenLastCalledWith('evidence')
   fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowLeft' })
   expect(onNavigate).toHaveBeenLastCalledWith('screenshots')
+})
+
+// #138 S3 (owner, 2026-12-22). The overview used to be reachable only from the
+// sidebar: on it no tab was selected, and from a view the tab row offered no
+// way back to it.
+it('the overview is a tab: selected on the evidence page, and the way back from a view', async () => {
+  install()
+  mount('evidence')
+  expect(screen.getByRole('tab', { selected: true }).getAttribute('data-view-btn')).toBe('evidence')
+  expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toHaveLength(1)
+  expect(screen.queryByTestId('tab-count-evidence')).toBeNull()
+  cleanup()
+  mount('screenshots')
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+  expect(onNavigate).toHaveBeenLastCalledWith('evidence')
+  fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowLeft' })
+  expect(onNavigate).toHaveBeenLastCalledWith('evidence')
 })
 
 it('shows no count for a read that failed, rather than zero', async () => {

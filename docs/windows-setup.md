@@ -30,7 +30,7 @@ Windows PowerShell 5.1 與 PowerShell 7 是不同環境，profile 可能不同�
 
 RedLog 放在 Windows 主機，WSL 透過自己的 Bash／Zsh adapter 接入。
 
-1. 開啟「設定 → 指令與終端」的 WSL 項目，選擇實際使用的 Linux 發行版與 shell。
+1. 開啟「設定 → 指令與終端」頁底的「WSL 發行版」，選擇實際使用的 Linux 發行版與 shell。
 2. 在 App 接入後，開新的 WSL 分頁並執行該項目提供的測試。
 3. 分別確認 WSL 的指令與輸出。Windows 主機收到事件不代表 WSL 已接通。
 
