@@ -62,6 +62,8 @@ export interface ConfigState {
 }
 
 export interface ManualStep {
+  /** RedLog's own steps: translated as `settings.hookStep.<id>`. */
+  id?: string
   label: string
   command?: string
 }

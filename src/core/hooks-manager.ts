@@ -56,6 +56,10 @@ export interface CaptureGate {
 }
 
 export interface ManualStep {
+  /** Set on RedLog's own steps. The renderer translates the step as
+   *  `settings.hookStep.<id>`; `label` is what a step with no translation
+   *  (or a plugin's, which never has an id) shows. */
+  id?: string
   /** what this step accomplishes */
   label: string
   /** copy-paste shell command, with the absolute hook path already resolved */
@@ -121,12 +125,12 @@ export function buildRemovalSteps(pluginId: string, ca: MitmproxyCa | null = rea
         // RedLog's managed proxy is stopped from the app, which does it on
         // its own handle. No kill-by-port or kill-by-name step: a port such as
         // 8080 belongs to whatever else the operator is running (Burp's default).
-        { label: 'Stop RedLog\'s own proxy with Stop HTTP capture in RedLog' },
-        { label: 'Stop the DNS instance too, if you started one',
+        { id: 'mitmproxy.stopProxy', label: 'Stop RedLog\'s own proxy with Stop HTTP capture in RedLog' },
+        { id: 'mitmproxy.stopDns', label: 'Stop the DNS instance too, if you started one',
           command: process.platform === 'win32'
             ? 'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'mitmdump.exe\'\\" | Where-Object { $_.CommandLine -like \'*--mode dns*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId }"'
             : "pkill -f 'mitmdump -s .*--mode dns'" },
-        { label: 'Point your browser and tools back off the proxy' },
+        { id: 'mitmproxy.proxyOff', label: 'Point your browser and tools back off the proxy' },
         // If RedLog told the operator to trust a CA, RedLog owes them the
         // way to stop trusting it. A root certificate left in the store
         // after an engagement is the longest-lived thing this product can
@@ -134,9 +138,9 @@ export function buildRemovalSteps(pluginId: string, ca: MitmproxyCa | null = rea
         // fingerprint, never by the name "mitmproxy": another tool's CA
         // shares it. The mitmproxy confdir (~/.mitmproxy) is shared with the
         // operator's own mitmproxy, so it is not offered for deletion.
-        { label: 'Stop trusting RedLog\'s mitmproxy CA, if you added it to the system store',
+        { id: 'mitmproxy.untrustCa', label: 'Stop trusting RedLog\'s mitmproxy CA, if you added it to the system store',
           command: ca ? caUntrustCommand(ca) : undefined },
-        { label: 'Optional - remove the tool itself',
+        { id: 'mitmproxy.uninstall', label: 'Optional - remove the tool itself',
           command: 'uv tool uninstall mitmproxy' }
       ]
     case 'shell-wsl':
@@ -897,6 +901,7 @@ function buildManualSteps(pluginId: string, hookFile: string, available: boolean
         // managed proxy installs mitmproxy for the operator from the capture
         // check, so say where rather than only how.
         ...(available ? [] : [{
+          id: 'mitmproxy.install',
           // No "on the dashboard": the one-click install is on the first-run
           // screen only, and a dashboard with no such button sent the operator
           // looking for it (#97).
@@ -906,12 +911,14 @@ function buildManualSteps(pluginId: string, hookFile: string, available: boolean
         {
           // One mitmdump serves one mode, so DNS needs a second instance
           // alongside the managed HTTP one. Nothing else in RedLog starts it.
+          id: 'mitmproxy.dns',
           label: 'Optional — capture DNS as well. This is a SECOND mitmdump alongside the '
             + 'one RedLog runs: one instance serves one mode. Port 53 needs admin rights, '
             + 'so this uses 5353; point the target resolver at it.',
           command: `mitmdump -s "${hookFile}" --mode dns@5353`
         },
         {
+          id: 'mitmproxy.dnsLookup',
           label: 'Then send lookups to it, e.g. to check the capture is live',
           command: process.platform === 'win32'
             ? 'nslookup -port=5353 example.com 127.0.0.1'
