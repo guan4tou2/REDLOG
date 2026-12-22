@@ -2,6 +2,7 @@ import { capturedContentIsPartial } from './content-contract'
 import type { RedLogEvent } from './db/events'
 import { readBodyForDelivery, type BodyRef } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
+import { streamCompletion, type StreamCompletion } from './stream-completion'
 
 interface HarWebSocketMessage {
   eventId: string
@@ -24,6 +25,9 @@ interface HarStreamChunk {
 interface HarFlowSegments {
   webSocketMessages?: HarWebSocketMessage[]
   streamChunks?: HarStreamChunk[]
+  /** How the stream ended, as far as the rows in this document show (#4).
+   *  Absent for a flow with no stream rows. */
+  streamCompletion?: StreamCompletion
 }
 
 /** A flow with saved segments and neither its request nor its response
@@ -160,6 +164,42 @@ function flowSegments(chunks: RedLogEvent[] | undefined, messages: RedLogEvent[]
   }
 }
 
+const isClose = (subtype: unknown): boolean =>
+  subtype === 'websocket_end' || subtype === 'http_error' || subtype === 'tcp_end' || subtype === 'http_response'
+
+/** What `queryStreamSegments` reads from the table, read from the rows being
+ *  exported instead. A document says only what its own rows prove: a close
+ *  left out of the export is a close this document does not have, and it
+ *  reads `completion-unknown`, not as the close of the stream. */
+class FlowStream {
+  private terminal: RedLogEvent | null = null
+  private readonly chunks = new Set<unknown>()
+  private readonly messages = new Set<unknown>()
+
+  add(event: RedLogEvent): void {
+    const d = event.data
+    if (d.subtype === 'http_response_chunk') this.chunks.add(d.seq)
+    else if (d.subtype === 'ws_message' || d.subtype === 'tcp_message') this.messages.add(d.message_count ?? event.id)
+    else if (isClose(d.subtype) && (d.streamed === true || d.streamed === 1)) {
+      // The newest close. At one timestamp a stream's own close is read
+      // before the response, as the table query has it.
+      const held = this.terminal
+      if (!held || event.timestamp > held.timestamp ||
+        (event.timestamp === held.timestamp && held.data.subtype === 'http_response' && d.subtype !== 'http_response')) {
+        this.terminal = event
+      }
+    }
+  }
+
+  completion(): StreamCompletion | null {
+    return streamCompletion({
+      terminal: this.terminal ? this.terminal.data as Record<string, unknown> : null,
+      savedChunks: this.chunks.size,
+      savedMessages: this.messages.size
+    })
+  }
+}
+
 function parseQueryString(url: string): { name: string; value: string }[] {
   try {
     const u = new URL(url)
@@ -176,12 +216,20 @@ export function createHarDocument(events: readonly RedLogEvent[]) {
   const responses = new Map<string, RedLogEvent>()
   const streamChunks = new Map<string, RedLogEvent[]>()
   const webSocketMessages = new Map<string, RedLogEvent[]>()
+  const streams = new Map<string, FlowStream>()
+  const completionOf = (flowId: string): { streamCompletion?: StreamCompletion } => {
+    const completion = streams.get(flowId)?.completion()
+    return completion ? { streamCompletion: completion } : {}
+  }
 
   for (const ev of events) {
     const d = ev.data as Record<string, unknown> | undefined
     if (!d) continue
     const flowId = d.flow_id as string | undefined
     if (typeof flowId !== 'string' || !flowId) continue
+    let stream = streams.get(flowId)
+    if (!stream) streams.set(flowId, stream = new FlowStream())
+    stream.add(ev)
     if (d.subtype === 'ws_message') {
       const messages = webSocketMessages.get(flowId) ?? []
       messages.push(ev); webSocketMessages.set(flowId, messages)
@@ -215,7 +263,7 @@ export function createHarDocument(events: readonly RedLogEvent[]) {
 
     const entry: HarEntry = {
       _redlog: { flowId, requestEventId: reqEv?.id ?? null, responseEventId: respEv?.id ?? null, incomplete: !reqEv || !respEv || rsd?.streamed === true || webSocketMessages.has(flowId) || capturedContentIsPartial(rd) || capturedContentIsPartial(rsd ?? {}),
-        ...flowSegments(streamChunks.get(flowId), webSocketMessages.get(flowId)) },
+        ...flowSegments(streamChunks.get(flowId), webSocketMessages.get(flowId)), ...completionOf(flowId) },
       startedDateTime: new Date(reqEv?.timestamp ?? respEv!.timestamp).toISOString(),
       time: (rsd?.duration_ms as number) ?? -1,
       request: {
@@ -271,7 +319,7 @@ export function createHarDocument(events: readonly RedLogEvent[]) {
     partialFlows.push({
       flowId, requestEventId: null, responseEventId: null, incomplete: true, url: url ?? null,
       firstObservedAt: new Date(segments.reduce((min, event) => Math.min(min, event.timestamp), Infinity)).toISOString(),
-      ...flowSegments(streamChunks.get(flowId), webSocketMessages.get(flowId))
+      ...flowSegments(streamChunks.get(flowId), webSocketMessages.get(flowId)), ...completionOf(flowId)
     })
   }
   partialFlows.sort((a, b) => compareCodeUnits(a.firstObservedAt, b.firstObservedAt))
