@@ -2035,6 +2035,7 @@
   "terminal.spawnFailed": "Shell 沒有啟動：{{reason}}",
   "terminal.tabClosed": "已關閉 {{label}}",
   "terminal.tabClosedWhy": "shell 程序已結束。復原會開一個新的——捲動歷史不會回來。",
+  "terminal.wslDelayed": "約一分鐘內收進專案",
   "time.dAgo": "{{d}} 天前",
   "time.durD": "{{d}} 天",
   "time.durH": "{{h}} 小時",

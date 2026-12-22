@@ -2035,6 +2035,7 @@
   "terminal.spawnFailed": "The shell did not start: {{reason}}",
   "terminal.tabClosed": "Closed {{label}}",
   "terminal.tabClosedWhy": "The shell process ended. Undo opens a new one — scrollback does not come back.",
+  "terminal.wslDelayed": "delivered within a minute",
   "time.dAgo": "{{d}}d ago",
   "time.durD": "{{d}} d",
   "time.durH": "{{h}} h",
