@@ -743,7 +743,34 @@ _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
 # shell closed on purpose left one behind (#296). Nothing here restores the
 # descriptors: the shell is ending, and the relay treats a missing directory as
 # the end of the command (`redlog-relay.py`, the `not os.path.isdir` test).
+#
+# `exit` is also a line in flight, and nothing after it ends it: the row stayed
+# "unfinished" (#102). `$?` is the status the shell exits with, so the end is
+# sent from here, as `precmd` would have sent it. zsh cannot say HOW it is
+# exiting, and a SIGHUP arrives as status 1 (measured, zsh 5.9: terminal closed
+# and `kill -HUP` alike; 129 is not what it reports), the same as a typed
+# `exit 1`. So the end is sent only where nothing says the status is not the
+# command's:
+#   - not in a subshell: `( exit 5 )` and `$( exit 6 )` run this hook too, with
+#     the same `$$`;
+#   - the terminal is still there (`-t 0`): a closed terminal is not `exit`;
+#   - the line names `exit` or `logout`: a `sleep 30` the shell was hung up
+#     during is not ended with the status of the hang-up;
+#   - not 129, the status a hang-up carries where it does.
+# What none of these rules out is an external `kill -HUP` of a shell that is
+# running `sleep 30; exit`: that row is ended with status 1. No relay `finish`:
+# it starts python and waits while the shell is going, so the row carries
+# metadata only.
 _redlog_zshexit() {
+  local exit_code=$?
+  if (( ZSH_SUBSHELL == 0 )) && [[ -n "${_REDLOG_LAST_CMD:-}" ]] && [[ -t 0 ]] \
+     && (( exit_code != 129 )) && [[ " ${_REDLOG_LAST_CMD//[^[:alnum:]_]/ } " == *" "(exit|logout)" "* ]]; then
+    local duration=0
+    [[ -n "$_REDLOG_CMD_START" ]] && duration=$(( EPOCHSECONDS - _REDLOG_CMD_START ))
+    # Nothing printed, however the line left the descriptors; the shell is going.
+    _redlog_send_command_end "$exit_code" "$duration" "" >/dev/null 2>&1
+    _REDLOG_LAST_CMD=""
+  fi
   [[ -n "${_REDLOG_RELAY_DIR:-}" ]] && rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
   # The last command_start's reply file, if one was made. It is already empty.
   # Not under Git Bash, where starting `rm` costs more than the file: the

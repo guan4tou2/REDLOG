@@ -904,6 +904,30 @@ _redlog_revive_debug_trap() {
   return 0
 }
 
+# The `command_end` of the line in flight: `$1` is its status, `$2` the body
+# the relay's `finish` built, when there is one. Sent by the prompt, and by the
+# exit path (`_redlog_exit_close_command`), so both name the line, the id and
+# the disposition the same way and go through the same spool.
+_redlog_send_command_end() {
+  local exit_code=$1 extra=${2:-} duration=""
+  if [[ -n "$_REDLOG_CMD_START" ]]; then
+    duration=$(( SECONDS - _REDLOG_CMD_START ))
+  fi
+  if [[ -z "$extra" ]]; then
+    # No body, and why is the part a reader needs: a command that owns the
+    # terminal was never going to be relayed (a decision); a relay that could
+    # not run is a failure. Same two words as the zsh adapter.
+    local disposition="not-captured"
+    case "$_REDLOG_CMD_CLASS" in
+      native|pty) [[ -n "$_REDLOG_DIVERT_FAILED" ]] || disposition="interactive" ;;
+      redirected) disposition="redirected" ;;
+    esac
+    _redlog_json_escape "$PWD"
+    extra="{\"exit_code\":$exit_code,\"duration_sec\":${duration:-0},\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
+  fi
+  _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+}
+
 _redlog_prompt_command() {
   local exit_code=$?
   _REDLOG_TRAP_ARMED=
@@ -959,23 +983,7 @@ _redlog_prompt_command() {
     _REDLOG_RELAY_DIR=""
   fi
   if [[ -n "$_REDLOG_LAST_CMD" ]]; then
-    local duration=""
-    if [[ -n "$_REDLOG_CMD_START" ]]; then
-      duration=$(( SECONDS - _REDLOG_CMD_START ))
-    fi
-    if [[ -z "$extra" ]]; then
-      # No body, and why is the part a reader needs: a command that owns the
-      # terminal was never going to be relayed (a decision); a relay that could
-      # not run is a failure. Same two words as the zsh adapter.
-      local disposition="not-captured"
-      case "$_REDLOG_CMD_CLASS" in
-        native|pty) [[ -n "$_REDLOG_DIVERT_FAILED" ]] || disposition="interactive" ;;
-        redirected) disposition="redirected" ;;
-      esac
-      _redlog_json_escape "$PWD"
-      extra="{\"exit_code\":$exit_code,\"duration_sec\":${duration:-0},\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
-    fi
-    _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+    _redlog_send_command_end "$exit_code" "$extra"
     _REDLOG_LAST_CMD=""
     _REDLOG_CMD_START=""
     _REDLOG_CMD_ID=""
@@ -1067,7 +1075,52 @@ _redlog_wrap_prompt_command
 # closed on purpose left one behind (#296). Nothing here restores the
 # descriptors: the shell is ending, and the relay treats a missing directory as
 # the end of the command (`redlog-relay.py`, the `not os.path.isdir` test).
+#
+# `exit` is also a line in flight, and nothing after it ends it: the row stayed
+# "unfinished" (#102). The exit path ends it, when it can say how. Bash puts the
+# status the shell exits with in `$?` at the start of its EXIT trap, so the
+# trap's first command notes it (`_redlog_exit_note`, which hands the same
+# status on to the operator's own trap body). It is `exit`'s own status only
+# when the line ended through `exit`/`logout`: a closed terminal or a SIGHUP
+# runs the same trap with 0, which is not the status of the command that was
+# running, and then `$BASH_COMMAND` is still that command, so nothing is sent.
+# Inside a trap `$BASH_COMMAND` is the last command run outside it.
+#
+# It also disarms the DEBUG trap, so nothing later in the trap starts a command
+# of its own. That has to be the first command and not `_redlog_exit_close_command`:
+# the trap fires before each command of the string, and the guard in
+# `_redlog_trace_command` that recognises the idle-prompt case (end of input)
+# reads the trap string's line number, which is 1 for the first command and 2
+# for the second, so a second command was taken for a line the operator typed.
+#
+# Under the operator's `set -e` a first command that fails ends the trap there
+# (measured, bash 5.3), and with it their trap and the cleanup below. The status
+# is then not handed on; their body sees 0.
+_redlog_exit_note() {
+  _REDLOG_TRAP_ARMED=
+  _REDLOG_EXIT_STATUS=$1
+  case $- in *e*) return 0 ;; esac
+  return "$1"
+}
+
+_redlog_exit_close_command() {
+  [[ -n "${_REDLOG_LAST_CMD:-}" && "${_REDLOG_EXIT_STATUS:-}" == [0-9]* \
+     && "$_REDLOG_EXIT_STATUS" != *[!0-9]* ]] || return 0
+  # A `( exit 5 )` or `$( exit 5 )` is a subshell ending, not this shell.
+  (( BASH_SUBSHELL == 0 )) || return 0
+  case "$BASH_COMMAND" in
+    exit|exit\ *|logout|logout\ *|"builtin exit"|"builtin exit "*|"builtin logout"|"builtin logout "*|\
+    "command exit"|"command exit "*|"command logout"|"command logout "*) ;;
+    *) return 0 ;;
+  esac
+  # Nothing printed, however the line left the descriptors; the shell is going.
+  _redlog_send_command_end "$_REDLOG_EXIT_STATUS" >/dev/null 2>&1
+  _REDLOG_LAST_CMD=""
+  return 0
+}
+
 _redlog_exit_cleanup() {
+  _redlog_exit_close_command
   [[ -n "${_REDLOG_RELAY_DIR:-}" ]] && rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
   # The last command_start's reply file, if one was made. It is already empty.
   # Not under Git Bash, where starting `rm` costs more than the file: the
@@ -1093,12 +1146,13 @@ _redlog_install_exit_cleanup() {
   body=$(<"$file")
   rm -f "$file"
   [[ "$body" == *_redlog_exit_cleanup* ]] && return 0
+  # The status is noted before the operator's body runs, which changes `$?`.
   if [[ -n "$body" ]]; then
     eval "set -- $body"
     # A newline, not `;`: the operator's last line may end in a comment.
-    trap -- "$3"$'\n''_redlog_exit_cleanup' EXIT
+    trap -- '_redlog_exit_note "$?"'$'\n'"$3"$'\n''_redlog_exit_cleanup' EXIT
   else
-    trap '_redlog_exit_cleanup' EXIT
+    trap -- '_redlog_exit_note "$?"'$'\n''_redlog_exit_cleanup' EXIT
   fi
 }
 _redlog_install_exit_cleanup
