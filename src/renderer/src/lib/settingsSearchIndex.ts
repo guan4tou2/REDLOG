@@ -292,6 +292,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.routeTerminalsHint',
     'settings.browser',
     'settings.browserOwnTrafficHint',
+    'browser.launchedUnrecorded',
     'browser.launched',
     'browser.failed',
     'browser.launch',

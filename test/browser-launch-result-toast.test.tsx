@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { I18nProvider } from '../src/renderer/src/i18n'
+import { LaunchBrowserButton } from '../src/renderer/src/components/DashboardView'
+import BrowserPanel from '../src/renderer/src/components/settings/BrowserPanel'
+import { ToastContainer } from '../src/renderer/src/components/Toast'
+
+// #109: a launch RedLog cannot read is not "launched through proxy". Both
+// launch buttons say so, and the Dashboard's stays disabled while the call is
+// out -- it now waits up to ten seconds for the browser's first answer.
+
+const SAYS_STARTED = 'Browser launched through proxy'
+const SAYS_UNRECORDED = 'Browser opened. RedLog is not recording it.'
+
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+const bridge = (launch: () => Promise<unknown>): void => {
+  ;(window as unknown as { redlog: unknown }).redlog = {
+    browser: { status: async () => ({ running: false }), onExited: () => () => {}, detect: async () => null, launch, stop: vi.fn() },
+    httpCapture: { status: async () => ({ state: 'stopped', url: null }) }
+  }
+}
+
+describe('Dashboard launch button', () => {
+  const draw = async (): Promise<HTMLButtonElement> => {
+    render(<I18nProvider><LaunchBrowserButton onNavigate={() => {}} /><ToastContainer /></I18nProvider>)
+    return await screen.findByRole('button', { name: 'Launch capture browser' }) as HTMLButtonElement
+  }
+
+  it('warns, and does not claim the proxy, when the browser started but is not recorded', async () => {
+    bridge(async () => ({ ok: true, transport: 'none', unrecorded: true }))
+    fireEvent.click(await draw())
+    expect(await screen.findByText(SAYS_UNRECORDED)).toBeTruthy()
+    expect(screen.queryByText(SAYS_STARTED)).toBeNull()
+  })
+
+  it('keeps the launched message for a browser that answered, and for one the operator turned the pipe off on', async () => {
+    bridge(async () => ({ ok: true, transport: 'pipe', product: 'Chrome/158' }))
+    fireEvent.click(await draw())
+    expect(await screen.findByText(SAYS_STARTED)).toBeTruthy()
+    cleanup()
+    bridge(async () => ({ ok: true, transport: 'none' }))
+    fireEvent.click(await draw())
+    expect(await screen.findByText(SAYS_STARTED)).toBeTruthy()
+    expect(screen.queryByText(SAYS_UNRECORDED)).toBeNull()
+  })
+
+  it('is disabled while the browser has not answered yet', async () => {
+    let answer: (r: unknown) => void = () => {}
+    bridge(() => new Promise((resolve) => { answer = resolve }))
+    const button = await draw()
+    fireEvent.click(button)
+    await waitFor(() => expect(button.disabled).toBe(true))
+    await act(async () => { answer({ ok: true, transport: 'pipe' }) })
+    await waitFor(() => expect(button.disabled).toBe(false))
+  })
+})
+
+describe('settings launch button', () => {
+  const press = async (launch: () => Promise<unknown>): Promise<void> => {
+    bridge(launch)
+    render(<I18nProvider><BrowserPanel t={(k: string) => k} config={{} as never} setConfig={() => {}} /><ToastContainer /></I18nProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: 'browser.launch' }))
+  }
+
+  it('warns when the browser is not recorded', async () => {
+    await press(async () => ({ ok: true, transport: 'none', unrecorded: true }))
+    expect(await screen.findByText('browser.launchedUnrecorded')).toBeTruthy()
+    expect(screen.queryByText('browser.launched')).toBeNull()
+  })
+
+  it('reports a launch that was recorded as it did before', async () => {
+    await press(async () => ({ ok: true, transport: 'pipe', product: 'Chrome/158' }))
+    expect(await screen.findByText('browser.launched')).toBeTruthy()
+  })
+
+  it('shows the reason a launch failed', async () => {
+    await press(async () => ({ ok: false, error: 'The browser ended before RedLog could read it.' }))
+    expect(await screen.findByText('The browser ended before RedLog could read it.')).toBeTruthy()
+  })
+})

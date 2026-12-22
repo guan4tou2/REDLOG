@@ -252,7 +252,18 @@ The Dashboard's **Launch capture browser** button starts a Chromium-based browse
 | `--user-data-dir=<project>/browser-profile` | Project-local profile, so none of this touches your daily browsing |
 | `--ignore-certificate-errors` | Required for mitmproxy's interception cert |
 
-Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it (`cdpTransport`: `pipe`, or `none` when `cdpPort` is `0` and no pipe was opened), and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it, and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+
+`cdpTransport` is what the browser answered, not what was configured. RedLog sends `Browser.getVersion` on the pipe and waits up to 10 seconds:
+
+| Browser | `cdpTransport` | Also recorded | Screen |
+|---|---|---|---|
+| Answers | `pipe` | `cdpProduct`, the product string (e.g. `Chrome/158.0.8127.108`) | "Browser launched through proxy" |
+| No answer in 10 s | `none` | `cdpReason: no_answer` | Warning: browser opened, not recorded |
+| `cdpPort` is `0` | `none` | `cdpReason: disabled` | "Browser launched through proxy" (your choice) |
+| Process ends before answering | no event | — | Launch failed |
+
+A browser that answers only after the 10 seconds is not read until it is relaunched. Chrome 136 and later does not accept remote debugging on its default profile, so with `isolateProfile: false` the no-answer row is the expected result there unless `extraArgs` names a `--user-data-dir`. A browser that is already open takes the launch over and the new process exits, which is the last row.
 
 Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 
