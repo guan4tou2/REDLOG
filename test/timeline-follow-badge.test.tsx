@@ -49,7 +49,7 @@ describe('the follow badge', () => {
     const onResume = vi.fn()
     render(<FollowBadge latestTs={Date.now() - 120_000} isLive={false} onPause={vi.fn()} onResume={onResume} t={t} />)
     const badge = screen.getByTestId('timeline-follow-badge')
-    expect(badge.className).toMatch(/bg-amber-500\/10/)
+    expect(badge.className).toMatch(/bg-redlog-warn\/12/)
     fireEvent.click(badge)
     expect(onResume).toHaveBeenCalled()
   })

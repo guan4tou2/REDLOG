@@ -185,30 +185,30 @@ it('pauses the tick intervals while hidden, restarts them on show and clears the
   const clearInterval = vi.spyOn(window, 'clearInterval')
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   install({ safety: 'exposed' }); await mount()
-  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000])
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([])
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700, 450])
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
   vi.advanceTimersByTime(700)
   expect(tick('hud-rec').style.opacity).toBe('0.15')
 
   hidden.mockReturnValue(true)
   document.dispatchEvent(new Event('visibilitychange'))
-  for (const { value } of setInterval.mock.results.slice(1)) {
+  for (const { value } of setInterval.mock.results) {
     expect(clearInterval).toHaveBeenCalledWith(value)
   }
   expect(tick('hud-rec').style.opacity).toBe('1')
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.slice(4).map(([, ms]) => ms)).toEqual([550, 700, 450])
+  expect(setInterval.mock.calls.slice(4).map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
   cleanup()
   for (const { value } of setInterval.mock.results.slice(4)) {
     expect(clearInterval).toHaveBeenCalledWith(value)
   }
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval).toHaveBeenCalledTimes(7)
+  expect(setInterval).toHaveBeenCalledTimes(8)
 })
 
 it('keeps every infinite animation out of the overlay source', () => {
@@ -293,7 +293,7 @@ it('stops the alarm timer while hidden and on unmount', async () => {
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(vi.getTimerCount()).toBe(base + 3)
+  expect(vi.getTimerCount()).toBe(base + 4)
   vi.advanceTimersByTime(450)
   expect(alarmOf()).toBe('peak')
 
@@ -304,7 +304,7 @@ it('stops the alarm timer while hidden and on unmount', async () => {
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(vi.getTimerCount()).toBe(base + 3)
+  expect(vi.getTimerCount()).toBe(base + 4)
   cleanup()
   expect(vi.getTimerCount()).toBe(0)
 })
