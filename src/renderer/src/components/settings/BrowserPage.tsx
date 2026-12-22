@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { RuntimePreparation } from '../CapturePreparation'
 import { HttpCaptureStep } from '../HttpCaptureStep'
 import { DEFAULT_CDP_PORT } from '../../lib/defaults'
-import { FieldGroup, type ConfigState } from './SettingsShared'
+import { FieldGroup, NumberField, type ConfigState } from './SettingsShared'
+import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
 import BrowserPanel from './BrowserPanel'
 import { useReadState } from '../../lib/readState'
 import { SetupAndTeardown } from './ManualStepList'
@@ -31,6 +32,9 @@ export default function BrowserPage({
   const chromeCommand = platform === 'win32' ? 'chrome.exe'
     : platform === 'darwin' ? 'open -a "Google Chrome" --args'
       : 'google-chrome'
+  // #108: Chrome 136 and later ignore the debugging port on the default
+  // profile, so the command names another folder. Measured with Chrome 158.
+  const chromeProfileDir = platform === 'win32' ? '%TEMP%\\redlog-chrome' : '/tmp/redlog-chrome'
   useEffect(() => {
     setConnection({ phase: 'idle' })
     return () => { request.current++ }
@@ -70,8 +74,21 @@ export default function BrowserPage({
           </details>}
         </>} />
       <FieldGroup title={t('settings.cdp')}>
+        {/* #99: the port of a Chrome the operator starts themselves. RedLog's
+            capture browser is read over a pipe and never opens it, so it sits
+            here, with the command that opens it, not among that browser's
+            settings. */}
+        <NumberField
+          label={t('settings.cdpPort')}
+          value={port}
+          min={1}
+          max={65535}
+          onCommit={(n) => setConfig({ ...config, browser: { ...DEFAULT_BROWSER, ...config.browser, cdpPort: n } })}
+          invalid={t('settings.numberInvalidRange', { min: 1, max: 65535 })}
+          pending={t('settings.numberPending')}
+        />
         <p className="text-xs text-redlog-text-faint mb-2">
-          {t('settings.cdpHint', { command: chromeCommand, port })}
+          {t('settings.cdpHint', { command: chromeCommand, port, dir: chromeProfileDir })}
         </p>
         <Button level="secondary" disabled={connection.phase === 'loading'} onClick={() => void checkConnection()}>
           {connection.phase === 'loading' ? t('common.loading') : connection.phase === 'failed' ? t('common.retry') : t('settings.testConnection')}
