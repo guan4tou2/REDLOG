@@ -315,6 +315,14 @@ with a UDP `connect()`, which transmits nothing. When the route leaves through
 a tunnel, which has no hardware address, it is the first adapter on a network
 that has one. Before 2026-12-22 it was the first adapter the system listed.
 
+A changed `primaryMac` has two causes, and the event keeps them apart. When the
+route moved to another adapter (a dock, another network), the delta also carries
+`primaryAdapter` with the two adapter names, and the event is titled as an
+adapter change. When the same adapter has a new address, `primaryAdapter` is
+absent: that is what randomization looks like. `current.primaryAdapter` is the
+adapter's name at the time of the event. Events written before 2026-12-22 carry
+neither.
+
 ### `system.config_changed` events
 
 Emitted on every `config:save` where a security-relevant field changed. Diffed

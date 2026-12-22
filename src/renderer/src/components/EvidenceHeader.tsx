@@ -5,14 +5,14 @@ import { HEADER_GUTTER } from '../lib/pageLayout'
 import { EvidenceVerify } from './EvidenceVerify'
 
 export type EvidencePage = 'evidence' | 'screenshots' | 'loot'
-type EvidenceTab = Exclude<EvidencePage, 'evidence'>
-const PAGES: EvidenceTab[] = ['screenshots', 'loot']
-const TAB_LABEL: Record<EvidenceTab, string> = { screenshots: 'sidebar.screens', loot: 'sidebar.loot' }
+const PAGES: EvidencePage[] = ['evidence', 'screenshots', 'loot']
+const TAB_LABEL: Record<EvidencePage, string> = { evidence: 'evidence.overview', screenshots: 'sidebar.screens', loot: 'sidebar.loot' }
 
-/** Heading, the verification block, and the two evidence views as tabs.
- *  The block sits above the tabs so it answers on every one of them. On the
- *  Evidence page itself no tab is selected: the page is the sidebar's row, and
- *  the tabs are the way into the two views it summarises. A tab shows a count only when
+/** Heading, the verification block, and the three evidence pages as tabs.
+ *  The block sits above the tabs so it answers on every one of them. The
+ *  overview is a tab like the two views it summarises, so one of the three is
+ *  always selected and the way back from a view is where the way in was
+ *  (owner, 2026-12-22, #138 S3). A tab shows a count only when
  *  it is a total: screenshots are counted over the whole project.
  *  Loot has none here, because its page counts matches inside events and a
  *  second number for the same thing would disagree with it. */
@@ -34,7 +34,8 @@ export function EvidenceHeader({ page, onNavigate }: {
     return () => { unsub(); if (timer.current) clearTimeout(timer.current) }
   }, [retryShots])
 
-  const counts: Record<EvidenceTab, number | null> = {
+  const counts: Record<EvidencePage, number | null> = {
+    evidence: null,
     screenshots: shots.state.value,
     loot: null
   }
@@ -47,7 +48,7 @@ export function EvidenceHeader({ page, onNavigate }: {
       {PAGES.map((id, index) => {
         const count = counts[id]
         const selected = page === id
-        return <button key={id} type="button" role="tab" data-view-btn={id} aria-selected={selected} tabIndex={selected || (page === 'evidence' && index === 0) ? 0 : -1}
+        return <button key={id} type="button" role="tab" data-view-btn={id} aria-selected={selected} tabIndex={selected ? 0 : -1}
           onClick={() => onNavigate(id)}
           onKeyDown={(e) => {
             const next = e.key === 'ArrowRight' ? PAGES[(index + 1) % PAGES.length] : e.key === 'ArrowLeft' ? PAGES[(index + PAGES.length - 1) % PAGES.length] : undefined

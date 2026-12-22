@@ -35,7 +35,8 @@ describe('relay classification of a command line', () => {
     ['cd /tmp && vim x', 'native'],
     ['false || less f', 'native'],
     ['make && less log', 'native'],
-    ['make && man ls', 'relayed'],
+    // #134: man opens a pager on a terminal, so it is native like less.
+    ['make && man ls', 'native'],
     ['ls; ssh host', 'native'],
     ['nmap 10.0.0.1 |& tee out.txt', 'relayed'],
     ['nmap 10.0.0.1 | tee out.txt', 'relayed'],

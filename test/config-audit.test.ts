@@ -76,6 +76,7 @@ describe('describeOpsecDelta', () => {
     expect(describeOpsecDelta({ vpn: { from: [], to: ['tun0'] } })).toBe('VPN up: tun0')
     expect(describeOpsecDelta({ vpn: { from: ['tun0'], to: [] } })).toBe('VPN down: tun0')
     expect(describeOpsecDelta({ primaryMac: { from: 'aa', to: 'bb' } })).toBe('MAC aa → bb')
+    expect(describeOpsecDelta({ primaryMac: { from: 'aa', to: 'bb' }, primaryAdapter: { from: 'Wi-Fi', to: 'Ethernet 3' } })).toBe('adapter Wi-Fi → Ethernet 3')
     expect(describeOpsecDelta({ dns: { from: ['1.1.1.1'], to: ['8.8.8.8'] } })).toBe('DNS 1.1.1.1 → 8.8.8.8')
     expect(describeOpsecDelta({ hostname: { from: 'a', to: 'b' } })).toBe('hostname a → b')
   })

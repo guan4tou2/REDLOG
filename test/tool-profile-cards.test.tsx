@@ -48,12 +48,13 @@ interface Bridge {
   policy?: unknown
   snap?: ToolDetectionSnapshot
   translate?: typeof t
+  platform?: string
 }
-function draw({ policy = policyFor(), snap = snapshot(), translate = t }: Bridge = {}) {
+function draw({ policy = policyFor(), snap = snapshot(), translate = t, platform = 'linux' }: Bridge = {}) {
   const rescan = vi.fn(async (_reason: string) => snap)
   const detect = vi.fn(async () => snap)
   ;(window as unknown as { redlog: unknown }).redlog = {
-    platform: 'linux',
+    platform,
     hooks: {
       detect: async () => [],
       setTerminalApp: async (v: string) => v,
@@ -152,6 +153,14 @@ describe('a tool profile card', () => {
     expect(captured).not.toMatch(/capture_mode|capture_reason|native|wrapper/i)
     expect((await card('SSH')).textContent).not.toMatch(/supported/i)
     expect(ssh.getByTestId('tool-card-limits-ssh').textContent).toContain('Ctrl-Z')
+  })
+
+  // #97 item 8: there is no zsh on Windows, and the line named it.
+  it('does not name zsh or bash on Windows', async () => {
+    draw({ platform: 'win32' })
+    const captured = (await within(await card('SSH')).findByTestId('tool-card-capture-ssh')).textContent ?? ''
+    expect(captured).not.toMatch(/zsh|bash/i)
+    expect(captured).toContain('built-in terminal')
   })
 
   it('does not claim a PTY recording for a native tool, and has no limits row for it', async () => {

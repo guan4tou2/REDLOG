@@ -70,7 +70,7 @@ describe('the hooks panel on macOS', () => {
   })
 })
 
-it('names the built-in Windows bash hook Git Bash and keeps the WSL hook distinct', async () => {
+it('names the built-in Windows bash hook Git Bash and leaves WSL to the distro list (#101)', async () => {
   try {
     const hooks = [hook('shell-bash', { name: 'Bash Shell' }), hook('shell-wsl', { name: 'WSL Bash' })]
     ;(window as unknown as { redlog: unknown }).redlog = {
@@ -81,7 +81,7 @@ it('names the built-in Windows bash hook Git Bash and keeps the WSL hook distinc
       render(<HooksPanel hooks={hooks} setHooks={() => {}} t={(k) => (en as Record<string, string>)[k] ?? k} />)
     })
     expect(screen.getByText('Git Bash')).toBeTruthy()
-    expect(screen.getByText('WSL Bash')).toBeTruthy()
+    expect(screen.queryByText('WSL Bash')).toBeNull()
     expect(screen.queryByText('Bash Shell')).toBeNull()
   } finally { cleanup() }
 })

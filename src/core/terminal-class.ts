@@ -28,6 +28,14 @@ const WRAPPERS: Record<string, Set<string>> = Object.fromEntries(
   Object.entries(policy.wrappers).map(([name, flags]) => [name, new Set(flags)])
 )
 
+// Words of its own a wrapper takes before the command: `timeout 30 nc`.
+const WRAPPER_OPERANDS: Record<string, number> = policy.wrapperOperands
+
+// The wrappers a command is named past. Fewer than the ones it is classified
+// past: `programName` is also the key of an export rule and the name that
+// makes `-p` a password, and both were written against these four.
+const NAME_WRAPPERS: readonly string[] = policy.nameWrappers
+
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 const MODES: readonly CommandClass[] = ['native', 'pty', 'relayed']
@@ -329,12 +337,14 @@ function basename(token: string): string {
   return cut === -1 ? token : token.slice(cut + 1)
 }
 
-/** Walk past the wrappers and return where the real command starts. */
-function programIndex(argv: string[]): number {
+/** Walk past the wrappers and return where the real command starts. `only`
+ *  narrows the wrappers walked past to those names. */
+function programIndex(argv: string[], only?: readonly string[]): number {
   let i = 0
   while (i < argv.length) {
-    const wrapper = WRAPPERS[basename(argv[i])]
-    if (!wrapper) break
+    const name = basename(argv[i])
+    const wrapper = WRAPPERS[name]
+    if (!wrapper || (only && !only.includes(name))) break
     i += 1
     while (i < argv.length) {
       const token = argv[i]
@@ -344,14 +354,19 @@ function programIndex(argv: string[]): number {
       if (ASSIGNMENT.test(token)) { i += 1; continue }
       break
     }
+    i += WRAPPER_OPERANDS[name] ?? 0
   }
   return i
 }
 
-/** The program a command line runs, past the wrappers
- *  `hooks/command-class.json` lists; its basename. `''` when there is none. */
+/** The program a command line runs, past the `nameWrappers` of
+ *  `hooks/command-class.json`; its basename. `''` when there is none.
+ *  `sshpass -p x ssh host` is sshpass here and ssh to `classifyCommand`: how a
+ *  line is captured follows the program that takes the terminal, and what it
+ *  is called follows the word the operator's rules and the password reading
+ *  already know it by. */
 export function programName(argv: string[]): string {
-  return basename(argv[programIndex(argv)] ?? '')
+  return basename(argv[programIndex(argv, NAME_WRAPPERS)] ?? '')
 }
 
 export function classifyCommand(argv: string[]): CommandClass {
