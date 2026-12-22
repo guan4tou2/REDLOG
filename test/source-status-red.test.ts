@@ -53,8 +53,7 @@ describeDB('source status: readings the spec calls wrong today (Spec 075 T010, T
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-red-')); initDB(tmp)
     vi.spyOn(os, 'homedir').mockReturnValue(tmp)
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([active('pack-host-monitors'), active('pack-windows-output')])
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
     ch.configureCaptureHealth({})
   })
   afterEach(() => { closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })

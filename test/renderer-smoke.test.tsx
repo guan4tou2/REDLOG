@@ -530,8 +530,10 @@ describe('renderer views render without throwing', () => {
   // the capture wizard — still lands on capture sources rather than nowhere.
   it('the capture-sources deep link still resolves after the restructure', async () => {
     renderView(<Settings request={{ page: 'captureControl' }} />)
-    // The group's heading, once: the jump bar that repeated it (#557) is gone.
-    expect((await screen.findAllByText('Host monitors')).length).toBe(1)
+    // The first source's name, once: the jump bar that repeated a heading
+    // (#557) is gone, and so is the pack heading above the row (#138 S1).
+    expect((await screen.findAllByText('File watcher')).length).toBe(1)
+    expect(screen.getByTestId('optional-source-fileWatcher')).toBeTruthy()
     expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('captureControl')
   })
 
@@ -542,7 +544,7 @@ describe('renderer views render without throwing', () => {
     renderView(<Settings request={{ page: 'captureControl', sourceId: 'agent-claude-code' }} />)
     await waitFor(() => expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('agents'))
     expect(await screen.findByTestId('agent-sources')).toBeTruthy()
-    expect(screen.queryByText('Host monitors')).toBeNull()
+    expect(screen.queryByTestId('optional-source-fileWatcher')).toBeNull()
   })
 
   it('an issue that names a Settings page opens it', async () => {

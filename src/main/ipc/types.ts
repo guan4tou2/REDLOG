@@ -31,7 +31,7 @@ export interface IpcContext {
   /** Names the project a HUD marker draft belongs to (the engagement id). The
    *  draft hands it back on save; a different project by then refuses the save. */
   hudMarkerBinding?: () => string | null
-  /** Re-applies the open project's capture packs after a plugin was enabled,
-   *  disabled or reloaded (Spec 035: a pack runs only while its plugin is). */
+  /** Re-applies what the open project's plugins gate (the AI capture
+   *  sources) after one was enabled, disabled or reloaded. */
   onPluginsChanged: () => void
 }

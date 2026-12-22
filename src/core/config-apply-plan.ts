@@ -17,7 +17,6 @@
 // and never classified — reconfigures EVERYTHING, so forgetting to extend the
 // map costs a restart, never a stale setting.
 
-import { CAPTURE_PACKS, packOfMember, type PackMemberId } from './capture-packs'
 import type { RedLogConfig } from './config'
 
 export type ConfigApplyReason =
@@ -25,7 +24,7 @@ export type ConfigApplyReason =
   | 'open'
   /** Settings / CaptureHealth / Targets ▸ add to scope / the API's config write. */
   | 'save'
-  /** A pack or AI-integration plugin was enabled, disabled or (un)installed. */
+  /** A plugin was enabled, disabled or (un)installed. */
   | 'plugins-changed'
   /** The machine-wide hook exclusions (`~/.redlog/hooks.json`) changed. */
   | 'hook-config'
@@ -51,10 +50,12 @@ export type ConfigApplyStep =
   | 'fileWatcherOptions'
   | 'connectionMonitorOptions'
   | 'processMonitorOptions'
-  | 'packFileWatcher'
-  | 'packConnectionMonitor'
-  | 'packProcessMonitor'
-  | 'packPowershellTranscript'
+  // The four optional sources' own switches (`optionalCapture.<source>`):
+  // each starts or stops one source and nothing else.
+  | 'fileWatcherSwitch'
+  | 'connectionMonitorSwitch'
+  | 'processMonitorSwitch'
+  | 'powershellTranscriptSwitch'
   | 'agentTailer'
   | 'redaction'
   | 'vpnAdapters'
@@ -75,8 +76,8 @@ export type ConfigApplyEntry = { step: ConfigApplyStep } | { hook: ConfigApplyHo
 /** Project open, in the order `startProjectResources` ran it before this
  *  module existed (pinned by test/config-apply.test.ts's golden list). The
  *  hooks are where the open does its own work in between: plugins load after
- *  loot and redaction so their contributions layer on top, and the capture
- *  packs run after the plugins are listed. */
+ *  loot and redaction so their contributions layer on top, and the optional
+ *  sources start after every source has its options and identity. */
 export const OPEN_SEQUENCE: readonly ConfigApplyEntry[] = [
   { step: 'wifiName' },
   { step: 'screenshot' },
@@ -96,10 +97,10 @@ export const OPEN_SEQUENCE: readonly ConfigApplyEntry[] = [
   { step: 'powershellTranscriptIdentity' },
   { step: 'processMonitorOptions' },
   { step: 'agentTailerHost' },
-  { step: 'packFileWatcher' },
-  { step: 'packConnectionMonitor' },
-  { step: 'packProcessMonitor' },
-  { step: 'packPowershellTranscript' },
+  { step: 'fileWatcherSwitch' },
+  { step: 'connectionMonitorSwitch' },
+  { step: 'processMonitorSwitch' },
+  { step: 'powershellTranscriptSwitch' },
   { step: 'agentTailer' }
 ]
 
@@ -119,22 +120,15 @@ export const APPLY_ORDER: readonly ConfigApplyStep[] = [
   'fileWatcherOptions',
   'connectionMonitorOptions',
   'processMonitorOptions',
-  'packFileWatcher',
-  'packConnectionMonitor',
-  'packProcessMonitor',
-  'packPowershellTranscript',
+  'fileWatcherSwitch',
+  'connectionMonitorSwitch',
+  'processMonitorSwitch',
+  'powershellTranscriptSwitch',
   'agentTailer',
   'redaction',
   'vpnAdapters'
 ]
 
-const PACK_STEP: Record<PackMemberId, ConfigApplyStep> = {
-  fileWatcher: 'packFileWatcher',
-  connectionMonitor: 'packConnectionMonitor',
-  processMonitor: 'packProcessMonitor',
-  powershellTranscript: 'packPowershellTranscript'
-}
-const packMemberDeps = (member: PackMemberId): string[] => [`packs.${packOfMember(member)}`, `packMembers.${member}`]
 
 /** The scope actually in force is the config's lists PLUS the scope file's
  *  entries, and the file can change on disk without the config changing. It is
@@ -172,10 +166,11 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
   fileWatcherOptions: ['fileWatcher'],
   connectionMonitorOptions: ['connectionMonitor'],
   processMonitorOptions: ['processMonitor'],
-  packFileWatcher: packMemberDeps('fileWatcher'),
-  packConnectionMonitor: packMemberDeps('connectionMonitor'),
-  packProcessMonitor: packMemberDeps('processMonitor'),
-  packPowershellTranscript: packMemberDeps('powershellTranscript'),
+  // One path each, so a switch restarts its own source and no other.
+  fileWatcherSwitch: ['optionalCapture.fileWatcher'],
+  connectionMonitorSwitch: ['optionalCapture.connectionMonitor'],
+  processMonitorSwitch: ['optionalCapture.processMonitor'],
+  powershellTranscriptSwitch: ['optionalCapture.powershellTranscript'],
   // Sources (authorization, roots, exclusions, session starts) and emitThinking
   // all go into one configureAgentTailer call that reloads the integrations.
   agentTailer: ['agentTailer'],
@@ -210,7 +205,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 
 /** Leaf paths whose value differs. Arrays compare whole, by value. A section
  *  present on one side only is walked as if empty on the other, so adding
- *  `packMembers.fileWatcher` reads as that field, not as all of `packMembers`. */
+ *  `optionalCapture.fileWatcher` reads as that field, not as all of
+ *  `optionalCapture`. */
 export function changedConfigPaths(prev: unknown, next: unknown, at: string[] = []): string[][] {
   const walkable = (v: unknown): boolean => isPlainObject(v) || v === undefined
   if ((isPlainObject(prev) || isPlainObject(next)) && walkable(prev) && walkable(next)) {
@@ -239,9 +235,6 @@ export interface ConfigApplyPlan {
   unknownPaths: string[]
 }
 
-const PACK_STEPS: readonly ConfigApplyStep[] = [
-  ...(Object.values(CAPTURE_PACKS).flatMap((p) => p.members) as PackMemberId[]).map((m) => PACK_STEP[m])
-]
 const inApplyOrder = (steps: Set<ConfigApplyStep>): ConfigApplyEntry[] =>
   APPLY_ORDER.filter((s) => steps.has(s)).map((step) => ({ step }))
 
@@ -253,11 +246,10 @@ export function planConfigApply(prev: ConfigApplyInput | null, next: ConfigApply
   if (reason === 'create') return { entries: [], unknownPaths: [] }
 
   const steps = new Set<ConfigApplyStep>()
-  // Plugins decide whether a pack member or an AI source may run at all, and
-  // the hook exclusions gate what the AI tailer reads: both are inputs the
-  // config diff cannot see.
-  if (reason === 'plugins-changed') { for (const s of PACK_STEPS) steps.add(s); steps.add('agentTailer') }
-  if (reason === 'hook-config') steps.add('agentTailer')
+  // Plugins decide whether an AI source may run at all, and the hook
+  // exclusions gate what the AI tailer reads: both are inputs the config diff
+  // cannot see. The optional sources are built in and no plugin gates them.
+  if (reason === 'plugins-changed' || reason === 'hook-config') steps.add('agentTailer')
 
   // Nothing applied yet for a project that is open is not expected; if it
   // happens, applying everything is the answer that cannot leave a source

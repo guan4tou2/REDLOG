@@ -48,7 +48,7 @@ describe('capture card — prerequisites', () => {
 
   it('copies the install command for a missing command', async () => {
     show(health([{
-      id: 'connection-monitor', state: 'error', configPath: 'packMembers.connectionMonitor',
+      id: 'connection-monitor', state: 'error', configPath: 'optionalCapture.connectionMonitor',
       prerequisites: [{ id: 'ss', state: 'missing', fix: { kind: 'copy', command: 'sudo apt install iproute2' } }]
     }]))
     expect(screen.getByTestId('capture-prereq-connection-monitor').textContent).toMatch(/ss/)

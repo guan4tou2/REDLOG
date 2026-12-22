@@ -1,4 +1,4 @@
-// Spec 073 T006. Eleven project config.yaml files in the shapes projects have
+// Spec 073 T006. Twelve project config.yaml files in the shapes projects have
 // today, and what `loadConfig` returns for each, pinned as a golden; plus a
 // frozen copy of today's DEFAULT_CONFIG.
 //
@@ -18,6 +18,12 @@
 //              main wrote it before ruling 7 (git 743dbc60~1): its
 //              screenshot block still has intervalSec / diffThreshold /
 //              captureOnCommand, which a load must keep and a save write back.
+//              `hand-packs-with-members` is what main wrote for a project with
+//              the Host monitors pack on and one member switched off, before
+//              the capture packs were removed (#138 S1, 2026-12-22; it was
+//              `written-packs-with-members` until then). Three hand fixtures
+//              carry `packs` / `packMembers`; a load reads them as
+//              `optionalCapture` switches and drops the old keys.
 //
 // To rewrite after an intended change:
 //   REDLOG_WRITE_CONFIG_LEGACY=1 npx vitest run test/config-legacy-golden.test.ts
@@ -25,7 +31,7 @@
 // Note for readers of the Spec 073 plan: the owner's no-compatibility ruling
 // (Spec 077 R8) may remove the need for LEGACY_V1_DEFAULTS and for reading old
 // shapes at all. This file pins what exists; it does not argue it must stay.
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -50,9 +56,8 @@ const WRITTEN: Record<string, Patch> = {
     c.loot = { disabledRules: [] }
     c.redaction = { ...c.redaction, denylist: ['internal-token'] }
   },
-  'written-packs-with-members': (c) => {
-    c.packs = { hostMonitors: true, windowsOutput: false }
-    c.packMembers = { processMonitor: false, fileWatcher: true }
+  'written-optional-capture': (c) => {
+    c.optionalCapture = { ...c.optionalCapture, fileWatcher: true, connectionMonitor: true }
   }
 }
 
@@ -88,10 +93,11 @@ packs:
 }
 
 /** Hand fixtures kept as files (too long to write out here); never rewritten. */
-const HAND_FILES = ['hand-pre-ruling7-screenshot']
+const HAND_FILES = ['hand-pre-ruling7-screenshot', 'hand-packs-with-members']
 const RULING7_KEYS = { intervalSec: 0, diffThreshold: 5, captureOnCommand: false }
 
 const NAMES = [...Object.keys(WRITTEN), ...Object.keys(HAND), ...HAND_FILES]
+const ALL_OFF = { fileWatcher: false, connectionMonitor: false, processMonitor: false, powershellTranscript: false }
 
 function writtenText(patch: Patch): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-legacy-'))
@@ -120,6 +126,20 @@ function load(name: string): RedLogConfig {
 
 const lf = (s: string): string => s.replace(/\r\n/g, '\n')
 
+// A file with a pack switched on is converted by asking this computer's plugin
+// state (~/.redlog/plugins/state.json): read an empty home, not the developer's.
+const prevHome = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME }
+let home: string
+beforeAll(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-legacy-home-'))
+  process.env.USERPROFILE = home
+  process.env.HOME = home
+})
+afterAll(() => {
+  for (const [k, v] of Object.entries(prevHome)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  fs.rmSync(home, { recursive: true, force: true })
+})
+
 describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 073 T006)', () => {
   it('writes the fixtures and the golden when asked', () => {
     if (!WRITE) return
@@ -133,8 +153,8 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     fs.writeFileSync(GOLDEN, JSON.stringify(golden, null, 1) + '\n')
   })
 
-  it('there are exactly eleven fixtures and each is on disk', () => {
-    expect(NAMES).toHaveLength(11)
+  it('there are exactly twelve fixtures and each is on disk', () => {
+    expect(NAMES).toHaveLength(12)
     for (const name of NAMES) expect(fs.existsSync(path.join(DIR, `${name}.yaml`)), name).toBe(true)
   })
 
@@ -154,11 +174,26 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     const golden = JSON.parse(fs.readFileSync(GOLDEN, 'utf8')) as Record<string, RedLogConfig & { overlay?: unknown }>
     // The legacy overlay block is carried through the load untouched (main reads it once to seed the HUD).
     expect(golden['hand-old-overlay-block'].overlay).toMatchObject({ autoShow: true, opacity: 0.6 })
-    // A key a file leaves out reads as the default; packMembers has none, so it stays absent.
+    // A key a file leaves out reads as the default.
     expect(golden['hand-minimal'].operator).toEqual({ id: 'operator-1', name: 'Operator' })
     expect(golden['hand-minimal'].httpCapture).toMatchObject({ port: 6661, listenHost: '127.0.0.1' })
-    expect(golden['hand-pack-members-absent'].packMembers).toBeUndefined()
-    expect(golden['written-packs-with-members'].packMembers).toEqual({ processMonitor: false, fileWatcher: true })
+    expect(golden['hand-minimal'].optionalCapture).toEqual(ALL_OFF)
+    // The capture packs (#138 S1): no loaded config has the old keys, and each
+    // old file records what it recorded before. Both packs on with no member
+    // switch: all four sources.
+    for (const name of NAMES) {
+      expect(golden[name], name).not.toHaveProperty('packs')
+      expect(golden[name], name).not.toHaveProperty('packMembers')
+    }
+    expect(golden['hand-pack-members-absent'].optionalCapture)
+      .toEqual({ fileWatcher: true, connectionMonitor: true, processMonitor: true, powershellTranscript: true })
+    // Host monitors on, the process monitor switched off inside it, Windows output off.
+    expect(golden['hand-packs-with-members'].optionalCapture)
+      .toEqual({ fileWatcher: true, connectionMonitor: true, processMonitor: false, powershellTranscript: false })
+    // Both packs off and no member switch, which is what every project that
+    // never touched them holds: nothing starts.
+    expect(golden['hand-pre-ruling7-screenshot'].optionalCapture).toEqual(ALL_OFF)
+    expect(golden['written-optional-capture'].optionalCapture).toEqual({ ...ALL_OFF, fileWatcher: true, connectionMonitor: true })
     // A file that says the shared `default` is the project's own engagement.
     expect(golden['written-default'].engagement.id).toBe(PROJECT_ID)
     expect(golden['hand-minimal'].engagement.id).toBe('minimal')
@@ -179,7 +214,7 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 
-  it('legacy-v1-defaults.json is v1\'s DEFAULT_CONFIG; today\'s differs only by the keys ruling 7 removed, and any other change is the cue to keep the old copy alive in code', () => {
+  it('legacy-v1-defaults.json is v1\'s DEFAULT_CONFIG; today\'s differs only by the keys ruling 7 removed and the capture packs, and any other change is the cue to keep the old copy alive in code', () => {
     const frozen = JSON.parse(fs.readFileSync(FROZEN, 'utf8'))
     // Ruling 7 (2026-11-12, carried out 2026-11-18) removed timed and
     // on-command screenshots. Their three defaults left DEFAULT_CONFIG after
@@ -194,6 +229,15 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     // still has the key loads (test/one-retention-model.test.ts).
     expect(frozen.retention.bookmarks).toEqual({ keepDays: 0 })
     delete frozen.retention.bookmarks
-    expect(JSON.parse(JSON.stringify(DEFAULT_CONFIG))).toEqual(frozen)
+    // #138 S1 (2026-12-22) removed the capture packs: v1's two pack switches
+    // (both off) became one switch per source (all off). The frozen copy keeps
+    // `packs` as v1 had it; a config.yaml that still has it is converted when
+    // read (test/optional-capture.test.ts).
+    expect(frozen.packs).toEqual({ hostMonitors: false, windowsOutput: false })
+    delete frozen.packs
+    const today = JSON.parse(JSON.stringify(DEFAULT_CONFIG))
+    expect(today.optionalCapture).toEqual(ALL_OFF)
+    delete today.optionalCapture
+    expect(today).toEqual(frozen)
   })
 })

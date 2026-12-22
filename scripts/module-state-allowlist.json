@@ -318,7 +318,11 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
-    "src/core/config-apply-plan.ts#PACK_STEPS": {
+    "src/core/optional-capture.ts#OPTIONAL_CAPTURE_SOURCES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/optional-capture.ts#LEGACY_PACKS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },

@@ -99,8 +99,7 @@ sqlite.describe('what project A leaves in the modules project B uses (leaks b an
     vi.spyOn(hooksMod, 'detectHooks').mockReturnValue(
       [{ id: 'shell-zsh', name: 'shell-zsh', description: '', agentType: 'shell', installed: true, available: true, installMethod: 'shell-source' as const, hookFile: '' }] as never
     )
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([active('pack-host-monitors'), active('pack-windows-output')])
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
   }
 
   it('control: a project that is set up and has had no database error reads healthy', () => {

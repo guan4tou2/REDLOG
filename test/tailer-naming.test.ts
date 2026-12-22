@@ -17,8 +17,9 @@ describe('tailer naming', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tailer-naming-'))
     try {
       const c = loadConfig(dir) as unknown as Record<string, unknown>
-      // Spec 035 replaced its only key with the Windows output pack.
-      expect(c).toHaveProperty('packs.windowsOutput')
+      // Spec 035 replaced its only key with a pack switch; since #138 S1 it
+      // has a switch of its own.
+      expect(c).toHaveProperty('optionalCapture.powershellTranscript')
       expect(c).not.toHaveProperty('transcriptTailer')
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
     expect(exists('src/main/services/powershell-transcript.ts')).toBe(true)

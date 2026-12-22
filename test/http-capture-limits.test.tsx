@@ -41,7 +41,7 @@ describe('settings: the connection monitor says how often it reads', () => {
   const shows = async (pollMs: number | undefined, table: Record<string, string>, text: string): Promise<void> => {
     Object.assign(window, { redlog: {
       platform: 'linux',
-      plugins: { officialAgents: async () => [], list: async () => [{ id: 'pack-host-monitors', status: 'active', source: 'bundled' }] },
+      plugins: { officialAgents: async () => [], list: async () => [] },
       agents: { sources: async () => [], sessions: async () => [] },
       capture: { health: async () => ({ sources: [] }) },
       hooks: { detect: async () => [] },
@@ -49,7 +49,7 @@ describe('settings: the connection monitor says how often it reads', () => {
     } })
     Element.prototype.scrollIntoView = vi.fn()
     const config = {
-      engagement: { id: 'p1' }, packs: { hostMonitors: true }, packMembers: {}, screenshot: {},
+      engagement: { id: 'p1' }, optionalCapture: { connectionMonitor: true }, screenshot: {},
       agentTailer: { sources: {} }, connectionMonitor: pollMs === undefined ? {} : { pollMs }
     } as unknown as ConfigState
     const { container } = render(<I18nProvider><CaptureControlPage config={config} setConfig={() => {}} t={words(table)} focusSource={null} onFocusHandled={() => {}} /></I18nProvider>)

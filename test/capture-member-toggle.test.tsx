@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 //
-// The card's per-source switch writes config directly. A pack member has two
-// halves — its own opt-out and the pack it belongs to — and getting the write
-// wrong means a control that reports the opposite of what it just did.
+// The card's per-source switch writes config directly: one op, the source's
+// own switch. It used to write the source's pack as well; there is no pack
+// now (#138 S1), and a second op would be a write nobody asked for.
 
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
 import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
@@ -20,53 +20,55 @@ function draw(sources: Record<string, unknown>[]): HTMLElement {
   return container
 }
 
-describe('turning a pack member on from the Capture Health card', () => {
-  // The card sends only the switches it flips (config:patch), each with the
-  // value it read.
+describe('switching an optional source from the Capture Health card', () => {
+  // The card sends only the switch it flips (config:patch), with the value it
+  // read.
   let saved: Array<{ path: string[]; value?: unknown }> | null = null
-  beforeEach(() => {
-    saved = null
+  const bridge = (config: Record<string, unknown>): void => {
     ;(window as unknown as { redlog: unknown }).redlog = {
       config: {
-        get: async () => ({ packs: { hostMonitors: false } }),
+        get: async () => config,
         patch: async (p: { ops: Array<{ path: string[]; value?: unknown }> }) => { saved = p.ops; return { ok: true, config: {}, revision: 'r' } }
       },
       hooks: { install: async () => ({ success: true, message: '' }), uninstall: async () => ({ success: true, message: '' }) }
     }
-  })
+  }
+  beforeEach(() => { saved = null })
   afterEach(() => cleanup())
 
   const fileWatcher = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     id: 'file-watcher',
-    configPath: 'packMembers.fileWatcher',
-    packPath: 'packs.hostMonitors',
+    configPath: 'optionalCapture.fileWatcher',
     enabled: false,
     state: 'off',
     lastEventAt: null,
     ...over
   })
 
-  it('turns its pack on with it, so the switch does not report the opposite of what it did', async () => {
-    // A member is only on when its pack is too. Writing the member alone left
-    // the operator flipping a switch and watching the row stay `off`.
+  it('turns on that source and nothing else', async () => {
+    bridge({ optionalCapture: { fileWatcher: false, processMonitor: false, connectionMonitor: false } })
     const el = draw([fileWatcher()])
     fireEvent.click(within(el).getByText(/Other capture sources/))
     fireEvent.click(within(el).getByText('turn on'))
     await waitFor(() => expect(saved).not.toBeNull())
-    expect(saved).toEqual([
-      { path: ['packMembers', 'fileWatcher'], value: true, baseAbsent: true },
-      { path: ['packs', 'hostMonitors'], value: true, base: false }
-    ])
+    expect(saved).toEqual([{ path: ['optionalCapture', 'fileWatcher'], value: true, base: false }])
   })
 
-  it('leaves the pack alone when one member is turned off', async () => {
-    // The other members are not this operator's to lose.
-    ;(window as unknown as { redlog: { config: { get: () => Promise<unknown> } } }).redlog.config.get =
-      async () => ({ packs: { hostMonitors: true } })
+  it('turns on a source whose switch the file never had', async () => {
+    bridge({})
+    const el = draw([fileWatcher()])
+    fireEvent.click(within(el).getByText(/Other capture sources/))
+    fireEvent.click(within(el).getByText('turn on'))
+    await waitFor(() => expect(saved).not.toBeNull())
+    expect(saved).toEqual([{ path: ['optionalCapture', 'fileWatcher'], value: true, baseAbsent: true }])
+  })
+
+  it('turns off that source and leaves the others running', async () => {
+    bridge({ optionalCapture: { fileWatcher: true, processMonitor: true } })
     const el = draw([fileWatcher({ enabled: true, state: 'ready', lastEventAt: 1 })])
     fireEvent.click(within(el).getByText(/Other capture sources/))
     fireEvent.click(within(el).getByText('turn off'))
     await waitFor(() => expect(saved).not.toBeNull())
-    expect(saved).toEqual([{ path: ['packMembers', 'fileWatcher'], value: false, baseAbsent: true }])
+    expect(saved).toEqual([{ path: ['optionalCapture', 'fileWatcher'], value: false, base: true }])
   })
 })

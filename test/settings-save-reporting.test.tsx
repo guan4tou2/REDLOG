@@ -20,7 +20,7 @@ const config = (): Record<string, unknown> => ({
   operator: { id: 'op', name: 'Op' },
   network: { whitelist: [], blacklist: [], checkInterval: 61, providers: [], confirmations: 3, ipMode: 'auto', vpnAdapters: [] },
   scope: { warnOnViolation: true, targets: [], excludeTargets: [], personalDomains: [], scopeFile: '' },
-  screenshot: { quality: 85 }, processMonitor: {}, connectionMonitor: {}, fileWatcher: {}, packs: {},
+  screenshot: { quality: 85 }, processMonitor: {}, connectionMonitor: {}, fileWatcher: {}, optionalCapture: {},
   browser: { binary: '', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] },
   httpCapture: { port: 6661, listenHost: '127.0.0.1', routeTerminals: false },
   loot: { disabledRules: [] },

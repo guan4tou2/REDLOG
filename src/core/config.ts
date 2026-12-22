@@ -7,6 +7,8 @@ import { loadYamlDocument } from './yaml-document'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
+import { readLegacyCapturePacks } from './optional-capture'
+import { isDisabled as isPluginDisabled } from './plugins/state'
 import type { DeliveryRule } from './delivery/rules'
 
 export interface VpnAdapter {
@@ -144,25 +146,18 @@ export interface RedLogConfig {
   connectionMonitor?: {
     pollMs?: number
   }
-  /** Optional capture, one switch per pack (Spec 035): Host monitors (process,
-   *  connection, file), AI agents (transcript tailers), Windows
-   *  output (PowerShell Start-Transcript follower). A pack runs only when this
-   *  is on AND its bundled plugin is active (core/capture-packs.ts). All off by
-   *  default. The members' own `enabled` keys were removed and are not read. */
-  packs?: {
-    hostMonitors?: boolean
-    windowsOutput?: boolean
-  }
-  /** Per-member opt-outs inside a pack that is on. A pack is a PRESET, not an
-   *  atom: an operator can want process monitoring without the file watcher.
+  /** Optional capture, one switch per source (core/optional-capture.ts): the
+   *  file watcher, the connection monitor, the process monitor and the
+   *  PowerShell Start-Transcript follower. Absent or false is off; all off by
+   *  default.
    *
-   *  ABSENT MEANS ON. The pack's switch is the preset; this only records where
-   *  the operator has departed from it, so turning a pack on still means what
-   *  it has always meant and no existing project changes behaviour. */
-  packMembers?: {
-    processMonitor?: boolean
-    connectionMonitor?: boolean
+   *  The sections above hold each source's tuning only. Their own `enabled`
+   *  keys were removed (Spec 035) and are not read, and neither are `packs` /
+   *  `packMembers`, which `readConfig` converts once (#138 S1, 2026-12-22). */
+  optionalCapture?: {
     fileWatcher?: boolean
+    connectionMonitor?: boolean
+    processMonitor?: boolean
     powershellTranscript?: boolean
   }
   /** Optional AI capture. Every tool needs its own installed integration,
@@ -283,9 +278,11 @@ export const DEFAULT_CONFIG: RedLogConfig = {
   connectionMonitor: {
     pollMs: 2000
   },
-  packs: {
-    hostMonitors: false,
-    windowsOutput: false
+  optionalCapture: {
+    fileWatcher: false,
+    connectionMonitor: false,
+    processMonitor: false,
+    powershellTranscript: false
   },
   agentTailer: {
     emitThinking: false
@@ -417,7 +414,11 @@ export function readConfig(projectDir: string): ConfigRead {
   if (typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { kind: 'invalid', file, reason: `not a mapping (a ${Array.isArray(parsed) ? 'list' : typeof parsed})` }
   }
-  const merged = deepMerge(defaults() as unknown as Record<string, unknown>, parsed as Record<string, unknown>) as unknown as RedLogConfig
+  // A file from before the capture packs were removed is read as the switches
+  // that record what it recorded; the next save writes those and not the old
+  // keys. The plugin state is this computer's: a pack disabled here did not run.
+  const current = readLegacyCapturePacks(parsed as Record<string, unknown>, isPluginDisabled)
+  const merged = deepMerge(defaults() as unknown as Record<string, unknown>, current) as unknown as RedLogConfig
   return { kind: 'ok', config: withProjectEngagement(merged, projectDir) }
 }
 

@@ -55,12 +55,8 @@ describeDB('capture-health', () => {
   let tmp: string
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap-')); initDB(tmp); bindDBEngagement('eng-1')
-    // The app loads the bundled pack plugins at startup; tests do not, and a
-    // pack whose plugin is not active is left out of health (Spec 035).
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    // No plugin is loaded: nothing gates the built-in sources' rows.
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
   })
   afterEach(() => { closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })
 
@@ -481,8 +477,8 @@ describeDB('capture-health', () => {
   // v0.9.7: installation and activation are separate axes.
   it('reports a switched-off source as off, not merely unset', () => {
     mockHooks({ 'shell-zsh': false })
-    // Spec 035: sources switch by pack. Host monitors off, AI agents on.
-    configureCaptureHealth({ packs: { hostMonitors: false } })
+    // Each optional source has its own switch; the file watcher's is off.
+    configureCaptureHealth({ optionalCapture: { fileWatcher: false } })
     const h = getCaptureHealth()
     expect(h.sources.find((s) => s.id === 'file-watcher')?.state).toBe('off')
     expect(h.sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(false)
@@ -498,7 +494,7 @@ describeDB('capture-health', () => {
     // pinned the verdict to partial forever after.
     ins('process', { subtype: 'process_spawn', command: 'bash' })
     ins('scanner', { subtype: 'http_request', url: 'https://x' })
-    configureCaptureHealth({ packs: { hostMonitors: false } })
+    configureCaptureHealth({ optionalCapture: { processMonitor: false } })
     const h = getCaptureHealth()
     expect(h.sources.find((s) => s.id === 'process-monitor')?.state).toBe('off')
     expect(h.verdict).toBe('healthy')
@@ -519,9 +515,9 @@ describeDB('capture-health', () => {
   // readout lags behind the thing it is reporting on.
   it('a config change is visible immediately, not after the cache TTL', () => {
     mockHooks({ 'shell-zsh': false })
-    configureCaptureHealth({ packs: { hostMonitors: true } })
+    configureCaptureHealth({ optionalCapture: { fileWatcher: true } })
     expect(getCaptureHealth().sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(true)
-    configureCaptureHealth({ packs: { hostMonitors: false } })
+    configureCaptureHealth({ optionalCapture: { fileWatcher: false } })
     expect(getCaptureHealth().sources.find((s) => s.id === 'file-watcher')?.enabled).toBe(false)
   })
 })
@@ -537,10 +533,7 @@ describeDB('capture-health tells the truth about live sources', () => {
     noteCaptureError = ch.noteCaptureError; clearCaptureError = ch.clearCaptureError
     clearCaptureError('screenshot')
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap2-')); initDB(tmp); bindDBEngagement('eng-1')
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
   })
   afterEach(() => {
     clearCaptureError('screenshot')
@@ -621,10 +614,7 @@ describeDB('the mitmproxy row is fed by either of its two modes', () => {
   let tmp: string
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-streams-')); initDB(tmp); bindDBEngagement('eng-1')
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
     mockHooks({ 'shell-zsh': false, mitmproxy: false })
   })
   afterEach(() => { closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -657,10 +647,7 @@ describeDB('each AI tool reports its own last event', () => {
   let tmp: string
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-agents-')); initDB(tmp); bindDBEngagement('eng-1')
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
     mockHooks({ 'shell-zsh': false, mitmproxy: false })
   })
   afterEach(() => { closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -690,10 +677,7 @@ describeDB('capture-health: the indexed probes answer what the IN-list probes di
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-equiv-')); initDB(tmp); bindDBEngagement('eng-1')
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
   })
   afterEach(() => { closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })
 

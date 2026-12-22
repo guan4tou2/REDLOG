@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); window.localStorage.clear(); _resetIssues() })
 
 const terminal = { id: 'terminal', state: 'ready', lastEventAt: Date.now() }
 const mitm = { id: 'mitmproxy', hookId: 'mitmproxy', installed: true, state: 'ready', lastEventAt: null }
-const clip = { id: 'file-watcher', state: 'off', lastEventAt: null, configPath: 'packMembers.fileWatcher', enabled: false }
+const clip = { id: 'file-watcher', state: 'off', lastEventAt: null, configPath: 'optionalCapture.fileWatcher', enabled: false }
 
 function draw(verification: Record<string, unknown> | undefined): void {
   const capture = {

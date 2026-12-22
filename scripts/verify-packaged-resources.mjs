@@ -48,10 +48,6 @@ const required = [
   'cli/redlog-cli.js',
   'cli/package.json',
   'plugins/starter-pack/plugin.json',
-  // Spec 035: a capture pack whose manifest is missing does not run.
-  'plugins/pack-host-monitors/plugin.json',
-  'plugins/pack-windows-output/plugin.json',
-
 ]
 // Every optional source package must be present but outside automatic discovery.
 for (const provider of fs.readdirSync('optional-plugins', { withFileTypes: true }).filter(e => e.isDirectory())) {
@@ -76,6 +72,11 @@ const forbidden = [
   // Copied the full-authority API token to a remote host.
   'hooks/vps-deploy.sh',
   'plugins/pack-ai-agents',
+  // The capture packs were removed (#138 S1): their sources are built in, each
+  // with its own project switch, and a leftover manifest would list a plugin
+  // that gates nothing.
+  'plugins/pack-host-monitors',
+  'plugins/pack-windows-output',
   // The plugin code host was removed in Spec 027; its child script must not ship.
   'plugin-runner.js'
 ]
