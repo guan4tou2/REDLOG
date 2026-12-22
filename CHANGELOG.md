@@ -5,6 +5,19 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **One switch for each optional capture source.** The file watcher, the
+  process monitor and the connection monitor are three rows on Settings ▸ Other
+  capture sources, each with its own switch. The "Host monitors" group switch
+  above them is gone. The PowerShell transcript switch is on Settings ▸
+  Commands & terminal, on Windows. These sources are not integrations any
+  more: Plugins has no row for them, disabled or not.
+  - A project keeps recording what it recorded. Its old `packs` /
+    `packMembers` keys are read once and saved as `optionalCapture.<source>`:
+    a source stays on if its group was on, its own switch was not off, and the
+    group's integration was not disabled on this computer. Nothing that was
+    off is turned on.
+  - A project file saved by this version no longer has the old keys. An older
+    RedLog opening it finds all four sources off.
 - **RedLog looks for an update by itself again.** At every launch, and each
   time the project picker comes up, it asks GitHub for the latest release. When
   there is a newer one a dialog says so, as it does after "Check for updates"
