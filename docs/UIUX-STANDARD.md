@@ -14,7 +14,7 @@
 > **本檔是設計專案「RedLog 設計規範」的鏡像**（2026-09-04 取自該專案的 `docs/UIUX-STANDARD.md`，
 > 22 節全文）。規範本體在設計專案著作，這裡加上實作狀態註記：
 > **✓ 已實作** = 程式碼與本節一致；**▲ 分歧** = 實作刻意與本節不同，附上原因與 commit。
-> 只有註記是 repo 端加的，敘述本身不改。回寫紀錄見 `docs/design-project-sync.md`。
+> 只有註記是 repo 端加的，敘述本身不改。回寫紀錄見 `docs/archive/design-project-sync.md`（停在 2026-09-09，已歸檔）。
 
 ---
 
@@ -409,7 +409,7 @@
     - 「來源事件」目前沒有產生者會設，所以那一列只在真的有值時出現。
     - ✓ **已裁決**（2026-09-04）：側欄那一頁背後的表是**書籤**，不是紀錄。已改名為「書籤」，並從證據包
       與所有交付匯出移除。它保留 UPDATE／DELETE——那對書籤是正確的，而且是操作員把貼錯的憑證從機器上
-      移除的唯一途徑。理由見 `docs/design-project-sync.md` 的 2026-09-04 條目。
+      移除的唯一途徑。理由見 `docs/archive/design-project-sync.md` 的 2026-09-04 條目。
 
 ## 21. 規則測試（進 CI，沿用 `test/lane-colours.test.ts` 的作法）
 
@@ -511,7 +511,7 @@ Settings↔HUD 連動、capture-health 誠實度(外掛只能改善判定、鏈�
 
 - ✓ **「全部清單改無限捲動 + 虛擬列表 +『已載入 N／共 M』」**:當時三個子宣稱兩個假,現皆補齊。**無限捲動 + footer**(#72,共用 `useInfiniteScroll` + `ListFooter`,套 loot/bookmarks/casts);**虛擬列表**(#75,HttpHistoryPanel 流量表用 `@tanstack/react-virtual` 卸載式 windowing,鍵盤 nav 用 `useListKeyboard.onScrollToIndex` 驅動)。捲動手感需真機驗。
 - ✓ **「回放器改狀態列上方抽屜」**:已於 #74 抽到 app 級 `ReplayDrawer`(狀態列上方、切畫面不中斷播放)。§14 的「56px」傳輸列與 xterm 播放器衝突,抽屜取播放器高度、此分歧已記於該項。
-- ▲ PARTIAL:Lucide 少數互動按鈕仍用 Unicode glyph(美化);Settings「十二頁」實為 9 頁(數目);終端機 `⌘+／⌘−` 未綁鍵、註解卻宣稱有(小功能落差)。
+- ▲ PARTIAL(當日):Lucide 少數互動按鈕仍用 Unicode glyph(美化);Settings「十二頁」實為 9 頁(數目);終端機 `⌘+／⌘−` 未綁鍵、註解卻宣稱有(小功能落差)。後二項已不成立:`SettingsPage` 現為十二頁,`⌘+／⌘−` 已綁定(見第三期檢查表);glyph 的現況見第一期檢查表。
 
 其餘 13 項(Toast 四要件、狀態列兩層指示器、ISO 8601 匯出、`ConfirmDialog` 三級 + focus trap、清單鍵盤操作、時間軸鍵盤 + 選取框、快捷鍵集中、右鍵落標記選單、致命錯誤畫面 + 診斷清洗、刪除機密顯示、匯出下拉收斂、`--row-h` 等 density token、TierBadge)**逐一核對為真**。
 
@@ -575,7 +575,7 @@ Settings↔HUD 連動、capture-health 誠實度(外掛只能改善判定、鏈�
 
 **⏸ 刻意分歧／暫緩（非缺口，列出供對照）**：2a 證據包報告畫面（§12 暫緩，但設計稱最高風險未覆蓋畫面）、Inspector 底部無分頁（§6）、per-row 同時畫 `⌇`/`⛓`（`DESIGN-two-tier-chain §9.1`，去掉 chained 字符會讓分類器在多數列消失）、Settings 12→9 頁、戰利品按住顯示移除、保存與匯出頁改單一匯出鍵、雲端/webhook/市集移除、Toast undo 仍有關閉鈕（次要）。
 
-**隱私／非攻擊資訊（2026-09-09 另查，見 `design-project-sync.md`）**：範圍遮蔽只遮**內容**：本文、預覽、`params`、每個 header／cookie 的值、URL 的 query 值、userinfo 與 fragment；host、path 與 header／cookie／參數的**名稱**保留（`scope-sanitize.ts` 檔頭與 `SCOPE_MASKED_FIELDS`）。**無 `target_id` 的事件**只有在 scope 至少列了一個 target 時才遮（標記為 unclassified），只設排除清單時完全不判範圍——大量個人指令繞過；操作員家目錄/使用者名的 `<user>`/`<project>` 清洗只在 `diagnostics.ts`（診斷），**證據包/匯出未清**。
+**隱私／非攻擊資訊（2026-09-09 另查，見 `archive/design-project-sync.md`）**：範圍遮蔽只遮**內容**：本文、預覽、`params`、每個 header／cookie 的值、URL 的 query 值、userinfo 與 fragment；host、path 與 header／cookie／參數的**名稱**保留（`scope-sanitize.ts` 檔頭與 `SCOPE_MASKED_FIELDS`）。**無 `target_id` 的事件**只有在 scope 至少列了一個 target 時才遮（標記為 unclassified），只設排除清單時完全不判範圍——大量個人指令繞過；操作員家目錄/使用者名的 `<user>`/`<project>` 清洗只在 `diagnostics.ts`（診斷），**證據包/匯出未清**。
 
 ## 25. 控制項與文案（2026-09-29；2026-11-07 併入原 `UIUX-CONTROLS-AND-COPY.md`；原檔標為 SUPERSEDED，2026-12-10 移入 `docs/archive/`）
 
@@ -726,7 +726,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
 - [x] 次級文字一律 `text-redlog-text-dim`，不得再用 `zinc-600` / `zinc-700` 承載可讀文字
 - [x] `Timeline.tsx`：`LANE_COLORS` 全部改 `#6e6e78`；狀態色改由事件本身承載
 - [x] `lib/hud.ts`：`muted` 由 `#5f7a82` 抬到可讀值；HUD 標籤字下限 11px
-- [x] 導入 Lucide，替換側欄與元件的 Unicode 幾何符號（狀態／標記類保留符號者需個別確認） —— ▲ 2026-09-07 稽核：側欄與 16 檔已轉 Lucide,但少數**互動 icon 按鈕**仍用 Unicode glyph 當控制:`Settings.tsx:1842` / `ProjectPicker.tsx:348` 的 `✕`、`Timeline.tsx:2934` 的 `⏸/▶`、`:3205` 的 `▾`(事件標記／狀態類 glyph 為內容,規範豁免)。屬美化殘留
+- [x] 導入 Lucide，替換側欄與元件的 Unicode 幾何符號（狀態／標記類保留符號者需個別確認） —— ▲ 2026-09-07 稽核：側欄與 16 檔已轉 Lucide,但仍有 Unicode glyph 當控制,主要是展開／收合的 `▾ ▸ ▼ ▶`(事件標記／狀態類 glyph 為內容,規範豁免;HUD 為獨立視覺例外,UX-007)。2026-09-07 稽核點名的 `Settings.tsx`、`ProjectPicker.tsx` 的 `✕` 與 `Timeline.tsx` 的 `⏸` 已不在。哪些檔仍有,以 `src/renderer/src` 下搜尋這些字元為準,本檔不列行號。屬美化殘留
 - [x] `TierBadge`：已上鏈列不畫字符，logged 列用 `#9a9aa4`
 
 **驗收**：`vitest` 全綠 · `playwright` 全綠 · 三平台截圖人工目視 · 新增對比度與最小字級的回歸測試（沿用 `test/lane-colours.test.ts` 從原始碼解析斷言的作法）
@@ -756,7 +756,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
 ## 第三期 · 結構重整（依賴第二期的行為規則）
 
 - [x] 側欄順序固定、數字上欄、移除拖曳排序（或改為釘選）
-- [x] 設定改左清單 + 右內容（五組十二頁，見 §14）；外掛／市集／發行者／撤銷清單從四層攤平到兩層；頂部搜尋框 —— ▲ 市集與發行者已整個移除。2026-09-07 稽核：結構正確,但「十二頁」數目對不上——`SettingsPage` union 實為 **9 頁**(`Settings.tsx:81-88`),檔內註解自己也彼此矛盾(`:79` 說十三、`:149` 說十二)。數目字面誤差,非功能缺陷
+- [x] 設定改左清單 + 右內容（五組十二頁，見 §14）；外掛／市集／發行者／撤銷清單從四層攤平到兩層；頂部搜尋框 —— ▲ 市集與發行者已整個移除。現行結構是 UX-003 的首頁／詳情單欄,頁面清單為 `Settings.tsx` 的 `SettingsPage` 與 `HOME_SECTIONS`,頁數以它們為準。2026-09-07 稽核量到 9 頁的說法已不成立
 - [x] ⌘K 命令面板（導航／模糊搜尋／動作／模式與密度／專案／operator／**host**／最近指令） —— ⌘K 全做齊。**host 搜尋補上**（#78）：`distinctHosts()` 兩層 SQL 聚合（#65 的模式）+ ⌘K「主機」段落,選取即到時間軸依該 host 篩選。**側欄搜尋頁刻意保留**（見 §10/§23 更正）——它是 `.cast` 錄影全文搜尋頁,⌘K 承載不了,刪掉會移除搜尋終端機錄影的能力
 - [x] ⌘F 頁內篩選
 - [x] 儀表板改「一屏一個問題」+ 寬屏 1400px 居中
@@ -768,7 +768,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
 - [x] 目標頁改 SQL 聚合 —— ▲ 2026-09-07 稽核：此項當時**誤標完成**，前端仍 `query({ limit: 1000 })` 再以 Map 聚合（>1000 筆的目標會消失、計數截斷）；#65 才真正落地 `aggregateTargets()`（兩層 `GROUP BY json_extract(data,'$.detectedTarget')`、無上限），並補回歸測試（1100 筆不截斷）
 - [x] 全部清單改無限捲動 + 虛擬列表 +「已載入 N／共 M」 —— ✓ 2026-09-07:兩塊都到位。**無限捲動 + footer**(#72):共用 `lib/useInfiniteScroll.ts` + `ListFooter`,套 LootPanel／BookmarksView／CastResults(這些數百列的清單,infinite-scroll 是對的層級)。**虛擬列表(true windowing)**(#75):HttpHistoryPanel 的流量表(可達上萬列、單列等高)改用 `@tanstack/react-virtual` —— spacer-row 技法只掛視窗內 ~30 列;`useListKeyboard` 加 optional `onScrollToIndex`,鍵盤選到未掛載的列時先捲入視窗再聚焦(其餘 5 個清單不受影響)。**注意**:虛擬捲動的實際位移／手感 jsdom 無法目視,結構與型別有測試,捲動行為需真機驗。Timeline 不列入:它以 `beforeCreatedAt` 分頁 DB 抓取(每次 200)、是空間泳道視圖非列清單
 - [x] 匯出六處收成一個下拉
-- [x] 終端機分頁資訊、⌘+／⌘−、⌘F、可復原關閉 —— ▲ 2026-09-07 稽核：分頁資訊 ✓、⌘F ✓、可復原關閉 ✓,但 **⌘+／⌘− 未綁定任何按鍵**(字級只能靠工具列 `s+`／`s-` 按鈕調);`TerminalView.tsx:30` 註解宣稱「⌘+ / ⌘- adjust it live」但無對應 keydown。小功能落差
+- [x] 終端機分頁資訊、⌘+／⌘−、⌘F、可復原關閉 —— ✓ ⌘= ／⌘− ／⌘0 已綁定:`TerminalView.tsx` 的 keydown 調 xterm 字級,快捷鍵表為 `lib/shortcuts.ts` 的 `term:font`,`e2e/app-shell.spec.ts` 的 terminal font shortcuts 涵蓋。2026-09-07 稽核曾記為未綁定,後已補
 - [x] 回放器改狀態列上方抽屜 —— ✓ 2026-09-07(#74):工作階段回放抽出成 `SessionReplayPlayer` + app 級 `replayStore`(`useSyncExternalStore`)+ `ReplayDrawer`,渲染在 view-root 之外、狀態列上方——**切畫面不中斷播放**(§14 的核心價值)。Inspector 的〈回放工作階段〉改開這個抽屜、就地只留「▾ 正在下方回放」指標;指令級(文字)回放仍就地。**與 §14 的分歧**:§14 寫「高 56px」的傳輸列,但真 asciinema 播放器需要終端機在畫面上,故抽屜取播放器高度(~400px);56px 塞不下 xterm。**注意**:xterm 播放本身無法在 CI 目視,結構與 store 契約有測試(`replay-store.test.ts`),播放行為需真機驗
 - [x] 空狀態三件套套用到全部空狀態 —— ▲ 2026-09-07 稽核：HTTP History 的空／載入狀態當時仍寫死英文（`No HTTP traffic captured yet` 等），同檔他處卻已用 `httpHistory.empty`；#64 已在地化三處。該面板為子面板內狀態，維持置中單行、不套完整三件套（子面板非整屏空狀態，刻意）
 - [x] 外掛信任流程改逐一信任 + 權限清單 + 指紋 —— ▲ 無 registry／市集

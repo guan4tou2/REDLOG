@@ -62,3 +62,11 @@ last section marks empty; it is kept for its reasoning. What is next lives in
 the rules in force are that section. It is kept for its item-by-item control
 inventory and its before-and-after copy examples. One `src/` comment still
 cites its §5 by its new path.
+
+### Archived 2026-12-22 — design project sync
+
+[Design project sync](design-project-sync.md) mirrors `github.md` in the Claude
+Design project and maps each design screen to the repository files it was drawn
+from. Its last sync is 2026-09-09: the paths, line numbers and several IPC
+channels it lists are gone. [UIUX-STANDARD](../UIUX-STANDARD.md) still cites its
+2026-09-04 and 2026-09-09 entries for why two decisions were taken.

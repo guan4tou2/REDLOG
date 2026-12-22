@@ -1,8 +1,14 @@
 # Design project ↔ repo sync
 
-> **Status:** current  
-> **Scope:** which repo files each screen in the Claude Design project was drawn from  
+> **Status:** archived 2026-12-22 (#137); moved here from the `docs/` root  
+> **Scope:** which repo files each screen in the Claude Design project was drawn from, as of its last sync on 2026-09-09  
 > **Last verified:** not re-verified in this pass; its own "Last sync" section is dated
+
+> **ARCHIVED — NOT AUTHORITATIVE (2026-12-22).** The last sync is 2026-09-09.
+> The file paths, line numbers and IPC channels below are that day's; several
+> were removed on 2026-09-23 and the Settings and Timeline screens have been
+> rebuilt since. Read it for how the design project and the repository were
+> kept in step, not for what the code is now.
 
 Mirror of `github.md` in the Claude Design project "RedLog 設計規範". That
 project is where `UIUX-STANDARD.md` and the phase PR templates are authored;
