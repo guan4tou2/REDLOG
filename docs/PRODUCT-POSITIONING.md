@@ -184,9 +184,9 @@ The positioning is strong; the risk is that the *experience* undercuts it.
    the README says so in bold. A first-run operator who sees an empty timeline
    and no clear next step experiences the *opposite* of the promise. The
    Capture Readiness onboarding (`lib/captureReadiness.ts`) addresses it; the
-   original finding is in `UX-AUDIT-2026-08.md`.
-2. **Surface area vs. the solo persona.** 18 timeline lanes, an 8-tab / 34-group
-   Settings page, 4 integration layers, a plugin trust model. Each is defensible
+   original finding is in `records/2026-08-10/UX-AUDIT-2026-08.md`.
+2. **Surface area vs. the solo persona.** 17 timeline lanes, a 12-page
+   Settings home in 3 sections, 4 integration layers, a plugin trust model. Each is defensible
    in isolation; together they read as an enterprise tool to a P1 who wanted a
    recorder. The audit's job is to find where breadth has outrun the primary
    persona.
