@@ -8,6 +8,8 @@ import { LoadingSpinner } from './Feedback'
 import { confirm as confirmDialog } from './ConfirmDialog'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
+import { evidenceToMarkdown, screenshotSnippet } from '../lib/evidenceSnippet'
+import { CopyButton } from './CopyButton'
 import { formatWhen, useDisplayZone } from '../lib/time'
 import { useI18n } from '../i18n'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
@@ -80,6 +82,8 @@ function ShotActionButtons({ shot, a }: { shot: RedLogEvent; a: ShotActions }): 
         {a.t('screenshots.copyHash')}
       </Button>
     )}
+    <CopyButton level="quiet" size="compact" label={a.t('snippet.copy')}
+      text={() => Promise.resolve(evidenceToMarkdown(screenshotSnippet(shot, a.t('timeline.screenshot'), a.t('snippet.file')), a.t))} />
     {/* No path, no file: there is nothing for "delete file" to remove. */}
     {!gone && filePath && (
       <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-red-400" aria-label={a.t('screenshots.deleteTitle')} onClick={() => a.remove(shot)}>

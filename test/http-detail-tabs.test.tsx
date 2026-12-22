@@ -49,6 +49,45 @@ const draw = (data: Record<string, unknown>): void => {
 beforeEach(() => localStorage.setItem('redlog-locale', 'zh-TW'))
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
 
+// #128: the exchange as a snippet for a write-up. Its request line and status
+// line, under the IDs of both rows; a header or a body is not in it.
+describe('copy as Markdown', () => {
+  const label = '複製為 Markdown'
+  const rows = [
+    { id: 'req', timestamp: 1_700_000_000_000, targetId: '10.10.4.12', data: { ...REQUEST, request_headers: [['Cookie', 'sid=HEADER-MARKER']] } },
+    { id: 'res', timestamp: 1_700_000_000_040, targetId: '10.10.4.12', data: RESPONSE }
+  ]
+
+  it.each(['request', 'response'])('copies the exchange when the paired %s is selected', async selected => {
+    bridge(selected === 'request' ? RESPONSE : REQUEST)
+    draw(selected === 'request' ? REQUEST : RESPONSE)
+    const button = within(await screen.findByTestId('http-section-request')).getByRole('button', { name: label })
+    vi.mocked(window.redlog.events.queryByFlowId).mockResolvedValueOnce(rows as never)
+    fireEvent.click(button)
+    await waitFor(() => expect(window.redlog.clipboard.writeText).toHaveBeenCalledTimes(1))
+    const markdown = String(vi.mocked(window.redlog.clipboard.writeText).mock.calls[0][0])
+    expect(markdown).toContain('```\nPOST https://10.10.4.12/api/v1/login HTTP/1.1\nHTTP/1.1 200\n```')
+    expect(markdown).toContain('`req`, `res`')
+    expect(markdown).toContain('`10.10.4.12`')
+    expect(markdown).not.toMatch(/MARKER|Cookie/)
+  })
+
+  it('says so and writes nothing when the rows cannot be read', async () => {
+    bridge(null)
+    draw(REQUEST)
+    vi.mocked(window.redlog.events.queryByFlowId).mockRejectedValueOnce(new Error('read failed'))
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    expect(await screen.findByText('無法複製到剪貼簿')).toBeTruthy()
+    expect(window.redlog.clipboard.writeText).not.toHaveBeenCalled()
+  })
+
+  it.each(['ws_message', 'tcp_message'])('is not offered for a single %s', subtype => {
+    bridge(null)
+    draw({ subtype })
+    expect(screen.queryByRole('button', { name: label })).toBeNull()
+  })
+})
+
 describe('copy as curl', () => {
   const label = '複製為 curl'
   const request = {

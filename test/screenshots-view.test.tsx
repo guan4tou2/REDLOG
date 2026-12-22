@@ -106,6 +106,23 @@ it('keeps a deleted file as a row that says the event record is kept, and offers
   expect(within(preview).queryByTestId('screenshot-reveal')).toBeNull()
 })
 
+// #128: a screenshot goes into a write-up as a reference to the record.
+it('copies a screenshot as Markdown: its file name and hash, not its path', async () => {
+  install()
+  const writeText = vi.fn(async () => true)
+  ;(window as unknown as { redlog: Record<string, unknown> }).redlog.clipboard = { writeText }
+  mount()
+  await screen.findByTestId('screenshot-list')
+  fireEvent.click(within(openRow(/s1\.png/)).getByRole('button', { name: 'Copy as Markdown' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+  const markdown = String(writeText.mock.calls[0][0])
+  expect(markdown).toContain('— Screenshot')
+  expect(markdown).toContain('- File: `s1.png`')
+  expect(markdown).toContain(`- SHA-256: \`${'sha-s1'.padEnd(64, '0')}\``)
+  expect(markdown).toContain('Events: `s1`')
+  expect(markdown).not.toContain('/x/')
+})
+
 it('shows a failed read as a failure with a retry, not as an empty project', async () => {
   const query = install()
   query.mockRejectedValueOnce(new Error('disk gone'))
