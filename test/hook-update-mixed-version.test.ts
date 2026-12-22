@@ -42,6 +42,12 @@ const EXPECTED: Record<string, Mode> = {
   socat: 'pty', ssh: 'pty', 'pwncat-cs': 'pty'
 }
 
+// Added to the flat native list afterwards (#134), and in no profile. They
+// cannot hold one answer across the pairings: a policy file from before them
+// does not name them, so with it they are relayed, as they were. Under the
+// current file both relays read them from the flat list.
+const NATIVE_SINCE = ['netcat', 'tmux', 'screen', 'zellij', 'man', 'top', 'htop', 'btop']
+
 interface PolicyFile { native: string[]; pty: string[]; terminalProfiles?: Array<{ mode: string; executables: string[] }> }
 const before = JSON.parse(fs.readFileSync(path.join(BEFORE, 'command-class.json'), 'utf8')) as PolicyFile
 const profileExecutables = (shipped.terminalProfiles as NonNullable<PolicyFile['terminalProfiles']>).flatMap((p) => p.executables)
@@ -56,7 +62,7 @@ describe('the names this contract covers', () => {
   })
 
   it('are every name the shipped policy mentions, so a new one has to be decided here', () => {
-    expect([...shippedNames].sort()).toEqual(Object.keys(EXPECTED).sort())
+    expect([...shippedNames].sort()).toEqual([...Object.keys(EXPECTED), ...NATIVE_SINCE].sort())
   })
 
   // The one rule that makes a mixed install safe. A relay from before tool
@@ -102,7 +108,7 @@ describe('the names this contract covers', () => {
 
 // Each shape a command can reach the classifier in: bare, behind a wrapper, and
 // by absolute path. The wrapper table is in the same file as the lists.
-const PROBES: string[][] = shippedNames.flatMap((n) => [[n], ['sudo', n], [`/usr/bin/${n}`]])
+const PROBES: string[][] = Object.keys(EXPECTED).flatMap((n) => [[n], ['sudo', n], [`/usr/bin/${n}`]])
 const wanted = (argv: string[]): Mode => EXPECTED[path.posix.basename(argv[argv.length - 1])]
 
 interface Answer { modes: Record<string, string>; native: string[]; pty: string[] }
@@ -114,7 +120,7 @@ async function ask(sets: Array<{ id: string; dir: string }>): Promise<Record<str
     const input = path.join(tmp, 'input.json')
     fs.writeFileSync(input, JSON.stringify({
       sets: sets.map((s) => ({ id: s.id, dir: target.toShellPath(s.dir) })),
-      probes: PROBES
+      probes: [...PROBES, ...NATIVE_SINCE.map((n) => [n])]
     }))
     const driver = target.toShellPath(path.join(__dirname, 'helpers', 'class-modes-driver.py'))
     const run = await runInShell(target, `python3 "${driver}" "${target.toShellPath(input)}"`, { timeoutMs: 240_000 })
@@ -166,6 +172,16 @@ describeShell(`every pairing of the two releases (${target?.label ?? 'no shell r
       const dir = stage(root, relay, policy)
       const answers = await ask([{ id: 'set', dir }])
       expectUnchanged(answers.set, `${relay} relay + ${policy} policy`)
+    }, 300_000)
+  }
+
+  for (const relay of ['old', 'new'] as const) {
+    it(`${relay} relay + new policy: the names added since are native`, async () => {
+      const answers = await ask([{ id: 'set', dir: stage(root, relay, 'new') }])
+      for (const name of NATIVE_SINCE) {
+        expect(answers.set.modes[name], name).toBe('native')
+        expect(answers.set.native, name).toContain(name)
+      }
     }, 300_000)
   }
 

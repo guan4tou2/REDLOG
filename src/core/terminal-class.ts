@@ -28,6 +28,9 @@ const WRAPPERS: Record<string, Set<string>> = Object.fromEntries(
   Object.entries(policy.wrappers).map(([name, flags]) => [name, new Set(flags)])
 )
 
+// Words of its own a wrapper takes before the command: `timeout 30 nc`.
+const WRAPPER_OPERANDS: Record<string, number> = policy.wrapperOperands
+
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 const MODES: readonly CommandClass[] = ['native', 'pty', 'relayed']
@@ -333,7 +336,8 @@ function basename(token: string): string {
 function programIndex(argv: string[]): number {
   let i = 0
   while (i < argv.length) {
-    const wrapper = WRAPPERS[basename(argv[i])]
+    const name = basename(argv[i])
+    const wrapper = WRAPPERS[name]
     if (!wrapper) break
     i += 1
     while (i < argv.length) {
@@ -344,6 +348,7 @@ function programIndex(argv: string[]): number {
       if (ASSIGNMENT.test(token)) { i += 1; continue }
       break
     }
+    i += WRAPPER_OPERANDS[name] ?? 0
   }
   return i
 }

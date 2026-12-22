@@ -83,6 +83,46 @@ describe('command classification', () => {
     expect(classify('sudo nmap -sS 10.0.0.1')).toBe('relayed')
   })
 
+  it('reads through the wrappers a listener is usually started behind (#134)', () => {
+    // `rlwrap nc -lvnp 4444` is how a reverse shell is caught. Unlisted,
+    // rlwrap was the command, and the listener went through a relay.
+    for (const line of [
+      'rlwrap nc -lvnp 4444',
+      'rlwrap -f words.txt nc -lvnp 4444',
+      'torsocks nc 10.0.0.1 4444',
+      'doas -u root nc -lvnp 4444',
+      'stdbuf -oL nc -lvnp 4444',
+      'stdbuf -o L nc -lvnp 4444',
+      'unbuffer -p nc -lvnp 4444',
+      'sudo rlwrap nc -lvnp 4444'
+    ]) {
+      expect(classify(line), line).toBe('native')
+    }
+    expect(classify('sshpass -p hunter2 ssh root@10.0.0.1')).toBe('pty')
+    expect(classify('sshpass -e ssh root@10.0.0.1')).toBe('pty')
+    // …and around something ordinary they change nothing.
+    expect(classify('torsocks nmap -sT 10.0.0.1')).toBe('relayed')
+    expect(classify('stdbuf -oL nmap -sV 10.0.0.1')).toBe('relayed')
+  })
+
+  it('steps over the duration `timeout` takes before the command', () => {
+    expect(classify('timeout 30 nc -lvnp 4444')).toBe('native')
+    expect(classify('timeout -k 5 30 nc -lvnp 4444')).toBe('native')
+    expect(classify('timeout -s KILL 30 ssh root@10.0.0.1')).toBe('pty')
+    expect(classify('timeout 30 sudo nc -lvnp 4444')).toBe('native')
+    expect(classify('timeout 30 nmap -sV 10.0.0.1')).toBe('relayed')
+    // Nothing after the duration is not a command.
+    expect(classify('timeout 30')).toBe('native')
+    expect(classify('timeout')).toBe('native')
+  })
+
+  it('leaves `netcat`, multiplexers, monitors and `man` alone', () => {
+    // netcat is nc under its other name. The rest draw the whole screen.
+    for (const line of ['netcat -lvnp 4444', 'tmux new -s recon', 'screen -S recon', 'zellij', 'man nmap', 'top', 'htop', 'btop']) {
+      expect(classify(line), line).toBe('native')
+    }
+  })
+
   it('tells a REPL from a REPL given something to run', () => {
     // Bare, it is an interactive session and recording it records the
     // prompt's redrawing. Given a script or an expression, it is a command
@@ -126,8 +166,15 @@ const parseOverlay = (file: string | null): unknown => {
 // pty, so curl used to be in both lists. The compiler gives a command one mode,
 // pty over native, so it is in `pty` only. Its mode, which is what the table
 // is for, has not changed.
-const expectedLists = (c: { id: string; native: string[]; pty: string[] }): { native: string[]; pty: string[] } =>
-  c.id === 'O11' ? { native: c.native.filter((x) => x !== 'curl'), pty: c.pty } : { native: c.native, pty: c.pty }
+//
+// A second thing, also on purpose: the defaults added since (#134) are in no
+// overlay of the table, so every case's native list has them as well. The
+// modes of the table's own probes are untouched.
+const NATIVE_SINCE_GOLDEN = ['btop', 'htop', 'man', 'netcat', 'screen', 'tmux', 'top', 'zellij']
+const expectedLists = (c: { id: string; native: string[]; pty: string[] }): { native: string[]; pty: string[] } => ({
+  native: [...c.native.filter((x) => c.id !== 'O11' || x !== 'curl'), ...NATIVE_SINCE_GOLDEN].sort(),
+  pty: c.pty
+})
 
 const profile = (id: string, name: string, mode: string, executables: string[]): Record<string, unknown> =>
   ({ id, name, mode, executables, reason: 'r' })
@@ -425,7 +472,21 @@ describeShell(`the shell and RedLog agree (${target?.label ?? 'no shell reachabl
     'python3 -m http.server',
     'node -e 1+1',
     'sudo -- nc -lvnp 4444',
-    'env -- nmap -sV 10.0.0.1'
+    'env -- nmap -sV 10.0.0.1',
+    'rlwrap nc -lvnp 4444',
+    'rlwrap -f words.txt nc -lvnp 4444',
+    'sshpass -p hunter2 ssh root@10.0.0.1',
+    'torsocks nc 10.0.0.1 4444',
+    'doas -u root nc -lvnp 4444',
+    'stdbuf -o L nc -lvnp 4444',
+    'unbuffer -p nc -lvnp 4444',
+    'timeout 30 nc -lvnp 4444',
+    'timeout -k 5 30 nmap -sV 10.0.0.1',
+    'timeout 30 sudo nc -lvnp 4444',
+    'timeout 30',
+    'netcat -lvnp 4444',
+    'tmux new -s recon',
+    'man nmap'
   ]
 
   it('classifies every default the same way on both sides', async () => {
@@ -441,7 +502,7 @@ describeShell(`the shell and RedLog agree (${target?.label ?? 'no shell reachabl
       `python3 "${hookPath(target!, 'redlog-relay.py')}" classify --home "$H" -- ${line.split(' ').map(quote).join(' ')}\n` +
       `printf '\\n'`
     )].join('\n')
-    // 28 `python3` spawns across the WSL boundary, in a suite that runs files
+    // A `python3` spawn per case across the WSL boundary, in a suite that runs files
     // in parallel. Alone this is seconds; under full-suite load it is a
     // minute, and the default budget turns that into a truncated stdout and a
     // mystery — the same shape test/shell-redlog-run.test.ts documents.
@@ -1400,6 +1461,7 @@ describe('programName', () => {
     expect(programName(['/usr/bin/ls', '-la'])).toBe('ls')
     expect(programName(['sudo', 'vim', 'x'])).toBe('vim')
     expect(programName(['proxychains', 'nmap', '-sV', 'x'])).toBe('nmap')
+    expect(programName(['timeout', '30', 'nmap', '-sV', 'x'])).toBe('nmap')
   })
 
   it('is empty when there is no program', () => {
