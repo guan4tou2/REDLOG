@@ -33,7 +33,8 @@ const api: RedLogAPI = {
     },
     openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
     setQuitText: (text: Record<string, string>) => ipcRenderer.send('app:setQuitText', text),
-    setTrayText: (text: Record<string, string>) => ipcRenderer.send('app:setTrayText', text)
+    setTrayText: (text: Record<string, string>) => ipcRenderer.send('app:setTrayText', text),
+    quit: () => ipcRenderer.send('app:quit')
   },
   debug: {
     status: () => ipcRenderer.invoke('debug:status'),

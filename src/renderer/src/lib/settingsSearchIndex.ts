@@ -13,6 +13,8 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.shellInstalled',
     'settings.hookManual',
     'settings.hookNotFound',
+    'settings.gitBashBuiltinOnly',
+    'settings.gitBashOpenTab',
     'settings.shellVerify',
     'settings.shellConnect',
     'settings.hookDisable',
