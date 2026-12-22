@@ -11,8 +11,9 @@ import { requires } from './helpers/requires'
 // uninstalled, so the hook took it for running and POSTed both rows of every
 // command at a port nobody held. Windows does not refuse that quickly: each
 // POST waited out its 2 s timeout, about 4.3 s in front of every prompt, until
-// RedLog was started again. The hook now remembers a POST nothing answered and
-// goes straight to the spool, which is where a failed POST ends up anyway.
+// RedLog was started again. The hook now remembers a POST that waited and got
+// no answer, and goes straight to the spool, which is where a failed POST ends
+// up anyway. A failure that came back at once is not remembered.
 //
 // The stand-in for the dead port accepts a connection and never answers, so
 // each attempt costs its real 2 s and is counted. Dropping the connection
@@ -65,6 +66,12 @@ function deadPort(): Promise<Listener> {
   }))
 }
 
+/** Drops every connection at once: a failure that costs no wait. */
+function droppingPort(): Promise<Listener> {
+  let n = 0
+  return listen(net.createServer((socket) => { n += 1; socket.on('error', () => undefined); socket.destroy() }), () => n)
+}
+
 /** RedLog with no project open: it answers, with 503. */
 function noProject(): Promise<Listener> {
   let n = 0
@@ -114,6 +121,18 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     const events = await runShell(ps, home, ['Write-Output one', rewrite, 'Write-Output three'])
     expect(listener.attempts()).toBe(2)
     expect(commandsOf(events, 'command_end')).toHaveLength(3)
+  }, 120_000)
+
+  it('keeps asking when the failure came back at once', async () => {
+    listener = await droppingPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'])
+    // Nothing was waited for, so there is nothing to save by not asking: a
+    // RedLog that dropped one request must be seen by the next command.
+    // Windows PowerShell 5.1 retries a dropped request once by itself, so the
+    // count is the four rows or twice that.
+    expect(listener.attempts()).toBeGreaterThanOrEqual(4)
+    expect(commandsOf(events, 'command_end')).toHaveLength(2)
   }, 120_000)
 
   it('keeps asking a RedLog that answers, even with an error', async () => {

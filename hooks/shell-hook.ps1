@@ -281,13 +281,15 @@ function _RedLogHasProject {
     (Test-Path $identFile) -and (Select-String -Path $identFile -Pattern '"engagementId"' -Quiet)
 }
 
-# A POST that nothing answered means the port file is stale: RedLog crashed or
-# was uninstalled, and both leave it behind. Windows does not refuse a closed
-# localhost port quickly, so every further POST waited out its timeout, two
-# per command, about 4.3 s in front of each prompt (#25). Remembered for this
-# shell: until the port file is written again (RedLog started) or this long has
-# passed, events go straight to the spool, where a failed POST puts them anyway.
+# A POST that waited and got no answer means the port file is stale: RedLog
+# crashed or was uninstalled, and both leave it behind. Windows does not refuse
+# a closed localhost port quickly, so every further POST waited out its timeout,
+# two per command, about 4.3 s in front of each prompt (#25). Remembered for
+# this shell: until the port file is written again (RedLog started) or this long
+# has passed, events go straight to the spool, where a failed POST puts them
+# anyway. A failure that came back at once cost nothing, and is asked again.
 $script:_RedLogRetryAfterSec = 30
+$script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
@@ -415,6 +417,7 @@ function _RedLogSendEvent {
         return
     }
 
+    $asked = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $port  = (Get-Content $script:_RedLogPortFile  -Raw).Trim()
         $token = (Get-Content $script:_RedLogTokenFile -Raw).Trim()
@@ -435,7 +438,7 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
-        if ($answered) {
+        if ($answered -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
             $script:_RedLogDeadPort  = $stamp
