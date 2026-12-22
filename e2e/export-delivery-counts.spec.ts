@@ -79,10 +79,9 @@ test('the dialog, the completion screen and the output file give the same inclus
       await page.getByRole('button', { name: 'Export', exact: true }).click()
       await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
       if (format === 'json') {
-        await page.getByLabel('Export format', { exact: true }).selectOption('other')
         await page.getByLabel('Other formats', { exact: true }).selectOption('json')
       } else {
-        await page.getByLabel('Export format', { exact: true }).selectOption('bundle')
+        await page.getByTestId('export-format-bundle').click()
       }
       await expect(page.getByTestId('export-inclusion')).toBeVisible()
       await expect(page.getByTestId('export-confirm')).toBeEnabled()

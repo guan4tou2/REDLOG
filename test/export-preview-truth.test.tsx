@@ -63,7 +63,6 @@ describe('the export preview shows only what the plan measured', () => {
       fields: 101,
       entries: [{ at: 1_700_000_000_000, source: 'mark', field: 'previousCommand', rules: ['named', 'header'] }]
     } }))
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'other' } })
     fireEvent.change(screen.getByLabelText('Other formats'), { target: { value: 'json' } })
     const summary = await screen.findByTestId('export-redaction-summary')
     expect(summary.textContent).toBe('Automatically masked fields (101)')
