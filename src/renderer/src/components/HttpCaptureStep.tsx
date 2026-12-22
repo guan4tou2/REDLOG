@@ -129,6 +129,9 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
   const { t } = useI18n()
   const [status, setStatus] = useState<ManagedProxyStatus>({ state: 'stopped', url: null })
   const [mitmMissing, setMitmMissing] = useState(false)
+  // This check's own start found no mitmdump. Only its own: a held-over
+  // "unavailable" from before an install is not evidence (see `unavailable`).
+  const [startUnavailable, setStartUnavailable] = useState(false)
   const [preflightFailed, setPreflightFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [config, setConfig] = useState<Record<string, unknown> | null>(null)
@@ -180,6 +183,8 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
     if (pf) {
       const mitm = pf.checks.find((c) => c.id === 'mitmdump')
       setMitmMissing(mitm ? !mitm.found : false)
+      // A probe that finds it again supersedes what the last start said.
+      if (mitm?.found) setStartUnavailable(false)
     }
     if (st) takeStatus(st)
     if (cfg) setConfig(cfg as Record<string, unknown>)
@@ -211,7 +216,11 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
     // A rejected start is a failure the operator must see — it used to leave
     // the button as it was, as if nothing had been pressed.
     try {
-      setStatus(await window.redlog.httpCapture.start())
+      const next = await window.redlog.httpCapture.start()
+      setStatus(next)
+      // Pressing Start with no mitmdump changed only the button to Retry and
+      // said nothing (#97): say it is missing and offer the preparation.
+      setStartUnavailable(next.state === 'unavailable')
     } catch (err) {
       setStatus((prev) => ({ ...prev, state: 'failed', error: err instanceof Error ? err.message : String(err) }))
     } finally {
@@ -242,7 +251,7 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
 
   // The proxy may still retain its pre-install "unavailable" state. Current
   // preflight decides whether tools need preparation; otherwise offer restart.
-  const unavailable = mitmMissing
+  const unavailable = mitmMissing || startUnavailable
   const browserCfg = (config?.browser ?? {}) as { ignoreCertErrors?: boolean }
   const ignoresCertErrors = browserCfg.ignoreCertErrors ?? DEFAULT_BROWSER.ignoreCertErrors
   const httpsCaveat = attempt.https && !httpsProvesTrust(attempt.https, ignoresCertErrors || attempt.inCaptureBrowser)
@@ -290,7 +299,11 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
             : t('firstRun.core.pending')}
         </span>}
       </div>
-      {status.verificationState && (status.verificationEvidence || status.verificationState === 'unknown' || status.verificationState === 'invalidated') && (
+      {/* Not "verify again" beside this check's own fresh pass: RedLog cannot
+          tie a later request to the same client, so a stored pass always
+          reads as previous, and right after one it read as a failure (#97). */}
+      {status.verificationState && !(verified && status.verificationState === 'previously-verified')
+        && (status.verificationEvidence || status.verificationState === 'unknown' || status.verificationState === 'invalidated') && (
         <p data-testid="http-verification-history" className="text-redlog-text-faint">
           {t(`httpVerification.${status.verificationState}`)}
           {status.verificationEvidence && <> · {status.verificationEvidence.clientLabel} · <time dateTime={new Date(status.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(status.verificationEvidence.verifiedAt)}</time></>}

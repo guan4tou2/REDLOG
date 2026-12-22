@@ -121,17 +121,18 @@ it('an adopted tab keeps the exit code and the directory it had before the page 
   await mount()
   const tab = await screen.findByTestId('terminal-tab')
   expect(tab.getAttribute('title')).toContain('/home/op/acme')
-  // 130 is the shell's convention for a child a signal ended: the code, no cross.
+  // 130 is the shell's convention for a child a signal ended: the code, no mark.
   expect(badge()?.textContent).toBe('130')
   expect(badge()?.querySelector('svg')).toBeNull()
 })
 
-it('an adopted tab draws a failed exit with the cross', async () => {
+it('an adopted tab draws a failed exit with a warning mark, not a cross beside the close button', async () => {
   adopt({ lastExit: 1 })
   await mount()
   await screen.findByTestId('terminal-tab')
   expect(badge()?.textContent).toBe('1')
   expect(badge()?.querySelector('svg')).not.toBeNull()
+  expect(badge()?.querySelector('svg')?.getAttribute('class')).toContain('triangle')
 })
 
 it('an adopted tab shows no badge for a clean exit or none at all', async () => {

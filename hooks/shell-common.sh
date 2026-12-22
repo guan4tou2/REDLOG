@@ -1350,7 +1350,15 @@ _redlog_status() {
     recording) printf '%s' "$line"; return 0 ;;
     paused) printf '%s' "recording paused${line#recording enabled}" ;;
     no-project) printf '%s' "RedLog running, no project open${line#recording enabled}" ;;
-    unreachable) printf '%s' "RedLog not reachable${line#recording enabled}" ;;
+    unreachable)
+      # With a project known, each command is spooled, and RedLog takes the
+      # spool in every 30 s while that project is open: "not reachable" alone
+      # read as nothing being kept (#101). The output is not spooled.
+      if [[ -s "$(_redlog_identity_file)" ]]; then
+        printf '%s' "RedLog not reachable; commands are kept and taken in within a minute while the project is open, their output is not${line#recording enabled}"
+      else
+        printf '%s' "RedLog not reachable${line#recording enabled}"
+      fi ;;
     *) printf '%s' "RedLog running, recording state could not be read${line#recording enabled}" ;;
   esac
   return 1

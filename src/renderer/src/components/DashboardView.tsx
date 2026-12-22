@@ -265,7 +265,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
           projectId={projectId}
           onNavigate={onNavigate}
           onRefresh={refreshCapture}
-          onSetup={() => onNavigate(settingsTarget('hooks'))}
+          onSetup={(page) => onNavigate(settingsTarget(page))}
         />
       )}
       {!capture && (

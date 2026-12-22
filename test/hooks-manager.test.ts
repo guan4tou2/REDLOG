@@ -78,8 +78,11 @@ describe('hooks-manager guided setup', () => {
       expect(steps.some((s) => s.command?.includes('uv tool install'))).toBe(false)
     } else {
       expect(steps[0].command).toBe('uv tool install mitmproxy')
-      // And where RedLog will do it for them, not only how to do it by hand.
-      expect(steps[0].label).toMatch(/capture check|dashboard/i)
+      // And what to do once it is there. Not a pointer to a one-click install
+      // "on the dashboard": that button exists on the first-run screen only,
+      // and the dashboard sent the operator looking for it (#97).
+      expect(steps[0].label).toMatch(/start HTTP capture/i)
+      expect(steps[0].label).not.toMatch(/dashboard/i)
       // Before the commands that cannot work without it.
       expect(steps.findIndex((s) => s.command?.includes('mitmdump -s'))).toBeGreaterThan(0)
     }
