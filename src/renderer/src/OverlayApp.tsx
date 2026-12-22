@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, useLayoutEffect } from 'react'
+import { ArrowLeftRight, Wifi } from 'lucide-react'
 import { useI18n } from './i18n'
 import { HUD, HUD_FONT, hexA } from './lib/hud'
 import { usePivotRead } from './lib/usePivots'
@@ -476,7 +477,7 @@ export default function OverlayApp(): JSX.Element {
                   style={{ display: 'inline-flex', alignItems: 'center', gap: px(6), padding: `1px ${px(8)}px`, maxWidth: '100%', fontSize: fs(13), color: HUD.pivot, border: `1px solid ${FRAME}`, clipPath: 'polygon(5px 0,100% 0,100% calc(100% - 5px),calc(100% - 5px) 100%,0 100%,0 5px)' }}
                   title={pivots.map((p) => `${p.tool} ${p.via}${p.route ? ` (${p.route})` : ''}`).join('\n')}
                 >
-                  <span aria-hidden="true" style={{ color: FRAME }}>⇄</span>
+                  <ArrowLeftRight aria-hidden size={fs(13)} strokeWidth={1.5} style={{ color: FRAME, flexShrink: 0 }} />
                   <span style={{ maxWidth: px(120), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{latestPivot.via}</span>
                   {pivots.length > 1 && <span style={{ color: FRAME, fontWeight: 700 }}>+{pivots.length - 1}</span>}
                 </span>
@@ -492,7 +493,9 @@ export default function OverlayApp(): JSX.Element {
               </span>
               {linkText && (
                 <span style={{ display: 'flex', alignItems: 'baseline', maxWidth: '100%', minWidth: 0, color: HUD.link }}>
-                  <span style={link?.type === 'wifi' ? { marginRight: px(6), flexShrink: 0 } : label}>{link?.type === 'wifi' ? '⌁' : t('overlay.net')}</span>
+                  {link?.type === 'wifi'
+                    ? <Wifi aria-hidden size={fs(13)} strokeWidth={1.5} style={{ marginRight: px(6), flexShrink: 0, alignSelf: 'center' }} />
+                    : <span style={label}>{t('overlay.net')}</span>}
                   <span data-testid="hud-link" title={linkText} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{linkText}</span>
                 </span>
               )}
@@ -526,7 +529,7 @@ export default function OverlayApp(): JSX.Element {
               {listedPivots.length > 0 && (
                 <div data-testid="hud-pivot-nodes" data-stale={pivotRead.status === 'error' || undefined}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: px(8), margin: `${px(12)}px 0 ${px(6)}px`, color: HUD.section }}>
-                    <span>⇄ {t('pivot.detected', { count: listedPivots.length })}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: px(6) }}><ArrowLeftRight aria-hidden size={fs(13)} strokeWidth={1.5} />{t('pivot.detected', { count: listedPivots.length })}</span>
                     <span aria-hidden="true" style={{ flex: 1, height: 1, background: HUD.sectionRule }} />
                   </div>
                   {pivotRead.status === 'error' && pivotError(t('overlay.relayReadFailedStale', { count: listedPivots.length }))}

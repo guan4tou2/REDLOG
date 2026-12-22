@@ -32,7 +32,7 @@ import { FollowBadge, NowLine } from './timeline/TimelineClock'
 import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { KEY_OWNING_CONTROLS, resolveTimelineKey } from '../lib/timelineKeys'
-import { Rows3 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Rows3 } from 'lucide-react'
 import { formatDateTime, formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { parseTimelineMode, type TimelineMode } from '../lib/timelineMode'
@@ -2483,7 +2483,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                     title={t(expanded ? 'timeline.band.collapseHint' : 'timeline.band.expandHint', { band: t(`timeline.band.${band.id}`) })}
                     aria-expanded={expanded}
                   >
-                    <span className="text-redlog-text-faint w-2 shrink-0">{expanded ? '▾' : '▸'}</span>
+                    {expanded ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />}
                     <span title={t(`timeline.band.${band.id}`)} className="text-redlog-text truncate">{t(`timeline.band.${band.id}`)}</span>
                     {!expanded && <span className="text-redlog-text-faint tabular-nums ml-auto shrink-0">{popCount}</span>}
                   </button>

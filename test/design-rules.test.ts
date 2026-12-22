@@ -40,7 +40,7 @@ const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
   'timeline/TimelineDetailBar.tsx': [50],
   'timeline/TimelineEventInspector.tsx': [60, 60],
   'timeline/TimelineEventLog.tsx': [40, 60, 60],
-  'timeline/TimelineLanesHeader.tsx': [60, 60],
+  'timeline/TimelineLanesHeader.tsx': [60],
   'timeline/TimelineToolbar.tsx': [50, 50, 50, 80]
 }
 

@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 import { Button } from './Button'
 // Pulled from the session's asciinema .cast on disk — not from the event
 // row. Rendering here keeps the chain event clean (command + exit + duration
@@ -55,7 +56,7 @@ export function ReplayCommand({ eventId, mode = 'command' }: { eventId: string; 
           disabled={loading}
         >{loading ? t('timeline.replay.loading') : t(btnLabel)}</Button>
         {/* Session replay lives in the drawer now; point the operator at it. */}
-        {inDrawer && <span className="text-xs text-redlog-text-dim">▾ {t('timeline.replay.playingBelow')}</span>}
+        {inDrawer && <span className="inline-flex items-center gap-1 text-xs text-redlog-text-dim"><ChevronDown size={16} strokeWidth={1.5} aria-hidden />{t('timeline.replay.playingBelow')}</span>}
       </div>
     )
   }

@@ -11,6 +11,7 @@ import { agentTypeLabel } from '../lib/timelineDomain'
 import { formatDateTime, formatWhen } from '../lib/time'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
+import { SectionLabel } from './SectionLabel'
 import { ActivityRowStatic } from './ActivityRow'
 import { EventContentReader } from './EventContentReader'
 import { commandReaderProps } from '../lib/commandOutputNote'
@@ -60,7 +61,7 @@ function EventFacts({ event, t }: { event: RedLogEvent; t: T }): JSX.Element {
     <>
       <section data-testid="reader-event-info" className="space-y-2 border-t border-redlog-border-subtle pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-medium uppercase text-redlog-text-faint">{t('activity.reader.info')}</h3>
+          <SectionLabel>{t('activity.reader.info')}</SectionLabel>
           <span className="font-mono text-xs text-redlog-text-faint">{t('activity.reader.field.session')} {event.sessionId}</span>
         </div>
         <dl className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">

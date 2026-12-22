@@ -153,6 +153,8 @@
 
 `test/raw-button-ratchet.test.ts` 記錄 `components/` 內原生 `<button`（不含 `Button.tsx`、`IconButton.tsx` 本身）的數量基準；數量只准降、不准升。新增符合上列情形的原生按鈕時，在同一個 PR 調高基準並說明屬於哪一款，讓增加是被審過的決定。
 
+▲ **2026-12-22（#129）**：`node scripts/audit-ui.mjs` 把三種由常數帶框的形狀視為合法（選單項 `role="menuitem"`、標題列控制項 `TITLEBAR_CONTROL`、整列表面 `listRow.*`／`*ROW*`），因為它看不穿常數。當天剩一處：狀態列的錄製項（`StatusBar.tsx`，`status-bar-recording`）仍是手寫，它在 28px 的狀態列裡帶狀態點、可截斷的名稱與時間，改用 `Button` 會改動狀態列的版面；去留待裁定，所以稽核腳本尚未納入 `npm run verify`。展開／收合的箭頭一律 Lucide `Chevron*` 16px（§25.3）；HUD 的 `⇄`、`⌁` 改為 Lucide，依 HUD 自己的字級縮放（UX-007）。
+
 ## 5. UX 原則
 
 1. 一屏只回答一個問題——每畫面選一個主問題給最大字級，其餘降為單行摘要

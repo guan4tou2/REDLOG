@@ -212,9 +212,9 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
       {loadError === 'initial' && lootEvents.length === 0 ? (
         <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
           <div>{t('loot.loadFailed')}</div>
-          <button type="button" onClick={retry} className="mt-2 rounded border border-red-400/40 px-2 py-1 hover:bg-red-500/10">
+          <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
             {t('common.retry')}
-          </button>
+          </Button>
         </div>
       ) : sharedFilter.agentType && sharedFilter.agentType !== 'loot' ? (
         // Spec 038 FR-012: the Type chip is applied and Loot holds only loot
@@ -327,23 +327,23 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
           {loadError === 'initial' && (
             <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
               <div>{t('loot.loadFailed')}</div>
-              <button type="button" onClick={retry} className="mt-2 rounded border border-red-400/40 px-2 py-1 hover:bg-red-500/10">
+              <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
                 {t('common.retry')}
-              </button>
+              </Button>
             </div>
           )}
           {loadError === 'older' && (
             <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
               <div>{t('loot.loadOlderFailed')}</div>
-              <button type="button" onClick={retry} className="mt-2 rounded border border-red-400/40 px-2 py-1 hover:bg-red-500/10">
+              <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
                 {t('common.retry')}
-              </button>
+              </Button>
             </div>
           )}
           {hasMore && loadError !== 'older' && (
-            <button type="button" onClick={loadOlder} disabled={loadingOlder} className="w-full rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-300 hover:bg-amber-500/10 disabled:text-redlog-text-faint">
+            <Button size="compact" type="button" onClick={loadOlder} disabled={loadingOlder} className="w-full">
               {loadingOlder ? t('loot.loadingOlder') : t('loot.loadOlder')}
-            </button>
+            </Button>
           )}
         </div>
       )}

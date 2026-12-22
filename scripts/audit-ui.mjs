@@ -48,6 +48,11 @@ const RULES = [
     //   - an underlined inline link, which prose has taught for decades
     //   - an icon control inside an already-bounded element (the × on a filter
     //     chip), whose edge is the chip's; those carry an aria-label
+    // and three shapes whose box comes from a constant the regexes cannot see
+    // through, so their literal className looks bare when it is not (§4.1):
+    //   - a menu item: its edge is the popup menu's (role="menuitem")
+    //   - a title-bar control: TITLEBAR_CONTROL carries border, height, radius
+    //   - a whole-row surface: listRow.* or a *_ROW token carries the row's box
     test: (tag, attrs) => tag === 'button'
       && /className=/.test(attrs)
       && !/\bp[xy]?-\d|\bp-\d\b/.test(attrs)
@@ -55,6 +60,9 @@ const RULES = [
       && !/rounded/.test(attrs)
       && !/\bunderline\b/.test(attrs)
       && !/aria-label=/.test(attrs)
+      && !/role="menuitem"/.test(attrs)
+      && !/\$\{TITLEBAR_(?:CONTROL|ICON)\}/.test(attrs)
+      && !/\$\{(?:listRow\.|\w*ROW\w*)/.test(attrs)
   },
   {
     id: 'input',

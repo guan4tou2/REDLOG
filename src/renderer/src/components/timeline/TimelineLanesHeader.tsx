@@ -4,6 +4,7 @@
 // first child is the label column, and the geometry suite reads its rows.
 
 import { formatTime } from '../../lib/time'
+import { Button } from '../Button'
 import { toLane, type LaneId, type PluginEventType } from '../../lib/timelineDomain'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 
@@ -66,13 +67,9 @@ export function TimelineLanesHeader({
         <span data-testid="timeline-lanes-active" className="text-redlog-text-dim">{active}</span>
         {span && <span data-testid="timeline-lanes-span" className="text-redlog-text-faint font-mono tabular-nums">{span}</span>}
       </div>
-      <button
-        data-testid="timeline-lanes-collapse"
-        onClick={onCollapse}
-        className="shrink-0 px-2 py-0.5 min-h-7 rounded border border-redlog-border/60 text-redlog-text-dim hover:text-redlog-text hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
-      >
+      <Button size="compact" level="quiet" data-testid="timeline-lanes-collapse" onClick={onCollapse} className="shrink-0">
         {t('timeline.lanes.collapse')}
-      </button>
+      </Button>
     </div>
   )
 }
