@@ -141,7 +141,10 @@ const ROOT = path.join(__dirname, '..', '..')
 const AGENT_BASELINE = 289
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
-const SUBTYPE_BASELINE = 325
+// #4: the HAR export reads a stream's completion from the rows it exports,
+// naming the chunk, the two message kinds and the four closes one for one
+// with queryStreamSegments' SQL. subtype +7, 325 -> 332.
+const SUBTYPE_BASELINE = 332
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
