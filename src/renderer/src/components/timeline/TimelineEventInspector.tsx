@@ -364,7 +364,7 @@ export function TimelineEventInspector({
                   title={titleOf(cev)}
                 >
                   <ChevronLeft size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
-                  <span className="min-w-0 truncate">{titleOf(cev)}</span>
+                  <span className="min-w-0 truncate" title={titleOf(cev)}>{titleOf(cev)}</span>
                 </button>
               )
             })}
@@ -431,7 +431,7 @@ export function TimelineEventInspector({
                   title={titleOf(ev)}
                 >
                   <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
-                  <span className="min-w-0 truncate">{titleOf(ev)}</span>
+                  <span className="min-w-0 truncate" title={titleOf(ev)}>{titleOf(ev)}</span>
                 </button>
               )
             })}
