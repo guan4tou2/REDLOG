@@ -2,6 +2,7 @@ import { networkInterfaces, hostname } from 'os'
 import { exec } from 'child_process'
 import type { VpnAdapter } from '../../core/config'
 import { readSystemResolvers } from './system-dns'
+import { readPrimaryInterface } from './primary-interface'
 
 // OPSEC state a red-teamer needs preserved in the audit log:
 //   • VPN interfaces up/down       — proves the tunnel was actually up
@@ -106,21 +107,6 @@ function detectVpnInterfaces(): string[] {
   return vpn.sort()
 }
 
-// The MAC of the interface carrying the (single) IPv4 address we consider
-// primary — chosen the same way IPMonitor picks the internal IP. This lets
-// "primaryMac changed" catch MAC randomization events without listing every
-// iface's MAC (which would flap on Wi-Fi disassoc).
-function detectPrimaryMac(): string | null {
-  const ifaces = networkInterfaces()
-  for (const addrs of Object.values(ifaces)) {
-    if (!addrs) continue
-    for (const a of addrs) {
-      if (a.family === 'IPv4' && !a.internal && a.mac && a.mac !== '00:00:00:00:00:00') return a.mac
-    }
-  }
-  return null
-}
-
 /** The resolvers in use, or `null` when they could not be read. */
 async function detectDns(): Promise<string[] | null> {
   // Windows reads them in-process: a PowerShell started every 30 s timed out on a
@@ -158,10 +144,14 @@ interface Probe { state: OpsecState; dnsKnown: boolean; adaptersKnown: boolean }
 async function probe(): Promise<Probe> {
   await refreshAdapterDescriptions()
   const dns = await detectDns()
+  // The MAC of the adapter the default route leaves through, the same one the
+  // internal IP is read from: a randomized MAC shows as a change, and an
+  // adapter that is merely listed first does not.
+  const primary = await readPrimaryInterface()
   return {
     state: {
       vpnInterfaces: detectVpnInterfaces(),
-      primaryMac: detectPrimaryMac(),
+      primaryMac: primary.mac,
       hostname: hostname(),
       dnsServers: dns ?? []
     },

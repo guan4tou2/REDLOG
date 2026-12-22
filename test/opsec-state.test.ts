@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { NetworkInterfaceInfo } from 'os'
+import type { RouteScript } from './helpers/route-probe'
 
 // The OPSEC monitor (src/main/services/opsec-state.ts) against scripted probes
 // and fake time. Two things are pinned here:
@@ -9,6 +10,12 @@ import type { NetworkInterfaceInfo } from 'os'
 //         disappearing and returning.
 //   #880  On Windows an interface's name is whatever the tunnel's config file
 //         was called; the adapter description is what says it is a VPN.
+//
+//
+// And one about which adapter's MAC is watched: the one the default route
+// leaves through (src/main/services/primary-interface.ts), not the first one
+// the system lists. The route is scripted through the dgram double; `routed`
+// is null unless a test sets it, which is a machine with no route out.
 //
 // The platform is forced per test, so both branches run on every CI leg.
 
@@ -46,18 +53,22 @@ vi.mock('child_process', () => ({
   }
 }))
 
-vi.mock('os', () => ({
-  networkInterfaces: () => h.ifaces,
-  hostname: () => 'host'
-}))
+vi.mock('os', () => {
+  const os = { networkInterfaces: () => h.ifaces, hostname: () => 'host' }
+  return { ...os, default: os }
+})
+
+const route = vi.hoisted((): RouteScript => ({ routed: null, mode: 'answer', sockets: 0, open: 0, sends: 0 }))
+vi.mock('dgram', async () => (await import('./helpers/route-probe')).dgramDouble(route))
 
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, type OpsecStateDelta } from '../src/main/services/opsec-state'
 import { DEFAULT_VPN_ADAPTERS } from '../src/core/config'
+import { resetRoute } from './helpers/route-probe'
 
 const POLL = 30_000
 const realPlatform = process.platform
 const setPlatform = (p: NodeJS.Platform): void => { Object.defineProperty(process, 'platform', { value: p, configurable: true }) }
-const up = (address: string): Array<Partial<NetworkInterfaceInfo>> => [{ address, family: 'IPv4', internal: false, mac: '02:00:00:00:00:01' }]
+const up = (address: string, mac = '02:00:00:00:00:01'): Array<Partial<NetworkInterfaceInfo>> => [{ address, family: 'IPv4', internal: false, mac }]
 const describeRuns = (): number => h.commands.filter((c) => c.includes('Get-NetAdapter')).length
 
 let events: OpsecStateDelta[]
@@ -78,6 +89,7 @@ beforeEach(() => {
   h.ifaces = { 'Wi-Fi': up('192.168.1.10') }
   h.commands = []
   h.resolvers = 0
+  resetRoute(route)
   setVpnAdapters(DEFAULT_VPN_ADAPTERS)
   configureOpsecMonitor((delta) => { events.push(delta) })
 })
@@ -292,5 +304,47 @@ describe('a Windows tunnel is recognised by its adapter description (#880)', () 
     await polls(1)
     expect(describeRuns()).toBe(0)
     expect(events).toEqual([{ vpn: { from: [], to: ['wg0'] } }])
+  })
+})
+
+describe('the MAC that is watched is the default route\'s adapter', () => {
+  const NO_MAC = '00:00:00:00:00:00'
+  const WIFI = '192.168.1.10'
+  /** Tunnels and an unplugged USB adapter are listed before the Wi-Fi the machine is on. */
+  const laptop = (wifiMac: string): typeof h.ifaces => ({
+    Tailscale: up('100.64.0.5', NO_MAC),
+    '乙太網路 7': up('169.254.27.166', '02:00:00:00:00:07'),
+    'Wi-Fi': up(WIFI, wifiMac)
+  })
+
+  it('a randomized Wi-Fi MAC is one event, though other adapters are listed first', async () => {
+    setPlatform('linux')
+    h.ifaces = laptop('02:00:00:00:00:aa')
+    route.routed = WIFI
+    await start()
+    h.ifaces = laptop('02:00:00:00:00:bb')
+    await polls(1)
+    expect(events).toEqual([{ primaryMac: { from: '02:00:00:00:00:aa', to: '02:00:00:00:00:bb' } }])
+  })
+
+  it('an adapter that is not on the route coming and going is not a MAC change', async () => {
+    setPlatform('linux')
+    h.ifaces = laptop('02:00:00:00:00:aa')
+    route.routed = WIFI
+    await start()
+    const { '乙太網路 7': _unplugged, ...rest } = h.ifaces
+    h.ifaces = rest
+    await polls(1)
+    h.ifaces = laptop('02:00:00:00:00:aa')
+    await polls(1)
+    expect(events).toEqual([])
+  })
+
+  it('asking for the route sends nothing and leaves no socket open', async () => {
+    setPlatform('linux')
+    route.routed = WIFI
+    await start()
+    await polls(10)
+    expect(route).toMatchObject({ sockets: 11, open: 0, sends: 0 })
   })
 })
