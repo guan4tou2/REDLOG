@@ -490,6 +490,7 @@
   "evidence.noAnchorChecked": "Rows only, no anchor checked",
   "evidence.notVerified": "Not verified yet",
   "evidence.otsHint": "Each calendar receipt can be checked independently with the `ots` CLI.",
+  "evidence.overview": "Overview",
   "evidence.readFailed": "Could not be read",
   "evidence.receiptFailed": "failed",
   "evidence.receiptPending": "pending",

@@ -490,6 +490,7 @@
   "evidence.noAnchorChecked": "只比對了各列，未比對錨點",
   "evidence.notVerified": "尚未驗證",
   "evidence.otsHint": "每筆日曆收據都能用 `ots` CLI 獨立驗證。",
+  "evidence.overview": "總覽",
   "evidence.readFailed": "無法讀取",
   "evidence.receiptFailed": "失敗",
   "evidence.receiptPending": "待升級",
