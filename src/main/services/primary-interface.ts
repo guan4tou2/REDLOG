@@ -2,8 +2,9 @@ import os from 'os'
 import dgram from 'dgram'
 
 // Which interface is "this machine's" interface: the one the operating system
-// sends through by default. The internal IP on the HUD and the IP card, and the
-// MAC the OPSEC monitor watches, are both read from it.
+// sends through by default. The internal IP on the HUD and the IP card, the
+// network named beside it, and the MAC the OPSEC monitor watches are all read
+// from it.
 //
 // Both used to take the first interface `os.networkInterfaces()` listed. That
 // order is the adapter order, not the routing order. On a Windows laptop with
@@ -25,6 +26,9 @@ export interface PrimaryInterface {
    *  tunnel, which has none, the first adapter that does have one: a MAC is
    *  watched to see randomization, and a tunnel coming up is not that. */
   mac: string | null
+  /** The system's name for the adapter `mac` belongs to: the physical link,
+   *  which is what a network name (an SSID) is a property of. */
+  adapter: string | null
 }
 
 const NO_MAC = '00:00:00:00:00:00'
@@ -94,18 +98,23 @@ function best(candidates: Candidate[], accept: (c: Candidate, tier: number) => b
 export async function readPrimaryInterface(): Promise<PrimaryInterface> {
   const routed = await routedSourceAddress()
   const v4: Candidate[] = []
-  let v6: string | null = null
+  let v6: Candidate | undefined
   for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
     for (const a of addrs ?? []) {
       if (a.internal || !a.address) continue
       if (a.family === 'IPv4') v4.push({ name, address: a.address, mac: a.mac })
-      else if (a.family === 'IPv6' && !v6 && !a.address.startsWith('fe80')) v6 = a.address
+      else if (a.family === 'IPv6' && !v6 && !a.address.startsWith('fe80')) v6 = { name, address: a.address, mac: a.mac }
     }
   }
   // Only an address the interface list also carries: that is what ties the
-  // route to an adapter, and so to a MAC.
+  // route to an adapter, and so to a MAC and a name.
   const onRoute = routed ? v4.find((c) => c.address === routed) : undefined
-  const address = onRoute?.address ?? best(v4, (_c, t) => t < 3)?.address ?? v6
-  const mac = onRoute && hasMac(onRoute) ? onRoute.mac : best(v4, hasMac)?.mac ?? null
-  return { address, mac }
+  const addressed = onRoute ?? best(v4, (_c, t) => t < 3)
+  const hardware = addressed && hasMac(addressed) ? addressed
+    : best(v4, hasMac) ?? (v6 && hasMac(v6) ? v6 : undefined)
+  return {
+    address: addressed?.address ?? v6?.address ?? null,
+    mac: hardware?.mac ?? null,
+    adapter: hardware?.name ?? null
+  }
 }

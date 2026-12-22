@@ -3,7 +3,8 @@ import os, { type NetworkInterfaceInfo } from 'os'
 import type { RouteScript } from './helpers/route-probe'
 
 // readPrimaryInterface (src/main/services/primary-interface.ts): which adapter
-// is "this machine's", for the internal IP and for the MAC the OPSEC monitor
+// is "this machine's", for the internal IP, for the network named beside it
+// (`adapter`, read by network-info.ts) and for the MAC the OPSEC monitor
 // watches.
 //
 // The fault this pins: both took the first interface the system listed. On a
@@ -72,55 +73,55 @@ afterEach(() => {
 describe('the interface the default route leaves through', () => {
   it('is the Wi-Fi the machine is on, not the tunnel listed first', async () => {
     route.routed = WIFI
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 
   it('is the tunnel when everything is routed into it, and the MAC stays a hardware one', async () => {
     route.routed = WIREGUARD
-    expect(await readPrimaryInterface()).toEqual({ address: WIREGUARD, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIREGUARD, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 
   it('is whichever adapter the kernel names, wherever it sits in the list', async () => {
     ifaces = { Ethernet: v4('192.168.1.11', '02:00:00:00:00:11'), ...laptop() }
     route.routed = WIFI
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 
   it('an address the interface list does not carry is not an answer', async () => {
     route.routed = '198.51.100.77'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 })
 
 describe('with no route to ask about', () => {
   it('an adapter on a network comes before a tunnel, a virtual adapter and a link-local one', async () => {
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 
   it('a tunnel comes before a hypervisor adapter; the MAC is the first hardware one', async () => {
     const { 'Wi-Fi': _gone, ...rest } = laptop()
     ifaces = rest
-    expect(await readPrimaryInterface()).toEqual({ address: TAILSCALE, mac: VMNET_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: TAILSCALE, mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1' })
   })
 
   it('a hypervisor adapter is still an address when it is the only one', async () => {
     ifaces = { 'VMware Network Adapter VMnet1': v4('192.168.19.1', VMNET_MAC), lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: '192.168.19.1', mac: VMNET_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: '192.168.19.1', mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1' })
   })
 
   it('a link-local address is never the internal IP; its MAC is the last resort', async () => {
     ifaces = { '乙太網路 7': v4('169.254.27.166', USB_MAC), lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: null, mac: USB_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: null, mac: USB_MAC, adapter: '乙太網路 7' })
   })
 
-  it('an IPv6 address stands in when no interface has an IPv4 one', async () => {
+  it('an IPv6 address stands in when no interface has an IPv4 one, and its adapter is the one named', async () => {
     ifaces = { eth0: [...v6('fe80::1', '02:00:00:00:00:30'), ...v6('2001:db8::30', '02:00:00:00:00:30')], lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: '2001:db8::30', mac: null })
+    expect(await readPrimaryInterface()).toEqual({ address: '2001:db8::30', mac: '02:00:00:00:00:30', adapter: 'eth0' })
   })
 
   it('nothing up is nothing: no address and no MAC', async () => {
     ifaces = { lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: null, mac: null })
+    expect(await readPrimaryInterface()).toEqual({ address: null, mac: null, adapter: null })
   })
 })
 
@@ -139,19 +140,19 @@ describe('asking the kernel', () => {
     await vi.advanceTimersByTimeAsync(999)
     expect(reading).toBe('pending')
     await vi.advanceTimersByTimeAsync(1)
-    expect(reading).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(reading).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
     expect(route.open).toBe(0)
   })
 
   it('a socket error is "no route", not a failure', async () => {
     route.mode = 'error'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
     expect(route.open).toBe(0)
   })
 
   it('so is a machine that will not open a socket at all', async () => {
     route.mode = 'throw'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
   })
 
   it('an interface list that cannot be read is thrown to the caller', async () => {
@@ -165,7 +166,7 @@ describe('asking the kernel', () => {
     vi.restoreAllMocks()
     const own = Object.values(os.networkInterfaces()).flat()
       .filter((a): a is NetworkInterfaceInfo => Boolean(a) && !a!.internal)
-    const { address, mac } = await readPrimaryInterface()
+    const { address, mac, adapter } = await readPrimaryInterface()
     if (address !== null) {
       expect(own.map((a) => a.address)).toContain(address)
       expect(address.startsWith('169.254.')).toBe(false)
@@ -173,6 +174,7 @@ describe('asking the kernel', () => {
     if (mac !== null) {
       expect(own.map((a) => a.mac)).toContain(mac)
       expect(mac).not.toBe(NO_MAC)
-    }
+      expect(os.networkInterfaces()[adapter ?? '']?.some((a) => a.mac === mac), 'the adapter named owns the MAC').toBe(true)
+    } else expect(adapter).toBeNull()
   })
 })
