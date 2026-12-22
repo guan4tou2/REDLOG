@@ -327,6 +327,22 @@ describe('the MAC that is watched is the default route\'s adapter', () => {
     expect(events).toEqual([{ primaryMac: { from: '02:00:00:00:00:aa', to: '02:00:00:00:00:bb' } }])
   })
 
+  // Docking moves the route to the dock's Ethernet, which has its own address.
+  // The address that is watched changes, and nothing was randomized.
+  it('a route that moves to another adapter says so, with both names', async () => {
+    setPlatform('linux')
+    const docked = (): typeof h.ifaces => ({ ...laptop('02:00:00:00:00:aa'), 'Ethernet 3': up('192.168.1.30', '02:00:00:00:00:e3') })
+    h.ifaces = docked()
+    route.routed = WIFI
+    await start()
+    route.routed = '192.168.1.30'
+    await polls(1)
+    expect(events).toEqual([{
+      primaryMac: { from: '02:00:00:00:00:aa', to: '02:00:00:00:00:e3' },
+      primaryAdapter: { from: 'Wi-Fi', to: 'Ethernet 3' }
+    }])
+  })
+
   it('an adapter that is not on the route coming and going is not a MAC change', async () => {
     setPlatform('linux')
     h.ifaces = laptop('02:00:00:00:00:aa')

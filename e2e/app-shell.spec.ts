@@ -192,7 +192,7 @@ test.describe.serial('view-reachability', () => {
     await expect(header.getByRole('heading', { level: 1 })).toHaveText('Evidence')
     // Screenshots are counted over the project; loot has no second number.
     await expect(page.getByTestId('tab-count-screenshots')).toBeVisible()
-    await expect(header.getByRole('tab')).toHaveCount(2)
+    await expect(header.getByRole('tab')).toHaveCount(3)
     await expect(page.getByTestId('tab-count-loot')).toHaveCount(0)
     await page.locator('[data-view-btn="loot"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'loot')
@@ -200,6 +200,11 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('loot-disclaimer')).toContainText('does not mean a credential is valid')
     await page.locator('[data-view-btn="screenshots"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
+    // The overview is a tab too: the way back is in the same row (#138 S3).
+    await page.locator('[data-view-btn="evidence"][role="tab"]').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
+    await expect(header.getByRole('tab', { selected: true })).toHaveAttribute('data-view-btn', 'evidence')
+    await expect(page.getByTestId('evidence-standing')).toBeVisible()
   })
 
   test('the terminal opens on its tab strip, with no page header or status row, and the tab carries the pane\'s state', async () => {

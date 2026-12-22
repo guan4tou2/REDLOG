@@ -137,7 +137,7 @@ export interface IPProducerState {
   error: string | null
   settling: boolean
   stale: boolean            // last check errored — verdict should decay to unknown
-  link: { type: 'wifi' | 'wired' | 'unknown'; name: string }
+  link: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string }
 }
 
 export class IPSignalProducer {

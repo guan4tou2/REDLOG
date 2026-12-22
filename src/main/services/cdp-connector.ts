@@ -1,5 +1,4 @@
 import http from 'http'
-import WebSocket from 'ws'
 import { ingestEvent } from '../../core/ingest'
 import { eventBus } from '../../core/event-bus'
 import { noteDbError } from '../../core/capture-health'
@@ -8,30 +7,43 @@ import { isVerifyUrl } from '../../core/http-verify'
 import type { ProjectIdentity } from '../../core/project-runtime'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CDP connector — v0.6.92 W-project browser producer
+// CDP connector — the capture browser's navigation and console
 //
-// Two capture surfaces layered on the same underlying Chrome DevTools Protocol
-// endpoint (port 9222 by default):
+// The capture browser is driven over `--remote-debugging-pipe` (#99): Chrome
+// reads protocol messages on its fd 3 and writes them on fd 4, NUL-separated.
+// It used to open `--remote-debugging-port=9222` instead, which is a TCP port
+// with no authentication — any local program could list the tabs of a profile
+// logged in to the target and trusting RedLog's CA, run script in them and
+// read their cookies. And because the port was fixed, a second Chrome already
+// on 9222 made RedLog's launch go on as if it worked while this connector
+// recorded *that* browser's navigation and console into the engagement. A
+// pipe has no address: nothing else can find it, and it can only be the
+// browser RedLog started.
 //
-//   1. Tab-list HTTP poll  (unchanged from earlier releases)
-//      Cheap 3s poll against `/json`; emits `http_navigation` events when a
-//      tab's URL changes.
+// One browser-level session carries both capture surfaces:
 //
-//   2. Per-tab WebSocket   (new in v0.6.92)
-//      For each open page tab we open a WebSocket to its
-//      `webSocketDebuggerUrl` and subscribe to Runtime + Log events. That
-//      surfaces the same console the operator would see in DevTools —
-//      `console.error`, `console.warn`, uncaught exceptions with stack
-//      traces, and browser log entries (network warnings, deprecation
-//      notices) — as `agent_type='browser'` events on the Timeline.
+//   1. Navigation   Target.setDiscoverTargets reports every page target and
+//      each change to it; a page whose URL changed is an `http_navigation`.
 //
-// The WS lifecycle is driven by the poll: each cycle we compare `currentIds`
-// against `wsByTabId`, opening for new tabs and closing sockets whose tabs
-// disappeared. Skips noisy URLs (chrome://, about:blank) so we don't spam the
-// timeline with startup pages. Uses `chrome-extension://` scheme skip too —
-// the DevTools attaches to extension backgrounds and we don't want their
-// noise in a red-team log.
+//   2. Console      each page with a real URL is attached (flat sessions) and
+//      Runtime + Log are enabled on it: console.*, uncaught exceptions with
+//      stack traces, and the browser's own log entries arrive as
+//      `agent_type='browser'` events on the Timeline.
+//
+// Skips noisy URLs (chrome://, about:blank, extension pages) so startup pages
+// and extension backgrounds stay out of a red-team log.
+//
+// `cdpPort` is now only for reading a Chrome the operator started themselves
+// with a debugging port (Settings ▸ Browser, for the mark form). RedLog never
+// opens that port.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** The capture browser's protocol pipe: RedLog writes to `input` (Chrome's
+ *  fd 3) and reads from `output` (its fd 4). */
+export interface CdpPipe {
+  input: NodeJS.WritableStream
+  output: NodeJS.ReadableStream
+}
 
 interface BrowserTab {
   id: string
@@ -56,20 +68,13 @@ interface BrowserContext {
 let cdpPort = 9222
 let lastContext: BrowserContext = { url: null, title: null, connected: false, port: cdpPort }
 
-// Per-tab last-seen URL so we only emit an event when navigation actually
-// changed. Chrome DevTools' /json endpoint is polled — no WebSocket subscription
-// keeps the HTTP-poll dependency footprint at zero (using core http only).
-const lastTabUrls = new Map<string, string>()
-let pollTimer: ReturnType<typeof setInterval> | null = null
 // The open's identity, held by reference and read when writing: an operator
 // changed in Settings while the browser is open is the one recorded.
 let identity: Readonly<ProjectIdentity> | null = null
 
-// Open WebSocket sessions keyed by tab id. Each carries the tab URL at the
-// time of open so we can attach `url`/`host` to console events without asking
-// CDP again. Values are torn down on tab close (see reconcileWebSockets).
+// What a page's console events are attributed to. Kept current as the tab
+// navigates, so events carry the page they came from.
 interface TabSession {
-  ws: WebSocket
   url: string
   host: string
   // Console-event dedup ring: [signature, first-seen-ms]. React dev-mode
@@ -77,9 +82,38 @@ interface TabSession {
   // (level, message, source, line) within 500ms.
   recentEvents: Map<string, number>
 }
-const wsByTabId = new Map<string, TabSession>()
-// Per-session request id counter for CDP JSON-RPC calls.
-let cdpMsgId = 1
+
+interface PageTarget {
+  title: string
+  /** The last URL seen, noisy or not; undefined until the first sighting. */
+  lastUrl: string | undefined
+  /** The flat session attached for its console, once attached. */
+  sessionId: string | null
+  attaching: boolean
+  tab: TabSession
+  /** A navigation waiting for its page title (see NAV_SETTLE_MS). */
+  pendingNav: { url: string; prev: string | undefined; timer: ReturnType<typeof setTimeout> } | null
+}
+
+interface CdpMessage {
+  id?: number
+  method?: string
+  params?: Record<string, unknown>
+  result?: Record<string, unknown>
+  error?: unknown
+  sessionId?: string
+}
+
+interface PipeSession {
+  pipe: CdpPipe
+  onData: (chunk: Buffer | string) => void
+  buffer: Buffer
+  nextId: number
+  pending: Map<number, (msg: CdpMessage | null) => void>
+  targets: Map<string, PageTarget>
+  bySession: Map<string, string>
+}
+let session: PipeSession | null = null
 
 // Max string sizes for browser events. Console spam can dump 200 KB per
 // message; a 2 KB truncated message + 100-line stack still tells the operator
@@ -87,6 +121,11 @@ let cdpMsgId = 1
 const MAX_MSG_BYTES = 2048
 const MAX_STACK_LINES = 100
 const DEDUP_WINDOW_MS = 500
+/** A navigation is reported with the page's title. Chrome sends the new URL
+ *  first and the title in a later change, so the report waits this long for
+ *  it — the old 3 s poll picked the title up by accident of its cadence. */
+const NAV_SETTLE_MS = 500
+const CALL_TIMEOUT_MS = 5000
 
 // URLs that would just be noise on the timeline. blank/new-tab, in-browser
 // settings, dev-tools protocol pages, and the tab-created placeholder.
@@ -99,173 +138,201 @@ function isNoisyUrl(u: string): boolean {
   return /^(chrome|edge|brave|about|devtools|view-source|chrome-extension):/i.test(u)
 }
 
-/** Open `url` in a new tab of the running RedLog browser. Chrome's DevTools
- *  HTTP endpoint takes PUT for /json/new since 111; GET is refused. */
-export function openBrowserTab(url: string, timeout = 2000): Promise<boolean> {
+/** Send one protocol command; resolves with the reply, or null when the pipe
+ *  is gone or the browser does not answer. */
+function call(s: PipeSession, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<CdpMessage | null> {
   return new Promise((resolve) => {
-    const req = http.request(`http://127.0.0.1:${cdpPort}/json/new?${url}`, { method: 'PUT', timeout }, (res) => {
-      res.resume()
-      resolve((res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300)
-    })
-    req.on('error', () => resolve(false))
-    req.on('timeout', () => { req.destroy(); resolve(false) })
-    req.end()
+    const id = s.nextId++
+    const timer = setTimeout(() => { s.pending.delete(id); resolve(null) }, CALL_TIMEOUT_MS)
+    s.pending.set(id, (msg) => { clearTimeout(timer); resolve(msg) })
+    try {
+      s.pipe.input.write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0')
+    } catch {
+      s.pending.delete(id); clearTimeout(timer); resolve(null)
+    }
   })
 }
 
+/** Open `url` in a new tab of the running RedLog browser. */
+export async function openBrowserTab(url: string): Promise<boolean> {
+  const s = session
+  if (!s) return false
+  const reply = await call(s, 'Target.createTarget', { url })
+  return typeof reply?.result?.targetId === 'string'
+}
+
+/** The port of a Chrome the operator started with a debugging port, read by
+ *  the mark form when RedLog's own browser is not open. */
 export function setCdpPort(port: number): void {
   cdpPort = port
 }
 
-export function configureCdpMonitor(opts: { identity?: Readonly<ProjectIdentity>; enabled?: boolean }): void {
+export function configureCdpMonitor(opts: { identity?: Readonly<ProjectIdentity>; enabled?: boolean; pipe?: CdpPipe | null }): void {
   if (opts.identity !== undefined) identity = opts.identity
-  if (opts.enabled) startCdpMonitor()
+  if (opts.enabled) startCdpMonitor(opts.pipe ?? null)
   else if (opts.enabled === false) stopCdpMonitor()
 }
 
-export function startCdpMonitor(): void {
-  if (pollTimer) return
-  // 3s cadence — fast enough to catch a click-through page load, slow enough to
-  // stay negligible against CDP's HTTP endpoint. If no browser is running the
-  // poll fails silently.
-  pollTimer = setInterval(pollNavigations, 3000)
+/** Start reading the capture browser's pipe. Event-driven: no timer, and
+ *  nothing at all without a browser to read. */
+export function startCdpMonitor(pipe: CdpPipe | null = null): void {
+  if (session || !pipe) return
+  const s: PipeSession = {
+    pipe,
+    onData: (chunk) => {
+      s.buffer = Buffer.concat([s.buffer, typeof chunk === 'string' ? Buffer.from(chunk) : chunk])
+      let end: number
+      while ((end = s.buffer.indexOf(0)) >= 0) {
+        const raw = s.buffer.subarray(0, end).toString('utf8')
+        s.buffer = s.buffer.subarray(end + 1)
+        let msg: CdpMessage
+        try { msg = JSON.parse(raw) } catch { continue }
+        onMessage(s, msg)
+      }
+    },
+    buffer: Buffer.alloc(0),
+    nextId: 1,
+    pending: new Map(),
+    targets: new Map(),
+    bySession: new Map()
+  }
+  session = s
+  pipe.output.on('data', s.onData)
+  // A browser that exits closes the pipe; a write after that must not throw
+  // out of the stream. onBrowserExit stops the monitor.
+  pipe.input.on('error', () => { /* the browser is gone */ })
+  void call(s, 'Target.setDiscoverTargets', { discover: true })
 }
 
 export function stopCdpMonitor(): void {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-  lastTabUrls.clear()
-  closeAllTabSockets()
-  // A poll already waiting on /json resumes after this. Without an identity
-  // it returns before writing or opening tab sockets; kept, it wrote the
-  // closed project's navigation into the next one. Every launch configures
-  // the identity again.
+  const s = session
+  session = null
+  if (s) {
+    s.pipe.output.removeListener('data', s.onData)
+    // A navigation already seen belongs to this project: report it now,
+    // while the identity it happened under is still set.
+    for (const [id, t] of s.targets) flushNavigation(id, t)
+    for (const resolve of s.pending.values()) resolve(null)
+    s.pending.clear()
+  }
+  // A reply already in flight resumes after this. Without an identity it
+  // writes nothing; kept, it wrote the closed project's navigation into the
+  // next one. Every launch configures the identity again.
   identity = null
 }
 
-function closeAllTabSockets(): void {
-  for (const [, sess] of wsByTabId) {
-    try { sess.ws.close() } catch { /* already closing */ }
-  }
-  wsByTabId.clear()
-}
-
-async function pollNavigations(): Promise<void> {
-  // Ambient CDP navigation capture — skip while paused (aligns with
-  // screenshot ambient gating). Matches the pause semantics
-  // an operator expects when clicking "pause recording".
-  if (eventBus.paused) return
-  let tabs: BrowserTab[]
-  try { tabs = await fetchJson<BrowserTab[]>(`http://127.0.0.1:${cdpPort}/json`) } catch { return }
-  const ids = identity
-  if (!ids?.operatorId || !ids.engagementId) return
-  const currentIds = new Set<string>()
-  for (const tab of tabs) {
-    if (tab.type !== 'page') continue
-    currentIds.add(tab.id)
-    const url = tab.url || ''
-    if (isNoisyUrl(url)) { lastTabUrls.set(tab.id, url); continue }
-    const prev = lastTabUrls.get(tab.id)
-    if (prev === url) continue
-    lastTabUrls.set(tab.id, url)
-    // First sighting of a tab (no prev) with a real URL — treat as a navigation
-    // too, since RedLog needs the entry point in the log. Suppress the trivial
-    // case of a tab that was already at a noisy URL when we first saw it.
-    try {
-      const targetHost = safeHost(url)
-      const detectedTarget = targetHost ? extractTargetWithProvenance(url).host : undefined
-      const ev = ingestEvent('http_navigation', {
-        subtype: 'navigation',
-        url,
-        prev_url: prev ?? null,
-        title: tab.title || '',
-        host: targetHost,
-        tab_id: tab.id,
-        mitre_ttp: 'T1071.001',  // Application Layer Protocol: Web Protocols
-        description: `→ ${targetHost || url.slice(0, 80)}`
-      }, {
-        engagementId: ids.engagementId, operatorId: ids.operatorId,
-        targetId: detectedTarget ?? undefined
-      })
-    } catch (e) {
-      // additive; never break polling — but surface the error to capture-health
-      // so a persistently-failing CDP capture path stops being invisible.
-      noteDbError('cdp-navigation', e)
-    }
-  }
-  // Reconcile WebSocket subscriptions against current tabs.
-  reconcileWebSockets(tabs, currentIds)
-  // Forget closed tabs so their id can be reused without spuriously suppressing.
-  for (const id of lastTabUrls.keys()) if (!currentIds.has(id)) lastTabUrls.delete(id)
-}
-
-function reconcileWebSockets(tabs: BrowserTab[], currentIds: Set<string>): void {
-  // Close sockets for tabs that vanished.
-  for (const [tabId, sess] of wsByTabId) {
-    if (!currentIds.has(tabId)) {
-      try { sess.ws.close() } catch { /* */ }
-      wsByTabId.delete(tabId)
-    }
-  }
-  // Open sockets for new tabs (page type only, real URL, has debugger URL).
-  for (const tab of tabs) {
-    if (tab.type !== 'page') continue
-    if (isNoisyUrl(tab.url)) continue
-    if (!tab.webSocketDebuggerUrl) continue
-    if (wsByTabId.has(tab.id)) {
-      // URL might have changed since we opened — refresh cached url/host so
-      // events attribute correctly. No need to reopen the socket.
-      const sess = wsByTabId.get(tab.id)!
-      if (sess.url !== tab.url) {
-        sess.url = tab.url
-        sess.host = safeHost(tab.url) || ''
-      }
-      continue
-    }
-    openTabWebSocket(tab)
-  }
-}
-
-function openTabWebSocket(tab: BrowserTab): void {
-  if (!tab.webSocketDebuggerUrl) return
-  let ws: WebSocket
-  try {
-    ws = new WebSocket(tab.webSocketDebuggerUrl, { perMessageDeflate: false })
-  } catch {
+function onMessage(s: PipeSession, msg: CdpMessage): void {
+  if (s !== session) return
+  if (typeof msg.id === 'number') {
+    const resolve = s.pending.get(msg.id)
+    if (resolve) { s.pending.delete(msg.id); resolve(msg) }
     return
   }
-  const sess: TabSession = {
-    ws,
-    url: tab.url || '',
-    host: safeHost(tab.url) || '',
-    recentEvents: new Map()
-  }
-  wsByTabId.set(tab.id, sess)
-
-  ws.on('open', () => {
-    // Enable Runtime + Log domains so we get console.* + uncaught exceptions
-    // + browser log entries. Two calls, we don't care about responses beyond
-    // the fact that they arrive (protocol errors get logged via 'error').
-    try {
-      ws.send(JSON.stringify({ id: cdpMsgId++, method: 'Runtime.enable' }))
-      ws.send(JSON.stringify({ id: cdpMsgId++, method: 'Log.enable' }))
-    } catch { /* socket may have closed already */ }
-  })
-
-  ws.on('message', (raw) => {
+  if (!msg.method) return
+  const params = msg.params ?? {}
+  if (msg.sessionId) {
+    const targetId = s.bySession.get(msg.sessionId)
+    const target = targetId ? s.targets.get(targetId) : undefined
+    if (!targetId || !target) return
     if (eventBus.paused) return
-    let msg: { method?: string; params?: Record<string, unknown> }
-    try { msg = JSON.parse(String(raw)) } catch { return }
-    if (!msg.method) return
-    handleCdpEvent(tab.id, sess, msg.method, msg.params ?? {})
-  })
+    handleCdpEvent(targetId, target.tab, msg.method, params)
+    return
+  }
+  switch (msg.method) {
+    case 'Target.targetCreated':
+    case 'Target.targetInfoChanged':
+      onTargetInfo(s, params.targetInfo as TargetInfo | undefined)
+      return
+    case 'Target.targetDestroyed': {
+      const id = String(params.targetId ?? '')
+      const t = s.targets.get(id)
+      if (!t) return
+      flushNavigation(id, t)
+      if (t.sessionId) s.bySession.delete(t.sessionId)
+      s.targets.delete(id)
+      return
+    }
+    case 'Target.detachedFromTarget': {
+      const sid = String(params.sessionId ?? '')
+      const id = s.bySession.get(sid)
+      s.bySession.delete(sid)
+      const t = id ? s.targets.get(id) : undefined
+      if (t) t.sessionId = null
+      return
+    }
+  }
+}
 
-  ws.on('close', () => { wsByTabId.delete(tab.id) })
-  ws.on('error', () => {
-    // Chrome routinely resets sockets when a tab navigates cross-origin —
-    // the poll will re-open on the next cycle. Don't spam the DB error path.
-    try { ws.close() } catch { /* */ }
-    wsByTabId.delete(tab.id)
-  })
+interface TargetInfo { targetId: string; type: string; url: string; title: string }
+
+function onTargetInfo(s: PipeSession, info: TargetInfo | undefined): void {
+  if (!info || info.type !== 'page' || !info.targetId) return
+  let t = s.targets.get(info.targetId)
+  if (!t) {
+    t = { title: '', lastUrl: undefined, sessionId: null, attaching: false, tab: { url: '', host: '', recentEvents: new Map() }, pendingNav: null }
+    s.targets.set(info.targetId, t)
+  }
+  const url = info.url || ''
+  if (url !== t.lastUrl) {
+    // The previous page's navigation goes out with the previous page's title.
+    flushNavigation(info.targetId, t)
+    const prev = t.lastUrl
+    t.lastUrl = url
+    t.tab.url = url
+    t.tab.host = safeHost(url) || ''
+    // Paused: the URL is still followed, so resuming does not report a page
+    // visited while paused — but nothing is written.
+    if (!isNoisyUrl(url) && !eventBus.paused) {
+      const id = info.targetId
+      const target = t
+      target.pendingNav = { url, prev, timer: setTimeout(() => flushNavigation(id, target), NAV_SETTLE_MS) }
+    }
+  }
+  t.title = info.title || ''
+  if (!isNoisyUrl(url) && !t.sessionId && !t.attaching) void attachConsole(s, info.targetId, t)
+}
+
+async function attachConsole(s: PipeSession, targetId: string, t: PageTarget): Promise<void> {
+  t.attaching = true
+  const reply = await call(s, 'Target.attachToTarget', { targetId, flatten: true })
+  t.attaching = false
+  const sid = reply?.result?.sessionId
+  if (typeof sid !== 'string' || s !== session || !s.targets.has(targetId)) return
+  t.sessionId = sid
+  s.bySession.set(sid, targetId)
+  void call(s, 'Runtime.enable', {}, sid)
+  void call(s, 'Log.enable', {}, sid)
+}
+
+/** Report a navigation that was waiting for its title, if one is. */
+function flushNavigation(targetId: string, t: PageTarget): void {
+  const nav = t.pendingNav
+  if (!nav) return
+  clearTimeout(nav.timer)
+  t.pendingNav = null
+  const ids = identity
+  if (!ids?.operatorId || !ids.engagementId) return
+  try {
+    const targetHost = safeHost(nav.url)
+    const detectedTarget = targetHost ? extractTargetWithProvenance(nav.url).host : undefined
+    ingestEvent('http_navigation', {
+      subtype: 'navigation',
+      url: nav.url,
+      prev_url: nav.prev ?? null,
+      title: t.lastUrl === nav.url ? t.title : '',
+      host: targetHost,
+      tab_id: targetId,
+      mitre_ttp: 'T1071.001',  // Application Layer Protocol: Web Protocols
+      description: `→ ${targetHost || nav.url.slice(0, 80)}`
+    }, {
+      engagementId: ids.engagementId, operatorId: ids.operatorId,
+      targetId: detectedTarget ?? undefined
+    })
+  } catch (e) {
+    // additive; never break capture — but surface the error to capture-health
+    // so a persistently-failing CDP capture path stops being invisible.
+    noteDbError('cdp-navigation', e)
+  }
 }
 
 function handleCdpEvent(
@@ -429,6 +496,18 @@ function fetchJson<T>(url: string, timeout = 2000): Promise<T> {
 }
 
 export async function getActiveBrowserTab(): Promise<BrowserContext> {
+  // RedLog's own browser, when it is open: its current page, over the pipe.
+  const s = session
+  if (s) {
+    const page = [...s.targets.values()].find((t) => !isNoisyUrl(t.lastUrl ?? '')) ?? [...s.targets.values()][0]
+    lastContext = { url: page?.lastUrl ?? null, title: page?.title ?? null, connected: true, port: cdpPort }
+    return lastContext
+  }
+  // Otherwise a Chrome the operator started with a debugging port, if any.
+  if (cdpPort <= 0) {
+    lastContext = { url: null, title: null, connected: false, port: cdpPort }
+    return lastContext
+  }
   try {
     const tabs = await fetchJson<BrowserTab[]>(`http://127.0.0.1:${cdpPort}/json`)
     const page = tabs.find((t) => t.type === 'page')

@@ -137,6 +137,14 @@ function Conflict({ problem, cardId, t }: {
   )
 }
 
+/** zsh and bash are the shells that record a PTY command; Windows has neither
+ *  in its own hook, so there the line names the built-in terminal instead. */
+function ptyCapture(t: T): string {
+  return (window.redlog as Partial<Window['redlog']> | undefined)?.platform === 'win32'
+    ? t('toolCard.capture.ptyWindows')
+    : t('toolCard.capture.pty', { commandOnly: t('toolCard.capture.native') })
+}
+
 function ToolCard({ profile, entries, problems, snapshot, loading, t }: {
   profile: TerminalProfile
   entries: PolicyEntry[]
@@ -172,7 +180,7 @@ function ToolCard({ profile, entries, problems, snapshot, loading, t }: {
         </Row>
         <Row label={t('toolCard.capture')} testId={`tool-card-capture-${id}`}>
           {modes.map((m) => (
-            <p key={m}>{modes.length > 1 && `${t(`toolCard.mode.${m}`)}: `}{m === 'pty' ? t('toolCard.capture.pty', { commandOnly: t('toolCard.capture.native') }) : t(`toolCard.capture.${m}`)}</p>
+            <p key={m}>{modes.length > 1 && `${t(`toolCard.mode.${m}`)}: `}{m === 'pty' ? ptyCapture(t) : t(`toolCard.capture.${m}`)}</p>
           ))}
         </Row>
         {modes.includes('pty') && (

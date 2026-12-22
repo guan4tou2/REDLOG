@@ -24,6 +24,10 @@ The rules below are additional and apply to every agent working in this repo.
   spec. A finished audit is closed or deleted, not kept as a standing document.
 - If the standard and the code disagree, report the difference; do not decide on
   your own that either one is right.
+- A dated audit note inside `UIUX-STANDARD.md` records that day, not the code
+  now. Check it against the current code before citing it or opening an issue
+  from it. A note there that the terminal font shortcuts were unbound outlived
+  the fix and was filed as a new defect.
 
 ## UI: let the layout explain
 

@@ -68,7 +68,7 @@ import {
   getCastPosition, listTerminals, countProxiedTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
-import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, type QuitText } from './quit-guard'
+import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
@@ -78,6 +78,8 @@ import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
+import { isInternalWslDistro } from '../core/shell-catalog'
+import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
@@ -94,7 +96,7 @@ import { setTailerContributionSink, type TailerLike } from '../core/plugins/tail
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit } from './services/browser-launcher'
+import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
@@ -665,7 +667,7 @@ function getActivePivots(): ActivePivot[] {
 // Active network link (Wi-Fi SSID / wired), read from local system tools. Cached
 // and refreshed on a timer so the (blocking-ish) shell-outs never sit on the IP
 // broadcast path; the last-known value rides along with every ip:status.
-let currentLink: { type: 'wifi' | 'wired' | 'unknown'; name: string } = { type: 'unknown', name: '' }
+let currentLink: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string } = { type: 'unknown', name: '' }
 // What detectLink read, before network.showWifiName decides whether the SSID
 // may reach a surface. Kept so turning the setting off applies at once.
 let detectedLink: NetworkLink = { type: 'unknown', name: '' }
@@ -691,8 +693,13 @@ function startLinkMonitor(): void {
   const refresh = (): void => {
     detectLink()
       .then((l) => {
+        const shown = currentLink
         detectedLink = l
         publishLink()
+        // The link reaches the HUD and the IP card inside ip:status. A link
+        // read after a status went out would otherwise wait for the next IP
+        // check, up to a minute, with no network named beside the address.
+        if (shown.type !== currentLink.type || shown.name !== currentLink.name) broadcastIPStatus(alertRuntime.ipStatus())
       })
       .catch(() => {})
   }
@@ -1058,7 +1065,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
         const ev = insertEvent('system', {
           subtype: 'opsec_state_changed',
           changed: delta,
-          current: { vpnInterfaces: current.vpnInterfaces, primaryMac: current.primaryMac, hostname: current.hostname, dnsServers: current.dnsServers },
+          current: { vpnInterfaces: current.vpnInterfaces, primaryMac: current.primaryMac, primaryAdapter: current.primaryAdapter, hostname: current.hostname, dnsServers: current.dnsServers },
           description: describeOpsecDelta(delta)
         }, opening)
         if (ev) eventBus.publish(ev)
@@ -1355,7 +1362,10 @@ if (testHooks.e2e) {
 const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
-    .then((wsl) => debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none'))
+    .then((wsl) => {
+      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+    })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
 }
@@ -1491,6 +1501,13 @@ app.whenReady().then(() => {
     visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
+  // Read here, ahead of the renderer, so a focused terminal cannot take it.
+  // app.quit() goes through before-quit, which asks when something is live.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (!isQuitChord(input, process.platform)) return
+    event.preventDefault()
+    app.quit()
+  })
   if (savedState?.isMaximized) mainWindow.maximize()
 
   setTerminalWindow(mainWindow)
@@ -1761,7 +1778,11 @@ app.whenReady().then(() => {
   ipcMain.handle('httpCapture:status', httpCaptureStatus)
   ipcMain.handle('httpCapture:start', () => {
     const status = startManagedHttpCapture()
-    debugLog('httpCapture', 'start', `state=${(status as { state?: string }).state ?? '?'}`)
+    const state = (status as { state?: string }).state
+    debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
+    // mitmdump was found, so a "not installed" the dashboard still holds from
+    // an earlier probe is wrong now: read the hooks again (#97).
+    if (state !== 'unavailable') { invalidateHooksCache(); invalidateHooksDetectCache() }
     return status
   })
   // The panes opened while routing was on keep a proxy URL in their
@@ -1811,16 +1832,19 @@ app.whenReady().then(() => {
     const result = launchBrowser(browserCfg, projectDir, { trustSpki })
 
     if (result.ok) {
-      setCdpPort(browserCfg.cdpPort)
-      // Start polling the browser for URL changes so every navigation lands in
-      // the timeline as an http_navigation event. Silent no-op once the browser
-      // exits — the poll fails, no event fires.
-      configureCdpMonitor({ identity: open, enabled: true })
+      // Read the browser over its pipe so every navigation lands in the
+      // timeline as an http_navigation event, and its console as browser rows.
+      const pipe = browserPipe()
+      configureCdpMonitor({ identity: open, enabled: true, pipe })
       const event = insertEvent('system', {
         subtype: 'browser_launched',
         binary: result.binary,
         proxy: browserCfg.proxy || null,
-        cdpPort: browserCfg.cdpPort,
+        // #99: how RedLog reads this browser. There is no debugging port, and
+        // with `cdpPort: 0` there is no pipe either -- so say which. A pipe that
+        // was opened but never answers (Chrome and Edge on the operator's own
+        // profile) still reads 'pipe' here; telling those apart needs a reply.
+        cdpTransport: pipe ? 'pipe' : 'none',
         isolatedProfile: browserCfg.isolateProfile,
         pid: result.pid
       }, open)
@@ -1839,7 +1863,18 @@ app.whenReady().then(() => {
   })
 
   // --- CDP ---
-  ipcMain.handle('cdp:getTab', () => getActiveBrowserTab())
+  // The mark form reads a Chrome the operator started with a debugging port
+  // only on the port the project's settings name, read on every call: 0 keeps
+  // RedLog off any port it did not open, and a changed port applies without
+  // a press of "Test connection" first. Taken from the config applied to the
+  // open project, not the file. No project open, no port.
+  function configuredCdpPort(): number {
+    const open = projectRuntime.current()
+    const applied = configApplier.applied()
+    if (!open || !applied || applied.generation !== open.generation) return 0
+    return { ...DEFAULT_BROWSER, ...(applied.input.config.browser ?? {}) }.cdpPort
+  }
+  ipcMain.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
   ipcMain.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
 
   // --- Config Profile Export/Import ---
@@ -1999,7 +2034,9 @@ app.whenReady().then(() => {
   })
 
   // --- WSL ---
-  ipcMain.handle('wsl:listDistros', () => listWslDistros())
+  // What Settings and first run show: not Docker Desktop's plumbing (#101).
+  // The full list stays in wsl-manager, where removal walks every distro.
+  ipcMain.handle('wsl:listDistros', async () => (await listWslDistros()).filter((d) => !isInternalWslDistro(d.name)))
   ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
   ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
     wslInstallHook(distro, shell as 'bash' | 'zsh'))
@@ -2098,6 +2135,8 @@ app.whenReady().then(() => {
     if (parsed) quitText = parsed
   })
   ipcMain.on('app:setTrayText', (_e, raw: unknown) => { setTrayText(tray, raw) })
+  // The palette's "Quit RedLog": the same quit as the tray's, confirmation included.
+  ipcMain.on('app:quit', () => { app.quit() })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Renderer needs a way to open a URL in the operator's real browser (marks
@@ -2154,7 +2193,8 @@ function currentQuitImpact(): ReturnType<typeof quitImpact> {
     terminals: listTerminals().length,
     proxyState: managedHttpProxy.status().state,
     project: projectRuntime.project()?.name ?? null,
-    externalLastEventAt: externalShellLastEventAt()
+    externalLastEventAt: externalShellLastEventAt(),
+    browserRunning: isBrowserRunning()
   })
 }
 setUpdateImpactProvider(currentQuitImpact)

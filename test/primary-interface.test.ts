@@ -73,55 +73,55 @@ afterEach(() => {
 describe('the interface the default route leaves through', () => {
   it('is the Wi-Fi the machine is on, not the tunnel listed first', async () => {
     route.routed = WIFI
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
   })
 
   it('is the tunnel when everything is routed into it, and the MAC stays a hardware one', async () => {
     route.routed = WIREGUARD
-    expect(await readPrimaryInterface()).toEqual({ address: WIREGUARD, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIREGUARD, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: 'wt0' })
   })
 
   it('is whichever adapter the kernel names, wherever it sits in the list', async () => {
     ifaces = { Ethernet: v4('192.168.1.11', '02:00:00:00:00:11'), ...laptop() }
     route.routed = WIFI
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
   })
 
   it('an address the interface list does not carry is not an answer', async () => {
     route.routed = '198.51.100.77'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
   })
 })
 
 describe('with no route to ask about', () => {
   it('an adapter on a network comes before a tunnel, a virtual adapter and a link-local one', async () => {
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
   })
 
   it('a tunnel comes before a hypervisor adapter; the MAC is the first hardware one', async () => {
     const { 'Wi-Fi': _gone, ...rest } = laptop()
     ifaces = rest
-    expect(await readPrimaryInterface()).toEqual({ address: TAILSCALE, mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1' })
+    expect(await readPrimaryInterface()).toEqual({ address: TAILSCALE, mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1', tunnel: 'Tailscale' })
   })
 
   it('a hypervisor adapter is still an address when it is the only one', async () => {
     ifaces = { 'VMware Network Adapter VMnet1': v4('192.168.19.1', VMNET_MAC), lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: '192.168.19.1', mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1' })
+    expect(await readPrimaryInterface()).toEqual({ address: '192.168.19.1', mac: VMNET_MAC, adapter: 'VMware Network Adapter VMnet1', tunnel: null })
   })
 
   it('a link-local address is never the internal IP; its MAC is the last resort', async () => {
     ifaces = { '乙太網路 7': v4('169.254.27.166', USB_MAC), lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: null, mac: USB_MAC, adapter: '乙太網路 7' })
+    expect(await readPrimaryInterface()).toEqual({ address: null, mac: USB_MAC, adapter: '乙太網路 7', tunnel: null })
   })
 
   it('an IPv6 address stands in when no interface has an IPv4 one, and its adapter is the one named', async () => {
     ifaces = { eth0: [...v6('fe80::1', '02:00:00:00:00:30'), ...v6('2001:db8::30', '02:00:00:00:00:30')], lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: '2001:db8::30', mac: '02:00:00:00:00:30', adapter: 'eth0' })
+    expect(await readPrimaryInterface()).toEqual({ address: '2001:db8::30', mac: '02:00:00:00:00:30', adapter: 'eth0', tunnel: null })
   })
 
   it('nothing up is nothing: no address and no MAC', async () => {
     ifaces = { lo: loopback }
-    expect(await readPrimaryInterface()).toEqual({ address: null, mac: null, adapter: null })
+    expect(await readPrimaryInterface()).toEqual({ address: null, mac: null, adapter: null, tunnel: null })
   })
 })
 
@@ -140,19 +140,19 @@ describe('asking the kernel', () => {
     await vi.advanceTimersByTimeAsync(999)
     expect(reading).toBe('pending')
     await vi.advanceTimersByTimeAsync(1)
-    expect(reading).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(reading).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
     expect(route.open).toBe(0)
   })
 
   it('a socket error is "no route", not a failure', async () => {
     route.mode = 'error'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
     expect(route.open).toBe(0)
   })
 
   it('so is a machine that will not open a socket at all', async () => {
     route.mode = 'throw'
-    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi' })
+    expect(await readPrimaryInterface()).toEqual({ address: WIFI, mac: WIFI_MAC, adapter: 'Wi-Fi', tunnel: null })
   })
 
   it('an interface list that cannot be read is thrown to the caller', async () => {

@@ -64,7 +64,10 @@ export function describeOpsecDelta(d: OpsecStateDelta): string {
     if (added.length) parts.push(`VPN up: ${added.join(', ')}`)
     if (removed.length) parts.push(`VPN down: ${removed.join(', ')}`)
   }
-  if (d.primaryMac) parts.push(`MAC ${d.primaryMac.from ?? '?'} → ${d.primaryMac.to ?? '?'}`)
+  // A route that moved to another adapter is named as that. Only the same
+  // adapter with a new address is reported as the MAC changing.
+  if (d.primaryAdapter) parts.push(`adapter ${d.primaryAdapter.from ?? '?'} → ${d.primaryAdapter.to ?? '?'}`)
+  else if (d.primaryMac) parts.push(`MAC ${d.primaryMac.from ?? '?'} → ${d.primaryMac.to ?? '?'}`)
   if (d.dns) {
     const added = d.dns.to.filter((x) => !d.dns!.from.includes(x))
     const removed = d.dns.from.filter((x) => !d.dns!.to.includes(x))

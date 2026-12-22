@@ -291,6 +291,23 @@ repository was replaced on 2026-12-09 to make that true
 - A `#number` or a commit SHA written before 2026-12-09 belongs to the old
   repository. The migration record has the table of old and new issue numbers.
 
+## What a green test has and has not run
+
+A test that passes on synthetic events or a mocked bridge has checked the code
+that handles those events. It has not checked that a real shell, PTY or proxy
+produces them.
+
+`v0.20.0-rc.2` was released before anyone had installed it. Installed on
+Windows the same day, its built-in terminal recorded 0 bytes of output for
+every PowerShell and WSL command
+(`docs/records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md` §3). No unit leg could
+have said so: the tests that drive a real PTY skip on Windows, where
+`test/capabilities.json` marks `pty` absent.
+
+So a PR says which of the two it ran: the real shell, PTY, proxy or installed
+build, and on which OS; or synthetic data and a mocked bridge. "Tests pass" on
+a change to capture means the second unless it says the first.
+
 ## Changing behaviour
 
 When a change replaces a contract rather than fixing a defect, the specs that

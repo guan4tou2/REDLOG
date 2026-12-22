@@ -2,7 +2,7 @@
 
 從 Claude Design 專案「RedLog 設計規範」取回的原稿，供不能開那個專案的人使用。
 規範本文在 [`../docs/UIUX-STANDARD.md`](../docs/UIUX-STANDARD.md)；往返記錄在
-[`../docs/design-project-sync.md`](../docs/design-project-sync.md)。
+[`../docs/archive/design-project-sync.md`](../docs/archive/design-project-sync.md)（停在 2026-09-09，已歸檔）。
 
 ## assets/
 

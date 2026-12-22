@@ -118,6 +118,8 @@ for (const shell of ['bash', 'zsh'] as const) {
     it('RedLog not reachable: nothing listens on the port the files name', async () => {
       const r = await status(await freePort())
       expect(r.out).toContain('RedLog not reachable')
+      // A project is known, so the commands are spooled: said, with what is not (#101).
+      expect(r.out).toContain('commands are kept and taken in within a minute while the project is open, their output is not')
       expect(r.out).not.toContain('recording enabled')
       expect(r.out).toContain('mode auto')
       expect(r.rc, r.out).not.toBe(0)

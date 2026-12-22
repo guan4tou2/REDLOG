@@ -5,7 +5,7 @@
 
 這份文件寫的是**接手的人需要知道、但從 diff 看不出來的事**：每個決定的理由、還開著什麼、
 以及這個 codebase 有哪些會咬人的地方。規範本身在 [`UIUX-STANDARD.md`](../UIUX-STANDARD.md)，
-設計專案往返記錄在 [`design-project-sync.md`](../design-project-sync.md)。
+設計專案往返記錄在 [`design-project-sync.md`](design-project-sync.md)。
 
 ---
 

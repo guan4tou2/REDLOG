@@ -40,7 +40,7 @@ export interface IPStatusShape {
   lastCheck: number
   error: string | null
   settling: boolean
-  link?: { type: 'wifi' | 'wired' | 'unknown'; name: string }
+  link?: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string }
 }
 
 /** Maps the richer five-verdict alert semantics onto the three-colour

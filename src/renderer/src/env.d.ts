@@ -98,7 +98,7 @@ interface IPStatus {
   ipSafety: 'safe' | 'exposed' | 'unknown'
   lastCheck: number
   error: string | null
-    link?: { type: 'wifi' | 'wired' | 'unknown'; name: string }
+    link?: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string }
 }
 
 interface RedLogEvent {
@@ -163,6 +163,7 @@ interface RedLogAPI {
     openExternal: (url: string) => Promise<{ ok: true } | { ok: false; error: string }>
     setQuitText: (text: Record<string, string>) => void
     setTrayText: (text: Record<string, string>) => void
+    quit: () => void
   }
   debug: {
     status: () => Promise<{ enabled: boolean; path: string }>

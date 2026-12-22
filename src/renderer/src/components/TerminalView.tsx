@@ -1,11 +1,11 @@
-import { RotateCw, TriangleAlert, X } from 'lucide-react'
+import { RotateCw, TriangleAlert } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
 import { useI18n } from '../i18n'
-import { takePendingCommand, onRunInTerminal } from '../lib/terminalRunner'
+import { takePendingCommand, onRunInTerminal, readyTerminalTarget, takePendingShell, onNewTerminalTab } from '../lib/terminalRunner'
 import { readClipboard, writeClipboard } from '../lib/clipboard'
 import { toast, UNDO_MS } from './Toast'
 import { castHistory, endedRecording, type CastHistory, type EndedRecording } from '../lib/terminalRecordingSummary'
@@ -156,6 +156,9 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // fills in after mount rather than blocking anything.
   const [shells, setShells] = useState<ShellOption[]>([])
   const [shellMenuOpen, setShellMenuOpen] = useState(false)
+  // WSL cannot reach RedLog live in NAT (or an unset) networking mode: its
+  // commands are handed over within a minute instead.
+  const [wslDelayed, setWslDelayed] = useState(false)
   const [preferredShell, setPreferredShell] = usePersistentState<string>(SHELL_KEY, '')
   const paneSearchRefs = useRef<Map<string, SearchAddon>>(new Map())
   // Match count for the current query, as reported by the addon. It only
@@ -196,7 +199,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // records it like any other command — which is the point, since setting
   // capture up used to be the one part of an engagement that left no trace.
   const deliver = useCallback((command: string) => {
-    const target = activeTab ?? tabs[0]?.id
+    const target = readyTerminalTarget(tabs, activeTab)
     if (!target) return false
     window.redlog.terminal.write(target, command)
     setActiveTab(target)
@@ -280,6 +283,9 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     if (didInit.current) return   // StrictMode runs this twice in dev
     didInit.current = true
     if (tabs.length > 0) return
+    // A tab Settings asked for (#100): opened beside the adopted ones, or in
+    // place of the default one.
+    const wanted = takePendingShell() ?? undefined
     // Adopt the shells that are already running before starting a new one.
     // This component keeps its tab list in local state, so navigating away and
     // back used to mount with an empty list and spawn a second pty while the
@@ -289,7 +295,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     // session they left, with its history.
     void (window.redlog.terminal.list() ?? Promise.resolve([]))
       .then((live) => {
-        if (!Array.isArray(live) || live.length === 0) { addTab(); return }
+        if (!Array.isArray(live) || live.length === 0) { addTab(wanted); return }
         setTabs(live.map((s) => ({
           id: s.id, pid: s.pid, alive: true,
           // What the pane last did, as main remembers it: the tab has no event
@@ -303,10 +309,16 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
         })))
         setActiveTab(lastActiveTabId && live.some((s) => s.id === lastActiveTabId) ? lastActiveTabId : live[0].id)
         tabCounter = Math.max(tabCounter, live.length)
+        if (wanted) addTab(wanted)
       })
-      .catch(() => addTab())
+      .catch(() => addTab(wanted))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => onNewTerminalTab(() => {
+    const shellId = takePendingShell()
+    if (shellId) addTab(shellId)
+  }), [addTab])
 
   // Remember the tab the operator is in. A mount starts with none, and that
   // must not erase what the last mount left behind.
@@ -319,6 +331,17 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
       .then((list) => { if (Array.isArray(list)) setShells(list) })
       .catch(() => { /* picker falls back to the single + button */ })
   }, [])
+
+  // Only asked when a WSL shell is listed. A failed read is "unknown" and
+  // leaves the menu as it was.
+  useEffect(() => {
+    if (!shells.some((s) => s.id.startsWith('wsl:'))) return
+    let live = true
+    void Promise.resolve(window.redlog.wsl?.getNetworkMode?.())
+      .then((mode) => { if (live) setWslDelayed(mode === 'nat' || mode === 'not-configured') })
+      .catch(() => { /* unknown: keep "hook supported" */ })
+    return () => { live = false }
+  }, [shells])
 
   // Watch shell events → update tab cwd + last exit code (audit #16). Every
   // command_end from a builtin terminal carries source + terminalId + exit +
@@ -420,11 +443,13 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
           >
             <TabState tab={tab} />
             <span data-testid="terminal-tab-name" title={tabTitle(tab, tabName(tab, tabs, fallbackName(tab)))} className={`truncate max-w-[100px] ${tab.alive ? '' : 'italic text-redlog-text-faint'}`}>{tabName(tab, tabs, fallbackName(tab))}</span>
+            {/* A warning mark, not a cross: a cross beside the tab's own close
+                × read as a second close button, and closed a tab (#102). */}
             {tab.alive && tab.lastExit !== undefined && tab.lastExit !== 0 && (
               <span
                 className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >{isFailedExit(tab.lastExit) && <X size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" />}{tab.lastExit}</span>
+              >{isFailedExit(tab.lastExit) && <TriangleAlert size={12} strokeWidth={1.5} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
@@ -499,6 +524,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                     <button
                       key={sh.id}
                       role="menuitem"
+                      title={wslDelayed && sh.id.startsWith('wsl:') ? t('settings.wsl.natFix') : undefined}
                       onClick={() => {
                         setPreferredShell(sh.id)
                         setShellMenuOpen(false)
@@ -512,6 +538,8 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
                         ? <span className="shrink-0 text-xs text-amber-400">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
+                        : wslDelayed && sh.id.startsWith('wsl:')
+                        ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-amber-400">{t('terminal.wslDelayed')}</span>
                         : <span data-testid="terminal-shell-hooked" className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.hookSupported')}</span>}
                     </button>
                   ))}

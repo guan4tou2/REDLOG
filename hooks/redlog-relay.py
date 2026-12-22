@@ -1911,9 +1911,11 @@ def split_command_line(line):
 
 
 def walk_wrappers(argv, policy):
+    operands = policy.get("wrapperOperands", {})
     i = 0
     while i < len(argv):
-        wrapper = policy["wrappers"].get(basename(argv[i]))
+        name = basename(argv[i])
+        wrapper = policy["wrappers"].get(name)
         if wrapper is None:
             break
         i += 1
@@ -1929,6 +1931,8 @@ def walk_wrappers(argv, policy):
                 i += 1
                 continue
             break
+        # `timeout 30 nc`: the duration is the wrapper's, not the command.
+        i += operands.get(name, 0)
     return i
 
 
@@ -1980,6 +1984,7 @@ def build_policy(shipped, overlay, contributed=None):
         "repl": shipped.get("repl", []),
         "replScriptFlags": shipped.get("replScriptFlags", []),
         "wrappers": shipped.get("wrappers", {}),
+        "wrapperOperands": shipped.get("wrapperOperands", {}),
     }
     policy.update(compile_policy(overlay, shipped, contributed))
     return policy

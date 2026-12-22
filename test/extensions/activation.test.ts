@@ -11,8 +11,10 @@
 //        capture browser (Spec 019, owner decision D7). These pins keep a project
 //        open from growing a start again.
 //
-//   #19 CDP poll timer     NOT BROKEN AT PROJECT OPEN, today. The timer is
-//        registered by `configureCdpMonitor({ enabled: true })`, and index.ts
+//   #19 CDP poll timer     GONE (#99): the capture browser is read over its
+//        pipe, event by event, so the monitor has no timer at all. What is
+//        still pinned is where it starts. It is
+//        started by `configureCdpMonitor({ enabled: true })`, and index.ts
 //        calls that in exactly one place, launching the capture browser. A new
 //        project registers none; `onBrowserExit` and `browser:stop` clear it.
 //        The 13 号 report's "keeps polling after the browser exits" was fixed
@@ -57,11 +59,11 @@ describe('#19 CDP poll timer: what registers it today', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('starting it registers one 3 s timer, and stopping removes it', () => {
+  it('starting it registers no timer: without a browser pipe it does nothing, with one it waits for events', () => {
     vi.useFakeTimers()
     startCdpMonitor()
-    startCdpMonitor()
-    expect(vi.getTimerCount()).toBe(1)
+    startCdpMonitor(null)
+    expect(vi.getTimerCount()).toBe(0)
     stopCdpMonitor()
     expect(vi.getTimerCount()).toBe(0)
   })
