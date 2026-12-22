@@ -19,7 +19,7 @@ import { flushPendingSaves } from '../lib/pendingSaves'
 import { confirmLeaveProject } from '../lib/leaveProject'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
-import { MOD } from '../lib/platform'
+import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 
 // ⌘K — the jumper.
@@ -267,6 +267,8 @@ export function CommandPalette({
       hint: `${MOD}.`,
       run: () => { void toggleRecordingWithFeedback(t) }
     })
+
+    add({ id: 'action:quit', kind: 'action', label: t('palette.quit'), hint: isMac ? '⌘Q' : 'Ctrl+Shift+Q', run: () => { window.redlog.app.quit() } })
 
     // At large scales the automatic density is already tight. Toggle what
     // the window actually displays, even when storage is unavailable.

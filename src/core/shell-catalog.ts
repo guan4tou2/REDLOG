@@ -49,6 +49,13 @@ const WINDOWS_BASH_PATHS = [
 
 const INTERNAL_WSL_DISTROS = new Set(['docker-desktop', 'docker-desktop-data'])
 
+/** Docker Desktop's plumbing, registered as WSL distros: not a shell anyone
+ *  works in. Left out of the terminal picker and of every distro list the
+ *  operator is shown (#101). */
+export function isInternalWslDistro(name: string): boolean {
+  return INTERNAL_WSL_DISTROS.has(name.toLowerCase())
+}
+
 const POSIX_SHELL_PATHS = ['/bin/zsh', '/bin/bash', '/usr/bin/zsh', '/usr/bin/bash', '/bin/sh']
 
 export function isHookable(flavour: ShellFlavour): boolean {
@@ -90,7 +97,7 @@ export function buildShellCatalog(probe: ShellProbe): ShellOption[] {
       // prompt with no rc file and no commands to record — and listing them
       // buries the real distros. Seen on this machine: Ubuntu-26.04,
       // docker-desktop, kali-linux.
-      if (INTERNAL_WSL_DISTROS.has(distro.toLowerCase())) continue
+      if (isInternalWslDistro(distro)) continue
       push({
         id: `wsl:${distro}`,
         label: `WSL · ${distro} · Bash`,

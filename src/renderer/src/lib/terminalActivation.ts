@@ -91,13 +91,15 @@ interface DetectedHook {
  *
  *  Derived from `hooks.detect()`, never invented: an id the backend does not
  *  report is left out (there is nothing to install), and `available` is the
- *  same answer Settings' hook list shows. Windows PowerShell is first on
- *  win32 — it is what an unconfigured install lands on — and zsh first on
+ *  same answer Settings' hook list shows. Windows PowerShell is the only one
+ *  on win32 — it is what an unconfigured install lands on — and zsh first on
  *  POSIX. WSL is deliberately absent: it is an environment RedLog supports,
  *  not a fourth shell language, and it keeps its own distro flow. */
 export function hostAdapterChoices(hooks: DetectedHook[], platform: string): AdapterChoice[] {
+  // Git Bash is not offered on Windows: it is recorded only in the built-in
+  // terminal, and installing into its rc file is refused there (#100).
   const order = platform === 'win32'
-    ? ['shell-powershell', 'shell-bash']
+    ? ['shell-powershell']
     : ['shell-zsh', 'shell-bash', ...hooks.filter(h => h.id === 'shell-powershell' && h.available).map(h => h.id)]
   const byId = new Map(hooks.map((h) => [h.id, h]))
   const out: AdapterChoice[] = []

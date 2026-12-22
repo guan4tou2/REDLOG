@@ -274,9 +274,11 @@ test.describe.serial('the first run', () => {
     await expect(page.getByTestId('first-run-strip')).toHaveCount(0)
   })
 
-  test('the dashboard capture button opens terminal source settings and loses no evidence', async () => {
+  test('the dashboard capture button opens the settings page that needs attention and loses no evidence', async () => {
     // The guide is for the first connection. Looking at, changing or repairing a
-    // source later goes to Settings, where each source lives.
+    // source later goes to Settings, where each source lives. The terminal has
+    // recorded a command here and HTTP capture is not set up, so the button
+    // goes to Browser & HTTP capture, not Commands & terminal (#97).
     await post('shell', { subtype: 'command_start', command: 'setup-reopen-evidence' })
     await page.reload()
     await openView(page, 'dashboard')
@@ -287,7 +289,7 @@ test.describe.serial('the first run', () => {
     await expect(setup).toBeVisible()
     await setup.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'hooks')
+    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'browser')
     await expect(page.getByRole('heading', { name: 'First run: confirm the capture sources you need are recording' })).toHaveCount(0)
     await openView(page, 'dashboard')
     await expect(page.getByTestId('first-run-strip')).toHaveCount(0)

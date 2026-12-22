@@ -93,6 +93,25 @@ jobs:
         # install scripts, and electron-builder runs on top of them.
         run: npm install --no-audit --no-fund
 
+      # The About screen's build id gets `+local` when the tree is dirty at
+      # build time, and rc.2 shipped as `ea7c0646+local` from a clean tag (#96).
+      # Say what the install left behind, put back the lockfile it may have
+      # reconciled (node_modules is already installed; the build does not read
+      # it), and refuse to build a release that would call itself modified.
+      - name: Keep the build id clean
+        shell: bash
+        run: |
+          echo "::group::git status after install"
+          git status --porcelain --untracked-files=normal
+          echo "::endgroup::"
+          git checkout -- package-lock.json
+          dirty=$(git status --porcelain --untracked-files=normal)
+          if [ -n "$dirty" ]; then
+            echo "::error::the build id would end in +local; these paths changed after checkout:"
+            echo "$dirty"
+            exit 1
+          fi
+
       - name: Build renderer + main
         run: npm run build
 

@@ -19,6 +19,7 @@ import { ensurePtyHelperExecutable } from '../core/pty-helper'
 import { buildShellCatalog, isHookable, type ShellOption } from '../core/shell-catalog'
 import { listWslDistros, windowsPathToWsl } from '../core/wsl-manager'
 import { indexCast } from '../core/cast-index'
+import { CastTimeIndex, type CastEdge } from './cast-time-index'
 import type { ProjectIdentity } from '../core/project-runtime'
 import { beginTerminal,readTerminalEnrollment, writeTerminalEnrollment, removeTerminalEnrollment } from '../core/terminal-enrollment'
 
@@ -111,6 +112,9 @@ interface TerminalSession {
   castStart: number
   castBytes: number
   castTruncated: boolean
+  /** When each byte of the cast was written, so a command's output can be
+   *  bracketed by its own start and end time (#94). */
+  castIndex: CastTimeIndex | null
   finalised: boolean
   cols: number
   rows: number
@@ -298,6 +302,7 @@ function beginRecording(session: TerminalSession, binding: Readonly<ProjectIdent
   session.startEventId = null
   session.castPath = null
   session.castStream = null
+  session.castIndex = null
   session.recordingReason = undefined
   session.recordingError = undefined
   try {
@@ -319,6 +324,7 @@ function beginRecording(session: TerminalSession, binding: Readonly<ProjectIdent
     })
     session.castStream = stream
     session.castBytes = session.castStream.bytes
+    session.castIndex = new CastTimeIndex(session.castStart, session.castBytes)
     const event = ingestEvent('shell', {
       subtype: 'session_start', source: 'builtin-terminal', terminalId: session.id,
       recordingId: session.recordingId, shell: session.shell, shellLabel: session.shellLabel,
@@ -443,8 +449,11 @@ function sendToWindow(channel: string, payload: unknown): void {
 function appendCastFrame(session: TerminalSession, type: 'o' | 'r', data: string): boolean {
   refreshTerminalConsent(session)
   if (eventBus.paused || session.operatorPaused || !session.castStream?.open) return false
-  const written = session.castStream.append([(Date.now() - session.castStart) / 1000, type, data])
+  const now = Date.now()
+  const bytesBefore = session.castBytes
+  const written = session.castStream.append([(now - session.castStart) / 1000, type, data])
   session.castBytes = session.castStream.bytes
+  if (written) session.castIndex?.record(now, bytesBefore, session.castBytes)
   session.castTruncated = session.castStream.truncated
   if (!written && !session.castTruncated) {
     session.recordingReason = 'recording-failed'
@@ -479,12 +488,15 @@ function refreshTerminalConsent(session: TerminalSession): void {
  *  `session.castBytes` is already maintained by the write path, so this is
  *  O(1) — the alternative, re-slicing the cast by time window on every
  *  command_end, re-streams a growing prefix and is O(n^2) over a session. */
-export function getCastPosition(terminalId: string): { castPath: string; offset: number; truncated: boolean } | null {
+export function getCastPosition(terminalId: string, at?: { ms: number; edge: CastEdge }): { castPath: string; offset: number; truncated: boolean } | null {
   const session = sessions.get(terminalId)
   if (!session?.castPath || session.finalised || session.recordingReason) return null
   // A byte range is read from disk by offset: put the held frames there first.
   try { session.castStream?.flush() } catch { /* the write timer reports it */ }
-  return { castPath: session.castPath, offset: session.castBytes, truncated: session.castTruncated }
+  if (!at) return { castPath: session.castPath, offset: session.castBytes, truncated: session.castTruncated }
+  // Where the cast stood at a given moment (#94): null when it cannot say.
+  const offset = session.castIndex?.offsetAt(at.ms, at.edge)
+  return offset == null ? null : { castPath: session.castPath, offset, truncated: session.castTruncated }
 }
 
 export function configureTerminal(opts: { identity: Readonly<ProjectIdentity>; maxCastBytes?: number }): void {
@@ -761,6 +773,7 @@ export function spawnTerminal(id: string, cols: number, rows: number, shellId?: 
     castStart: Date.now(),
     castBytes: 0,
     castTruncated: false,
+    castIndex: null,
     finalised: false,
     cols,
     rows,

@@ -363,8 +363,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'Compares two overlay preference objects by their JSON text.'
   },
   'src/main/services/cdp-connector.ts': {
-    notEvents: 2,
-    why: 'Two Chrome DevTools Protocol commands sent to the browser; protocol messages, no events.'
+    notEvents: 1,
+    why: 'Chrome DevTools Protocol commands written to the browser pipe; protocol messages, no events.'
   },
   'src/main/services/hook-config.ts': {
     notEvents: 1,
