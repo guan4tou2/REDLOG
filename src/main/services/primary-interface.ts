@@ -29,6 +29,10 @@ export interface PrimaryInterface {
   /** The system's name for the adapter `mac` belongs to: the physical link,
    *  which is what a network name (an SSID) is a property of. */
   adapter: string | null
+  /** The system's name for the adapter `address` is read from, when that
+   *  adapter is a tunnel: one with no hardware address. `null` when the address
+   *  is the physical adapter's own. */
+  tunnel: string | null
 }
 
 const NO_MAC = '00:00:00:00:00:00'
@@ -115,6 +119,7 @@ export async function readPrimaryInterface(): Promise<PrimaryInterface> {
   return {
     address: addressed?.address ?? v6?.address ?? null,
     mac: hardware?.mac ?? null,
-    adapter: hardware?.name ?? null
+    adapter: hardware?.name ?? null,
+    tunnel: addressed && !hasMac(addressed) ? addressed.name : null
   }
 }

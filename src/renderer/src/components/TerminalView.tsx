@@ -156,6 +156,9 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
   // fills in after mount rather than blocking anything.
   const [shells, setShells] = useState<ShellOption[]>([])
   const [shellMenuOpen, setShellMenuOpen] = useState(false)
+  // WSL cannot reach RedLog live in NAT (or an unset) networking mode: its
+  // commands are handed over within a minute instead.
+  const [wslDelayed, setWslDelayed] = useState(false)
   const [preferredShell, setPreferredShell] = usePersistentState<string>(SHELL_KEY, '')
   const paneSearchRefs = useRef<Map<string, SearchAddon>>(new Map())
   // Match count for the current query, as reported by the addon. It only
@@ -328,6 +331,17 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
       .then((list) => { if (Array.isArray(list)) setShells(list) })
       .catch(() => { /* picker falls back to the single + button */ })
   }, [])
+
+  // Only asked when a WSL shell is listed. A failed read is "unknown" and
+  // leaves the menu as it was.
+  useEffect(() => {
+    if (!shells.some((s) => s.id.startsWith('wsl:'))) return
+    let live = true
+    void Promise.resolve(window.redlog.wsl?.getNetworkMode?.())
+      .then((mode) => { if (live) setWslDelayed(mode === 'nat' || mode === 'not-configured') })
+      .catch(() => { /* unknown: keep "hook supported" */ })
+    return () => { live = false }
+  }, [shells])
 
   // Watch shell events → update tab cwd + last exit code (audit #16). Every
   // command_end from a builtin terminal carries source + terminalId + exit +
@@ -510,6 +524,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                     <button
                       key={sh.id}
                       role="menuitem"
+                      title={wslDelayed && sh.id.startsWith('wsl:') ? t('settings.wsl.natFix') : undefined}
                       onClick={() => {
                         setPreferredShell(sh.id)
                         setShellMenuOpen(false)
@@ -523,6 +538,8 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
                         ? <span className="shrink-0 text-xs text-amber-400">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
+                        : wslDelayed && sh.id.startsWith('wsl:')
+                        ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-amber-400">{t('terminal.wslDelayed')}</span>
                         : <span data-testid="terminal-shell-hooked" className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.hookSupported')}</span>}
                     </button>
                   ))}

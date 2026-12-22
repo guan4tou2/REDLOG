@@ -41,9 +41,21 @@
     "",
     "wrappers: names that stand in front of the real command, mapped to the",
     "flags of theirs that take a separate value, so `sudo -u root nc` is",
-    "classified as nc and not as root. FR-027."
+    "classified as nc and not as root. FR-027. A wrapper left out is read as",
+    "the command itself, and so relayed: `rlwrap nc -lvnp 4444` went through",
+    "a relay until rlwrap was listed (#134).",
+    "",
+    "wrapperOperands: how many words of its own a wrapper takes before the",
+    "command, after its flags: `timeout 30 nc` is nc, not 30. A relay that",
+    "does not know this key reads such a line as it did before, relayed.",
+    "",
+    "nameWrappers: the wrappers a command is still named past when RedLog",
+    "asks what program a line ran, for the export's per-program rules and for",
+    "reading `-p` as a password. Only these: a rule an operator wrote for",
+    "`sshpass` or `timeout` goes on matching the lines it matched, and",
+    "`sshpass -p` stays a password. The relay does not read this key."
   ],
-  "native": ["nc", "ncat", "stty", "nvim", "nano", "emacs", "less", "more", "vim", "vi", "claude", "codex"],
+  "native": ["nc", "ncat", "netcat", "stty", "nvim", "nano", "emacs", "less", "more", "man", "tmux", "screen", "zellij", "top", "htop", "btop", "vim", "vi", "claude", "codex"],
   "pty": ["socat", "ssh", "pwncat-cs"],
   "terminalProfiles": [
     {
@@ -88,6 +100,17 @@
     "sudo": ["-u", "-g", "-p", "-C", "-h", "-r", "-t", "-U"],
     "env": ["-u", "-C", "-S"],
     "proxychains": ["-f"],
-    "proxychains4": ["-f"]
-  }
+    "proxychains4": ["-f"],
+    "rlwrap": ["-b", "-C", "-D", "-e", "-f", "-g", "-H", "-l", "-M", "-O", "-P", "-q", "-s", "-S", "-t", "-w", "-z"],
+    "sshpass": ["-p", "-f", "-d", "-P"],
+    "torsocks": ["-a", "-P", "-u", "-p"],
+    "doas": ["-u", "-C", "-a"],
+    "timeout": ["-k", "-s"],
+    "stdbuf": ["-i", "-o", "-e"],
+    "unbuffer": []
+  },
+  "wrapperOperands": {
+    "timeout": 1
+  },
+  "nameWrappers": ["sudo", "env", "proxychains", "proxychains4"]
 }

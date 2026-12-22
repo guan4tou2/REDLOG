@@ -6,7 +6,7 @@ export interface IPStatus {
   ipSafety: 'safe' | 'exposed' | 'unknown'
   lastCheck: number
   error: string | null
-  link?: { type: 'wifi' | 'wired' | 'unknown'; name: string }
+  link?: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string }
 }
 
 contextBridge.exposeInMainWorld('redlog', {

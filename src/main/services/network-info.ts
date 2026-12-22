@@ -11,9 +11,15 @@ import { readPrimaryInterface } from './primary-interface'
 // docked laptop routing over Ethernet showed the Ethernet address beside the
 // Wi-Fi's name. The platform code below now answers one question about one
 // adapter: is this the Wi-Fi radio, and if so what is it joined to.
+//
+// When the default route leaves through a tunnel, the internal IP is the
+// tunnel's, and so is the name: `tunnel` carries the adapter's own name. It
+// used to carry the SSID of the Wi-Fi underneath, which put a 100.x address
+// beside a network that address is not on.
 export interface NetworkLink {
-  type: 'wifi' | 'wired' | 'unknown'
-  /** SSID for Wi-Fi; empty for wired/unknown (the UI localises the wired label) */
+  type: 'wifi' | 'wired' | 'tunnel' | 'unknown'
+  /** SSID for Wi-Fi; the adapter's name for a tunnel; empty for wired/unknown
+   *  (the UI localises the wired label) */
   name: string
 }
 
@@ -111,7 +117,8 @@ async function ssidLinux({ name }: Adapter): Promise<Ssid> {
 
 export async function detectLink(): Promise<NetworkLink> {
   try {
-    const { adapter, mac } = await readPrimaryInterface()
+    const { adapter, mac, tunnel } = await readPrimaryInterface()
+    if (tunnel) return { type: 'tunnel', name: tunnel }
     if (!adapter || !mac) return { type: 'unknown', name: '' }
     const asked: Adapter = { name: adapter, mac }
     const ssid = process.platform === 'darwin' ? await ssidMac(asked)
