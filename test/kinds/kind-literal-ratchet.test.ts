@@ -138,10 +138,14 @@ const ROOT = path.join(__dirname, '..', '..')
 //   mirror the write path's one for one, and there is no registry yet to ask.
 //   agent +2, 286 -> 288; subtype +3, 316 -> 319.
 // Spec 077 FR-022 identifies stored shell session output for its delivery basis.
-const AGENT_BASELINE = 289
+// #128: a copied Markdown snippet takes a shell row's command as typed, and
+// finds the request and the response among the rows of one flow. Nothing in
+// the renderer asks the registry yet. agent +1, 289 -> 290; subtype +2,
+// 325 -> 327.
+const AGENT_BASELINE = 290
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
-const SUBTYPE_BASELINE = 325
+const SUBTYPE_BASELINE = 327
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
