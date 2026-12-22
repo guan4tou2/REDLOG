@@ -266,7 +266,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
           data-first-run-lit={rows.length > 0 ? 'true' : 'false'}
           data-core-ready={ready ? 'true' : 'false'}
         >
-          <div className="grid grid-cols-1 xl:grid-cols-2 items-start gap-gap [&>*]:min-w-0">
+          <div className="grid grid-cols-1 items-start gap-gap [&>*]:min-w-0">
             <div className="min-w-0 space-y-4">
               <section data-testid="first-run-commands" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
                 <div className="flex items-baseline justify-between gap-2">
@@ -379,7 +379,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
             {!preparingFor('web') && <HttpCaptureStep onVerified={onHttpVerified} onPrepare={() => openPreparation('web')} paused={recordingOn === false} />}
             {/* After both steps: in one column, rows between 01 and 02 split the setup in two. */}
             {rows.length > 0 && (
-              <div data-testid="first-run-recent" className="xl:col-span-2">
+              <div data-testid="first-run-recent">
                 <p className="text-xs font-semibold text-redlog-accent uppercase tracking-[0.14em] mb-2">
                   {t('firstRun.recording')}
                 </p>
