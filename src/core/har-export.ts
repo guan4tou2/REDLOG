@@ -164,15 +164,13 @@ function flowSegments(chunks: RedLogEvent[] | undefined, messages: RedLogEvent[]
   }
 }
 
-const isClose = (subtype: unknown): boolean =>
-  subtype === 'websocket_end' || subtype === 'http_error' || subtype === 'tcp_end' || subtype === 'http_response'
-
 /** What `queryStreamSegments` reads from the table, read from the rows being
  *  exported instead. A document says only what its own rows prove: a close
  *  left out of the export is a close this document does not have, and it
  *  reads `completion-unknown`, not as the close of the stream. */
 class FlowStream {
   private terminal: RedLogEvent | null = null
+  private terminalIsResponse = false
   private readonly chunks = new Set<unknown>()
   private readonly messages = new Set<unknown>()
 
@@ -180,13 +178,16 @@ class FlowStream {
     const d = event.data
     if (d.subtype === 'http_response_chunk') this.chunks.add(d.seq)
     else if (d.subtype === 'ws_message' || d.subtype === 'tcp_message') this.messages.add(d.message_count ?? event.id)
-    else if (isClose(d.subtype) && (d.streamed === true || d.streamed === 1)) {
+    else if (d.streamed === true || d.streamed === 1) {
+      const isResponse = d.subtype === 'http_response'
+      if (!isResponse && d.subtype !== 'websocket_end' && d.subtype !== 'http_error' && d.subtype !== 'tcp_end') return
       // The newest close. At one timestamp a stream's own close is read
       // before the response, as the table query has it.
       const held = this.terminal
       if (!held || event.timestamp > held.timestamp ||
-        (event.timestamp === held.timestamp && held.data.subtype === 'http_response' && d.subtype !== 'http_response')) {
+        (event.timestamp === held.timestamp && this.terminalIsResponse && !isResponse)) {
         this.terminal = event
+        this.terminalIsResponse = isResponse
       }
     }
   }
