@@ -665,7 +665,7 @@ function getActivePivots(): ActivePivot[] {
 // Active network link (Wi-Fi SSID / wired), read from local system tools. Cached
 // and refreshed on a timer so the (blocking-ish) shell-outs never sit on the IP
 // broadcast path; the last-known value rides along with every ip:status.
-let currentLink: { type: 'wifi' | 'wired' | 'unknown'; name: string } = { type: 'unknown', name: '' }
+let currentLink: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string } = { type: 'unknown', name: '' }
 // What detectLink read, before network.showWifiName decides whether the SSID
 // may reach a surface. Kept so turning the setting off applies at once.
 let detectedLink: NetworkLink = { type: 'unknown', name: '' }
@@ -691,8 +691,13 @@ function startLinkMonitor(): void {
   const refresh = (): void => {
     detectLink()
       .then((l) => {
+        const shown = currentLink
         detectedLink = l
         publishLink()
+        // The link reaches the HUD and the IP card inside ip:status. A link
+        // read after a status went out would otherwise wait for the next IP
+        // check, up to a minute, with no network named beside the address.
+        if (shown.type !== currentLink.type || shown.name !== currentLink.name) broadcastIPStatus(alertRuntime.ipStatus())
       })
       .catch(() => {})
   }

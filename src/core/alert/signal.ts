@@ -33,7 +33,7 @@ export interface IPChangeSignal {
   stale: boolean
   /** LAN link the internal address belongs to — Wi-Fi SSID or wired.
    *  Feeds the `lanProfile` verdict pathway (ea G-A4). */
-  link?: { type: 'wifi' | 'wired' | 'unknown'; name: string }
+  link?: { type: 'wifi' | 'wired' | 'tunnel' | 'unknown'; name: string }
 }
 
 /** Per-action observation of a target host (the Target alarm role).

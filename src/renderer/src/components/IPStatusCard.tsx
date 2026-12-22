@@ -6,6 +6,7 @@ import { formatFreshness, formatTime } from '../lib/time'
 import { Button } from './Button'
 import { useTick } from '../lib/useTick'
 import { shownIpSafety } from '../../../core/alert/ip-safety'
+import { linkLabel } from '../lib/linkLabel'
 
 /** Mirrors the main-process limit in active-pivots.ts. */
 const PIVOT_LIST_CAP = 5
@@ -121,6 +122,7 @@ export default function IPStatusCard(): JSX.Element {
   }
 
   const safety = shownIpSafety(status)
+  const link = linkLabel(status.link, t)
   const offline = status.offline === true
   const lookupFailed = !offline && !!status.error
   // The tag says how far the answer goes. A match against the operator's own
@@ -146,7 +148,9 @@ export default function IPStatusCard(): JSX.Element {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <dt className="text-redlog-text-dim">{t('ip.internalIp')}</dt>
-          <dd className="m-0 font-mono text-redlog-text [overflow-wrap:anywhere]">{status.internalIP ?? '—'}</dd>
+          <dd className="m-0 text-right font-mono text-redlog-text [overflow-wrap:anywhere]">
+            {status.internalIP ?? '—'}{link && <span data-testid="ip-link" className="ml-1.5 font-sans text-redlog-text-faint">{link}</span>}
+          </dd>
         </div>
       </dl>
 
