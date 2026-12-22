@@ -179,7 +179,8 @@ test('four workspaces remain usable across native size, zoom and language change
       await fit(1280, 800, 1)
       await page.getByTitle(strings['app.closeProject'], { exact: true }).click()
       await page.getByTestId('confirm-actions').getByRole('button').last().click()
-      await page.getByRole('button', { name: strings['project.delete'], exact: true }).click()
+      await page.locator('[data-project-actions]').first().click()
+      await page.getByRole('menuitem', { name: strings['project.delete'], exact: true }).click()
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
       await matrixFor('confirm', async () => {

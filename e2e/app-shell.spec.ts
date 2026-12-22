@@ -1,6 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { measureFocus } from '../visual/focus'
 import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, type RedLogBridge } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
@@ -242,6 +243,23 @@ test.describe.serial('view-reachability', () => {
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
   })
 
+  test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
+    test.setTimeout(60_000)
+    // The preceding dashboard check left the populated project on Activity.
+    await page.locator('nav [data-view-btn="dashboard"]').click()
+    await resizeMainWindow(app, 800, 720)
+    try {
+      await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
+      const steps = await measureFocus(page, info)
+      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
+      expect(steps.some(step => step.name === 'settings')).toBe(true)
+      expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
+      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
+    } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
   test('the transcript is reached through the Activity input/output tab', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await page.locator('#reading-tab-io').click()
@@ -315,14 +333,9 @@ test.describe('chrome-selection', () => {
       // where the version now is.
       await openView(page, 'settings')
       await openSettingsPage(page, 'about')
-      const sel = await page.evaluate(() => {
-        const el = [...document.querySelectorAll('p')].find((p) => /v\d/.test(p.textContent ?? ''))
-        if (!el) return null
-        return { text: el.textContent ?? '', userSelect: getComputedStyle(el).userSelect }
-      })
-      expect(sel, 'no version on the About page').not.toBeNull()
-      expect(sel!.text).toMatch(/v\d/)
-      expect(sel!.userSelect).toBe('text')
+      const version = page.locator('p').filter({ hasText: /^\s*RedLog v\d/ })
+      await expect(version, 'no version on the About page').toBeVisible()
+      await expect(version).toHaveCSS('user-select', 'text')
       // Leave the app where this test found it: the cases below are about the
       // chrome, and they should not inherit a settings view from this one.
       await openView(page, 'dashboard')

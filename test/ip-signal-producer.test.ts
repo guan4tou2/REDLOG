@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import os from 'os'
 import { IPSignalProducer, type IPProducerConfig } from '../src/main/services/producers/ip-signal-producer'
 import type { AlertBus, IPChangeSignal } from '../src/core/alert'
+import { resetRoute, type RouteScript } from './helpers/route-probe'
 
 // IPSignalProducer (src/main/services/producers/ip-signal-producer.ts): how an
 // egress read becomes the address the verdict is computed on. DNS and HTTP are
@@ -21,6 +22,12 @@ vi.mock('dns/promises', () => ({
     resolveTxt(host: string): Promise<string[][]> { h.dnsQueries++; return h.resolveTxt(host) }
   }
 }))
+
+// The internal address is read from the adapter the default route leaves
+// through (src/main/services/primary-interface.ts). The kernel's answer about
+// that route is scripted; null, the default, is a machine with no route out.
+const route = vi.hoisted((): RouteScript => ({ routed: null, mode: 'answer', sockets: 0, open: 0, sends: 0 }))
+vi.mock('dgram', async () => (await import('./helpers/route-probe')).dgramDouble(route))
 
 const A = 'https://a.test/ip'
 const B = 'https://b.test/ip'
@@ -55,6 +62,7 @@ beforeEach(() => {
   requests.length = 0
   signals.length = 0
   h.dnsQueries = 0
+  resetRoute(route)
   h.resolve4 = () => Promise.reject(new Error('no DNS in this test'))
   h.resolveTxt = () => Promise.reject(new Error('no DNS in this test'))
   vi.stubGlobal('fetch', async (url: string) => {
@@ -119,6 +127,62 @@ describe('HTTP answers — only an IPv4 address is an address (G-IP2)', () => {
     answer(B, ip('not-an-address'))
     await begin({ providers: [A, B] })
     expect(state()).toMatchObject({ external: null, error: 'All IP providers failed', stale: true })
+  })
+})
+
+describe('the internal address', () => {
+  const NO_MAC = '00:00:00:00:00:00'
+  const entry = (address: string, mac: string): os.NetworkInterfaceInfo[] =>
+    [{ address, family: 'IPv4', internal: false, mac, netmask: '255.255.255.0', cidr: `${address}/24` }]
+  /** A tunnel is listed before the Wi-Fi the machine is on, as Windows lists them. */
+  const tunnelFirst = (): NodeJS.Dict<os.NetworkInterfaceInfo[]> => ({
+    Tailscale: entry('100.64.0.5', NO_MAC),
+    'Wi-Fi': entry('192.168.1.20', '02:00:00:00:00:20')
+  })
+
+  it('is the adapter the default route leaves through, not the first one listed', async () => {
+    answer(A, ip('203.0.113.9'))
+    vi.spyOn(os, 'networkInterfaces').mockImplementation(tunnelFirst)
+    route.routed = '192.168.1.20'
+    await begin()
+    expect(state()).toMatchObject({ external: '203.0.113.9', internal: '192.168.1.20' })
+    expect(signals.at(-1)).toMatchObject({ internal: '192.168.1.20' })
+  })
+
+  it('follows the route into a tunnel when one takes everything, and back out', async () => {
+    answer(A, ip('203.0.113.9'))
+    vi.spyOn(os, 'networkInterfaces').mockImplementation(tunnelFirst)
+    route.routed = '192.168.1.20'
+    await begin()
+    route.routed = '100.64.0.5'
+    await next()
+    expect(state().internal).toBe('100.64.0.5')
+    route.routed = '192.168.1.20'
+    await next()
+    expect(state().internal).toBe('192.168.1.20')
+  })
+
+  it('is still read under air-gap, and reading it sends nothing', async () => {
+    vi.spyOn(os, 'networkInterfaces').mockImplementation(tunnelFirst)
+    route.routed = '192.168.1.20'
+    await begin({ offline: true })
+    await next()
+    expect(state()).toMatchObject({ internal: '192.168.1.20', stale: true, error: 'offline (air-gap)' })
+    expect(route).toMatchObject({ open: 0, sends: 0 })
+    expect(requests).toEqual([])
+  })
+})
+
+describe('air-gap switched on while the internal address is being read', () => {
+  it('still turns that read stale: the address read just before is not shown as current', async () => {
+    answer(A, ip('203.0.113.9'))
+    route.mode = 'hang'
+    const p = await begin()
+    expect(state().lastCheck, 'the read is waiting on the route').toBe(0)
+    p.configure({ offline: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(state()).toMatchObject({ stale: true, error: 'offline (air-gap)', external: null })
+    expect(route.open).toBe(0)
   })
 })
 

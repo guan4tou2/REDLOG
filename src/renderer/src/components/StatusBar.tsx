@@ -307,7 +307,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
     <div
       data-testid="status-bar"
       data-narrow={narrow ? 'true' : 'false'}
-      className={`h-7 bg-redlog-bg border-t border-redlog-border flex items-center px-3 text-xs font-mono shrink-0 select-none whitespace-nowrap overflow-hidden ${narrow ? 'gap-2' : 'gap-3'}`}
+      className={`rl-status-bar bg-redlog-bg border-t border-redlog-border flex items-center px-3 text-xs font-mono shrink-0 select-none whitespace-nowrap ${narrow ? 'min-h-7 flex-wrap gap-x-2 gap-y-1' : 'h-7 gap-3 overflow-hidden'}`}
     >
       {/* §9: persistent faults pinned to the left, split by whether they
           affect the evidence. Attention cannot be dismissed — it clears when
@@ -317,7 +317,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           data-testid="status-bar-attention"
           onClick={() => { const v = attention[0]?.view; if (v) requestJump(v) }}
           title={attention.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
-          className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-danger hover:bg-redlog-danger/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-danger/40"
+          className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-danger hover:bg-redlog-danger/10"
         >
           <span className="w-1.5 h-1.5 rounded-full bg-redlog-danger animate-pulse-slow shrink-0" aria-hidden />
           {t('issues.attention', { count: attention.length })}
@@ -328,7 +328,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           data-testid="status-bar-pending"
           onClick={() => { const v = pending[0]?.view; if (v) requestJump(v) }}
           title={pending.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
-          className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40"
+          className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-text-dim hover:text-redlog-text"
         >
           <span className="w-1.5 h-1.5 rounded-full bg-redlog-text-faint shrink-0" aria-hidden />
           {t('issues.pending', { count: pending.length })}
@@ -375,7 +375,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
                 : `${t('statusBar.captureWaiting')}\n${t('statusBar.lastEventNever')}`
         return (
           <div
-            className={`relative flex min-w-0 ${narrow ? 'flex-1' : ''}`}
+            className={`relative flex ${narrow ? 'min-w-6 grow basis-16' : 'min-w-0'}`}
             onKeyDown={(e) => {
               if (e.key !== 'Escape' || !popoverOpen) return
               e.preventDefault()
@@ -392,7 +392,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
             onClick={handleRecordingClick}
             aria-haspopup={recording === true ? 'dialog' : undefined}
             aria-expanded={recording === true ? popoverOpen : undefined}
-            className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors overflow-hidden ${narrow ? 'flex-1' : ''}`}
+            className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-white/[0.05] transition-colors overflow-hidden ${narrow ? 'flex-1' : ''}`}
             title={tooltip}
             aria-label={tooltip}
           >
@@ -465,7 +465,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         // min-w/min-h: at 800×600/150% the bar squeezes labels away and this
         // chip shrinks to the dot alone — 18×10, below the 24×24 floor. Same
         // floor as the HUD toggle beside it (e2e/ui-closeout hit-area check).
-        className={`flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim/40 transition-colors ${HIT_AREA}`}
+        className={`flex items-center gap-1.5 shrink-0 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] transition-colors ${HIT_AREA}`}
       >
         {scopeObservations > 0 ? (
           <>
@@ -522,7 +522,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           // Narrow, the label is gone and only the dot is left — which made
           // this the smallest target in the bar (18x10 at 150% zoom). The box
           // keeps a 24px floor either way; the dot stays 6px.
-          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
+          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
           title={t('statusBar.toggleOverlay')}
           aria-label={t('statusBar.toggleOverlay')}
         >

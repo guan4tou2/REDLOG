@@ -35,7 +35,7 @@ export function EmptyState({
   icon: Icon, title, reason, action, secondary
 }: EmptyStateProps): JSX.Element {
   return (
-    <div className="flex flex-col items-center text-center py-10 px-6 gap-3">
+    <div className="flex flex-col items-center text-center [overflow-wrap:anywhere] py-10 px-6 gap-3">
       <Icon size={24} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint" />
       {/* An empty state is the whole screen, so it takes screen-title weight
           rather than the size a list row would use — 19px/15px, not 15px/13px.
@@ -45,7 +45,7 @@ export function EmptyState({
         {reason}
       </p>
       {(action || secondary) && (
-        <div className="flex items-center gap-3 mt-1">
+        <div className="flex flex-wrap justify-center items-center max-w-full gap-3 mt-1">
           {/* §4's primary: the only action on the screen, so it is the primary
               one by definition. It used to copy the level's styles by hand,
               which is how a design system drifts. */}
@@ -55,12 +55,7 @@ export function EmptyState({
             </Button>
           )}
           {secondary && (
-            <button
-              onClick={secondary.onClick}
-              className="text-sm text-redlog-text-dim hover:text-redlog-text underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim rounded"
-            >
-              {secondary.label}
-            </button>
+            <Button level="quiet" onClick={secondary.onClick}>{secondary.label}</Button>
           )}
         </div>
       )}

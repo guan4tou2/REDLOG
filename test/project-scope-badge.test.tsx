@@ -72,6 +72,17 @@ describe('project scope badge', () => {
     expect(within(screen.getByRole('button', { name: 'Delta' }).closest('div') as HTMLElement).getByTestId('project-scope-badge').textContent).toBe('1 target')
   })
 
+  it('keeps the same unknown label without exposing an optional diagnostic', async () => {
+    const answer = {
+      a: { state: 'unknown' }, b: { state: 'unknown', reason: '/private/example/config.yaml' }
+    } as const
+    mount({ projects: [project('a', 'Alpha'), project('b', 'Beta')], scopeSummaries: async () => answer })
+    const badges = await screen.findAllByTestId('project-scope-badge')
+    expect(badges.map(b => b.textContent)).toEqual(['Scope unknown', 'Scope unknown'])
+    expect(badges[0].title).toBe(badges[1].title)
+    expect(document.body.innerHTML).not.toContain(answer.b.reason)
+  })
+
   it('"not set" is a hint, not an alarm: no alert role, no red', async () => {
     mount({ projects: [project('a', 'Alpha')], scopeSummaries: async () => ({ a: { state: 'unset' } }) })
     const badge = await waitFor(() => { const b = badgeIn(screen.getByRole('button', { name: 'Alpha' }).closest('div') as HTMLElement); expect(b).not.toBeNull(); return b as HTMLElement })
@@ -126,7 +137,8 @@ describe('badge follows the project id, not the row', () => {
     mount({ projects: six, scopeSummaries: async () => answer })
     await waitFor(() => expect(badgeIn(screen.getByRole('button', { name: 'Beta' }).closest('div') as HTMLElement)?.textContent).toBe('2 targets'))
     const betaRow = screen.getByRole('button', { name: 'Beta' }).closest('div') as HTMLElement
-    fireEvent.click(within(betaRow).getByRole('button', { name: 'Rename' }))
+    fireEvent.click(within(betaRow).getByRole('button', { name: 'Actions for Beta' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     const field = screen.getByDisplayValue('Beta')
     fireEvent.change(field, { target: { value: 'Beta-2' } })
     fireEvent.keyDown(field, { key: 'Enter' })
@@ -147,16 +159,24 @@ describe('badge follows the project id, not the row', () => {
   it('a late answer from an earlier query is dropped after the list is read again', async () => {
     const first = deferred<Summaries>()
     const second = deferred<Summaries>()
-    let calls = 0
+    const scopeSummaries = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    mount({ projects: [project('a', 'Alpha')], scopeSummaries })
+    await screen.findByRole('button', { name: 'Alpha' })
+    await waitFor(() => expect(scopeSummaries).toHaveBeenCalledTimes(1))
+    cleanup()
     let listCalls = 0
     const list = vi.fn(async () => {
       listCalls++
       if (listCalls === 1) throw new Error('boom')
       return [project('a', 'Alpha')]
     })
-    mount({ projects: [], list, scopeSummaries: () => (++calls === 1 ? first.promise : second.promise) })
-    fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+    mount({ projects: [], list, scopeSummaries })
+    const retry = await screen.findByRole('button', { name: /retry/i })
+    // A failed index read must not start a second request for its rows.
+    expect(scopeSummaries).toHaveBeenCalledTimes(1)
+    fireEvent.click(retry)
     await screen.findByRole('button', { name: 'Alpha' })
+    await waitFor(() => expect(scopeSummaries).toHaveBeenCalledTimes(2))
     await act(async () => { second.resolve({ a: { state: 'set', count: 7 } }) })
     await waitFor(() => expect(badgeIn(screen.getByRole('button', { name: 'Alpha' }).closest('div') as HTMLElement)?.textContent).toBe('7 targets'))
     // The first query answers last, with a different story. It must not land.

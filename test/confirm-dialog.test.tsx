@@ -131,7 +131,7 @@ describe('graded confirmation', () => {
     await expect(answer).resolves.toBe(true)
   })
 
-  it('Escape always resolves false, at every level', async () => {
+  it('Escape cancels at every level only after composition ends', async () => {
     for (const open of [
       () => confirm('a', 'b'),
       () => confirm('a', 'b', true),
@@ -140,6 +140,9 @@ describe('graded confirmation', () => {
       mount()
       const answer = open()
       await openedDialog()
+      expect(fireEvent.keyDown(window, { key: 'Escape', isComposing: true })).toBe(true)
+      expect(fireEvent.keyDown(window, { key: 'Escape', keyCode: 229 })).toBe(true)
+      expect(screen.getByRole('dialog')).toBeTruthy()
       pressEscape()
       await expect(answer).resolves.toBe(false)
       cleanup()

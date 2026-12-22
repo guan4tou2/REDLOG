@@ -1,20 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
+import { Ellipsis, Plus, Search } from 'lucide-react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
 import { formatFreshness, formatDate, formatSize } from '../lib/time'
-import { confirmChainImpact } from './ConfirmDialog'
-import { toast } from './Toast'
+import { confirm, confirmChainImpact } from './ConfirmDialog'
+import { dismissToast, toast, UNDO_MS } from './Toast'
 import { runMutation } from '../lib/mutation'
-import { Button } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
+import { StagedLoading } from './Feedback'
 import { IconButton } from './IconButton'
+import { ProjectActions } from './ProjectActions'
+import { ProjectStorageStatus } from './ProjectStorageStatus'
+import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
 import { configInvalidDetail } from '../../../core/config-invalid'
+import { PROJECT_NAME_MAX } from '../../../core/project-name'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+// Measure the panel's usable width so this also responds to the app's CSS zoom.
+const ROW_GRID = 'grid min-h-[var(--row-h)] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--gap)] gap-y-1 rounded-lg border px-[var(--gap)] py-[calc(var(--gap)/2)] @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
+const ROW_META = 'col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @min-[40rem]:col-span-1 @min-[40rem]:col-start-2 @min-[40rem]:row-start-1'
+const ROW_ACTIONS = 'col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-3'
 
 /** What the picker shows for one project's scope (Spec 068 US2). `undefined`
  *  means the answer has not arrived: the badge is BLANK then, never "not set".
@@ -46,11 +57,15 @@ function summaryFor(answer: Record<string, ProjectScopeSummary> | null, id: stri
   return { state: 'unknown' }
 }
 
+// Kept by this window only. Never persist a query or a project name.
+export type PickerPosition = { id: string; top: number; rowHeight: number }
+
 interface ProjectPickerProps {
+  position?: { current: PickerPosition | null }
   onProjectOpen: (project: { id: string; name: string }) => void
 }
 
-export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JSX.Element {
+export default function ProjectPicker({ onProjectOpen, position }: ProjectPickerProps): JSX.Element {
   // The list is a read that can be pending, empty, or fail — three different
   // screens (#298). `projects` is what is known; `listRead.phase` says how far
   // to trust it. A failed refresh keeps the last known list.
@@ -63,12 +78,26 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     !bridgeMissing
   )
   const projects: ProjectMeta[] = listRead.value ?? []
-  // Scope badges. A separate read that starts once the list has answered
-  // (loaded or failed) so it can never delay the first paint of the list
+  const listFailed = listRead.phase === 'failed'
+  const { state: recoveryRead, retry: recheckRecovery } = useReadState(
+    () => window.redlog.project.canRestoreIndex(),
+    !bridgeMissing && listFailed && typeof window.redlog.project.canRestoreIndex === 'function',
+    [listFailed]
+  )
+  const canRestore = recoveryRead.phase === 'loaded' && recoveryRead.value === true
+  const nameCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const p of projects) counts.set(p.name, (counts.get(p.name) ?? 0) + 1)
+    return counts
+  }, [projects])
+  // Folder IDs stay unique and do not expose the user's home directory.
+  const projectLabel = (p: ProjectMeta): string => (nameCounts.get(p.name) ?? 0) > 1 ? `${p.name} (${p.id})` : p.name
+  // Scope badges. A separate read that starts once the list has loaded
+  // so it can never delay the first paint of the list
   // (FR-018). Answers are looked up by project id.
   const { state: scopeRead } = useReadState(
     () => window.redlog.project.scopeSummaries(),
-    !bridgeMissing && listRead.phase !== 'loading',
+    !bridgeMissing && listRead.phase === 'loaded',
     [listRead.phase]
   )
   // Where projects live. Optional: an older main without the call, or a
@@ -84,35 +113,117 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  const [restoringIndex, setRestoringIndex] = useState(false)
+  const restorePending = useRef(false)
   const [search, setSearch] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => position?.current?.id ?? null)
   const [opening, setOpening] = useState<string | null>(null)
   const openPending = useRef(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renamingPending, setRenamingPending] = useState(false)
   const [renameValue, setRenameValue] = useState('')
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const createRef = useRef<HTMLButtonElement>(null)
+  const [actions, setActions] = useState<{ project: ProjectMeta; trigger: HTMLButtonElement } | null>(null)
+  const closeActions = useCallback(() => setActions(null), [])
+  const [renamed, setRenamed] = useState<{ id: string; name: string } | null>(null)
+  const showRenamed = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!renamed) return
+    const timer = setTimeout(() => {
+      if (document.activeElement !== showRenamed.current) setRenamed(null)
+    }, UNDO_MS)
+    return () => clearTimeout(timer)
+  }, [renamed])
+  function startRename(project: ProjectMeta): void {
+    setRenamed(null)
+    setSelectedId(project.id)
+    setRenameValue(project.name)
+    setRenamingId(project.id)
+  }
+  function showActions(project: ProjectMeta, trigger: HTMLButtonElement): void {
+    if (trigger.disabled) return
+    setSelectedId(project.id)
+    setActions({ project, trigger })
+  }
+  const recoveringList = useRef(false)
+  useEffect(() => {
+    if (listRead.phase === 'failed') recoveringList.current = true
+    if (listRead.phase === 'loaded' && recoveringList.current) {
+      recoveringList.current = false
+      if (document.activeElement === document.body) (searchRef.current ?? createRef.current)?.focus()
+    }
+  }, [listRead.phase])
   const listRef = useRef<HTMLDivElement | null>(null)
   const { t } = useI18n()
 
-  async function handleRenameCommit(id: string): Promise<void> {
-    const name = renameValue.trim()
+  // The name button only exists again after the editor unmounts. Don't
+  // move focus back if the user already tabbed or clicked away while saving.
+  const renameInput = useRef<HTMLInputElement>(null)
+  const returnToRow = useRef<string | null>(null)
+  function finishRename(id: string): void {
+    if (document.activeElement === renameInput.current) returnToRow.current = id
     setRenamingId(null)
-    if (!name) return
+  }
+  useLayoutEffect(() => {
+    const id = returnToRow.current
+    if (renamingId !== null || id === null) return
+    returnToRow.current = null
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(id)}"]`)
+    // The new name may no longer match the search.
+    ;(row ?? searchRef.current)?.focus()
+  }, [renamingId])
+
+  async function handleRenameCommit(id: string): Promise<void> {
+    if (renamingPending) return
+    const name = renameValue.trim()
     const orig = projects.find((p) => p.id === id)?.name
-    if (name === orig) return
-    const res = await window.redlog.project.rename(id, name)
-    if (res.ok) setProjects((prev) => prev.map((p) => p.id === id ? { ...p, name: res.name ?? name } : p))
-    // A refused rename used to leave the old name on screen with no word about
-    // it: the row simply snapped back and the operator tried again.
-    else toast(t('project.renameFailed'), { type: 'error', why: res.error })
+    if (!name || name === orig) { finishRename(id); return }
+    setRenamingPending(true)
+    try {
+      const res = await window.redlog.project.rename(id, name)
+      if (res.ok) {
+        dismissToast(`rename:${id}`)
+        const saved = res.name ?? name
+        setProjects((prev) => prev.map(p => p.id === id ? { ...p, name: saved } : p))
+        finishRename(id)
+        if (!matchesQuery(saved, search)) setRenamed({ id, name: saved })
+        return
+      }
+    } catch { /* Use the same recovery cue as a refused rename. */ }
+    finally { setRenamingPending(false) }
+    toast(t('project.renameFailed'), { type: 'error', key: `rename:${id}` })
+  }
+
+  async function handleRestoreIndex(): Promise<void> {
+    if (restorePending.current) return
+    restorePending.current = true
+    try {
+      if (!await confirm(t('project.restoreIndexTitle'), t('project.restoreIndexDesc'))) return
+      setRestoringIndex(true)
+      if (await window.redlog.project.restoreIndex()) {
+        retryList()
+        return
+      }
+    } catch { /* Return to the list error. */ }
+    finally {
+      restorePending.current = false
+      setRestoringIndex(false)
+    }
+    recheckRecovery()
+    toast(t('project.restoreIndexFailed'), { type: 'error' })
   }
 
   async function handleOpen(id: string): Promise<void> {
-    if (openPending.current) return
+    if (openPending.current || listFailed) return
     openPending.current = true
     setOpening(id)
     try {
       const project = await window.redlog.project.open(id)
-      if (project) onProjectOpen({ id: project.id, name: project.name })
+      if (project) {
+        if (position) position.current = { id, top: listRef.current?.scrollTop ?? 0, rowHeight: estimate.current }
+        onProjectOpen({ id: project.id, name: project.name })
+      }
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
     } catch (e) {
       const message = String((e as Error)?.message ?? e)
@@ -128,15 +239,15 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
     }
   }
 
-  async function handleDelete(id: string): Promise<void> {
+  async function handleDelete(id: string, trigger: HTMLButtonElement): Promise<void> {
     const project = projects.find((p) => p.id === id)
-    if (!project) return
+    if (!project || listFailed) return
     // §5.5 level 3. This destroys the SHA-256 chain, the screenshots, the
     // session recordings and the OpenTimestamps receipts, and the receipts in
     // particular cannot be regenerated at any price.
     const ok = await confirmChainImpact({
       title: t('confirm.deleteProject'),
-      message: t('confirm.deleteProjectDesc', { name: project.name }),
+      message: t('confirm.deleteProjectDesc', { name: projectLabel(project) }),
       confirmLabel: t('confirm.deleteProjectConfirm'),
       consequences: [
         t('confirm.deleteProjectChain'),
@@ -152,29 +263,132 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
       failed: t('project.deleteFailed'),
       isFailure: (deleted) => deleted !== true
     })
-    if (res.ok) setProjects((prev) => prev.filter((p) => p.id !== id))
+    if (res.ok) {
+      const active = document.activeElement
+      setRenamed(prev => prev?.id === id ? null : prev)
+      restoreAfterDelete.current = active === document.body || active === trigger
+      setProjects((prev) => prev.filter((p) => p.id !== id))
+    }
   }
 
+  const restoreAfterDelete = useRef(false)
+  useLayoutEffect(() => {
+    if (!restoreAfterDelete.current) return
+    restoreAfterDelete.current = false
+    ;(searchRef.current ?? createRef.current)?.focus()
+  }, [projects])
+
   const hasRecent = projects.length > 0
-  const filtered = projects.filter(p => matchesQuery(p.name, search))
   const searching = search.trim() !== ''
+  const filtered = useMemo(() => search.trim() ? projects.filter(p => matchesQuery(p.name, search)) : projects, [projects, search])
+  const today = formatDate(Date.now())
   // Stitch 01: one row is always selected — the first match unless the
   // operator moved it — and Enter opens the selected row, from the list or
-  // from the search box. A click selects; a double click opens.
+  // from the search box. A single click opens the row.
   const selected = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null
   const selectedIndex = selected ? filtered.indexOf(selected) : -1
+  // Keep ordinary lists in normal flow. For larger lists retain the current
+  // keyboard target and any editor, even when scrolled far out of view.
+  const windowed = filtered.length > 50
+  const [focusedRow, setFocusedRow] = useState<number | null>(null)
+  const editing = renamingId === null ? -1 : filtered.findIndex(p => p.id === renamingId)
+  const estimate = useRef(position?.current?.rowHeight ?? 44)
+  const rows = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    enabled: windowed,
+    count: windowed ? filtered.length : 0,
+    getScrollElement: () => listRef.current,
+    getItemKey: useCallback((index: number) => filtered[index].id, [filtered]),
+    estimateSize: () => estimate.current,
+    overscan: 4, gap: 4, paddingStart: 4, paddingEnd: 4,
+    rangeExtractor: range => {
+      const indices = new Set(defaultRangeExtractor(range))
+      for (const i of [0, selectedIndex, editing, focusedRow]) {
+        if (i !== null && i >= 0 && i < range.count) indices.add(i)
+      }
+      return [...indices].sort((a, b) => a - b)
+    }
+  })
+  const visibleRows = windowed ? rows.getVirtualItems() : filtered.map((_, index) => ({ index, start: 0 }))
+  const measuring = windowed && visibleRows.length > 0
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const previous = position?.current
+    if (!list || !position || !previous || listRead.phase !== 'loaded' || (windowed && !measuring)) return
+    position.current = null
+    if (selected?.id !== previous.id || document.activeElement !== document.body) return
+    const name = list.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
+    if (!name) return
+    name.focus({ preventScroll: true })
+    const restore = (): void => {
+      if (document.activeElement !== name) return
+      // A more recent lastOpened can move this project to the top.
+      list.scrollTop = selectedIndex === 0 ? 0 : previous.top
+      name.closest('[role=option]')?.scrollIntoView?.({ block: 'nearest' })
+    }
+    restore()
+    // ResizeObserver replaces estimates after the first animation frame.
+    // The scroll range can still be too short in that frame.
+    if (windowed) {
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore) })
+      return () => cancelAnimationFrame(frame)
+    }
+  }, [listRead.phase, measuring, position, selected, selectedIndex, windowed])
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!measuring || !list) return
+    // At narrow widths a row wraps. Re-estimate unmounted rows from a
+    // representative sample in layout pixels (before the app's CSS zoom).
+    let width = 0
+    const observer = new ResizeObserver(() => {
+      const sizes = Array.from(list.querySelectorAll<HTMLElement>('[role=option]'), el => el.offsetHeight).sort((a, b) => a - b)
+      if (!sizes.length) return
+      const height = sizes[Math.floor(sizes.length / 2)]
+      if (width === list.clientWidth && estimate.current === height) return
+      width = list.clientWidth
+      estimate.current = height
+      rows.measure()
+    })
+    observer.observe(list)
+    // Fonts and the asynchronous badges can change row height without
+    // resizing the scrollport. Keep the first row as a stable probe.
+    const first = list.querySelector('[role=option]')
+    if (first) observer.observe(first)
+    return () => observer.disconnect()
+  }, [rows, measuring, filtered])
+  const focusAfterMove = useRef(false)
+  // Leave a manually scrolled list alone until the query changes.
+  useLayoutEffect(() => {
+    if (searchRef.current === document.activeElement) {
+      listRef.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [search])
+  useLayoutEffect(() => {
+    if (!focusAfterMove.current || !selected) return
+    const row = listRef.current?.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
+    if (!row) return
+    focusAfterMove.current = false
+    row.focus()
+  }, [selected, renamed, measuring])
   const move = (step: number): void => {
     if (filtered.length === 0) return
     const next = filtered[(selectedIndex + step + filtered.length) % filtered.length]
+    focusAfterMove.current = next !== selected
     setSelectedId(next.id)
-    listRef.current?.querySelector<HTMLElement>(`[data-project-row="${CSS.escape(next.id)}"]`)?.focus()
   }
   const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
     // Rename and the row's own buttons keep their keys.
     if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && !e.target.hasAttribute('data-project-row'))) return
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(1) }
+    if (isComposing(e) || !selected || listFailed || opening || renamingId) return
+    if (e.key === 'F2') { e.preventDefault(); startRename(selected) }
+    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault()
+      const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[aria-selected=true] [data-project-actions]')
+      if (trigger) showActions(selected, trigger)
+    }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); move(1) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) }
-    else if (e.key === 'Enter' && selected) { e.preventDefault(); void handleOpen(selected.id) }
+    else if (e.key === 'Enter') { e.preventDefault(); openVisibleSelection() }
   }
   // In the search box the arrows stay with the text. Enter opens the selected
   // match, never one the operator cannot see; an Enter that confirms an
@@ -182,17 +396,31 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (e.key !== 'Enter' || isComposing(e)) return
     e.preventDefault()
-    if (selected) void handleOpen(selected.id)
+    if (!e.repeat && searching) openVisibleSelection()
   }
-  const nameCounts = new Map<string, number>()
-  for (const p of projects) nameCounts.set(p.name, (nameCounts.get(p.name) ?? 0) + 1)
+  function openVisibleSelection(): void {
+    if (!selected) return
+    const list = listRef.current
+    const current = list?.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
+    if (!list || !current) return
+    const bounds = list.getBoundingClientRect()
+    const name = current.getBoundingClientRect()
+    // Allow half a pixel of rounding at fractional zoom.
+    if (bounds.height && (name.top < Math.max(0, bounds.top) - 0.5 || name.bottom > Math.min(innerHeight, bounds.bottom) + 0.5)) {
+      current.scrollIntoView({ block: 'center' })
+      return
+    }
+    void handleOpen(selected.id)
+  }
   const listStatus: 'loading' | 'empty' | 'failed' | null = bridgeMissing ? null
     : listRead.phase === 'failed' ? 'failed'
     : listRead.phase === 'loading' ? (hasRecent ? null : 'loading')
     : hasRecent ? null : 'empty'
   // A query that no longer matches the selected row moves the selection to the
   // first match, so the highlight is always on something Enter would open.
-  useEffect(() => { if (selectedId && !filtered.some((p) => p.id === selectedId)) setSelectedId(null) }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (listRead.phase === 'loaded' && selectedId && !filtered.some(p => p.id === selectedId)) setSelectedId(null)
+  }, [filtered, listRead.phase, selectedId])
 
   return (
     <div className="h-full flex flex-col bg-redlog-bg text-redlog-text" data-testid="project-picker">
@@ -204,93 +432,143 @@ export default function ProjectPicker({ onProjectOpen }: ProjectPickerProps): JS
       />
       {/* The panel is as tall as its content, up to the window: past that the
           list scrolls inside it, so it shows as many rows as fit. */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 flex flex-col" style={{ justifyContent: 'safe center' }}>
-      <div className="w-full max-w-[740px] mx-auto min-h-0 bg-redlog-surface border border-redlog-border-subtle rounded-xl p-6 shadow-2xl flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-[clamp(0.5rem,2vh,2.5rem)] flex flex-col" style={{ justifyContent: 'safe center' }}>
+      <div className="w-full max-w-[740px] mx-auto @container min-h-0 overflow-y-auto bg-redlog-surface border border-redlog-border-subtle rounded-xl px-6 py-4 shadow-2xl flex flex-col">
         {bridgeMissing && <p role="alert" className="mb-3 text-red-300 text-xs">{t('project.bridgeMissing')}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-redlog-border-subtle">
-          <div className="flex items-center gap-2.5"><SectionLabel>{t('project.recent')}</SectionLabel><span data-testid="project-search-count" role="status" className="px-2 py-0.5 text-xs font-mono font-bold rounded bg-redlog-elevated border border-redlog-border">{searching ? `${filtered.length} / ${projects.length}` : filtered.length}</span></div>
-          <Button level="primary" data-testid="project-new" disabled={bridgeMissing || !!opening} onClick={() => setCreateOpen(true)}>
+        <div className={listStatus === 'empty' ? 'flex flex-col items-center gap-3 py-4' : 'flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-redlog-border-subtle'}>
+          {listStatus === 'empty' ? (
+            <p data-testid="project-list-status" data-state="empty" className="text-sm text-redlog-text-dim">{t('project.listEmpty')}</p>
+          ) : <div className="flex items-center gap-2.5">
+            <SectionLabel>{t('project.recent')}</SectionLabel>
+            {listRead.phase === 'loaded' && <span data-testid="project-search-count" role="status" className="px-2 py-0.5 text-xs font-mono font-bold rounded bg-redlog-elevated border border-redlog-border">{searching ? `${filtered.length} / ${projects.length}` : filtered.length}</span>}
+          </div>}
+          <Button ref={createRef} level={listFailed ? 'quiet' : 'primary'} data-testid="project-new" disabled={bridgeMissing || listFailed || !!opening} onClick={() => setCreateOpen(true)}>
             <Plus size={14} strokeWidth={2.5} aria-hidden />{t('project.newTitle')}
           </Button>
         </div>
-        <div className="relative mb-4">
+        {hasRecent && <div className="relative mb-3">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
-          <input type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
-            className="w-full bg-redlog-bg border border-redlog-border-subtle rounded-lg pl-9 pr-3.5 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-redlog-accent/40" />
-        </div>
-        <div ref={listRef} role="listbox" aria-label={t('project.recent')} data-testid="project-list" className="min-h-0 space-y-1 overflow-y-auto pr-1 py-1" aria-busy={!!opening} onKeyDown={onListKeyDown}>
-          {filtered.map(p => {
+          <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
+            className={`w-full bg-redlog-bg border border-redlog-border-subtle rounded-lg pl-9 pr-3.5 py-2 font-mono text-xs ${FIELD_FOCUS_RING}`} />
+        </div>}
+        <div ref={listRef} role="listbox" hidden={listStatus === 'empty'} aria-label={t('project.recent')} data-testid="project-list"
+          className={`min-h-16 empty:min-h-0 overflow-y-auto pr-1 ${windowed ? 'relative' : 'space-y-1 py-1'}`}
+          aria-busy={!!opening || renamingPending || listStatus === 'loading'} onKeyDown={onListKeyDown}
+          onScroll={actions ? closeActions : undefined}
+          onFocusCapture={windowed ? e => setFocusedRow(Number(e.target.closest<HTMLElement>('[role=option]')?.dataset.index)) : undefined}>
+          {windowed && <div aria-hidden style={{ height: rows.getTotalSize() }} />}
+          {visibleRows.map(({ index, start }) => {
+            const p = filtered[index]
             const isSel = selected?.id === p.id
+            const duplicateName = (nameCounts.get(p.name) ?? 0) > 1
+            const label = projectLabel(p)
             // Last opened: how long ago, and the date as well once it was not
             // today. When it was created is the row's title.
             const opened = formatFreshness(p.lastOpened, t)
             const openedDay = formatDate(p.lastOpened)
             return <div key={p.id} role="option" aria-selected={isSel} data-testid="project-row" data-selected={isSel || undefined}
+              aria-setsize={filtered.length} aria-posinset={index + 1}
+              ref={windowed ? rows.measureElement : undefined} data-index={index}
+              style={windowed ? { position: 'absolute', left: 0, right: '0.25rem', top: start } : undefined}
               title={t('project.created', { date: formatDate(p.createdAt) })}
-              onClick={() => { setSelectedId(p.id); void handleOpen(p.id) }}
-              className={`group flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-1.5 transition-colors ${isSel ? 'bg-redlog-elevated border-redlog-border' : 'border-transparent hover:bg-redlog-elevated/60 hover:border-redlog-border-subtle'}`}>
-            {renamingId === p.id ? <input autoFocus aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
-              if (isComposing(e)) return
-              if (e.key === 'Enter') { e.preventDefault(); void handleRenameCommit(p.id) }
-              if (e.key === 'Escape') { e.preventDefault(); setRenamingId(null) }
-            }} onBlur={() => void handleRenameCommit(p.id)} className="flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1" /> :
-            <button data-project-row={p.id} data-project-open type="button" disabled={!!opening} aria-label={p.name} tabIndex={isSel ? 0 : -1}
-              onFocus={() => setSelectedId(p.id)}
-              className="min-w-0 flex-1 text-left rounded py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 disabled:opacity-60">
-              <span className="flex min-w-0 items-center gap-2">
-                <span title={p.name} className="truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
-                <ScopeBadge summary={scopeFor(p.id)} t={t} />
-              </span>
-              {(nameCounts.get(p.name) ?? 0) > 1 && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.path}</span>}
+              onContextMenu={e => {
+                if (renamingId || listFailed || opening) return
+                const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[data-project-actions]')
+                if (trigger) { e.preventDefault(); showActions(p, trigger) }
+              }}
+              onClick={() => { if (!renamingId) { setSelectedId(p.id); void handleOpen(p.id) } }}
+              className={`${ROW_GRID} group cursor-pointer transition-colors ${isSel ? 'bg-redlog-elevated border-redlog-border' : 'border-transparent hover:bg-redlog-elevated/60 hover:border-redlog-border-subtle'}`}>
+            {renamingId === p.id ? <input ref={renameInput} maxLength={PROJECT_NAME_MAX} autoFocus readOnly={renamingPending} aria-label={t('project.rename')} value={renameValue} onChange={e => setRenameValue(e.target.value)} onClick={e => e.stopPropagation()} onKeyDown={e => {
+              if (isComposing(e) || renamingPending) return
+              if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) void handleRenameCommit(p.id) }
+              if (e.key === 'Escape') { e.preventDefault(); dismissToast(`rename:${p.id}`); finishRename(p.id) }
+            }} onBlur={() => void handleRenameCommit(p.id)} className={`min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 ${FIELD_FOCUS_RING}`} /> :
+            <button data-project-row={p.id} data-project-open type="button" disabled={listFailed || !!opening} aria-label={label} tabIndex={isSel ? 0 : -1}
+              aria-keyshortcuts="F2 Shift+F10" onFocus={() => setSelectedId(p.id)}
+              className={`min-w-0 text-left rounded py-0.5 ${FIELD_FOCUS_RING} disabled:opacity-60`}>
+              <span title={p.name} className="line-clamp-2 [overflow-wrap:anywhere] @min-[40rem]:block @min-[40rem]:truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
+              {duplicateName && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.id}</span>}
             </button>}
-            <span className="shrink-0 whitespace-nowrap font-mono text-xs text-redlog-text-faint">
-              {opening === p.id ? t('project.opening') : openedDay && openedDay !== formatDate(Date.now()) ? `${opened} · ${openedDay}` : opened}
-            </span>
-            <span className="w-16 shrink-0 text-right font-mono text-xs text-redlog-text-dim">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
-            <span className={`flex shrink-0 items-center gap-1 ${isSel ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}>
-              <IconButton label={t('project.rename')} disabled={!!opening} onClick={(e) => { e.stopPropagation(); setRenamingId(p.id); setRenameValue(p.name) }} className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40">
-                <Pencil size={16} strokeWidth={1.5} aria-hidden />
-              </IconButton>
-              <Button type="button" level="quiet" size="compact" disabled={!!opening} onClick={(e) => { e.stopPropagation(); void handleDelete(p.id) }} aria-label={t('project.delete')} title={t('project.delete')}>
-                <Trash2 size={16} strokeWidth={1.5} aria-hidden className="shrink-0 text-redlog-danger" />
-                {t('project.delete')}
-              </Button>
-            </span>
+            <div className={ROW_META}>
+              <ScopeBadge summary={scopeFor(p.id)} t={t} />
+              <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
+                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
+              </span>
+              <span className="whitespace-nowrap font-mono text-xs text-redlog-text-dim @min-[40rem]:w-16 @min-[40rem]:text-right">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
+            </div>
+            <IconButton label={t('project.actions', { name: label })} data-project-actions
+              aria-haspopup="menu" aria-expanded={actions?.project.id === p.id} tabIndex={isSel ? 0 : -1}
+              disabled={listFailed || !!renamingId || !!opening}
+              onClick={e => {
+                e.stopPropagation()
+                if (actions?.project.id === p.id) closeActions()
+                else showActions(p, e.currentTarget)
+              }}
+              className={`${ROW_ACTIONS} h-7 w-7 pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] pointer-coarse:min-w-[calc(44px/var(--app-zoom,0.9))] text-redlog-text-dim hover:bg-redlog-elevated-hover hover:text-redlog-text`}>
+              <Ellipsis size={17} aria-hidden />
+            </IconButton>
           </div>
           })}
         </div>
+        {actions && <ProjectActions trigger={actions.trigger} onClose={closeActions}
+          onRename={() => startRename(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
-          <div className="py-8 text-center space-y-2">
-            <p role="status" className="font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
-            {searching && <Button level="quiet" type="button" data-testid="project-search-clear" onClick={() => setSearch('')}>{t('project.clearSearch')}</Button>}
+          <div className={`text-center space-y-2 ${renamed ? 'py-1' : 'py-8'}`}>
+            <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
+            {searching && <Button level="quiet" type="button" data-testid="project-search-clear" onClick={() => { setSearch(''); searchRef.current?.focus() }}>{t('project.clearSearch')}</Button>}
           </div>
         )}
 
+        {renamed && (
+          <div className="mt-2 flex shrink-0 flex-wrap items-center justify-center gap-2 text-xs">
+            <span role="status" title={renamed.name} className="min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{t('project.renamed', { name: renamed.name })}</span>
+            <Button ref={showRenamed} size="compact" level="quiet" onClick={() => {
+              focusAfterMove.current = true
+              setSearch('')
+              setSelectedId(renamed.id)
+              setRenamed(null)
+            }}>{t('project.showRenamed')}</Button>
+          </div>
+        )}
         {listStatus === 'loading' && (
-          <p data-testid="project-list-status" data-state="loading" role="status" className="text-center text-xs text-redlog-text-faint font-mono">
-            {t('project.listLoading')}
-          </p>
+          <div data-testid="project-list-status" data-state="loading" className="flex min-h-0 flex-col">
+            <StagedLoading label={t('project.listLoading')} skeleton={(
+              <div className="space-y-1 py-1 pr-1">
+                {[0, 1, 2].map((row) => (
+                  <div key={row} className={`${ROW_GRID} border-transparent`}>
+                    <div className="h-3 w-3/5 rounded bg-redlog-elevated" />
+                    <div className={ROW_META}>
+                      <div className="h-[22px] w-28 rounded bg-redlog-elevated" />
+                      <div className="h-3 w-32 rounded bg-redlog-elevated" />
+                      <div className="h-3 w-16 rounded bg-redlog-elevated" />
+                    </div>
+                    <div className={`${ROW_ACTIONS} h-7 w-7 rounded bg-redlog-elevated`} />
+                  </div>
+                ))}
+              </div>
+            )} />
+          </div>
         )}
-        {listStatus === 'empty' && (
-          <p data-testid="project-list-status" data-state="empty" className="text-center text-xs text-redlog-text-faint font-mono">
-            {t('project.listEmpty')}
-          </p>
-        )}
-        {listStatus === 'failed' && listRead.phase === 'failed' && (
-          <div data-testid="project-list-status" data-state="failed" role="alert" className="rounded-xl border border-red-900/50 bg-red-950/40 p-4 text-center">
-            <p className="text-red-300 text-xs">{t('project.listFailed')}</p>
-            <p className="mt-1 truncate font-mono text-xs text-redlog-text-faint" title={listRead.error}>{listRead.error}</p>
-            <Button level="quiet" onClick={retryList} className="mt-2 text-xs">
-              {t('common.retry')}
-            </Button>
+        {listStatus === 'failed' && (
+          <div data-testid="project-list-status" data-state="failed" role="alert" className="rounded-xl border border-redlog-danger/40 bg-redlog-danger/10 p-4 text-center">
+            <p className="text-redlog-danger text-xs">{t('project.listFailed')}</p>
+            <div className="mt-2 flex flex-wrap justify-center gap-2">
+              <Button level="primary" disabled={restoringIndex} onClick={retryList} className="text-xs">
+                {t('common.retry')}
+              </Button>
+              {canRestore && <Button level="quiet" disabled={restoringIndex} onClick={() => void handleRestoreIndex()} className="text-xs">
+                {t('project.restoreIndex')}
+              </Button>}
+            </div>
           </div>
         )}
 
         {/* Where projects live; left out when that read failed or main is
             older than the call. */}
-        {root && <div data-testid="project-picker-footer" className="mt-4 pt-4 border-t border-redlog-border-subtle font-mono text-xs text-redlog-text-faint">
-          <p className="min-w-0 truncate" title={root}>{t('project.storageDir')}<span className="text-redlog-text-dim">{root}</span></p>
+        {root && <div data-testid="project-picker-footer" className="mt-3 pt-3 border-t border-redlog-border-subtle text-xs text-redlog-text-faint">
+          <LocalPath path={root} t={t} />
         </div>}
+        <ProjectStorageStatus />
       </div>
       </div>
       </div>

@@ -357,6 +357,32 @@ select {
   cursor: grabbing !important;
 }
 
+@layer base {
+  /* Give native controls a fallback when no component supplies a ring. */
+  :where(button, summary, a[href]):focus-visible {
+    outline: 2px solid var(--color-redlog-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* A 24px target in the 28px status bar has no room for an outside ring. */
+.rl-status-bar button:focus-visible {
+  outline: 2px solid var(--color-redlog-accent);
+  outline-offset: -3px;
+}
+
+/* Forced colors removes box shadows, including Tailwind's focus rings. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  [aria-pressed="true"] {
+    border-color: Highlight;
+    text-decoration: underline;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

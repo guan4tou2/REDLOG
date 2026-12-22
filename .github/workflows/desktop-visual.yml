@@ -1,0 +1,57 @@
+name: Desktop control review
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-visual-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  controls:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      # The bundled Traditional Chinese subset omits fullwidth punctuation.
+      # Use the Linux baseline's fallback for （）， instead of missing glyphs.
+      - name: Install Linux punctuation fallback
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-arphic-uming
+      - run: node node_modules/playwright/cli.js install --only-shell chromium
+      - run: node node_modules/typescript/bin/tsc -p visual/tsconfig.json
+      # The snapshot path includes the platform so font rendering stays local.
+      - run: npm run test:visual
+      - name: Render the base and proposed controls with the same fixtures
+        if: always() && !cancelled()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: npm run visual:compare -- "$BASE_SHA"
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: desktop-controls-${{ matrix.os }}
+          path: |
+            test-results/visual/
+            test-results/visual-comparison/*.png
+            test-results/visual-comparison/index.html
+            test-results/visual-comparison/picker-performance.json
+            visual/baselines/*/*.png
+          retention-days: 14

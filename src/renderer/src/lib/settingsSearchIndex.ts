@@ -239,11 +239,16 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
   ],
   retention: [
     'settings.retentionGroup',
+    'settings.home.badge.project',
     'settings.rotationHint',
+    'settings.rotationHttpBodies',
+    'settings.rotationCastStore',
+    'settings.rotationScreenshots',
     'settings.numberInvalidMin',
     'settings.numberPending',
     'settings.retentionLoggedTierHint',
-    'settings.retentionLoggedTier'
+    'settings.retentionLoggedTier',
+    'settings.deliveryRules'
   ],
   browser: [
     'settings.cdpTimeout',
@@ -293,6 +298,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.browserNotFound',
     'settings.browserStartUrl',
     'settings.browserIsolate',
+    'settings.browserPersonalProfileWarning',
     'settings.browserIgnoreCert',
     'settings.browserProxy',
     'settings.hookCopy',
@@ -518,21 +524,22 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'update.method.downloadPageMac',
     'update.method.downloadPageLinux',
     'update.method.downloadPage',
+    'update.statusFailed',
+    'settings.checkUpdate',
+    'update.openDownloadPage',
+    'update.cancel',
+    'update.installNow',
     'update.devBuild',
     'update.airgapHint',
     'update.readyHint',
     'update.checkedAt',
-    'update.checking',
-    'settings.checkUpdate',
-    'update.cancel',
-    'update.installNow',
-    'update.openDownloadPage',
+    'update.otherActions',
     'settings.cli',
     'settings.cliHint',
+    'settings.debugLogReveal',
     'settings.aboutVersion',
     'settings.debugLog',
     'settings.debugLogToggle',
-    'settings.debugLogHint',
-    'settings.debugLogReveal'
+    'settings.debugLogHint'
   ]
 }

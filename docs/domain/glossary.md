@@ -32,6 +32,10 @@
 | **Capture Session** | RedLog 程序執行期間的內部 session identity，用於 provenance 與 clock checks，不是操作者查詢的 agent session。 |
 | **Source Time** | Producer 宣告事件發生的時間（event `timestamp`）。 |
 | **Receipt Time** | RedLog 將事件持久化的時間（event `createdAt`）；延遲補送時可與 Source Time 不同。 |
+| **Command Interval（指令區間）** | 時間軸上代表一次指令的圖形。起點與終點取自已載入的事件，缺少的一端時間未知。 |
+| **Terminal Track（終端軌）** | 標準時間軸中，同一個終端機的指令區間共用的一列。至少有一段區間才顯示該軌。 |
+| **Selection Row（選取列）** | 選取指令區間時用來顯示摘要與詳情的事件記錄。優先取 `command_end`，缺少時取 `command_start`。 |
+| **Event Lane（事件列）** | 標準時間軸最上方的一列，以單點或叢集顯示所有未歸入指令區間的事件。 |
 
 ## Bounded Contexts
 

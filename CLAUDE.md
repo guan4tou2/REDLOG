@@ -240,6 +240,19 @@ attribute a commit from the author field — check the branch it is on, its
 timestamp, and what it actually contains. Two misattributions in one afternoon
 came from reading the author and stopping there.
 
+### Shared records and cleanup
+
+When parallel branches need a dated record, keep their notes in the respective
+specs until integration. Add the dated summary once, using the latest main
+to check numbering and links. Preserve existing decisions and their numbers.
+UI decisions belong in `docs/UIUX-STANDARD.md`.
+
+After a merge, check the merge commit's main CI and fetch the remote refs.
+Before removing a worktree, verify its tip is in main, inspect untracked and
+ignored files, and preserve any reports linked from the review. Remove only
+the approved worktree and its merged branch without force. Leave a branch
+with new commits in place.
+
 ## Token economy
 
 `rtk` (see [docs/TOKEN-SAVING-TOOLS.md](docs/TOKEN-SAVING-TOOLS.md)) may be used

@@ -50,7 +50,7 @@ test.describe('settings interaction journey', () => {
       for (const zoom of [1, 1.5, 2]) {
         await win.evaluate((w, z) => w.webContents.setZoomFactor(z), zoom)
         await openSettingsPage(page, 'general')
-        await page.getByRole('button', { name: locale === 'en' ? 'Largest' : '最大', exact: true }).click()
+        await page.getByRole('button', { name: '140%', exact: true }).click()
         await expect(page.getByLabel('ID', { exact: true })).toHaveCount(0)
         console.log('layout bounds', locale, zoom, await page.evaluate(() => ({
           viewport: document.documentElement.clientWidth,
@@ -94,7 +94,7 @@ test.describe('settings interaction journey', () => {
       }
       await win.evaluate(w => w.webContents.setZoomFactor(1))
       await openSettingsPage(page, 'general')
-      await page.getByRole('button', { name: locale === 'en' ? 'Normal' : '正常', exact: true }).click()
+      await page.getByRole('button', { name: '100%', exact: true }).click()
       await expect(page.getByTestId('settings-content')).toBeVisible()
       const proxy = await page.evaluate(async () => (await window.redlog.hooks.detect()).find(hook => hook.id === 'mitmproxy'))
       expect(proxy).toBeTruthy()

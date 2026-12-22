@@ -31,7 +31,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { requires } from '../helpers/requires'
 import { deliver, type DeliverableRow, type DeliveryItem, type DeliverySummary } from '../../src/core/delivery/deliver'
 import type { ParsedMark } from '../../src/core/delivery/selectors'
@@ -214,8 +214,8 @@ function compare(world: World): void {
 }
 
 describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
-  it('deliver() yields exactly what the oracle says, row by row', () => {
-    fc.assert(fc.property(worldArb(false), (world) => { compare(world) }), { numRuns: 300 })
+  it('deliver() yields exactly what the oracle says, row by row', async () => {
+    await fc.assert(fc.property(worldArb(false), (world) => { compare(world) }), { numRuns: 300 })
   })
 
   it('deliver() yields what the oracle says on a world with every example once', () => {
@@ -230,8 +230,8 @@ describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
     compare(world)
   })
 
-  it('deliver(): no withheld secret is in the stream, and every delivered row\'s secrets are', () => {
-    fc.assert(fc.property(worldArb(false), (world) => {
+  it('deliver(): no withheld secret is in the stream, and every delivered row\'s secrets are', async () => {
+    await fc.assert(fc.property(worldArb(false), (world) => {
       const rows = buildRows(world)
       const own = oracle(world, rows)
       const bytes = streamBytes(runDeliver(world, rows))

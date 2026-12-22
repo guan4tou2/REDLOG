@@ -67,6 +67,7 @@ describe('scope and project identity entry', () => {
     } as unknown as ConfigState
     render(<I18nProvider><ProjectSettings config={config} setConfig={vi.fn()} /></I18nProvider>)
     const name = await screen.findByDisplayValue('Old name')
+    expect(name.getAttribute('maxlength')).toBe('120')
     fireEvent.change(name, { target: { value: 'New name' } })
     fireEvent.blur(name)
     await waitFor(() => expect(rename).toHaveBeenCalledWith('p1', 'New name'))
@@ -98,6 +99,7 @@ describe('scope and project identity entry', () => {
     await waitFor(() => expect(rename).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(rename.mock.calls[1]).toEqual(['p1', 'New name'])
+    expect(screen.getByRole('status').textContent).toMatch(/Project name saved|專案名稱已儲存/)
     expect(renamed).toHaveBeenCalledOnce()
     window.removeEventListener('redlog:project-renamed', renamed)
   })
@@ -117,6 +119,7 @@ describe('scope and project identity entry', () => {
     const name = await screen.findByDisplayValue('Old name') as HTMLInputElement
     fireEvent.change(name, { target: { value: 'Second' } })
     fireEvent.blur(name)
+    expect(screen.getByRole('status')).toBeTruthy()
     fireEvent.change(name, { target: { value: 'Third' } })
     fireEvent.blur(name)
     expect(rename).toHaveBeenCalledTimes(1)
