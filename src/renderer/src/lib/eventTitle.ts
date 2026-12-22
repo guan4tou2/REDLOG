@@ -72,6 +72,28 @@ export function lootConfidenceLabel(confidence: string, t: Translate): string {
  * English. Pass no `t` to get English regardless of locale, which is what
  * the search index does so a query matches the same text in every locale.
  */
+/** What an OPSEC change was, read from the delta the event carries, so that it
+ *  is said in the reader's language and a route that moved to another adapter
+ *  is not read as a changed MAC. A row with no delta this recognises keeps the
+ *  sentence it was stored with. */
+function opsecChange(d: Record<string, unknown>, t: Translate): string {
+  const c = (d.changed && typeof d.changed === 'object' ? d.changed : {}) as Record<string, { from?: unknown; to?: unknown } | undefined>
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
+  const change = (v: { from?: unknown; to?: unknown }): string => `${v.from ?? '?'} → ${v.to ?? '?'}`
+  const parts: string[] = []
+  if (c.vpn) {
+    const from = list(c.vpn.from), to = list(c.vpn.to)
+    const up = to.filter((x) => !from.includes(x)), down = from.filter((x) => !to.includes(x))
+    if (up.length) parts.push(t('eventTitle.opsecVpnUp', { names: up.join(', ') }))
+    if (down.length) parts.push(t('eventTitle.opsecVpnDown', { names: down.join(', ') }))
+  }
+  if (c.primaryAdapter) parts.push(t('eventTitle.opsecAdapter', { change: change(c.primaryAdapter) }))
+  else if (c.primaryMac) parts.push(`MAC ${change(c.primaryMac)}`)
+  if (c.dns) parts.push(`DNS ${list(c.dns.from).join(',') || '∅'} → ${list(c.dns.to).join(',') || '∅'}`)
+  if (c.hostname) parts.push(t('eventTitle.opsecHostname', { change: change(c.hostname) }))
+  return parts.join(' · ') || String(d.description || t('eventTitle.opsecChangedDefault'))
+}
+
 export function eventTitle(event: RedLogEvent, t: Translate = englishTitle): string {
   // Every title that reaches a list, a search result or a marker reference
   // goes through here, so this is the one place that has to neutralise the
@@ -306,7 +328,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
         return t(key, { target: String(d.target || d.command || '') })
       }
       if (d.subtype === 'ip_transition') return `⇋ ${d.description || t('eventTitle.ipTransition')}`
-      if (d.subtype === 'opsec_state_changed') return t('eventTitle.opsecChanged', { description: String(d.description || t('eventTitle.opsecChangedDefault')) })
+      if (d.subtype === 'opsec_state_changed') return t('eventTitle.opsecChanged', { description: opsecChange(d, t) })
       if (d.subtype === 'recording_paused') return t('eventTitle.recordingPaused')
       if (d.subtype === 'recording_resumed') return t('eventTitle.recordingResumed')
       if (d.subtype === 'config_changed') return `⚙ ${d.description || t('eventTitle.configChanged')}`

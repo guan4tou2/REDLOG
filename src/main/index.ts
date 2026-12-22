@@ -1063,7 +1063,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
         const ev = insertEvent('system', {
           subtype: 'opsec_state_changed',
           changed: delta,
-          current: { vpnInterfaces: current.vpnInterfaces, primaryMac: current.primaryMac, hostname: current.hostname, dnsServers: current.dnsServers },
+          current: { vpnInterfaces: current.vpnInterfaces, primaryMac: current.primaryMac, primaryAdapter: current.primaryAdapter, hostname: current.hostname, dnsServers: current.dnsServers },
           description: describeOpsecDelta(delta)
         }, opening)
         if (ev) eventBus.publish(ev)
