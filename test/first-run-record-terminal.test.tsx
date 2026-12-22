@@ -323,6 +323,19 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     expect(bridge.install).not.toHaveBeenCalled()
   })
 
+  // #97 item 8: the external-shell line named iTerm2 and zsh on Windows.
+  it('words the external shell hook per platform', async () => {
+    install({ pre: preflight({ platform: 'win32', shell: { name: 'powershell', hookId: 'shell-powershell' } }) })
+    draw()
+    const win = (await screen.findByTestId('first-run-path-external')).textContent ?? ''
+    expect(win).toContain('PowerShell')
+    expect(win).not.toMatch(/iTerm2|Alacritty|zsh/)
+    cleanup()
+    install({ pre: preflight({ platform: 'darwin' }) })
+    draw()
+    expect((await screen.findByTestId('first-run-path-external')).textContent).toContain('iTerm2')
+  })
+
   it('has no WSL button off Windows', async () => {
     install()
     draw()
