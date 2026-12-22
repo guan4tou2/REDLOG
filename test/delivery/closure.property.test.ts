@@ -29,7 +29,7 @@
 // below shows the count differing.
 
 import { describe, expect, it } from 'vitest'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { deliver, type DeliverableRow, type DeliveryItem, type DeliveryRequest } from '../../src/core/delivery/deliver'
 import { deliveryClosure, type ClosureLookup } from '../../src/core/delivery/closure'
 import { judgingRow, type JudgingRow } from '../../src/core/delivery/judging-row'
@@ -254,13 +254,13 @@ function compare(world: World, closure = deliveryClosure): void {
 }
 
 describe('deliver over the closure equals deliver over the whole project (T016, D5b)', () => {
-  it('holds for generated projects, marks, scopes and asked rows', () => {
-    fc.assert(fc.property(worldArb, (world) => { compare(world) }), { numRuns: 400, seed: 20261205 })
+  it('holds for generated projects, marks, scopes and asked rows', async () => {
+    await fc.assert(fc.property(worldArb, (world) => { compare(world) }), { numRuns: 400, seed: 20261205 })
   })
 
-  it('the closure is a strict part of the project often enough for the property to mean something', () => {
+  it('the closure is a strict part of the project often enough for the property to mean something', async () => {
     let smaller = 0, withSource = 0, withSiblings = 0
-    fc.assert(fc.property(worldArb, (world) => {
+    await fc.assert(fc.property(worldArb, (world) => {
       const closure = closureOf(world)
       if (closure.length < world.rows.length) smaller++
       const askedIds = new Set(world.asked.map((r) => r.id))
