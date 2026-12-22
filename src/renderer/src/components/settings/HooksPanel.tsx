@@ -142,7 +142,9 @@ export default function HooksPanel({ hooks, setHooks, t }: {
   }
 
   const platform = (window as { redlog?: { platform?: string } }).redlog?.platform
-  const builtinHooks = hooks.filter((hook) => hook.builtin && hook.id !== 'mitmproxy')
+  // On Windows WSL has one place: the distro list below (WslPanel), which does
+  // everything this row's setup steps did, per distro (#101).
+  const builtinHooks = hooks.filter((hook) => hook.builtin && hook.id !== 'mitmproxy' && !(hook.id === 'shell-wsl' && platform === 'win32'))
   const otherHooks = builtinHooks.filter((hook) => isForeignShellHook(hook, platform))
   const mainHooks = builtinHooks.filter((hook) => !isForeignShellHook(hook, platform))
 
