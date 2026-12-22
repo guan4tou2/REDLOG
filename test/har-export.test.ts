@@ -389,3 +389,77 @@ describe('a flow with segments but no saved request or response (#461)', () => {
     expect(entry._redlog.webSocketMessages.map((m: { eventId: string }) => m.eventId)).toEqual([first.id, second.id])
   })
 })
+
+// #4: `incomplete` says a stream may be short and nothing about why. The reader
+// already tells an observed end from a known gap from "no close recorded"; a
+// HAR handed to someone else said none of it.
+describe('how a stream ended, in `_redlog.streamCompletion` (#4)', () => {
+  const chunk = (flow: string, seq: number): RedLogEvent =>
+    makeResponseEvent(flow, { subtype: 'http_response_chunk', seq, offset: seq, response_body: { data: 'eA==', encoding: 'base64', size: 1 } })
+  const message = (flow: string, n: number): RedLogEvent =>
+    makeResponseEvent(flow, { subtype: 'ws_message', message_count: n, direction: 'server', message_type: 'text', size: 1, ws_body: { data: 'a', encoding: 'text', size: 1 } })
+  const sseEnd = (flow: string, observed: number, extra: Record<string, unknown> = {}): RedLogEvent =>
+    makeResponseEvent(flow, { streamed: true, stream_state: 'ended', stream_chunks_observed: observed, ...extra })
+  const entryOf = (events: RedLogEvent[]): { _redlog: Record<string, unknown> } => {
+    mockQueryEvents.mockReturnValue(events)
+    return JSON.parse(exportHar()).log.entries[0]
+  }
+
+  it('says nothing for an ordinary request and response', () => {
+    expect(entryOf([makeRequestEvent('plain'), makeResponseEvent('plain')])._redlog).not.toHaveProperty('streamCompletion')
+  })
+
+  it('end-observed: the close is here and every chunk it counted is here', () => {
+    const entry = entryOf([sseEnd('done', 2), chunk('done', 2), chunk('done', 1), makeRequestEvent('done')])
+    expect(entry._redlog.streamCompletion).toEqual({ state: 'end-observed', saved: 2 })
+    // Still a stream: the entry's own response body is not the whole of it.
+    expect(entry._redlog.incomplete).toBe(true)
+  })
+
+  it('known-partial: fewer chunks are here than the close counted', () => {
+    expect(entryOf([sseEnd('short', 3), chunk('short', 1), makeRequestEvent('short')])._redlog.streamCompletion)
+      .toEqual({ state: 'known-partial', saved: 1, observed: 3, missing: 2 })
+  })
+
+  it('known-partial: the close says it was interrupted', () => {
+    expect(entryOf([sseEnd('cut', 1, { stream_state: 'interrupted', truncated: true }), chunk('cut', 1), makeRequestEvent('cut')])._redlog.streamCompletion)
+      .toEqual({ state: 'known-partial', saved: 1 })
+  })
+
+  it('completion-unknown: chunks and no close', () => {
+    expect(entryOf([chunk('open', 1), makeRequestEvent('open')])._redlog.streamCompletion)
+      .toEqual({ state: 'completion-unknown', saved: 1, closed: false })
+  })
+
+  it('counts a chunk delivered twice once', () => {
+    expect(entryOf([sseEnd('retry', 2), chunk('retry', 2), chunk('retry', 2), chunk('retry', 1), makeRequestEvent('retry')])._redlog.streamCompletion)
+      .toEqual({ state: 'end-observed', saved: 2 })
+  })
+
+  it('reads a WebSocket from its own end row, not from the 101 response', () => {
+    const end = makeResponseEvent('ws', { subtype: 'websocket_end', streamed: true, stream_state: 'ended', message_count_observed: 2 })
+    const entry = entryOf([end, message('ws', 2), message('ws', 1), makeResponseEvent('ws', { status: 101 }), makeRequestEvent('ws')])
+    expect(entry._redlog.streamCompletion).toEqual({ state: 'end-observed', saved: 2 })
+  })
+
+  it('a WebSocket end that counted more messages than are here is known-partial', () => {
+    const end = makeResponseEvent('ws-short', { subtype: 'websocket_end', streamed: true, stream_state: 'ended', message_count_observed: 4 })
+    expect(entryOf([end, message('ws-short', 1), makeRequestEvent('ws-short')])._redlog.streamCompletion)
+      .toEqual({ state: 'known-partial', saved: 1, observed: 4, missing: 3 })
+  })
+
+  // The document says what its own rows prove. A close the selection left out
+  // is not in the file, and the file must not read as if the stream never
+  // closed in the capture: `closed: false` is about this document.
+  it('a close that is not among the exported rows reads as no close in this document', () => {
+    const withClose = [sseEnd('sel', 1), chunk('sel', 1), makeRequestEvent('sel')]
+    expect(entryOf(withClose)._redlog.streamCompletion).toEqual({ state: 'end-observed', saved: 1 })
+    expect(entryOf(withClose.slice(1))._redlog.streamCompletion).toEqual({ state: 'completion-unknown', saved: 1, closed: false })
+  })
+
+  it('a flow with only segments carries it too', () => {
+    mockQueryEvents.mockReturnValue([chunk('orphan', 2), chunk('orphan', 1)])
+    const [flow] = JSON.parse(exportHar()).log._redlog.partialFlows
+    expect(flow.streamCompletion).toEqual({ state: 'completion-unknown', saved: 2, closed: false })
+  })
+})
