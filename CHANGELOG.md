@@ -39,6 +39,13 @@ for full commit body + generated notes.
   project" and "Enabled per project" are gone from rows already under Capture
   sources or Project settings; the command hook keeps "This machine" and data
   retention keeps "Project and machine".
+- **The content reader can show only matching lines, line numbers and
+  terminal colours.** Three toggles next to Find: "Matching lines only" keeps
+  the lines that contain what you typed, numbered where they were; "Line
+  numbers" numbers the section on screen; "Terminal colours" draws ANSI colour
+  and bold and hides the escape codes. All three apply to the section that is
+  loaded, change nothing that is stored, and copy and save still give the
+  recorded bytes. Marking a selection needs them off.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
