@@ -5,6 +5,26 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The Timeline of a large project shows its first rows in about a second.**
+  Each page the Timeline shows asks which of its rows are held back from
+  delivery, and the app answers on its main process. Two of the reads behind
+  that answer did not use the index built for them and went through every HTTP
+  row and every shell row of the project: 1.2 s a page at 198,000 rows, with
+  every other request waiting behind it. They take about 10 ms now. On the
+  Windows laptop of #19, in the app, the first rows came 11 s after the click
+  and come 1.2 s after it now; a page of rows comes back in 10–16 ms where it
+  took 0.8 s. Scrolling is not smoother for it: with rows arriving on time the
+  95th-percentile frame is 106–119 ms, as it was in November. (#19)
+- **An Evidence Bundle of a large project is previewed and written in about a
+  quarter of the time.** The bundle's file list and its counts are collected in
+  the read that selects the Events, where each used to read the selection
+  again: a whole-project bundle now reads the project as often as an NDJSON
+  export does, in the preview and in the check before writing. On a
+  198,000-row project on the Windows laptop of #19, in the app, the preview
+  went from 63 s to 17 s and writing from 128 s to 31 s, one run each, and the
+  main process's peak memory from 2.3 GB to 0.9 GB. What is exported is
+  unchanged. That project has no screenshots, recordings or bodies on disk, so
+  copying files is not in those figures. (#19)
 - **A listener started behind `nohup` or `graftcp` is left alone, like one
   started bare.** `nohup nc -lvnp 4444` and `graftcp nc 10.0.0.1 4444` were
   read as `nohup` and `graftcp`, and so went through a relay, which costs `nc`
