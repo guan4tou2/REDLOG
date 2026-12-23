@@ -5,6 +5,16 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **A hidden or minimised RedLog window stops its display timers.** Counters
+  that redraw every second and status reads that feed a card ran whether or
+  not anyone could see the window, and RedLog spends most of an engagement
+  behind the operator's own tools. Eight of them now stop while the window is
+  hidden and run once, at once, when it comes back: the elapsed time of an
+  install and of a pause, the AI session list, the anchor list on the
+  dashboard and the Evidence page, free disk space, the HTTP proxy's state on
+  the first-run card, that screen's "nothing has arrived" check, and the
+  search index's catch-up. Capture runs in the main process and is not
+  affected. The 30-second capture health read is left running. (#153)
 - **A listener started behind `nohup` or `graftcp` is left alone, like one
   started bare.** `nohup nc -lvnp 4444` and `graftcp nc 10.0.0.1 4444` were
   read as `nohup` and `graftcp`, and so went through a relay, which costs `nc`
