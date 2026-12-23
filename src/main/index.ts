@@ -66,9 +66,8 @@ import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQu
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, localFootprint, restoreLocalFootprint, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
-import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
-import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
+import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, uninstallHook } from '../core/hooks-manager'
+import { knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
@@ -79,7 +78,7 @@ import { configureProcessMonitor, stopProcessMonitor } from './services/process-
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
 import { configurePowershellTranscript, stopPowershellTranscript } from './services/powershell-transcript'
 import { configureAgentTailer, stopAgentTailer, describeAgentSources } from './services/agent-tailer'
-import { readHookConfig, saveHookConfig } from './services/hook-config'
+import { readHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
 import { configureIngest, ingestEvent, type AlertRuntimeLike } from '../core/ingest'
@@ -124,6 +123,7 @@ import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
 import { registerScopeIpc } from './ipc/scope'
+import { registerHooksIpc } from './ipc/hooks'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1606,26 +1606,6 @@ app.whenReady().then(() => {
     if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
     return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
   })
-  ipcMain.handle('hookConfig:get', () => readHookConfig())
-  ipcMain.handle('hookConfig:save', (_e, cfg: { excludedPaths?: string[] }) => {
-    try {
-      // Live-reconfigure the tailer so the new gate takes effect immediately
-      saveHookConfig(cfg)
-      reapplyOpenConfig('hook-config')
-      return true
-    } catch { return false }
-  })
-  // Native folder picker for the Settings UI — text input is fine but a
-  // real picker matches how operators actually pick engagement folders.
-  ipcMain.handle('hookConfig:pickPath', async (_e, title?: unknown) => {
-    if (!mainWindow) return null
-    const result = await dialog.showOpenDialog(mainWindow, {
-      properties: ['openDirectory'],
-      title: typeof title === 'string' && title.trim() ? title.slice(0, 120) : 'Pick a folder'
-    })
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
-  })
   // Settings and the capture card: the fields the page changed, each with the
   // value it last saw (core/config-patch.ts). Validated here — the renderer is
   // not trusted to send a well-formed patch.
@@ -1827,15 +1807,8 @@ app.whenReady().then(() => {
     return readProfileFile(result.filePaths[0])
   })
 
-  // --- Hooks ---
-  ipcMain.handle('hooks:detect', async () => {
-    const cached = getCachedHooks()
-    if (cached) {
-      detectHooksAsync().catch(() => {})
-      return cached
-    }
-    return detectHooksAsync()
-  })
+  // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
+  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
   ipcMain.handle('capture:health', () => projectRuntime.project() ? getCaptureHealth() : null)
   // #255. `upTo` is the newest write time the card was showing: the operator
   // confirmed deleting what they were shown, not whatever has arrived since.
@@ -1864,76 +1837,12 @@ app.whenReady().then(() => {
     if (typeof upTo !== 'number' || !Number.isFinite(upTo)) return { removed: 0, failed: 0 }
     return clearUnattributedCommands(upTo)
   })
-  // Spec 052 T034. Settings shows what the SHELL will do — the machine's mode
-  // and the effective class lists, defaults with the operator's `redlog class`
-  // edits on top. Read on demand rather than cached: `redlog mode manual`
-  // happens in a terminal RedLog knows nothing about, and a panel showing a
-  // stale `auto` is worse than one showing nothing.
-  // `profiles` are the ones the compiler read, so a card can name the tool a
-  // mode came from; one read of the snapshot serves both.
-  ipcMain.handle('hooks:terminalPolicy', () => {
-    const contributed = readContributedProfiles()
-    return {
-      mode: readTerminalMode(),
-      app: readTerminalApp(),
-      ...compileClassPolicy(readClassOverlay(), undefined, contributed),
-      profiles: knownProfiles(undefined, contributed)
-    }
-  })
   // #499 PR B. `detection` only reads; `rescan` is the one way the renderer can
   // cause a lookup, and only for the two reasons it can have.
   ipcMain.handle('tools:detection', () => toolDetector.snapshot())
   ipcMain.handle('tools:rescan', (_e, reason: unknown) => {
     const trigger = rescanTrigger(reason)
     return trigger ? toolDetector.rescan(trigger) : toolDetector.snapshot()
-  })
-  ipcMain.handle('hooks:setTerminalApp', (_e, value: unknown) => writeTerminalApp(value))
-  // Installing or removing a capture hook changes what the record contains
-  // from then on, so the record says when it happened.
-  const auditHookChange = (hookId: string, installed: boolean, r: { success: boolean; message: string }, what: 'installed' | 'retiredLine' = 'installed'): void => {
-    debugLog('hooks', what === 'retiredLine' ? 'remove-retired-line' : installed ? 'install' : 'uninstall', `id=${hookId} success=${r.success}`)
-    const open = projectRuntime.current()
-    if (!r.success || !open) return
-    try {
-      const ev = insertEvent('system', {
-        subtype: 'config_changed',
-        changed: { [`hook.${hookId}.${what}`]: { from: !installed, to: installed } },
-        description: r.message
-      }, open)
-      if (ev) eventBus.publish(ev)
-    } catch { /* additive */ }
-  }
-  ipcMain.handle('hooks:install', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = installHook(hookId)
-    auditHookChange(hookId, true, r)
-    return r
-  })
-  // A read: what install would add to which files. Nothing is written, so no
-  // audit row and no cache to drop.
-  ipcMain.handle('hooks:installPreview', (_e, hookId: string) => previewHookInstall(hookId))
-  ipcMain.handle('hooks:uninstall', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = uninstallHook(hookId)
-    auditHookChange(hookId, false, r)
-    return r
-  })
-  // #175: what RedLog changed on this machine, and the one click that takes
-  // the hook lines back out. Each removal is audited as an uninstall is.
-  ipcMain.handle('local:footprint', () => localFootprint())
-  ipcMain.handle('local:restore', () => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = restoreLocalFootprint()
-    for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
-    return r
-  })
-  // #879. Recorded when a file was rewritten: the copy the line names may
-  // still be on disk and loading, and then this ends what it was sending.
-  ipcMain.handle('hooks:removeRetiredLines', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = removeRetiredHookLines(hookId)
-    auditHookChange(hookId, false, { success: r.changed.length > 0, message: r.message }, 'retiredLine')
-    return r
   })
   // Wait for the login shell's PATH (login-path.ts): a Dock-launched app starts
   // with a minimal PATH, and probing before it lands reports installed tools
