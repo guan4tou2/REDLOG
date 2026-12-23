@@ -5,6 +5,15 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Picking a host or an operator in the command palette filters the Timeline
+  on the first visit too.** The pick is held until a Timeline has applied it.
+  It used to be an event sent a tick after the page move, which a Timeline not
+  mounted yet could miss (#153).
+  - The causal graph's layout library loads when a graph is first opened, not
+    with the first screen: the entry script is about 80 KB smaller.
+  - "Copy full" on a long stream is a button of its own beside the fold
+    toggle, where it was a control inside that toggle.
+
 - **Settings has ten pages, and a thing is done on the page that shows it.**
   The HUD settings are a section of Settings ▸ Appearance & interface. Loot
   detection sits with the delivery rules and the disk budgets on Settings ▸

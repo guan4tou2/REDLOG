@@ -40,6 +40,32 @@ describe('copying a stream', () => {
   })
 })
 
+describe('the stream header', () => {
+  // The copy control was a `role="button"` span inside the toggle button: one
+  // control to a screen reader, two stops to a keyboard (#153).
+  it('is two sibling buttons, neither inside the other', () => {
+    mount(vi.fn(async () => true))
+    const copy = screen.getByRole('button', { name: /Copy full/i })
+    const toggle = screen.getByRole('button', { name: /stdout/i })
+    expect(copy.tagName).toBe('BUTTON')
+    expect(copy.parentElement?.closest('button')).toBeNull()
+    expect(toggle.querySelector('button, [role="button"]')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('copies without folding the stream, and folds without copying', async () => {
+    const write = vi.fn(async () => true)
+    mount(write)
+    const toggle = screen.getByRole('button', { name: /stdout/i })
+    fireEvent.click(screen.getByRole('button', { name: /Copy full/i }))
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('copying an HTTP start line and headers', () => {
   it.each([
     ['300 total, showing 250', '250 of 300 headers recorded'],

@@ -9,11 +9,10 @@ import { toast } from '../Toast'
 // value arrives as a prop, so — like MarkerDetail — nothing here can read a
 // Timeline value before it is declared.
 
-import { useState, type Ref } from 'react'
+import { lazy, Suspense, useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
 import type { DetailLayout } from '../../lib/detailLayout'
-import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
 import { formatDateTime, formatTime } from '../../lib/time'
 import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
@@ -28,6 +27,11 @@ import { scopeStateKey, useScopePolicy } from './TimelineDetailBar'
 import { HttpDetail } from '../HttpDetail'
 import { MarkerDetail } from '../MarkerDetail'
 import { EventContentReader, type ReaderControl } from '../EventContentReader'
+
+// Loaded when the graph is first opened, so @dagrejs/dagre is not part of the
+// first screen's script (#153). The fallback is the line the graph itself
+// shows while it reads the chain.
+const CausalGraph = lazy(() => import('./CausalGraph').then((m) => ({ default: m.CausalGraph })))
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -467,13 +471,15 @@ export function TimelineEventInspector({
         </button>
         {graphOpen && (
           <div className="mt-2">
-            <CausalGraph
-              anchorId={event.id}
-              pluginTypes={pluginTypes}
-              titleOf={titleOf}
-              onSelect={onSelect}
-              t={t}
-            />
+            <Suspense fallback={<p className="text-xs text-redlog-muted py-6 text-center">{t('timeline.causalGraph.loading')}</p>}>
+              <CausalGraph
+                anchorId={event.id}
+                pluginTypes={pluginTypes}
+                titleOf={titleOf}
+                onSelect={onSelect}
+                t={t}
+              />
+            </Suspense>
           </div>
         )}
       </div>

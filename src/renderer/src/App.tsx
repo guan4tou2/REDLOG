@@ -8,7 +8,7 @@ import Sidebar from './components/Sidebar'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
 import { ReplayDrawer } from './components/ReplayDrawer'
-import TimelinePanel from './components/Timeline'
+import TimelinePanel, { type TimelineFilterRequest } from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker, { type PickerPosition } from './components/ProjectPicker'
@@ -193,6 +193,15 @@ export default function App(): JSX.Element {
     navigate('search')
     setKindRequest({ agentType, at: Date.now() })
   }, [navigate])
+
+  // ⌘K → an operator or a host. Held here until a Timeline has applied it: on
+  // the first visit the Timeline mounts a render after the page move (#153).
+  const [timelineFilterRequest, setTimelineFilterRequest] = useState<TimelineFilterRequest | null>(null)
+  const filterTimeline = useCallback((request: TimelineFilterRequest): void => {
+    navigate('timeline')
+    setTimelineFilterRequest(request)
+  }, [navigate])
+  const timelineFilterApplied = useCallback((): void => setTimelineFilterRequest(null), [])
 
   const projectId = project?.id
   const openInTimeline = useCallback((id: string, ts: number): void => {
@@ -562,7 +571,7 @@ export default function App(): JSX.Element {
               Latent today (no in-app switcher yet); guards the flow when one lands.
               The arrival counter: a jump in from another page opens a new Timeline
               on what it names. The display zone: see above. */}
-          {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
+          {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} filterRequest={timelineFilterRequest} onFilterRequestApplied={timelineFilterApplied} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
           {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
           {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow} />}
           {origin('screenshots', <ScreenshotsView />)}
@@ -582,6 +591,7 @@ export default function App(): JSX.Element {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onNavigate={navigate}
+        onFilterTimeline={filterTimeline}
         onJump={jump}
         onOpenEvent={openInTimelineNow}
         recording={recordingOn}
