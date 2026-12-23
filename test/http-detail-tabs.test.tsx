@@ -439,7 +439,7 @@ describe('copy raw request', () => {
     const requestSection = await screen.findByTestId('http-section-request')
     expect(within(screen.getByTestId('http-section-response')).queryByRole('button', { name: label })).toBeNull()
     fireEvent.click(within(requestSection).getByRole('button', { name: label }))
-    await screen.findByRole('button', { name: '✓ 已複製' })
+    await screen.findByRole('button', { name: '已複製' })
     expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith([
       'POST /api/v1/login?next=%2F HTTP/1.1',
       'Host: 10.10.4.12',
@@ -456,7 +456,7 @@ describe('copy raw request', () => {
     draw({ ...REQUEST, flow_id: undefined, method: 'GET', request_body_preview: undefined, http_version: 'HTTP/2.0',
       request_headers: [[':authority', 'app.example'], [':path', '/x'], ['Accept', '*/*']] })
     fireEvent.click(screen.getByRole('button', { name: label }))
-    await screen.findByRole('button', { name: '✓ 已複製' })
+    await screen.findByRole('button', { name: '已複製' })
     expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('GET /api/v1/login HTTP/1.1\r\nHost: app.example\r\nAccept: */*\r\n\r\n')
   })
 
