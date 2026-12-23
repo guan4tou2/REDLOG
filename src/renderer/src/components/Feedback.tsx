@@ -4,7 +4,7 @@ export function SaveStatus({ state, children }: {
   state: 'saving' | 'saved' | 'failed'
   children: ReactNode
 }): JSX.Element {
-  const tone = state === 'failed' ? 'text-redlog-danger' : state === 'saving' ? 'text-redlog-text-dim' : 'text-emerald-400'
+  const tone = state === 'failed' ? 'text-redlog-danger' : state === 'saving' ? 'text-redlog-text-dim' : 'text-redlog-safe'
   return <span role={state === 'failed' ? 'alert' : 'status'} className={`text-xs ${tone}`}>{children}</span>
 }
 

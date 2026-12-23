@@ -10,6 +10,7 @@
 // the operator's terminal).
 
 import type { RedLogEvent } from '../../../core/db/events'
+import type { RuntimePreflight } from '../../../preload/api-contract'
 
 /** The POSIX adapters build events with python3 and send them with curl. The
  *  shell binaries in preflight are not dependencies — they are the thing being
