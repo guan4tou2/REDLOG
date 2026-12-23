@@ -146,7 +146,7 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
   const highlightAt=span?span[0]:literalAt
   const highlightLength=span?span[1]:literalAt>=0?needle.length:0
   const state = contentState(unavailable ? { ...descriptor, status: unavailable } : descriptor)
-  if (!descriptor.ref) return <p role="status" data-content-state={state} className="text-xs text-amber-300">{t(descriptor.status === 'not-captured' && emptyKey !== 'content.empty' ? emptyKey : `content.status.${descriptor.status}`)}</p>
+  if (!descriptor.ref) return <p role="status" data-content-state={state} className="text-xs text-redlog-warn">{t(descriptor.status === 'not-captured' && emptyKey !== 'content.empty' ? emptyKey : `content.status.${descriptor.status}`)}</p>
   return <div data-content-state={state} className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label={t('content.find')} value={needle} disabled={descriptor.format === 'binary'}
@@ -161,11 +161,11 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
       <Button disabled={busy||delivery!==null} aria-busy={delivery==='save'} onClick={()=>void deliver('save')}>{t(delivery==='save'?'marker.saving':'content.saveSaved')}</Button>
     </div>
     <p className="text-xs text-redlog-text-dim">{t('content.saveBoundary')}</p>
-    {selection && selection.end-selection.start>16384 && <p role="status" className="text-xs text-amber-300">{t('content.selectionTooLarge')}</p>}
-    {deliveryError && <p role="alert" className="text-xs text-amber-300">{deliveryError}</p>}
-    {error && <div role="alert" className="text-xs text-amber-300 break-words">{error} <Button onClick={() => changed ? onReload() : void read(window?.offset ?? 0)}>{t('common.retry')}</Button></div>}
+    {selection && selection.end-selection.start>16384 && <p role="status" className="text-xs text-redlog-warn">{t('content.selectionTooLarge')}</p>}
+    {deliveryError && <p role="alert" className="text-xs text-redlog-warn">{deliveryError}</p>}
+    {error && <div role="alert" className="text-xs text-redlog-warn break-words">{error} <Button onClick={() => changed ? onReload() : void read(window?.offset ?? 0)}>{t('common.retry')}</Button></div>}
     {notFound && <p role="status" className="text-xs text-redlog-text-dim">{t('content.notFound')}</p>}
-    {state === 'truncated' && <p role="status" className="text-xs text-amber-300">{t('content.partial')}</p>}
+    {state === 'truncated' && <p role="status" className="text-xs text-redlog-warn">{t('content.partial')}</p>}
     {descriptor.format === 'binary' && <p className="text-xs text-redlog-text-dim">{t('content.binary')}</p>}
     {window && <>
       <pre ref={pre} onMouseUp={captureSelection} onKeyUp={captureSelection} tabIndex={0} className={`${expanded ? 'max-h-[70vh]' : 'max-h-80'} overflow-auto whitespace-pre-wrap break-words bg-redlog-elevated p-3 text-xs font-mono`}>{highlightAt >= 0 ? <>{safeDisplay(window.text.slice(0, highlightAt))}<mark className="bg-redlog-accent/25 text-redlog-text">{safeDisplay(window.text.slice(highlightAt, highlightAt + highlightLength))}</mark>{safeDisplay(window.text.slice(highlightAt + highlightLength))}</> : safeDisplay(window.text) || (state === 'empty' ? t(emptyKey) : '')}</pre>

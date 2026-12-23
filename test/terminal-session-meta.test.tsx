@@ -201,7 +201,7 @@ it('says "not recording" as a word on the tab, no fainter than "recording" was, 
   await mount()
   cast('t1', { recording: false })
   expect(tabState().textContent).toBe('no rec')
-  expect(tabState().className).toContain('text-amber-300')
+  expect(tabState().className).toContain('text-redlog-warn')
   expect(tabState().className).not.toContain('text-redlog-text-faint')
   expect(line()).toBe('No cast recording for this session')
 })

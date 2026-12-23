@@ -174,7 +174,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-redlog-text">{name}</span>
                 {hook.installed && (
-                  <span className="text-xs bg-green-900/50 text-green-400 px-1.5 py-0.5 rounded">
+                  <span className="text-xs bg-redlog-safe/12 text-redlog-safe px-1.5 py-0.5 rounded">
                     {t('settings.shellInstalled')}
                   </span>
                 )}
@@ -224,7 +224,7 @@ export default function HooksPanel({ hooks, setHooks, t }: {
           </div>
           {!!hook.retiredLines?.length && (
             <div data-testid={`hook-retired-${hook.id}`} className="flex flex-wrap items-center gap-2 px-3 pb-3">
-              <div role="status" className="min-w-0 flex-1 basis-48 text-xs text-amber-400">
+              <div role="status" className="min-w-0 flex-1 basis-48 text-xs text-redlog-warn">
                 {hook.retiredLines.map((ref) => (
                   <p key={`${ref.file}:${ref.line}`} className="break-all">
                     {t('settings.hookRetiredLine', { file: ref.file, line: ref.line })}
@@ -290,16 +290,16 @@ export default function HooksPanel({ hooks, setHooks, t }: {
             {t(platform === 'darwin' ? 'settings.terminalApp.boundary' : 'settings.terminalApp.unsupported')}
           </p>}
         </div>}
-        {policy.state.phase === 'failed' && <div role="alert" className="mb-3 text-xs text-red-400">
+        {policy.state.phase === 'failed' && <div role="alert" className="mb-3 text-xs text-redlog-danger">
           <p>{policy.state.error}</p>
           <button type="button" className="min-h-8 underline" onClick={policy.retry}>{t('common.retry')}</button>
         </div>}
-        {appError && <p role="alert" className="mb-3 text-xs text-red-400">{appError}</p>}
+        {appError && <p role="alert" className="mb-3 text-xs text-redlog-danger">{appError}</p>}
         <TerminalModeNote policy={policy.state.value} t={t} />
         {read.state.phase === 'loading' && (
           <p className="text-redlog-text-dim text-xs">{t('common.loading')}</p>
         )}
-        {read.state.phase === 'failed' && <div role="alert" className="text-xs text-red-400 space-y-2">
+        {read.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-danger space-y-2">
           <p>{t('firstRun.record.detectFailed')}</p>
           <p className="break-words">{read.state.error}</p>
           <button type="button" data-testid="hooks-read-retry" className="min-h-8 underline" onClick={read.retry}>{t('common.retry')}</button>

@@ -30,7 +30,7 @@ function verdictLines(r: ScopeTestResult, t: Translate): { tone: 'good' | 'bad' 
 }
 
 const TONE: Record<'good' | 'bad' | 'warn' | 'neutral', string> = {
-  good: 'text-emerald-500', bad: 'text-amber-400', warn: 'text-amber-400', neutral: 'text-redlog-text-dim'
+  good: 'text-redlog-safe', bad: 'text-redlog-warn', warn: 'text-redlog-warn', neutral: 'text-redlog-text-dim'
 }
 
 /** Module scope, not inside ScopePage: a component declared in another's body
@@ -57,10 +57,10 @@ function ScopeTester({ targets, excludeTargets, t }: { targets: string[]; exclud
     <FieldGroup title={t('settings.scopeTest.title')}>
       <Field label={t('settings.scopeTest.label')} value={input} onChange={setInput} />
       <p className="text-xs text-redlog-text-faint">{t('settings.scopeTest.hint')}</p>
-      {file === 'failed' && <p data-testid="scope-file-state" role="alert" className="text-xs text-amber-400">{t('settings.scopeTest.fileUnknown')}</p>}
+      {file === 'failed' && <p data-testid="scope-file-state" role="alert" className="text-xs text-redlog-warn">{t('settings.scopeTest.fileUnknown')}</p>}
       {file && file !== 'failed' && (
         <p data-testid="scope-file-state" role={file.ok && file.entries.length > 0 ? 'status' : 'alert'}
-          className={`text-xs ${file.ok && file.entries.length > 0 ? 'text-redlog-text-faint' : 'text-amber-400'}`}>
+          className={`text-xs ${file.ok && file.entries.length > 0 ? 'text-redlog-text-faint' : 'text-redlog-warn'}`}>
           {!file.ok
             ? t(file.reason === 'invalid' ? 'settings.scopeTest.fileInvalid' : 'settings.scopeTest.fileUnreadable', { path: file.path })
             : file.entries.length === 0
