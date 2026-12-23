@@ -180,6 +180,13 @@ function draw(): { onNavigate: ReturnType<typeof vi.fn> } {
   return { onNavigate }
 }
 
+/** The capture browser is the card's default route (#135); the listener, the
+ *  CA and the own-browser check belong to the other one. */
+async function chooseOwnBrowser(): Promise<void> {
+  const own = await screen.findByRole('button', { name: '自己的瀏覽器' })
+  if (own.getAttribute('aria-pressed') !== 'true') fireEvent.click(own)
+}
+
 beforeEach(() => { localStorage.setItem('redlog-locale', 'zh-TW') })
 afterEach(() => { cleanup(); vi.useRealTimers(); localStorage.clear() })
 
@@ -234,6 +241,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
   it('HTTP alone leaves HTTPS verification and Commands pending', async () => {
     install({ rows: [], proxy: RUNNING })
     draw()
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'http', nonce: await shownNonce(), userAgent: 'curl/8.5.0' })
     await expectHttpsPending()
@@ -275,6 +283,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     const { onNavigate } = draw()
     await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
     expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'https', nonce: await shownNonce() })
     expect((await screen.findByTestId('first-run-core-ready')).textContent).toBe('✓ 核心擷取已就緒')
@@ -286,6 +295,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     install({ proxy: RUNNING, ignoreCertErrors })
     draw()
     await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'https', nonce: await shownNonce(), userAgent: 'Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36' })
     const status = screen.getByTestId('first-run-http-status')
@@ -490,6 +500,27 @@ describe('first run: built-in terminal stuck message comes from preflight', () =
   })
 })
 
+describe('first run: the onboarding routes of #135', () => {
+  it('starts HTTP(S) on the capture browser, which changes nothing on the machine', async () => {
+    install({ proxy: RUNNING })
+    render(<I18nProvider><FirstRunView onNavigate={vi.fn()} renderCaptureCard={() => <></>} /></I18nProvider>)
+    const capture = await screen.findByRole('button', { name: 'RedLog 擷取瀏覽器' })
+    expect(capture.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '自己的瀏覽器' }).getAttribute('aria-pressed')).toBe('false')
+    // The system CA trust command belongs to the other route.
+    expect(screen.queryByTestId('first-run-http-ca-toggle')).toBeNull()
+    expect(await screen.findByTestId('first-run-http-verify-browser')).toBeTruthy()
+  })
+
+  it('offers AI agents on the first screen and opens their settings page', async () => {
+    install({})
+    const onNavigate = vi.fn()
+    render(<I18nProvider><FirstRunView onNavigate={onNavigate} renderCaptureCard={() => <></>} /></I18nProvider>)
+    fireEvent.click(await screen.findByTestId('first-run-ai-connect'))
+    expect(onNavigate).toHaveBeenCalledWith('settings/agents')
+  })
+})
+
 describe('first run: HTTP(S) card', () => {
   it('keeps capture unverified when returning from preparation with a fresh HTTP attempt', async () => {
     install({ proxy: RUNNING })
@@ -613,6 +644,7 @@ describe('first run: HTTP(S) card', () => {
     draw()
     const card = await screen.findByTestId('first-run-http')
     // The address is a field, not a sentence about a field.
+    await chooseOwnBrowser()
     await waitFor(() => expect(card.textContent).toContain('127.0.0.1:8080'))
     // Settings owns the terminal-proxy switch and the trust-store reference;
     // neither belongs on the screen where capture is being proved.
@@ -703,6 +735,7 @@ describe('first run: HTTP(S) card reports its own failures (UI/UX audit F6/F7)',
     // The copyable commands that used to sit on the card unconditionally are
     // now the fallback shown once a check has not landed.
     // The wrapper precedes the async running state which arms the timeout.
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
     const copy = await waitFor(() => {
@@ -807,6 +840,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     const initialNonce = (await screen.findByTestId('first-run-http')).getAttribute('data-nonce')
     await waitFor(() => expect(bridge.proxyStatus).toHaveBeenCalled())
     await act(async () => { resolveStatus(RUNNING) })
+    await chooseOwnBrowser()
     const runningCommits = commits.filter(c => c.proxy === '127.0.0.1:8080')
     expect(runningCommits.length).toBeGreaterThan(0)
     expect(runningCommits.every(c => c.nonce !== initialNonce)).toBe(true)
@@ -831,6 +865,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     install({ proxy: RUNNING })
     draw()
     const card = await screen.findByTestId('first-run-http')
+    await chooseOwnBrowser()
     await waitFor(() => expect(card.textContent).toContain('127.0.0.1:8080'))
     const nonce = await shownNonce()
     // The capture browser's own background traffic, and a check from another
@@ -892,6 +927,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     const nonce = await shownNonce()
     // They are the fallback: the browser check is the first offer, and these
     // appear once it has not landed.
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     expect(screen.queryByTestId('first-run-http-verify-commands')).toBeNull()
     fireEvent.click(screen.getByTestId('first-run-http-verify-own'))
@@ -926,6 +962,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     await screen.findByText('啟動 HTTP 擷取')
     bridge.proxyStatus.mockResolvedValue(RUNNING)
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500) })
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'https', nonce: await shownNonce() })
     expect((await screen.findByTestId('first-run-http-status')).textContent).toBe('✓ 已驗證')
@@ -945,6 +982,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     vi.useFakeTimers({ shouldAdvanceTime: true })
     install({ proxy: { ...RUNNING, certReady: false } })
     draw()
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
     expect(screen.queryByTestId('first-run-http-timeout')).toBeNull()
@@ -967,6 +1005,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     install({ proxy: { ...RUNNING } })
     ;(window as unknown as { redlog: { recording: unknown } }).redlog.recording = { get: async () => false, onChange: () => () => {} }
     draw()
+    await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     fireEvent.click(screen.getByTestId('first-run-http-verify-own'))
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })

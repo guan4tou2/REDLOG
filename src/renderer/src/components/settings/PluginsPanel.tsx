@@ -387,14 +387,14 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
 
       {loaded[0]?.profilesError && (
         <div role="alert" data-testid="plugins-profiles-stale" className="text-xs mb-2 space-y-0.5">
-          <p className="text-amber-300">{t('plugins.profilesStale')}</p>
+          <p className="text-redlog-warn">{t('plugins.profilesStale')}</p>
           <p className="text-redlog-text-faint break-all">{loaded[0].profilesError}</p>
         </div>
       )}
 
       {catalogError !== null && !loadError && (
         <div role="alert" data-testid="plugins-catalog-error" className="text-xs mb-2 space-y-0.5">
-          <p className="text-amber-300">{t('plugins.catalogLoadFailed')}</p>
+          <p className="text-redlog-warn">{t('plugins.catalogLoadFailed')}</p>
           <p className="text-redlog-text-faint break-all">{catalogError}</p>
           <button type="button" data-testid="plugins-catalog-retry" onClick={() => void retryCatalog()} className="underline text-redlog-cyan hover:text-redlog-text">{t('common.retry')}</button>
         </div>
@@ -405,7 +405,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
       )}
       {loadError !== null && (
         <div role="alert" data-testid="plugins-load-error" className="text-xs py-3 space-y-1">
-          <p className="text-amber-300">{t('plugins.loadFailed')}</p>
+          <p className="text-redlog-warn">{t('plugins.loadFailed')}</p>
           <p className="text-redlog-text-faint break-all">{loadError}</p>
           <button type="button" onClick={() => void load()} className="underline text-redlog-cyan hover:text-redlog-text">{t('common.retry')}</button>
         </div>
@@ -419,7 +419,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
                 <input
                   type="search" data-testid="plugin-search" value={query} onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('plugins.searchPlaceholder')} aria-label={t('plugins.search')}
-                  className={`flex-1 min-w-[12rem] bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:border-red-500 ${FIELD_FOCUS_RING}`}
+                  className={`flex-1 min-w-[12rem] bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
                 />
                 <div role="group" aria-label={t('plugins.filter.label')} className="flex items-center gap-1 rounded border border-redlog-border bg-redlog-bg p-0.5">
                   {FILTERS.map((f) => (
@@ -470,15 +470,15 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
           onClose={() => setConfirmGrant(null)}
           label={consentTitle}
           testId="plugin-consent-dialog"
-          panelClassName="bg-redlog-surface border border-red-900/50 rounded-xl p-pad max-w-md mx-4"
+          panelClassName="bg-redlog-surface border border-redlog-danger/50 rounded-xl p-pad max-w-md mx-4"
         >
-          <h3 className="text-sm font-semibold text-red-400 mb-1">{consentTitle}</h3>
+          <h3 className="text-sm font-semibold text-redlog-danger mb-1">{consentTitle}</h3>
           <p className="text-xs text-redlog-text-dim mb-2">{consentBody}</p>
           {consent.code && (
             <>
               <div className="bg-redlog-bg border border-redlog-border rounded p-2 mb-2">
                 <p className="text-xs text-redlog-text-dim mb-1">{t('plugins.capabilities')}:</p>
-                <ul className="text-xs text-amber-400 space-y-0.5">
+                <ul className="text-xs text-redlog-warn space-y-0.5">
                   {confirmGrant.capabilities.length === 0 && <li className="text-redlog-text-dim">&mdash;</li>}
                   {confirmGrant.capabilities.map((c) => <li key={c}>&bull; {c}</li>)}
                 </ul>
@@ -489,7 +489,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
           {consent.profiles.length > 0 && (
             <>
               {consent.code && <p className="text-xs text-redlog-text-dim mb-1">{t('plugins.consentProfilesToo')}</p>}
-              <ul className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-amber-400 space-y-0.5">
+              <ul className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-redlog-warn space-y-0.5">
                 {consent.profiles.map((profile, i) => (
                   <li key={i} className="break-words">
                     {t(PROFILE_LINE[profile.mode] ?? PROFILE_LINE.relayed, { name: profile.name, commands: profile.executables.join(', ') })}
@@ -502,7 +502,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
           {consent.installs.length > 0 && (
             <>
               {(consent.code || consent.profiles.length > 0) && <p className="text-xs text-redlog-text-dim mb-1">{t('plugins.consentInstallsToo')}</p>}
-              <ul className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-amber-400 space-y-0.5">
+              <ul className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-redlog-warn space-y-0.5">
                 {consent.installs.map((hook, i) => (
                   <li key={i} className="break-words">
                     {hook.installMethod === 'claude-settings'
@@ -516,7 +516,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
           {consent.steps.length > 0 && (
             <>
               {!stepsOnly && <p className="text-xs text-redlog-text-dim mb-1">{t('plugins.consentStepsToo')}</p>}
-              <ul data-testid="plugin-consent-steps" className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-amber-400 space-y-0.5">
+              <ul data-testid="plugin-consent-steps" className="bg-redlog-bg border border-redlog-border rounded p-2 mb-3 text-xs text-redlog-warn space-y-0.5">
                 {consent.steps.map((command, i) => <li key={i} className="font-mono break-all">{command}</li>)}
               </ul>
             </>

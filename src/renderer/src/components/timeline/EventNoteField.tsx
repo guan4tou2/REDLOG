@@ -82,7 +82,7 @@ export function EventNoteField({ eventId, t }: {
         )}
       </div>
       {readFailed ? (
-        <div role="alert" data-testid="event-note-read-failed" className="flex items-center gap-2 text-xs text-red-400">
+        <div role="alert" data-testid="event-note-read-failed" className="flex items-center gap-2 text-xs text-redlog-danger">
           <span>{t('timeline.detail.noteReadFailed')}</span>
           <Button size="compact" level="quiet" onClick={() => setAttempt((n) => n + 1)}>{t('common.retry')}</Button>
         </div>

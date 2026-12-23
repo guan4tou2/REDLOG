@@ -1,12 +1,13 @@
 import { operationPairKey } from '../../../core/operation-pair-key'
 import { sameSourceContent, sourceContent } from './eventContent'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // Pure event-shaping helpers pulled out of Timeline.tsx (D1 decomposition):
 // collapsing agent turns, collapsing command_start/end pairs, and the literal
 // "fuzzy" score the palette + filter share. No React, no DOM — so they can be
 // unit-tested directly, which the 5000-line component never allowed. Behaviour
 // is identical to the previous inline definitions; test/timeline-events.test.ts
-// is the guard. RedLogEvent is an ambient global (renderer env.d.ts).
+// is the guard.
 
 /** v0.9.3 U3: per-turn agent subtypes hidden when "collapse agent sessions" is
  *  on. `transcript_snapshot` / `session_end` stay visible — they ARE the

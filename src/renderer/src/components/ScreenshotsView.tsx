@@ -2,7 +2,7 @@ import { screenshotTriggerLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useEffect, useCallback, useMemo, useRef, type HTMLAttributes } from 'react'
 import { flushSync } from 'react-dom'
-import { Image, LayoutList, LayoutGrid, Search } from 'lucide-react'
+import { Image, LayoutList, LayoutGrid } from 'lucide-react'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
 import { confirm as confirmDialog } from './ConfirmDialog'
@@ -14,9 +14,12 @@ import { formatWhen, useDisplayZone } from '../lib/time'
 import { useI18n } from '../i18n'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { Modal } from './Modal'
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
+import { Button, HIT_AREA } from './Button'
+import { FilterChip } from './FilterChip'
+import { SearchInput } from './SearchInput'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
+import type { RedLogEvent } from '../../../core/db/events'
 
 const PAGE_SIZE = 100
 const shotKey = (shot: RedLogEvent): string => shot.id
@@ -86,7 +89,7 @@ function ShotActionButtons({ shot, a }: { shot: RedLogEvent; a: ShotActions }): 
       text={() => Promise.resolve(evidenceToMarkdown(screenshotSnippet(shot, a.t('timeline.screenshot'), a.t('snippet.file')), a.t))} />
     {/* No path, no file: there is nothing for "delete file" to remove. */}
     {!gone && filePath && (
-      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-red-400" aria-label={a.t('screenshots.deleteTitle')} onClick={() => a.remove(shot)}>
+      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-redlog-danger" aria-label={a.t('screenshots.deleteTitle')} onClick={() => a.remove(shot)}>
         {a.t('screenshots.deleteFile')}
       </Button>
     )}
@@ -127,7 +130,7 @@ function openProps(shot: RedLogEvent, a: ShotActions): HTMLAttributes<HTMLDivEle
   }
 }
 
-const ROW_STATE = (gone: boolean): string => `cursor-pointer hover:bg-redlog-elevated/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40 ${gone ? 'opacity-70' : ''}`
+const ROW_STATE = (gone: boolean): string => `cursor-pointer hover:bg-redlog-elevated/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent/40 ${gone ? 'opacity-70' : ''}`
 
 function ShotRow({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Element {
   const gone = a.deleted(shot.id) || a.unreadable(shot.id)
@@ -287,16 +290,16 @@ export function ScreenshotsView(): JSX.Element {
   return (
     <div className={`p-pad overflow-auto h-full ${SCROLL_GUTTER}`}>
       {loadError && (
-        <div data-testid="screenshots-load-error" role="alert" className="mb-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+        <div data-testid="screenshots-load-error" role="alert" className="mb-3 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
           <div>{t('screenshots.loadFailed')}</div>
           <div className="mt-1 truncate font-mono text-redlog-text-faint" title={loadError}>{loadError}</div>
-          <button type="button" onClick={shotRead.retry} className="mt-2 text-red-300 underline hover:text-red-200">
+          <button type="button" onClick={shotRead.retry} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
             {t('common.retry')}
           </button>
         </div>
       )}
       {!noShots && (
-        <div data-testid="screenshots-toolbar" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded border border-redlog-border bg-redlog-surface p-2">
+        <div data-testid="screenshots-toolbar" className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-redlog-border-subtle pb-2">
           {/* The triggers the recorded data has — manual and API are what can
               still occur (ruling 7); old periodic and after-command shots keep
               their label. With one, there is nothing to choose between. A
@@ -308,29 +311,17 @@ export function ScreenshotsView(): JSX.Element {
             {/* "All" has no count: the project's is on the Evidence tab, once. */}
             {[{ id: null as string | null, label: t('screenshots.all'), count: null as string | null },
               ...triggerTotals.map(([id, count]) => ({ id: id as string | null, label: triggerLabel(id), count: triggerTotalsPartial ? `${count}+` : String(count) }))].map((chip) => (
-              <button
+              <FilterChip
                 key={chip.id ?? 'all'}
-                type="button"
-                aria-pressed={triggerFilter === chip.id}
+                mono
+                pressed={triggerFilter === chip.id}
                 onClick={() => setTriggerFilter(chip.id === null || triggerFilter === chip.id ? null : chip.id)}
-                className={`px-2 py-0.5 text-xs font-mono rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 ${
-                  triggerFilter === chip.id ? SELECTED_CHIP : 'focus-visible:ring-red-500/40 border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
-                }`}
-              >{chip.label}{chip.count !== null && <> <span className="text-redlog-text-faint">&middot;{chip.count}</span></>}</button>
+              >{chip.label}{chip.count !== null && <span className="tabular-nums text-redlog-text-faint">{chip.count}</span>}</FilterChip>
             ))}
           </div> : <span />}
           <div className="flex items-center gap-2">
-            <label className="relative">
-              <span className="sr-only">{t('screenshots.searchLabel')}</span>
-              <Search size={14} aria-hidden className="pointer-events-none absolute left-2 top-1.5 text-redlog-text-faint" />
-              <input
-                data-testid="screenshots-search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('screenshots.searchPlaceholder')}
-                className={`w-56 rounded border border-redlog-border bg-redlog-bg py-1 pl-7 pr-2 text-xs text-redlog-text placeholder-redlog-muted focus:border-red-500/40 ${FIELD_FOCUS_RING}`}
-              />
-            </label>
+            <SearchInput data-testid="screenshots-search" className="w-56" label={t('screenshots.searchLabel')}
+              value={query} onChange={setQuery} placeholder={t('screenshots.searchPlaceholder')} />
             <div role="group" aria-label={t('screenshots.viewMode')} className="flex items-center rounded border border-redlog-border bg-redlog-elevated p-0.5">
               <button type="button" data-testid="screenshots-view-list" aria-pressed={mode === 'list'} title={t('screenshots.viewList')} aria-label={t('screenshots.viewList')}
                 onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>

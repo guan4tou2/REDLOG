@@ -20,7 +20,7 @@ export function QueryReadout({ outcome, testId, unparsableTitle }: {
   if (!outcome) return null
   if (!outcome.ok) {
     return (
-      <div data-testid={`${testId}-unparsable`} role="status" className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      <div data-testid={`${testId}-unparsable`} role="status" className="rounded border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn">
         <div className="font-medium">{unparsableTitle}</div>
         <div className="mt-1 text-redlog-text-dim">
           {t(`query.unparsable.${outcome.reason}`, { token: outcome.token })}

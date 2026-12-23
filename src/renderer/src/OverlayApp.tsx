@@ -8,6 +8,7 @@ import { useTick } from './lib/useTick'
 import { hudWindowWidth, hudWindowHeight } from '../../core/overlay-layout'
 import { shownIpSafety } from '../../core/alert/ip-safety'
 import { linkLabel } from './lib/linkLabel'
+import type { IPStatus } from '../../preload/api-contract'
 
 // The simple-1112 HUD (docs/UIUX-STANDARD.md §8; design 10-hud): a near-black
 // panel inside a hairline frame, four corner marks in the state colour (dashed
