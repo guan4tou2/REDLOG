@@ -1,24 +1,21 @@
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, shell, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
 import { visibleWindowBounds } from './window-bounds'
-import { availableProjectBytes } from './project-storage'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
-import { createTray, refreshTrayMenu, setTrayRecording, setTrayText } from './tray'
+import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
 import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
-import { exportableProfile, writeProfileFile } from '../core/profile-export'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, mergeInitialConfig, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
-import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '../core/debug-log'
+import { loadConfig, prepareOpenConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
-import { findCli } from '../core/shipped-file'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
@@ -30,34 +27,28 @@ import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../c
 import { pivotsMayChange, type LastPivotAnswer } from './pivot-refresh'
 import { readActivePivots, type ActivePivot } from './active-pivots'
 import { inflightMarkerDirectory, reapInflightMarkers } from '../core/inflight-marker'
-import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from './services/cdp-connector'
-import { isVerifyNonce, verifyUrl, clientLabel } from '../core/http-verify'
+import { stopCdpMonitor } from './services/cdp-connector'
+import { clientLabel } from '../core/http-verify'
 import { httpVerificationState, type HttpVerificationContext, type HttpVerificationEvidence } from '../core/http-verification-evidence'
 import { HttpVerificationHistory } from './services/http-verification-history'
 import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcuts'
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { currentScreenRecording, installCapturePrerequisites } from './services/capture-prerequisites'
+import { installCapturePrerequisites } from './services/capture-prerequisites'
 import { screenshotRequestFile } from './screenshot-protocol'
-import { externalUrlAllowed } from '../core/external-url'
-import { LootDetector, listLootRules } from '../core/loot-detector'
+import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
-import { readProfileFile } from '../core/profile-file'
-import type { ProfileImportResult } from '../core/profile-import'
-import { runScopeRecompute,queryScopeObservationRows, queryLastScopeRecompute } from '../core/scope-recompute-run'
-import { activeObservationCount, invalidateObservationCount } from '../core/scope-observation-count'
-import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
+import { runScopeRecompute } from '../core/scope-recompute-run'
+import { invalidateObservationCount } from '../core/scope-observation-count'
+import { resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
-import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore, storageBreakdown, cleanLargeSidecars } from '../core/retention'
+import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
-import {
-  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
-  canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, ProjectMeta
-} from '../core/project-manager'
+import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { runExportTask } from './services/export-runner'
@@ -65,27 +56,23 @@ import { ProjectQueryService } from './services/query-service'
 import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from './services/query-protocol'
 import {
   killAllTerminals, detachTerminalRecordings, resumeTerminalRecordings, setTerminalWindow, configureTerminal, configureTerminalProxy, recoverOrphanSessions, discoverShells,
-  getCastPosition, listTerminals, countProxiedTerminals
+  getCastPosition, listTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
-import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
-import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
-import { readExecutionPolicy } from '../core/powershell-policy'
-import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, localFootprint, restoreLocalFootprint, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
-import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
-import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
-import { createToolDetector, rescanTrigger } from '../core/tool-detection'
+import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
+import { type PreflightCommand } from '../core/runtime-preflight'
+import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, refreshInstalledHooks, removeInstalledHooks } from '../core/hooks-manager'
+import { knownProfiles } from '../core/terminal-class'
+import { createToolDetector } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
-import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
-import { isInternalWslDistro } from '../core/shell-catalog'
+import { removeWslHooks } from '../core/wsl-manager'
 import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
 import { configurePowershellTranscript, stopPowershellTranscript } from './services/powershell-transcript'
-import { configureAgentTailer, stopAgentTailer, describeAgentSources } from './services/agent-tailer'
-import { readHookConfig, saveHookConfig } from './services/hook-config'
+import { configureAgentTailer, stopAgentTailer } from './services/agent-tailer'
+import { readHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
 import { configureIngest, ingestEvent, type AlertRuntimeLike } from '../core/ingest'
@@ -93,17 +80,16 @@ import { watchExternalCommands } from '../core/interrupted-commands'
 import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
-import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
+import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
-import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
-import { settleLaunch } from './services/browser-first-response'
+import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
+import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
-import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
-import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
+import { managedHttpProxy, type ManagedProxyStatus } from './services/managed-http-proxy'
+import { managedProxyUrl, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
 import { whoHoldsPort, reclaimOrphanProxy, recordProxyOwner, orphanDepsFor, proxyOwnerFile } from './services/port-holder'
 import { detectLink, linkForDisplay, type NetworkLink } from './services/network-info'
-import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, autoCheckForUpdates, setUpdateOutcome, takeUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
+import { setUpdaterAirgap, setUpdateImpactProvider, setUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
 import { readUpdateMarker, clearUpdateMarker, judgeUpdateOutcome } from './services/update-marker'
 import { recordUpdateOutcome } from '../core/update-anchor'
 import { contentSecurityPolicy } from '../core/csp'
@@ -127,6 +113,15 @@ import { registerPluginsIpc } from './ipc/plugins'
 import { registerOperatorsIpc } from './ipc/operators'
 import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
+import { registerProjectIpc } from './ipc/project'
+import { registerAppIpc } from './ipc/app'
+import { registerScopeIpc } from './ipc/scope'
+import { registerHooksIpc } from './ipc/hooks'
+import { registerRuntimeIpc } from './ipc/runtime'
+import { registerBrowserIpc } from './ipc/browser'
+import { registerConfigIpc } from './ipc/config'
+import { registerCaptureIpc } from './ipc/capture'
+import { registerStatusIpc } from './ipc/status'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1589,120 +1584,18 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipcMain, ipcCtx)
 
   // --- Project management ---
-  ipcMain.handle('project:list', () => listProjects())
-  ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
-  ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
-  ipcMain.handle('project:root', () => projectsRoot())
-  ipcMain.handle('project:availableBytes', () => availableProjectBytes(projectsRoot()))
-  ipcMain.handle('project:canRestoreIndex', () => !projectRuntime.current() && canRestoreProjectIndex())
-  ipcMain.handle('project:restoreIndex', () => !projectRuntime.current() && restoreProjectIndex())
-  ipcMain.handle('project:create', (_e, name: string, initialConfig?: Partial<RedLogConfig>) => {
-    const project = createProject(name)
-    // The engagement is the project. Every new project used to inherit the
-    // template's `default` / "Default Engagement", so the dashboard of a
-    // project called Review-Engagement announced a different name, and every
-    // event carried `engagement_id: default` — the same id for every project
-    // on the box. Seed both from what the operator just typed; the advanced
-    // setup (or a later edit) still overrides.
-    const projectDir = getProjectPath(project)
-    // Written, not applied: another project may still be open. The open below
-    // applies it.
-    configStore.commit(projectDir, mergeInitialConfig(loadConfig(projectDir), project.id, initialConfig), { reason: 'create' })
-    startProject(project)
-    return project
-  })
-  ipcMain.handle('project:open', (_e, id: string) => {
-    const project = openProject(id)
-    if (!project) return null
-    startProject(project)
-    return project
-  })
-  // Never the open project: its database, casts and API token are in use, and
-  // the API answered 401 once the folder went. The picker deletes from the
-  // closed state; `false` is the refusal it already reports.
-  ipcMain.handle('project:delete', (_e, id: string) => deleteProject(id, projectRuntime.project()?.id))
-  ipcMain.handle('project:rename', (_e, id: string, name: string) => {
-    const updated = renameProject(id, name)
-    // Keep the open project's name in sync if it is the one renamed — the
-    // main-window title bar reads it on subsequent renders.
-    const open = projectRuntime.current()
-    if (updated && open?.projectId === id) projectRuntime.renameProject(open, updated.name)
-    // The bridge contract (preload/api-contract.ts) is `{ ok, name?, error? }`. This returned
-    // the bare ProjectMeta, so both callers read `res.ok` as undefined and
-    // treated every successful rename as a refusal.
-    return updated ? { ok: true, name: updated.name } : { ok: false, error: 'rename-refused' }
-  })
-  ipcMain.handle('project:active', () => {
-    const project = projectRuntime.project()
-    return project ? { id: project.id, name: project.name, createdAt: project.createdAt } : null
-  })
-  ipcMain.handle('project:close', () => {
-    if (projectRuntime.current()) stopProject()
-    return true
-  })
+  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject })
 
-  // --- IP ---
-  ipcMain.handle('ip:getStatus', () => alertRuntime.ipStatus())
-  ipcMain.handle('config:get', () => {
-    const dir = openProjectDir()
-    return dir ? loadConfig(dir) : null
+  // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
+  registerStatusIpc(ipcMain, {
+    ipStatus: () => alertRuntime.ipStatus(),
+    activePivots: getActivePivots,
+    hasProject: () => !!projectRuntime.project(),
+    toggleRecording
   })
-
-  // AI source metadata and shared hook exclusions. The folder picker itself
-  // does not grant capture permission.
-  ipcMain.handle('agents:sessions', () => listAgentSessions())
-  ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
-    const dir = openProjectDir()
-    const config = dir ? loadConfig(dir) : {}
-    if (roots === undefined) return describeAgentSources(config)
-    // Metadata-only preview of the unsaved form: directory existence is not permission.
-    if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
-    return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
-  })
-  ipcMain.handle('hookConfig:get', () => readHookConfig())
-  ipcMain.handle('hookConfig:save', (_e, cfg: { excludedPaths?: string[] }) => {
-    try {
-      // Live-reconfigure the tailer so the new gate takes effect immediately
-      saveHookConfig(cfg)
-      reapplyOpenConfig('hook-config')
-      return true
-    } catch { return false }
-  })
-  // Native folder picker for the Settings UI — text input is fine but a
-  // real picker matches how operators actually pick engagement folders.
-  ipcMain.handle('hookConfig:pickPath', async (_e, title?: unknown) => {
-    if (!mainWindow) return null
-    const result = await dialog.showOpenDialog(mainWindow, {
-      properties: ['openDirectory'],
-      title: typeof title === 'string' && title.trim() ? title.slice(0, 120) : 'Pick a folder'
-    })
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
-  })
-  // Settings and the capture card: the fields the page changed, each with the
-  // value it last saw (core/config-patch.ts). Validated here — the renderer is
-  // not trusted to send a well-formed patch.
-  ipcMain.handle('config:patch', (_e, patch: unknown) => configStore.patch(patch))
-  // The whole-object save. No renderer page uses it any more; the e2e suite
-  // sets its fixtures through it. Same validation, write and apply as a patch.
-  ipcMain.handle('config:save', (_e, newConfig: unknown, opts?: { expectProjectId?: string }) =>
-    configStore.saveWhole(newConfig, opts))
-  // Widening the scope by one target. The Targets view used to read the whole
-  // config when the button was pressed and write the whole thing back when the
-  // undo window closed, seconds later: a project switch in between wrote A's
-  // settings into B, and two targets added inside the window overwrote each
-  // other. The merge belongs here, against the config as it is NOW, and the
-  // caller says which project it meant.
-  ipcMain.handle('scope:addTarget', (_e, target: unknown, opts?: { expectProjectId?: string }) => {
-    const projectDir = openProjectDir()
-    if (!projectDir || typeof target !== 'string' || !target.trim()) return false
-    const targets = loadConfig(projectDir).scope?.targets ?? []
-    if (targets.includes(target)) return true
-    return configStore.patch({
-      ops: [{ path: ['scope', 'targets'], value: [...targets, target], base: targets }],
-      ...(opts?.expectProjectId ? { expectProjectId: opts.expectProjectId } : {})
-    }).ok
-  })
+  // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
+  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
+  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.
@@ -1734,366 +1627,48 @@ app.whenReady().then(() => {
       send(mainWindow, 'pivots:changed', p)
     }
   })
-  ipcMain.handle('pivots:getActive', () => getActivePivots())
 
   // --- Markers + Screenshots (extracted to ipc/markers.ts) ---
 
-  // --- Scope ---
-  // Read from the chain, not from the in-process log the alert runtime keeps.
-  // That log holds 500 rows and resets on every project switch, so it could
-  // never show a retroactive row and would go on counting one that had been
-  // withdrawn — the page would contradict the record it exists to show.
-  ipcMain.handle('scope:getObservations', () => (projectRuntime.project() ? queryScopeObservationRows() : { rows: [], truncated: false }))
-  ipcMain.handle('scope:getObservationCount', () => (projectRuntime.project() ? activeObservationCount() : 0))
-  ipcMain.handle('scope:getLastRecompute', () => (projectRuntime.project() ? queryLastScopeRecompute() : null))
-  ipcMain.handle('scope:isConfigured', () => alertRuntime.scopeIsConfigured())
-  // The scope file merged into the lists, as the app enforces it. Only the
-  // path saved in this project's config is read: the renderer never supplies a
-  // path, so this cannot be used to read an arbitrary file.
-  ipcMain.handle('scope:policy', () => {
-    const projectDir = openProjectDir()
-    if (!projectDir) return null
-    const config = loadConfig(projectDir)
-    const scope = snapshotScope(config)
-    if (scope.scopeFileState === 'unreadable' || scope.scopeFileState === 'invalid') throw new Error('Scope file unavailable')
-    return { targets: scope.targets, excludeTargets: scope.excludeTargets }
-  })
-  ipcMain.handle('scope:fileInForce', () => {
-    const projectDir = openProjectDir()
-    if (!projectDir) return null
-    const file = loadConfig(projectDir).scope?.scopeFile
-    return file ? { path: file, ...readScopeFile(file) } : null
-  })
+  // --- Scope (ipc/scope.ts, registered with config:patch above) ---
 
-  // §22: which nouns this engagement has the data for. Read-only, and the
-  // flags are monotonic, so a mature project costs no queries at all.
-  ipcMain.handle('visibility:signals', () => (projectRuntime.project() ? getVisibilitySignals() : null))
 
   // --- Evidence Chain + Clock (extracted to ipc/chain.ts) ---
 
-  // --- Loot ---
-  ipcMain.handle('loot:rules', () => listLootRules())
-
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
-  // --- Proxied browser ---
-  ipcMain.handle('httpCapture:status', httpCaptureStatus)
-  ipcMain.handle('httpCapture:start', () => {
-    const status = startManagedHttpCapture()
-    const state = (status as { state?: string }).state
-    debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
-    // mitmdump was found, so a "not installed" the dashboard still holds from
-    // an earlier probe is wrong now: read the hooks again (#97).
-    if (state !== 'unavailable') { invalidateHooksCache(); invalidateHooksDetectCache() }
-    return status
-  })
-  // The panes opened while routing was on keep a proxy URL in their
-  // environment, which no longer answers. Say how many, so the operator is
-  // told to reopen them rather than left to a pane where every request fails.
-  ipcMain.handle('httpCapture:stop', () => {
-    const result = { ...stopManagedHttpCapture(), staleTerminals: countProxiedTerminals() }
-    debugLog('httpCapture', 'stop', `staleTerminals=${result.staleTerminals}`)
-    return result
-  })
-  ipcMain.handle('browser:detect', () => detectBrowser())
-  ipcMain.handle('browser:status', () => ({ running: isBrowserRunning() }))
-  ipcMain.handle('browser:launch', () => launchCaptureBrowser())
-  // #220: load the verification page in the capture browser — a new tab if
-  // it is already open, which a second launch would refuse.
-  ipcMain.handle('httpCapture:verifyInBrowser', async (_e, nonce: unknown) => {
-    if (!isVerifyNonce(nonce)) return { ok: false, error: 'invalid verification nonce' }
-    const url = verifyUrl('http', nonce)
-    if (isBrowserRunning()) {
-      return (await openBrowserTab(url)) ? { ok: true } : { ok: false, error: 'Could not open a tab in the RedLog browser' }
-    }
-    return launchCaptureBrowser(url)
-  })
-  async function launchCaptureBrowser(startUrl?: string): Promise<{ ok: boolean; error?: string }> {
-    const open = projectRuntime.current()
-    const projectDir = openProjectDir()
-    if (!projectDir || !open) return { ok: false, error: 'No project open' }
-    // Not with the defaults' proxy settings: they may route around the
-    // operator's own upstream proxy.
-    let cfg: RedLogConfig
-    try { cfg = loadConfig(projectDir) } catch (e) { return { ok: false, error: (e as Error).message } }
-    const browserCfg = { ...DEFAULT_BROWSER, ...(cfg.browser ?? {}), ...(startUrl ? { startUrl } : {}) }
-    // Through RedLog's own proxy the browser trusts that proxy's CA by its key,
-    // so HTTPS works without a root certificate in the OS trust store.
-    let trustSpki: string | null = null
-    if (isManagedProxy(browserCfg.proxy, managedProxyEndpoint(cfg))) {
-      const proxy = await startManagedHttpCapture()
-      if (proxy.state !== 'running') {
-        return { ok: false, error: proxy.error || 'HTTP capture proxy is not running' }
-      }
-      browserCfg.proxy = proxy.url ?? browserCfg.proxy
-      trustSpki = proxy.caPath ? readCaSpki(proxy.caPath) : null
-    }
-    // The proxy start can outlast the project that asked: a browser launched
-    // now would carry this project's profile into the next one.
-    if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-    const result = launchBrowser(browserCfg, projectDir, { trustSpki })
-    if (!result.ok) return result
-
-    // #109: started is not readable. The browser's first answer on the pipe
-    // says whether RedLog can read it; one that ends first never was a launch.
-    const pipe = browserPipe()
-    const settled = await settleLaunch(result, pipe, { onExit: onBrowserExit })
-    if (!settled.ok) return settled
-    // The wait can be seconds long: a project opened meanwhile must not get
-    // this launch's record or its monitor.
-    if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-
-    // Read the browser over its pipe so every navigation lands in the
-    // timeline as an http_navigation event, and its console as browser rows.
-    // Only one that answered: a monitor on a silent pipe would disagree with
-    // the record below.
-    if (settled.transport === 'pipe') configureCdpMonitor({ identity: open, enabled: true, pipe })
-    const event = insertEvent('system', {
-      subtype: 'browser_launched',
-      binary: settled.binary,
-      proxy: browserCfg.proxy || null,
-      // #99/#109: how RedLog reads this browser, as the browser answered. A
-      // pipe that never answers (Chrome and Edge on the operator's own profile)
-      // is 'none' with reason 'no_answer'; `cdpPort: 0` is 'none' with 'disabled'.
-      cdpTransport: settled.transport,
-      ...(settled.product ? { cdpProduct: settled.product } : {}),
-      ...(settled.transport === 'none' ? { cdpReason: settled.reason } : {}),
-      isolatedProfile: browserCfg.isolateProfile,
-      pid: settled.pid
-    }, open)
-    if (event) eventBus.publish(event)
-    return settled
-  }
-  ipcMain.handle('browser:stop', () => { stopCdpMonitor(); return { stopped: stopBrowser() } })
-  // However the browser ends -- the button here, or the operator closing the
-  // window, which is the ordinary way -- the same two things must happen:
-  // stop polling a port that no longer answers, and tell the renderer, which
-  // otherwise read `browser:status` once on mount and never again.
-  onBrowserExit(() => {
-    stopCdpMonitor()
-    send(mainWindow, 'browser:exited')
+  // --- Proxied browser and CDP (ipc/browser.ts) ---
+  registerBrowserIpc(ipcMain, ipcCtx, {
+    currentProject: () => projectRuntime.current(),
+    isCurrent: (open) => projectRuntime.isCurrent(open),
+    openProjectDir,
+    appliedBrowserConfig: () => {
+      const open = projectRuntime.current()
+      const applied = configApplier.applied()
+      return open && applied && applied.generation === open.generation ? { browser: applied.input.config.browser } : null
+    },
+    httpCaptureStatus,
+    startManagedHttpCapture,
+    stopManagedHttpCapture: () => stopManagedHttpCapture(),
+    managedProxyEndpoint
   })
 
-  // --- CDP ---
-  // The mark form reads a Chrome the operator started with a debugging port
-  // only on the port the project's settings name, read on every call: 0 keeps
-  // RedLog off any port it did not open, and a changed port applies without
-  // a press of "Test connection" first. Taken from the config applied to the
-  // open project, not the file. No project open, no port.
-  function configuredCdpPort(): number {
-    const open = projectRuntime.current()
-    const applied = configApplier.applied()
-    if (!open || !applied || applied.generation !== open.generation) return 0
-    return { ...DEFAULT_BROWSER, ...(applied.input.config.browser ?? {}) }.cdpPort
-  }
-  ipcMain.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
-  ipcMain.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
+  // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
+  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
+  registerCaptureIpc(ipcMain, {
+    hasProject: () => !!projectRuntime.project(),
+    appliedScope: () => {
+      const open = projectRuntime.current()
+      const applied = configApplier.applied()
+      if (!open || !applied || applied.generation !== open.generation) return null
+      return { targets: applied.input.config.scope?.targets ?? [], identity: { engagementId: open.engagementId, operatorId: open.operatorId } }
+    },
+    toolDetector
+  })
+  // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
+  registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
 
-  // --- Config Profile Export/Import ---
-  ipcMain.handle('config:exportProfile', async () => {
-    const project = projectRuntime.project()
-    if (!project) return null
-    const projectDir = getProjectPath(project)
-    const profile = exportableProfile(loadConfig(projectDir))
-    const result = await dialog.showSaveDialog(mainWindow!, {
-      defaultPath: `redlog-profile-${project.name.replace(/[^a-z0-9]/gi, '-')}.yaml`,
-      filters: [
-        { name: 'REDLOG Profile', extensions: ['yaml', 'yml'] },
-        { name: 'JSON', extensions: ['json'] }
-      ]
-    })
-    if (result.canceled || !result.filePath) return null
-    writeProfileFile(result.filePath, profile)
-    return result.filePath
-  })
-
-  ipcMain.handle('config:importProfile', async () => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      filters: [
-        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
-      ],
-      properties: ['openFile']
-    })
-    // Cancelling is its own answer. It used to share `null` with a file that
-    // could not be read, so the operator got no reason for either (#297).
-    if (result.canceled || !result.filePaths[0]) return { status: 'cancelled' } satisfies ProfileImportResult
-    return readProfileFile(result.filePaths[0])
-  })
-
-  // --- Hooks ---
-  ipcMain.handle('hooks:detect', async () => {
-    const cached = getCachedHooks()
-    if (cached) {
-      detectHooksAsync().catch(() => {})
-      return cached
-    }
-    return detectHooksAsync()
-  })
-  ipcMain.handle('capture:health', () => projectRuntime.project() ? getCaptureHealth() : null)
-  // #255. `upTo` is the newest write time the card was showing: the operator
-  // confirmed deleting what they were shown, not whatever has arrived since.
-  // A4: where the open project's disk goes, and the operator's cleanup of the
-  // large sidecars no in-scope event points at. `upTo` is the newest write
-  // time the page showed, as with the spool below. The scope is the one
-  // applied to the open project, not a fresh read of the file; with none
-  // applied there is nothing to pin against, so both answer nothing.
-  const appliedScope = (): { targets: string[]; identity: { engagementId: string; operatorId: string } } | null => {
-    const open = projectRuntime.current()
-    const applied = configApplier.applied()
-    if (!open || !applied || applied.generation !== open.generation) return null
-    return { targets: applied.input.config.scope?.targets ?? [], identity: { engagementId: open.engagementId, operatorId: open.operatorId } }
-  }
-  ipcMain.handle('storage:breakdown', () => {
-    const scope = appliedScope()
-    return scope ? storageBreakdown(scope.targets) : null
-  })
-  ipcMain.handle('storage:cleanLarge', (_e, upTo: unknown) => {
-    const none = { removed: 0, freedBytes: 0, failed: 0 }
-    const scope = appliedScope()
-    if (!scope || typeof upTo !== 'number' || !Number.isFinite(upTo)) return none
-    return cleanLargeSidecars(scope.targets, upTo, scope.identity)
-  })
-  ipcMain.handle('capture:clearUnattributedSpool', (_e, upTo: unknown) => {
-    if (typeof upTo !== 'number' || !Number.isFinite(upTo)) return { removed: 0, failed: 0 }
-    return clearUnattributedCommands(upTo)
-  })
-  // Spec 052 T034. Settings shows what the SHELL will do — the machine's mode
-  // and the effective class lists, defaults with the operator's `redlog class`
-  // edits on top. Read on demand rather than cached: `redlog mode manual`
-  // happens in a terminal RedLog knows nothing about, and a panel showing a
-  // stale `auto` is worse than one showing nothing.
-  // `profiles` are the ones the compiler read, so a card can name the tool a
-  // mode came from; one read of the snapshot serves both.
-  ipcMain.handle('hooks:terminalPolicy', () => {
-    const contributed = readContributedProfiles()
-    return {
-      mode: readTerminalMode(),
-      app: readTerminalApp(),
-      ...compileClassPolicy(readClassOverlay(), undefined, contributed),
-      profiles: knownProfiles(undefined, contributed)
-    }
-  })
-  // #499 PR B. `detection` only reads; `rescan` is the one way the renderer can
-  // cause a lookup, and only for the two reasons it can have.
-  ipcMain.handle('tools:detection', () => toolDetector.snapshot())
-  ipcMain.handle('tools:rescan', (_e, reason: unknown) => {
-    const trigger = rescanTrigger(reason)
-    return trigger ? toolDetector.rescan(trigger) : toolDetector.snapshot()
-  })
-  ipcMain.handle('hooks:setTerminalApp', (_e, value: unknown) => writeTerminalApp(value))
-  // Installing or removing a capture hook changes what the record contains
-  // from then on, so the record says when it happened.
-  const auditHookChange = (hookId: string, installed: boolean, r: { success: boolean; message: string }, what: 'installed' | 'retiredLine' = 'installed'): void => {
-    debugLog('hooks', what === 'retiredLine' ? 'remove-retired-line' : installed ? 'install' : 'uninstall', `id=${hookId} success=${r.success}`)
-    const open = projectRuntime.current()
-    if (!r.success || !open) return
-    try {
-      const ev = insertEvent('system', {
-        subtype: 'config_changed',
-        changed: { [`hook.${hookId}.${what}`]: { from: !installed, to: installed } },
-        description: r.message
-      }, open)
-      if (ev) eventBus.publish(ev)
-    } catch { /* additive */ }
-  }
-  ipcMain.handle('hooks:install', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = installHook(hookId)
-    auditHookChange(hookId, true, r)
-    return r
-  })
-  // A read: what install would add to which files. Nothing is written, so no
-  // audit row and no cache to drop.
-  ipcMain.handle('hooks:installPreview', (_e, hookId: string) => previewHookInstall(hookId))
-  ipcMain.handle('hooks:uninstall', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = uninstallHook(hookId)
-    auditHookChange(hookId, false, r)
-    return r
-  })
-  // #175: what RedLog changed on this machine, and the one click that takes
-  // the hook lines back out. Each removal is audited as an uninstall is.
-  ipcMain.handle('local:footprint', () => localFootprint())
-  ipcMain.handle('local:restore', () => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = restoreLocalFootprint()
-    for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
-    return r
-  })
-  // #879. Recorded when a file was rewritten: the copy the line names may
-  // still be on disk and loading, and then this ends what it was sending.
-  ipcMain.handle('hooks:removeRetiredLines', (_e, hookId: string) => {
-    invalidateHooksCache(); invalidateHooksDetectCache()
-    const r = removeRetiredHookLines(hookId)
-    auditHookChange(hookId, false, { success: r.changed.length > 0, message: r.message }, 'retiredLine')
-    return r
-  })
-  // Wait for the login shell's PATH (login-path.ts): a Dock-launched app starts
-  // with a minimal PATH, and probing before it lands reports installed tools
-  // (python3, curl, mitmdump in ~/.local/bin or /opt/homebrew/bin) as missing.
-  // The PowerShell execution policy rides along rather than living in
-  // runPreflight: that function is documented as spawning nothing, so it stays
-  // safe to call from the main thread on every onboarding render. This handler
-  // is already async, and the probe is the one question on Windows whose
-  // answer cannot be read off the filesystem.
-  ipcMain.handle('runtime:preflight', async () => {
-    await loginPathReady
-    // #175: the screenshot permission rides along, so the first-run page can
-    // say it before the first capture comes back with the wallpaper only.
-    const result = { ...runPreflight(), screenRecording: currentScreenRecording() }
-    const shell = result.platform === 'win32' ? result.shell?.name : null
-    return shell ? { ...result, powershell: await readExecutionPolicy(shell) } : result
-  })
-  // The operator's PATH has to be resolved first, or uv/brew installed outside
-  // launchd's minimal PATH are invisible and the install ENOENTs.
-  // An install changes what is on PATH, and `commandExists` caches a miss for
-  // the session — so without this a mitmdump installed from the first-run card
-  // stayed "not installed" in the health row while the proxy ran it (#254).
-  ipcMain.handle('runtime:install', async (e, id: PreflightCommand) => {
-    if (dependencyInstalls.has(id)) return { success: false, message: `An installation for ${id} is already running` }
-    const controller = new AbortController()
-    dependencyInstalls.set(id, controller)
-    const cancelOwned = (): void => controller.abort()
-    // A renderer reload does not run React unmount cleanup. Never leave a
-    // hidden installer behind when its requesting frame reloads or crashes.
-    e.sender.once('did-start-loading', cancelOwned)
-    e.sender.once('destroyed', cancelOwned)
-    e.sender.once('render-process-gone', cancelOwned)
-    try {
-      await loginPathReady
-      return await installDependency(id, { signal: controller.signal })
-    } finally {
-      e.sender.removeListener('did-start-loading', cancelOwned)
-      e.sender.removeListener('destroyed', cancelOwned)
-      e.sender.removeListener('render-process-gone', cancelOwned)
-      if (dependencyInstalls.get(id) === controller) dependencyInstalls.delete(id)
-      invalidateHooksCache(); invalidateHooksDetectCache()
-    }
-  })
-  ipcMain.handle('runtime:cancelInstall', (_e, id: PreflightCommand) => {
-    const controller = dependencyInstalls.get(id)
-    if (!controller) return false
-    controller.abort()
-    return true
-  })
-
-  // --- WSL ---
-  // What Settings and first run show: not Docker Desktop's plumbing (#101).
-  // The full list stays in wsl-manager, where removal walks every distro.
-  ipcMain.handle('wsl:listDistros', async () => (await listWslDistros()).filter((d) => !isInternalWslDistro(d.name)))
-  ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
-  ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
-    wslInstallHook(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:installPreview', (_e, distro: string, shell: string) =>
-    wslPreviewHookInstall(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:uninstallHook', (_e, distro: string, shell: string) =>
-    wslUninstallHook(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:runDiagnostics', (_e, distro: string) =>
-    wslRunDiagnostics(distro))
-
-  // --- Recording ---
-  ipcMain.handle('recording:get', () => !eventBus.paused)
-  ipcMain.handle('recording:toggle', () => toggleRecording())
   eventBus.on('recording', (recording: boolean, source?: string) => {
     send(mainWindow, 'recording:changed', recording)
     send(overlayWindow, 'recording:changed', recording)
@@ -2149,55 +1724,10 @@ app.whenReady().then(() => {
       .catch(() => send(mainWindow, 'screenshot:shortcutResult', { ok: false }))
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
-  // --- Updates ---
-  ipcMain.handle('app:checkForUpdates', () => checkForUpdates())
-  // The window asks at launch and when the project picker comes up (rulings 96,
-  // 97). The e2e harness never reaches the release server and never gets a
-  // native dialog it cannot answer.
-  ipcMain.handle('app:autoCheckForUpdates', () => (testHooks.e2e ? undefined : autoCheckForUpdates()))
-  ipcMain.handle('app:updateStatus', () => getUpdateStatus())
-  ipcMain.handle('app:cancelUpdate', () => cancelUpdateDownload())
-  ipcMain.handle('app:installUpdate', () => installReadyUpdate())
-  ipcMain.handle('app:takeUpdateOutcome', () => takeUpdateOutcome())
-  // The entry file's own directory: a shared module can be hoisted into
-  // out/main/chunks, one level further down.
-  ipcMain.handle('app:cliPath', () => findCli(__dirname))
-  onUpdateStatus((status) => send(mainWindow, 'app:updateStatusChanged', status))
-  // --- Debug log (machine-wide switch; see core/debug-log.ts) ---
-  ipcMain.handle('debug:status', () => ({ enabled: isDebugLogEnabled(), path: debugLogPath() }))
-  ipcMain.handle('debug:set', (_e, on: unknown) => {
-    setDebugLogEnabled(on === true)
-    return { enabled: isDebugLogEnabled(), path: debugLogPath() }
-  })
-  ipcMain.handle('debug:reveal', async () => {
-    const file = debugLogPath()
-    if (fs.existsSync(file)) shell.showItemInFolder(file)
-    else if (await shell.openPath(path.dirname(file))) throw new Error('Could not open the log folder')
-  })
-  ipcMain.on('app:setQuitText', (_e, raw: unknown) => {
-    const parsed = parseQuitText(raw)
-    if (parsed) quitText = parsed
-  })
-  ipcMain.on('app:setTrayText', (_e, raw: unknown) => { setTrayText(tray, raw) })
-  // The palette's "Quit RedLog": the same quit as the tray's, confirmation included.
-  ipcMain.on('app:quit', () => { app.quit() })
+  // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
+  registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
-  // Renderer needs a way to open a URL in the operator's real browser (marks
-  // page, plugin homepage, etc.). Only http/https allowed — Electron's
-  // openExternal can dispatch file:/// and other schemes with unbounded side
-  // effects, and untrusted plugin content might reach this handler.
-  ipcMain.handle('app:openExternal', async (_e, url: string) => {
-    try {
-      // http(s) only, and no `user:pass@` — credentials in a link are handed
-      // to the OS and the browser along with it (external-url.ts).
-      if (!externalUrlAllowed(url)) return { ok: false, error: 'url not allowed' }
-      await shell.openExternal(url)
-      return { ok: true }
-    } catch (e) {
-      return { ok: false, error: (e as Error).message }
-    }
-  })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
   // window asks for a check at launch and at the project picker. There is still
   // no timer here and no switch for it. A `update-check-off` flag file an older

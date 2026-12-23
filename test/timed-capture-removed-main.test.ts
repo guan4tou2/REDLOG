@@ -107,13 +107,17 @@ describe('the update check runs when the window asks, never on a timer', () => {
   // extracts startProject / stopProject only). What the checks do when asked
   // is behavioural: test/update-check-on-press.test.ts, update-auto-check.test.ts.
   it('main calls the check from two IPC handlers only: About\'s press and the window\'s unasked ask', () => {
+    // The handlers live in ipc/app.ts (#179); index.ts calls neither check.
     const index = read('src/main/index.ts')
-    const pressed = [...index.matchAll(/(?<![A-Za-z])checkForUpdates\(/g)].map((m) => index.slice(Math.max(0, m.index! - 60), m.index))
+    expect(index).not.toMatch(/(?<![A-Za-z])(auto)?[cC]heckForUpdates\(/)
+    expect(index).toMatch(/registerAppIpc\(ipcMain, ipcCtx, \{ e2e: testHooks\.e2e,/)
+    const ipc = read('src/main/ipc/app.ts')
+    const pressed = [...ipc.matchAll(/(?<![A-Za-z])checkForUpdates\(/g)].map((m) => ipc.slice(Math.max(0, m.index! - 60), m.index))
     expect(pressed).toHaveLength(1)
     expect(pressed[0]).toContain("ipcMain.handle('app:checkForUpdates'")
-    const unasked = [...index.matchAll(/autoCheckForUpdates\(/g)].map((m) => index.slice(Math.max(0, m.index! - 120), m.index))
+    const unasked = [...ipc.matchAll(/autoCheckForUpdates\(/g)].map((m) => ipc.slice(Math.max(0, m.index! - 120), m.index))
     expect(unasked).toHaveLength(1)
     expect(unasked[0]).toContain("ipcMain.handle('app:autoCheckForUpdates'")
-    expect(unasked[0]).toContain('testHooks.e2e')
+    expect(unasked[0]).toContain('deps.e2e')
   })
 })

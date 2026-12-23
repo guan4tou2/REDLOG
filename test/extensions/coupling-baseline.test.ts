@@ -49,19 +49,22 @@ const ROWS: Row[] = [
   {
     id: 'capture-browser (cdp-connector)',
     modules: ['src/main/services/cdp-connector.ts'],
-    importers: ['src/main/index.ts'],
+    // ipc/browser.ts: the browser and CDP handlers, moved out of index.ts (#179).
+    importers: ['src/main/index.ts', 'src/main/ipc/browser.ts'],
     primitives: ['src/main/services/cdp-connector.ts imports ingestEvent from src/core/ingest.ts']
   },
   {
     id: 'managed-http-proxy',
     modules: ['src/main/services/managed-http-proxy.ts'],
-    importers: ['src/main/index.ts'],
+    // ipc/browser.ts reads the proxy CA's key for the capture browser (#179).
+    importers: ['src/main/index.ts', 'src/main/ipc/browser.ts'],
     primitives: []
   },
   {
     id: 'builtin-terminal',
     modules: ['src/main/terminal-manager.ts'],
-    importers: ['src/main/index.ts', 'src/main/ipc/terminal.ts'],
+    // ipc/browser.ts counts the proxied panes when routing stops (#179).
+    importers: ['src/main/index.ts', 'src/main/ipc/browser.ts', 'src/main/ipc/terminal.ts'],
     primitives: [
       'src/main/terminal-manager.ts imports configureIngest from src/core/ingest.ts',
       'src/main/terminal-manager.ts imports getDB from src/core/db/index.ts',
@@ -94,7 +97,8 @@ const ROWS: Row[] = [
   {
     id: 'ai-tool-capture (agent-tailer + tailer-host)',
     modules: ['src/main/services/agent-tailer.ts', 'src/main/services/tailer-host.ts'],
-    importers: ['src/main/index.ts'],
+    // ipc/config.ts: the read-only AI source and session listings (#179).
+    importers: ['src/main/index.ts', 'src/main/ipc/config.ts'],
     primitives: [
       'src/main/services/tailer-host.ts imports getDB from src/core/db/index.ts',
       'src/main/services/tailer-host.ts imports ingestEvent from src/core/ingest.ts'
