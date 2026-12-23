@@ -5,6 +5,12 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The dashboard says whether you are recording, not how the chain is
+  doing.** The record overview shows the total, the three newest markers (one
+  click opens it on the timeline) and the way into the activity page. The
+  chained / local-only counts and the anchor state are on the Evidence page;
+  the dashboard mentions them only when something is wrong. On a wide window
+  the network card and the project summary sit side by side. (#136)
 - **Plain words for the two kinds of event.** The interface no longer says
   "chained", "logged tier", "cast" or "unattributed": events are in or outside
   the hash chain, a terminal session has a terminal recording, and an
