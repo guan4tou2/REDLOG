@@ -1,23 +1,22 @@
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, shell, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
 import { visibleWindowBounds } from './window-bounds'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
-import { createTray, refreshTrayMenu, setTrayRecording, setTrayText } from './tray'
+import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
 import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 import { exportableProfile, writeProfileFile } from '../core/profile-export'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
 import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
-import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '../core/debug-log'
+import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
-import { findCli } from '../core/shipped-file'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
@@ -39,7 +38,6 @@ import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
 import { currentScreenRecording, installCapturePrerequisites } from './services/capture-prerequisites'
 import { screenshotRequestFile } from './screenshot-protocol'
-import { externalUrlAllowed } from '../core/external-url'
 import { LootDetector, listLootRules } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
@@ -64,7 +62,7 @@ import {
   getCastPosition, listTerminals, countProxiedTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
-import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
+import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
@@ -99,7 +97,7 @@ import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './service
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
 import { whoHoldsPort, reclaimOrphanProxy, recordProxyOwner, orphanDepsFor, proxyOwnerFile } from './services/port-holder'
 import { detectLink, linkForDisplay, type NetworkLink } from './services/network-info'
-import { checkForUpdates, setUpdaterAirgap, setUpdateImpactProvider, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, autoCheckForUpdates, setUpdateOutcome, takeUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
+import { setUpdaterAirgap, setUpdateImpactProvider, setUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
 import { readUpdateMarker, clearUpdateMarker, judgeUpdateOutcome } from './services/update-marker'
 import { recordUpdateOutcome } from '../core/update-anchor'
 import { contentSecurityPolicy } from '../core/csp'
@@ -124,6 +122,7 @@ import { registerOperatorsIpc } from './ipc/operators'
 import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
+import { registerAppIpc } from './ipc/app'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -2096,55 +2095,10 @@ app.whenReady().then(() => {
       .catch(() => send(mainWindow, 'screenshot:shortcutResult', { ok: false }))
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
-  // --- Updates ---
-  ipcMain.handle('app:checkForUpdates', () => checkForUpdates())
-  // The window asks at launch and when the project picker comes up (rulings 96,
-  // 97). The e2e harness never reaches the release server and never gets a
-  // native dialog it cannot answer.
-  ipcMain.handle('app:autoCheckForUpdates', () => (testHooks.e2e ? undefined : autoCheckForUpdates()))
-  ipcMain.handle('app:updateStatus', () => getUpdateStatus())
-  ipcMain.handle('app:cancelUpdate', () => cancelUpdateDownload())
-  ipcMain.handle('app:installUpdate', () => installReadyUpdate())
-  ipcMain.handle('app:takeUpdateOutcome', () => takeUpdateOutcome())
-  // The entry file's own directory: a shared module can be hoisted into
-  // out/main/chunks, one level further down.
-  ipcMain.handle('app:cliPath', () => findCli(__dirname))
-  onUpdateStatus((status) => send(mainWindow, 'app:updateStatusChanged', status))
-  // --- Debug log (machine-wide switch; see core/debug-log.ts) ---
-  ipcMain.handle('debug:status', () => ({ enabled: isDebugLogEnabled(), path: debugLogPath() }))
-  ipcMain.handle('debug:set', (_e, on: unknown) => {
-    setDebugLogEnabled(on === true)
-    return { enabled: isDebugLogEnabled(), path: debugLogPath() }
-  })
-  ipcMain.handle('debug:reveal', async () => {
-    const file = debugLogPath()
-    if (fs.existsSync(file)) shell.showItemInFolder(file)
-    else if (await shell.openPath(path.dirname(file))) throw new Error('Could not open the log folder')
-  })
-  ipcMain.on('app:setQuitText', (_e, raw: unknown) => {
-    const parsed = parseQuitText(raw)
-    if (parsed) quitText = parsed
-  })
-  ipcMain.on('app:setTrayText', (_e, raw: unknown) => { setTrayText(tray, raw) })
-  // The palette's "Quit RedLog": the same quit as the tray's, confirmation included.
-  ipcMain.on('app:quit', () => { app.quit() })
+  // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
+  registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
-  // Renderer needs a way to open a URL in the operator's real browser (marks
-  // page, plugin homepage, etc.). Only http/https allowed — Electron's
-  // openExternal can dispatch file:/// and other schemes with unbounded side
-  // effects, and untrusted plugin content might reach this handler.
-  ipcMain.handle('app:openExternal', async (_e, url: string) => {
-    try {
-      // http(s) only, and no `user:pass@` — credentials in a link are handed
-      // to the OS and the browser along with it (external-url.ts).
-      if (!externalUrlAllowed(url)) return { ok: false, error: 'url not allowed' }
-      await shell.openExternal(url)
-      return { ok: true }
-    } catch (e) {
-      return { ok: false, error: (e as Error).message }
-    }
-  })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
   // window asks for a check at launch and at the project picker. There is still
   // no timer here and no switch for it. A `update-check-off` flag file an older
