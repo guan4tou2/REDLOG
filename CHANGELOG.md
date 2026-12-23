@@ -5,12 +5,6 @@ for full commit body + generated notes.
 
 ## Unreleased
 
-- **The terminal check works in a tab that was already open.** For zsh, the
-  line to paste now loads the RedLog hook and puts the check on the next
-  prompt, so a tab opened before the install needs one more Enter instead of
-  a 60-second wait. For bash, the timeout offers the one line to run in that
-  tab. Once connected, RedLog says that `redlog status` and `redlog attach`
-  work in that terminal. (#175)
 - **The dashboard says whether you are recording, not how the chain is
   doing.** The record overview shows the total, the three newest markers (one
   click opens it on the timeline) and the way into the activity page. The
