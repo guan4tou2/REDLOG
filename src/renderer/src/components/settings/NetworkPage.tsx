@@ -67,7 +67,7 @@ function VpnAdaptersField({ config, setConfig }: { config: ConfigState; setConfi
             />
             <span className="text-xs text-redlog-text-faint font-mono truncate max-w-[240px]" title={a.pattern}>{a.pattern}</span>
             {!builtinPatterns.has(a.pattern) && (
-              <IconButton label={t('common.removeItem', { item: a.name })} onClick={() => remove(i)} className="text-redlog-text-faint hover:text-red-400 text-xs">&times;</IconButton>
+              <IconButton label={t('common.removeItem', { item: a.name })} onClick={() => remove(i)} className="text-redlog-text-faint hover:text-redlog-danger text-xs">&times;</IconButton>
             )}
           </div>
         ))}
@@ -80,7 +80,7 @@ function VpnAdaptersField({ config, setConfig }: { config: ConfigState; setConfi
             onChange={(e) => setNewName(e.target.value)}
             placeholder={t('settings.vpnNamePlaceholder')}
             aria-label={t('settings.vpnNamePlaceholder')}
-            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:border-red-500 ${FIELD_FOCUS_RING}`}
+            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
           />
           <input
             value={newPattern}
@@ -88,7 +88,7 @@ function VpnAdaptersField({ config, setConfig }: { config: ConfigState; setConfi
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) addCustom() }}
             placeholder={t('settings.vpnPatternPlaceholder')}
             aria-label={t('settings.vpnPatternPlaceholder')}
-            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`}
+            className={`min-w-0 basis-40 flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
           />
           <IconButton label={t('common.addItem')} onClick={addCustom} className="px-2 py-1 bg-redlog-elevated text-redlog-text-dim text-xs hover:bg-redlog-elevated-hover">+</IconButton>
         </div>
@@ -184,7 +184,7 @@ export default function NetworkPage({
           invalid={t('settings.numberInvalidMin', { min: 1 })}
           pending={t('settings.numberPending')}
         />
-        <p className="text-xs text-amber-600/80">{t('settings.pollingOpsecHint')}</p>
+        <p className="text-xs text-redlog-warn/80">{t('settings.pollingOpsecHint')}</p>
         <NumberField
           label={t('settings.confirmations')}
           value={config.network.confirmations ?? 3}

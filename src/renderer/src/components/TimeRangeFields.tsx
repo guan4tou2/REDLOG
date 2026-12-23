@@ -56,7 +56,7 @@ export function TimeRangeFields({ timeRange, setTimeRange, testIdPrefix = 'filte
       {/* An end before its start is the one way to ask for nothing at all.
           Saying so beats an empty view that reads as an empty project. */}
       {timeRange && timeRangeError(timeRange) && (
-        <p data-testid={`${testIdPrefix}-invalid`} role="status" className="text-xs text-amber-400">
+        <p data-testid={`${testIdPrefix}-invalid`} role="status" className="text-xs text-redlog-warn">
           {t('filter.timeRangeInvalid')}
         </p>
       )}

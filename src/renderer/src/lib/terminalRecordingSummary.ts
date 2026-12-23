@@ -1,3 +1,4 @@
+import type { TerminalCastState } from '../../../preload/api-contract'
 /** What a pane's recording went through while it ran, kept so the tab can
  *  still say it after the shell exits (#290). Live badges show the current
  *  state; once the pane is gone only this history is left to tell a complete

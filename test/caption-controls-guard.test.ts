@@ -54,7 +54,9 @@ describe('window buttons: nothing full-window ignores the strip', () => {
     // 144 CSS px is 129.6 px on screen at the default zoom: less than three Windows buttons need.
     expect(app).not.toMatch(/\b(?:pr|mr)-36\b/)
     expect(app).toContain('pr-caption')
-    expect(app).toContain('mr-caption')
+    // `mr-caption` reserved the strip for the project button in the old
+    // two-row narrow layout, where it ran to the window buttons. The strip is
+    // one row now (B5): the right-hand group reserves through `pr-caption`.
     expect(app).toContain('pl-caption')
   })
 

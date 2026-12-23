@@ -53,7 +53,7 @@ function CastRow({ hit, onOpenAt }: { hit: CastHit; onOpenAt?: (tMs: number) => 
         <button
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex items-start gap-2 flex-1 min-w-0 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 rounded"
+          className="flex items-start gap-2 flex-1 min-w-0 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-accent/40 rounded"
           title={t('castSearch.showOutput')}
         >
           {open
@@ -69,7 +69,7 @@ function CastRow({ hit, onOpenAt }: { hit: CastHit; onOpenAt?: (tMs: number) => 
             onClick={() => onOpenAt(hit.tMs)}
             title={t('common.openAtMoment')}
             aria-label={t('common.openAtMoment')}
-            className="shrink-0 text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40 rounded px-1"
+            className="shrink-0 text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-accent/40 rounded px-1"
           ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></button>
         )}
       </div>
@@ -102,7 +102,7 @@ export function CastResults({ hits, pending, onOpenAt }: Props): JSX.Element | n
           returns fewer hits than it will in a minute, and the one thing this
           product cannot do is let that read as "nothing there". */}
       {pending > 0 && (
-        <p className="text-xs text-amber-500/80 mb-2" role="status">
+        <p className="text-xs text-redlog-warn/80 mb-2" role="status">
           {t('castSearch.stillIndexing', { pending })}
         </p>
       )}

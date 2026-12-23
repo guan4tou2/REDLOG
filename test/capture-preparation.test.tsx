@@ -99,7 +99,9 @@ describe('capture preparation', () => {
   })
   it('says commands can be recorded when only the web tool is missing', () => {
     draw()
-    expect(screen.getByTestId('capture-prepare-web-only').textContent).toContain('record commands without it')
+    expect(screen.getByTestId('capture-prepare-web-only').textContent).toContain('record commands now')
+    // #135: offline, the way on is named for what it does.
+    expect(screen.getByTestId('capture-prepare-skip').textContent).toBe('Record commands, set up HTTP later')
   })
   it('does not claim commands are unaffected when a shell dependency is missing too', () => {
     const pf = preflight()

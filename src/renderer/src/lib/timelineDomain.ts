@@ -11,6 +11,7 @@ import { compareEventOrder } from '../../../core/event-order'
 import { commandOutputState } from '../../../core/content-contract'
 import { exitSignalHint, isFailedExit } from './commandStatus'
 import type { BandId, LaneId } from '../../../core/kinds/types'
+import type { RedLogEvent } from '../../../core/db/events'
 
 export type { BandId, LaneId } from '../../../core/kinds/types'
 
