@@ -12,6 +12,8 @@ Record actual run IDs/results; never turn an untested platform into a pass.
 
 - [ ] Merge the reviewed recording changes into main; prepare release metadata
   on a new branch. Never reuse or move an existing release tag.
+- [ ] Run `npm run changelog:fold` so every `changelog.d/` fragment is in
+  Unreleased, and commit that in its own PR.
 - [ ] Match package.json, package-lock.json, README download names, CHANGELOG
   and docs/RELEASE-v<version>.md. Keep known limits in the published notes.
 - [ ] Any screenshot in README is of this version and shows the app only, with

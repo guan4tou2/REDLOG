@@ -99,3 +99,10 @@ Every commit in this repository is authored and committed by the owner's git
 identity, and its message carries no `Co-Authored-By:` line for any tool. The
 contributor list is `guan4tou2` alone; `CLAUDE.md` §"Commit authorship" says why
 and what else follows from it.
+
+## Changelog
+
+A PR adds its entry as a new file, `changelog.d/<branch-or-issue>.md`, and does
+not edit `CHANGELOG.md`. Each edit there made every other open PR conflict on
+the next merge. `changelog.d/README.md` has the format; `npm run changelog:fold`
+moves the fragments into Unreleased when a release is cut.

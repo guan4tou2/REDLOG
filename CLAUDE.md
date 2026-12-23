@@ -80,9 +80,11 @@ caught *any* import error and skipped, so a `ReferenceError` in a src module
 turned a whole file grey. Both were green runs that had checked less than they
 said.
 
-So each unit leg now builds first, then after Vitest runs a sixth gate,
-`scripts/verify-skip-baseline.mjs`, against the leg's JUnit report — also when
-Vitest failed. It fails when that OS skips more than `test/skip-baseline.json`
+So each unit leg now builds first. Vitest on each OS is split into shards
+(`unit (<os>, n/m)`), and a sixth gate, `scripts/verify-skip-baseline.mjs`,
+runs in `unit skips (<os>)` against all of that OS's shard reports together —
+also when Vitest failed, and it fails when a shard's report is missing. It
+fails when that OS skips more than `test/skip-baseline.json`
 records, when a new file starts skipping, or when a `mustRun` file skips. Fewer
 skips print a notice: lower the baseline in the same change.
 
