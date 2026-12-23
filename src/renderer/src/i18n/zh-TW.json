@@ -836,6 +836,8 @@
   "http.copyCurl.tooLarge": "請求主體超過 1 MiB。",
   "http.copyCurl.truncated": "請求主體在擷取時遭截斷。",
   "http.copyCurl.windows": "請在 Git Bash 或 WSL 執行這行指令。",
+  "http.copyRaw.failed": "無法複製原始請求",
+  "http.copyRaw.label": "複製原始請求",
   "http.loadingPaired": "正在載入配對事件…",
   "http.pairedFailed": "無法讀取配對的請求或回應。",
   "http.streamCapturePartial": "串流中斷，或有區段未排入保存。",

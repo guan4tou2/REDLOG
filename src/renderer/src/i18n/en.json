@@ -836,6 +836,8 @@
   "http.copyCurl.tooLarge": "The request body is larger than 1 MiB.",
   "http.copyCurl.truncated": "The request body was cut short during capture.",
   "http.copyCurl.windows": "Run this command in Git Bash or WSL.",
+  "http.copyRaw.failed": "Could not copy the raw request",
+  "http.copyRaw.label": "Copy raw request",
   "http.loadingPaired": "Loading the paired event…",
   "http.pairedFailed": "The paired request or response could not be loaded.",
   "http.streamCapturePartial": "The stream was interrupted or some segments were not queued for capture.",

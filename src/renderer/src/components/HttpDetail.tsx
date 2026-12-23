@@ -10,7 +10,7 @@ import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
 import { evidenceToMarkdown, httpSnippet } from '../lib/evidenceSnippet'
-import { recordedRequestCurl } from '../lib/recordedRequestCurl'
+import { recordedRawRequest, recordedRequestCurl } from '../lib/recordedRequestCurl'
 import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
 // ---------------------------------------------------------------------------
@@ -171,6 +171,22 @@ function CopyRequestCurl({ data, projectId, eventId }: {
     title={window.redlog.platform === 'win32' ? t('http.copyCurl.windows') : undefined} />
 }
 
+/** The request as raw HTTP (#131), for `sqlmap -r` and a proxy's repeater.
+ *  It refuses for the same reasons the curl copy does, and says them in the
+ *  same words. */
+function CopyRequestRaw({ data, projectId, eventId }: {
+  data: Record<string, unknown>; projectId: string; eventId: string
+}): JSX.Element {
+  const { t } = useI18n()
+  const text = async (): Promise<string | null> => {
+    const result = await recordedRawRequest(data, projectId, eventId)
+    if ('text' in result) return result.text
+    toast(t('http.copyRaw.failed'), { type: 'error', why: t(`http.copyCurl.${result.error}`) })
+    return null
+  }
+  return <CopyButton text={text} label={t('http.copyRaw.label')} size="compact" level="quiet" />
+}
+
 /** The exchange as a Markdown snippet (#128): its request line and status
  *  line with where it came from. Read from the flow's rows when asked for, so
  *  it has the response whichever half is selected. */
@@ -252,6 +268,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
                 <div className="flex flex-wrap items-center gap-2">
                   <CopyExchangeMarkdown key={`${requestId}:markdown`} flowId={flowId} eventId={requestId} />
                   <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+                  <CopyRequestRaw key={`${requestId}:raw`} data={requestData} projectId={projectId} eventId={requestId} />
                 </div>
               </div>
               <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
@@ -269,6 +286,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
             {(isRequest || isResponse) && <div className="flex flex-wrap items-center gap-2">
               <CopyExchangeMarkdown key={`${eventId}:markdown`} flowId={flowId} eventId={eventId} />
               {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+              {isRequest && <CopyRequestRaw key={`${eventId}:raw`} data={data} projectId={projectId} eventId={eventId} />}
             </div>}
             <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} duration={duration} />
           </>
