@@ -113,6 +113,15 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  // #175: read when the dialog opens, so it is the project opened last as of
+  // now. Optional on the bridge: an older preload simply offers nothing.
+  const [inheritable, setInheritable] = useState<Awaited<ReturnType<typeof window.redlog.project.inheritableScope>>>(null)
+  useEffect(() => {
+    if (!createOpen) return
+    let live = true
+    void window.redlog.project.inheritableScope?.().then((v) => { if (live) setInheritable(v ?? null) }, () => { if (live) setInheritable(null) })
+    return () => { live = false }
+  }, [createOpen])
   const [restoringIndex, setRestoringIndex] = useState(false)
   const restorePending = useRef(false)
   const [search, setSearch] = useState('')
@@ -572,7 +581,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       </div>
       </div>
       </div>
-      <CreateProjectModal open={createOpen} root={root} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
+      <CreateProjectModal open={createOpen} root={root} inherit={inheritable} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
     </div>
   )
 }

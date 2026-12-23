@@ -58,6 +58,7 @@ const api: RedLogAPI = {
   project: {
     list: () => ipcRenderer.invoke('project:list'),
     scopeSummaries: () => ipcRenderer.invoke('project:scopeSummaries'),
+    inheritableScope: () => ipcRenderer.invoke('project:inheritableScope'),
     root: () => ipcRenderer.invoke('project:root'),
     availableBytes: () => ipcRenderer.invoke('project:availableBytes'),
     canRestoreIndex: () => ipcRenderer.invoke('project:canRestoreIndex'),
