@@ -76,10 +76,15 @@ export function CollapsibleStream({
   }
   return (
     <div className={`border ${acc.bar} rounded ${acc.bg}`}>
+      {/* Two controls side by side. The copy control used to sit inside the
+          toggle as a `role="button"` span: a button inside a button, which a
+          screen reader reads as one control and a keyboard reaches twice (#153). */}
+      <div className="flex items-center gap-2 pr-2">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-2 px-2 py-1 text-left"
+        className="min-w-0 flex-1 flex items-center gap-2 px-2 py-1 text-left"
       >
         {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" />}
         <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${acc.label}`}>{label}</span>
@@ -92,18 +97,13 @@ export function CollapsibleStream({
             {t('timeline.detail.truncated')}
           </span>
         )}
-        {isLarge && (
-          <span
-            role="button"
-            tabIndex={0}
-            onClick={(e) => { e.stopPropagation(); void copyFull() }}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); void copyFull() } }}
-            className="ml-auto text-xs font-mono px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim hover:bg-redlog-elevated-hover hover:text-redlog-text cursor-pointer"
-          >
-            {copied ? t('timeline.detail.copied') : t('timeline.detail.copyFull')}
-          </span>
-        )}
       </button>
+      {isLarge && (
+        <Button size="compact" level="quiet" className="shrink-0 font-mono" onClick={() => void copyFull()}>
+          {copied ? t('timeline.detail.copied') : t('timeline.detail.copyFull')}
+        </Button>
+      )}
+      </div>
       {open && content.length > 0 && (
         <pre className="mx-2 mb-2 p-2 bg-redlog-bg rounded border border-redlog-border-subtle text-xs text-redlog-text font-mono max-h-80 overflow-y-auto whitespace-pre-wrap break-all">
           {preview}

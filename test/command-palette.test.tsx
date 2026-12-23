@@ -62,10 +62,12 @@ afterEach(() => {
 
 function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
   onNavigate: ReturnType<typeof vi.fn>
+  onFilterTimeline: ReturnType<typeof vi.fn>
   onClose: ReturnType<typeof vi.fn>
   onJump: ReturnType<typeof vi.fn>
 } {
   const onNavigate = vi.fn()
+  const onFilterTimeline = vi.fn()
   const onJump = vi.fn()
   const onClose = vi.fn()
   render(
@@ -74,6 +76,7 @@ function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
         open
         onClose={onClose}
         onNavigate={onNavigate}
+        onFilterTimeline={onFilterTimeline}
         onJump={onJump}
         onOpenEvent={vi.fn()}
         recording
@@ -81,7 +84,7 @@ function open(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): {
       />
     </I18nProvider>
   )
-  return { onNavigate, onClose, onJump }
+  return { onNavigate, onFilterTimeline, onClose, onJump }
 }
 
 const type = (value: string): void => {
@@ -379,20 +382,31 @@ describe('operator search', () => {
   it('offers live operators and filters the timeline to one', async () => {
     // §10 lists operator among what ⌘K covers, and it needs no aggregation and
     // no loaded timeline — `operators:list` is a plain registry read.
-    const { onNavigate } = open()
+    const { onNavigate, onFilterTimeline } = open()
     type('alice')
     const option = await screen.findByRole('option')
     expect(option.textContent).toMatch(/alice/)
 
     const dispatched: string[] = []
-    window.addEventListener('redlog:filter-operator', (e) => {
-      dispatched.push((e as CustomEvent<string>).detail)
-    })
+    for (const name of ['redlog:filter-operator', 'redlog:filter-host']) window.addEventListener(name, () => dispatched.push(name))
     fireEvent.click(option)
-    expect(onNavigate).toHaveBeenCalledWith('timeline')
     // The recorded operator id, which the Timeline reads as `operator:op1`
     // (spec 038); a display name can change and the text index never held it.
-    await waitFor(() => expect(dispatched).toEqual(['op1']))
+    // One call that both moves and filters: the palette no longer moves first
+    // and sends an event a tick later, which a Timeline not mounted yet missed
+    // (#153).
+    expect(onFilterTimeline).toHaveBeenCalledWith({ kind: 'operator', value: 'op1' })
+    expect(onNavigate).not.toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(dispatched).toEqual([])
+  })
+
+  it('filters the timeline to a host the same way', async () => {
+    bridge.events.distinctHosts.mockResolvedValue([{ host: '10.0.0.5:8080', count: 3 }] as never)
+    const { onFilterTimeline } = open()
+    type('10.0.0.5')
+    fireEvent.click(await screen.findByRole('option'))
+    expect(onFilterTimeline).toHaveBeenCalledWith({ kind: 'host', value: '10.0.0.5:8080' })
   })
 
   it('leaves revoked operators out', async () => {

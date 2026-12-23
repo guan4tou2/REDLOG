@@ -8,7 +8,7 @@
 
 import { act, cleanup, fireEvent, render, type RenderResult } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import TimelinePanel from '../src/renderer/src/components/Timeline'
+import TimelinePanel, { type TimelineFilterRequest } from '../src/renderer/src/components/Timeline'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { getViewExport } from '../src/renderer/src/lib/exportScope'
@@ -20,7 +20,7 @@ const SELECTED = 'redlog-timeline-focus-event'
 const ZOOM = 'redlog-timeline-zoom'
 const ANCHOR = 'redlog-timeline-focus-anchor:p1'
 
-const tree = (active: boolean, extra: { focusEventId?: string; tierChip?: boolean } = {}): JSX.Element => (
+const tree = (active: boolean, extra: { focusEventId?: string; tierChip?: boolean; filterRequest?: TimelineFilterRequest | null; onFilterRequestApplied?: () => void } = {}): JSX.Element => (
   <I18nProvider><FilterProvider><TimelinePanel active={active} {...extra} /></FilterProvider></I18nProvider>
 )
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -403,11 +403,22 @@ describe('a filter change while hidden', () => {
 })
 
 describe('the palette filtering the Timeline while it is hidden', () => {
-  it('is still heard: the palette moves first and asks on the next tick', async () => {
+  it('is applied, and reported as applied once', async () => {
     await mountActive()
     hide()
-    act(() => { window.dispatchEvent(new CustomEvent('redlog:filter-host', { detail: '10.0.0.5' })) })
+    const applied = vi.fn()
+    view.rerender(tree(false, { filterRequest: { kind: 'host', value: '10.0.0.5' }, onFilterRequestApplied: applied }))
     expect(document.querySelector<HTMLInputElement>('[data-testid="timeline-search-input"]')!.value).toBe('"10.0.0.5"')
+    expect(applied).toHaveBeenCalledTimes(1)
+  })
+
+  it('is applied by a Timeline that mounts with the request already waiting', async () => {
+    // The first visit: the page move and the pick are one act, and the panel
+    // mounts after both. An event sent in between was heard by nobody (#153).
+    const applied = vi.fn()
+    view = render(tree(true, { filterRequest: { kind: 'operator', value: 'op-2' }, onFilterRequestApplied: applied }))
+    await until(() => document.querySelector<HTMLInputElement>('[data-testid="timeline-search-input"]')?.value === 'operator:op-2', 'the waiting request to be applied')
+    expect(applied).toHaveBeenCalledTimes(1)
   })
 })
 

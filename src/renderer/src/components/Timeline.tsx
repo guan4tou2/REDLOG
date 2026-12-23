@@ -144,7 +144,14 @@ interface TimelinePanelProps {
    *  layout, runs no clock and only queues live rows (as HttpHistoryPanel's
    *  `active` is). */
   active?: boolean
+  /** A pick in the command palette: show what this operator did, or what
+   *  happened on this host. It is held by the App until a Timeline has applied
+   *  it, so one that is not mounted yet still gets it (#153). */
+  filterRequest?: TimelineFilterRequest | null
+  onFilterRequestApplied?: () => void
 }
+
+export interface TimelineFilterRequest { kind: 'operator' | 'host'; value: string }
 
 type SharedFilterSlice = Pick<ReturnType<typeof useSharedFilter>, 'filter' | 'personalDomains' | 'scopePolicyKey' | 'setTimeRange' | 'clearAll'>
 
@@ -157,21 +164,23 @@ export default function TimelinePanel(props: TimelinePanelProps = {}): JSX.Eleme
   const { filter, personalDomains, scopePolicyKey, setTimeRange, clearAll } = useSharedFilter()
   const latest = useRef(props)
   latest.current = props
-  const has = { drop: !!props.onDropMarker, inActivity: !!props.onOpenInActivity, select: !!props.onSelectEvent }
+  const has = { drop: !!props.onDropMarker, inActivity: !!props.onOpenInActivity, select: !!props.onSelectEvent, applied: !!props.onFilterRequestApplied }
   const onSelectEvent = useMemo(() => (has.select ? (a: MarkEventAnchor | null) => latest.current.onSelectEvent?.(a) : undefined), [has.select])
   const onDropMarker = useMemo(() => (has.drop ? (ts: number) => latest.current.onDropMarker?.(ts) : undefined), [has.drop])
   const onOpenInActivity = useMemo(() => (has.inActivity ? (id: string, ts: number) => latest.current.onOpenInActivity?.(id, ts) : undefined), [has.inActivity])
+  const onFilterRequestApplied = useMemo(() => (has.applied ? () => latest.current.onFilterRequestApplied?.() : undefined), [has.applied])
   const shared = useMemo<SharedFilterSlice>(() => ({ filter, personalDomains, scopePolicyKey, setTimeRange, clearAll }), [filter, personalDomains, scopePolicyKey, setTimeRange, clearAll])
   return (
     <TimelinePanelView
       focusEventId={props.focusEventId} focusTs={props.focusTs} tierChip={props.tierChip} active={props.active}
       onDropMarker={onDropMarker} onSelectEvent={onSelectEvent} onOpenInActivity={onOpenInActivity}
+      filterRequest={props.filterRequest} onFilterRequestApplied={onFilterRequestApplied}
       shared={shared}
     />
   )
 }
 
-const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onSelectEvent, onOpenInActivity, tierChip = true, active = true, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
+const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusTs, onDropMarker, onSelectEvent, onOpenInActivity, tierChip = true, active = true, filterRequest, onFilterRequestApplied, shared }: TimelinePanelProps & { shared: SharedFilterSlice }): JSX.Element {
   // Spec 038: the shared filter is applied where the events are stored, for
   // every page, count and live row. Nothing below filters on it again.
   const { filter: sharedFilter, personalDomains, scopePolicyKey, setTimeRange: setSharedTimeRange, clearAll: clearSharedFilter } = shared
@@ -538,28 +547,19 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return () => window.removeEventListener('redlog:find-in-page', onFind)
   }, [active])
 
-  // ⌘K → an operator → filter this view to what that person did. The palette
-  // cannot reach into the Timeline's filter state, so it asks by event. The
-  // pick arrives as the recorded operator id and becomes the query contract's
-  // `operator:` condition (spec 038 FR-009); names change, ids do not.
+  // ⌘K → an operator → filter this view to what that person did; ⌘K → a host
+  // → what happened on it (§10). The pick arrives as a prop the App holds until
+  // it is applied here, not as an event: an event sent before this panel had
+  // mounted was heard by nobody (#153). An operator pick is the recorded id and
+  // becomes the query contract's `operator:` condition (spec 038 FR-009); names
+  // change, ids do not. A host becomes quoted text: a phrase, so
+  // `10.0.0.5:8080` is never read as a field.
   useEffect(() => {
-    const onFilterOperator = (e: Event): void => {
-      const id = (e as CustomEvent<string>).detail
-      if (id) typeFilterQuery(`operator:${id}`)
-    }
-    window.addEventListener('redlog:filter-operator', onFilterOperator)
-    // §10: ⌘K host search lands the operator on the Timeline with that host
-    // as quoted text: a phrase, so `10.0.0.5:8080` is never read as a field.
-    const onFilterHost = (e: Event): void => {
-      const host = (e as CustomEvent<string>).detail
-      if (host) typeFilterQuery(`"${host.replace(/"/g, '')}"`)
-    }
-    window.addEventListener('redlog:filter-host', onFilterHost)
-    return () => {
-      window.removeEventListener('redlog:filter-operator', onFilterOperator)
-      window.removeEventListener('redlog:filter-host', onFilterHost)
-    }
-  }, [])
+    if (!filterRequest) return
+    const { kind, value } = filterRequest
+    if (value) typeFilterQuery(kind === 'operator' ? `operator:${value}` : `"${value.replace(/"/g, '')}"`)
+    onFilterRequestApplied?.()
+  }, [filterRequest, typeFilterQuery, onFilterRequestApplied])
 
   // v0.6.91 W1 mutual exclusion: enabling either dim mode clears the other.
   useEffect(() => {

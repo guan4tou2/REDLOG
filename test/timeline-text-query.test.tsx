@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import TimelinePanel from '../src/renderer/src/components/Timeline'
+import TimelinePanel, { type TimelineFilterRequest } from '../src/renderer/src/components/Timeline'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { parseQuery } from '../src/core/query/contract'
@@ -9,7 +9,7 @@ import { installTimelineBridge, makeEvent, page, deferred, type TimelineBridge }
 
 const T0 = 1_700_000_000_000
 
-function mount(props: { focusEventId?: string } = {}): ReturnType<typeof render> {
+function mount(props: { focusEventId?: string; filterRequest?: TimelineFilterRequest | null } = {}): ReturnType<typeof render> {
   return render(<I18nProvider><FilterProvider><TimelinePanel {...props} /></FilterProvider></I18nProvider>)
 }
 const status = (): string => screen.getByTestId('timeline-range-status').textContent ?? ''
@@ -180,11 +180,13 @@ describe('the Timeline filter box on the query contract', () => {
 
   it('reads a palette operator pick as operator:<id>, and a host as quoted text', async () => {
     firstPageOnly([shell('a', T0)])
-    mount()
+    const view = mount()
     await waitFor(() => expect(dots()).toHaveLength(1))
-    act(() => { window.dispatchEvent(new CustomEvent('redlog:filter-operator', { detail: 'op-2' })) })
+    const withRequest = (filterRequest: TimelineFilterRequest): JSX.Element =>
+      <I18nProvider><FilterProvider><TimelinePanel filterRequest={filterRequest} /></FilterProvider></I18nProvider>
+    view.rerender(withRequest({ kind: 'operator', value: 'op-2' }))
     await waitFor(() => expect(box().value).toBe('operator:op-2'))
-    act(() => { window.dispatchEvent(new CustomEvent('redlog:filter-host', { detail: '10.0.0.5:8080' })) })
+    view.rerender(withRequest({ kind: 'host', value: '10.0.0.5:8080' }))
     await waitFor(() => expect(box().value).toBe('"10.0.0.5:8080"'))
   })
 

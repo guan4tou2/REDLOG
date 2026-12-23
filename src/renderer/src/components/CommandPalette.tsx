@@ -21,6 +21,7 @@ import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import type { TimelineFilterRequest } from './Timeline'
 
 // ⌘K — the jumper.
 //
@@ -104,6 +105,8 @@ export interface CommandPaletteProps {
   open: boolean
   onClose: () => void
   onNavigate: (view: string) => void
+  /** An operator or a host: opens the Timeline filtered to it. */
+  onFilterTimeline: (request: TimelineFilterRequest) => void
   /** A setting found by its text opens its page with the way back kept. */
   onJump: (target: string) => void
   onOpenEvent: (id: string, ts: number) => void
@@ -150,7 +153,7 @@ async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onJump, onOpenEvent, recording, onProjectClosed
+  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -305,7 +308,7 @@ export function CommandPalette({
         hint: op.isPrimary ? t('palette.operatorPrimary') : undefined,
         // Filtering the timeline by operator is the question worth asking of
         // one: "what did this person do".
-        run: () => { onNavigate('timeline'); setTimeout(() => window.dispatchEvent(new CustomEvent('redlog:filter-operator', { detail: op.id })), 0) }
+        run: () => onFilterTimeline({ kind: 'operator', value: op.id })
       })
     }
 
@@ -317,7 +320,7 @@ export function CommandPalette({
         id: `host:${h.host}`, kind: 'host',
         label: h.host,
         hint: t('palette.hostHits', { count: h.count }),
-        run: () => { onNavigate('timeline'); setTimeout(() => window.dispatchEvent(new CustomEvent('redlog:filter-host', { detail: h.host })), 0) }
+        run: () => onFilterTimeline({ kind: 'host', value: h.host })
       })
     }
 
@@ -355,7 +358,7 @@ export function CommandPalette({
       .filter((x) => x.s > 0)
       .sort((a, b) => rank(a.i.kind) - rank(b.i.kind) || b.s - a.s)
       .map((x) => x.i)
-  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onJump, onOpenEvent, onProjectClosed])
+  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onFilterTimeline, onJump, onOpenEvent, onProjectClosed])
 
   useEffect(() => { setCursor(0) }, [query])
   // Keep the keyboard selection on screen: ↓ past the fold used to move an
