@@ -112,7 +112,8 @@ describe('the settings save bar', () => {
     await screen.findByLabelText(text['settings.retentionLoggedTier'])
     vi.useFakeTimers()
     const back = (): void => { fireEvent.click(screen.getByTestId('settings-back')) }
-    const summary = (): string | null => screen.getByTestId('settings-home-value-retention').textContent
+    // The row also counts the loot rules that are on; the days kept are last.
+    const summary = (): string | undefined => screen.getByTestId('settings-home-value-retention').textContent?.split(' · ').pop()
 
     editNumber(field(), '14')
     back()

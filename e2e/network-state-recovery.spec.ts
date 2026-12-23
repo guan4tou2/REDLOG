@@ -67,6 +67,8 @@ test('an IP read can recover with the Pivot list still visible, and a CDP retry 
     await expect(ip).toContainText('192.0.2.1')
     await openView(page, 'settings')
     await openSettingsPage(page, 'browser')
+    // #138 S2: the port of a Chrome the operator starts is in a closed section.
+    await page.getByTestId('browser-advanced-routing').locator('summary').click()
     await page.getByRole('button', { name: 'Test Connection', exact: true }).click()
     const result = page.getByTestId('cdp-connection-result')
     await expect(result).toContainText('timed out')

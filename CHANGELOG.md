@@ -5,6 +5,23 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Settings has ten pages, and a thing is done on the page that shows it.**
+  The HUD settings are a section of Settings ▸ Appearance & interface. Loot
+  detection sits with the delivery rules and the disk budgets on Settings ▸
+  Data rules and retention; its row on the settings home says how many rules
+  are on and how many days are kept.
+  - An AI tool's integration is installed, updated, restored and removed on
+    the tool's own row in Settings ▸ AI agent capture. Removal asks the same
+    question it asks on Plugins, and none of these turns recording on for the
+    project. An integration waiting for its permissions to be reviewed is
+    still reviewed on Plugins.
+  - The port of a Chrome you start yourself is under "Advanced browser
+    routing" on Settings ▸ Browser & HTTP capture. The section is closed until
+    opened; it opens by itself when the project uses a port other than the
+    default, when a connection check has answered, and when a settings search
+    lands on one of its fields.
+  - Screenshot quality comes before the external capture tools on Settings ▸
+    Other capture sources.
 - **One switch for each optional capture source.** The file watcher, the
   process monitor and the connection monitor are three rows on Settings ▸ Other
   capture sources, each with its own switch. The "Host monitors" group switch

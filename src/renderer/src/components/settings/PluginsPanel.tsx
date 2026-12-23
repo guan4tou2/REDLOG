@@ -2,14 +2,13 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { toast, toastUndo } from '../Toast'
 import type { ConfigState } from './SettingsShared'
-import { confirmGraded } from '../ConfirmDialog'
 import { useCaptureHealthState } from '../../lib/useCaptureHealth'
 import type { AgentKind } from '../../../../core/agent-capture-policy'
 import type { OfficialAgentPlugin, OfficialAgentMutation } from '../../../../core/plugins/official-agents'
 import { Modal } from '../Modal'
 import { matchesQuery } from '../../lib/textQuery'
 import { pluginViewModel, needsAttention, matchesPluginFilter, mergeOfficialCatalog, withCaptureSeen, officialProjectLevel, officialHealth, type PluginFilter, type PluginView, type PluginViewModel } from '../../lib/pluginViewModel'
-import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
+import { confirmOfficialAgentRemoval, useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import PluginDetailPanel from './PluginDetailPanel'
 import { PluginRow } from './PluginRow'
 
@@ -296,7 +295,8 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
     onFocusHandled?.()
   }, [focus, loading, vms])
 
-  // Install / update / remove: the only place they happen (FR-003). What is
+  // Install / update / remove, also offered on the tool's own row (#138 S2)
+  // through the same hook and the same removal dialog. What is
   // drawn afterwards is what main now says, read back — not the button pressed.
   const { pending: mutating, mutate } = useOfficialAgentMutation(t)
   const mutateOfficial = async (p: PluginView, op: 'install' | 'uninstall'): Promise<void> => {
@@ -316,17 +316,8 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
     })
     if (!outcome.ok) toast(outcome.title, { type: 'error', why: t('plugins.failedWhy'), detail: outcome.detail })
   }
-  /** Removing is machine-wide: say what stops and what stays before it happens. */
   const removeOfficial = async (p: PluginView): Promise<void> => {
-    const ok = await confirmGraded({
-      title: t('settings.agents.removeTitle'),
-      message: t('settings.agents.removeWhy'),
-      level: 'plain',
-      confirmLabel: t('settings.agents.removeConfirm'),
-      cancelLabel: t('common.cancel'),
-      consequences: [t('settings.agents.removeStops'), t('settings.agents.removeKeeps')]
-    })
-    if (ok) await mutateOfficial(p, 'uninstall')
+    if (await confirmOfficialAgentRemoval(t)) await mutateOfficial(p, 'uninstall')
   }
 
   // Project axis and health axis, kept apart (FR-033). Health is the shared

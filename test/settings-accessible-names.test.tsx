@@ -75,7 +75,8 @@ function nameless(root: Element): string[] {
 }
 
 
-const PAGES: SettingsPage[] = ['hooks', 'captureControl', 'browser', 'scope', 'network', 'loot', 'retention', 'general', 'hud', 'plugins', 'about']
+// `retention` draws the loot rules and `general` the HUD controls (#138 S2).
+const PAGES: SettingsPage[] = ['hooks', 'captureControl', 'browser', 'scope', 'network', 'retention', 'general', 'plugins', 'about']
 
 it.each([
   ['en', 'Use an isolated project profile', /personal profile.*console messages/i],
