@@ -602,7 +602,7 @@ describe('settings rows are things to set', () => {
 
   it('lists a label, not a sentence that happens to contain the word', () => {
     expect(looksLikeLabel('AI agent capture')).toBe(true)
-    expect(looksLikeLabel('Only web-traffic capture needs this. You can record commands without it.')).toBe(false)
+    expect(looksLikeLabel('Only web-traffic capture needs this, and installing it needs a network connection. Without one, record commands now and install it later.')).toBe(false)
     expect(looksLikeLabel('截圖品質')).toBe(true)
     expect(looksLikeLabel('只有網路流量擷取需要這個。沒有它也能記錄指令。')).toBe(false)
     const { hits } = paletteSettingsHits('capture', t, undefined, 50)

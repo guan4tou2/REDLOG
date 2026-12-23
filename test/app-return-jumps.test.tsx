@@ -73,6 +73,8 @@ vi.mock('../src/renderer/src/components/CommandPalette', () => ({
   )
 }))
 vi.mock('../src/renderer/src/components/ProjectPicker', () => ({ default: () => null }))
+// The scope question reads the shared counts this harness does not provide.
+vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({
   default: () => (
     <>

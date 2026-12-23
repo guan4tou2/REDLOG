@@ -105,7 +105,7 @@ function DetectionLine({ env, found, t }: { env: EnvironmentDetection; found: Pr
       {' · '}{t(`toolCard.detect.${state}`)}
       {where.length > 0 && <>{' · '}<code className="text-redlog-text">{where.join(', ')}</code></>}
       {' · '}{formatDateTime(env.detectedAt)}
-      {env.stale && <>{' · '}<span className="text-amber-400">{t('toolCard.detect.stale')}</span></>}
+      {env.stale && <>{' · '}<span className="text-redlog-warn">{t('toolCard.detect.stale')}</span></>}
     </p>
   )
 }
@@ -130,7 +130,7 @@ function Conflict({ problem, cardId, t }: {
 }): JSX.Element {
   const claims = problem.claims.map((c) => `${c.profile} (${t(`toolCard.mode.${c.mode}`)})`).join(', ')
   return (
-    <p role="note" data-testid={`tool-card-conflict-${cardId}-${problem.command}`} className="text-amber-400">
+    <p role="note" data-testid={`tool-card-conflict-${cardId}-${problem.command}`} className="text-redlog-warn">
       {t('toolCard.conflict', { command: problem.command, claims })}
       {' '}{problem.kept ? t('toolCard.conflictKept', { profile: problem.kept }) : t('toolCard.conflictNone')}
     </p>
@@ -246,13 +246,13 @@ export function ToolProfileCards({ policy, t }: { policy: ToolPolicyView | null;
             </div>
           )}
           {detection.state.phase === 'failed' && (
-            <div role="alert" className="space-y-1 text-xs text-red-400">
+            <div role="alert" className="space-y-1 text-xs text-redlog-danger">
               <p className="break-words">{detection.state.error}</p>
               <button type="button" className="min-h-8 underline" onClick={detection.retry}>{t('common.retry')}</button>
             </div>
           )}
           {notes.length > 0 && (
-            <ul data-testid="tool-profile-problems" className="space-y-1 text-xs text-amber-400">
+            <ul data-testid="tool-profile-problems" className="space-y-1 text-xs text-redlog-warn">
               {notes.map((line, i) => <li key={i} className="break-words">{line}</li>)}
             </ul>
           )}

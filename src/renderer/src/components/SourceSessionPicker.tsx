@@ -161,6 +161,6 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
       </div>}
     </div>
     {newEvents && <Button size="compact" level="quiet" onClick={refresh}>{t('workspace.refreshSessions')}</Button>}
-    {(error||loaded.state.phase==='failed') && <span role="alert" className="text-xs text-amber-300">{error ?? (loaded.state.phase==='failed'?loaded.state.error:'')} <Button size="compact" level="quiet" onClick={refresh}>{t('common.retry')}</Button></span>}
+    {(error||loaded.state.phase==='failed') && <span role="alert" className="text-xs text-redlog-warn">{error ?? (loaded.state.phase==='failed'?loaded.state.error:'')} <Button size="compact" level="quiet" onClick={refresh}>{t('common.retry')}</Button></span>}
   </div>
 }

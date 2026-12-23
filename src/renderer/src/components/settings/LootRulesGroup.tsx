@@ -35,7 +35,7 @@ export default function LootRulesGroup({
   return (
     <FieldGroup title={t('settings.lootGroup')}>
       <p className="text-xs text-redlog-text-faint">{t('settings.lootHint')}</p>
-      {failed && <p className="text-xs text-red-400" data-testid="loot-rules-failed">{t('settings.lootRulesFailed')}</p>}
+      {failed && <p className="text-xs text-redlog-danger" data-testid="loot-rules-failed">{t('settings.lootRulesFailed')}</p>}
       {rules?.map((r) => (
         <CheckRow
           key={r.id}
@@ -61,7 +61,7 @@ export default function LootRulesGroup({
             {/* Spec 033: a rule that overran the time bound no longer runs,
                 so its values are no longer masked either. Say so here. */}
             {r.stopped === 'time_limit' && (
-              <span className="block text-red-400" data-testid={`loot-rule-stopped-${r.id}`}>
+              <span className="block text-redlog-danger" data-testid={`loot-rule-stopped-${r.id}`}>
                 {t('settings.lootRuleStopped')}
               </span>
             )}
