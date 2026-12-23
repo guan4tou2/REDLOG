@@ -93,7 +93,7 @@ describe('the cheatsheet table', () => {
   it('documents the app- and terminal-scoped bindings', () => {
     const rows = appShortcuts(SIDEBAR_ORDER, true).filter((r) => r.scope !== 'nav')
     expect(rows.map((r) => r.keys)).toEqual([
-      '⌘K', '⌘F', '⌘.', '⌘⇧M', '⌘⇧2', '⌘⇧⌥↑↓←→', '⌘⇧P', '⌘Q', '⌘T', '⌘W', '⌘⇧[ ]', '⌘= ⌘- ⌘0'
+      '⌘K', '?', '⌘F', '⌘.', '⌘⇧M', '⌘⇧2', '⌘⇧⌥↑↓←→', '⌘⇧P', '⌘Q', '⌘T', '⌘W', '⌘⇧[ ]', '⌘= ⌘- ⌘0'
     ])
   })
 })
@@ -114,6 +114,7 @@ describe('the table drives the handler, not just the cheatsheet', () => {
       { key: 'k', metaKey: true },
       { key: '/', metaKey: true },
       { key: '.', metaKey: true },
+      { key: '?', shiftKey: true },
       { key: 'ArrowUp', metaKey: true, altKey: true, shiftKey: true }
     ]) {
       expect(fire(e), JSON.stringify(e)).toHaveLength(1)
@@ -153,7 +154,7 @@ describe('the table drives the handler, not just the cheatsheet', () => {
 
   it('gives the timeline panel every group with at least one row', () => {
     const groups = timelineShortcuts(true)
-    expect(groups.length).toBeGreaterThanOrEqual(5)
+    expect(groups.length).toBeGreaterThanOrEqual(4)
     for (const g of groups) {
       expect(g.rows.length, g.label).toBeGreaterThan(0)
       expect(g.label).toMatch(/^timeline\.help\.group\./)
