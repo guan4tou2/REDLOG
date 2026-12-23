@@ -591,9 +591,6 @@ interface CaptureSourceInfo {
   enabled?: boolean
   /** dotted config path the switch writes */
   configPath?: string
-  /** for a pack member: its pack's path, which turning the member ON must set
-   *  too or the switch reports the opposite of what it did */
-  packPath?: string
   lastEventAt: number | null
   /** Can this source record right now. `error` = wired up and its own capture
    *  failed, distinct from `unset` (nothing installed/turned on) and from a DB
@@ -668,6 +665,10 @@ interface BrowserLaunchResult {
   args?: string[]
   profileDir?: string
   error?: string
+  transport?: 'pipe' | 'none'
+  product?: string
+  /** Started, but RedLog cannot read it and is not recording it. */
+  unrecorded?: boolean
 }
 
 interface ManagedProxyStatus {

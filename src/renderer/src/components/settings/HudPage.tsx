@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { isMacOS } from './SettingsShared'
+import { FieldGroup, isMacOS } from './SettingsShared'
 import { CheckRow } from './CheckRow'
 import { Button } from '../Button'
 import type { HudPrefs } from '../../../../core/hud-prefs'
@@ -16,8 +16,13 @@ export default function HudPage({ t }: {
   useEffect(() => {
     let live = true
     setLoadFailed(false)
-    window.redlog.hudPrefs.get().then((p) => { if (live) setPrefs(p) }, () => { if (live) setLoadFailed(true) })
-    const off = window.redlog.hudPrefs.onChanged((p) => setPrefs(p))
+    // #138 S2: this is a section of the appearance page now. Started inside a
+    // promise, so a bridge without the call (a window whose preload predates
+    // it) is a failed read of this section, not a crash that takes the
+    // language and scale controls above it down too.
+    Promise.resolve().then(() => window.redlog.hudPrefs.get()).then((p) => { if (live) setPrefs(p) }, () => { if (live) setLoadFailed(true) })
+    let off = (): void => {}
+    try { off = window.redlog.hudPrefs.onChanged((p) => setPrefs(p)) } catch { /* the read above says so */ }
     return () => { live = false; off() }
   }, [loadAttempt])
   // The change that did not save, kept so Retry can send it again. After a
@@ -27,7 +32,7 @@ export default function HudPage({ t }: {
   const retryButton = (onClick: () => void): JSX.Element => <Button size="compact" level="quiet" onClick={onClick}>{t('common.retry')}</Button>
   if (!prefs) {
     return loadFailed
-      ? <div role="alert" className="text-xs text-redlog-danger">{t('settings.hudLoadFailed')} {retryButton(() => setLoadAttempt(n => n + 1))}</div>
+      ? <FieldGroup title={t('settings.hudGroup')}><div role="alert" className="text-xs text-redlog-danger">{t('settings.hudLoadFailed')} {retryButton(() => setLoadAttempt(n => n + 1))}</div></FieldGroup>
       : null
   }
   const set = (partial: Partial<HudPrefs>): void => {
@@ -38,9 +43,9 @@ export default function HudPage({ t }: {
     })
   }
   return (
-    <>
+    <FieldGroup title={t('settings.hudGroup')}>
       {unsaved && <div role="alert" className="mb-3 text-xs text-redlog-danger">{t('settings.hudSaveFailed')} {retryButton(() => set(unsaved))}</div>}
-      {/* No group title: the page is named HUD and this is all of it. */}
+      {/* A section of the appearance page (#138 S2), under its own title. */}
       <div className="space-y-2">
         <CheckRow
           inputTestId="settings-overlay-autoshow"
@@ -156,6 +161,6 @@ export default function HudPage({ t }: {
           </>
         )}
       </div>
-    </>
+    </FieldGroup>
   )
 }

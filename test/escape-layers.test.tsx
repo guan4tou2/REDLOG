@@ -129,7 +129,7 @@ describe('one Escape closes one layer', () => {
     const close = vi.fn(() => { open = false })
     const ui = render(<Harness open={open} onClose={close} />)
     act(() => { replayStore.open({ events: [], truncated: false }) })
-    expect(screen.getByTestId('replay-player')).toBeTruthy()
+    expect(await screen.findByTestId('replay-player')).toBeTruthy()
     esc()
     expect(close).toHaveBeenCalledTimes(1)
     ui.rerender(<Harness open={open} onClose={close} />)
@@ -141,6 +141,7 @@ describe('one Escape closes one layer', () => {
   it('the replay drawer leaves an Escape that a layer above already answered', async () => {
     render(<I18nProvider><ReplayDrawer /><input data-testid="owner" onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault() }} /></I18nProvider>)
     act(() => { replayStore.open({ events: [], truncated: false }) })
+    expect(await screen.findByTestId('replay-player')).toBeTruthy()
     fireEvent.keyDown(screen.getByTestId('owner'), { key: 'Escape' })
     expect(screen.getByTestId('replay-player')).toBeTruthy()
   })

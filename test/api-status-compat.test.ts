@@ -62,8 +62,7 @@ beforeAll(async () => {
   await api.startApiServer(0)
   api.onApiProjectOpen()
   token = api.getApiToken()
-  const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-  vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([active('pack-host-monitors'), active('pack-windows-output')])
+  vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
   ch.invalidateHooksCache()
   vi.spyOn(hooksMod, 'detectHooks').mockReturnValue([
     { id: 'shell-zsh', name: 'Zsh Shell', description: '', agentType: 'shell', installed: true, available: true, installMethod: 'shell-source', hookFile: '' }

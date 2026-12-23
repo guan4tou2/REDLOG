@@ -8,6 +8,11 @@ export const FONT_MIN = 8
 export const FONT_MAX = 32
 export const DEFAULT_FONT_SIZE = 13
 
+// Prefer a Nerd Font if the operator has one installed, so powerline
+// separators and prompt glyphs render instead of showing as tofu. The live
+// terminal and the session replay draw with the same stack.
+export const TERMINAL_FONT_FAMILY = "'MesloLGS NF', 'FiraCode Nerd Font', 'JetBrainsMono Nerd Font', 'Hack Nerd Font', 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace"
+
 /** Keeps a requested size inside the range the parser accepts. */
 export function clampFontSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_FONT_SIZE

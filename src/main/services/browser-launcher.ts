@@ -199,6 +199,14 @@ export interface LaunchResult {
   args?: string[]
   profileDir?: string
   error?: string
+  /** Set by `settleLaunch` once the browser has answered (or not) on its pipe. */
+  transport?: 'pipe' | 'none'
+  /** The browser's own product string, from `Browser.getVersion`. */
+  product?: string
+  /** Why `transport` is `none`: no answer in time, or the operator turned the pipe off. */
+  reason?: 'no_answer' | 'disabled'
+  /** Started, but RedLog cannot read it, so it is not recording it. */
+  unrecorded?: boolean
 }
 
 export function isBrowserRunning(): boolean {
@@ -227,10 +235,21 @@ export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { tr
     // fds 3 and 4 are the --remote-debugging-pipe. Chrome exits when they
     // close, so a RedLog that dies takes its capture browser with it.
     childHasPipe = args.includes(PIPE_FLAG)
-    child = spawn(binary, args, { detached: true, stdio: childHasPipe ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore' })
-    child.unref()
-    child.on('exit', () => { child = null; announceExit() })
-    return { ok: true, pid: child.pid, binary, args, profileDir }
+    const spawned = spawn(binary, args, { detached: true, stdio: childHasPipe ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore' })
+    child = spawned
+    spawned.unref()
+    spawned.on('exit', () => {
+      // The pipe ends of a browser that is gone would otherwise stay open, and
+      // a later write to them is an unhandled 'error'. Optional: a test
+      // double has no stdio.
+      spawned.stdio?.[3]?.destroy()
+      spawned.stdio?.[4]?.destroy()
+      // Only this browser's own handle: a newer launch may already hold `child`
+      // (stopBrowser clears it before this event arrives).
+      if (child === spawned) child = null
+      announceExit()
+    })
+    return { ok: true, pid: spawned.pid, binary, args, profileDir }
   } catch (e) {
     child = null
     return { ok: false, error: (e as Error).message }

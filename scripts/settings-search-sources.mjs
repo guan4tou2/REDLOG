@@ -12,7 +12,7 @@ export const PAGE_SOURCES = {
     { file: 'RecordTerminalFlow.tsx' },
     { file: 'CapturePreparation.tsx' },
     { file: 'Settings.tsx', after: "{tab === 'hooks'", before: "{tab === 'captureControl'" },
-    { file: 'settings/CapturePackGroup.tsx' },
+    { file: 'settings/OptionalSourceRow.tsx' },
   ],
   // The AI tools' own page (2026-12-01). Spec 049 had folded it into Capture
   // sources to leave one writer for the per-tool project permissions; it is
@@ -23,15 +23,15 @@ export const PAGE_SOURCES = {
   ],
   captureControl: [
     { file: 'settings/CaptureControlPage.tsx' },
-    { file: 'settings/CapturePackGroup.tsx' },
+    { file: 'settings/OptionalSourceRow.tsx' },
     { file: 'settings/ExternalCaptureGroup.tsx' },
     // The last-delivered line every source row carries (T028). It is a
-    // separate file so the AI rows and the pack rows say it the same way,
+    // separate file so the AI rows and the optional rows say it the same way,
     // and it is listed here so its words are searchable too.
     { file: 'settings/SourceLastSeen.tsx' }
   ],
-  loot: [{ file: 'settings/LootRulesGroup.tsx' }],
   retention: [
+    { file: 'settings/LootRulesGroup.tsx' },
     { file: 'settings/RetentionPage.tsx' },
     { file: 'settings/DeliveryRulesGroup.tsx', only: ['settings.deliveryRules'] }
   ],
@@ -39,8 +39,7 @@ export const PAGE_SOURCES = {
   scope: [{ file: 'settings/ScopePage.tsx' }, { file: 'settings/ProjectSettings.tsx' }],
   network: [{ file: 'settings/NetworkPage.tsx' }],
   plugins: [{ file: 'settings/PluginsPanel.tsx' }],
-  general: [{ file: 'settings/GeneralPage.tsx' }],
-  hud: [{ file: 'settings/HudPage.tsx' }],
+  general: [{ file: 'settings/GeneralPage.tsx' }, { file: 'settings/HudPage.tsx' }],
   about: [{ file: 'settings/AboutPage.tsx' }]
 }
 

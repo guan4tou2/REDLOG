@@ -1,6 +1,8 @@
 import { Button } from '../Button'
 import { titleWithoutExit } from '../../lib/timelineCard'
 import { writeClipboard } from '../../lib/clipboard'
+import { evidenceToMarkdown, timelineSnippet } from '../../lib/evidenceSnippet'
+import { CopyButton } from '../CopyButton'
 import { toast } from '../Toast'
 // The Timeline's detail panel body: everything shown for the selected event,
 // below the resize handle. Moved out of Timeline.tsx (UI/UX audit F13); every
@@ -9,7 +11,7 @@ import { toast } from '../Toast'
 
 import { useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
-import { ArrowUpRight, ChevronDown, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
@@ -129,7 +131,7 @@ export function TimelineEventInspector({
           </span>
           <TierBadge tier={event.tier} variant="detail" show={tierChip} />
         </div>
-        {/* No `shrink-0` and `flex-wrap`: at 280px these five do not fit on one
+        {/* No `shrink-0` and `flex-wrap`: at 280px these do not fit on one
             line, and a group that cannot wrap pushes the pane sideways. */}
         <div className="flex flex-wrap items-center justify-end gap-2 max-w-full ml-auto">
           {/* The two actions the summary bar carries while the body is closed.
@@ -159,6 +161,8 @@ export function TimelineEventInspector({
           <Button size="compact" level="quiet" type="button" data-testid="detail-copy-ref"
             onClick={() => { void writeClipboard(`event:${event.id}`).then((ok) => ok ? toast(t('common.copied'), 'success') : toast(t('common.copyFailed'), 'error')) }}
           >{t('timeline.copyRef')}</Button>
+          <CopyButton size="compact" level="quiet" label={t('snippet.copy')}
+            text={() => Promise.resolve(evidenceToMarkdown(timelineSnippet(event, t(LANE_LABEL_KEYS[lane]), titleOf(event)), t))} />
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
             disabled={exportRuleLocked}
@@ -359,11 +363,12 @@ export function TimelineEventInspector({
                 <button
                   key={cid}
                   onClick={() => onJump(cev)}
-                  className="text-xs px-1.5 py-0.5 rounded font-mono truncate max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                  className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-mono max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
                   style={{ color: cc, backgroundColor: `${cc}18`, border: `1px solid ${cc}40` }}
                   title={titleOf(cev)}
                 >
-                  ◂ {titleOf(cev)}
+                  <ChevronLeft size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <span className="min-w-0 truncate" title={titleOf(cev)}>{titleOf(cev)}</span>
                 </button>
               )
             })}
@@ -425,11 +430,12 @@ export function TimelineEventInspector({
                 <button
                   key={eid}
                   onClick={() => onJump(ev)}
-                  className="text-xs px-1.5 py-0.5 rounded font-mono truncate max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                  className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-mono max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
                   style={{ color: ec, backgroundColor: `${ec}18`, border: `1px solid ${ec}40` }}
                   title={titleOf(ev)}
                 >
-                  ▸ {titleOf(ev)}
+                  <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <span className="min-w-0 truncate" title={titleOf(ev)}>{titleOf(ev)}</span>
                 </button>
               )
             })}

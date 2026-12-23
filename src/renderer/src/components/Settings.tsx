@@ -15,7 +15,7 @@ import BrowserPage from './settings/BrowserPage'
 import ScopePage from './settings/ScopePage'
 import CaptureControlPage from './settings/CaptureControlPage'
 import AgentsPanel from './settings/AgentsPanel'
-import CapturePackGroup from './settings/CapturePackGroup'
+import { OptionalSourceRow } from './settings/OptionalSourceRow'
 import HooksPanel from './settings/HooksPanel'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
@@ -28,10 +28,12 @@ import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatc
 const AboutPage = lazy(() => import('./settings/AboutPage'))
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
+// Ten pages (#138 S2): the HUD is a section of `general`, and the loot rules
+// are a section of `retention`, each beside the settings it is read with.
 export type SettingsPage =
   | 'hooks' | 'browser' | 'agents' | 'captureControl'
-  | 'scope' | 'network' | 'loot' | 'retention'
-  | 'general' | 'hud' | 'plugins' | 'about'
+  | 'scope' | 'network' | 'retention'
+  | 'general' | 'plugins' | 'about'
 
 type HomeBadge = 'local' | 'project' | 'perProject' | 'mixed'
 interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
@@ -49,11 +51,11 @@ const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeR
   ] },
   // Project settings and adjacent retention and privacy controls.
   { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'loot', label: 'settings.pageLoot', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
+    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
   ] },
   // What belongs to this machine whichever project is open, the version last.
   { key: 'machine', rows: [
-    { id: 'general', label: 'settings.pageGeneral' }, { id: 'hud', label: 'settings.pageHud' }, { id: 'plugins', label: 'settings.pagePlugins' }, { id: 'about', label: 'settings.pageAbout' }
+    { id: 'general', label: 'settings.pageGeneral' }, { id: 'plugins', label: 'settings.pagePlugins' }, { id: 'about', label: 'settings.pageAbout' }
   ] }
 ]
 
@@ -182,15 +184,16 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       const lists = t('settings.home.value.ipLists', { n: config.network?.whitelist?.length ?? 0, m: config.network?.blacklist?.length ?? 0 })
       return { text: config.network?.offline === true ? `${lists} · ${t('settings.offline')}` : lists }
     }
-    case 'loot': {
-      if (!reads.lootRules) return null
-      const off = new Set(config.loot?.disabledRules ?? [])
-      return { text: t('settings.home.value.lootRules', { n: reads.lootRules.filter((r) => !off.has(r.id)).length }) }
-    }
     case 'plugins': return reads.plugins === null ? null : { text: t('settings.home.value.plugins', { n: reads.plugins }) }
     case 'retention': {
+      // The page's two counts, each only when it is known: the loot rules that
+      // are on need a read, the days kept are in the config in hand.
+      const off = new Set(config.loot?.disabledRules ?? [])
+      const rules = reads.lootRules && t('settings.home.value.lootRules', { n: reads.lootRules.filter((r) => !off.has(r.id)).length })
       const days = config.retention?.loggedTier?.keepDays
-      return typeof days === 'number' && days > 0 ? { text: t('settings.home.value.days', { n: days }) } : null
+      const kept = typeof days === 'number' && days > 0 && t('settings.home.value.days', { n: days })
+      const said = [rules, kept].filter((part): part is string => !!part)
+      return said.length ? { text: said.join(' · ') } : null
     }
     case 'about': return { text: `v${__APP_VERSION__}` }
     default: return null
@@ -736,31 +739,33 @@ export default function Settings({ request = null }: { request?: { page: Setting
             <h2 ref={pageHeading} tabIndex={-1} className="text-sm font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
           </div>
         )}
-        {tab === 'general' && <GeneralPage />}
-        {tab === 'hud' && <HudPage t={t} />}
+        {tab === 'general' && <><GeneralPage /><HudPage t={t} /></>}
         {tab === 'browser' && <BrowserPage config={config} setConfig={setConfig} t={t} />}
         {tab === 'network' && <NetworkPage config={config} setConfig={setConfig} t={t} />}
         {tab === 'scope' && <><ScopePage candidate={request?.scopeCandidate} config={config} setConfig={setConfig} t={t} /><ProjectSettings config={config} setConfig={setConfig} /></>}
         {tab === 'hooks' && (
           <>
             <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
-            {(isWindows || config.packs?.windowsOutput === true) && <>
-              <CapturePackGroup pack="windowsOutput" title={t('settings.packWindowsOutput')} hint={t('settings.powershellTranscriptEnableHint')}
-                config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')} />
-            </>}
+            {/* Windows only. Still shown elsewhere while the project has it on,
+                so a project brought from Windows can turn it off. */}
+            {(isWindows || config.optionalCapture?.powershellTranscript === true) && (
+              <OptionalSourceRow source="powershellTranscript" title={t('settings.powershellTranscriptGroup')}
+                hint={t('settings.powershellTranscriptEnableHint')} config={config} setConfig={setConfig} t={t} />
+            )}
             {isWindows && <WslPanel t={t} />}
           </>
         )}
-        {/* Optional AI integrations are installed per tool (on the Plugins
-            page) and authorized per project (here). */}
+        {/* Optional AI integrations are installed per tool and authorized per
+            project, both on the tool's own row (#138 S2). */}
         {tab === 'agents' && <AgentsPanel config={config} setConfig={setConfig} t={t}
           onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
           focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
           onFocusHandled={() => setCaptureFocus(null)} />}
         {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')}
           focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
-        {tab === 'loot' && <LootRulesGroup config={config} setConfig={setConfig} t={t} />}
-        {tab === 'retention' && <><RetentionPage config={config} setConfig={setConfig} t={t} /><DeliveryRulesGroup t={t} /></>}
+        {/* What is looked for in the record and what leaves with a delivery,
+            then how long the record is kept. */}
+        {tab === 'retention' && <><LootRulesGroup config={config} setConfig={setConfig} t={t} /><DeliveryRulesGroup t={t} /><RetentionPage config={config} setConfig={setConfig} t={t} /></>}
         {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
           selectedId={pluginDetail} onSelect={setPluginDetail}
           onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}

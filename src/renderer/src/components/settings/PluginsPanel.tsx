@@ -2,15 +2,13 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { toast, toastUndo } from '../Toast'
 import type { ConfigState } from './SettingsShared'
-import { confirmGraded } from '../ConfirmDialog'
 import { useCaptureHealthState } from '../../lib/useCaptureHealth'
 import type { AgentKind } from '../../../../core/agent-capture-policy'
 import type { OfficialAgentPlugin, OfficialAgentMutation } from '../../../../core/plugins/official-agents'
 import { Modal } from '../Modal'
-import { CAPTURE_PACKS } from '../../../../core/capture-packs'
 import { matchesQuery } from '../../lib/textQuery'
 import { pluginViewModel, needsAttention, matchesPluginFilter, mergeOfficialCatalog, withCaptureSeen, officialProjectLevel, officialHealth, type PluginFilter, type PluginView, type PluginViewModel } from '../../lib/pluginViewModel'
-import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
+import { confirmOfficialAgentRemoval, useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import PluginDetailPanel from './PluginDetailPanel'
 import { PluginRow } from './PluginRow'
 
@@ -33,26 +31,24 @@ const PROFILE_LINE = {
 // product is for. What stays is the part an operator needs to answer "is
 // anything capturing that I did not put there" — the installed list.
 
-// Five of the eight bundled manifests were never a choice made here.
+// None of the four bundled manifests is a choice made here, so this page
+// lists what the operator added: their own plugins and the official AI
+// integrations.
 //
 //   starter-pack   declares the shell hooks, the Codex wrapper and the
 //                  mitmproxy addon -- what RedLog always ships. Settings ▸
 //                  指令與終端 lists them; this row could switch them all off
 //                  from a page that does not say that is what it does.
 //   builtin-tools  is the tool → target table core reads. Not a choice.
-//   pack-*         are the capture packs Settings ▸ 擷取 pack already owns,
-//                  per project, with words that say what they record. Two
-//                  switches for one thing, and they do not even agree on
-//                  scope: that page is per project, this one is every project
-//                  at once.
 //
-// Derived from CAPTURE_PACKS rather than written out, so a pack added later
-// leaves this page without anyone having to remember a string list.
+// The file, process and connection monitors and the PowerShell transcript
+// follower were two more manifests here ("capture packs", Spec 035). They are
+// built in, each with one switch of its own in the project's settings, and
+// have no plugin (#138 S1, 2026-12-22).
 const OWNED_ELSEWHERE = new Set<string>([
   'starter-pack',
   'builtin-tools',
-  ...Object.values(CAPTURE_PACKS).map((p) => p.pluginId),
-  // The two that moved to Settings ▸ 擷取 pack ▸ 外部擷取來源. They ship with
+  // The two that moved to Settings ▸ 其他擷取來源 ▸ 外部擷取來源. They ship with
   // RedLog, so they are not plugins -- Burp does not put Proxy and Repeater in
   // Extensions either -- and the switch they had here started nothing: they
   // need root or a log path only the operator knows, so the operator runs the
@@ -60,12 +56,11 @@ const OWNED_ELSEWHERE = new Set<string>([
   'c2-tailers', 'pcap-capture'
 ])
 
-// Hiding a row hides a CHOICE, never a STATE. `isPackAvailable` requires the
-// pack's plugin to be active, and a disable persists in
+// Hiding a row hides a CHOICE, never a STATE. A disable persists in
 // ~/.redlog/plugins/state.json -- so a plugin switched off before this filter
-// existed would sit disabled forever, with 擷取 pack reporting it unavailable
-// and the only control that could bring it back hidden from the operator. A
-// row that is off is always shown, because that is the row someone needs.
+// existed would sit disabled forever, with the only control that could bring
+// it back hidden from the operator. A row that is off is always shown,
+// because that is the row someone needs.
 //
 // Spec 066: the official AI integrations are no longer hidden here. This page is
 // the one place they are installed, updated and removed; Capture sources keeps
@@ -73,12 +68,12 @@ const OWNED_ELSEWHERE = new Set<string>([
 export const isHiddenPlugin = (p: { id: string; status: string }): boolean =>
   OWNED_ELSEWHERE.has(p.id) && p.status !== 'disabled'
 
-// The manifests describe these packs to whoever maintains them: spec
+// The bundled manifests describe themselves to whoever maintains them: spec
 // numbers, doc paths, the identifiers the code uses, and the reason the
 // thing is a manifest at all. None of that is what the operator standing on
 // this page is asking, which is "what does this put in my record, and can I
 // turn it off" -- and all of it was in English inside a Chinese interface.
-// Bundled packs get a translated line each; a user's plugin still speaks for
+// Bundled plugins get a translated line each; a user's plugin still speaks for
 // itself through its own manifest.
 
 function descriptionOf(p: PluginView, t: T): string {
@@ -300,7 +295,8 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
     onFocusHandled?.()
   }, [focus, loading, vms])
 
-  // Install / update / remove: the only place they happen (FR-003). What is
+  // Install / update / remove, also offered on the tool's own row (#138 S2)
+  // through the same hook and the same removal dialog. What is
   // drawn afterwards is what main now says, read back — not the button pressed.
   const { pending: mutating, mutate } = useOfficialAgentMutation(t)
   const mutateOfficial = async (p: PluginView, op: 'install' | 'uninstall'): Promise<void> => {
@@ -320,17 +316,8 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
     })
     if (!outcome.ok) toast(outcome.title, { type: 'error', why: t('plugins.failedWhy'), detail: outcome.detail })
   }
-  /** Removing is machine-wide: say what stops and what stays before it happens. */
   const removeOfficial = async (p: PluginView): Promise<void> => {
-    const ok = await confirmGraded({
-      title: t('settings.agents.removeTitle'),
-      message: t('settings.agents.removeWhy'),
-      level: 'plain',
-      confirmLabel: t('settings.agents.removeConfirm'),
-      cancelLabel: t('common.cancel'),
-      consequences: [t('settings.agents.removeStops'), t('settings.agents.removeKeeps')]
-    })
-    if (ok) await mutateOfficial(p, 'uninstall')
+    if (await confirmOfficialAgentRemoval(t)) await mutateOfficial(p, 'uninstall')
   }
 
   // Project axis and health axis, kept apart (FR-033). Health is the shared

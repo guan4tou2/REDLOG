@@ -38,28 +38,40 @@ describe('diffSecurityConfig', () => {
     expect(d['operator.name']).toEqual({ from: 'Op', to: 'Op2' })
   })
 
-  it('records switching a single pack member off, not just the pack', () => {
-    // What the engagement records is part of the audit trail. Dropping the
-    // file watcher out of a running Host monitors pack leaves a gap in the
-    // record, and a gap nobody can account for later is exactly what this row
-    // exists to prevent.
-    const d = diffSecurityConfig(
-      cfg({ packs: { hostMonitors: true } }),
-      cfg({ packs: { hostMonitors: true }, packMembers: { fileWatcher: false } })
-    )
-    expect(d['packMembers.fileWatcher']).toEqual({ from: undefined, to: false })
-    expect(d['packs.hostMonitors']).toBeUndefined()
-  })
+  // What the engagement records is part of the audit trail. Switching the file
+  // watcher off leaves a gap in the record, and a gap nobody can account for
+  // later is exactly what this row exists to prevent.
+  const SOURCES = ['fileWatcher', 'connectionMonitor', 'processMonitor', 'powershellTranscript'] as const
+  const ALL_OFF = Object.fromEntries(SOURCES.map((s) => [s, false]))
 
-  it('audits every member of every pack, so adding one cannot silently skip it', () => {
-    const members = ['processMonitor', 'connectionMonitor', 'fileWatcher', 'powershellTranscript']
-    for (const m of members) {
-      const d = diffSecurityConfig(cfg(), cfg({ packMembers: { [m]: false } }))
-      expect({ m, row: d[`packMembers.${m}`] }).toEqual({ m, row: { from: undefined, to: false } })
+  it('records each optional source switched on, at its own path and no other', () => {
+    for (const source of SOURCES) {
+      const d = diffSecurityConfig(cfg({ optionalCapture: ALL_OFF }), cfg({ optionalCapture: { ...ALL_OFF, [source]: true } }))
+      expect({ source, d }).toEqual({ source, d: { [`optionalCapture.${source}`]: { from: false, to: true } } })
     }
   })
 
-  it('audits per-tool project AI permission independently of capture packs', () => {
+  it('records each optional source switched off, with the others still on', () => {
+    const allOn = Object.fromEntries(SOURCES.map((s) => [s, true]))
+    for (const source of SOURCES) {
+      const d = diffSecurityConfig(cfg({ optionalCapture: allOn }), cfg({ optionalCapture: { ...allOn, [source]: false } }))
+      expect({ source, d }).toEqual({ source, d: { [`optionalCapture.${source}`]: { from: true, to: false } } })
+    }
+  })
+
+  it('records a switch a file never had as a change from nothing', () => {
+    const d = diffSecurityConfig(cfg(), cfg({ optionalCapture: { fileWatcher: true } }))
+    expect(d).toEqual({ 'optionalCapture.fileWatcher': { from: undefined, to: true } })
+  })
+
+  it('writes no row at the old pack paths', () => {
+    // The packs are converted when a file is read (core/optional-capture.ts);
+    // a config that somehow still carried them changes nothing that records.
+    const d = diffSecurityConfig(cfg(), cfg({ packs: { hostMonitors: true }, packMembers: { fileWatcher: false } }))
+    expect(d).toEqual({})
+  })
+
+  it('audits per-tool project AI permission', () => {
     const sources = {codex:{enabled:true,installationId:'receipt',workPaths:['/client'],startedAt:1}}
     expect(diffSecurityConfig(cfg(),cfg({agentTailer:{sources}}))['agentTailer.sources']).toEqual({from:undefined,to:sources})
   })

@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useI18n } from '../i18n'
+import { DEFAULT_FONT_SIZE, TERMINAL_FONT_FAMILY } from '../lib/terminalFont'
 
 // Frame-accurate asciinema player for a whole session's .cast slice. Extracted
 // from Timeline so it can render in the app-level replay drawer (survives view
@@ -49,8 +50,8 @@ export function SessionReplayPlayer({ events, truncated, initialSeekMs }: { even
     if (!wrapRef.current) return
     const term = new Terminal({
       convertEol: true,
-      fontSize: 12,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+      fontSize: DEFAULT_FONT_SIZE,
+      fontFamily: TERMINAL_FONT_FAMILY,
       theme: { background: '#09090b', foreground: '#e4e4e7' },
       scrollback: 5000,
       disableStdin: true,

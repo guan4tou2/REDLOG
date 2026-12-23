@@ -1,19 +1,19 @@
 import { useEffect, useRef } from 'react'
 import { FieldGroup, NumberField, ListField, type ConfigState } from './SettingsShared'
-import CapturePackGroup, { PackMember } from './CapturePackGroup'
+import { OptionalSourceRow } from './OptionalSourceRow'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
 import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import { connectionPollMs } from '../../../../core/connection-table'
 
-/** Which health row speaks for a pack member. The health ids are the source
- *  names the capture runtime uses; the pack member ids are the config keys. */
-const MEMBER_HEALTH_ID: Record<string, string> = {
+/** Which health row speaks for an optional source. The health ids are the
+ *  source names the capture runtime uses; the keys are the config's. */
+const SOURCE_HEALTH_ID = {
   fileWatcher: 'file-watcher',
   processMonitor: 'process-monitor',
   connectionMonitor: 'connection-monitor'
-}
+} as const
 
 export default function CaptureControlPage({
   config, setConfig, t, onOpenPlugins, focusSource, onFocusHandled
@@ -23,7 +23,7 @@ export default function CaptureControlPage({
   t: (key: string, vars?: Record<string, string | number>) => string
   onOpenPlugins?: () => void
   /** The capture health id of the row to land on (#590): `screenshot`, a
-   *  host-monitor member or an external hook. An AI tool's row is on its own
+   *  host monitor or an external hook. An AI tool's row is on its own
    *  page, and Settings sends a link to one there. */
   focusSource?: string | null
   onFocusHandled?: () => void
@@ -31,12 +31,12 @@ export default function CaptureControlPage({
   // The same snapshot the dashboard's capture card reads. Every source row on
   // this page says when it last delivered, so the operator does not have to
   // leave the page to learn whether a source is feeding the record.
-  const captureSignature = JSON.stringify([config.packs ?? {}, config.packMembers ?? {}, config.screenshot ?? {}])
+  const captureSignature = JSON.stringify([config.optionalCapture ?? {}, config.screenshot ?? {}])
   const { health } = useCaptureHealth(5_000, captureSignature)
   const healthOf = (id: string): CaptureSourceInfo | undefined =>
     health?.sources.find(s => s.id === id)
-  // A row is found by its `data-source-id`; the pack and the external list
-  // read their state before they draw, so the row may not exist yet.
+  // A row is found by its `data-source-id`; the external list reads its state
+  // before it draws, so the row may not exist yet.
   // The hold outlives the request: reporting the landing clears `focusSource`,
   // and the groups above the row may still be on their way.
   const endHold = useRef<(() => void) | null>(null)
@@ -55,7 +55,7 @@ export default function CaptureControlPage({
     if (land()) return
     const observer = new MutationObserver(() => { if (land()) observer.disconnect() })
     observer.observe(document.querySelector('[data-testid="settings-content"]') ?? document.body, { childList: true, subtree: true })
-    // A row that is not drawn (its pack is off) must not hold the request.
+    // A row that is not drawn must not hold the request.
     const giveUp = setTimeout(() => { observer.disconnect(); onFocusHandled?.() }, 4_000)
     return () => { observer.disconnect(); clearTimeout(giveUp) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,68 +64,53 @@ export default function CaptureControlPage({
     <>
       {/* What is left once the shell, HTTP and the AI tools have pages of
           their own: sources that are off unless asked for. Most to least
-          likely to be turned on. The host monitors are one switch for this
-          project; the tools the operator starts by hand are commands to run
-          on this machine; screenshot quality is a value set once, so it is
-          last. The AI tools led this page and were most of its length, under
-          a name ("other capture sources") that did not say they were here. */}
-      <CapturePackGroup
-        pack="hostMonitors" title={t('settings.packHostMonitors')} hint={t('settings.packHostMonitorsHint')}
-        config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins}
+          likely to be turned on. Each host monitor is one switch for this
+          project, with its tuning beneath while it is on; screenshot quality
+          is the last of this project's own settings; the tools the operator
+          starts by hand are commands to run on this machine, and their list
+          grows, so nothing sits below them (#138 S2). */}
+      <OptionalSourceRow
+        source="fileWatcher" sourceId={SOURCE_HEALTH_ID.fileWatcher} title={t('settings.fileWatcherGroup')}
+        hint={t('settings.fileWatcherEnableHint')}
+        health={healthOf(SOURCE_HEALTH_ID.fileWatcher)}
+        config={config} setConfig={setConfig} t={t}
       >
-        <PackMember
-          member="fileWatcher" sourceId={MEMBER_HEALTH_ID.fileWatcher} title={t('settings.fileWatcherGroup')}
-          hint={t('settings.fileWatcherEnableHint')}
-          health={healthOf(MEMBER_HEALTH_ID.fileWatcher)} packOn={config.packs?.hostMonitors === true}
-          config={config} setConfig={setConfig} t={t}
-        >
-          <ListField
-            label={t('settings.fileWatcherPaths')}
-            items={config.fileWatcher?.watchPaths ?? []}
-            onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, watchPaths: items } })}
-            placeholder={t('settings.fileWatcherPathsPlaceholder')}
-          />
-          <ListField
-            label={t('settings.fileWatcherIgnore')}
-            items={config.fileWatcher?.ignorePatterns ?? []}
-            onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, ignorePatterns: items } })}
-            placeholder={t('settings.fileWatcherIgnorePlaceholder')}
-          />
-        </PackMember>
-
-        <PackMember
-          member="processMonitor" sourceId={MEMBER_HEALTH_ID.processMonitor} title={t('settings.processMonitorGroup')}
-          health={healthOf(MEMBER_HEALTH_ID.processMonitor)} packOn={config.packs?.hostMonitors === true}
-          config={config} setConfig={setConfig} t={t}
-        >
-          <ListField
-            label={t('settings.processMonitorIgnore')}
-            items={config.processMonitor?.ignoreCommands ?? []}
-            onChange={(items) => setConfig({ ...config, processMonitor: { ...config.processMonitor, ignoreCommands: items } })}
-            placeholder={t('settings.processMonitorIgnorePlaceholder')}
-          />
-          <p className="text-xs text-redlog-text-faint">{t('settings.processMonitorIgnoreHint')}</p>
-        </PackMember>
-
-        {/* The blind spot, stated where the operator turns it on — not
-            only in a system event they might scroll past. */}
-        <PackMember
-          member="connectionMonitor" sourceId={MEMBER_HEALTH_ID.connectionMonitor} title={t('settings.connectionMonitorGroup')}
-          hint={t('settings.connectionMonitorEnableHint')} warn={t('settings.connectionMonitorSynNote', { seconds: connectionPollMs(config.connectionMonitor?.pollMs) / 1000 })}
-          health={healthOf(MEMBER_HEALTH_ID.connectionMonitor)} packOn={config.packs?.hostMonitors === true}
-          config={config} setConfig={setConfig} t={t}
+        <ListField
+          label={t('settings.fileWatcherPaths')}
+          items={config.fileWatcher?.watchPaths ?? []}
+          onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, watchPaths: items } })}
+          placeholder={t('settings.fileWatcherPathsPlaceholder')}
         />
-      </CapturePackGroup>
+        <ListField
+          label={t('settings.fileWatcherIgnore')}
+          items={config.fileWatcher?.ignorePatterns ?? []}
+          onChange={(items) => setConfig({ ...config, fileWatcher: { ...config.fileWatcher, ignorePatterns: items } })}
+          placeholder={t('settings.fileWatcherIgnorePlaceholder')}
+        />
+      </OptionalSourceRow>
 
+      <OptionalSourceRow
+        source="processMonitor" sourceId={SOURCE_HEALTH_ID.processMonitor} title={t('settings.processMonitorGroup')}
+        health={healthOf(SOURCE_HEALTH_ID.processMonitor)}
+        config={config} setConfig={setConfig} t={t}
+      >
+        <ListField
+          label={t('settings.processMonitorIgnore')}
+          items={config.processMonitor?.ignoreCommands ?? []}
+          onChange={(items) => setConfig({ ...config, processMonitor: { ...config.processMonitor, ignoreCommands: items } })}
+          placeholder={t('settings.processMonitorIgnorePlaceholder')}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.processMonitorIgnoreHint')}</p>
+      </OptionalSourceRow>
 
-      {/* The one block on this page that is not per project: what
-          the operator wires up on the machine itself. It sits here rather
-          than on the Plugins page because the question it answers -- "is
-          anything actually recording" -- is this page's question, and because
-          what ships with RedLog is not a plugin. */}
-      <div className="empty:hidden">
-        <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
-      </div>
+      {/* The blind spot, stated where the operator turns it on — not
+          only in a system event they might scroll past. */}
+      <OptionalSourceRow
+        source="connectionMonitor" sourceId={SOURCE_HEALTH_ID.connectionMonitor} title={t('settings.connectionMonitorGroup')}
+        hint={t('settings.connectionMonitorEnableHint')} warn={t('settings.connectionMonitorSynNote', { seconds: connectionPollMs(config.connectionMonitor?.pollMs) / 1000 })}
+        health={healthOf(SOURCE_HEALTH_ID.connectionMonitor)}
+        config={config} setConfig={setConfig} t={t}
+      />
 
       <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
       <FieldGroup title={t('settings.screenshotGroup')}>
@@ -144,6 +129,15 @@ export default function CaptureControlPage({
           pending={t('settings.numberPending')}
         />
       </FieldGroup>
+      </div>
+
+      {/* The one block on this page that is not per project: what
+          the operator wires up on the machine itself. It sits here rather
+          than on the Plugins page because the question it answers -- "is
+          anything actually recording" -- is this page's question, and because
+          what ships with RedLog is not a plugin. */}
+      <div className="empty:hidden">
+        <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
     </>
   )

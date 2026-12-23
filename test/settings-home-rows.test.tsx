@@ -13,9 +13,10 @@ import { join } from 'node:path'
 // one name (five pages had two). A value whose read failed is not shown,
 // rather than shown as 0.
 
-const PAGES = ['hooks', 'browser', 'agents', 'captureControl', 'scope', 'network', 'loot', 'plugins', 'retention', 'general', 'hud', 'about']
+// Ten pages (#138 S2): the HUD is on `general`, the loot rules on `retention`.
+const PAGES = ['hooks', 'browser', 'agents', 'captureControl', 'scope', 'network', 'plugins', 'retention', 'general', 'about']
 const CONFIG = {
-  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, packs: {}, screenshot: {},
+  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, optionalCapture: {}, screenshot: {},
   processMonitor: {}, connectionMonitor: {}, fileWatcher: {},
   scope: { targets: ['10.0.0.1', '10.0.0.2'], excludeTargets: ['10.0.0.9'], personalDomains: [] },
   loot: { disabledRules: ['b'] }, retention: { loggedTier: { keepDays: 30 } },
@@ -148,9 +149,9 @@ describe('the Settings home', () => {
 
   it('shows the current value where it is known', async () => {
     await home()
-    await waitFor(() => expect(row('loot').textContent).toContain('2 on'))
+    // The merged page says both of its counts: the loot rules on, the days kept.
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('2 on · 30 days'))
     await waitFor(() => expect(row('plugins').textContent).toContain('2 installed'))
-    expect(row('retention').textContent).toContain('30 days')
     expect(row('about').textContent).toMatch(/v\d+\.\d+\.\d+/)
     expect(row('scope').textContent).toContain('2 targets · 1 excluded')
     for (const id of PAGES) expect(row(id).textContent?.trim().endsWith('›'), id).toBe(true)
@@ -201,10 +202,11 @@ describe('the Settings home', () => {
     }))
     expect(groups).toEqual([
       { name: en['settings.home.group.capture'], rows: ['hooks', 'browser', 'agents', 'captureControl'] },
-      { name: en['settings.home.group.project'], rows: ['scope', 'network', 'loot', 'retention'] },
-      { name: 'This machine', rows: ['general', 'hud', 'plugins', 'about'] }
+      { name: en['settings.home.group.project'], rows: ['scope', 'network', 'retention'] },
+      { name: 'This machine', rows: ['general', 'plugins', 'about'] }
     ])
-    for (const id of ['scope', 'network', 'loot']) expect(row(id).textContent, id).toContain(en['settings.home.badge.project'])
+    expect(root.querySelectorAll('[data-settings-page]')).toHaveLength(10)
+    for (const id of ['scope', 'network']) expect(row(id).textContent, id).toContain(en['settings.home.badge.project'])
     expect(row('retention').textContent).toContain(en['settings.home.badge.mixed'])
   })
 
@@ -214,7 +216,9 @@ describe('the Settings home', () => {
     await home()
     await waitFor(() => expect((window.redlog.plugins.list as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 20))
-    expect(row('loot').textContent).not.toMatch(/\d/)
+    // The days kept come from the config in hand; the unread rule count is
+    // left out, not drawn as 0.
+    expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('30 days')
     expect(row('plugins').textContent).not.toMatch(/\d/)
   })
 })

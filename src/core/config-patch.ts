@@ -107,8 +107,7 @@ export const CONFIG_SCHEMA: Node = obj({
   fileWatcher: obj({ watchPaths: strs, ignorePatterns: strs }),
   processMonitor: obj({ pollMs: num, ignoreCommands: strs }),
   connectionMonitor: obj({ pollMs: num }),
-  packs: obj({ hostMonitors: bool, windowsOutput: bool }),
-  packMembers: obj({ processMonitor: bool, connectionMonitor: bool, fileWatcher: bool, powershellTranscript: bool }),
+  optionalCapture: obj({ fileWatcher: bool, connectionMonitor: bool, processMonitor: bool, powershellTranscript: bool }),
   agentTailer: obj({
     sources: {
       t: 'record',

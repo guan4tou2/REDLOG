@@ -42,8 +42,8 @@ RedLog captures **nothing** until a source is wired up. Being open is not enough
 | **mitmproxy (DNS)** | DNS queries + responses; useful when target resolution matters (subdomain takeover, DoH bypass checks) | `mitmdump --mode dns@5353 -s /path/to/redlog/hooks/mitmproxy-addon.py` — point the target at 127.0.0.1:5353. Root required for port 53. | Yes |
 | **RedLog terminal** | Commands run inside RedLog's own terminal pane, **with output** (asciinema `.cast`) | Built in, always on | — |
 | **Browser console (CDP)** | `console.error`/`warn`/`log` + uncaught exceptions from every open tab | Enabled automatically once you launch Chrome through the Proxied Browser (read over a private pipe; no debugging port is opened) | Yes |
-| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default; add absolute paths. | Yes |
-| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
+| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Its own switch in Settings ▸ Other capture sources, off by default; add absolute paths. | Yes |
+| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Its own switch in Settings ▸ Other capture sources, off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
 
 **Three things that trip people up:**
 
@@ -89,7 +89,7 @@ These sources can record command output; a PTY stream does not imply separately 
 | RedLog's built-in terminal | PTY output, as an asciinema `.cast` per pane (per-command and full-session replay) |
 | `redlog-run <cmd>` in a hooked shell | Capped, separated stdout/stderr in that command's `command_end` |
 | `redlog-session` (macOS/Linux) | The full terminal session, bounded — see [external session recording](external-session-recording.md) |
-| **Windows terminal output** capture pack (off by default) | PowerShell sessions, via a `Start-Transcript` follower |
+| **Windows terminal output** (Settings ▸ Commands & terminal, Windows; off by default) | PowerShell sessions, via a `Start-Transcript` follower |
 
 The shell adapter records command metadata for Bash, Zsh and PowerShell.
 Ordinary Bash/Zsh commands can also record bounded output automatically.
@@ -252,7 +252,18 @@ The Dashboard's **Launch capture browser** button starts a Chromium-based browse
 | `--user-data-dir=<project>/browser-profile` | Project-local profile, so none of this touches your daily browsing |
 | `--ignore-certificate-errors` | Required for mitmproxy's interception cert |
 
-Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it (`cdpTransport`: `pipe`, or `none` when `cdpPort` is `0` and no pipe was opened), and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+Launching logs a `system` event with `subtype: browser_launched` recording the binary, proxy, how RedLog reads it, and pid — so the report shows exactly which browser instance produced the captured traffic. The browser is terminated when RedLog quits.
+
+`cdpTransport` is what the browser answered, not what was configured. RedLog sends `Browser.getVersion` on the pipe and waits up to 10 seconds:
+
+| Browser | `cdpTransport` | Also recorded | Screen |
+|---|---|---|---|
+| Answers | `pipe` | `cdpProduct`, the product string (e.g. `Chrome/158.0.8127.108`) | "Browser launched through proxy" |
+| No answer in 10 s | `none` | `cdpReason: no_answer` | Warning: browser opened, not recorded |
+| `cdpPort` is `0` | `none` | `cdpReason: disabled` | "Browser launched through proxy" (your choice) |
+| Process ends before answering | no event | — | Launch failed |
+
+A browser that answers only after the 10 seconds is not read until it is relaunched. Chrome 136 and later does not accept remote debugging on its default profile, so with `isolateProfile: false` the no-answer row is the expected result there unless `extraArgs` names a `--user-data-dir`. A browser that is already open takes the launch over and the new process exits, which is the last row.
 
 Configure under Settings ▸ Browser & HTTP capture, or in `config.yaml`:
 

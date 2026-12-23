@@ -31,7 +31,9 @@ const ROOT = path.join(__dirname, '..')
 // 2026-12-01: the raw-events type chips (two raw buttons) and their retry and clear links were deleted: 205 -> 202.
 // 2026-12-01: the Inspector's severity chip and the transcript's two pick buttons were deleted: 201 -> 198.
 // 2026-12-01: the Activity Reader's two step buttons became IconButtons: 198 -> 196.
-const RAW_BUTTON_BASELINE = 196
+// 2026-12-22, issue #129: the Loot retry and load-older buttons, the transcript's unseen pill and the swim-lane
+// collapse became Buttons, and the two close X's became IconButtons. Baseline set to the measured count: 196 -> 181.
+const RAW_BUTTON_BASELINE = 181
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx'

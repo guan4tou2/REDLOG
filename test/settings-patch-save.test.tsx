@@ -54,7 +54,7 @@ const initial = (): Record<string, unknown> => ({
   operator: { id: 'op', name: 'Op' },
   network: { whitelist: [], blacklist: [], checkInterval: 61, providers: [], confirmations: 3, ipMode: 'auto', vpnAdapters: [] },
   scope: { warnOnViolation: true, targets: ['in.test'], excludeTargets: [], personalDomains: [], scopeFile: '/scope/a.txt' },
-  screenshot: { quality: 85 }, processMonitor: {}, connectionMonitor: {}, fileWatcher: {}, packs: {},
+  screenshot: { quality: 85 }, processMonitor: {}, connectionMonitor: {}, fileWatcher: {}, optionalCapture: {},
   browser: { binary: '/bin/chromium-x', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] },
   httpCapture: { port: 6661, listenHost: '127.0.0.1', routeTerminals: false },
   loot: { disabledRules: [] },
@@ -241,7 +241,7 @@ describe('a save writes only what the page changed', () => {
 // Each page with a free-text or list input: a failed save keeps what was typed
 // on screen, including after leaving Settings and coming back, until a save of
 // it succeeds.
-const PAGES: Array<{ page: SettingsPage; edit: () => Promise<void>; shows: () => boolean; saved: () => boolean }> = [
+const PAGES: Array<{ page: SettingsPage; name?: string; edit: () => Promise<void>; shows: () => boolean; saved: () => boolean }> = [
   {
     page: 'network',
     edit: async () => { const i = await findInput('61'); fireEvent.change(i, { target: { value: '45' } }); fireEvent.blur(i) },
@@ -267,7 +267,8 @@ const PAGES: Array<{ page: SettingsPage; edit: () => Promise<void>; shows: () =>
     saved: () => same(at(disk, ['retention', 'loggedTier', 'keepDays']), 30)
   },
   {
-    page: 'loot',
+    // The loot rules are a section of the retention page (#138 S2).
+    page: 'retention', name: 'retention (loot rules)',
     edit: async () => {
       const box = await waitFor(() => { const b = document.querySelector<HTMLInputElement>('[data-testid="loot-rule-aws_key"]'); expect(b?.checked).toBe(true); return b! })
       fireEvent.click(box)
@@ -278,9 +279,9 @@ const PAGES: Array<{ page: SettingsPage; edit: () => Promise<void>; shows: () =>
 ]
 
 describe('a failed save keeps the draft', () => {
-  for (const { page, edit, shows, saved } of PAGES) {
+  for (const { page, name = page, edit, shows, saved } of PAGES) {
     for (const mode of ['throw', 'refuse'] as const) {
-      it(`${page}: kept on screen, across leaving and coming back, until it saves (${mode})`, async () => {
+      it(`${name}: kept on screen, across leaving and coming back, until it saves (${mode})`, async () => {
         const first = mount(page)
         fail = mode
         await edit()

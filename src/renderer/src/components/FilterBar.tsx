@@ -24,7 +24,7 @@ export function FilterBar(): JSX.Element | null {
   }, [expanded])
 
   return (
-    <div ref={barRef} className="shrink-0 max-h-[60%] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50">
+    <div ref={barRef} className="shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50">
       <div className="flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs">
         <button
           onClick={() => setExpanded((v) => !v)}

@@ -178,8 +178,10 @@ vi.mock('child_process', () => ({
   spawn: vi.fn(() => {
     const child = new EventEmitter() as EventEmitter & {
       pid: number; exitCode: number | null; killed: boolean; unref: () => void; kill: () => void
+      stdio: Array<{ destroy: () => void } | null>
     }
     child.pid = 4242
+    child.stdio = [null, null, null, { destroy: vi.fn() }, { destroy: vi.fn() }]
     child.exitCode = null
     child.killed = false
     child.unref = (): void => {}
@@ -189,7 +191,7 @@ vi.mock('child_process', () => ({
   })
 }))
 
-let lastChild: (EventEmitter & { kill: () => void }) | null = null
+let lastChild: (EventEmitter & { kill: () => void; stdio: Array<{ destroy: () => void } | null> }) | null = null
 
 describe('a browser that ends on its own', () => {
   beforeEach(() => { lastChild = null })
@@ -245,5 +247,33 @@ describe('a browser that ends on its own', () => {
     lastChild!.emit('exit', 0, null)
     expect(heard).toEqual(['exit'])
     offBad(); offGood()
+  })
+
+  // #109: a write to the pipe of a browser that is gone is an unhandled
+  // 'error' on the stream, so its ends are closed when the browser ends.
+  it('closes the protocol pipe ends of a browser that has ended', async () => {
+    const m = await import('../src/main/services/browser-launcher')
+    m.launchBrowser(CFG, '/tmp/proj')
+    const [fd3, fd4] = [lastChild!.stdio[3]!, lastChild!.stdio[4]!]
+    expect(fd3.destroy).not.toHaveBeenCalled()
+    lastChild!.emit('exit', 0, null)
+    expect(fd3.destroy).toHaveBeenCalledTimes(1)
+    expect(fd4.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let a stopped browser\'s late exit clear the one launched after it', async () => {
+    const m = await import('../src/main/services/browser-launcher')
+    m.launchBrowser(CFG, '/tmp/proj')
+    const first = lastChild!
+    first.kill = (): void => { /* the exit arrives later, as it does for a real process */ }
+    expect(m.stopBrowser()).toBe(true)
+
+    expect(m.launchBrowser(CFG, '/tmp/proj').ok).toBe(true)
+    expect(m.isBrowserRunning()).toBe(true)
+    first.emit('exit', 0, null)
+    expect(m.isBrowserRunning()).toBe(true)
+
+    lastChild!.emit('exit', 0, null)
+    expect(m.isBrowserRunning()).toBe(false)
   })
 })

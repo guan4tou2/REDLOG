@@ -79,10 +79,7 @@ describeDB('capture payload golden (Spec 075 T004)', () => {
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-golden-')); initDB(tmp); bindDBEngagement('eng-test')
     vi.spyOn(os, 'homedir').mockReturnValue(tmp)
-    const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('pack-host-monitors'), active('pack-windows-output')]
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
     ch.configureCaptureHealth({})
     ch.configureCapturePrerequisites(null)
     ch.configureManagedProxyHealth(() => undefined)
@@ -160,7 +157,7 @@ describeDB('capture payload golden (Spec 075 T004)', () => {
     const receipt = manager.list().find((p) => p.agentKind === 'claude-code')!.installationId
     const active = (id: string) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never
     vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      [active('official-ai-claude-code'), active('pack-host-monitors'), active('pack-windows-output')]
+      [active('official-ai-claude-code')]
     )
     ch.invalidateHooksCache()
     ch.configureCaptureHealth({

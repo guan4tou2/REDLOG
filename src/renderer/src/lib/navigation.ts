@@ -24,6 +24,10 @@ export function settingsTarget(page: SettingsPage, { candidate, source }: Settin
   return `settings/${page}${text ? `?${text}` : ''}`
 }
 
+/** Pages that became a section of another (#138 S2). A target that still
+ *  names one opens the page its settings are on now, not an empty pane. */
+const MERGED_PAGE = new Map<string, SettingsPage>([['hud', 'general'], ['loot', 'retention']])
+
 export function parseTarget(target: string): { view: string; settingsPage?: SettingsPage; scopeCandidate?: string; sourceId?: string } {
   const [view, rest] = target.split('/', 2)
   const [page, query] = (rest ?? '').split('?', 2)
@@ -32,7 +36,7 @@ export function parseTarget(target: string): { view: string; settingsPage?: Sett
   const candidate = page === 'scope' ? params.get('candidate')?.slice(0, 2048) : undefined
   const source = page === 'captureControl' ? params.get('source') : null
   return {
-    view, settingsPage: page as SettingsPage,
+    view, settingsPage: MERGED_PAGE.get(page) ?? (page as SettingsPage),
     ...(candidate ? { scopeCandidate: candidate } : {}),
     ...(source && SOURCE_ID.test(source) ? { sourceId: source } : {})
   }

@@ -5,6 +5,30 @@
 **Status**: Verified
 **Input**: "If the capture that is necessary stays built in, and everything else becomes plugins?" — operator, 2026-09-24.
 
+> **Superseded pack layer (#138 S1, owner decision 2026-12-22):** the two
+> remaining packs are removed. `pack-host-monitors` and `pack-windows-output`
+> no longer ship, and no plugin, pack switch or member switch stands in front
+> of a source. The file watcher, the connection monitor, the process monitor
+> and the PowerShell transcript follower each have one switch,
+> `optionalCapture.<source>`; absent or false is off. The first three are flat
+> rows on Settings ▸ Other capture sources; the transcript follower is on
+> Settings ▸ Commands & terminal, on Windows.
+>
+> What this replaces here: FR-001, FR-002, the pack half of FR-004, User
+> Story 2, the clarification on where a pack switch lives, the "missing or
+> corrupt pack manifest" edge case, and the #224 note below. What stands: the
+> split between essential capture and sources that are off until asked for
+> (FR-003, FR-005), and the removal of the per-section `enabled` keys, which
+> are still not read.
+>
+> A project file that still has `packs` / `packMembers` is read once
+> (`src/core/optional-capture.ts`): a source is on only if its pack was `true`,
+> its member switch was not `false`, and the pack's plugin was not disabled on
+> this computer (`~/.redlog/plugins/state.json`). The next save writes
+> `optionalCapture` and not the old keys. An upgrade starts no source that was
+> not running before it. The record of this change is in
+> [verification.md](verification.md).
+
 > **Superseded member default (#224):** a pack is a preset, and each member
 > has its own switch (`packMembers.<member>`). An unset switch follows the
 > member's default — on for process, connection and file monitoring, **off

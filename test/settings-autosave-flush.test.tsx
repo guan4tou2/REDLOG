@@ -25,7 +25,7 @@ const CONFIG = {
   engagement: { id: 'proj-a', name: 'A' },
   operator: { id: 'op' },
   overlay: {},
-  packs: {},
+  optionalCapture: {},
   screenshot: {},
   processMonitor: {},
   connectionMonitor: {},

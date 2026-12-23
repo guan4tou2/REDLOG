@@ -7,7 +7,6 @@ import {
   summarizeUnattributedSpool, clearUnattributedSpool,
   type UnattributedSpoolSummary, type ClearUnattributedResult
 } from './spool-replay'
-import { isMemberSelected, isPackAvailable, type CapturePackId, type PackMemberId } from './capture-packs'
 import { listPlugins } from './plugins'
 import { getDB, getProjectDir } from './db/index'
 import { createActivityProbe, type ActivityProbe, type ProbeFs } from './agent-activity-probe'
@@ -52,12 +51,8 @@ export interface CaptureSource {
   hookId?: string
   /** Config switch state. `undefined` = always on, no switch to offer. */
   enabled?: boolean
-  /** Dotted config path the switch writes, e.g. `packMembers.fileWatcher`. */
+  /** Dotted config path the switch writes, e.g. `optionalCapture.fileWatcher`. */
   configPath?: string
-  /** For a pack member: the pack's own path. Turning the member ON has to turn
-   *  its pack on too, or the operator flips a switch and the row stays `off` —
-   *  a control that reports the opposite of what it did. */
-  packPath?: string
   /** ms epoch of the most recent event attributable to this source, or null */
   lastEventAt: number | null
   state: SourceState
@@ -634,7 +629,7 @@ function computeCaptureHealth(now: number): CaptureHealth {
     id: string,
     last: number | null,
     opts: {
-      installed?: boolean; enabled?: boolean; hookId?: string; configPath?: string; packPath?: string
+      installed?: boolean; enabled?: boolean; hookId?: string; configPath?: string
       /** The source exists whether or not its hook is installed, so `installed:
        *  false` must not make it `absent`. The terminal is the one: RedLog's
        *  own panes record with nothing installed, and the hook only widens the
@@ -644,20 +639,9 @@ function computeCaptureHealth(now: number): CaptureHealth {
       alwaysPresent?: boolean
     } = {}
   ): CaptureSource => {
-    // A pack that is not set is off (Spec 035), not "unknown".
-    //
-    // A pack MEMBER is on when its pack is on and its own switch selects it,
-    // so both halves are read — by the same rule the capture runtime uses
-    // (isMemberSelected). An unset member is on, which keeps the pack a preset.
-    const packOn = opts.packPath ? cfgFlag(opts.packPath) === true : undefined
-    const member = opts.configPath?.startsWith('packMembers.')
-      ? opts.configPath.slice('packMembers.'.length) as PackMemberId
-      : null
-    const enabled = opts.enabled ?? (opts.packPath
-      ? packOn === true && member !== null && isMemberSelected({ [member]: cfgFlag(opts.configPath as string) }, member)
-      : opts.configPath
-        ? cfgFlag(opts.configPath) ?? (opts.configPath.startsWith('packs.') ? false : undefined)
-        : undefined)
+    // A switch that is not set is off, not "unknown": the same rule the
+    // capture runtime reads (isOptionalCaptureOn).
+    const enabled = opts.enabled ?? (opts.configPath ? cfgFlag(opts.configPath) === true : undefined)
     const lastError = getLiveCaptureError(id, now)
     const state = stateFrom(opts.alwaysPresent ? undefined : opts.installed, last, enabled)
     // An event that landed AFTER the failure says the source recovered. This
@@ -671,7 +655,6 @@ function computeCaptureHealth(now: number): CaptureHealth {
       hookId: opts.hookId,
       enabled,
       configPath: opts.configPath,
-      ...(opts.packPath ? { packPath: opts.packPath } : {}),
       lastEventAt: last,
       // A live capture failure outranks `ready`/`unset` — the source tried and
       // could not — but not `off`, which is the operator's own choice, nor a
@@ -740,21 +723,11 @@ function computeCaptureHealth(now: number): CaptureHealth {
       installed: hookAvailable('mitmproxy'), hookId: 'mitmproxy'
     }),
     mk('browser-console', browserLast),
-    mk('connection-monitor', connLast, { configPath: 'packMembers.connectionMonitor', packPath: 'packs.hostMonitors' }),
+    mk('connection-monitor', connLast, { configPath: 'optionalCapture.connectionMonitor' }),
     mk('screenshot', screenshotLast),
-    mk('process-monitor', processLast, { configPath: 'packMembers.processMonitor', packPath: 'packs.hostMonitors' }),
-    mk('file-watcher', fileWatcherLast, { configPath: 'packMembers.fileWatcher', packPath: 'packs.hostMonitors' })
-  ].filter((src) => {
-    // Spec 035: a pack whose plugin is disabled or missing is removed, not
-    // shown as "off" — its sources are not offered at all.
-    //
-    // Read from `packPath`, not `configPath`: a member's own switch now lives
-    // at `packMembers.<member>`, so keying the removal off `configPath` would
-    // have silently stopped removing anything and left every host-monitor row
-    // on the card for a pack whose plugin was gone.
-    const pack = src.packPath?.startsWith('packs.') ? src.packPath.slice(6) as CapturePackId : null
-    return !pack || isPackAvailable(pack, listPlugins())
-  })
+    mk('process-monitor', processLast, { configPath: 'optionalCapture.processMonitor' }),
+    mk('file-watcher', fileWatcherLast, { configPath: 'optionalCapture.fileWatcher' })
+  ]
 
   const terminalFailure = builtinTerminalFailure?.()
   if (terminalFailure) {

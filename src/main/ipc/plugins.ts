@@ -108,9 +108,9 @@ export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // Switching a capture source on or off changes what the record will contain
   // from this moment, and it left no trace of itself: `setPluginEnabled`
   // writes ~/.redlog/plugins/state.json and nothing else. config-audit covers
-  // packs and pack members, never plugins, so a handed-over record could have
-  // a gap in it that nothing in the record explains. The flag is app-wide, so
-  // the gap is not even confined to the project it was thrown in.
+  // the project's own capture switches, never plugins, so a handed-over record
+  // could have a gap in it that nothing in the record explains. The flag is
+  // app-wide, so the gap is not even confined to the project it was thrown in.
   ipcMain.handle('plugins:setEnabled', (_e, id: string, enabled: boolean) => {
     if (officialAgents.list().some(entry => entry.pluginId === id)) throw new Error('Manage official AI integrations in capture sources')
     const before = listPlugins().find((p) => p.manifest.id === id)

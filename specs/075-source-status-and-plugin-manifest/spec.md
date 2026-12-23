@@ -333,6 +333,7 @@
 - **FR-060** 回到核心、不再是外掛的 bundled 項目，各有理由（套用 07「不為了搬而搬」的警告；被否決的搬動見 plan D7）：
   - `starter-pack`：內容是操作者自己的 shell 與 RedLog 自己的 proxy；停用它會讓擷取變暗，UI 從未提供這個選擇；改為核心描述表；
   - `pack-host-monitors`、`pack-windows-output`：manifest 是空的，唯一作用是當機器層開關，與專案層 `packs.<id>` 互相矛盾；程式碼本來就在核心（`capture-packs.ts:7-9`）；
+    > **現況（2026-12-22，#138 S1）**：這兩個 manifest 已刪除，`capture-packs.ts` 也不在了；專案層的 `packs.<id>`、`packMembers` 換成每個來源一個 `optionalCapture.<source>`（[Spec 035](../035-capture-packs/spec.md) 開頭的註記）。`state.json` 裡這兩個 id 的停用旗標沒有刪：還沒開過的舊專案在換算時要讀它，FR-072 的通知與刪除仍待本規格處理。
   - `optional-plugins/*/plugin.json` 的 `kind: pack` 外殼：官方 AI adapter 是 app 程式碼（P4），不再被通用 loader 讀成第二份。
 - **FR-061** 保留為外掛的 bundled 項目：`builtin-tools`（bundled Processor，工具知識是資料，id 保留）；`pcap-capture`、`c2-tailers`（bundled Source，改寫為 v2 的 `files`、`requires`、`stop`、`elevated`）。
 - **FR-062** 使用者 Source 的步驟在核准之前不顯示；核准後顯示時標出來源外掛。
@@ -421,6 +422,7 @@
 ## 與既有文件的衝突（本規格生效時需一併修訂）
 
 - **Spec 035（Verified）** FR-001「每個可選來源由 bundled pack manifest 宣告」、FR-002「停用 pack 移除其來源」：FR-060 刪除 pack manifest，可選來源改由核心描述宣告，pack 只剩專案層開關。`capture-health.ts:736-746` 的註解與 `test/capture-packs.test.ts` 依此改寫。
+  > **現況（2026-12-22，#138 S1）**：Spec 035 的 FR-001、FR-002 已由該規格開頭的註記取代，pack 連專案層開關也不留；`test/capture-packs.test.ts` 改為 `test/optional-capture.test.ts`。
 - **Spec 033（Verified）** FR-004「重新登記外掛規則會清除停止」：FR-059 改為保留到內容雜湊改變為止；FR-003 的呈現位置改為外掛詳情。
 - **`docs/UIUX-STANDARD.md:342`**「儀表板只列有問題的來源（開著但沒在送、已就緒但未有事件）」：已就緒而未有事件是「待命」，不是問題（FR-016）。依 AGENTS.md，此差異回報擁有者，由擁有者修訂標準。
 - **`test/capture-health.test.ts:65`**「dark when no hooks installed」釘住的契約被 FR-015、FR-017 取代；`README.md:247`「RedLog captures nothing until a source is wired up」不再成立（內建終端機開箱可記）。（2026-11-13，修訂 C2：內建終端機預設關閉，`README.md:247` 的說法在沒有 shell hook 時**仍然成立**，不需修訂。）

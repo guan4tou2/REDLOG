@@ -259,7 +259,7 @@ test('external-source running and failed IPC reads remain distinct in settings',
       ipcMain.removeHandler('capture:health')
       ipcMain.handle('capture:health', () => { throw new Error('fixture health read rejected') })
     })
-    await openSettingsPage(page, 'hud')
+    await openSettingsPage(page, 'general')
     await openSettingsPage(page, 'captureControl')
     const error = page.getByRole('alert').filter({ hasText: 'fixture health read rejected' })
     await expect(error).toBeVisible()
@@ -303,16 +303,13 @@ test('optional AI recovers in its source entry and requires explicit project aut
     await other.click()
     const before = await page.evaluate(() => window.redlog.config.get())
     const row = page.getByTestId('agent-source-codex')
-    // Spec 066: a disabled integration is re-enabled on the Plugins page; the
-    // Capture sources row only points there, and the jump writes nothing.
-    await expect(row.getByTestId('agent-manage-codex')).toHaveText('Enable on the Plugins page')
-    await row.getByTestId('agent-manage-codex').click()
-    await expect(page.getByTestId('plugin-detail-official-ai-codex')).toBeVisible()
-    expect(await page.evaluate(() => window.redlog.config.get())).toEqual(before)
-    await page.getByTestId('plugin-restore-official-ai-codex').click()
+    // #138 S2: a disabled integration is restored on its own row, without
+    // leaving the page, and restoring it writes nothing to the project.
+    await expect(row.getByTestId('agent-restore-codex')).toHaveText('Restore integration')
+    await row.getByTestId('agent-restore-codex').click()
     await expect.poll(async () => (await page.evaluate(() => window.redlog.plugins.list())).find(p => p.id === 'official-ai-codex')?.status).toBe('active')
-    await page.getByTestId('plugin-open-capture-official-ai-codex').click()
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'agents')
+    await expect(row.getByTestId('agent-restore-codex')).toHaveCount(0)
     expect(await page.evaluate(() => window.redlog.config.get())).toEqual(before)
     const setPicker = async (path: string) => app.evaluate(({ ipcMain }, next) => {
       ipcMain.removeHandler('hookConfig:pickPath')

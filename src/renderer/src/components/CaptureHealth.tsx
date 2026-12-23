@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { Button } from './Button'
 import { SectionLabel } from './SectionLabel'
 import { computeCaptureReadiness, primaryCaptureAction, type CaptureAction } from '../lib/captureReadiness'
@@ -339,12 +340,6 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
         return { path: parts, value, ...(base === undefined ? { baseAbsent: true as const } : { base }) }
       }
       const ops = [flag(s.configPath, on)]
-      // A pack member is only on when its pack is too. Writing the member
-      // alone would leave the operator flipping a switch and watching the row
-      // stay `off` — a control reporting the opposite of what it just did.
-      // Turning one OFF never touches the pack: the other members are not the
-      // operator's to lose.
-      if (on && s.packPath) ops.push(flag(s.packPath, true))
       // The write is for the project this config was read from; main refuses
       // it when another is open by now, or when the switch changed since it
       // was read. A refusal or a throw leaves the row as it was: no refresh,
@@ -707,7 +702,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
             className="min-h-7 w-full text-left text-xs font-medium text-redlog-text-dim hover:text-redlog-text"
             title={t('capture.auditHint')}
           >
-            {t('capture.manageWithHidden', { count: sources.length })} <span aria-hidden>{manage ? '▴' : '▾'}</span>
+            {t('capture.manageWithHidden', { count: sources.length })} {manage ? <ChevronUp size={16} strokeWidth={1.5} aria-hidden className="inline align-text-bottom" /> : <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="inline align-text-bottom" />}
           </button>
         </div>
         {manage && <>

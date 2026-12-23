@@ -16,6 +16,7 @@ import { ConfirmDialogContainer, confirmGraded } from '@ui/components/ConfirmDia
 import { EmptyState } from '@ui/components/EmptyState'
 import { LoadingSpinner } from '@ui/components/Feedback'
 import GeneralPage from '@ui/components/settings/GeneralPage'
+import { DEFAULT_HUD_PREFS } from '../src/core/hud-prefs'
 import AboutPage from '@ui/components/settings/AboutPage'
 import { I18nProvider, useI18n } from '@ui/i18n'
 import { applyDensity, resolveDensity } from '@ui/lib/density'
@@ -26,7 +27,9 @@ const view = params.get('view') || 'controls'
 const Settings = lazy(() => import('@ui/components/Settings'))
 if (view === 'settings') {
   Object.assign(window, { redlog: {
-    platform: 'darwin', config: { get: async () => ({ engagement: { id: 'preview' } }) }
+    platform: 'darwin', config: { get: async () => ({ engagement: { id: 'preview' } }) },
+    // The HUD is a section of the appearance page (#138 S2).
+    hudPrefs: { get: async () => DEFAULT_HUD_PREFS, set: async (p: object) => ({ ...DEFAULT_HUD_PREFS, ...p }), onChanged: () => () => {} }
   } })
 }
 if (view === 'picker') {

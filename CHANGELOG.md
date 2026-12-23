@@ -5,6 +5,36 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Settings has ten pages, and a thing is done on the page that shows it.**
+  The HUD settings are a section of Settings ▸ Appearance & interface. Loot
+  detection sits with the delivery rules and the disk budgets on Settings ▸
+  Data rules and retention; its row on the settings home says how many rules
+  are on and how many days are kept.
+  - An AI tool's integration is installed, updated, restored and removed on
+    the tool's own row in Settings ▸ AI agent capture. Removal asks the same
+    question it asks on Plugins, and none of these turns recording on for the
+    project. An integration waiting for its permissions to be reviewed is
+    still reviewed on Plugins.
+  - The port of a Chrome you start yourself is under "Advanced browser
+    routing" on Settings ▸ Browser & HTTP capture. The section is closed until
+    opened; it opens by itself when the project uses a port other than the
+    default, when a connection check has answered, and when a settings search
+    lands on one of its fields.
+  - Screenshot quality comes before the external capture tools on Settings ▸
+    Other capture sources.
+- **One switch for each optional capture source.** The file watcher, the
+  process monitor and the connection monitor are three rows on Settings ▸ Other
+  capture sources, each with its own switch. The "Host monitors" group switch
+  above them is gone. The PowerShell transcript switch is on Settings ▸
+  Commands & terminal, on Windows. These sources are not integrations any
+  more: Plugins has no row for them, disabled or not.
+  - A project keeps recording what it recorded. Its old `packs` /
+    `packMembers` keys are read once and saved as `optionalCapture.<source>`:
+    a source stays on if its group was on, its own switch was not off, and the
+    group's integration was not disabled on this computer. Nothing that was
+    off is turned on.
+  - A project file saved by this version no longer has the old keys. An older
+    RedLog opening it finds all four sources off.
 - **RedLog looks for an update by itself again.** At every launch, and each
   time the project picker comes up, it asks GitHub for the latest release. When
   there is a newer one a dialog says so, as it does after "Check for updates"

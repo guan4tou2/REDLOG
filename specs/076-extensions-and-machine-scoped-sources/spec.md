@@ -295,6 +295,7 @@
 
 - **FR-040** 「在這台機器上啟用」是 `~/.redlog/machine.yaml` 中 `extensions.<id>.enabled`（布林，Spec 073 的機器層設定），預設值取自 manifest 的 `defaultEnabled`；E6 的三個來源為 `false`。核准紀錄（雜湊）在 `~/.redlog/plugins/trust.json`；憑證依 071 FR-072 在機器層第一次啟用時發放，停用即撤銷（071 FR-076）。
 - **FR-041** 專案層只保存：範圍（073）、綁定（終端機的 pin，073 FR-040；AI 工作階段的選擇，FR-045）、暫停（071／073）。專案設定中出現的來源啟用鍵（今天的 `packs.<id>`、`packMembers`）讀到時轉為機器層的初值（FR-047），之後忽略；不從使用者的檔案刪除。
+  > **現況（2026-12-22，#138 S1）**：今天的來源啟用鍵是 `optionalCapture.<source>`；`packs.<id>`、`packMembers` 只在讀入舊專案檔時換算一次，存檔後不再出現（[Spec 035](../035-capture-packs/spec.md) 開頭的註記）。FR-047 的「pack 為開」對應 `optionalCapture.<source>` 為 `true`。
 - **FR-042** 綁定是擷取的邊界，不是來源的開關（14 號審查 D(4)）：一個機器層啟用的來源，只有綁定到開著專案的資料流才會寫入該專案。
 - **FR-043** Shell 第一次綁定到某個專案時，hook 在下一個 prompt 前於 stderr 印恰好一行，含專案名稱與 `redlog private`；每個 shell 每個專案至多一次；shell 初始化期間不輸出（071 O10）；stderr 不是終端機時不印。這是來源端的行為，向量在 071（071 FR-086）。
 - **FR-044** `redlog private`：從未綁定的 shell 從此不綁定、不送任何項目、不計數；已綁定的 shell 送一列 `capture_stopped{reason:"private"}` 後停止，之後不逐指令計數。`redlog start` 撤銷它。這是來源端行為（071 FR-087）。

@@ -84,7 +84,7 @@ describe('Export menu: range, remembered format, destination', () => {
 
   it('remembers the format picked in the dropdown', () => {
     draw(); open()
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'other' } }); fireEvent.change(screen.getByLabelText('Other formats'), { target: { value: 'ndjson' } })
+    fireEvent.change(screen.getByLabelText('Other formats'), { target: { value: 'ndjson' } })
     cleanup(); draw(); open()
     expect((screen.getByLabelText('Other formats') as HTMLSelectElement).value).toBe('ndjson')
   })
@@ -92,7 +92,8 @@ describe('Export menu: range, remembered format, destination', () => {
   it('ignores a stored format it does not offer', () => {
     localStorage.setItem('redlog.export.format', 'har')
     draw(); open()
-    expect((screen.getByLabelText('Export format') as HTMLSelectElement).value).toBe('bundle')
+    expect(screen.getByTestId('export-format-bundle').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('export-format-har').getAttribute('aria-pressed')).toBe('false')
   })
 
   it('shows where the file will go, and sends a changed folder with the confirm', async () => {

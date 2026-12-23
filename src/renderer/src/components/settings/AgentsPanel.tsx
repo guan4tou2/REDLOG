@@ -4,7 +4,7 @@ import type { ConfigState } from './SettingsShared'
 import { SourceLastSeen } from './SourceLastSeen'
 import { CheckRow } from './CheckRow'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
-import { useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
+import { confirmOfficialAgentRemoval, useOfficialAgentMutation } from '../../lib/useOfficialAgentMutation'
 import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import type { OfficialAgentPlugin } from '../../../../core/plugins/official-agents'
 import type { AgentKind, AgentCaptureSourceConfig } from '../../../../core/agent-capture-policy'
@@ -13,13 +13,6 @@ import { addWorkPath } from '../../../../core/agent-capture-policy'
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
 
-/** Not-installed has no entry: it installs in place (see AgentRow). */
-const MANAGE_KEY = {
-  'update-available': 'settings.agents.updateOnPlugins',
-  inactive: 'settings.agents.enableOnPlugins',
-  conflict: 'settings.agents.manageOnPlugins',
-  error: 'settings.agents.manageOnPlugins'
-} as const
 
 // One source entry, one place.
 //
@@ -30,10 +23,14 @@ const MANAGE_KEY = {
 // different screens (this panel, Plugins, the capture-health card) are now
 // told here, in the health card's own vocabulary, with the recovery action
 // next to the sentence that says something is wrong.
-function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, onInstalled, focused, health, sessions }: {
-  item: OfficialAgentPlugin; source?: Source; active: boolean; config: ConfigState; setConfig: (c: ConfigState) => void; t: T
-  /** Update and removal live on the Plugins page; this row installs in place
-   *  and otherwise points at the integration's detail there. */
+function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, onInstalled, focused, health, sessions }: {
+  item: OfficialAgentPlugin; source?: Source; config: ConfigState; setConfig: (c: ConfigState) => void; t: T
+  /** The loaded plugin's status, or undefined when none is loaded. */
+  status?: string
+  /** #138 S2: install, update, restore and removal happen on this row, through
+   *  the IPC and the removal dialog the Plugins page uses. What is left for
+   *  that page is a decision this row must not make for the operator: an
+   *  integration waiting for its permissions to be reviewed. */
   onOpenPlugins?: (pluginId: string) => void
   /** Re-read what main says after an install, so this row redraws as installed. */
   onInstalled: () => Promise<void>
@@ -45,11 +42,22 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, o
   const [error, setError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const { pending, mutate } = useOfficialAgentMutation(t)
+  const active = status === 'active'
+  /** Install, update and restore are one call: main writes the current
+   *  integration over what is there. None of them authorizes this project. */
   const install = async (): Promise<void> => {
     setError(null)
     const outcome = await mutate('install', item.agentKind, source?.label ?? item.name, onInstalled)
     if (!outcome.ok) setError(`${outcome.title}: ${outcome.detail}`)
   }
+  const remove = async (): Promise<void> => {
+    if (!await confirmOfficialAgentRemoval(t)) return
+    setError(null)
+    const outcome = await mutate('uninstall', item.agentKind, source?.label ?? item.name, onInstalled)
+    if (!outcome.ok) setError(`${outcome.title}: ${outcome.detail}`)
+  }
+  const busy = pending !== null
+  const removeButton = <Button level="secondary" type="button" data-testid={`agent-remove-${item.agentKind}`} disabled={busy} onClick={() => void remove()}>{t('settings.agents.removeCapture')}</Button>
   const [manualPath, setManualPath] = useState('')
   const [manualSource, setManualSource] = useState('')
   const value = config.agentTailer?.sources?.[item.agentKind] ?? {}
@@ -148,10 +156,19 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, o
         disabled={picking || !paths.length}
         onChange={(next) => update({ ...value, enabled: next, installationId: item.installationId, startedAt: next ? Date.now() : value.startedAt, scopeChangedAt: undefined })}
         label={t(scopeChanged ? 'settings.agents.confirmScope' : 'settings.agents.enableProject')}
-      /> : item.state === 'not-installed' ? <Button level="secondary" type="button" data-testid={`agent-install-${item.agentKind}`} disabled={pending !== null} onClick={() => void install()}>{t('settings.agents.installCapture')}</Button>
-      : <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t(MANAGE_KEY[item.state === 'installed' ? 'inactive' : item.state])}</Button>}
+      /> : item.state === 'not-installed' ? <Button level="secondary" type="button" data-testid={`agent-install-${item.agentKind}`} disabled={busy} onClick={() => void install()}>{t('settings.agents.installCapture')}</Button>
+      : item.state === 'update-available' ? <span className="flex flex-wrap gap-2">
+        <Button level="secondary" type="button" data-testid={`agent-update-${item.agentKind}`} disabled={busy} onClick={() => void install()}>{t('settings.agents.updateCapture')}</Button>
+        {removeButton}
+      </span>
+      : item.state === 'installed' && status === 'disabled' ? <Button level="secondary" type="button" data-testid={`agent-restore-${item.agentKind}`} disabled={busy} onClick={() => void install()}>{t('settings.agents.restoreCapture')}</Button>
+      : item.state === 'installed' ? <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t('settings.agents.manageOnPlugins')}</Button>
+      : <Button level="quiet" type="button" data-testid={`agent-open-folder-${item.agentKind}`} onClick={() => { void window.redlog.plugins.openFolder() }}>{t('plugins.openFolder')}</Button>}
     </div>
-    {(item.state === 'conflict' || item.state === 'error') && <p role="alert" className="text-xs text-red-400 break-words">{item.error}</p>}
+    {(item.state === 'conflict' || item.state === 'error') && <div className="space-y-1 text-xs">
+      <p role="alert" className="text-red-400 break-words">{item.error}</p>
+      <p className="text-redlog-text-dim">{t('plugins.integration.conflictHint')}</p>
+    </div>}
     {health?.lastError && <p role="alert" className="text-xs text-red-400 break-words">{health.lastError.message}</p>}
     {item.state === 'installed' && <>
       {scopeChanged && <p role="status" data-testid={`agent-scope-changed-${item.agentKind}`} className="text-xs text-amber-400">{t('settings.agents.scopeChanged')}</p>}
@@ -189,7 +206,7 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, o
               <Button level="secondary" type="button" data-testid={`agent-source-apply-${item.agentKind}`} disabled={picking || !manualSource.trim()} onClick={applyManualSource}>{t('settings.agents.applySource')}</Button>
             </div>
             {value.sourceRoot !== undefined && <Button level="secondary" type="button" disabled={picking} onClick={() => update({ ...value, sourceRoot: undefined, enabled: false, startedAt: undefined, scopeChangedAt: value.enabled ? Date.now() : undefined })}>{t('settings.agents.defaultSource')}</Button>}
-            <Button level="secondary" type="button" data-testid={`agent-manage-${item.agentKind}-details`} disabled={!onOpenPlugins} onClick={() => onOpenPlugins?.(item.pluginId)}>{t('settings.agents.manageOnPlugins')}</Button>
+            {removeButton}
           </div>
         </div>
       </details>
@@ -200,7 +217,8 @@ function AgentRow({ item, source, active, config, setConfig, t, onOpenPlugins, o
 
 export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focusAgentKind, onFocusHandled }: {
   t: T; config: ConfigState; setConfig: (c: ConfigState) => void
-  /** Open the Plugins page on this integration's detail (view only). */
+  /** Open the Plugins page on this integration's detail, where its
+   *  permissions are reviewed. */
   onOpenPlugins?: (pluginId: string) => void
   /** The row a link from the Plugins page asked for. */
   focusAgentKind?: string | null
@@ -209,7 +227,7 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   const [items, setItems] = useState<OfficialAgentPlugin[] | null>(null)
   const [sources, setSources] = useState<Source[]>([])
   const [sessions, setSessions] = useState<Array<{ agentKind: string; sessionId: string; cwd?: string; recording: boolean }>>([])
-  const [active, setActive] = useState<string[]>([])
+  const [statuses, setStatuses] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const generation = useRef(0)
   // The same snapshot the dashboard's capture card reads, so the row here and
@@ -221,7 +239,7 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
     try {
       const [catalog, detected, plugins] = await Promise.all([window.redlog.plugins.officialAgents(), window.redlog.agents.sources(Object.fromEntries(Object.entries(config.agentTailer?.sources ?? {}).flatMap(([kind, source]) => source?.sourceRoot ? [[kind, source.sourceRoot]] : []))), window.redlog.plugins.list()])
       if (token !== generation.current) return
-      setItems(catalog); setSources(detected); setActive((plugins as Array<{ id: string; status: string }>).filter(p => p.status === 'active').map(p => p.id))
+      setItems(catalog); setSources(detected); setStatuses(Object.fromEntries((plugins as Array<{ id: string; status: string }>).map(p => [p.id, p.status])))
     } catch (e) { if (token === generation.current) setError(String((e as Error).message ?? e)) }
   }, [config.engagement.id, agentSignature])
   useEffect(() => { void load(); return () => { ++generation.current } }, [load, config.engagement.id, agentSignature])
@@ -241,7 +259,7 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   return <div className="space-y-2">
     {error && <div role="alert" className="mb-3 text-xs text-red-400"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
     {!items && !error && <p role="status" className="text-xs text-redlog-text-dim">{t('common.loading')}</p>}
-    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} active={active.includes(item.pluginId)} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} onInstalled={load} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
+    <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} status={statuses[item.pluginId]} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} onInstalled={load} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
     {items?.some(item => item.state === 'installed') && <>
       <CheckRow
         checked={config.agentTailer?.emitThinking ?? false}

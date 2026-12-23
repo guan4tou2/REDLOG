@@ -149,7 +149,6 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
 
     await page.getByLabel('Export', { exact: true }).click()
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
-    await page.getByLabel('Export format', { exact: true }).selectOption('other')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
     await answerPendingInDialog(page)
     await expect(page.getByTestId('export-confirm')).toBeEnabled()

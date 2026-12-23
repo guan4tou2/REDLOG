@@ -24,9 +24,8 @@ let resolve: ReturnType<typeof vi.fn>
 let execute: ReturnType<typeof vi.fn>
 const open = (): void => { fireEvent.click(screen.getByLabelText('Export')) }
 const format = (value: string): void => {
-  const secondary = !['bundle', 'har'].includes(value)
-  fireEvent.change(screen.getByLabelText('Export format'), { target: { value: secondary ? 'other' : value } })
-  if (secondary) fireEvent.change(screen.getByLabelText('Other formats'), { target: { value } })
+  if (value === 'bundle' || value === 'har') fireEvent.click(screen.getByTestId(`export-format-${value}`))
+  else fireEvent.change(screen.getByLabelText('Other formats'), { target: { value } })
 }
 const range = (value: string): void => { fireEvent.change(screen.getByLabelText('Export range'), { target: { value } }) }
 const ready = async (): Promise<void> => { await screen.findByTestId('export-confirm') }
@@ -158,7 +157,8 @@ describe('one export dialog', () => {
     execute.mockImplementation(() => new Promise(r => { release = r }))
     draw(); open(); await ready(); range('current'); await ready(); format('ndjson'); await ready()
     fireEvent.click(screen.getByTestId('export-confirm'))
-    expect((screen.getByLabelText('Export format') as HTMLSelectElement).disabled).toBe(true)
+    expect((screen.getByTestId('export-format-bundle') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByLabelText('Other formats') as HTMLSelectElement).disabled).toBe(true)
     expect((screen.getByLabelText('Export range') as HTMLSelectElement).disabled).toBe(true)
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeTruthy()

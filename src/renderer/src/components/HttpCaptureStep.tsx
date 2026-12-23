@@ -282,7 +282,7 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
   // shown after a check has not landed; nothing reads it off the screen in
   // normal use, because the browser check carries it.
   return (
-    <section data-testid="first-run-http" data-nonce={attempt.nonce} className="border border-redlog-border rounded-lg p-3 text-xs space-y-2">
+    <section data-testid="first-run-http" data-nonce={attempt.nonce} className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
       <div className="flex items-baseline justify-between gap-2">
         <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">02</span>{t('firstRun.http.title')}</p>
         {/* While the proxy runs there is one client, and its row below already
@@ -292,7 +292,7 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
         {(!running || verified) && <span
           data-testid="first-run-http-status"
           data-ca-trust={verified ? (trustVerified ? 'proven' : 'unproven') : 'none'}
-          className={verified ? (trustVerified ? 'text-emerald-500' : 'text-amber-300') : 'text-redlog-text-faint'}
+          className={verified ? (trustVerified ? 'text-redlog-safe' : 'text-redlog-warn') : 'text-redlog-text-faint'}
         >
           {verified
             ? (trustVerified ? t('firstRun.core.verified') : t('firstRun.core.capturedTrustUnproven'))
@@ -310,9 +310,9 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
         </p>
       )}
       {preflightFailed && (
-        <p data-testid="first-run-http-preflight-failed" role="status" className="text-amber-300">
+        <p data-testid="first-run-http-preflight-failed" role="status" className="text-redlog-warn">
           {t('firstRun.http.preflightFailed')}{' '}
-          <button type="button" onClick={() => void check()} className="underline hover:text-amber-200">{t('common.retry')}</button>
+          <button type="button" onClick={() => void check()} className="underline hover:text-redlog-text">{t('common.retry')}</button>
         </p>
       )}
       {unavailable ? (

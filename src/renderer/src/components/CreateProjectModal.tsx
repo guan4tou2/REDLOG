@@ -4,6 +4,7 @@ import { LocalPath } from './LocalPath'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { IconButton } from './IconButton'
 import { Modal } from './Modal'
 import { ListField } from './settings/SettingsShared'
 import { parseScopeInput } from '../lib/scopeInput'
@@ -159,10 +160,10 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
       <form data-testid="create-project-form" onSubmit={(e) => { e.preventDefault(); void handleCreate() }} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-redlog-border-subtle px-6 py-4">
           <h2 id={titleId} className="text-sm font-semibold tracking-wider text-redlog-text">{t('project.newTitle')}</h2>
-          <button type="button" data-testid="create-project-close" aria-label={t('common.close')} disabled={busy} onClick={close}
-            className={`rounded-lg p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}>
+          <IconButton label={t('common.close')} data-testid="create-project-close" disabled={busy} onClick={close}
+            className="p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text">
             <X size={18} aria-hidden />
-          </button>
+          </IconButton>
         </div>
 
         <div data-testid="create-project-body" className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5 text-xs">

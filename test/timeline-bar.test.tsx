@@ -421,6 +421,13 @@ describe('click contract on the track', () => {
     await waitFor(() => expect(body()).not.toBeNull())
     fireEvent.click(within(body()!).getByTestId('detail-copy-ref'))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('event:e1'))
+    // #128: and the event itself, as a snippet that names where it came from.
+    fireEvent.click(within(body()!).getByRole('button', { name: /^(Copy as Markdown|複製為 Markdown)$/ }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+    const markdown = String(writeText.mock.calls[1][0])
+    expect(markdown).toMatch(/^### \d{4}-\d\d-\d\d /)
+    expect(markdown).toContain('`e1`')
+    expect(markdown).toContain('cmd e1')
     expect(within(body()!).getByRole('button', { name: /^(Exclude from export|匯出時排除)$/ })).toBeTruthy()
   })
 

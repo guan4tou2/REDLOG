@@ -34,8 +34,7 @@ test.describe.serial('approved export plan', () => {
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
     await expect(page.getByText('Plan fingerprint')).toBeVisible()
     await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
-    await expect(page.getByLabel('Export format')).toHaveValue('bundle')
-    await page.getByLabel('Export format', { exact: true }).selectOption('other')
+    await expect(page.getByTestId('export-format-bundle')).toHaveAttribute('aria-pressed', 'true')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
     const fingerprint = await page.getByText(/^[a-f0-9]{12}$/).textContent()
     expect(fingerprint).toMatch(/^[a-f0-9]{12}$/)
@@ -109,7 +108,7 @@ test.describe.serial('approved export plan', () => {
     const win = await app.browserWindow(page)
     await win.evaluate(w => w.setSize(800, 850))
     await page.getByLabel('Export', { exact: true }).click()
-    await page.getByLabel('Export format', { exact: true }).selectOption('bundle')
+    await page.getByTestId('export-format-bundle').click()
     // FR-027: the artifact's row has no target, so its file is listed only
     // once the operator has answered for it.
     await answerPendingInDialog(page)
@@ -144,7 +143,6 @@ test.describe.serial('approved export plan', () => {
     const filesBefore = readdirSync(exports).sort()
     const evidenceBefore = await page.evaluate(async () => (await window.redlog.events.query({ limit: -1 })).map(e => e.id))
     await page.getByLabel('Export', { exact: true }).click()
-    await page.getByLabel('Export format', { exact: true }).selectOption('other')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
     await expect(page.getByTestId('export-confirm')).toBeEnabled()
@@ -184,7 +182,7 @@ test.describe.serial('approved export plan', () => {
     const held = artifact + '.held'
     const original = readFileSync(artifact)
     await page.getByLabel('Export', { exact: true }).click()
-    await page.getByLabel('Export format', { exact: true }).selectOption('bundle')
+    await page.getByTestId('export-format-bundle').click()
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
     const checkbox = page.getByLabel('artifacts/focus.txt', { exact: true })
     await checkbox.check()

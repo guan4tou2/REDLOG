@@ -1,9 +1,23 @@
 import { useCallback, useState } from 'react'
+import { confirmGraded } from '../components/ConfirmDialog'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 
 /** `title` and `detail` are the words both pages show for the same refusal. */
 export type OfficialAgentOutcome = { ok: true } | { ok: false; title: string; detail: string }
+
+/** Removing is machine-wide: say what stops and what stays before it happens.
+ *  One dialog, so the Plugins page and the tool's own row ask the same thing. */
+export function confirmOfficialAgentRemoval(t: T): Promise<boolean> {
+  return confirmGraded({
+    title: t('settings.agents.removeTitle'),
+    message: t('settings.agents.removeWhy'),
+    level: 'plain',
+    confirmLabel: t('settings.agents.removeConfirm'),
+    cancelLabel: t('common.cancel'),
+    consequences: [t('settings.agents.removeStops'), t('settings.agents.removeKeeps')]
+  })
+}
 
 /** The one place an official AI integration is installed or removed.
  *

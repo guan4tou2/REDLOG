@@ -23,10 +23,12 @@ const R = (p: string): string => fs.readFileSync(path.join(ROOT, p), 'utf-8')
 const SRC = R('src/renderer/src/components/Settings.tsx')
 const SETTINGS_DIR = path.join(ROOT, 'src/renderer/src/components/settings')
 
+// Ten pages (#138 S2, UX-011): the HUD is a section of `general` and the loot
+// rules a section of `retention`.
 const PAGES = [
   'hooks', 'browser', 'agents', 'captureControl',
-  'scope', 'network', 'loot', 'retention',
-  'general', 'hud', 'plugins', 'about'
+  'scope', 'network', 'retention',
+  'general', 'plugins', 'about'
 ]
 
 describe('settings information architecture', () => {
@@ -39,6 +41,15 @@ describe('settings information architecture', () => {
     for (const page of PAGES) {
       expect(block![1], `missing page: ${page}`).toContain(`'${page}'`)
     }
+  })
+
+  it('keeps the HUD and the loot rules as sections of a page, not pages of their own', () => {
+    // #138 S2: each is set beside the settings it is read with. A page of its
+    // own would be the eleventh row on a home that was cut to ten.
+    const block = /type SettingsPage =([\s\S]*?)\r?\n\r?\n/.exec(SRC)
+    expect(block![1]).not.toMatch(/'hud'|'loot'/)
+    expect(SRC).toMatch(/tab === 'general' && <><GeneralPage \/><HudPage/)
+    expect(SRC).toMatch(/tab === 'retention' && <><LootRulesGroup/)
   })
 
   it('routes every declared page to content', () => {

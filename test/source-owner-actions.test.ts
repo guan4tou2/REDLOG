@@ -1,10 +1,10 @@
 // Spec 075 G4 (T008): a source's state is changed from ONE place, its owner
 // (descriptor `setup.owner`). Today the same switch is reachable from several:
 // the Dashboard card installs the shell hook, the first-run flow installs it,
-// Settings starts and stops the proxy, a pack group "repairs" a plugin by
-// enabling it. Spec 075 T054 deletes the duplicates; this allowlist is the
-// set of renderer files that change a source's state TODAY, and it may only
-// get shorter.
+// Settings starts and stops the proxy. Spec 075 T054 deletes the duplicates;
+// this allowlist is the set of renderer files that change a source's state
+// TODAY, and it may only get shorter. (A pack group that "repaired" a plugin
+// by enabling it left with the capture packs, #138 S1.)
 //
 // What counts as changing a source's state (renderer only; main-process IPC
 // handlers are the other end of the same calls and are not listed twice):
@@ -13,9 +13,9 @@
 //   plugins      setEnabled / grant / revoke / installOfficialAgent /
 //                uninstallOfficialAgent, through `window.redlog.plugins` or the
 //                `api` alias PluginsPanel takes of it
-//   config       a write of `packs`, `packMembers` or `agentTailer.sources`
-//                (an object literal assigned to one of them: `packs: {`,
-//                `packMembers: {`, `sources: {`)
+//   config       a write of `optionalCapture` or `agentTailer.sources`
+//                (an object literal assigned to one of them:
+//                `optionalCapture: {`, `sources: {`)
 // Text-based, like test/mutation-guard.test.ts: a call through another alias
 // is not seen. Comment lines are skipped.
 //
@@ -36,10 +36,11 @@ const DETECT: Record<Area, RegExp> = {
   hooks: /window\.redlog\??\.hooks\??\.(?:install|uninstall)\(/,
   http: /window\.redlog\??\.httpCapture\??\.(?:start|stop)\(/,
   plugins: /\b(?:window\.redlog\??\.plugins|api)\??\.(?:setEnabled|grant|revoke|installOfficialAgent|uninstallOfficialAgent)\(/,
-  config: /\b(?:packs|packMembers|sources)\s*:\s*\{/
+  config: /\b(?:optionalCapture|sources)\s*:\s*\{/
 }
 
-/** Counted 2026-11-13 on origin/main 984a73a2: 9 (file, area) pairs in 8 files. */
+/** Counted 2026-11-13 on origin/main 984a73a2: 9 (file, area) pairs in 8 files.
+ *  8 pairs since the capture packs were removed (2026-12-22). */
 const ALLOWED: Record<Area, string[]> = {
   hooks: [
     'src/renderer/src/components/CaptureHealth.tsx',      // Dashboard card install cta
@@ -51,12 +52,11 @@ const ALLOWED: Record<Area, string[]> = {
     'src/renderer/src/components/settings/BrowserPanel.tsx' // Settings start/stop
   ],
   plugins: [
-    'src/renderer/src/components/settings/CapturePackGroup.tsx', // 「修復」: enables the pack's plugin
     'src/renderer/src/components/settings/PluginsPanel.tsx'      // enable, disable, grant, revoke, official install
   ],
   config: [
     'src/renderer/src/components/settings/AgentsPanel.tsx',      // agentTailer.sources
-    'src/renderer/src/components/settings/CapturePackGroup.tsx'  // packs, packMembers
+    'src/renderer/src/components/settings/OptionalSourceRow.tsx' // optionalCapture
   ]
 }
 

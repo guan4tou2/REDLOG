@@ -10,13 +10,13 @@ import type { ConfigState } from '../src/renderer/src/components/settings/Settin
 // focused (and scrolled to), not just on the same page.
 
 const agent = { agentKind: 'claude-code', pluginId: 'official-ai-claude-code', name: 'Claude Code', state: 'installed', installationId: 'i1' }
-const config = { engagement: { id: 'p1' }, packs: { hostMonitors: true }, packMembers: {}, screenshot: {}, agentTailer: { sources: {} } } as unknown as ConfigState
+const config = { engagement: { id: 'p1' }, optionalCapture: { fileWatcher: true, connectionMonitor: true, processMonitor: true }, screenshot: {}, agentTailer: { sources: {} } } as unknown as ConfigState
 
 function stubBridge(): void {
   Object.assign(window, { redlog: {
     platform: 'linux',
     plugins: { officialAgents: async () => [agent], list: async () => [
-      { id: 'official-ai-claude-code', status: 'active', source: 'bundled' }, { id: 'pack-host-monitors', status: 'active', source: 'bundled' }
+      { id: 'official-ai-claude-code', status: 'active', source: 'bundled' }
     ] },
     agents: { sources: async () => [{ id: 'claude-code', label: 'Claude Code', root: '/x', detected: true }], sessions: async () => [] },
     capture: { health: async () => ({ sources: [] }) },

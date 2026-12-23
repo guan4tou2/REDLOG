@@ -1,4 +1,4 @@
-import { RotateCw, TriangleAlert } from 'lucide-react'
+import { ChevronDown, RotateCw, TriangleAlert } from 'lucide-react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -10,7 +10,7 @@ import { readClipboard, writeClipboard } from '../lib/clipboard'
 import { toast, UNDO_MS } from './Toast'
 import { castHistory, endedRecording, type CastHistory, type EndedRecording } from '../lib/terminalRecordingSummary'
 import { usePersistentState } from '../lib/usePersistentState'
-import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, clampFontSize } from '../lib/terminalFont'
+import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, TERMINAL_FONT_FAMILY, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
 import { createSetupHold, type SetupHold } from '../lib/terminalSetupHold'
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
@@ -509,7 +509,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 title={t('terminal.pickShell')}
                 aria-label={t('terminal.pickShell')}
               >
-                <span aria-hidden>▾</span>
+                <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
               </button>
             )}
             {shellMenuOpen && shells.length > 1 && (
@@ -790,9 +790,7 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
       cursorBlink: true,
       cursorStyle: 'bar',
       fontSize,
-      // Prefer a Nerd Font if the operator has one installed, so powerline
-      // separators and prompt glyphs render instead of showing as tofu.
-      fontFamily: "'MesloLGS NF', 'FiraCode Nerd Font', 'JetBrainsMono Nerd Font', 'Hack Nerd Font', 'SF Mono', 'Menlo', 'Monaco', 'Consolas', monospace",
+      fontFamily: TERMINAL_FONT_FAMILY,
       lineHeight: 1.3,
       theme: {
         background: '#0a0a0a',
