@@ -11,6 +11,15 @@ for full commit body + generated notes.
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
+- **The title bar is the project, export and the capture browser.** The
+  screenshot, add-file and marker buttons moved off it, so it stays one row at
+  the 800px window floor. Each keeps its shortcut and a command palette entry
+  (Add marker is new there), and screenshots and files keep a button on their
+  own page.
+- **The status bar says nothing about a scope that is fine.** With rules set
+  and nothing out of scope, the scope chip is gone; it returns for an
+  observation, a read that failed or a scope that is not set. Its state colours
+  and the IP and recording states use the app's safe, warn and danger tokens.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement

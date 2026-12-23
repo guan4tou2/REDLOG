@@ -165,7 +165,11 @@ test('four workspaces remain usable across native size, zoom and language change
       await expect(page.getByTestId('screenshot-lightbox')).toHaveCount(0)
 
       await fit(800, 600, 2)
-      await page.getByRole('button', { name: strings['app.mark'], exact: true }).click()
+      // The marker left the title bar (B5). Its ⌘⇧M is an OS-level shortcut a
+      // page key press does not reach, so this opens it from the palette.
+      await page.locator('nav [aria-current="page"]').focus()
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      await page.locator('[data-command-id="action:marker"]').click()
       // The mark action is one row in the page, not a dialog: its input and
       // the options control stay on screen, and Escape closes it.
       const marker = page.getByTestId('mark-line')
