@@ -5,6 +5,12 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The dashboard says whether you are recording, not how the chain is
+  doing.** The record overview shows the total, the three newest markers (one
+  click opens it on the timeline) and the way into the activity page. The
+  chained / local-only counts and the anchor state are on the Evidence page;
+  the dashboard mentions them only when something is wrong. On a wide window
+  the network card and the project summary sit side by side. (#136)
 - **Storage used, by store, and a cleanup of large files.** Settings, under
   data rules and retention, shows how much the project's database, HTTP
   bodies, terminal recordings and screenshots take. It offers to remove the

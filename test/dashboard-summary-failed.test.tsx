@@ -50,7 +50,7 @@ it('6: a failed anchor read is not no anchors yet', async () => {
   install(async () => ({ engagement: { id: 'p' } }))
   window.redlog.chain.anchors = vi.fn().mockRejectedValue(Error('anchor locked'))
   render(<I18nProvider><DashboardView onNavigate={noop} projectName="p" /></I18nProvider>)
-  expect((await screen.findByTestId('dashboard-anchor')).textContent).toBe('Could not be read')
+  expect((await screen.findByTestId('dashboard-record-warning')).textContent).toBe('The anchor record could not be read.')
 })
 
 it('6: a failed total read replaces numeric totals with unknown', async () => {
