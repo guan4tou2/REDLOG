@@ -5,18 +5,6 @@ for full commit body + generated notes.
 
 ## Unreleased
 
-- **Copy answers in place.** After a copy, the button shows a check and
-  "Copied" in the safe colour for 1.5 seconds and announces it to screen
-  readers. It keeps its width, so nothing beside it moves.
-- **Dropping files says where they go.** The overlay over the window now names
-  the project ("Drop to add to the evidence chain of Acme-Q3"), the number of
-  files when the drag says it, and that RedLog computes each file's SHA-256
-  and asks you to confirm before anything is copied.
-- **`?` lists the keys on every page.** It used to work only on the Timeline.
-  The panel shows the page's own keys first (the Timeline's, or the
-  Terminal's tabs and font size), then the keys that work everywhere, all
-  from the table the handlers use. In a text field or the terminal, `?` is
-  still just a character. The panel closes from a labelled icon button.
 - **⌘K keeps the selection where the keys put it.** Scrolling the list under a
   resting pointer no longer moves the highlight back under the mouse, and a
   click no longer takes focus out of the search field. A hairline now
