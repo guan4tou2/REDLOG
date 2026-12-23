@@ -41,7 +41,8 @@ function preflight(over: Partial<Preflight> & { missing?: Array<'python3' | 'cur
   return {
     platform,
     shell: over.shell === undefined ? { name: 'zsh', hookId: 'shell-zsh' } : over.shell,
-    checks
+    checks,
+    ...(over.screenRecording ? { screenRecording: over.screenRecording } : {})
   }
 }
 
@@ -344,6 +345,15 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     install({ pre: preflight({ platform: 'darwin' }) })
     draw()
     expect((await screen.findByTestId('first-run-path-external')).textContent).toContain('iTerm2')
+  })
+
+  it('says, above both steps, that screenshots need the permission it lacks (#175)', async () => {
+    install({ pre: preflight({ platform: 'darwin', screenRecording: { id: 'screen-recording', state: 'missing', fix: { kind: 'open', url: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture' } } }) })
+    draw()
+    const note = await screen.findByTestId('first-run-screen-recording')
+    expect(note.compareDocumentPosition(screen.getByTestId('first-run-strip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Not a gate: both steps are still there to use.
+    expect(screen.getByTestId('first-run-commands')).toBeTruthy()
   })
 
   it('has no WSL button off Windows', async () => {
