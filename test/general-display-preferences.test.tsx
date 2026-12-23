@@ -3,13 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import GeneralPage from '../src/renderer/src/components/settings/GeneralPage'
-import { ConfirmDialogContainer } from '../src/renderer/src/components/ConfirmDialog'
+import { ToastContainer } from '../src/renderer/src/components/Toast'
 import { applyDensity, DENSITY_KEY, recoverLayoutReset, resetLayoutPreferences, saveDensity } from '../src/renderer/src/lib/density'
 import { RESET_SCALE_KEY, storedUiScale, UI_SCALE_KEY } from '../src/renderer/src/lib/uiScale'
 import { setDisplayZone } from '../src/renderer/src/lib/time'
 
 const mount = (): void => {
-  render(<I18nProvider><GeneralPage /><ConfirmDialogContainer /></I18nProvider>)
+  render(<I18nProvider><GeneralPage /><ToastContainer /></I18nProvider>)
 }
 const button = (name: string): HTMLElement => screen.getByRole('button', { name })
 
@@ -33,14 +33,16 @@ it('does not write on mount, previews the current layout, and only resets the tw
   fireEvent.click(button('140%'))
   expect(document.documentElement.dataset.density).toBe('tight')
   act(() => saveDensity('comfortable', 1.4))
+  // B9: the reset happens at once; Undo puts the scale and density back.
   fireEvent.click(button('Reset layout'))
-  const dialog = screen.getByRole('dialog')
-  expect(dialog.textContent).toMatch(/100%.*140%/)
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('status').textContent).toMatch(/100%.*140%/)
+  expect(localStorage.getItem(UI_SCALE_KEY)).toBeNull()
+  fireEvent.click(button('Undo'))
   expect(localStorage.getItem(UI_SCALE_KEY)).toBe('1.4')
   expect(localStorage.getItem(DENSITY_KEY)).toBe('comfortable')
+  expect(button('140%').getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(button('Reset layout'))
-  fireEvent.click(button('Reset'))
   await waitFor(() => expect(screen.queryByText('Reset layout')).toBeNull())
   expect(document.activeElement).toBe(button('100%'))
   expect(document.body.style.getPropertyValue('--app-zoom')).toBe('0.9')
@@ -70,14 +72,14 @@ it('keeps the previous layout on a failed second removal and recovers on retry',
     remove.call(this, key)
   })
   fireEvent.click(button('Reset layout'))
-  fireEvent.click(button('Reset'))
   expect(await screen.findByRole('alert')).toBeTruthy()
+  // A failed reset offers nothing to undo.
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   expect(button('110%').getAttribute('aria-pressed')).toBe('true')
   expect(localStorage.getItem(UI_SCALE_KEY)).toBe('1.1')
   expect(localStorage.getItem(DENSITY_KEY)).toBe('tight')
   deny.mockRestore()
   fireEvent.click(button('Reset layout'))
-  fireEvent.click(button('Reset'))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(document.documentElement.dataset.density).toBeUndefined()
 })

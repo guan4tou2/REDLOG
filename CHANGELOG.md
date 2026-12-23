@@ -11,6 +11,16 @@ for full commit body + generated notes.
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
+- **Undo instead of a dialog for changes that can be taken back.** Deleting a
+  screenshot file, removing a delivery rule and resetting the layout no longer
+  ask first. The change shows at once, with Undo for eight seconds; a file or
+  a rule is removed only when that window closes. Changes that cannot be
+  taken back keep their confirmation.
+- **A still dot on Timeline when events arrive elsewhere.** It has no count and
+  no pulse, and opening the timeline clears it.
+- **Shortcuts beside the actions they do.** The empty Screenshots view draws
+  the capture shortcut in its button, and the empty timeline shows the marker
+  shortcut.
 - **The title bar is the project, export and the capture browser.** The
   screenshot, add-file and marker buttons moved off it, so it stays one row at
   the 800px window floor. Each keeps its shortcut and a command palette entry

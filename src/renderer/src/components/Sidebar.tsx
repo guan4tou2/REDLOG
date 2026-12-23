@@ -42,6 +42,7 @@ import { useAppCounts } from '../lib/useAppCounts'
 export default function Sidebar({ active, onNavigate, projectId }: SidebarProps): JSX.Element {
   const { lootCount, lootPartial, countsUnknown, scopeObservations } = useAppCounts()
   const { t } = useI18n()
+  const fresh = useFreshEvents(primaryViewFor(active) === 'timeline', projectId)
 
   // §4: 12% tint + same-colour text, the same vocabulary the badges elsewhere
   // use. Only danger fills, and a count is not danger — two solid blocks on
@@ -121,14 +122,16 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
           // rendered — a hidden row must not renumber the ones below it.
           const chord = shortcutNumberFor(item.id as SidebarViewId)
           const chordLabel = chord ? ` · ${isMac ? '⌘' : 'Ctrl+'}${chord}` : ''
+          const freshDot = item.id === 'timeline' && fresh
+          const freshLabel = freshDot ? `, ${t('sidebar.newEvents')}` : ''
           return (
             <button
               key={item.id}
               // Stable hook for e2e — see e2e/helpers.ts openView().
               data-view-btn={item.id}
               onClick={() => onItemClick(item.id)}
-              title={`${item.label}${chordLabel}`}
-              aria-label={`${item.label}${chordLabel.replace(' · ', ' — ')}`}
+              title={`${item.label}${freshLabel}${chordLabel}`}
+              aria-label={`${item.label}${freshLabel}${chordLabel.replace(' · ', ' — ')}`}
               aria-current={isActive ? 'page' : undefined}
               className={`w-full h-[var(--row-h)] rounded flex items-center gap-2 transition-colors duration-150 text-left ${FIELD_FOCUS_RING} relative px-2 ${
                 isActive
@@ -149,6 +152,14 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
                 <span className={`text-xs leading-none truncate font-medium ${isActive ? 'text-redlog-accent' : ''}`}>
                   {item.label}
                 </span>
+              )}
+              {/* B9: new events since the timeline was last open. A still dot,
+                  no count and no pulse: it says "something arrived" and leaves
+                  the operator to decide when to look. On the rail it sits on
+                  the icon's corner. */}
+              {freshDot && (
+                <span data-testid="sidebar-fresh-dot" aria-hidden
+                  className={`w-1.5 h-1.5 rounded-full bg-redlog-accent shrink-0 ${collapsed ? 'absolute left-[22px] top-1.5' : ''}`} />
               )}
               <span className={`ml-auto flex items-center gap-2 shrink-0 ${collapsed ? 'hidden' : ''}`}>
                 {'badge' in item && item.badge !== undefined && badge(item.badge, item.badgeColor || 'bg-redlog-elevated text-redlog-text-dim', item.badgeLabel ?? String(item.badge), item.badgeAtLeast)}
@@ -221,4 +232,19 @@ export default function Sidebar({ active, onNavigate, projectId }: SidebarProps)
       </div>
     </nav>
   )
+}
+
+/** True once an event arrives while the timeline is not the view on screen,
+ *  until the timeline is opened. A project switch starts it over. */
+function useFreshEvents(onTimeline: boolean, projectId: string | undefined): boolean {
+  const [fresh, setFresh] = useState(false)
+  const away = useRef(!onTimeline)
+  away.current = !onTimeline
+  useEffect(() => { if (onTimeline) setFresh(false) }, [onTimeline])
+  useEffect(() => {
+    setFresh(false)
+    const unsub = window.redlog?.events?.onNewBatch?.((batch) => { if (away.current && batch.length > 0) setFresh(true) })
+    return () => { unsub?.() }
+  }, [projectId])
+  return fresh
 }

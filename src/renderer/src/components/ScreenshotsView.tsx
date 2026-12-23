@@ -5,8 +5,8 @@ import { flushSync } from 'react-dom'
 import { Image, LayoutList, LayoutGrid, Search } from 'lucide-react'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
-import { confirm as confirmDialog } from './ConfirmDialog'
-import { toast } from './Toast'
+import { toast, toastDeferred } from './Toast'
+import { QUICK_SHOT_ACCELERATOR } from '../lib/shortcuts'
 import { writeClipboard } from '../lib/clipboard'
 import { evidenceToMarkdown, screenshotSnippet } from '../lib/evidenceSnippet'
 import { CopyButton } from './CopyButton'
@@ -244,24 +244,27 @@ export function ScreenshotsView(): JSX.Element {
         .some((v) => typeof v === 'string' && v.toLowerCase().includes(needle)))
     : screenshots, [screenshots, needle]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Resolves false when the operator cancelled the confirmation. */
-  const remove = useCallback(async (s: RedLogEvent): Promise<boolean> => {
+  /** B9: the row reads as deleted at once and the file is deleted when the
+   *  undo window closes; Undo puts the row back and nothing is deleted. */
+  const remove = useCallback((s: RedLogEvent): void => {
     const name = typeof s.data.filename === 'string' && s.data.filename ? s.data.filename : t('screenshots.thisFile')
-    const ok = await confirmDialog(t('screenshots.deleteTitle'), t('screenshots.deleteConfirm', { name }), true)
-    if (!ok) return false
     const fp = s.data.filePath as string | undefined
     if (!fp) {
       toast(t('screenshots.deleteFailed'), { type: 'error', why: t('screenshots.deleteFailedWhy') })
-      return true
+      return
     }
-    const res = await window.redlog.screenshot.deleteFile(s.id, fp)
-    if (res.ok) {
-      setDeletedIds((prev) => { const n = new Set(prev); n.add(s.id); return n })
-      toast(t('screenshots.deletedToast'), 'success')
-    } else {
-      toast(t('screenshots.deleteFailed'), { type: 'error', why: t('screenshots.deleteFailedWhy'), detail: res.error })
-    }
-    return true
+    const hide = (on: boolean): void => setDeletedIds((prev) => { const n = new Set(prev); if (on) n.add(s.id); else n.delete(s.id); return n })
+    hide(true)
+    toastDeferred(t('screenshots.deletedPending', { name }), () => {
+      void window.redlog.screenshot.deleteFile(s.id, fp).then((res) => {
+        if (res.ok) return
+        hide(false)
+        toast(t('screenshots.deleteFailed'), { type: 'error', why: t('screenshots.deleteFailedWhy'), detail: res.error })
+      }, (e: unknown) => {
+        hide(false)
+        toast(t('screenshots.deleteFailed'), { type: 'error', why: t('screenshots.deleteFailedWhy'), detail: e instanceof Error ? e.message : String(e) })
+      })
+    }, { revert: () => hide(false) })
   }, [t])
 
   if (loading) {
@@ -280,7 +283,7 @@ export function ScreenshotsView(): JSX.Element {
     // The preview closes first, so the confirmation is the only dialog open;
     // cancelling returns to the preview it came from.
     // flushSync: the preview is gone from the page before the confirmation opens.
-    remove: (s) => { flushSync(() => setExpanded(null)); void remove(s).then((confirmed) => { if (!confirmed) setExpanded(s.id) }) }
+    remove: (s) => { flushSync(() => setExpanded(null)); remove(s) }
   }
   const noShots = screenshots.length === 0 && !hasMore && triggerFilter === null
 
@@ -348,6 +351,7 @@ export function ScreenshotsView(): JSX.Element {
           action={{
             label: t('screenshots.captureNow'),
             onClick: () => { void captureScreenshotWithFeedback(t) },
+            accelerator: QUICK_SHOT_ACCELERATOR,
             // Verify, above the tabs, is the Evidence page's primary.
             level: 'secondary'
           }}
