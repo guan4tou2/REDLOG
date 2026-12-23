@@ -41,7 +41,7 @@ vi.mock('../src/core/db/event-queries', async importOriginal => {
 
 import { closeDB, getDB } from '../src/core/db/index'
 import { closeHttpBodyIndex } from '../src/core/http-body-index'
-import { buildExportPlan } from '../src/core/export-planning'
+import { buildExportPlan, validateExportSources } from '../src/core/export-planning'
 import type { ExportRequest } from '../src/core/export-plan'
 import { addPlanFixtureEvent, createPlanFixture, planProject, type PlanFixture } from './helpers/export-plan-fixture'
 
@@ -118,27 +118,52 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     expect(har.starts).toBe(measured({ format: 'json', subset: http }).starts + 1)
   })
 
-  it('the bundle no longer walks per figure: its only re-reads are the attachment listing', () => {
+  it('the bundle lists and counts its files in the walk that selects', () => {
     const bundle = measured({ format: 'bundle' })
     expect(bundle.loot).toBe(0)
     const ndjson = measured({ format: 'ndjson' })
-    // selection + figures are one walk, as for any format; the rest is
-    // listExportAttachments and countExportAttachments.
-    // Measured: 1 for `deliver()`'s judging snapshot
-    // + 1 (selection and every figure) + 1 read that finds the rows
+    // 1 for `deliver()`'s judging snapshot + 1 (selection, every figure, and
+    // now the attachment listing and its counts) + 1 read that finds the rows
     // this export leaves out, so an attachment can follow them (Spec 077
-    // FR-046) + 6 reads of the selected events by the attachment listing
-    // (screenshot targets, cast sources, cast attribution, cast references,
-    // body refs, artifacts; found by naming each caller, `export-attachments.ts`
-    // :328 :357 :373 :383 :419 :441) + 2 by the counts (screenshot/body refs,
-    // then artifacts) + 1 for the question groups (the fixture has rows
-    // nobody has answered for) = 12. The withheld read
-    // replaced the screenshot-only one it used to make, so the total did not
-    // move; the fixture has marks, so that read is the whole snapshot here and
-    // the case below pins what a project without marks pays instead. The old
-    // plan made 15 here.
-    expect(bundle.starts).toBe(12)
-    expect(bundle.starts).toBeGreaterThan(ndjson.starts)
+    // FR-046) + 1 for the question groups (the fixture has rows nobody has
+    // answered for) = 4. The fixture has marks, so the withheld read is the
+    // whole snapshot here and the case below pins what a project without marks
+    // pays instead. The listing used to read the selected events six times and
+    // the counts twice, each a walk of the snapshot: 12 here, and 15 before
+    // the figures were folded.
+    expect(bundle.starts).toBe(4)
+    // The bundle's extra read is the withheld rows; NDJSON's is the loot the
+    // file mask reads. One each.
+    expect(bundle.starts).toBe(ndjson.starts)
+    expect(ndjson.loot).toBe(1)
+  })
+
+  it('a bounded bundle adds one read: the snapshot its recordings are attributed from', () => {
+    const subset = { kind: 'session', ...fixture.activity } as const
+    const json = measured({ format: 'json', subset })
+    const bundle = measured({ format: 'bundle', subset })
+    expect(bundle.included).toBeGreaterThan(0)
+    expect(bundle.unanswered).toBe(json.unanswered)
+    // A whole project is its own context. A session export attributes a
+    // recording from every row of the snapshot, selected or not: one read of
+    // it. The other read the bundle adds is the withheld rows. Before the
+    // listing rode the selection walk this bundle made 19 reads, not 6: the
+    // listing read the snapshot twice and the selection four times, and a
+    // session selection is several reads each time.
+    expect(bundle.full).toBe(json.full + 2)
+  })
+
+  it('validating a bundle plan before it is written reads the selection once', () => {
+    const plan = buildExportPlan(planProject(fixture.dir) as never, { format: 'bundle' })
+    walks.starts = 0
+    walks.marks = 0
+    walks.narrowed = 0
+    walks.loot = 0
+    expect(validateExportSources(planProject(fixture.dir) as never, plan)).toEqual({ ok: true })
+    // The judging snapshot, the selection (the evidence digest, the listing and
+    // the counts together) and the withheld rows. It was eleven: the listing
+    // and the counts read the selection eight more times.
+    expect(walks.starts - walks.loot).toBe(3)
   })
 
   // The default project has no marks, so nothing can hold a recording back and

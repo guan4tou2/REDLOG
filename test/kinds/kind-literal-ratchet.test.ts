@@ -78,8 +78,8 @@ const ROOT = path.join(__dirname, '..', '..')
 // 2026-12-03, Spec 040 FR-006: withheldAttachments (export-attachments.ts) tells
 //   a withheld screenshot row from a withheld command that carries a `filename`
 //   by `agentType === 'screenshot'`: agent +1. Without it a marked command hid
-//   the screenshot of that name. It is the comparison listExportAttachments
-//   makes in the same file; sharing one predicate would take the word out of
+//   the screenshot of that name. It is the comparison attachmentListingFold
+//   (then listExportAttachments) makes in the same file; sharing one predicate would take the word out of
 //   that function, where golden table #25 reads it, and there is no registry
 //   yet to ask.
 // 2026-12-04, Spec 077 T011: isMarkerOrSystem (delivery/selectors.ts) tells a
