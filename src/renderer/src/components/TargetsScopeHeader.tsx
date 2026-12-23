@@ -6,6 +6,7 @@ import { useReadState } from '../lib/readState'
 import { useAppCounts } from '../lib/useAppCounts'
 import { scopeConfigured } from '../lib/scope'
 import { Button } from './Button'
+import { TabBar, TabCount } from './TabBar'
 import { ScopeRulesEditor, type ScopeRulesRead } from './ScopeRulesEditor'
 
 type Page = 'targets' | 'scope'
@@ -22,7 +23,7 @@ async function loadRules(): Promise<ScopeRulesRead> {
 }
 
 function Dot({ tone }: { tone: 'good' | 'warn' }): JSX.Element {
-  return <span aria-hidden="true" className={`inline-block h-2 w-2 shrink-0 rounded-full ${tone === 'good' ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+  return <span aria-hidden="true" className={`inline-block h-2 w-2 shrink-0 rounded-full ${tone === 'good' ? 'bg-redlog-safe' : 'bg-redlog-warn'}`} />
 }
 
 /** Heading, the two pages as tabs with their counts, and the state of the scope
@@ -60,27 +61,18 @@ export function TargetsScopeHeader({ page, onNavigate, onOpenSettings }: {
 
   return <div data-testid="targets-scope-header" className="flex shrink-0 px-pad pt-3"><div className={`${PAGE_BODY} flex-1 space-y-3`}>
     <h1 className="min-w-0 text-lg font-semibold text-redlog-text">{t('sidebar.targetsScope')}</h1>
-    <div role="tablist" aria-label={t('sidebar.targetsScope')} className="flex gap-4 border-b border-redlog-border">
-      {PAGES.map((id, index) => {
+    <TabBar label={t('sidebar.targetsScope')} idPrefix="targets-tab" viewButtons className="border-b border-redlog-border"
+      selected={page} onSelect={onNavigate}
+      tabs={PAGES.map((id) => {
         // Observations are judged against the rules: with none set, or none
         // readable, "0" would say "judged and clear". Say there is no count.
         const noCount = id === 'scope' && (failed || !configured)
         const count = id === 'targets' ? targetCount.state.value : scopeObservations
-        const selected = page === id
-        return <button key={id} type="button" role="tab" data-view-btn={id} aria-selected={selected} tabIndex={selected ? 0 : -1}
-          onClick={() => onNavigate(id)}
-          onKeyDown={(e) => {
-            const next = e.key === 'ArrowRight' ? PAGES[(index + 1) % PAGES.length] : e.key === 'ArrowLeft' ? PAGES[(index + PAGES.length - 1) % PAGES.length] : undefined
-            if (next) { e.preventDefault(); onNavigate(next); document.querySelector<HTMLButtonElement>(`button[role="tab"][data-view-btn="${next}"]`)?.focus() }
-          }}
-          className={`px-1 py-2 text-sm border-b-2 ${selected ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}>
-          {t(id === 'targets' ? 'sidebar.targets' : 'targetsScope.scopeTab')}
-          {noCount
-            ? <span data-testid={`tab-count-${id}`} aria-label={t('targetsScope.noCount')} className="ml-1.5 font-mono text-xs text-redlog-text-faint">—</span>
-            : typeof count === 'number' && <span data-testid={`tab-count-${id}`} className={`ml-1.5 font-mono text-xs tabular-nums ${selected ? 'text-redlog-accent' : 'text-redlog-text-faint'}`}>{count}</span>}
-        </button>
-      })}
-    </div>
+        return { id, label: t(id === 'targets' ? 'sidebar.targets' : 'targetsScope.scopeTab'),
+          trailing: noCount
+            ? () => <span data-testid={`tab-count-${id}`} aria-label={t('targetsScope.noCount')} className="ml-1.5 font-mono text-xs text-redlog-text-faint">—</span>
+            : typeof count === 'number' ? (selected: boolean) => <TabCount testId={`tab-count-${id}`} value={count} selected={selected} /> : undefined }
+      })} />
     <section data-testid="scope-context" role="status" className="flex flex-wrap items-start gap-3 rounded-lg border border-redlog-border bg-redlog-surface px-4 py-3">
       <div className="min-w-[14rem] flex-1">
         {/* Nothing until the first read answers: "not set" is a reading too. */}

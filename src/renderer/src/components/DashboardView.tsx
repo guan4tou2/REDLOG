@@ -43,7 +43,7 @@ function RecordSummary({ chained, localOnly, lastAnchor, countsUnknown, anchorUn
   const anchor = anchorUnknown ? t('evidence.readFailed') : lastAnchor
     ? t(ANCHOR_KEY[lastAnchor.status] ?? 'dashboard.anchor.unknown', { when: formatFreshness(lastAnchor.createdAt, t) })
     : t('dashboard.anchor.none')
-  const note = tone === 'red' ? 'text-red-400' : 'text-amber-400'
+  const note = tone === 'red' ? 'text-redlog-danger' : 'text-redlog-warn'
   return (
     <div data-testid="dashboard-record-summary" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -324,7 +324,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
           </SectionLabel>
           <div className="rounded-lg bg-redlog-surface border border-redlog-border px-pad py-1 shadow-card">
             {!config ? (
-              <div data-testid="dashboard-summary-failed" role="alert" className="flex flex-wrap items-center gap-3 py-2 text-xs text-red-400">
+              <div data-testid="dashboard-summary-failed" role="alert" className="flex flex-wrap items-center gap-3 py-2 text-xs text-redlog-danger">
                 <span>{t('settings.loadFailedTitle')}</span>
                 <Button size="compact" onClick={loadConfig}>{t('common.retry')}</Button>
               </div>
@@ -334,7 +334,7 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
               <SummaryRow label={t('dashboard.operator')}><span className="text-redlog-text">{config.operator?.name as string}</span>
                 {(config.operator?.id as string | undefined) ? <span className="ml-1.5 font-mono text-xs text-redlog-text-dim">({config.operator?.id as string})</span> : null}</SummaryRow>
               <SummaryRow label={t('dashboard.scopeLabel')}>
-                <span data-testid="dashboard-scope-state" className={scopeSet ? 'text-emerald-400' : 'text-amber-400'}>
+                <span data-testid="dashboard-scope-state" className={scopeSet ? 'text-redlog-safe' : 'text-redlog-warn'}>
                   {!scopeSet
                     ? t('dashboard.scopeNotSet')
                     : t(excludeCount > 0 ? 'dashboard.targetsExcluding' : 'dashboard.targets', { count: scopeCount, excluded: excludeCount })}

@@ -611,7 +611,7 @@ function PickerTerminals(): JSX.Element | null {
   useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
   if (!hasPanes) return null
   // Each pane says it is not recorded in its own line; no second heading here.
-  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-redlog-warn/30 flex flex-col">
     <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
   </section>
 }

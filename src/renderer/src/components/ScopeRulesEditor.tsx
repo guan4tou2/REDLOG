@@ -136,7 +136,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     {all.length > 0 && <ul className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-0.5 font-mono text-xs">
       {shown.map(({ rule, kind }) => (
         <li key={`${kind}:${rule}`} data-testid="scope-rule" data-kind={kind} data-rule={rule} className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-          {kind === 'exclude' && <span aria-hidden="true" className="text-amber-300">!</span>}
+          {kind === 'exclude' && <span aria-hidden="true" className="text-redlog-warn">!</span>}
           <span title={rule} className={`min-w-0 overflow-hidden text-ellipsis ${kind === 'exclude' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{rule}</span>
           {kind === 'exclude' && <span className="font-sans text-redlog-text-faint">{t('targetsScope.exclude')}</span>}
           <IconButton label={t('common.removeItem', { item: rule })} disabled={busy} onClick={() => { void remove(rule, kind) }}

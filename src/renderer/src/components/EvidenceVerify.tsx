@@ -35,13 +35,13 @@ const VERDICT_KEY: Record<VerifyVerdict, string> = {
 // The anchor-mismatch string carries its own ⚠.
 const VERDICT_MARK: Record<VerifyVerdict, string> = { broken: '✗', 'anchor-mismatch': '', 'signatures-incomplete': '▲', intact: '✓' }
 const VERDICT_TEXT: Record<VerifyVerdict, string> = {
-  broken: 'text-red-400', 'anchor-mismatch': 'text-red-400', 'signatures-incomplete': 'text-amber-400', intact: 'text-emerald-400'
+  broken: 'text-redlog-danger', 'anchor-mismatch': 'text-redlog-danger', 'signatures-incomplete': 'text-redlog-warn', intact: 'text-redlog-safe'
 }
 
 const STATUS_CLASS: Record<string, string> = {
-  complete: 'bg-green-900/60 text-green-300',
-  partial: 'bg-yellow-900/60 text-yellow-300',
-  failed: 'bg-red-900/60 text-red-300'
+  complete: 'bg-redlog-safe/12 text-redlog-safe',
+  partial: 'bg-redlog-warn/12 text-redlog-warn',
+  failed: 'bg-redlog-danger/12 text-redlog-danger'
 }
 const statusLabel = (t: Translate, s: string): string => t(`settings.integrityStatus${s.charAt(0).toUpperCase() + s.slice(1)}`)
 
@@ -56,7 +56,7 @@ interface Finding {
   /** Said by the result's own lines in the disclosure, so not listed twice there. */
   inResult?: boolean
 }
-const TONE: Record<Finding['tone'], string> = { danger: 'text-red-400', warn: 'text-amber-400', neutral: 'text-redlog-text-dim' }
+const TONE: Record<Finding['tone'], string> = { danger: 'text-redlog-danger', warn: 'text-redlog-warn', neutral: 'text-redlog-text-dim' }
 
 interface Reading {
   record: VerifyRecord | null
@@ -156,28 +156,28 @@ function ResultDetail({ r, t }: { r: FullVerifyResult; t: Translate }): JSX.Elem
   return <ul data-testid="evidence-verify-detail" className="space-y-0.5 font-mono text-xs text-redlog-text-dim">
     {/* A broken walk counted signatures only up to the break. */}
     {r.ok && r.signedCount !== undefined && (
-      <li className={r.authentication !== 'verified' ? 'text-amber-400' : undefined}>
+      <li className={r.authentication !== 'verified' ? 'text-redlog-warn' : undefined}>
         {t('settings.integrityFullSignatures', { signed: n(r.signedCount), unchecked: n((r.unsignedCount ?? 0) + (r.noPubKeyCount ?? 0)) })}
       </li>
     )}
     {r.authentication === 'failed' && r.ok && <>
-      {r.authenticationReasons?.map((reason) => <li key={reason} className="break-all text-amber-400">{reason}</li>)}
-      {r.firstUncheckedEventId && <li className="break-all text-amber-400">{r.firstUncheckedEventId}</li>}
+      {r.authenticationReasons?.map((reason) => <li key={reason} className="break-all text-redlog-warn">{reason}</li>)}
+      {r.firstUncheckedEventId && <li className="break-all text-redlog-warn">{r.firstUncheckedEventId}</li>}
     </>}
-    {!r.ok && r.brokenAtEventId && <li className="break-all text-red-400">{t('settings.integrityFullBrokenAt')}: {r.brokenAtEventId}</li>}
+    {!r.ok && r.brokenAtEventId && <li className="break-all text-redlog-danger">{t('settings.integrityFullBrokenAt')}: {r.brokenAtEventId}</li>}
     {!r.ok && r.brokenReason && <li className="break-all">{t('settings.integrityFullReason')}: {r.brokenReason}</li>}
     {/* The walk compares with the latest anchor whatever its status. A failed
         one was never accepted by a calendar: its stored head may match, but
         it timestamps nothing, so "matches" would be a second green tick for
         an anchor that proves nothing. */}
     {anchored && verdict !== 'anchor-mismatch' && r.ok && r.anchorMatchesWalkedHead && (r.anchor as ChainAnchorInfo).status !== 'failed' && <li>{t('settings.integrityFullAnchorMatch')}</li>}
-    {anchored && verdict !== 'anchor-mismatch' && r.ok && (r.anchor as ChainAnchorInfo).status === 'failed' && <li className="text-amber-400">▲ {t('evidence.anchorNeverAccepted')}</li>}
+    {anchored && verdict !== 'anchor-mismatch' && r.ok && (r.anchor as ChainAnchorInfo).status === 'failed' && <li className="text-redlog-warn">▲ {t('evidence.anchorNeverAccepted')}</li>}
     {/* The line says "Anchor mismatch"; this is the sentence. */}
-    {verdict === 'anchor-mismatch' && <li className="text-red-400">{t('settings.integrityFullAnchorMismatch')}</li>}
-    {!anchored && r.ok && <li className="text-amber-400">{t('settings.integrityFullNoAnchor')}</li>}
+    {verdict === 'anchor-mismatch' && <li className="text-redlog-danger">{t('settings.integrityFullAnchorMismatch')}</li>}
+    {!anchored && r.ok && <li className="text-redlog-warn">{t('settings.integrityFullNoAnchor')}</li>}
     {r.currentHead && <li className="break-all">{t('evidence.walkedHead', { hash: r.currentHead })}</li>}
     {r.clockAnomalies && r.clockAnomalies.length > 0 && (
-      <li className="text-amber-400">{t('settings.integrityFullClockAnomalies', { n: String(r.clockAnomalies.length) })}</li>
+      <li className="text-redlog-warn">{t('settings.integrityFullClockAnomalies', { n: String(r.clockAnomalies.length) })}</li>
     )}
   </ul>
 }
@@ -201,7 +201,7 @@ function AnchorCard({ a, offline, t }: { a: ChainAnchorInfo; offline: boolean; t
           : upgradeOff ? 'evidence.receiptUpgradeOff' : 'evidence.receiptPending')
         return <span key={i}
           title={r.ok ? `${r.calendar} — ${r.upgradedBytes ?? r.receiptB64?.length ?? 0} B ${r.upgraded ? '(UPGRADED)' : upgradeOff ? `(${label})` : '(pending)'}` : `${r.calendar} — ${r.error}`}
-          className={`rounded px-1.5 py-0.5 font-mono text-xs ${upgradeOff ? 'bg-redlog-elevated text-redlog-text-dim' : r.upgraded ? 'bg-redlog-cyan/15 text-redlog-cyan' : r.ok ? 'bg-green-900/40 text-green-400' : 'bg-red-900/40 text-red-400'}`}>
+          className={`rounded px-1.5 py-0.5 font-mono text-xs ${upgradeOff ? 'bg-redlog-elevated text-redlog-text-dim' : r.upgraded ? 'bg-redlog-cyan/15 text-redlog-cyan' : r.ok ? 'bg-redlog-safe/12 text-redlog-safe' : 'bg-redlog-danger/12 text-redlog-danger'}`}>
           {calendarHost(r.calendar)} · {label}
         </span>
       })}

@@ -5,6 +5,16 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **One filter chip, one tab row and one search field across the app.** The
+  HTTP history's method and status buttons now have an edge before they are
+  chosen and say whether they are pressed; its toolbar is two rows, the page
+  heading and a filter strip, instead of one that wrapped. Loot, screenshots
+  and the filter bar draw the same chip, Evidence, Targets & Scope and the
+  activity page the same tabs, and their searches the same field. Status
+  colours are the app's own warn, safe and danger tokens, error text is danger
+  red rather than the brand red, and the terminal and session replay draw on
+  the app background in JetBrains Mono at 13px. Settings group headings and
+  page titles follow the standard's sizes. (#154)
 - **The Timeline of a large project shows its first rows in about a second.**
   Each page the Timeline shows asks which of its rows are held back from
   delivery, and the app answers on its main process. Two of the reads behind
