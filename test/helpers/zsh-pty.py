@@ -318,6 +318,57 @@ class Session:
         return "\n".join(lines)
 
     def step(self, spec):
+        if "exit" in spec:
+            # Type a line that ends the shell (`exit 3`) and wait for the
+            # process to go: there is no prompt to wait for. The output is the
+            # shell's own exit status, as a decimal string. `close` then finds
+            # nothing to do.
+            os.write(self.master, (spec["exit"] + "\n").encode("utf-8"))
+            deadline = time.monotonic() + self.timeout
+            while self.proc.poll() is None:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the shell did not end after " + spec["exit"])
+                ready, _, _ = select.select([self.master], [], [], 0.05)
+                if ready:
+                    try:
+                        chunk = os.read(self.master, 65536)
+                    except OSError:
+                        continue
+                    if chunk:
+                        self.transcript.append(chunk.decode("utf-8", "replace"))
+            return spec["exit"], str(self.proc.returncode)
+        if "hangup" in spec:
+            # Type a line that runs `sleep`, and once it is the foreground job
+            # close the terminal under it, as a closed window does: the shell
+            # gets SIGHUP with the command still running. The output is the
+            # shell's exit status, or "signal N".
+            os.write(self.master, (spec["hangup"] + "\n").encode("utf-8"))
+            deadline = time.monotonic() + self.timeout
+            shell_group = os.getpgid(self.proc.pid)
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("no foreground sleep after " + spec["hangup"])
+                foreground = os.tcgetpgrp(self.master)
+                if foreground > 0 and foreground != shell_group:
+                    observed = subprocess.run(
+                        ["ps", "-p", str(foreground), "-o", "comm="],
+                        capture_output=True, text=True, timeout=2,
+                    )
+                    if observed.returncode == 0 and os.path.basename(observed.stdout.strip()) == "sleep":
+                        break
+                ready, _, _ = select.select([self.master], [], [], 0.01)
+                if ready:
+                    chunk = os.read(self.master, 65536)
+                    if chunk:
+                        self.transcript.append(chunk.decode("utf-8", "replace"))
+            os.close(self.master)
+            end = time.monotonic() + self.timeout
+            while self.proc.poll() is None and time.monotonic() < end:
+                time.sleep(0.05)
+            if self.proc.poll() is None:
+                raise TimeoutError("the shell did not end when its terminal closed")
+            code = self.proc.returncode
+            return spec["hangup"], ("signal %d" % -code) if code < 0 else str(code)
         if "promptLevel" in spec:
             line = spec.get("line")
             typed = line + "\n" if line is not None else spec["raw"]

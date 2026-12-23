@@ -111,6 +111,12 @@ export type ZshCommand =
   | { sh: string }
   | { prompt: true }
   | { foreground: string }
+  /** Types the line (`exit 3`), waits for the shell to end, and answers with
+   *  its exit status as a decimal string. */
+  | { exit: string }
+  /** Types a line that runs `sleep`, closes the terminal under it, waits for
+   *  the shell to end. */
+  | { hangup: string }
 export interface ZshReport {
   ok: boolean
   steps: ZshStep[]
