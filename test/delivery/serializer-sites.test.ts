@@ -439,8 +439,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'Compares configuration patch paths by their JSON text.'
   },
   'src/renderer/src/components/Timeline.tsx': {
-    operator: 1, notEvents: 4,
-    why: 'The copy-JSON action puts the selected event, as JSON, on the operator\'s clipboard; the other sites are query and filter keys and the hidden-lane and collapsed-band lists in localStorage.'
+    operator: 1, notEvents: 2,
+    why: 'The copy-JSON action puts the selected event, as JSON, on the operator\'s clipboard; the other sites are query and filter keys. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts (#179).'
   },
   'src/renderer/src/components/TranscriptView.tsx': {
     operator: 1,
@@ -469,6 +469,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/renderer/src/lib/eventContent.ts': {
     internal: 2,
     why: 'Serializes two rows\' source content to test whether they recorded the same thing; the text is compared and dropped.'
+  },
+  'src/renderer/src/lib/timelineViewStore.ts': {
+    notEvents: 2,
+    why: 'The Timeline\'s hidden-lane and collapsed-band lists, saved per project in localStorage (#179 moved them out of Timeline.tsx).'
   },
   'src/renderer/src/lib/unrecordedAgentDismissals.ts': {
     notEvents: 1,

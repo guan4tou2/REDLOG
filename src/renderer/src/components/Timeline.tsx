@@ -37,7 +37,7 @@ import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
 import { formatDateTime, formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
-import { parseTimelineMode, type TimelineMode } from '../lib/timelineMode'
+import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
 import { nextSelection } from '../lib/timelineSelection'
 import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize, SINGLE_DOT_PX, MARK_HIT_PX, type TimelineCluster } from '../lib/timelineGeometry'
@@ -322,9 +322,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // working in. Persisted per project.
   // Default all bands collapsed; the per-project stored set (if any) is loaded
   // when the project id resolves, in the effect below.
-  const [collapsedBands, setCollapsedBands] = useState<Set<BandId>>(() => new Set(BANDS.map((b) => b.id)))
-  const bandsLoadedFor = useRef<string | null>(null)
-  const [hiddenLanes, setHiddenLanes] = useState<Set<LaneId>>(() => new Set())
+  // #179: these, the hidden lanes and the mode live in a store
+  // (lib/timelineViewStore.ts), loaded per project below.
+  const [viewStore] = useState(() => createTimelineViewStore(typeof localStorage === 'undefined' ? null : localStorage))
+  const { mode: timelineMode, hiddenLanes, collapsedBands } = useTimelineView(viewStore)
   const [showJson, setShowJson] = useState(false)
   // v0.9.3 U2: keyboard-shortcut cheatsheet modal. Every hotkey RedLog has
   // added since v0.6.90 was previously invisible unless a teammate told you.
@@ -378,25 +379,18 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Project state is keyed by project id. The `__global__` sentinel covers
   // first-run and test screens where no project is active.
   const [projectIdForKeys, setProjectIdForKeys] = useState<string | null>(null)
-  // Project-scoped band-collapse load (placed AFTER projectIdForKeys is
-  // declared — its dep array evaluates during render, so an earlier placement
-  // is a temporal-dead-zone crash the e2e caught).
+  // Project-scoped view load: mode, hidden lanes, collapsed bands (placed
+  // AFTER projectIdForKeys is declared — its dep array evaluates during
+  // render, so an earlier placement is a temporal-dead-zone crash the e2e
+  // caught). Once per project; every change after it is saved.
   useEffect(() => {
-    if (!projectIdForKeys) return
-    if (bandsLoadedFor.current === projectIdForKeys) return
-    bandsLoadedFor.current = projectIdForKeys
-    try {
-      const raw = localStorage.getItem(`redlog-timeline-collapsed-bands:${projectIdForKeys}`)
-      if (raw === null) { setCollapsedBands(new Set(BANDS.map((b) => b.id))); return }
-      const arr = JSON.parse(raw)
-      setCollapsedBands(new Set((Array.isArray(arr) ? arr : []).filter((b): b is BandId => BANDS.some((x) => x.id === b))))
-    } catch { setCollapsedBands(new Set(BANDS.map((b) => b.id))) }
-  }, [projectIdForKeys])
+    if (projectIdForKeys) viewStore.load(projectIdForKeys)
+  }, [projectIdForKeys, viewStore])
 
   // Spec 069 FR-008: "standard" is a single sequential list; "lanes" adds the
   // swim-lane track above it. Selection, zoom and hidden lanes live above this
-  // switch, so changing mode never discards them. Remembered per project.
-  const [timelineMode, setTimelineMode] = useState<TimelineMode>('standard')
+  // switch, so changing mode never discards them. Remembered per project, in
+  // the view store above.
   // v0.6.91 W1: the `/` box. Persisted per project; empty string means "no
   // filter". Declared here because the load effect below restores it.
   const [filterQuery, setFilterQuery] = useState('')
@@ -446,7 +440,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         if (stored !== null) apply(decode(stored))
       } catch { /* ignore */ }
     }
-    load('redlog-timeline-mode', parseTimelineMode, setTimelineMode)
     load('redlog-timeline-focus-anchor', (s) => s, (anchor) => { if (!filterQueryRef.current) setFocusAnchorId(anchor) })
     load('redlog-timeline-filter-query', (s) => s, (stored) => {
       if (queryTouchedRef.current) return
@@ -468,12 +461,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         setFilterQuery(stored)
       }).catch(() => { /* stays held: box empty, stored value kept */ })
     })
-    load('redlog-timeline-hidden-lanes', (s) => {
-      try {
-        const arr = JSON.parse(s)
-        return new Set((Array.isArray(arr) ? arr : []).filter((l): l is LaneId => LANES.includes(l as LaneId)))
-      } catch { return new Set<LaneId>() }
-    }, setHiddenLanes)
   }, [projectIdForKeys])
   const [verifyResult, setVerifyResult] = useState<FullVerifyResult | null>(() => getOpenVerification()?.result ?? null)
   const [verifyDismissed, setVerifyDismissed] = useState(false)
@@ -1172,18 +1159,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // v0.6.91 S4: persist zoom, hidden lanes, and selected-event id so a
   // Timeline reload lands the operator back where they were.
 
-  useEffect(() => {
-    // v0.6.99 A: hidden-lanes is per-project. An operator who solo'd "shell"
-    // for triage on Project A shouldn't carry that into Project B's fresh
-    // open. Zoom right below stays global — it's a UI density preference,
-    // not project state.
-    if (!projectIdForKeys) return
-    try {
-      localStorage.setItem(`redlog-timeline-mode:${projectIdForKeys}`, timelineMode)
-      localStorage.setItem(`redlog-timeline-hidden-lanes:${projectIdForKeys}`, JSON.stringify([...hiddenLanes]))
-      localStorage.setItem(`redlog-timeline-collapsed-bands:${projectIdForKeys}`, JSON.stringify([...collapsedBands]))
-    } catch { /* ignore */ }
-  }, [hiddenLanes, collapsedBands, timelineMode, projectIdForKeys])
+  // v0.6.99 A: mode, hidden lanes and bands are per-project (the view store
+  // saves them). An operator who solo'd "shell" for triage on Project A
+  // shouldn't carry that into Project B's fresh open. Zoom right below stays
+  // global — it's a UI density preference, not project state.
   // Set once the restore below has had its one attempt. Declared before the
   // save effect, which reads it.
   const initialFocusRestoreRef = useRef(false)
@@ -1647,37 +1626,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (h !== hScrollbarH) setHScrollbarH(h)
   })
 
-  const toggleBand = useCallback((band: BandId) => {
-    setCollapsedBands((prev) => {
-      const next = new Set(prev)
-      if (next.has(band)) next.delete(band); else next.add(band)
-      return next
-    })
-  }, [])
-
-  const toggleLane = useCallback((lane: LaneId) => {
-    setHiddenLanes((prev) => {
-      const next = new Set(prev)
-      if (next.has(lane)) next.delete(lane)
-      else if (next.size < LANES.length - 1) next.add(lane)
-      return next
-    })
-  }, [])
-
+  const toggleBand = viewStore.toggleBand
+  const toggleLane = viewStore.toggleLane
   // Alt/Option-click a lane chip: solo that lane (hide every other populated
   // lane). Alt-click again on the same solo'd lane: show all. Audit #4 —
   // reviewing an engagement typically starts with "show only shell", which
   // took 13 clicks before.
-  const soloLane = useCallback((lane: LaneId, populated: Set<LaneId>) => {
-    setHiddenLanes((prev) => {
-      const others = new Set<LaneId>()
-      for (const l of populated) if (l !== lane) others.add(l)
-      // If already solo'd (this lane is the ONLY visible one), toggle back
-      // to show all — otherwise apply the solo.
-      const isSolo = !prev.has(lane) && [...populated].every((l) => l === lane || prev.has(l))
-      return isSolo ? new Set() : others
-    })
-  }, [])
+  const soloLane = viewStore.soloLane
 
   // One keydown listener for the Timeline's global single-key surface. This
   // replaced four separate window listeners that each re-implemented the "am I
@@ -2092,7 +2047,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       onZoomIn={() => setZoom((z) => Math.min(maxZoom, z + 0.25))}
       onResetZoom={() => setZoom(1)}
       mode={timelineMode}
-      onModeChange={setTimelineMode}
+      onModeChange={viewStore.setMode}
       filterQuery={filterQuery}
       onFilterQueryChange={typeFilterQuery}
       searchInputRef={searchInputRef}
@@ -2447,7 +2402,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             start={timeStart}
             end={timeEnd}
             partial={hasMore}
-            onCollapse={() => setTimelineMode('standard')}
+            onCollapse={() => viewStore.setMode('standard')}
             t={t}
           />
         )}
