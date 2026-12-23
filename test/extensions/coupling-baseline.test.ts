@@ -97,7 +97,8 @@ const ROWS: Row[] = [
   {
     id: 'ai-tool-capture (agent-tailer + tailer-host)',
     modules: ['src/main/services/agent-tailer.ts', 'src/main/services/tailer-host.ts'],
-    importers: ['src/main/index.ts'],
+    // ipc/config.ts: the read-only AI source and session listings (#179).
+    importers: ['src/main/index.ts', 'src/main/ipc/config.ts'],
     primitives: [
       'src/main/services/tailer-host.ts imports getDB from src/core/db/index.ts',
       'src/main/services/tailer-host.ts imports ingestEvent from src/core/ingest.ts'

@@ -10,7 +10,6 @@ import { visibleWindowBounds } from './window-bounds'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
 import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
-import { exportableProfile, writeProfileFile } from '../core/profile-export'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
@@ -42,8 +41,6 @@ import { LootDetector, listLootRules } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
-import { readProfileFile } from '../core/profile-file'
-import type { ProfileImportResult } from '../core/profile-import'
 import { runScopeRecompute } from '../core/scope-recompute-run'
 import { invalidateObservationCount } from '../core/scope-observation-count'
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
@@ -64,7 +61,7 @@ import {
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
 import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { type PreflightCommand } from '../core/runtime-preflight'
-import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, uninstallHook } from '../core/hooks-manager'
+import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, refreshInstalledHooks, removeInstalledHooks } from '../core/hooks-manager'
 import { knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
@@ -74,7 +71,7 @@ import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
 import { configureConnectionMonitor, stopConnectionMonitor } from './services/connection-monitor'
 import { configurePowershellTranscript, stopPowershellTranscript } from './services/powershell-transcript'
-import { configureAgentTailer, stopAgentTailer, describeAgentSources } from './services/agent-tailer'
+import { configureAgentTailer, stopAgentTailer } from './services/agent-tailer'
 import { readHookConfig } from './services/hook-config'
 import { configureOpsecMonitor, startOpsecMonitor, stopOpsecMonitor, setVpnAdapters, OpsecStateDelta } from './services/opsec-state'
 import { initPlugins, listPlugins } from '../core/plugins'
@@ -83,7 +80,7 @@ import { watchExternalCommands } from '../core/interrupted-commands'
 import { LEGACY_API, type IngestEntrance } from '../core/ingest/stamp'
 import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
-import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
+import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
 import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
@@ -122,6 +119,7 @@ import { registerScopeIpc } from './ipc/scope'
 import { registerHooksIpc } from './ipc/hooks'
 import { registerRuntimeIpc } from './ipc/runtime'
 import { registerBrowserIpc } from './ipc/browser'
+import { registerConfigIpc } from './ipc/config'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1588,30 +1586,8 @@ app.whenReady().then(() => {
 
   // --- IP ---
   ipcMain.handle('ip:getStatus', () => alertRuntime.ipStatus())
-  ipcMain.handle('config:get', () => {
-    const dir = openProjectDir()
-    return dir ? loadConfig(dir) : null
-  })
-
-  // AI source metadata and shared hook exclusions. The folder picker itself
-  // does not grant capture permission.
-  ipcMain.handle('agents:sessions', () => listAgentSessions())
-  ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
-    const dir = openProjectDir()
-    const config = dir ? loadConfig(dir) : {}
-    if (roots === undefined) return describeAgentSources(config)
-    // Metadata-only preview of the unsaved form: directory existence is not permission.
-    if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
-    return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
-  })
-  // Settings and the capture card: the fields the page changed, each with the
-  // value it last saw (core/config-patch.ts). Validated here — the renderer is
-  // not trusted to send a well-formed patch.
-  ipcMain.handle('config:patch', (_e, patch: unknown) => configStore.patch(patch))
-  // The whole-object save. No renderer page uses it any more; the e2e suite
-  // sets its fixtures through it. Same validation, write and apply as a patch.
-  ipcMain.handle('config:save', (_e, newConfig: unknown, opts?: { expectProjectId?: string }) =>
-    configStore.saveWhole(newConfig, opts))
+  // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
+  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
   registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
@@ -1675,37 +1651,6 @@ app.whenReady().then(() => {
     startManagedHttpCapture,
     stopManagedHttpCapture: () => stopManagedHttpCapture(),
     managedProxyEndpoint
-  })
-
-  // --- Config Profile Export/Import ---
-  ipcMain.handle('config:exportProfile', async () => {
-    const project = projectRuntime.project()
-    if (!project) return null
-    const projectDir = getProjectPath(project)
-    const profile = exportableProfile(loadConfig(projectDir))
-    const result = await dialog.showSaveDialog(mainWindow!, {
-      defaultPath: `redlog-profile-${project.name.replace(/[^a-z0-9]/gi, '-')}.yaml`,
-      filters: [
-        { name: 'REDLOG Profile', extensions: ['yaml', 'yml'] },
-        { name: 'JSON', extensions: ['json'] }
-      ]
-    })
-    if (result.canceled || !result.filePath) return null
-    writeProfileFile(result.filePath, profile)
-    return result.filePath
-  })
-
-  ipcMain.handle('config:importProfile', async () => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
-      filters: [
-        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
-      ],
-      properties: ['openFile']
-    })
-    // Cancelling is its own answer. It used to share `null` with a file that
-    // could not be read, so the operator got no reason for either (#297).
-    if (result.canceled || !result.filePaths[0]) return { status: 'cancelled' } satisfies ProfileImportResult
-    return readProfileFile(result.filePaths[0])
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
