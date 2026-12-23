@@ -6,6 +6,7 @@ import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
 import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import { connectionPollMs } from '../../../../core/connection-table'
+import type { CaptureSourceInfo } from '../../../../preload/api-contract'
 
 /** Which health row speaks for an optional source. The health ids are the
  *  source names the capture runtime uses; the keys are the config's. */

@@ -362,8 +362,10 @@ describe('G6: the status bar scope chip leads to what it counts', () => {
     expect(screen.getByTestId('status-bar-scope').getAttribute('aria-label')).toBe('Scope observations')
   })
 
-  it('with none, still opens the scope rules in Settings', async () => {
+  it('with none and the rules set, says nothing (B6)', async () => {
     installBar(0)
-    expect(await clickChip('SCOPE SET')).toBe('settings/scope')
+    render(<I18nProvider><StatusBar /></I18nProvider>)
+    await screen.findByTestId('status-bar-ip-state')
+    await waitFor(() => expect(screen.queryByTestId('status-bar-scope')).toBeNull())
   })
 })

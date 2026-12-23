@@ -83,7 +83,7 @@ export default function ExternalCaptureGroup({ t, onOpenPlugins }: {
           so once in words beats teaching a chip that means "scope". */}
       <p className="text-xs text-redlog-text-faint">{t('settings.externalCaptureHint')}</p>
       {reading && <p role="status" className="text-xs text-redlog-text-faint">{t('common.loading')}</p>}
-      {errors.length > 0 && <div role="alert" className="text-xs text-red-400 space-y-1">
+      {errors.length > 0 && <div role="alert" className="text-xs text-redlog-danger space-y-1">
         <p>{t('settings.externalReadFailed')}</p>
         {errors.map((state, index) => <p key={index} className="break-words">{state.error}</p>)}
         <Button level="quiet" disabled={reading} onClick={read}>{t('common.retry')}</Button>

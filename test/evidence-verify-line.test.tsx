@@ -162,7 +162,7 @@ describe('emphasis', () => {
     mount()
     await waitFor(() => expect(line().textContent).toContain('▲ 1,201 not signature-checked'))
     fireEvent.click(toggle())
-    expect(within(details() as HTMLElement).getByText('Signatures: 0 verified, 1,201 not checked').className).toContain('amber')
+    expect(within(details() as HTMLElement).getByText('Signatures: 0 verified, 1,201 not checked').className).toContain('redlog-warn')
   })
 
   it('says on the line when no anchor was checked, and gives clock anomalies the caution treatment', async () => {
@@ -173,8 +173,8 @@ describe('emphasis', () => {
     expect(screen.getByTestId('evidence-verify-more').textContent).toBe('+1')
     fireEvent.click(toggle())
     const d = details() as HTMLElement
-    expect(within(d).getByText(/No anchor yet: only the rows were checked/).className).toContain('amber')
-    expect(within(d).getByText(/1 clock anomaly/).className).toContain('amber')
+    expect(within(d).getByText(/No anchor yet: only the rows were checked/).className).toContain('redlog-warn')
+    expect(within(d).getByText(/1 clock anomaly/).className).toContain('redlog-warn')
   })
 
   it('does not call an idle, fully anchored chain stale', async () => {

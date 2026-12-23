@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useSyncExternalStore } from 'react'
+import type { ExportRequest } from '../../../core/export-plan'
 
 // Who can export what, kept outside React so the shell's one export control
 // (docs/UIUX-STANDARD.md §10) can offer a view's own scope without the shell

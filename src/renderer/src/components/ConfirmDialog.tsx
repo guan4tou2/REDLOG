@@ -208,7 +208,7 @@ function ConfirmDialogInner({ state, close, t }: {
                 onChange={(e) => setTyped(e.target.value)}
                 autoComplete="off"
                 spellCheck={false}
-                className={`w-full px-2 py-1.5 bg-redlog-elevated border border-redlog-border rounded text-xs font-mono text-redlog-text focus:border-redlog-danger ${FIELD_FOCUS_RING}`}
+                className={`w-full px-2 py-1.5 bg-redlog-elevated border border-redlog-border rounded text-xs font-mono text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
               />
             </div>
           )}

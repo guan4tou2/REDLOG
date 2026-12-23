@@ -4,6 +4,7 @@
 // project when it is not.
 
 import { toast } from '../components/Toast'
+import type { ArtifactAddOutcome, ArtifactAddResponse } from '../../../preload/api-contract'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
