@@ -421,6 +421,8 @@ export interface RedLogAPI {
     anchorNow: () => Promise<ChainAnchorInfo | ChainSkipped | null>
     verify: () => Promise<{ ok: boolean; anchor: ChainAnchorInfo | null; currentHead: string | null; walked?: number; brokenAtEventId?: string | null; brokenReason?: string | null; clockAnomalies?: Array<{ eventId: string; reason: string }>; anchorMatchesWalkedHead?: boolean; signedCount?: number; unsignedCount?: number; noPubKeyCount?: number; authentication?: 'verified' | 'none' | 'failed'; authenticationReasons?: string[]; firstUncheckedEventId?: string | null }>
     upgrade: (id?: string) => Promise<ChainAnchorInfo | { upgraded: number; scanned: number } | ChainSkipped | null>
+    /** How far the running walk has got: rows walked of the chained rows there were when it started. */
+    onVerifyProgress: (cb: (p: { walked: number; total: number }) => void) => () => void
   }
   loot: {
     getCount: () => Promise<number>
@@ -604,6 +606,14 @@ export interface RedLogAPI {
     getActive: () => Promise<unknown[]>
     onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number }>) => void) => () => void
   }
+  storage: {
+    /** A4: the open project's disk by store, and what the large-file cleanup
+     *  would remove now. Null with no project open. */
+    breakdown: () => Promise<import('../core/retention').StorageBreakdown | null>
+    /** Remove the large sidecars no in-scope event points at, written no later
+     *  than `upTo` — the newest the page was showing. Events stay. */
+    cleanLarge: (upTo: number) => Promise<{ removed: number; freedBytes: number; failed: number }>
+  }
   capture: {
     health: () => Promise<CaptureHealthInfo | null>
     /** Delete the commands set aside with no project (#255) — only those
@@ -636,6 +646,9 @@ export interface RuntimePreflight {
    *  A Restricted policy stops `$PROFILE` loading, which is the one Windows
    *  failure that leaves the hook installed and the terminal silent. */
   powershell?: { shell: string; policy: string; blocksProfile: boolean } | null
+  /** #175: macOS Screen Recording, read without prompting. `unknown` on macOS
+   *  is not-determined (the first capture asks) and on Wayland the portal. */
+  screenRecording?: import('../core/capture-health').CapturePrerequisite
 }
 
 export interface CaptureSourceInfo {

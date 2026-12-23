@@ -255,6 +255,11 @@ const api: RedLogAPI = {
     anchors: () => ipcRenderer.invoke('chain:anchors'),
     anchorNow: () => ipcRenderer.invoke('chain:anchorNow'),
     verify: () => ipcRenderer.invoke('chain:verify'),
+    onVerifyProgress: (cb: (p: { walked: number; total: number }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, p: { walked: number; total: number }): void => cb(p)
+      ipcRenderer.on('chain:verifyProgress', handler)
+      return () => ipcRenderer.removeListener('chain:verifyProgress', handler)
+    },
     upgrade: (id?: string) => ipcRenderer.invoke('chain:upgrade', id)
   },
   loot: {
@@ -329,6 +334,10 @@ const api: RedLogAPI = {
     setEnabled: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:setEnabled', id, enabled),
     grant: (id: string) => ipcRenderer.invoke('plugins:grant', id),
     revoke: (id: string) => ipcRenderer.invoke('plugins:revoke', id)
+  },
+  storage: {
+    breakdown: () => ipcRenderer.invoke('storage:breakdown') as Promise<import('../core/retention').StorageBreakdown | null>,
+    cleanLarge: (upTo: number) => ipcRenderer.invoke('storage:cleanLarge', upTo) as Promise<{ removed: number; freedBytes: number; failed: number }>
   },
   capture: {
     health: () => ipcRenderer.invoke('capture:health'),
