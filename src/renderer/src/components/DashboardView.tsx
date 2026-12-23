@@ -13,7 +13,10 @@ import { appShortcuts } from '../lib/shortcuts'
 import { isMac } from '../lib/platform'
 import { toast } from './Toast'
 import { currentShortcutOrder } from '../hooks/useAppShortcuts'
-import { formatFreshness } from '../lib/time'
+import { formatFreshness, formatTime } from '../lib/time'
+import { eventTitle } from '../lib/eventTitle'
+import { isMarkerAmendment } from '../lib/markerFold'
+import type { RedLogEvent } from '../../../core/db/events'
 import { useAppCounts } from '../lib/useAppCounts'
 import { eventTileStatus } from '../lib/eventTileStatus'
 import { settingsTarget } from '../lib/navigation'
@@ -26,44 +29,59 @@ import { visibleInterval } from '../lib/visibleInterval'
 
 type HudTone = 'red' | 'amber' | 'cyan'
 
-const ANCHOR_KEY: Record<string, string> = {
-  complete: 'dashboard.anchor.complete', pending: 'dashboard.anchor.pending',
-  partial: 'dashboard.anchor.partial', failed: 'dashboard.anchor.failed'
-}
+/** How many of the newest markers the dashboard lists. */
+const RECENT_MARKERS = 3
 
-/** The project's recorded total and where it stands: how many rows are in the
- *  hash chain, how many are kept locally outside it, and the anchor's own
- *  state. A pending anchor is "submitted", never "anchored". Anything wrong
- *  (drift, a stale or failed anchor, a broken sample) rides underneath. */
-function RecordSummary({ chained, localOnly, lastAnchor, countsUnknown, anchorUnknown, sub, tone, onOpenActivity }: {
-  countsUnknown: boolean; anchorUnknown: boolean
-  chained: number; localOnly: number; lastAnchor: { createdAt: number; status: string } | null
+/** What the operator checks between commands (#136, UX-012): how much has been
+ *  recorded, the last few markers, and the way into the activity page. The
+ *  chain and anchor breakdown is the Evidence page's; here only what is wrong
+ *  with it rides underneath (drift, a stale or failed anchor, a broken sample,
+ *  an anchor list that could not be read). */
+function RecordSummary({ total, countsUnknown, markers, markersFailed, sub, tone, onOpenActivity, onOpenMarker }: {
+  total: number; countsUnknown: boolean
+  markers: RedLogEvent[] | null; markersFailed: boolean
   sub: string | undefined; tone: HudTone; onOpenActivity: () => void
+  onOpenMarker: (event: RedLogEvent) => void
 }): JSX.Element {
   const { t } = useI18n()
-  const anchor = anchorUnknown ? t('evidence.readFailed') : lastAnchor
-    ? t(ANCHOR_KEY[lastAnchor.status] ?? 'dashboard.anchor.unknown', { when: formatFreshness(lastAnchor.createdAt, t) })
-    : t('dashboard.anchor.none')
-  const note = tone === 'red' ? 'text-red-400' : 'text-amber-400'
+  const note = tone === 'red' ? 'text-redlog-danger' : 'text-redlog-warn'
   return (
     <div data-testid="dashboard-record-summary" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-3">
-            <span data-testid="dashboard-record-total" className="text-xl font-mono font-semibold tabular-nums text-redlog-text">{countsUnknown ? t('evidence.readFailed') : (chained + localOnly).toLocaleString()}</span>
-            <span className="text-sm text-redlog-text-dim">{t('dashboard.recordedEvents')}</span>
-          </div>
-          <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-redlog-text-dim">
-            <div><dt className="inline">{t('dashboard.chained')} </dt><dd className="inline font-mono text-redlog-text">{countsUnknown ? '—' : chained.toLocaleString()}</dd></div>
-            <div><dt className="inline">{t('dashboard.localOnly')} </dt><dd className="inline font-mono text-redlog-text">{countsUnknown ? '—' : localOnly.toLocaleString()}</dd></div>
-            <div><dt className="inline">{t('dashboard.anchorLabel')} </dt><dd data-testid="dashboard-anchor" className="inline font-mono text-redlog-text">{anchor}</dd></div>
-          </dl>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          <span data-testid="dashboard-record-total" className="text-xl font-mono font-semibold tabular-nums text-redlog-text">{countsUnknown ? t('evidence.readFailed') : total.toLocaleString()}</span>
+          <span className="text-sm text-redlog-text-dim">{t('dashboard.recordedEvents')}</span>
         </div>
         <Button data-testid="dashboard-open-activity" onClick={onOpenActivity}>{t('dashboard.openActivity')}</Button>
       </div>
       {sub && <p data-testid="dashboard-record-warning" className={`mt-3 text-xs ${note}`}>{sub}</p>}
+      <div data-testid="dashboard-recent-markers" className="mt-3 border-t border-redlog-border-subtle pt-3">
+        <p className="text-xs text-redlog-text-dim">{t('dashboard.recentMarkers')}</p>
+        {markersFailed
+          ? <p className="mt-1 text-xs text-redlog-warn">{t('evidence.readFailed')}</p>
+          : markers && markers.length === 0
+            ? <p className="mt-1 text-xs text-redlog-text-faint">{t('dashboard.noMarkers')}</p>
+            : (
+              <ul className="mt-1">
+                {(markers ?? []).map((m) => (
+                  <li key={m.id}>
+                    <Button level="quiet" size="compact" className="w-full justify-start gap-3" data-testid="dashboard-marker" onClick={() => onOpenMarker(m)}>
+                      <span className="shrink-0 font-mono tabular-nums text-redlog-text-faint">{formatTime(m.timestamp)}</span>
+                      <span className="min-w-0 truncate text-redlog-text" title={eventTitle(m, t)}>{eventTitle(m, t)}</span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+      </div>
     </div>
   )
+}
+
+/** A failed anchor read is a condition, said with the others under the total. */
+function withAnchorRead(status: { sub: string | undefined; tone: HudTone }, readFailed: string | undefined): { sub: string | undefined; tone: HudTone } {
+  if (!readFailed) return status
+  return { sub: status.sub ? `${status.sub} ${readFailed}` : readFailed, tone: status.tone === 'red' ? 'red' : 'amber' }
 }
 
 function SummaryRow({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {
@@ -161,7 +179,7 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
   )
 }
 
-export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v: string) => void; firstRun?: boolean; projectName: string }): JSX.Element {
+export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; firstRun?: boolean; projectName: string }): JSX.Element {
   const { eventCount, loggedCount, chainLen, countsUnknown, loading: countsLoading } = useAppCounts()
   const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -170,8 +188,11 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
   const { health: capture, status: captureStatus, lastOkAt, refresh: refreshCapture } = useCaptureHealthState()
   // v0.6.88 P2-B: dashboard shows most-recent anchor age so operators can spot
   // a stalled OTS submission at a glance (e.g. "last anchor: 3h ago" vs "26h ago").
-  const [anchorUnknown, setAnchorUnknown] = useState(true)
+  // Set only by a failed read: before the first answer there is nothing to say.
+  const [anchorUnknown, setAnchorUnknown] = useState(false)
   const [lastAnchor, setLastAnchor] = useState<{ createdAt: number; status: string } | null>(null)
+  const [markers, setMarkers] = useState<RedLogEvent[] | null>(null)
+  const [markersFailed, setMarkersFailed] = useState(false)
   const [localLoading, setLocalLoading] = useState(true)
   // Fixed since §5.3 — no state, no subscription. It was both when the
   // sidebar could be dragged.
@@ -206,11 +227,17 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
       setAnchorUnknown(false)
     }).catch(() => setAnchorUnknown(true))
     void loadAnchor()
+    // An amendment is its own row; the list names markers, not edits to them.
+    const loadMarkers = (): Promise<void> => window.redlog.events.queryPage({ agentType: 'marker', limit: RECENT_MARKERS * 3 }).then((page) => {
+      setMarkers(page.items.filter((e) => !isMarkerAmendment(e)).slice(0, RECENT_MARKERS))
+      setMarkersFailed(false)
+    }).catch(() => setMarkersFailed(true))
+    void loadMarkers()
     // The shared counts (eventCount, chainLen, scopeObservations) are refreshed
     // by useAppCounts's own onNew subscription. Capture health and the anchor
     // follow live batches at most once a second: per batch, a burst re-read
     // them a few times a second for a card nobody reads that fast.
-    const live = createThrottledRead({ read: () => { refreshCapture(); return loadAnchor() }, minIntervalMs: 1000 })
+    const live = createThrottledRead({ read: () => { refreshCapture(); return Promise.all([loadAnchor(), loadMarkers()]).then(() => undefined) }, minIntervalMs: 1000 })
     const unsub = window.redlog.events.onNewBatch(() => live.request())
     const stopAnchorTimer = visibleInterval(() => void loadAnchor(), 60_000)
     return () => { unsub(); live.dispose(); stopAnchorTimer() }
@@ -282,13 +309,6 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
 
       <section>
         <SectionLabel className="tracking-[0.15em] mb-3">
-          {t('dashboard.networkStatus')}
-        </SectionLabel>
-        <IPStatusCard />
-      </section>
-
-      <section>
-        <SectionLabel className="tracking-[0.15em] mb-3">
           {t('dashboard.sessionStats')}
         </SectionLabel>
         {/* No loot tile: the sidebar badge and the status bar already count
@@ -304,49 +324,60 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
             content was that there was nothing to say. A tile is for a number
             that moves. */}
         <RecordSummary
-          chained={eventCount}
-          localOnly={loggedCount}
-          lastAnchor={lastAnchor}
+          total={eventCount + loggedCount}
           countsUnknown={countsUnknown}
-          anchorUnknown={anchorUnknown}
+          markers={markers}
+          markersFailed={markersFailed}
           onOpenActivity={() => onNavigate('search')}
-          {...(countsUnknown ? { tone: 'amber' as const, sub: undefined } : eventTileStatus({
+          onOpenMarker={(m) => onOpenEvent?.(m.id, m.timestamp)}
+          {...(countsUnknown ? { tone: 'amber' as const, sub: undefined } : withAnchorRead(eventTileStatus({
             // The drift check compares the chain length with the *chained* count; the
-            // total shown above it is every recorded row (see RecordSummary).
+            // total shown above it is every recorded row.
             eventCount, chainLen, lastAnchor, sampleBroken: captureStatus === 'ok' ? capture?.lastSampleBroken : undefined, now: Date.now()
-          }, t))}
+          }, t), anchorUnknown ? t('dashboard.anchorReadFailed') : undefined))}
         />
       </section>
 
-      {(config || configFailed) && (
+      {/* Wide windows (#136): the record overview spans the page; the
+          network card and the project summary sit side by side under it
+          instead of each taking a full-width row of its own. */}
+      <div className="grid gap-[var(--section-gap)] lg:grid-cols-2 lg:items-start">
         <section>
           <SectionLabel className="tracking-[0.15em] mb-3">
-            {t('dashboard.engagement')}
+            {t('dashboard.networkStatus')}
           </SectionLabel>
-          <div className="rounded-lg bg-redlog-surface border border-redlog-border px-pad py-1 shadow-card">
-            {!config ? (
-              <div data-testid="dashboard-summary-failed" role="alert" className="flex flex-wrap items-center gap-3 py-2 text-xs text-red-400">
-                <span>{t('settings.loadFailedTitle')}</span>
-                <Button size="compact" onClick={loadConfig}>{t('common.retry')}</Button>
-              </div>
-            ) : (
-            <dl className="divide-y divide-redlog-border-subtle text-sm [overflow-wrap:anywhere]">
-              <SummaryRow label={t('dashboard.id')}><span className="font-mono text-redlog-text">{config.engagement?.id as string}</span></SummaryRow>
-              <SummaryRow label={t('dashboard.operator')}><span className="text-redlog-text">{config.operator?.name as string}</span>
-                {(config.operator?.id as string | undefined) ? <span className="ml-1.5 font-mono text-xs text-redlog-text-dim">({config.operator?.id as string})</span> : null}</SummaryRow>
-              <SummaryRow label={t('dashboard.scopeLabel')}>
-                <span data-testid="dashboard-scope-state" className={scopeSet ? 'text-emerald-400' : 'text-amber-400'}>
-                  {!scopeSet
-                    ? t('dashboard.scopeNotSet')
-                    : t(excludeCount > 0 ? 'dashboard.targetsExcluding' : 'dashboard.targets', { count: scopeCount, excluded: excludeCount })}
-                </span>
-                <Button size="compact" className="ml-3" data-testid="dashboard-view-scope" onClick={() => onNavigate('scope')}>{t('dashboard.viewScope')}</Button>
-              </SummaryRow>
-            </dl>
-            )}
-          </div>
+          <IPStatusCard />
         </section>
-      )}
+        {(config || configFailed) && (
+          <section>
+            <SectionLabel className="tracking-[0.15em] mb-3">
+              {t('dashboard.engagement')}
+            </SectionLabel>
+            <div className="rounded-lg bg-redlog-surface border border-redlog-border px-pad py-1 shadow-card">
+              {!config ? (
+                <div data-testid="dashboard-summary-failed" role="alert" className="flex flex-wrap items-center gap-3 py-2 text-xs text-red-400">
+                  <span>{t('settings.loadFailedTitle')}</span>
+                  <Button size="compact" onClick={loadConfig}>{t('common.retry')}</Button>
+                </div>
+              ) : (
+              <dl className="divide-y divide-redlog-border-subtle text-sm [overflow-wrap:anywhere]">
+                <SummaryRow label={t('dashboard.id')}><span className="font-mono text-redlog-text">{config.engagement?.id as string}</span></SummaryRow>
+                <SummaryRow label={t('dashboard.operator')}><span className="text-redlog-text">{config.operator?.name as string}</span>
+                  {(config.operator?.id as string | undefined) ? <span className="ml-1.5 font-mono text-xs text-redlog-text-dim">({config.operator?.id as string})</span> : null}</SummaryRow>
+                <SummaryRow label={t('dashboard.scopeLabel')}>
+                  <span data-testid="dashboard-scope-state" className={scopeSet ? 'text-emerald-400' : 'text-amber-400'}>
+                    {!scopeSet
+                      ? t('dashboard.scopeNotSet')
+                      : t(excludeCount > 0 ? 'dashboard.targetsExcluding' : 'dashboard.targets', { count: scopeCount, excluded: excludeCount })}
+                  </span>
+                  <Button size="compact" className="ml-3" data-testid="dashboard-view-scope" onClick={() => onNavigate('scope')}>{t('dashboard.viewScope')}</Button>
+                </SummaryRow>
+              </dl>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
 
       <details data-testid="dashboard-shortcuts" className="group">
         <summary className={`${FIELD_FOCUS_RING} cursor-pointer select-none text-xs text-redlog-text-dim hover:text-redlog-text`}>
