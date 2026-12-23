@@ -44,6 +44,14 @@ for full commit body + generated notes.
   red rather than the brand red, and the terminal and session replay draw on
   the app background in JetBrains Mono at 13px. Settings group headings and
   page titles follow the standard's sizes. (#154)
+- **An HTTP request can be copied as raw HTTP.** Beside "Copy as curl", the
+  HTTP detail has "Copy raw request": the request line, the headers in the
+  order recorded, a blank line and the body, with CRLF line ends, which is
+  what `sqlmap -r`, `ffuf -request` and a proxy's repeater read. An HTTP/2
+  capture is written as HTTP/1.1 with its `:authority` as `Host`, and
+  `Content-Length` is the length of the body given. A request whose headers
+  or body the capture cut short, a binary body and one over 1 MiB are refused
+  with the curl copy's reason, not copied in part. (#131)
 - **The Timeline of a large project shows its first rows in about a second.**
   Each page the Timeline shows asks which of its rows are held back from
   delivery, and the app answers on its main process. Two of the reads behind
