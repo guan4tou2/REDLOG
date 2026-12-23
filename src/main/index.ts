@@ -37,13 +37,13 @@ import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
 import { installCapturePrerequisites } from './services/capture-prerequisites'
 import { screenshotRequestFile } from './screenshot-protocol'
-import { LootDetector, listLootRules } from '../core/loot-detector'
+import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
 import { invalidateObservationCount } from '../core/scope-observation-count'
-import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
+import { resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
@@ -121,6 +121,7 @@ import { registerRuntimeIpc } from './ipc/runtime'
 import { registerBrowserIpc } from './ipc/browser'
 import { registerConfigIpc } from './ipc/config'
 import { registerCaptureIpc } from './ipc/capture'
+import { registerStatusIpc } from './ipc/status'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1585,8 +1586,13 @@ app.whenReady().then(() => {
   // --- Project management ---
   registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject })
 
-  // --- IP ---
-  ipcMain.handle('ip:getStatus', () => alertRuntime.ipStatus())
+  // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
+  registerStatusIpc(ipcMain, {
+    ipStatus: () => alertRuntime.ipStatus(),
+    activePivots: getActivePivots,
+    hasProject: () => !!projectRuntime.project(),
+    toggleRecording
+  })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
   registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
   registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore })
@@ -1621,20 +1627,13 @@ app.whenReady().then(() => {
       send(mainWindow, 'pivots:changed', p)
     }
   })
-  ipcMain.handle('pivots:getActive', () => getActivePivots())
 
   // --- Markers + Screenshots (extracted to ipc/markers.ts) ---
 
   // --- Scope (ipc/scope.ts, registered with config:patch above) ---
 
-  // §22: which nouns this engagement has the data for. Read-only, and the
-  // flags are monotonic, so a mature project costs no queries at all.
-  ipcMain.handle('visibility:signals', () => (projectRuntime.project() ? getVisibilitySignals() : null))
 
   // --- Evidence Chain + Clock (extracted to ipc/chain.ts) ---
-
-  // --- Loot ---
-  ipcMain.handle('loot:rules', () => listLootRules())
 
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
@@ -1670,9 +1669,6 @@ app.whenReady().then(() => {
   // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
   registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
 
-  // --- Recording ---
-  ipcMain.handle('recording:get', () => !eventBus.paused)
-  ipcMain.handle('recording:toggle', () => toggleRecording())
   eventBus.on('recording', (recording: boolean, source?: string) => {
     send(mainWindow, 'recording:changed', recording)
     send(overlayWindow, 'recording:changed', recording)
