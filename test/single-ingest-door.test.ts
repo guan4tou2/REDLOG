@@ -76,7 +76,10 @@ const DIRECT_INSERT: Record<string, number> = {
 
   'src/core/update-anchor.ts': 0,
 
-  'src/main/index.ts': 9,
+  'src/main/index.ts': 8,
+
+  // The browser_launched row (#179 moved it from index.ts).
+  'src/main/ipc/browser.ts': 1,
 
   // The hook install / removal audit row (#179 moved it from index.ts).
   'src/main/ipc/hooks.ts': 1,
@@ -103,7 +106,9 @@ const HAND_PUBLISH: Record<string, number> = {
 
   'src/core/update-anchor.ts': 0,
 
-  'src/main/index.ts': 7,
+  'src/main/index.ts': 6,
+
+  'src/main/ipc/browser.ts': 1,
 
   'src/main/ipc/hooks.ts': 1,
 

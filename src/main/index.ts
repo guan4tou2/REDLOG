@@ -28,8 +28,8 @@ import { insertEvent, queryEvents, queryEventById, type RedLogEvent } from '../c
 import { pivotsMayChange, type LastPivotAnswer } from './pivot-refresh'
 import { readActivePivots, type ActivePivot } from './active-pivots'
 import { inflightMarkerDirectory, reapInflightMarkers } from '../core/inflight-marker'
-import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from './services/cdp-connector'
-import { isVerifyNonce, verifyUrl, clientLabel } from '../core/http-verify'
+import { stopCdpMonitor } from './services/cdp-connector'
+import { clientLabel } from '../core/http-verify'
 import { httpVerificationState, type HttpVerificationContext, type HttpVerificationEvidence } from '../core/http-verification-evidence'
 import { HttpVerificationHistory } from './services/http-verification-history'
 import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcuts'
@@ -59,7 +59,7 @@ import { ProjectQueryService } from './services/query-service'
 import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from './services/query-protocol'
 import {
   killAllTerminals, detachTerminalRecordings, resumeTerminalRecordings, setTerminalWindow, configureTerminal, configureTerminalProxy, recoverOrphanSessions, discoverShells,
-  getCastPosition, listTerminals, countProxiedTerminals
+  getCastPosition, listTerminals
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
 import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
@@ -86,11 +86,10 @@ import { setTailerContributionSink, type TailerLike } from '../core/plugins/tail
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, listAgentSessions, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
-import { settleLaunch } from './services/browser-first-response'
+import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
-import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
-import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
+import { managedHttpProxy, type ManagedProxyStatus } from './services/managed-http-proxy'
+import { managedProxyUrl, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
 import { whoHoldsPort, reclaimOrphanProxy, recordProxyOwner, orphanDepsFor, proxyOwnerFile } from './services/port-holder'
 import { detectLink, linkForDisplay, type NetworkLink } from './services/network-info'
 import { setUpdaterAirgap, setUpdateImpactProvider, setUpdateOutcome, restoreUnfinishedUpdate } from './services/updater'
@@ -122,6 +121,7 @@ import { registerAppIpc } from './ipc/app'
 import { registerScopeIpc } from './ipc/scope'
 import { registerHooksIpc } from './ipc/hooks'
 import { registerRuntimeIpc } from './ipc/runtime'
+import { registerBrowserIpc } from './ipc/browser'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1661,118 +1661,21 @@ app.whenReady().then(() => {
 
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
-  // --- Proxied browser ---
-  ipcMain.handle('httpCapture:status', httpCaptureStatus)
-  ipcMain.handle('httpCapture:start', () => {
-    const status = startManagedHttpCapture()
-    const state = (status as { state?: string }).state
-    debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
-    // mitmdump was found, so a "not installed" the dashboard still holds from
-    // an earlier probe is wrong now: read the hooks again (#97).
-    if (state !== 'unavailable') { invalidateHooksCache(); invalidateHooksDetectCache() }
-    return status
+  // --- Proxied browser and CDP (ipc/browser.ts) ---
+  registerBrowserIpc(ipcMain, ipcCtx, {
+    currentProject: () => projectRuntime.current(),
+    isCurrent: (open) => projectRuntime.isCurrent(open),
+    openProjectDir,
+    appliedBrowserConfig: () => {
+      const open = projectRuntime.current()
+      const applied = configApplier.applied()
+      return open && applied && applied.generation === open.generation ? { browser: applied.input.config.browser } : null
+    },
+    httpCaptureStatus,
+    startManagedHttpCapture,
+    stopManagedHttpCapture: () => stopManagedHttpCapture(),
+    managedProxyEndpoint
   })
-  // The panes opened while routing was on keep a proxy URL in their
-  // environment, which no longer answers. Say how many, so the operator is
-  // told to reopen them rather than left to a pane where every request fails.
-  ipcMain.handle('httpCapture:stop', () => {
-    const result = { ...stopManagedHttpCapture(), staleTerminals: countProxiedTerminals() }
-    debugLog('httpCapture', 'stop', `staleTerminals=${result.staleTerminals}`)
-    return result
-  })
-  ipcMain.handle('browser:detect', () => detectBrowser())
-  ipcMain.handle('browser:status', () => ({ running: isBrowserRunning() }))
-  ipcMain.handle('browser:launch', () => launchCaptureBrowser())
-  // #220: load the verification page in the capture browser — a new tab if
-  // it is already open, which a second launch would refuse.
-  ipcMain.handle('httpCapture:verifyInBrowser', async (_e, nonce: unknown) => {
-    if (!isVerifyNonce(nonce)) return { ok: false, error: 'invalid verification nonce' }
-    const url = verifyUrl('http', nonce)
-    if (isBrowserRunning()) {
-      return (await openBrowserTab(url)) ? { ok: true } : { ok: false, error: 'Could not open a tab in the RedLog browser' }
-    }
-    return launchCaptureBrowser(url)
-  })
-  async function launchCaptureBrowser(startUrl?: string): Promise<{ ok: boolean; error?: string }> {
-    const open = projectRuntime.current()
-    const projectDir = openProjectDir()
-    if (!projectDir || !open) return { ok: false, error: 'No project open' }
-    // Not with the defaults' proxy settings: they may route around the
-    // operator's own upstream proxy.
-    let cfg: RedLogConfig
-    try { cfg = loadConfig(projectDir) } catch (e) { return { ok: false, error: (e as Error).message } }
-    const browserCfg = { ...DEFAULT_BROWSER, ...(cfg.browser ?? {}), ...(startUrl ? { startUrl } : {}) }
-    // Through RedLog's own proxy the browser trusts that proxy's CA by its key,
-    // so HTTPS works without a root certificate in the OS trust store.
-    let trustSpki: string | null = null
-    if (isManagedProxy(browserCfg.proxy, managedProxyEndpoint(cfg))) {
-      const proxy = await startManagedHttpCapture()
-      if (proxy.state !== 'running') {
-        return { ok: false, error: proxy.error || 'HTTP capture proxy is not running' }
-      }
-      browserCfg.proxy = proxy.url ?? browserCfg.proxy
-      trustSpki = proxy.caPath ? readCaSpki(proxy.caPath) : null
-    }
-    // The proxy start can outlast the project that asked: a browser launched
-    // now would carry this project's profile into the next one.
-    if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-    const result = launchBrowser(browserCfg, projectDir, { trustSpki })
-    if (!result.ok) return result
-
-    // #109: started is not readable. The browser's first answer on the pipe
-    // says whether RedLog can read it; one that ends first never was a launch.
-    const pipe = browserPipe()
-    const settled = await settleLaunch(result, pipe, { onExit: onBrowserExit })
-    if (!settled.ok) return settled
-    // The wait can be seconds long: a project opened meanwhile must not get
-    // this launch's record or its monitor.
-    if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-
-    // Read the browser over its pipe so every navigation lands in the
-    // timeline as an http_navigation event, and its console as browser rows.
-    // Only one that answered: a monitor on a silent pipe would disagree with
-    // the record below.
-    if (settled.transport === 'pipe') configureCdpMonitor({ identity: open, enabled: true, pipe })
-    const event = insertEvent('system', {
-      subtype: 'browser_launched',
-      binary: settled.binary,
-      proxy: browserCfg.proxy || null,
-      // #99/#109: how RedLog reads this browser, as the browser answered. A
-      // pipe that never answers (Chrome and Edge on the operator's own profile)
-      // is 'none' with reason 'no_answer'; `cdpPort: 0` is 'none' with 'disabled'.
-      cdpTransport: settled.transport,
-      ...(settled.product ? { cdpProduct: settled.product } : {}),
-      ...(settled.transport === 'none' ? { cdpReason: settled.reason } : {}),
-      isolatedProfile: browserCfg.isolateProfile,
-      pid: settled.pid
-    }, open)
-    if (event) eventBus.publish(event)
-    return settled
-  }
-  ipcMain.handle('browser:stop', () => { stopCdpMonitor(); return { stopped: stopBrowser() } })
-  // However the browser ends -- the button here, or the operator closing the
-  // window, which is the ordinary way -- the same two things must happen:
-  // stop polling a port that no longer answers, and tell the renderer, which
-  // otherwise read `browser:status` once on mount and never again.
-  onBrowserExit(() => {
-    stopCdpMonitor()
-    send(mainWindow, 'browser:exited')
-  })
-
-  // --- CDP ---
-  // The mark form reads a Chrome the operator started with a debugging port
-  // only on the port the project's settings name, read on every call: 0 keeps
-  // RedLog off any port it did not open, and a changed port applies without
-  // a press of "Test connection" first. Taken from the config applied to the
-  // open project, not the file. No project open, no port.
-  function configuredCdpPort(): number {
-    const open = projectRuntime.current()
-    const applied = configApplier.applied()
-    if (!open || !applied || applied.generation !== open.generation) return 0
-    return { ...DEFAULT_BROWSER, ...(applied.input.config.browser ?? {}) }.cdpPort
-  }
-  ipcMain.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
-  ipcMain.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
 
   // --- Config Profile Export/Import ---
   ipcMain.handle('config:exportProfile', async () => {
