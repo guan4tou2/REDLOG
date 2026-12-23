@@ -105,8 +105,6 @@
   "app.closeFinishedWithError": "The project closed, but cleanup reported an error",
   "app.closeProject": "Back to project list",
   "app.closeSaveFailed": "A settings change could not be saved to this project, so it was not closed. Check the settings and try again.",
-  "app.evidenceFile": "Add evidence file… (or drop files on the window)",
-  "app.evidenceShot": "Screenshot (RedLog steps aside for the capture)",
   "app.mark": "+ Mark",
   "artifacts.add": "Add evidence file…",
   "artifacts.added": "Added {{name}} as evidence",

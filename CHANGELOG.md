@@ -5,6 +5,11 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The title bar is the project, export and the capture browser.** The
+  screenshot, add-file and marker buttons moved off it, so it stays one row at
+  the 800px window floor. Each keeps its shortcut and a command palette entry
+  (Add marker is new there), and screenshots and files keep a button on their
+  own page.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
