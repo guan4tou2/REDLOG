@@ -683,6 +683,15 @@ _redlog_trace_command() {
 _redlog_debug_trap() {
   local rc=${1:-0}
   local _redlog_bash32_debug=$_REDLOG_BASH32
+  # Bash 3.2, for the exit path: is the command about to run `exit`? Behind
+  # another tool's trap this function runs before every command; alone, the
+  # trap string notes it (see `_redlog_trap_plan`).
+  if [[ -n "$_REDLOG_BASH32" ]]; then
+    case "$BASH_COMMAND" in
+      _redlog_exit_*) ;;
+      *) if _redlog_names_exit "$BASH_COMMAND"; then _REDLOG_SEEN_EXIT=1; else _REDLOG_SEEN_EXIT=0; fi ;;
+    esac
+  fi
   _redlog_trace_command
   return "$rc"
 }
@@ -789,7 +798,21 @@ _redlog_trap_plan() {
       # The prompt command is the last field because it can hold anything;
       # `-`, not `:-`, and no other expansion of it: under the operator's
       # `set -u` an unset PROMPT_COMMAND is an error at every command.
-      _REDLOG_TRAP_NEXT='case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}:${_REDLOG_PROMPT_LOST:+lost}:${PROMPT_COMMAND-}" in
+      #
+      # The first `case` is for the exit path (`_redlog_exit_close_command`):
+      # whether the command about to run is `exit`. Bash 3.2 cannot ask that
+      # inside its EXIT trap, so it is noted here, before every command and
+      # also while disarmed, because `sleep 30; exit` reaches `exit` disarmed.
+      # The words are the ones `_redlog_names_exit` knows; they are spelled out
+      # again because a function call here is a simple command, and that
+      # replaces PIPESTATUS (above).
+      _REDLOG_TRAP_NEXT='case "$BASH_COMMAND" in
+        _redlog_exit_*) ;;
+        exit|exit\ *|logout|logout\ *|"builtin exit"|"builtin exit "*|"builtin logout"|"builtin logout "*|"command exit"|"command exit "*|"command logout"|"command logout "*)
+          case "$((_REDLOG_SEEN_EXIT = 1))" in esac ;;
+        *) case "$((_REDLOG_SEEN_EXIT = 0))" in esac ;;
+      esac
+      case "${_REDLOG_TRAP_ARMED:-}:${_REDLOG_LAST_CMD:+set}:${_REDLOG_SKIP:+set}:${_REDLOG_PROMPT_LOST:+lost}:${PROMPT_COMMAND-}" in
         1:set:::*_redlog_prompt_command*|1:set:set::*_redlog_prompt_command*|1::set:*_redlog_prompt_command*) ;;
         1:*)
           _redlog_debug_pipeline=("${PIPESTATUS[@]}") _redlog_debug_last=$_
@@ -1086,6 +1109,16 @@ _redlog_wrap_prompt_command
 # running, and then `$BASH_COMMAND` is still that command, so nothing is sent.
 # Inside a trap `$BASH_COMMAND` is the last command run outside it.
 #
+# Not on bash 3.2, the bash macOS ships: there `$BASH_COMMAND` inside the EXIT
+# trap is the trap's own command (measured, 3.2.57: it read `_redlog_exit_note
+# "$?"`'s neighbours, never `exit 3`), so every typed `exit` stayed unfinished.
+# `$?` is right there too. So on 3.2 the DEBUG trap notes, before each command,
+# whether it is `exit` (`_REDLOG_SEEN_EXIT`), and `_redlog_exit_note` takes that
+# before the rest of the trap, the operator's own body included, runs commands
+# of its own. A terminal closed under `sleep 30; exit` leaves it 0: `sleep 30`
+# was the last command the trap saw. Bash 4 has not been measured either way;
+# if it reads like 3.2 there, its `exit` rows stay unfinished, as before.
+#
 # It also disarms the DEBUG trap, so nothing later in the trap starts a command
 # of its own. That has to be the first command and not `_redlog_exit_close_command`:
 # the trap fires before each command of the string, and the guard in
@@ -1099,8 +1132,19 @@ _redlog_wrap_prompt_command
 _redlog_exit_note() {
   _REDLOG_TRAP_ARMED=
   _REDLOG_EXIT_STATUS=$1
+  _REDLOG_EXIT_TYPED=${_REDLOG_SEEN_EXIT:-0}
   case $- in *e*) return 0 ;; esac
   return "$1"
+}
+
+# `exit`, `logout`, and either behind `builtin` or `command`. The bash 3.2
+# trap string in `_redlog_trap_plan` spells the same words out; change both.
+_redlog_names_exit() {
+  case "$1" in
+    exit|exit\ *|logout|logout\ *|"builtin exit"|"builtin exit "*|"builtin logout"|"builtin logout "*|\
+    "command exit"|"command exit "*|"command logout"|"command logout "*) return 0 ;;
+  esac
+  return 1
 }
 
 _redlog_exit_close_command() {
@@ -1108,11 +1152,11 @@ _redlog_exit_close_command() {
      && "$_REDLOG_EXIT_STATUS" != *[!0-9]* ]] || return 0
   # A `( exit 5 )` or `$( exit 5 )` is a subshell ending, not this shell.
   (( BASH_SUBSHELL == 0 )) || return 0
-  case "$BASH_COMMAND" in
-    exit|exit\ *|logout|logout\ *|"builtin exit"|"builtin exit "*|"builtin logout"|"builtin logout "*|\
-    "command exit"|"command exit "*|"command logout"|"command logout "*) ;;
-    *) return 0 ;;
-  esac
+  if [[ -n "$_REDLOG_BASH32" ]]; then
+    [[ "${_REDLOG_EXIT_TYPED:-}" == 1 ]] || return 0
+  else
+    _redlog_names_exit "$BASH_COMMAND" || return 0
+  fi
   # Nothing printed, however the line left the descriptors; the shell is going.
   _redlog_send_command_end "$_REDLOG_EXIT_STATUS" >/dev/null 2>&1
   _REDLOG_LAST_CMD=""
