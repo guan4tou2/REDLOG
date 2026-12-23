@@ -165,6 +165,15 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
 //                                  a `tool_use_id` index (db/index.ts: deliberately none on this tier)
 //   chain head       events        `rowid`
 //
+// The four statements that name an operation's own index say so with
+// `INDEXED BY`. Repeating the partial index's terms makes the index usable; it
+// does not make the planner take it, and with `rowid <= ?` beside them it took
+// the `agent_type` index instead and evaluated `json_extract` on every row of
+// that type. Measured on a 198,000-row project (108,000 HTTP rows, 90,000
+// chained), for the 200 rows of one Timeline page: 886 ms for the HTTP flow
+// read and 329 ms for the command read, on the main process, per page shown
+// (docs/records/2026-12-23/PERF-19-BUNDLE-PLAN-SINGLE-PASS.md §5).
+//
 // A statement above that is not keyed by an id reads more rows than it keeps:
 // the closure filters what it returns by `operationKey`, so the rows of an
 // operation are exactly the ones `operationKey` groups together and not the
@@ -186,8 +195,8 @@ function chunks<T>(list: readonly T[]): T[][] {
 function closureLookup(basis: ExportSnapshot): ClosureLookup {
   const db = getReadonlyDB()
   const max: Record<Tier, number> = { chained: basis.chainedMaxRowId, logged: basis.loggedMaxRowId }
-  const read = (tier: Tier, where: string, params: unknown[]): JudgingRow[] => {
-    const rows = db.prepare(`SELECT *, rowid AS _row FROM ${TABLE[tier]} WHERE rowid <= ? AND ${where}`)
+  const read = (tier: Tier, where: string, params: unknown[], index?: string): JudgingRow[] => {
+    const rows = db.prepare(`SELECT *, rowid AS _row FROM ${TABLE[tier]}${index ? ` INDEXED BY ${index}` : ''} WHERE rowid <= ? AND ${where}`)
       .all(max[tier], ...params) as Array<Record<string, unknown>>
     return rows.map((row) => judgingRow(rowToEvent({ ...row, tier })))
   }
@@ -205,20 +214,20 @@ function closureLookup(basis: ExportSnapshot): ClosureLookup {
       const out: JudgingRow[] = []
       for (const chunk of chunks(refs.commandIds)) {
         const list = marks(chunk)
-        out.push(...read('chained', `agent_type = 'shell' AND json_extract(data, '$.command_id') IS NOT NULL AND json_extract(data, '$.command_id') IN (${list})`, chunk))
+        out.push(...read('chained', `agent_type = 'shell' AND json_extract(data, '$.command_id') IS NOT NULL AND json_extract(data, '$.command_id') IN (${list})`, chunk, 'idx_events_shell_command'))
         out.push(...read('logged', `agent_type = 'shell' AND json_extract(data, '$.command_id') IN (${list})`, chunk))
       }
       for (const chunk of chunks(refs.flowIds)) {
         const list = marks(chunk)
         // The two lists repeat the partial indexes' own terms (db/index.ts), or
         // SQLite does not use them.
-        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_request_start', 'http_response') AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
-        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_response_chunk', 'ws_message', 'websocket_end', 'http_error', 'tcp_message', 'tcp_end') AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
+        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_request_start', 'http_response') AND json_extract(data, '$.flow_id') IN (${list})`, chunk, 'idx_events_logged_http_flow'))
+        out.push(...read('logged', `agent_type = 'scanner' AND subtype IN ('http_response_chunk', 'ws_message', 'websocket_end', 'http_error', 'tcp_message', 'tcp_end') AND json_extract(data, '$.flow_id') IN (${list})`, chunk, 'idx_events_logged_stream_flows'))
         out.push(...read('chained', `agent_type = 'scanner' AND json_extract(data, '$.flow_id') IN (${list})`, chunk))
       }
       for (const chunk of chunks(refs.toolUseIds)) {
         const list = marks(chunk)
-        out.push(...read('chained', `json_extract(data, '$.tool_use_id') IS NOT NULL AND json_extract(data, '$.tool_use_id') IN (${list})`, chunk))
+        out.push(...read('chained', `json_extract(data, '$.tool_use_id') IS NOT NULL AND json_extract(data, '$.tool_use_id') IN (${list})`, chunk, 'idx_events_tool_use'))
         out.push(...read('logged', `agent_type = 'agent' AND json_extract(data, '$.tool_use_id') IN (${list})`, chunk))
       }
       return out

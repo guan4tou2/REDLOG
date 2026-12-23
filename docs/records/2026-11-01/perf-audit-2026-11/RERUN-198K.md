@@ -99,9 +99,11 @@ Copy-Item -Recurse $P C:\perf\copy
 node $D\run.mjs bench-export-plan.ts -- C:\perf\copy ndjson
 node $D\run.mjs bench-export-plan.ts -- C:\perf\copy bundle
 node $D\run.mjs bench-snapshot-pages.ts -- C:\perf\copy
+node $D\run.mjs bench-first-page.ts -- C:\perf\copy
+node $D\run.mjs bench-delivery-status.ts -- C:\perf\copy
 ```
 
-各印一行 JSON，請把那三行傳回。
+前三道各印一行 JSON。後兩道是 2026-12-23 加的：`bench-first-page.ts` 印一行（Timeline 最先發出的幾個查詢，各跑三次），`bench-delivery-status.ts` 先印整個交付狀態查詢的三次耗時，再每道 SQL 一行（耗時、列數、查詢計畫）。請把輸出都傳回。
 
 ## 5. 傳回什麼
 
