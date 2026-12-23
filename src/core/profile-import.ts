@@ -15,10 +15,19 @@
 // No old-shape shims (v0): the file is read as the current contract, and a
 // field of the wrong type is a named validation error rather than a guess.
 //
+// A Burp Suite or Caido scope file is read too (#175, core/scope-import): it
+// carries no `version`, so it cannot be mistaken for a profile, and what it
+// says becomes the same two lists. `source` then says where they came from
+// and what did not come across.
+//
 // Pure, and free of fs/yaml, because the renderer imports it too.
+
+import { readForeignScope, type ScopeFormat } from './scope-import'
 
 export interface ImportedProfile {
   scope: { targets: string[]; excludeTargets: string[] }
+  /** Set when the file was a proxy's scope, not a RedLog profile. */
+  source?: { format: ScopeFormat; skipped: string[]; narrowed: number }
 }
 
 export type ProfileFailure =
@@ -34,6 +43,10 @@ export type ProfileFailure =
   | { code: 'unknown'; fields: string[] }
   /** the file parsed and holds neither list */
   | { code: 'empty' }
+  /** a Burp or Caido scope, none of whose rules has a RedLog spelling */
+  | { code: 'unconvertible'; format: ScopeFormat; skipped: string[] }
+  /** a Caido export with several scope presets */
+  | { code: 'presets'; count: number }
 
 /** What `config:importProfile` answers. Cancelling the picker and failing to
  *  import are different outcomes: only the second wants an explanation. */
@@ -75,6 +88,14 @@ const unknownKeys = (obj: Record<string, unknown> | undefined, known: string[], 
 
 /** Validate parsed file contents into the one resolved profile. */
 export function resolveProfile(data: unknown): { ok: true; profile: ImportedProfile } | { ok: false; failure: ProfileFailure } {
+  if (!isRecord(data) || data.version === undefined) {
+    const foreign = readForeignScope(data)
+    if (foreign) {
+      if (!foreign.ok) return { ok: false, failure: foreign.failure }
+      const { format, targets, excludeTargets, skipped, narrowed } = foreign.scope
+      return { ok: true, profile: { scope: { targets, excludeTargets }, source: { format, skipped, narrowed } } }
+    }
+  }
   if (!isRecord(data)) return { ok: false, failure: { code: 'shape', field: '(file)', expected: 'object' } }
 
   if (data.version !== 1) {
@@ -111,7 +132,7 @@ export function resolveProfile(data: unknown): { ok: true; profile: ImportedProf
 export function profileToInitialConfig(profile: ImportedProfile): {
   scope: ImportedProfile['scope'] & { scopeFile: null; personalDomains: string[] }
 } {
-  return { scope: { ...profile.scope, scopeFile: null, personalDomains: [] } }
+  return { scope: { targets: profile.scope.targets, excludeTargets: profile.scope.excludeTargets, scopeFile: null, personalDomains: [] } }
 }
 
 export type AppliedKey = 'project.appliedScope' | 'project.appliedExcluded'

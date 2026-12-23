@@ -656,7 +656,7 @@ test.describe.serial('timeline-standard-mode: timeline standard / swim-lane mode
 // effect. The low-frequency view controls (session dividers, timezone) moved
 // behind one "More" control so the row is scannable instead of a flat wall of
 // chips. This checks they are reachable there, not lost. The auditor view left
-// the menu in spec 038: "Chained only" is a FilterBar chip every view applies.
+// the menu in spec 038: "Hash chain only" is a FilterBar chip every view applies.
 
 
 test.describe.serial('timeline-toolbar-overflow: timeline toolbar overflow', () => {
@@ -683,7 +683,7 @@ test.describe.serial('timeline-toolbar-overflow: timeline toolbar overflow', () 
     // chosen in Settings ▸ General; the tier is the FilterBar chip (SC-007).
     await expect(page.locator('[data-testid="timeline-tz-select"]')).toHaveCount(0)
     await expect(page.locator('[data-testid="timeline-auditor-view-chip"]')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /Chained only/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Hash chain only/ })).toBeVisible()
     // Toggling through the menu persists to localStorage.
     const before = await page.evaluate(() => localStorage.getItem('redlog-timeline-session-dividers'))
     await boundaries().click()

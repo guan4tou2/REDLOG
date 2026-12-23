@@ -92,7 +92,9 @@ test.describe.serial('profile import on the create-project card (#297)', () => {
 
   /** Press Create with this name; resolves on the project's dashboard. */
   async function createProject(name: string): Promise<Cfg> {
-    await page.getByRole('dialog').locator('input').fill(name)
+    // The name field by its label: the card has other inputs, and once a
+    // project exists it also offers to inherit that project's scope (#175).
+    await page.getByRole('dialog').getByRole('textbox', { name: /^(Project name|專案名稱)/ }).fill(name)
     await page.getByRole('button', { name: CREATE }).click()
     await page.waitForSelector('[data-testid="view-root"]', { timeout: 15_000 })
     return config()

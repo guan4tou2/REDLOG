@@ -19,13 +19,16 @@ const ev = (id: string, agentType: string, data: Record<string, unknown>, timest
 const t = (k: string, v?: Record<string, unknown>): string => (v ? `${k} ${JSON.stringify(v)}` : k)
 
 function drawLog(events: RedLogEvent[], extra: Partial<Parameters<typeof TimelineEventLog>[0]> = {}): void {
+  // TierBadge reads its words from the provider; the log itself takes `t`.
   render(
-    <TimelineEventLog
-      events={events} selectedId={null} detailOpen={false} pluginTypes={[]} showOperator={false}
-      operatorLabel={(id) => id} titleOf={(e) => String(e.data?.command ?? e.id)} amendSuffix={() => ''}
-      amendCountOf={() => undefined} onSelect={vi.fn()} onOpen={vi.fn()} t={t}
-      {...extra}
-    />
+    <I18nProvider>
+      <TimelineEventLog
+        events={events} selectedId={null} detailOpen={false} pluginTypes={[]} showOperator={false}
+        operatorLabel={(id) => id} titleOf={(e) => String(e.data?.command ?? e.id)} amendSuffix={() => ''}
+        amendCountOf={() => undefined} onSelect={vi.fn()} onOpen={vi.fn()} t={t}
+        {...extra}
+      />
+    </I18nProvider>
   )
 }
 

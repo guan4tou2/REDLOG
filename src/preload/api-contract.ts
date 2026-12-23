@@ -230,6 +230,8 @@ export interface RedLogAPI {
     list: () => Promise<ProjectMeta[]>
     /** Read-only scope answer per project id; a scope that could not be read is `unknown`, not `unset`. */
     scopeSummaries: () => Promise<Record<string, ProjectScopeSummary>>
+    /** #175: what a new project may take from the one opened last. */
+    inheritableScope: () => Promise<{ projectName: string; excludeTargets: string[]; personalDomains: string[] } | null>
     /** The directory new projects are created in. */
     root: () => Promise<string>
     availableBytes: () => Promise<number | null>
