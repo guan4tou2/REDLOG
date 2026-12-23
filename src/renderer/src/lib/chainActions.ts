@@ -2,6 +2,7 @@ import { toast } from '../components/Toast'
 import { runMutation } from './mutation'
 import { raiseIssue, clearIssue } from './issues'
 import { setLastVerifyResult, setVerifyInFlight, verifyInFlight, type FullVerifyResult as CachedFullVerifyResult } from './verifyResultCache'
+import type { ChainAnchorInfo } from '../../../preload/api-contract'
 
 // The two acts that answer an integrity fault, with the toast and the issue
 // each result implies.

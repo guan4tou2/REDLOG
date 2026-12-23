@@ -16,7 +16,7 @@ import { installTimelineBridge, makeEvent, page, type TimelineBridge } from './h
 const T0 = 1_700_000_000_000
 afterEach(() => { cleanup(); setLastVerifyResult(null) })
 
-const brokenSegment = (): Element | null => document.querySelector('.bg-red-500\\/5.border-red-500\\/30')
+const brokenSegment = (): Element | null => document.querySelector('.bg-redlog-danger\\/5.border-redlog-danger\\/30')
 const brokenBadge = (): Element | null => document.querySelector('[title*="full-chain verify broke here"], [aria-label*="full-chain verify broke here"]')
 
 describe.each(['standard', 'lanes'] as const)('Timeline broken chain (%s mode)', (mode) => {

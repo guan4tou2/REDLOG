@@ -1,12 +1,13 @@
-/// <reference path="../renderer/src/env.d.ts" />
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RedLogEvent } from '../core/db/events'
 import type { ArtifactAddResponse } from '../core/artifacts'
 import type { EventNote } from '../core/db/event-notes'
 import type { HudPrefs } from '../core/hud-prefs'
+import type { ExportRequest } from '../core/export-plan'
+import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 
 // Single source of truth: the bridge is typed against the RedLogAPI contract
-// declared in the renderer's env.d.ts. Before this, env.d.ts was a hand-copied
+// in ./api-contract. Before this, the renderer's env.d.ts was a hand-copied
 // mirror of this object and drifted (a method added here but not there, or a
 // signature that disagreed, went unnoticed — the renderer just saw `any`).
 // Now `tsc` checks this literal against the contract, so the two cannot
@@ -229,7 +230,9 @@ const api: RedLogAPI = {
       ipcRenderer.on('screenshot:shortcutResult', handler)
       return () => ipcRenderer.removeListener('screenshot:shortcutResult', handler)
     },
-    deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath)
+    deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath),
+    /** A2: store the system clipboard's image as a screenshot of this project. */
+    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>
     // v0.6.98 B: `read` IPC dropped. v0.6.97 B moved every renderer call site
     // onto the `redlog-screenshot://` custom protocol (streamed direct from
     // disk, no base64 round-trip). Nothing in-tree references screenshot.read

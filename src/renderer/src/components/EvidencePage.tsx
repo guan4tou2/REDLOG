@@ -6,6 +6,7 @@ import { useReadState, type ReadState } from '../lib/readState'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { addArtifactsWithFeedback } from '../lib/addArtifacts'
+import { usePasteScreenshot } from '../lib/pasteScreenshot'
 import type { ExportDelivery } from '../../../core/export-delivery'
 
 // The Evidence page's body, under the header that holds verification: what the
@@ -52,6 +53,9 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
 }): JSX.Element {
   const { t } = useI18n()
   useDisplayZone()
+  // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
+  const pasteRoot = useRef<HTMLDivElement>(null)
+  usePasteScreenshot(pasteRoot, t)
   const files = useReadState(() => window.redlog.events.count({ filter: { agentType: 'file_transfer' } }))
   const shots = useReadState(() => window.redlog.events.count({ filter: { agentType: 'screenshot' } }))
   const marks = useReadState(() => window.redlog.events.count({ filter: { agentType: 'marker' } }))
@@ -77,7 +81,7 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
     return () => { window.removeEventListener(EXPORT_DONE_EVENT, rereadRecent); unsub(); if (timer.current) clearTimeout(timer.current) }
   }, [rereadFiles, rereadShots, rereadMarks, rereadRecent])
 
-  return <div data-testid="evidence-page" className={`h-full min-h-0 overflow-auto px-pad py-3 ${SCROLL_GUTTER}`}>
+  return <div ref={pasteRoot} data-testid="evidence-page" className={`h-full min-h-0 overflow-auto px-pad py-3 ${SCROLL_GUTTER}`}>
     <div className="space-y-4 text-sm text-redlog-text-dim">
       <section data-testid="evidence-count-line" aria-label={t('sidebar.evidence')} className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

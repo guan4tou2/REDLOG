@@ -19,7 +19,7 @@ const EXEMPT: Array<{ file: string; line: string; reason: string }> = [
   { file: 'components/ExportMenu.tsx', line: 'fixed inset-0 z-[90]', reason: 'only the dimmed backdrop; the dialog is centred and at most 82vh tall, so it stays below the strip' },
   { file: 'components/ConfirmDialog.tsx', line: 'fixed inset-0 z-[200]', reason: 'a short dialog centred in the window' },
   { file: 'components/CommandPalette.tsx', line: 'fixed inset-0 z-[150]', reason: 'starts 12vh down, already below the 40px strip at the 500px window floor, and is centred' },
-  { file: 'components/TimelineHelpModal.tsx', line: 'fixed inset-0 z-50', reason: 'starts 96px down (pt-24), below the strip' }
+  { file: 'components/ShortcutsHelpModal.tsx', line: 'fixed inset-0 z-50', reason: 'starts 96px down (pt-24), below the strip' }
 ]
 
 function fullWindowLines(): Array<{ file: string; text: string }> {
@@ -54,7 +54,9 @@ describe('window buttons: nothing full-window ignores the strip', () => {
     // 144 CSS px is 129.6 px on screen at the default zoom: less than three Windows buttons need.
     expect(app).not.toMatch(/\b(?:pr|mr)-36\b/)
     expect(app).toContain('pr-caption')
-    expect(app).toContain('mr-caption')
+    // `mr-caption` reserved the strip for the project button in the old
+    // two-row narrow layout, where it ran to the window buttons. The strip is
+    // one row now (B5): the right-hand group reserves through `pr-caption`.
     expect(app).toContain('pl-caption')
   })
 

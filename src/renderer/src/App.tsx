@@ -1,8 +1,7 @@
 import type { ContentAnchor } from '../../core/content-contract'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './components/Button'
-import { useNarrowViewport } from './hooks/useNarrowViewport'
+import { Button, TITLEBAR_CONTROL } from './components/Button'
 import { ControlBoundary } from './components/ControlBoundary'
 import Sidebar from './components/Sidebar'
 import { Wordmark } from './components/Wordmark'
@@ -19,6 +18,7 @@ import { LootPanel } from './components/LootPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
+import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
 import { ExportMenu } from './components/ExportMenu'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
@@ -50,10 +50,9 @@ import { FilterProvider } from './lib/FilterContext'
 import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
 import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
-import { addArtifactsWithFeedback, addDroppedWithFeedback } from './lib/addArtifacts'
-import { captureScreenshotWithFeedback } from './lib/captureScreenshot'
-import { QUICK_SHOT_ACCELERATOR, formatAccelerator } from './lib/shortcuts'
-import { Camera, FilePlus } from 'lucide-react'
+import { addDroppedWithFeedback } from './lib/addArtifacts'
+import { toggleRecordingWithFeedback } from './lib/recordingToggle'
+import { ScopeBurstBar } from './components/ScopeBurstBar'
 import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
 import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
@@ -134,14 +133,19 @@ export default function App(): JSX.Element {
   const displayZone=useDisplayZone()
   useEffect(()=>{
     const open=(event:Event):void=>{setContentAnchor((event as CustomEvent<ContentAnchor>).detail);setShowMarker(true)}
+    // The palette's "Add marker" (B5): the same dialog, with nothing preselected.
+    const plain=():void=>{setContentAnchor(undefined);setShowMarker(true)}
     window.addEventListener('redlog:mark-content',open)
-    return ()=>window.removeEventListener('redlog:mark-content',open)
+    window.addEventListener('redlog:open-marker',plain)
+    return ()=>{window.removeEventListener('redlog:mark-content',open);window.removeEventListener('redlog:open-marker',plain)}
   },[])
   // Feeds the export menu's "N events · about X" line. Refreshed on view
   // changes rather than per event — the preview exists to catch "I meant the
   // slice, not all 28,000", and that answer does not move by one.
   const [exportableCount, setExportableCount] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((v) => !v), [])
   const [recordingOn, setRecordingOn] = useState<boolean | null>(null)
   const [markerAtTs, setMarkerAtTs] = useState<number | undefined>(undefined)
   const [markerHeldFrame, setMarkerHeldFrame] = useState<string | undefined>(undefined)
@@ -149,7 +153,6 @@ export default function App(): JSX.Element {
   // The Settings page a link asked for; see lib/navigation.ts.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
   const { t } = useI18n()
-  const narrow = useNarrowViewport()
   // Installed here rather than in main.tsx: the toast needs `t` and this
   // component's ToastContainer. The overlay has no toast surface, so there an
   // unhandled rejection stays a devtools log.
@@ -217,6 +220,20 @@ export default function App(): JSX.Element {
   const openInTimelineRef = useRef(openInTimeline)
   useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
   const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
+  // The title bar's project button and the scope question's "switch project".
+  const closeProject = async (): Promise<void> => {
+    if (!project) return
+    // Asked before anything is written or stopped: the dialog has to
+    // be cancellable without having already flushed settings to a
+    // project the operator is staying in. See lib/leaveProject.ts
+    // for what closing actually costs.
+    if (!(await confirmLeaveProject(t, { projectName: project.name }))) return
+    // Pending settings go to THIS project before it closes (#223).
+    // Closing first let the flush arrive with no project open, where
+    // it was refused and nothing said so. A failed save keeps the
+    // project open, with the change still on screen to retry.
+    await leaveProject(t, () => flushSync(() => setProject(null)))
+  }
 
   // A link inside the page on screen to another page (Targets → Activity, a
   // page's link to a Settings page, the status bar): the way back is kept, as
@@ -383,7 +400,7 @@ export default function App(): JSX.Element {
   // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
-  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump)
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump, toggleShortcuts)
 
   if (restoring) {
     return (
@@ -446,12 +463,18 @@ export default function App(): JSX.Element {
           {t('artifacts.dropHere')}
         </div>
       )}
-      {/* Narrow windows keep project navigation and evidence actions on
-          separate rows. Leave overlays unclipped and OS caption controls free. */}
+      {/* One row at every width (B5): the project name truncates first, and
+          the two controls on the right keep their size. Leave overlays
+          unclipped and OS caption controls free. */}
       <div
-        className={`flex items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap ${narrow ? 'flex-wrap min-h-10 py-1' : 'h-10'}`}
+        data-testid="titlebar"
+        data-recording={recordingOn === null ? 'unknown' : recordingOn ? 'on' : 'paused'}
+        className="relative flex h-10 items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
+        {/* A1: a pause is on the strip the eye returns to, not only in the
+            status bar: a 2px warn line along its top edge. */}
+        {recordingOn === false && <span aria-hidden="true" data-testid="titlebar-paused-line" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-redlog-warn" />}
         <div className="flex items-center gap-2 shrink-0 pl-caption">
           {/* Title-bar size is small, so the ring collapses to a solid dot
               (§4). Single wordmark — the old image + plain-text pair is gone. */}
@@ -463,21 +486,10 @@ export default function App(): JSX.Element {
             and this one closes a project. */}
         <ControlBoundary name={t('app.closeProject')}>
           <button
-            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${narrow ? 'flex-1 mr-caption' : 'ml-2'}`}
+            className={`${TITLEBAR_CONTROL} min-w-0 ml-2 bg-redlog-elevated/50 border-redlog-border font-semibold text-redlog-text hover:bg-redlog-elevated`}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             data-testid="titlebar-leave-project"
-            onClick={async () => {
-              // Asked before anything is written or stopped: the dialog has to
-              // be cancellable without having already flushed settings to a
-              // project the operator is staying in. See lib/leaveProject.ts
-              // for what closing actually costs.
-              if (!(await confirmLeaveProject(t, { projectName: project.name }))) return
-              // Pending settings go to THIS project before it closes (#223).
-              // Closing first let the flush arrive with no project open, where
-              // it was refused and nothing said so. A failed save keeps the
-              // project open, with the change still on screen to retry.
-              await leaveProject(t, () => flushSync(() => setProject(null)))
-            }}
+            onClick={() => { void closeProject() }}
             title={t('app.closeProject')}
           >
             <span className="text-xs shrink-0">&#9664;</span>
@@ -486,17 +498,26 @@ export default function App(): JSX.Element {
             <span className="truncate" title={project.name}>{project.name}</span>
           </button>
         </ControlBoundary>
+        {recordingOn === false && (
+          <div data-testid="titlebar-paused" className="flex shrink-0 items-center gap-2 text-xs text-redlog-warn" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+            <span>{t('statusBar.paused')}</span>
+            <Button level="secondary" size="compact" data-testid="titlebar-resume" onClick={() => { void toggleRecordingWithFeedback(t) }}>{t('titlebar.resume')}</Button>
+          </div>
+        )}
         {/* The outer net. Anything unforeseen in this strip costs the strip,
             not the window: the title bar sits outside the view's ErrorBoundary
             (below), so until now a throw here unmounted the app root and left
             a black window -- with the shortcuts still working and nothing on
             screen to say what had happened. */}
-        <div className={`flex gap-2 ${narrow ? 'w-full flex-wrap justify-end pr-caption' : 'ml-auto shrink-0 pr-caption'}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <div className="flex gap-2 ml-auto shrink-0 pr-caption" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <ControlBoundary name={t('control.titlebar')}>
-            {/* Each of the two stateful controls gets its own barrier, so one
-                failing leaves the other four working. These are the two that
-                hold hooks and talk to main, which is the class of failure that
-                reaches a boundary at all; the three below are inline markup. */}
+            {/* B5: the project name, export and the capture browser, nothing
+                else, so the strip is one row at the 800px window floor. The
+                evidence verbs are a shortcut and a palette action each
+                (⌘⇧M marker, the quick-shot key, ⌘K) and a button on their own
+                page (Evidence ▸ add file, Screenshots ▸ capture). Each stateful
+                control gets its own barrier, so one failing leaves the other
+                working. */}
             {/* §10: one export control, in the shell rather than six places.
                 Its scope is an option, not a location. */}
             <ControlBoundary name={t('export.title')}>
@@ -505,41 +526,11 @@ export default function App(): JSX.Element {
             <ControlBoundary name={t('browser.launch')}>
               <LaunchBrowserButton onNavigate={link} />
             </ControlBoundary>
-            {/* The evidence verbs sit together (UI/UX audit F8): screenshot and
-                add-file used to be reachable only from ⌘K. */}
-            <button
-              type="button"
-              data-testid="titlebar-screenshot"
-              onClick={() => { void captureScreenshotWithFeedback(t) }}
-              aria-label={t('app.evidenceShot')}
-              title={`${t('app.evidenceShot')} · ${formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)}`}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
-            >
-              <Camera size={14} strokeWidth={1.75} aria-hidden />
-            </button>
-            <button
-              type="button"
-              data-testid="titlebar-add-file"
-              onClick={() => { void addArtifactsWithFeedback(t, openInTimelineNow) }}
-              aria-label={t('app.evidenceFile')}
-              title={t('app.evidenceFile')}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
-            >
-              <FilePlus size={14} strokeWidth={1.75} aria-hidden />
-            </button>
-            <button
-              onClick={() => setShowMarker(true)}
-              /* A command button, so it carries the brand accent rather than a
-                 raw red the palette has no token for (§1: brand red fills a verb
-                 you can press; danger red reports a state). */
-              className={`${TITLEBAR_CONTROL} bg-redlog-accent/10 text-redlog-accent border-redlog-accent/25 hover:bg-redlog-accent/20`}
-              title={isMac ? '⌘⇧M' : 'Ctrl+Shift+M'}
-            >
-              {t('app.mark')}
-            </button>
           </ControlBoundary>
         </div>
       </div>
+
+      <ScopeBurstBar key={project.id} projectName={project.name} recording={recordingOn} onSwitchProject={() => { void closeProject() }} />
 
       {/* Spec 036: re-checked each time a project opens (key), since an
           operator may have edited their profile while the picker was up. */}
@@ -597,6 +588,7 @@ export default function App(): JSX.Element {
         recording={recordingOn}
         onProjectClosed={() => setProject(null)}
       />
+      <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />
       <ToastContainer />
       <ConfirmDialogContainer />
     </div>
@@ -611,7 +603,7 @@ function PickerTerminals(): JSX.Element | null {
   useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
   if (!hasPanes) return null
   // Each pane says it is not recorded in its own line; no second heading here.
-  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-redlog-warn/30 flex flex-col">
     <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
   </section>
 }

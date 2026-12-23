@@ -118,10 +118,10 @@ export function toastDeferred(
 }
 
 const TYPE_STYLES: Record<ToastType, string> = {
-  success: 'border-emerald-500/30 bg-emerald-950/80 text-emerald-300',
-  error: 'border-redlog-danger/40 bg-red-950/85 text-red-200',
+  success: 'border-redlog-safe/40 bg-redlog-surface text-redlog-safe',
+  error: 'border-redlog-danger/40 bg-redlog-surface text-redlog-text',
   info: 'border-redlog-border bg-redlog-surface/95 text-redlog-text',
-  warning: 'border-amber-500/30 bg-amber-950/80 text-amber-300'
+  warning: 'border-redlog-warn/40 bg-redlog-surface text-redlog-warn'
 }
 
 // All four from one set: two Lucide icons beside two Unicode marks would be two

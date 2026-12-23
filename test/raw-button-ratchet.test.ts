@@ -33,10 +33,15 @@ const ROOT = path.join(__dirname, '..')
 // 2026-12-01: the Activity Reader's two step buttons became IconButtons: 198 -> 196.
 // 2026-12-22, issue #129: the Loot retry and load-older buttons, the transcript's unseen pill and the swim-lane
 // collapse became Buttons, and the two close X's became IconButtons. Baseline set to the measured count: 196 -> 181.
-const RAW_BUTTON_BASELINE = 181
+// 2026-12-23, issue #154: the HTTP history's method and status buttons, the loot and screenshot chips and the
+// filter bar's toggles became FilterChip, and the three page tab rows one TabBar; both files own their raw
+// <button> as Button.tsx does. 181 -> 168.
+const RAW_BUTTON_BASELINE = 168
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
-  'src/renderer/src/components/IconButton.tsx'
+  'src/renderer/src/components/IconButton.tsx',
+  'src/renderer/src/components/FilterChip.tsx',
+  'src/renderer/src/components/TabBar.tsx'
 ])
 
 function count(re: RegExp): number {

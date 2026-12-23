@@ -11,6 +11,10 @@ import { CopyButton } from './CopyButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
 import { commandStreamText, useCommandStream } from '../lib/lateOutput'
+import { ansiClass, parseAnsi, viewLines } from '../lib/contentView'
+
+/** A display option's pressed state, as the first-run route choice draws it. */
+const PRESSED = 'aria-pressed:border-redlog-accent aria-pressed:bg-redlog-accent/10'
 
 const STREAM_STATUS_KEY = {
   running: 'timeline.detail.lateRunning',
@@ -18,6 +22,35 @@ const STREAM_STATUS_KEY = {
   incomplete: 'timeline.detail.lateTruncated',
   preview: 'content.streamPreview'
 } as const
+
+/** `text` with each literal occurrence of `needle` marked. */
+function Highlighted({ text, needle, markClass }: { text: string; needle: string; markClass?: string }): JSX.Element {
+  if (!needle) return <span className={markClass}>{safeDisplay(text)}</span>
+  const parts: JSX.Element[] = []
+  let at = 0
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
+    if (i > at) parts.push(<span key={`t${at}`} className={markClass}>{safeDisplay(text.slice(at, i))}</span>)
+    parts.push(<mark key={`m${i}`} className={`bg-redlog-accent/25 text-redlog-text ${markClass ?? ''}`.trim()}>{safeDisplay(needle)}</mark>)
+    at = i + needle.length
+  }
+  if (at < text.length) parts.push(<span key={`t${at}`} className={markClass}>{safeDisplay(text.slice(at))}</span>)
+  return <>{parts}</>
+}
+
+/** The section drawn line by line, for the reader's display options (A3). */
+function LineView({ text, needle, grep, numbers, ansi }: { text: string; needle: string; grep: boolean; numbers: boolean; ansi: boolean }): JSX.Element {
+  const lines = viewLines(text, grep ? needle : undefined, ansi)
+  const width = String(lines.at(-1)?.n ?? 1).length
+  return <>{lines.map((line) => (
+    <div key={line.n} data-line={line.n} className="flex min-w-0">
+      {/* Not part of what is selected or copied from the page. */}
+      {numbers && <span aria-hidden="true" className="mr-3 shrink-0 select-none text-right tabular-nums text-redlog-text-faint" style={{ minWidth: `${width}ch` }}>{line.n}</span>}
+      <span className="min-w-0 flex-1">{ansi
+        ? parseAnsi(line.text).map((run, i) => <Highlighted key={i} text={run.text} needle={needle} markClass={ansiClass(run) || undefined} />)
+        : <Highlighted text={line.text} needle={needle} />}{line.text === '' ? '\u00a0' : null}</span>
+    </div>
+  ))}</>
+}
 
 /** The field owns its byte position; switching sources cannot reuse a cursor. */
 function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFind, expanded = false, onMark, fragment, emptyKey = 'content.empty' }: { descriptor: ContentDescriptor; onReload: () => void; initialOffset?: number; initialFind?: string; expanded?: boolean; onMark: () => void; fragment?: ContentAnchor
@@ -39,6 +72,13 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
   const [selection,setSelection]=useState<{start:number;end:number}|null>(null)
   const [delivery,setDelivery]=useState<'copy'|'save'|null>(null)
   const [deliveryError,setDeliveryError]=useState<string|null>(null)
+  // Display options (A3). Off by default: the plain view is the recorded text
+  // as stored, and the only one a selection can be marked on.
+  const [grep,setGrep]=useState(false)
+  const [numbers,setNumbers]=useState(false)
+  const [ansi,setAnsi]=useState(false)
+  const shaped=(grep&&needle!=='')||numbers||ansi
+  useEffect(()=>{if(shaped)setSelection(null)},[shaped])
   const deliver=async(action:'copy'|'save'):Promise<void>=>{
     if(!descriptor.ref||delivery)return
     setDelivery(action);setDeliveryError(null)
@@ -59,6 +99,8 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
     // longer map onto the stored bytes. Refuse to mark rather than write byte
     // offsets that would be wrong — copy and save still hand back the original.
     if (window && hasUnsafeText(window.text)) return
+    // A transformed view (grep, numbers, colour) is not the stored text.
+    if (shaped) { setSelection(null); return }
     const selected=globalThis.window.getSelection(),root=pre.current
     if(!selected||!root||!window||selected.isCollapsed||!selected.rangeCount){setSelection(null);return}
     const range=selected.getRangeAt(0)
@@ -146,7 +188,7 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
   const highlightAt=span?span[0]:literalAt
   const highlightLength=span?span[1]:literalAt>=0?needle.length:0
   const state = contentState(unavailable ? { ...descriptor, status: unavailable } : descriptor)
-  if (!descriptor.ref) return <p role="status" data-content-state={state} className="text-xs text-amber-300">{t(descriptor.status === 'not-captured' && emptyKey !== 'content.empty' ? emptyKey : `content.status.${descriptor.status}`)}</p>
+  if (!descriptor.ref) return <p role="status" data-content-state={state} className="text-xs text-redlog-warn">{t(descriptor.status === 'not-captured' && emptyKey !== 'content.empty' ? emptyKey : `content.status.${descriptor.status}`)}</p>
   return <div data-content-state={state} className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <input type="search" aria-label={t('content.find')} value={needle} disabled={descriptor.format === 'binary'}
@@ -160,15 +202,24 @@ function ContentFieldReader({ descriptor, onReload, initialOffset = 0, initialFi
       {window && (window.offset>0||window.hasMore) && descriptor.format!=='binary' && <Button disabled={busy||delivery!==null} aria-busy={delivery==='copy'} onClick={()=>void deliver('copy')}>{t('content.copySaved')}</Button>}
       <Button disabled={busy||delivery!==null} aria-busy={delivery==='save'} onClick={()=>void deliver('save')}>{t(delivery==='save'?'marker.saving':'content.saveSaved')}</Button>
     </div>
+    {descriptor.format !== 'binary' && <div role="group" aria-label={t('content.view.label')} className="flex flex-wrap items-center gap-2">
+      <Button level="secondary" size="compact" className={PRESSED} aria-pressed={grep} disabled={!needle} title={needle ? undefined : t('content.view.grepNeedsFind')} data-testid="content-view-grep" onClick={() => setGrep(v => !v)}>{t('content.view.grep')}</Button>
+      <Button level="secondary" size="compact" className={PRESSED} aria-pressed={numbers} data-testid="content-view-numbers" onClick={() => setNumbers(v => !v)}>{t('content.view.numbers')}</Button>
+      <Button level="secondary" size="compact" className={PRESSED} aria-pressed={ansi} data-testid="content-view-ansi" onClick={() => setAnsi(v => !v)}>{t('content.view.ansi')}</Button>
+    </div>}
     <p className="text-xs text-redlog-text-dim">{t('content.saveBoundary')}</p>
-    {selection && selection.end-selection.start>16384 && <p role="status" className="text-xs text-amber-300">{t('content.selectionTooLarge')}</p>}
-    {deliveryError && <p role="alert" className="text-xs text-amber-300">{deliveryError}</p>}
-    {error && <div role="alert" className="text-xs text-amber-300 break-words">{error} <Button onClick={() => changed ? onReload() : void read(window?.offset ?? 0)}>{t('common.retry')}</Button></div>}
+    {window && shaped && <p role="status" data-testid="content-view-note" className="text-xs text-redlog-text-dim">{
+      [grep && needle ? t('content.view.grepCount', { n: viewLines(window.text, needle, ansi).length }) : null,
+       window.offset > 0 || window.hasMore ? t('content.view.sectionOnly') : null,
+       t('content.view.noMark')].filter(Boolean).join(' ')}</p>}
+    {selection && selection.end-selection.start>16384 && <p role="status" className="text-xs text-redlog-warn">{t('content.selectionTooLarge')}</p>}
+    {deliveryError && <p role="alert" className="text-xs text-redlog-warn">{deliveryError}</p>}
+    {error && <div role="alert" className="text-xs text-redlog-warn break-words">{error} <Button onClick={() => changed ? onReload() : void read(window?.offset ?? 0)}>{t('common.retry')}</Button></div>}
     {notFound && <p role="status" className="text-xs text-redlog-text-dim">{t('content.notFound')}</p>}
-    {state === 'truncated' && <p role="status" className="text-xs text-amber-300">{t('content.partial')}</p>}
+    {state === 'truncated' && <p role="status" className="text-xs text-redlog-warn">{t('content.partial')}</p>}
     {descriptor.format === 'binary' && <p className="text-xs text-redlog-text-dim">{t('content.binary')}</p>}
     {window && <>
-      <pre ref={pre} onMouseUp={captureSelection} onKeyUp={captureSelection} tabIndex={0} className={`${expanded ? 'max-h-[70vh]' : 'max-h-80'} overflow-auto whitespace-pre-wrap break-words bg-redlog-elevated p-3 text-xs font-mono`}>{highlightAt >= 0 ? <>{safeDisplay(window.text.slice(0, highlightAt))}<mark className="bg-redlog-accent/25 text-redlog-text">{safeDisplay(window.text.slice(highlightAt, highlightAt + highlightLength))}</mark>{safeDisplay(window.text.slice(highlightAt + highlightLength))}</> : safeDisplay(window.text) || (state === 'empty' ? t(emptyKey) : '')}</pre>
+      <pre ref={pre} onMouseUp={captureSelection} onKeyUp={captureSelection} tabIndex={0} className={`${expanded ? 'max-h-[70vh]' : 'max-h-80'} overflow-auto whitespace-pre-wrap break-words bg-redlog-elevated p-3 text-xs font-mono`}>{shaped ? <LineView text={window.text} needle={needle} grep={grep && needle !== ''} numbers={numbers} ansi={ansi} /> : highlightAt >= 0 ? <>{safeDisplay(window.text.slice(0, highlightAt))}<mark className="bg-redlog-accent/25 text-redlog-text">{safeDisplay(window.text.slice(highlightAt, highlightAt + highlightLength))}</mark>{safeDisplay(window.text.slice(highlightAt + highlightLength))}</> : safeDisplay(window.text) || (state === 'empty' ? t(emptyKey) : '')}</pre>
       <div className="flex flex-wrap items-center gap-2 text-xs text-redlog-text-dim">
         <span className="font-mono">{window.offset}–{window.end} / {window.total} B</span>
         <Button disabled={busy || window.offset === 0} onClick={() => void read(history.at(-1) ?? Math.max(0, window.offset - 65536), 'previous')}>{t('content.previous')}</Button>
