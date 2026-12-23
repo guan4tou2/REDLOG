@@ -226,7 +226,7 @@ export const TABLES: TableSpec[] = [
     truncated: foldEvents(truncatedOutputsFold(), [e.row]), interrupted: foldEvents(interruptedFold(), [e.row]), pauses: foldEvents(pauseWindowsFold(), [e.row]),
     gaps: foldEvents(captureGapsFold(), [e.row]), partialHttp: foldEvents(partialHttpFlowsFold(), [e.row]) }) },
   { n: 25, name: 'export attachments', location: 'src/core/export-attachments.ts', evaluate: (e) => storedArtifactOf(e.row),
-    extract: { listExportAttachments: { file: 'src/core/export-attachments.ts', name: 'listExportAttachments' } } },
+    extract: { attachmentListingFold: { file: 'src/core/export-attachments.ts', name: 'attachmentListingFold' } } },
   { n: 26, name: 'HTTP export companions', location: 'src/core/export-selection.ts', extract: { iterateExportSelection: { file: 'src/core/export-selection.ts', name: 'iterateExportSelection' } } },
   { n: 29, name: 'knownLists housekeeping', location: 'src/renderer/src/lib/knownLists.ts',
     // isHousekeeping is private: ask it through the one function that uses it. A row that comes back is not housekeeping.

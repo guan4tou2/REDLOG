@@ -305,40 +305,24 @@ export function referencedAttachmentsFold(): EventFold<number> {
 
 /** Resolve the bundle's filesystem attachments from the already-approved,
  * already-redacted Events. Counts files, not Events carrying references. */
-/** Bundle paths of the operator-added artifacts these events carry. */
-export function referencedArtifacts(events: Iterable<RedLogEvent>): Set<string> {
-  const out = new Set<string>()
-  for (const event of events) {
-    const stored = storedArtifactOf(event)
-    if (!stored) continue
-    out.add(stored)
-  }
-  return out
+export interface AttachmentCountsFold {
+  add(event: RedLogEvent): void
+  done(projectDir: string, options?: { exclude?: ReadonlySet<string>; withheld?: WithheldAttachments }): ExportAttachmentCounts
 }
 
-export function countExportAttachments(
-  projectDir: string,
-  events: Iterable<RedLogEvent>,
-  options: { exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
-): ExportAttachmentCounts {
-  const referencedScreenshots = new Set<string>()
+/** The attachment counts, one Event at a time: the names are collected while
+ *  the selection goes by and the files are looked at in `done`. This was two
+ *  more reads of the selected Events (screenshot and body refs, then
+ *  artifacts). Which screenshots are withheld is asked in `done`, so the rows
+ *  the export leaves out can be found after the walk that selects. */
+export function attachmentCountsFold(): AttachmentCountsFold {
+  const screenshots = new Set<string>()
   const bodyHashes = new Set<string>()
-  const exclude = options.exclude ?? new Set<string>()
-  let missing = 0
-  let excludedByOperator = 0
-  /** True — and counted — when the operator left this file out. */
-  const dropped = (id: string): boolean => {
-    if (!exclude.has(id)) return false
-    excludedByOperator++
-    return true
-  }
-
-  for (const event of events) {
+  const artifacts = new Set<string>()
+  const add = (event: RedLogEvent): void => {
     if (event.agentType === 'screenshot') {
       const filename = typeof event.data.filename === 'string' ? event.data.filename : null
-      if (filename && !options.withheld?.screenshots.has(filename)) {
-        referencedScreenshots.add(filename)
-      }
+      if (filename) screenshots.add(filename)
     }
     for (const key of BODY_REF_FIELDS) {
       const ref = event.data[key]
@@ -346,52 +330,71 @@ export function countExportAttachments(
         bodyHashes.add((ref as { sha256: string }).sha256)
       }
     }
+    const stored = storedArtifactOf(event)
+    if (stored) artifacts.add(stored)
   }
+  const done = (
+    projectDir: string,
+    options: { exclude?: ReadonlySet<string>; withheld?: WithheldAttachments } = {}
+  ): ExportAttachmentCounts => {
+    const referencedScreenshots = new Set<string>()
+    for (const filename of screenshots) if (!options.withheld?.screenshots.has(filename)) referencedScreenshots.add(filename)
+    const exclude = options.exclude ?? new Set<string>()
+    let missing = 0
+    let excludedByOperator = 0
+    /** True — and counted — when the operator left this file out. */
+    const dropped = (id: string): boolean => {
+      if (!exclude.has(id)) return false
+      excludedByOperator++
+      return true
+    }
 
-  let included = 0
-  let unattributed = 0
-  const screenshotsDir = path.join(projectDir, 'screenshots')
-  for (const filename of referencedScreenshots) {
-    if (!fs.existsSync(path.join(screenshotsDir, filename))) missing++
-    else if (!dropped(`screenshots/${filename}`)) included++
-  }
-  if (fs.existsSync(screenshotsDir)) {
-    for (const filename of fs.readdirSync(screenshotsDir)) {
-      if (options.withheld?.screenshots.has(filename)) continue
-      if (!referencedScreenshots.has(filename) && fs.statSync(path.join(screenshotsDir, filename)).isFile()) {
-        if (dropped(`screenshots/${filename}`)) continue
-        included++
-        unattributed++
+    let included = 0
+    let unattributed = 0
+    const screenshotsDir = path.join(projectDir, 'screenshots')
+    for (const filename of referencedScreenshots) {
+      if (!fs.existsSync(path.join(screenshotsDir, filename))) missing++
+      else if (!dropped(`screenshots/${filename}`)) included++
+    }
+    if (fs.existsSync(screenshotsDir)) {
+      for (const filename of fs.readdirSync(screenshotsDir)) {
+        if (options.withheld?.screenshots.has(filename)) continue
+        if (!referencedScreenshots.has(filename) && fs.statSync(path.join(screenshotsDir, filename)).isFile()) {
+          if (dropped(`screenshots/${filename}`)) continue
+          included++
+          unattributed++
+        }
       }
     }
-  }
 
-  const bodiesDir = path.join(projectDir, 'http-bodies')
-  for (const hash of bodyHashes) {
-    if (!fs.existsSync(path.join(bodiesDir, `${hash}.body`))) missing++
-    else if (!dropped(`http-bodies/${hash}.body`)) included++
-  }
+    const bodiesDir = path.join(projectDir, 'http-bodies')
+    for (const hash of bodyHashes) {
+      if (!fs.existsSync(path.join(bodiesDir, `${hash}.body`))) missing++
+      else if (!dropped(`http-bodies/${hash}.body`)) included++
+    }
 
-  const castsDir = path.join(projectDir, 'casts')
-  if (fs.existsSync(castsDir)) {
-    for (const filename of fs.readdirSync(castsDir)) {
-      if (fs.statSync(path.join(castsDir, filename)).isFile()) {
-        if (dropped(`casts/${filename}`)) continue
-        // A recording that holds a do-not-export command is neither included
-        // nor unattributed: it does not travel (Spec 077 FR-046).
-        if (withheldCastCount(options.withheld, filename) > 0) continue
-        included++
-        unattributed++
+    const castsDir = path.join(projectDir, 'casts')
+    if (fs.existsSync(castsDir)) {
+      for (const filename of fs.readdirSync(castsDir)) {
+        if (fs.statSync(path.join(castsDir, filename)).isFile()) {
+          if (dropped(`casts/${filename}`)) continue
+          // A recording that holds a do-not-export command is neither included
+          // nor unattributed: it does not travel (Spec 077 FR-046).
+          if (withheldCastCount(options.withheld, filename) > 0) continue
+          included++
+          unattributed++
+        }
       }
     }
-  }
 
-  // Operator-added artifacts (#221) travel only with their own event.
-  for (const stored of referencedArtifacts(events)) {
-    if (!fs.existsSync(path.join(projectDir, stored))) missing++
-    else if (!dropped(stored)) included++
+    // Operator-added artifacts (#221) travel only with their own event.
+    for (const stored of artifacts) {
+      if (!fs.existsSync(path.join(projectDir, stored))) missing++
+      else if (!dropped(stored)) included++
+    }
+    return { included, missing, unattributed, excludedByOperator }
   }
-  return { included, missing, unattributed, excludedByOperator }
+  return { add, done }
 }
 
 export interface ExportScopeSnapshot {

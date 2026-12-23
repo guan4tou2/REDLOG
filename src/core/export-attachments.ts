@@ -312,47 +312,93 @@ export function withheldAttachments(
   return { screenshots, casts }
 }
 
-/** Every file the bundle would carry for these (already approved) events. */
-export function listExportAttachments(
-  projectDir: string,
-  events: Iterable<RedLogEvent>,
-  options: { exclude?: ReadonlySet<string>; bounded?: boolean; include?: ReadonlySet<string>; context?: Iterable<RedLogEvent>; withheld?: WithheldAttachments } = {}
-): ExportAttachment[] {
-  const exclude = options.exclude ?? new Set<string>()
-  const out: ExportAttachment[] = []
-  const status = (id: string, base: ExportAttachmentStatus): ExportAttachmentStatus =>
-    base === 'included' && exclude.has(id) ? 'excluded-by-operator' : base
+/** What `attachmentListingFold` is asked at the end: nothing here is needed
+ *  while the Events go by, so the rows the export withholds can be found
+ *  after the walk that selects. */
+export interface AttachmentListingOptions {
+  exclude?: ReadonlySet<string>
+  bounded?: boolean
+  include?: ReadonlySet<string>
+  withheld?: WithheldAttachments
+}
 
-  // Screenshots: the event that took each one names its target.
+export interface AttachmentListingFold {
+  /** A selected, already approved Event. */
+  add(event: RedLogEvent): void
+  /** An Event of the context recordings are attributed from. For a whole
+   *  project that is the selection itself: both are called for each Event. */
+  addContext(event: RedLogEvent): void
+  done(projectDir: string, options?: AttachmentListingOptions): ExportAttachment[]
+}
+
+/**
+ * The attachment listing, one Event at a time.
+ *
+ * It used to read the selected Events six times (screenshot targets, cast
+ * sources, cast attribution, cast references, body refs, artifacts), and each
+ * read was a walk of the whole snapshot through `deliver`. Two of those reads
+ * needed the answer of an earlier one: which recording a terminal has, known
+ * only after every Event had gone by. So what depends on it is kept by
+ * terminal and settled in `done`:
+ *   - a row with no `io.ref` counts for its terminal's recording
+ *     (`terminalTargets`, `terminals`);
+ *   - a recording named only by `io.ref` takes its source from the first such
+ *     row that has a terminal, unless a `castPath` or a segment named it
+ *     (`firstTerminalOfRef`).
+ * Only names and targets are kept, never an Event.
+ */
+export function attachmentListingFold(): AttachmentListingFold {
   const shotTargets = new Map<string, Set<string>>()
-  for (const e of events) {
-    if (e.agentType !== 'screenshot' || typeof e.data.filename !== 'string') continue
-    const set = shotTargets.get(e.data.filename) ?? new Set<string>()
-    if (e.targetId) set.add(e.targetId)
-    shotTargets.set(e.data.filename, set)
+  const castSource = new Map<string, string>()
+  const castOfTerminal = new Map<string, string>()
+  const refTargets = new Map<string, Set<string>>()
+  const terminalTargets = new Map<string, Set<string>>()
+  const firstTerminalOfRef = new Map<string, string>()
+  const namedCasts = new Set<string>()
+  const terminals = new Set<string>()
+  const bodyTargets = new Map<string, Set<string>>()
+  const binaryBodies = new Set<string>()
+  const artifactTargets = new Map<string, Set<string>>()
+  /** The set under `key`, made if it is not there: an entry with no target is
+   *  still an entry, and the cast lookup below tells the two apart. */
+  const targetsOf = (map: Map<string, Set<string>>, key: string, target: string | null | undefined): void => {
+    const set = map.get(key) ?? new Set<string>()
+    if (target) set.add(target)
+    map.set(key, set)
   }
-  const shotsDir = path.join(projectDir, 'screenshots')
-  const shotFiles = new Set(fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir) : [])
-  for (const name of new Set([...(options.bounded ? [] : shotFiles), ...shotTargets.keys()])) {
-    if (options.withheld?.screenshots.has(name)) continue
-    const id = `screenshots/${name}`
-    const targets = shotTargets.get(name) ?? new Set<string>()
-    const bytes = sizeOf(path.join(shotsDir, name))
-    if (bytes === null && !shotTargets.has(name)) continue
-    out.push({
-      id, kind: 'screenshot', bytes, ...(bytes === null ? {} : { unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
-      status: bytes === null ? 'missing' : status(id, 'included')
-    })
+
+  const add = (e: RedLogEvent): void => {
+    // Screenshots: the event that took each one names its target.
+    if (e.agentType === 'screenshot' && typeof e.data.filename === 'string') targetsOf(shotTargets, e.data.filename, e.targetId)
+
+    // Casts this selection refers to, by name or through its terminal.
+    const io = e.data.io as { ref?: unknown } | undefined
+    for (const value of [io?.ref, e.data.castPath]) if (typeof value === 'string') namedCasts.add(path.basename(value))
+    if (typeof e.data.terminalId === 'string') terminals.add(e.data.terminalId)
+    if (Array.isArray(e.data.castSegments)) {
+      for (const segment of e.data.castSegments as Array<{ path?: unknown }>) {
+        if (typeof segment.path === 'string') namedCasts.add(path.basename(segment.path))
+      }
+    }
+
+    // HTTP bodies stored beside the events that reference them.
+    for (const key of BODY_REF_FIELDS) {
+      const ref = e.data[key] as { sha256?: unknown; encoding?: unknown } | undefined
+      if (!ref || typeof ref.sha256 !== 'string') continue
+      if (ref.encoding === 'base64') binaryBodies.add(ref.sha256)
+      targetsOf(bodyTargets, ref.sha256, e.targetId)
+    }
+
+    // Operator-added artifacts (#221): the event that added each names it and
+    // its target; one not tied to an exported event does not travel.
+    const stored = storedArtifactOf(e)
+    if (stored) targetsOf(artifactTargets, stored, e.targetId)
   }
 
   // Casts: a command run in the built-in terminal carries `io.ref`, the cast
   // it was recorded into, and its target. A session event may name the cast
   // for its terminal; the terminal's commands then count for it too.
-  const castTargets = new Map<string, Set<string>>()
-  const castSource = new Map<string, string>()
-  const castOfTerminal = new Map<string, string>()
-  const referencedCasts = new Set<string>()
-  for (const e of options.context ?? events) {
+  const addContext = (e: RedLogEvent): void => {
     const castPath = typeof e.data.castPath === 'string' ? e.data.castPath : null
     const term = typeof e.data.terminalId === 'string' ? e.data.terminalId : null
     if (Array.isArray(e.data.castSegments)) {
@@ -367,91 +413,100 @@ export function listExportAttachments(
       castOfTerminal.set(term, path.basename(castPath))
       castSource.set(path.basename(castPath), term)
     }
-  }
-  for (const e of options.context ?? events) {
     const io = e.data.io as { ref?: unknown } | undefined
-    const term = typeof e.data.terminalId === 'string' ? e.data.terminalId : null
-    const name = typeof io?.ref === 'string' ? path.basename(io.ref) : term ? castOfTerminal.get(term) : undefined
-    if (!name) continue
-    const set = castTargets.get(name) ?? new Set<string>()
-    if (e.targetId) set.add(e.targetId)
-    castTargets.set(name, set)
-    if (term && !castSource.has(name)) castSource.set(name, term)
+    if (typeof io?.ref === 'string') {
+      const name = path.basename(io.ref)
+      if (!name) return
+      targetsOf(refTargets, name, e.targetId)
+      if (term && !firstTerminalOfRef.has(name)) firstTerminalOfRef.set(name, term)
+    } else if (term) {
+      targetsOf(terminalTargets, term, e.targetId)
+    }
   }
-  for (const event of events) {
-    const io=event.data.io as {ref?:unknown}|undefined
-    for (const value of [io?.ref,event.data.castPath]) if(typeof value==='string') referencedCasts.add(path.basename(value))
-    const terminal=typeof event.data.terminalId==='string' ? event.data.terminalId : null
-    if(terminal && castOfTerminal.has(terminal)) referencedCasts.add(castOfTerminal.get(terminal)!)
-    if(Array.isArray(event.data.castSegments)) for(const segment of event.data.castSegments as {path?:unknown}[]) if(typeof segment.path==='string') referencedCasts.add(path.basename(segment.path))
-  }
-  const castsDir = path.join(projectDir, 'casts')
-  {
-    const castFiles = fs.existsSync(castsDir) ? fs.readdirSync(castsDir) : []
-    for (const name of new Set([...(options.bounded ? castFiles.filter(name=>referencedCasts.has(name) || referencedCasts.has(castRoot(name))) : castFiles), ...referencedCasts])) {
-      const size = sizeOf(path.join(castsDir, name))
-      if (size === null && !referencedCasts.has(name)) continue
-      const bytes = size === null ? null : completeLinePrefix(path.join(castsDir, name), size)
-      const id = `casts/${name}`
-      const root = castRoot(name)
-      const targets = castTargets.get(name) ?? castTargets.get(root) ?? new Set<string>()
-      const source = castSource.get(name) ?? castSource.get(root)
-      // A recording is never trimmed, so one that holds a withheld row does not
-      // travel at all. That outranks every other reason, and no request can put
-      // it back: `include` is not consulted for it.
-      const held = withheldCastCount(options.withheld, name)
+
+  const done = (projectDir: string, options: AttachmentListingOptions = {}): ExportAttachment[] => {
+    const exclude = options.exclude ?? new Set<string>()
+    const out: ExportAttachment[] = []
+    const status = (id: string, base: ExportAttachmentStatus): ExportAttachmentStatus =>
+      base === 'included' && exclude.has(id) ? 'excluded-by-operator' : base
+
+    const shotsDir = path.join(projectDir, 'screenshots')
+    const shotFiles = new Set(fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir) : [])
+    for (const name of new Set([...(options.bounded ? [] : shotFiles), ...shotTargets.keys()])) {
+      if (options.withheld?.screenshots.has(name)) continue
+      const id = `screenshots/${name}`
+      const targets = shotTargets.get(name) ?? new Set<string>()
+      const bytes = sizeOf(path.join(shotsDir, name))
+      if (bytes === null && !shotTargets.has(name)) continue
       out.push({
-        id, kind: 'cast', bytes, ...(bytes === null ? {} : { frozenBytes: bytes, unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
-        // Never excluded by scope: RedLog does not trim a recording, so an
-        // out-of-scope command inside it stays unless the operator drops it.
-        status: bytes === null ? 'missing' : held > 0 ? 'contains-withheld'
-          : status(id, options.bounded && !options.include?.has(id) ? 'excluded-by-policy' : 'included'),
-        ...(held > 0 && bytes !== null ? { withheldRows: held } : {}),
-        ...(source ? { source } : {})
+        id, kind: 'screenshot', bytes, ...(bytes === null ? {} : { unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
+        status: bytes === null ? 'missing' : status(id, 'included')
       })
     }
-  }
 
-  // HTTP bodies stored beside the events that reference them.
-  const bodyTargets = new Map<string, Set<string>>()
-  const binaryBodies = new Set<string>()
-  for (const e of events) {
-    for (const key of BODY_REF_FIELDS) {
-      const ref = e.data[key] as { sha256?: unknown; encoding?: unknown } | undefined
-      if (!ref || typeof ref.sha256 !== 'string') continue
-      if (ref.encoding === 'base64') binaryBodies.add(ref.sha256)
-      const set = bodyTargets.get(ref.sha256) ?? new Set<string>()
-      if (e.targetId) set.add(e.targetId)
-      bodyTargets.set(ref.sha256, set)
+    // What waited for every terminal's recording to be known.
+    const castTargets = new Map<string, Set<string>>()
+    for (const [name, targets] of refTargets) castTargets.set(name, new Set(targets))
+    for (const [term, targets] of terminalTargets) {
+      const name = castOfTerminal.get(term)
+      if (!name) continue
+      const set = castTargets.get(name) ?? new Set<string>()
+      for (const target of targets) set.add(target)
+      castTargets.set(name, set)
     }
-  }
-  const bodiesDir = path.join(projectDir, 'http-bodies')
-  for (const [hash, targets] of bodyTargets) {
-    const id = `http-bodies/${hash}.body`
-    const bytes = sizeOf(path.join(bodiesDir, `${hash}.body`))
-    out.push({
-      id, kind: 'httpBody', bytes, ...(bytes !== null && binaryBodies.has(hash) ? { unredactable: true } : {}), targets: [...targets].sort(), attribution: attribution(targets),
-      status: bytes === null ? 'missing' : status(id, 'included')
-    })
+    const sourceOf = (name: string): string | undefined => castSource.get(name) ?? firstTerminalOfRef.get(name)
+    const referencedCasts = new Set(namedCasts)
+    for (const term of terminals) {
+      const name = castOfTerminal.get(term)
+      if (name !== undefined) referencedCasts.add(name)
+    }
+    const castsDir = path.join(projectDir, 'casts')
+    {
+      const castFiles = fs.existsSync(castsDir) ? fs.readdirSync(castsDir) : []
+      for (const name of new Set([...(options.bounded ? castFiles.filter(name=>referencedCasts.has(name) || referencedCasts.has(castRoot(name))) : castFiles), ...referencedCasts])) {
+        const size = sizeOf(path.join(castsDir, name))
+        if (size === null && !referencedCasts.has(name)) continue
+        const bytes = size === null ? null : completeLinePrefix(path.join(castsDir, name), size)
+        const id = `casts/${name}`
+        const root = castRoot(name)
+        const targets = castTargets.get(name) ?? castTargets.get(root) ?? new Set<string>()
+        const source = sourceOf(name) ?? sourceOf(root)
+        // A recording is never trimmed, so one that holds a withheld row does not
+        // travel at all. That outranks every other reason, and no request can put
+        // it back: `include` is not consulted for it.
+        const held = withheldCastCount(options.withheld, name)
+        out.push({
+          id, kind: 'cast', bytes, ...(bytes === null ? {} : { frozenBytes: bytes, unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
+          // Never excluded by scope: RedLog does not trim a recording, so an
+          // out-of-scope command inside it stays unless the operator drops it.
+          status: bytes === null ? 'missing' : held > 0 ? 'contains-withheld'
+            : status(id, options.bounded && !options.include?.has(id) ? 'excluded-by-policy' : 'included'),
+          ...(held > 0 && bytes !== null ? { withheldRows: held } : {}),
+          ...(source ? { source } : {})
+        })
+      }
+    }
+
+    const bodiesDir = path.join(projectDir, 'http-bodies')
+    for (const [hash, targets] of bodyTargets) {
+      const id = `http-bodies/${hash}.body`
+      const bytes = sizeOf(path.join(bodiesDir, `${hash}.body`))
+      out.push({
+        id, kind: 'httpBody', bytes, ...(bytes !== null && binaryBodies.has(hash) ? { unredactable: true } : {}), targets: [...targets].sort(), attribution: attribution(targets),
+        status: bytes === null ? 'missing' : status(id, 'included')
+      })
+    }
+
+    for (const [id, targets] of artifactTargets) {
+      const bytes = sizeOf(path.join(projectDir, id))
+      out.push({
+        id, kind: 'artifact', bytes, ...(bytes === null ? {} : { unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
+        status: bytes === null ? 'missing' : status(id, 'included')
+      })
+    }
+
+    return out.sort((a, b) => compareCodeUnits(a.id, b.id))
   }
 
-  // Operator-added artifacts (#221): the event that added each names it and
-  // its target; one not tied to an exported event does not travel.
-  const artifactTargets = new Map<string, Set<string>>()
-  for (const e of events) {
-    const stored = storedArtifactOf(e)
-    if (!stored) continue
-    const set = artifactTargets.get(stored) ?? new Set<string>()
-    if (e.targetId) set.add(e.targetId)
-    artifactTargets.set(stored, set)
-  }
-  for (const [id, targets] of artifactTargets) {
-    const bytes = sizeOf(path.join(projectDir, id))
-    out.push({
-      id, kind: 'artifact', bytes, ...(bytes === null ? {} : { unredactable: true }), targets: [...targets].sort(), attribution: attribution(targets),
-      status: bytes === null ? 'missing' : status(id, 'included')
-    })
-  }
-
-  return out.sort((a, b) => compareCodeUnits(a.id, b.id))
+  return { add, addContext, done }
 }

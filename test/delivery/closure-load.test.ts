@@ -157,6 +157,72 @@ sqlite.describe('the closure read (Spec 077 T016, D5b)', () => {
     expect(byId.get(f1Req.id)).toMatchObject({ kind: 'row', reason: 'answer' })
   })
 
+  // The Timeline asks for the delivery status of every page it shows, on the
+  // main process. Repeating a partial index's terms makes the index usable, not
+  // chosen: beside `rowid <= ?` the planner took the `agent_type` index and ran
+  // `json_extract` over every row of that type — 1.2 s a page on a 198,000-row
+  // project, with every other request queued behind it (#19).
+  it('reads the rows of an operation through the index built for that operation', async () => {
+    const { ingestEvent } = await import('../../src/core/ingest')
+    const { activitySelectionStatus } = await import('../../src/core/delivery/load')
+    const { getReadonlyDB } = await import('../../src/core/db/index')
+    const put = (agentType: string, data: Record<string, unknown>): Ev => {
+      const e = ingestEvent(agentType, data, { ...OP, targetId: IN, targetVia: 'explicit' })
+      expect(e, `${agentType} ${String(data.subtype)} was not written`).not.toBeNull()
+      return e as Ev
+    }
+    const asked = [
+      put('shell', { subtype: 'command_start', command_id: 'cmd-a', shell: 'zsh', command: 'nmap', terminalId: 't1' }),
+      put('scanner', { subtype: 'http_request_start', flow_id: 'flow-1', method: 'GET', url: `https://${IN}/a`, status: 200 }),
+      put('agent', { subtype: 'tool_call', agent: 'claude', session_id: 'sess-1', tool_use_id: 'tu-1' })
+    ]
+    put('shell', { subtype: 'command_end', command_id: 'cmd-a', shell: 'zsh', command: 'nmap', terminalId: 't1', exit_code: 0 })
+    put('scanner', { subtype: 'http_response', flow_id: 'flow-1', method: 'GET', url: `https://${IN}/a`, status: 200 })
+    put('scanner', { subtype: 'http_response_chunk', flow_id: 'flow-1', method: 'GET', url: `https://${IN}/a`, status: 200 })
+    put('agent', { subtype: 'tool_result', agent: 'claude', session_id: 'sess-1', tool_use_id: 'tu-1' })
+
+    const db = getReadonlyDB()
+    const prepare = db.prepare.bind(db)
+    const plans: Array<{ sql: string; plan: string; rows: number }> = []
+    const spy = Object.assign(db, {
+      prepare: (sql: string) => {
+        const statement = prepare(sql)
+        const all = statement.all.bind(statement)
+        return Object.assign(statement, {
+          all: (...params: unknown[]) => {
+            const rows = all(...params)
+            plans.push({
+              sql, rows: rows.length,
+              plan: (prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>).map((r) => r.detail).join(' | ')
+            })
+            return rows
+          }
+        })
+      }
+    })
+    try {
+      expect(activitySelectionStatus(asked.map((e) => e.id))).not.toBeNull()
+    } finally {
+      Object.assign(spy, { prepare })
+    }
+
+    const planOf = (table: string, term: string): { plan: string; rows: number } => {
+      const found = plans.filter((p) => p.sql.includes(`FROM ${table} `) && p.sql.includes(term))
+      expect(found, `${table}: ${term}`).toHaveLength(1)
+      return found[0]
+    }
+    const command = planOf('events', "json_extract(data, '$.command_id') IS NOT NULL")
+    const flow = planOf('events_logged', "subtype IN ('http_request_start', 'http_response')")
+    const stream = planOf('events_logged', "'http_response_chunk'")
+    const tool = planOf('events', "json_extract(data, '$.tool_use_id') IS NOT NULL")
+    expect(command.plan).toContain('USING INDEX idx_events_shell_command ')
+    expect(flow.plan).toContain('USING INDEX idx_events_logged_http_flow ')
+    expect(stream.plan).toContain('USING INDEX idx_events_logged_stream_flows ')
+    expect(tool.plan).toContain('USING INDEX idx_events_tool_use ')
+    // And each still finds its operation's rows: the pinned index holds them.
+    expect([command.rows, flow.rows, stream.rows, tool.rows]).toEqual([2, 2, 1, 2])
+  })
+
   it('throws, as the whole read does, when the basis names no chained row', async () => {
     const { loadClosureRequest } = await import('../../src/core/delivery/load')
     const { takeExportSnapshot } = await import('../../src/core/export-plan')

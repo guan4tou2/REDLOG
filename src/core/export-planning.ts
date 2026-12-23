@@ -14,8 +14,8 @@ import { deliveryOf } from './delivery/state'
 import type { RedLogEvent } from './db/event-types'
 import { iterateExportSelection, iterateSnapshotEvents } from './export-selection'
 import { capabilitiesFor } from './export-capabilities'
-import { listExportAttachments, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes, type DeliveryVerdict } from './export-attachments'
-import { countExportAttachments, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
+import { attachmentListingFold, exportAttachmentDigest, withheldAttachments, withheldCastCount, withFrozenSizes, type DeliveryVerdict } from './export-attachments'
+import { attachmentCountsFold, referencedAttachmentsFold, truncatedOutputsFold, pauseWindowsFold,
   captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, sequenceFingerprint,
   createExportPlan, fingerprintValue, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
@@ -38,13 +38,6 @@ export function attachmentVerdict(loaded: Loaded): { verdict: DeliveryVerdict; a
   let anyDoNotExport = false
   for (const row of loaded.snapshot) if (verdict(row) === 'do-not-export') { anyDoNotExport = true; break }
   return { verdict, anyDoNotExport }
-}
-
-/** The rows of `request`'s selection that `deliver` lets leave, as delivered. */
-function* deliveredRows(loaded: Loaded, rows: Iterable<RedLogEvent>): Generator<RedLogEvent> {
-  for (const item of deliver({ ...loaded, rows })) {
-    if (item.kind === 'row') yield item.row
-  }
 }
 
 export function deliverySelection(
@@ -136,10 +129,20 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   const httpView = request.subset.kind === 'selection' && request.subset.projection === 'http'
   // Exchanges, not rows, for the HTTP view's plan and for HAR from any selection.
   const exchanges = httpView || request.format === 'har' ? httpExchangesFold() : null
+  // The bundle's files ride the same walk. A whole project is its own context:
+  // recordings are attributed from the rows that travel. A bounded export
+  // attributes them from the whole snapshot, read once below.
+  const attachmentListing = request.format === 'bundle' ? attachmentListingFold() : null
+  const attachmentTally = request.format === 'bundle' && !bounded ? attachmentCountsFold() : null
   for (const item of deliver(loaded)) {
     if (item.kind === 'summary') { delivery = item; continue }
     if (item.kind !== 'row') continue
     const redacted = item.row
+    if (attachmentListing) {
+      attachmentListing.add(redacted)
+      if (!bounded) attachmentListing.addContext(redacted)
+    }
+    attachmentTally?.add(redacted)
     selectedEventIds.push(redacted.id)
     selectedIdSet.add(redacted.id)
     referencedAttachments?.add(redacted)
@@ -168,14 +171,8 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
     ? questionGroups({ ...loaded, rows: iterateExportSelection(request, snapshot, scope) },
       { split: new Set((options.splitGroups ?? []).filter((key) => typeof key === 'string')) })
     : []
-  // The bundle's attachment listing still reads the selected Events more than
-  // once (it resolves casts from one pass before attributing them in another),
-  // so only the bundle keeps this re-walk.
-  const selectedEvents: Iterable<RedLogEvent> = { [Symbol.iterator]: () =>
-    deliveredRows(loaded, iterateExportSelection(request, snapshot, scope)) }
   let deliveryCtx: ReturnType<typeof deliveryContext> | null = null
   const httpContext = () => deliveryCtx ??= deliveryContext(loaded)
-  const context = { [Symbol.iterator]: () => iterateSnapshotEvents(snapshot) }
   // The withheld files come from the same verdict `deliver` gave the rows: a
   // screenshot follows its own row, and a recording holds every do-not-export
   // command typed in it, selected or not.
@@ -186,17 +183,17 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
     exclude: new Set(request.excludeAttachments),
     ...(withheld ? { withheld } : {})
   }
-  const attachments = request.format === 'bundle'
-    ? listExportAttachments(project.path, selectedEvents, { ...attachmentOptions,
-      bounded, include:new Set(request.includeAttachments), context: bounded ? context : undefined })
+  if (attachmentListing && bounded) for (const event of iterateSnapshotEvents(snapshot)) attachmentListing.addContext(event)
+  const attachments = attachmentListing
+    ? attachmentListing.done(project.path, { ...attachmentOptions, bounded, include:new Set(request.includeAttachments) })
     : []
   const attachmentCounts = bounded ? {
     included:attachments.filter(a=>a.status==='included').length,
     missing:attachments.filter(a=>a.status==='missing').length,
     unattributed:attachments.filter(a=>a.status==='included' && a.attribution==='unattributed').length,
     excludedByOperator:attachments.filter(a=>a.status==='excluded-by-operator').length
-  } : request.format === 'bundle'
-    ? countExportAttachments(project.path, selectedEvents, attachmentOptions)
+  } : attachmentTally
+    ? attachmentTally.done(project.path, attachmentOptions)
     : { included:0, missing:0, unattributed:0, excludedByOperator:0 }
   const plan = createExportPlan({
     projectId: project.id,
@@ -284,10 +281,21 @@ export function validateExportSources(
       ? refused('policy-changed', 'config') : refused('source-unavailable', 'event-count')
   }
   const evidence = sequenceFingerprint()
+  // As in `buildExportPlan`: the bundle's files are collected in the walk that
+  // rechecks the evidence, not in eight more of their own.
+  const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
+  const attachmentListing = plan.request.format === 'bundle' ? attachmentListingFold() : null
+  const attachmentTally = plan.request.format === 'bundle' && !bounded ? attachmentCountsFold() : null
   let delivery: DeliverySummary | null = null
   for (const item of deliver(loaded)) {
-    if (item.kind === 'row') evidence.add(item.row)
-    else if (item.kind === 'summary') delivery = item
+    if (item.kind === 'row') {
+      evidence.add(item.row)
+      if (attachmentListing) {
+        attachmentListing.add(item.row)
+        if (!bounded) attachmentListing.addContext(item.row)
+      }
+      attachmentTally?.add(item.row)
+    } else if (item.kind === 'summary') delivery = item
   }
   if (!delivery) return refused('source-unavailable', 'event-count')
   const now = evidence.done()
@@ -304,9 +312,7 @@ export function validateExportSources(
     || delivery.withheld.cleared !== before.withheld.cleared) {
     return refused('policy-changed', 'delivery')
   }
-  const approvedNow = { [Symbol.iterator]: () => deliveredRows(loaded, iterateExportSelection(plan.request, plan.snapshot, plan.scopeSnapshot)) }
-  if (plan.request.format === 'bundle') {
-    const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
+  if (attachmentListing) {
     const withheld = withheldAttachments((filter) => iterateSnapshotEvents(plan.snapshot, filter), {
       scope: plan.scopeSnapshot, ...attachmentVerdict(loaded)
     })
@@ -318,9 +324,9 @@ export function validateExportSources(
       return refused('policy-changed', 'do-not-export')
     }
     const attachmentOptions = { exclude: new Set(plan.request.excludeAttachments), withheld }
-    const currentFiles = listExportAttachments(project.path, approvedNow, {
-      ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments),
-      context:bounded ? { [Symbol.iterator]: () => iterateSnapshotEvents(plan.snapshot) } : undefined
+    if (bounded) for (const event of iterateSnapshotEvents(plan.snapshot)) attachmentListing.addContext(event)
+    const currentFiles = attachmentListing.done(project.path, {
+      ...attachmentOptions, bounded, include:new Set(plan.request.includeAttachments)
     }).filter(a=>!bounded || plan.attachments.some(approved=>approved.id===a.id))
     if (exportAttachmentDigest(project.path, withFrozenSizes(currentFiles, plan.attachments)) !== plan.attachmentDigest) {
       return refused('source-unavailable', 'attachment-content')
@@ -330,7 +336,7 @@ export function validateExportSources(
       missing:currentFiles.filter(a=>a.status==='missing').length,
       unattributed:currentFiles.filter(a=>a.status==='included' && a.attribution==='unattributed').length,
       excludedByOperator:currentFiles.filter(a=>a.status==='excluded-by-operator').length
-    } : countExportAttachments(project.path, approvedNow, attachmentOptions)
+    } : attachmentTally!.done(project.path, attachmentOptions)
     if (attachments.included !== plan.counts.attachmentsIncluded || attachments.missing !== plan.counts.attachmentsMissing || attachments.unattributed !== plan.counts.attachmentsUnattributed || attachments.excludedByOperator !== plan.counts.attachmentsExcludedByOperator) {
       return refused('source-unavailable', 'attachment-count')
     }

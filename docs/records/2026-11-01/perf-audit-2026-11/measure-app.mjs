@@ -39,6 +39,19 @@ function newHome(prefix) {
   return home
 }
 
+// Quitting with a project open asks first (the quit guard, #346), and nobody
+// is at a measurement run to answer: `app.close()` then waits on a native
+// dialog for good, and the next launch against the same home fails. The
+// measurement is over by the time this runs, so the answer is given here —
+// "Stop and quit" — and the app leaves through its ordinary quit path, which
+// is what stops the proxy and the terminals.
+async function closeApp(app) {
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
+  }).catch(() => { /* already gone */ })
+  await app.close()
+}
+
 function env(home) {
   const e = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex') }
   for (const k of ['SHELL', 'MSYSTEM', 'REDLOG_E2E', 'NODE_ENV', 'MSYS_NO_PATHCONV']) delete e[k]
@@ -173,7 +186,7 @@ if (cmd === 'startup') {
     }
     console.log(JSON.stringify(row))
     results.push(row)
-    await app.close()
+    await closeApp(app)
   }
   const keys = ['launchToMainProcess', 'launchToRendererNavigation', 'navigationToFCP', 'launchToFCP', 'launchToPickerListed']
   console.log(JSON.stringify({ median: Object.fromEntries(keys.map((k) => [k, median(results.map((x) => x[k]))])) }))
@@ -194,7 +207,7 @@ if (cmd === 'create') {
   await new Promise((r) => setTimeout(r, 4000))
   const dir = await app.evaluate(() => process.mainModule.require('path').join(process.mainModule.require('os').homedir(), '.redlog', 'projects'))
   console.log(JSON.stringify({ project, projectDir: path.join(dir, project.id) }))
-  await app.close()
+  await closeApp(app)
 }
 
 // Peak working set of a process since it started, from Windows' own counter —
@@ -304,7 +317,7 @@ if (cmd === 'export') {
     mainLoopStallMs: lag, windowFrameGapMs: raf }
   console.log(JSON.stringify(row))
   fs.writeFileSync(path.join(outDir, `export-${format}.json`), JSON.stringify(row, null, 2))
-  await app.close()
+  await closeApp(app)
 }
 
 if (cmd === 'project') {
@@ -394,6 +407,9 @@ if (cmd === 'project') {
   } else out.filterChange = { error: 'no filter toggle' }
 
   // ── IPC round trips with the Timeline's own request shapes ──
+  // Profiled: a call that costs milliseconds in `bench-first-page.ts` and far
+  // more here is waiting for the main process, and this says on what.
+  await startMainProfile(app)
   out.bridge = await page.evaluate(async () => {
     const r = {}
     const time = async (k, fn) => { const s = performance.now(); const v = await fn(); r[k] = { ms: +(performance.now() - s).toFixed(1), n: Array.isArray(v?.items) ? v.items.length : (typeof v === 'number' ? v : undefined) } }
@@ -413,6 +429,7 @@ if (cmd === 'project') {
     await time('distinctHosts', () => ev.distinctHosts())
     return r
   })
+  await stopMainProfile(app, path.join(outDir, 'main-bridge.cpuprofile'))
   await takeIpc(app)
 
   // ── search view, as an operator types it ──
@@ -431,5 +448,5 @@ if (cmd === 'project') {
   out.rendererHeapEndMiB = await page.evaluate(() => +(performance.memory.usedJSHeapSize / 1048576).toFixed(1))
   fs.writeFileSync(path.join(outDir, 'project.json'), JSON.stringify(out, null, 2))
   console.log(JSON.stringify(out, null, 2))
-  await app.close()
+  await closeApp(app)
 }

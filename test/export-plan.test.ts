@@ -4,7 +4,6 @@ import os from 'os'
 import path from 'path'
 import {
   ExportPlanRegistry,
-  countExportAttachments,
   foldEvents,
   referencedAttachmentsFold,
   createExportPlan,
@@ -18,6 +17,7 @@ import { closeHttpBodyIndex } from '../src/core/http-body-index'
 import { buildExportPlan } from '../src/core/export-planning'
 import { addExportEvent } from './helpers/export-fixtures'
 import { withheldAttachments } from '../src/core/export-attachments'
+import { countExportAttachments } from './helpers/export-attachment-folds'
 import type { DeliverySummary } from '../src/core/delivery/deliver'
 
 const snapshot: ExportSnapshot = { chainedMaxRowId: 12, loggedMaxRowId: 7, takenAt: 1000 }

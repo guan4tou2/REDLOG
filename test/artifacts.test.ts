@@ -8,8 +8,8 @@ import os from 'os'
 import path from 'path'
 import { createHash } from 'crypto'
 import { addArtifact, artifactRelatedCommands, safeArtifactName } from '../src/core/artifacts'
-import { listExportAttachments, storedArtifactOf } from '../src/core/export-attachments'
-import { countExportAttachments } from '../src/core/export-plan'
+import { storedArtifactOf } from '../src/core/export-attachments'
+import { countExportAttachments, listExportAttachments } from './helpers/export-attachment-folds'
 import { artifactToast } from '../src/renderer/src/lib/addArtifacts'
 
 const base = { timestamp: 1, engagementId: 'e', sessionId: 's', operatorId: 'o', hostname: '', sourceIP: null, hash: null, prevHash: null, signature: null, createdAt: 1 }
