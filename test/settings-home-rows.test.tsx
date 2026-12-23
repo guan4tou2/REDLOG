@@ -206,8 +206,12 @@ describe('the Settings home', () => {
       { name: 'This machine', rows: ['general', 'plugins', 'about'] }
     ])
     expect(root.querySelectorAll('[data-settings-page]')).toHaveLength(10)
-    for (const id of ['scope', 'network']) expect(row(id).textContent, id).toContain(en['settings.home.badge.project'])
+    // B7: a badge only where a row crosses its block's line.
     expect(row('retention').textContent).toContain(en['settings.home.badge.mixed'])
+    expect(row('hooks').textContent).toContain(en['settings.home.badge.local'])
+    for (const id of ['browser', 'agents', 'captureControl', 'scope', 'network']) {
+      expect(row(id).textContent, id).not.toMatch(/Current project|Enabled per project/)
+    }
   })
 
   it('shows nothing, not 0, when a count could not be read', async () => {

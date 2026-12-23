@@ -36,23 +36,27 @@ export type SettingsPage =
   | 'scope' | 'network' | 'retention'
   | 'general' | 'plugins' | 'about'
 
-type HomeBadge = 'local' | 'project' | 'perProject' | 'mixed'
+type HomeBadge = 'local' | 'mixed'
 interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
 
 /** The settings home: blocks of one-line rows, each the page's own name (the
  *  same string as the page's heading), the page's current value when it is
  *  cheap and certain, and `›`. */
+// A badge marks a row that crosses its block's line, and nothing else (B7):
+// capture sources and project settings belong to the open project, so saying
+// "this project" on each row repeated the block's own heading. The command
+// hook installs on the machine for every project; retention mixes both.
 const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeRow[] }> = [
   // What has to be connected before anything is recorded, in the order it is
   // connected: the shell, then HTTP, then the AI tools, then the sources that
   // are off unless asked for. The AI tools have their own row: they were the
   // first block of "other capture sources", a name that did not say so.
   { key: 'capture', rows: [
-    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'agents', label: 'settings.pageAgents', badge: 'perProject' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
+    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser' }, { id: 'agents', label: 'settings.pageAgents' }, { id: 'captureControl', label: 'settings.pageCaptureControl' }
   ] },
   // Project settings and adjacent retention and privacy controls.
   { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
+    { id: 'scope', label: 'settings.pageScope' }, { id: 'network', label: 'settings.pageNetwork' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
   ] },
   // What belongs to this machine whichever project is open, the version last.
   { key: 'machine', rows: [

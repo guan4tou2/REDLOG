@@ -264,6 +264,9 @@ export function CommandPalette({
 
     add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
     add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
+    // The marker left the title bar (B5); its shortcut stays, and so does a way
+    // to it that does not need one.
+    add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
     if (recording !== null) add({
       id: 'action:recording', kind: 'action',
       label: recording ? t('palette.pauseRecording') : t('palette.resumeRecording'),
