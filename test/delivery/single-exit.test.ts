@@ -1260,6 +1260,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'marker:create': 'capture',
   'overlay:addMarker': 'capture',
   'screenshot:capture': 'capture',
+  'screenshot:paste': 'capture',
 
   // ── operator: the response carries stored event content — a field of a row,
   //    a body, a cast, a list of values taken from rows, or the operator's own

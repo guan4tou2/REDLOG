@@ -13,6 +13,8 @@ import { CopyButton } from './CopyButton'
 import { formatWhen, useDisplayZone } from '../lib/time'
 import { useI18n } from '../i18n'
 import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
+import { usePasteScreenshot } from '../lib/pasteScreenshot'
+import { isMac } from '../lib/platform'
 import { Modal } from './Modal'
 import { Button, HIT_AREA } from './Button'
 import { FilterChip } from './FilterChip'
@@ -167,6 +169,9 @@ export function ScreenshotsView(): JSX.Element {
   const triggerFilterRef = useRef(triggerFilter)
   triggerFilterRef.current = triggerFilter
   const { t } = useI18n()
+  // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
+  const pasteRoot = useRef<HTMLDivElement>(null)
+  usePasteScreenshot(pasteRoot, t)
   const triggerLabel = (trigger: string): string => screenshotTriggerLabel(trigger, t)
   const countTriggers = (items: RedLogEvent[]): Array<[string, number]> => {
     const counts = new Map<string, number>()
@@ -291,7 +296,7 @@ export function ScreenshotsView(): JSX.Element {
   const noShots = screenshots.length === 0 && !hasMore && triggerFilter === null
 
   return (
-    <div className={`p-pad overflow-auto h-full ${SCROLL_GUTTER}`}>
+    <div ref={pasteRoot} className={`p-pad overflow-auto h-full ${SCROLL_GUTTER}`}>
       {loadError && (
         <div data-testid="screenshots-load-error" role="alert" className="mb-3 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
           <div>{t('screenshots.loadFailed')}</div>
@@ -338,7 +343,7 @@ export function ScreenshotsView(): JSX.Element {
         <EmptyState
           icon={Image}
           title={t('screenshots.empty')}
-          reason={t('screenshots.emptyReason')}
+          reason={`${t('screenshots.emptyReason')} ${t('screenshots.pasteHint', { keys: isMac ? '⌘V' : 'Ctrl+V' })}`}
           action={{
             label: t('screenshots.captureNow'),
             onClick: () => { void captureScreenshotWithFeedback(t) },

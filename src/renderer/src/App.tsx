@@ -18,6 +18,7 @@ import { LootPanel } from './components/LootPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
+import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
 import { ExportMenu } from './components/ExportMenu'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
@@ -143,6 +144,8 @@ export default function App(): JSX.Element {
   // slice, not all 28,000", and that answer does not move by one.
   const [exportableCount, setExportableCount] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((v) => !v), [])
   const [recordingOn, setRecordingOn] = useState<boolean | null>(null)
   const [markerAtTs, setMarkerAtTs] = useState<number | undefined>(undefined)
   const [markerHeldFrame, setMarkerHeldFrame] = useState<string | undefined>(undefined)
@@ -397,7 +400,7 @@ export default function App(): JSX.Element {
   // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
-  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump)
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump, toggleShortcuts)
 
   if (restoring) {
     return (
@@ -585,6 +588,7 @@ export default function App(): JSX.Element {
         recording={recordingOn}
         onProjectClosed={() => setProject(null)}
       />
+      <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />
       <ToastContainer />
       <ConfirmDialogContainer />
     </div>
