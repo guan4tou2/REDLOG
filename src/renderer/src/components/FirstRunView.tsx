@@ -36,6 +36,7 @@ import { HttpCaptureStep } from './HttpCaptureStep'
 import { CapturePreparation, preparationChecks } from './CapturePreparation'
 import { commandCaptureBlockers, missingDependencies, shellLabel } from '../lib/terminalActivation'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
+import { ScreenRecordingNotice } from './ScreenRecordingNotice'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
 import { ChevronRight } from 'lucide-react'
 import { settingsTarget } from '../lib/navigation'
@@ -275,6 +276,8 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
         </div>
 
       </div>
+
+      <ScreenRecordingNotice preflight={preflight} />
 
       <div className="space-y-3">
         <div
