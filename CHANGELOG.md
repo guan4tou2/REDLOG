@@ -5,6 +5,11 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **`?` lists the keys on every page.** It used to work only on the Timeline.
+  The panel shows the page's own keys first (the Timeline's, or the
+  Terminal's tabs and font size), then the keys that work everywhere, all
+  from the table the handlers use. In a text field or the terminal, `?` is
+  still just a character. The panel closes from a labelled icon button.
 - **⌘K keeps the selection where the keys put it.** Scrolling the list under a
   resting pointer no longer moves the highlight back under the mouse, and a
   click no longer takes focus out of the search field. A hairline now
