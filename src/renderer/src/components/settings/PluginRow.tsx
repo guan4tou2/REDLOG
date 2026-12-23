@@ -12,9 +12,9 @@ export const KIND_LABEL: Record<PluginKind, string> = {
 }
 
 export const TONE_DOT: Record<PluginTone, string> = {
-  ok: 'bg-emerald-500',
-  warn: 'bg-amber-400',
-  bad: 'bg-red-400',
+  ok: 'bg-redlog-safe',
+  warn: 'bg-redlog-warn',
+  bad: 'bg-redlog-danger',
   idle: 'bg-redlog-text-faint'
 }
 
@@ -22,7 +22,7 @@ export const TONE_DOT: Record<PluginTone, string> = {
  *  before anything is read. */
 export function PluginIcon({ kind, tone, size = 18 }: { kind: PluginKind; tone: PluginTone; size?: number }): JSX.Element {
   const Icon = tone === 'bad' ? TriangleAlert : kind === 'official' ? Bot : kind === 'builtin' ? Package : Puzzle
-  return <Icon size={size} strokeWidth={1.75} aria-hidden className={tone === 'bad' ? 'text-red-400' : 'text-redlog-text-dim'} />
+  return <Icon size={size} strokeWidth={1.75} aria-hidden className={tone === 'bad' ? 'text-redlog-danger' : 'text-redlog-text-dim'} />
 }
 
 /** One plugin in the list: the whole row opens its detail. Every control
@@ -42,7 +42,7 @@ export function PluginRow({ p, vm, t, description, onSelect }: {
       data-testid={`plugin-details-${p.id}`}
       aria-label={p.name}
       onClick={onSelect}
-      className={`group w-full text-left flex items-center justify-between gap-gap rounded-lg border bg-redlog-surface p-pad transition-colors hover:bg-redlog-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent/40 ${tone === 'bad' ? 'border-red-500/40' : 'border-redlog-border'}`}
+      className={`group w-full text-left flex items-center justify-between gap-gap rounded-lg border bg-redlog-surface p-pad transition-colors hover:bg-redlog-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-redlog-bg focus-visible:ring-redlog-accent/40 ${tone === 'bad' ? 'border-redlog-danger/40' : 'border-redlog-border'}`}
     >
       <span className="flex items-start gap-3 min-w-0">
         <span className="w-8 h-8 shrink-0 rounded border border-redlog-border bg-redlog-bg flex items-center justify-center">
@@ -56,9 +56,9 @@ export function PluginRow({ p, vm, t, description, onSelect }: {
             <span data-testid={`plugin-state-${p.id}`} className="text-xs px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim">
               {vm.trust.applicable ? t(`plugins.status.${p.status}`) : t(`plugins.installState.${official?.state ?? 'not-installed'}`)}
             </span>
-            {p.tier === 'privileged' && <span className="text-xs px-1.5 py-0.5 rounded bg-red-950/60 text-red-300">{t('plugins.tier.privileged')}</span>}
+            {p.tier === 'privileged' && <span className="text-xs px-1.5 py-0.5 rounded bg-redlog-danger/12 text-redlog-danger">{t('plugins.tier.privileged')}</span>}
           </span>
-          {issue && <span data-testid={`plugin-issue-${p.id}`} className="block text-xs text-amber-400 mt-0.5">{t(issue.labelKey)}</span>}
+          {issue && <span data-testid={`plugin-issue-${p.id}`} className="block text-xs text-redlog-warn mt-0.5">{t(issue.labelKey)}</span>}
           <span title={description} className="block text-xs text-redlog-text-dim mt-0.5 line-clamp-1 break-words">{description}</span>
           <span className="flex items-center gap-1.5 mt-1 text-xs font-mono text-redlog-text-faint">
             <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${TONE_DOT[tone]}`} />

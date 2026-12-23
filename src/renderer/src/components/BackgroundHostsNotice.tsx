@@ -93,7 +93,7 @@ function BackgroundHostsDialog({ hosts, onClose, onAdded }: {
       </ul>
       <div className="shrink-0 px-5 py-3 border-t border-redlog-border">
         <p className="text-xs text-redlog-text-dim">{t('httpHistory.backgroundAddEffect')}</p>
-        {failed && <p role="alert" className="mt-2 text-xs text-red-300">{t('httpHistory.backgroundAddFailed')}</p>}
+        {failed && <p role="alert" className="mt-2 text-xs text-redlog-danger">{t('httpHistory.backgroundAddFailed')}</p>}
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           <Button level="secondary" onClick={onClose}>{t('common.cancel')}</Button>
           <Button level="primary" disabled={chosen.length === 0 || busy} onClick={() => { void add() }}>

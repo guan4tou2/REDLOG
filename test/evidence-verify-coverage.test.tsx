@@ -45,8 +45,8 @@ describe('the verification block, the cases the review named', () => {
     install()
     mount()
     const head = within(line()).getByText('Signatures incomplete')
-    expect(head.className).toContain('amber')
-    expect(head.className).not.toContain('emerald')
+    expect(head.className).toContain('redlog-warn')
+    expect(head.className).not.toContain('redlog-safe')
   })
 
   it('treats authentication "none" as a qualified tick: intact, with "not signature-checked" on the line', async () => {

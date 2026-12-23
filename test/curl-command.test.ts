@@ -110,3 +110,17 @@ describe('recorded request curl arguments', () => {
     }
   )
 })
+
+describe('raw HTTP request', () => {
+  it('refuses a header value that would start a header of its own', async () => {
+    const { rawHttpRequest } = await import('../src/renderer/src/lib/curlCommand')
+    expect(rawHttpRequest('GET', 'https://h/', [['X-A', 'a\r\nX-Injected: 1']])).toBeNull()
+    expect(rawHttpRequest('GET', 'not a url', [])).toBeNull()
+  })
+
+  it('drops the recorded framing and writes the length of the body given', async () => {
+    const { rawHttpRequest } = await import('../src/renderer/src/lib/curlCommand')
+    expect(rawHttpRequest('POST', 'http://h:8080/p', [['Transfer-Encoding', 'chunked']], 'ab'))
+      .toBe('POST /p HTTP/1.1\r\nHost: h:8080\r\nContent-Length: 2\r\n\r\nab')
+  })
+})

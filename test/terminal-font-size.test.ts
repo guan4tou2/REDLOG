@@ -30,3 +30,18 @@ describe('terminal font size bounds', () => {
     expect(clampFontSize(Number.POSITIVE_INFINITY)).toBe(DEFAULT_FONT_SIZE)
   })
 })
+
+// xterm draws on a canvas from a colour string, so the terminal and the replay
+// cannot read the stylesheet's token. They used two other blacks (#0a0a0a,
+// #09090b) beside the app's #121214 until this held them to the token (#154).
+describe('terminal canvas', () => {
+  it('is the app background token, in the bundled monospace face', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { TERMINAL_BACKGROUND, TERMINAL_FONT_FAMILY } = await import('../src/renderer/src/lib/terminalFont')
+    const css = readFileSync('src/renderer/src/styles/index.css', 'utf8')
+    const token = /--color-redlog-bg:\s*(#[0-9a-fA-F]{6})/.exec(css)?.[1]
+    expect(TERMINAL_BACKGROUND.toLowerCase()).toBe(token?.toLowerCase())
+    expect(TERMINAL_FONT_FAMILY).toContain("'JetBrains Mono'")
+    expect(DEFAULT_FONT_SIZE).toBe(13)
+  })
+})

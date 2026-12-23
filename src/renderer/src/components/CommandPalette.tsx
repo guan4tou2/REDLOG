@@ -22,6 +22,8 @@ import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import type { TimelineFilterRequest } from './Timeline'
+import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // ⌘K — the jumper.
 //
@@ -264,6 +266,9 @@ export function CommandPalette({
 
     add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
     add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
+    // The marker left the title bar (B5); its shortcut stays, and so does a way
+    // to it that does not need one.
+    add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
     if (recording !== null) add({
       id: 'action:recording', kind: 'action',
       label: recording ? t('palette.pauseRecording') : t('palette.resumeRecording'),
@@ -419,12 +424,12 @@ export function CommandPalette({
 
         <div id="palette-listbox" role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto py-1">
           {shownSearchState === 'failed' && (
-            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-red-300 text-center">
+            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-redlog-danger text-center">
               {t('palette.searchFailed')}
             </p>
           )}
           {shownSearchState === 'unparsable' && (
-            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-amber-300 text-center">
+            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-redlog-warn text-center">
               {t('palette.searchUnparsable')}
             </p>
           )}

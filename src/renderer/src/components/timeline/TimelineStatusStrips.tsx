@@ -21,7 +21,7 @@ export function StripAlert({ testId, message, onRetry, tone = 'danger', t }: {
   t: Translate
 }): JSX.Element {
   return (
-    <div role="alert" data-testid={testId} className={`flex items-center gap-1.5 ${tone === 'danger' ? 'text-red-300' : 'text-amber-300'}`}>
+    <div role="alert" data-testid={testId} className={`flex items-center gap-1.5 ${tone === 'danger' ? 'text-redlog-danger' : 'text-redlog-warn'}`}>
       <TriangleAlert size={14} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
       <span>{message}</span>
       <Button size="compact" level="quiet" type="button" onClick={onRetry}>{t('common.retry')}</Button>
@@ -42,9 +42,9 @@ export function BrokenChainBanner({ result, dismissed, onDismiss, t }: {
     <div
       data-testid="timeline-broken-chain-banner"
       role="alert"
-      className="flex items-center gap-2 px-4 py-1.5 border-b border-red-800 bg-red-950/50 text-xs shrink-0"
+      className="flex items-center gap-2 px-4 py-1.5 border-b border-redlog-danger/40 bg-redlog-danger/12 text-xs shrink-0"
     >
-      <span className="text-red-300 font-mono">
+      <span className="text-redlog-danger font-mono">
         {t('timeline.brokenChain.banner', {
           brokenAtId: result.brokenAtEventId.slice(0, 8),
           walked: String(result.walked ?? 0)

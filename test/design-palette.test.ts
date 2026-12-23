@@ -38,6 +38,8 @@ describe('the renderer palette', () => {
       'src/renderer/src/lib/hud.ts',
       'src/renderer/src/components/SessionReplayPlayer.tsx',
       'src/renderer/src/components/Wordmark.tsx',
+      // xterm's canvas colour, held equal to --color-redlog-bg by terminal-font-size.test.ts.
+      'src/renderer/src/lib/terminalFont.ts',
       // The Timeline's colours, kept as hex because it appends alpha to them.
       'src/renderer/src/lib/timelineDomain.ts'
     ])
