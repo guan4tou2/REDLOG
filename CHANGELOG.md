@@ -20,6 +20,12 @@ for full commit body + generated notes.
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
+- **The title bar says which project is recording, and when it is not.** The
+  project name is the strip's brightest text. A pause draws a thin warn line
+  along the title bar's top edge, with "Paused" and Resume beside the name.
+  When several out-of-scope targets arrive within two minutes, one quiet line
+  asks "Recording into <project>. Switch project or pause?"; it acts only on
+  your answer, and "Keep recording" quiets it for 30 minutes.
 - **The title bar is the project, export and the capture browser.** The
   screenshot, add-file and marker buttons moved off it, so it stays one row at
   the 800px window floor. Each keeps its shortcut and a command palette entry
