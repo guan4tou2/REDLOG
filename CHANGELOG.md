@@ -5,22 +5,6 @@ for full commit body + generated notes.
 
 ## Unreleased
 
-- **Settings lists what RedLog changed on this machine, and undoes it.**
-  Settings ▸ Commands & terminal ▸ Changes on this machine names each shell
-  profile or settings file that carries a RedLog hook line. Restore takes the
-  lines out after a confirm and leaves your own lines in place. RedLog's
-  mitmproxy CA needs administrator rights to untrust, so the page shows its
-  fingerprint and the command instead of a button. The first-run screen says
-  where this page is. (#175)
-- **A new project can start from the scope you already have.** The import
-  button on the create dialog now also reads a Burp Suite scope (advanced or
-  simple mode) or a Caido scope preset. RedLog scope is by host, so the dialog
-  says how many rules also limited a protocol, port or path, and names any
-  rule whose host it cannot match instead of guessing. From the second
-  project on, the dialog offers the exclusions and personal domains of the
-  project opened last, off until ticked; targets are never copied. A Burp
-  file used as a project's scope file now yields matchable entries. Before,
-  its regexes came through as text that matched nothing. (#175)
 - **The dashboard says whether you are recording, not how the chain is
   doing.** The record overview shows the total, the three newest markers (one
   click opens it on the timeline) and the way into the activity page. The
