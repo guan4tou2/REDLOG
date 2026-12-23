@@ -37,7 +37,7 @@ export function AttributionStatus({ blind, t }: { blind: boolean; t: Translate }
         buttonTestId="timeline-attribution-details"
         panelTestId="timeline-attribution-panel"
         panelLabel={t('timeline.attribution.status')}
-        buttonClassName="h-7 px-1.5 rounded underline decoration-dotted hover:bg-redlog-warn/12 focus-visible:outline focus-visible:outline-red-400"
+        buttonClassName="h-7 px-1.5 rounded underline decoration-dotted hover:bg-redlog-warn/12 focus-visible:outline focus-visible:outline-redlog-accent"
         panelClassName="w-80 px-3 py-2 whitespace-normal"
       >
         <p data-testid="log-attribution-blind" className="text-xs text-redlog-warn">

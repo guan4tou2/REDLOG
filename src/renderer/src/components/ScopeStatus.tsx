@@ -196,7 +196,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
   }, [read.retry, recomputeRead.retry, unobservedRead.retry])
 
   if (read.state.phase === 'failed') {
-    return <div role="alert" className="p-pad space-y-2 text-sm text-red-400">
+    return <div role="alert" className="p-pad space-y-2 text-sm text-redlog-danger">
       <p>{t('scope.loadFailed')}</p>
       <p className="break-words text-xs">{read.state.error}</p>
       <Button onClick={read.retry}>{t('common.retry')}</Button>
@@ -277,7 +277,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
                       <span className={`text-sm font-mono break-all ${v.cleared ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{v.target}</span>
                       {v.judged === 'retroactive' && (
                         <span
-                          className="text-xs px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-400 shrink-0"
+                          className="text-xs px-1.5 py-0.5 rounded bg-redlog-warn/12 text-redlog-warn shrink-0"
                           title={t('scope.judged.retroactiveHint')}
                         >{t('scope.judged.retroactive')}</span>
                       )}
@@ -316,7 +316,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
               </dl>
               {detail.state.phase === 'loading' && <LoadingSpinner />}
               {detail.state.phase === 'failed' && <div role="alert">{t('scope.detailFailed')} <Button level="quiet" size="compact" onClick={detail.retry}>{t('common.retry')}</Button></div>}
-              {detail.state.phase === 'loaded' && detail.state.value?.id === v.id && !detail.state.value.command && <p className="text-amber-400">{t('scope.commandPreview')}</p>}
+              {detail.state.phase === 'loaded' && detail.state.value?.id === v.id && !detail.state.value.command && <p className="text-redlog-warn">{t('scope.commandPreview')}</p>}
               {detail.state.phase === 'loaded' && v.distance === 'excluded' && detail.state.value?.id === v.id && !detail.state.value.rule && <p className="text-redlog-text-faint">{t('scope.ruleUnavailable')}</p>}
               {detail.state.phase === 'loaded' && detail.state.value?.id === v.id && <pre className="font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto">{detail.state.value.command ?? v.command}</pre>}
               <div className="flex flex-wrap gap-2">
@@ -333,7 +333,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
         {truncated && (
           // Inside the panel but outside the list: the newest records can all be
           // withdrawn while older ones stand, and the cut has to be said either way.
-          <p data-testid="scope-truncated" className="py-2.5 text-xs text-amber-400 border-t border-redlog-border">{t('scope.truncated')}</p>
+          <p data-testid="scope-truncated" className="py-2.5 text-xs text-redlog-warn border-t border-redlog-border">{t('scope.truncated')}</p>
         )}
       </div>
     </div></div>

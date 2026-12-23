@@ -1260,6 +1260,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'marker:create': 'capture',
   'overlay:addMarker': 'capture',
   'screenshot:capture': 'capture',
+  'screenshot:paste': 'capture',
 
   // ── operator: the response carries stored event content — a field of a row,
   //    a body, a cast, a list of values taken from rows, or the operator's own
@@ -1374,6 +1375,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'hooks:setTerminalApp': 'no-event-content:writes the terminal-app preference file; the response is the value written',
   'hooks:terminalPolicy': 'no-event-content:the terminal mode, app and class policy, no rows',
   'hooks:uninstall': 'no-event-content:removes a shell hook and logs a system:config_changed row; the response is the uninstall result',
+  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, no rows',
+  'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
@@ -1411,6 +1414,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
+  'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
   'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',

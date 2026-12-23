@@ -27,7 +27,7 @@ import { repoRelative } from './helpers/repo-path'
 
 const ROOT = path.join(__dirname, '..')
 
-const TALKS_ABOUT_SHARED_FILTER = /useSharedFilter\s*\(|shared[- ]filter|shared (?:tier|source|target) (?:filter|chip)|FilterBar chip|filter-bar-panel|Chained only/i
+const TALKS_ABOUT_SHARED_FILTER = /useSharedFilter\s*\(|shared[- ]filter|shared (?:tier|source|target) (?:filter|chip)|FilterBar chip|filter-bar-panel|Chained only|Hash chain only/i
 
 /** Files spec.md's conflict table names (and revision E2's two) whatever the words say. */
 const SPEC_TABLE: readonly string[] = [

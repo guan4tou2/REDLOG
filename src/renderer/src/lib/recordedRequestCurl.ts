@@ -1,5 +1,5 @@
 import type { ContentCursor, ContentUnavailable } from '../../../core/content-contract'
-import { curlCommand, recordedRequestHeaders } from './curlCommand'
+import { curlCommand, rawHttpRequest, recordedRequestHeaders } from './curlCommand'
 
 const BODY_LIMIT = 1024 * 1024
 
@@ -46,8 +46,15 @@ async function readBodySidecar(projectId: string, eventId: string): Promise<Body
   }
 }
 
-export async function recordedRequestCurl(data: Record<string, unknown>, projectId: string, eventId: string): Promise<
-  { command: string } | { error: BodyError | 'headersTruncated' }
+type RecordedRequestError = BodyError | 'headersTruncated'
+interface RecordedRequest { method: string; url: string; headers: ReturnType<typeof recordedRequestHeaders> & object; body?: string; httpVersion?: string }
+
+/** The recorded request, whole, or why it cannot be given whole. A header
+ *  list or body the capture cut short, a binary body and one over 1 MiB are
+ *  refused, not copied in part: what is pasted is replayed, and a replay of
+ *  half a request is a different request. */
+async function recordedRequest(data: Record<string, unknown>, projectId: string, eventId: string): Promise<
+  RecordedRequest | { error: RecordedRequestError }
 > {
   const { url, method } = data
   try {
@@ -81,8 +88,28 @@ export async function recordedRequestCurl(data: Record<string, unknown>, project
       return { error: 'missing' }
     }
     if ('error' in result) return result
-    return { command: curlCommand(method, url, headers, result.body) }
+    const httpVersion = typeof data.http_version === 'string' ? data.http_version : undefined
+    return { method, url, headers, ...(result.body === undefined ? {} : { body: result.body }), ...(httpVersion ? { httpVersion } : {}) }
   } catch {
     return { error: 'readFailed' }
   }
+}
+
+export async function recordedRequestCurl(data: Record<string, unknown>, projectId: string, eventId: string): Promise<
+  { command: string } | { error: RecordedRequestError }
+> {
+  const request = await recordedRequest(data, projectId, eventId)
+  if ('error' in request) return request
+  return { command: curlCommand(request.method, request.url, request.headers, request.body) }
+}
+
+/** The same request as raw HTTP, for `sqlmap -r`, `ffuf -request` or a
+ *  proxy's repeater (#131). */
+export async function recordedRawRequest(data: Record<string, unknown>, projectId: string, eventId: string): Promise<
+  { text: string } | { error: RecordedRequestError }
+> {
+  const request = await recordedRequest(data, projectId, eventId)
+  if ('error' in request) return request
+  const text = rawHttpRequest(request.method, request.url, request.headers, request.body, request.httpVersion)
+  return text === null ? { error: 'readFailed' } : { text }
 }

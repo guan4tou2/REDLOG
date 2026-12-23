@@ -7,6 +7,7 @@ import { loadYamlDocument } from './yaml-document'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
+import { readForeignScope } from './scope-import'
 import { readLegacyCapturePacks } from './optional-capture'
 import type { DeliveryRule } from './delivery/rules'
 
@@ -573,14 +574,38 @@ export function readScopeFile(scopeFilePath: string): ScopeFileRead {
   if (ext === '.json') {
     let data: unknown
     try { data = JSON.parse(raw) } catch { return { ok: false, reason: 'invalid' } }
-    const d = data as { target?: { scope?: Array<{ host?: string }> } }
-    if (d?.target?.scope) {
-      return { ok: true, entries: d.target.scope.flatMap((s) => (s.host ? [s.host.replace(/^\\Q|\\E$/g, '').replace(/^\.\*/g, '*')] : [])) }
-    }
+    // A Burp file's rules are regexes, and its scope is an object of include
+    // and exclude lists; the old reader took it for a list and turned
+    // `^.*\.example\.com$` into `*\.example\.com$`, which matches nothing.
+    // core/scope-import spells each rule as an entry or leaves it out. The
+    // scope file is the targets, so it is the include list (#175).
+    const foreign = readForeignScope(data)
+    if (foreign) return { ok: true, entries: foreign.ok ? foreign.scope.targets : [] }
     if (Array.isArray(data)) return { ok: true, entries: data.filter((x: unknown): x is string => typeof x === 'string') }
     return { ok: true, entries: [] }
   }
   return { ok: true, entries: raw.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')) }
+}
+
+/** What a new project may take from an earlier one (#175): the exclusions and
+ *  the operator's own domains, which tend to stay the same from one
+ *  engagement to the next. Never the targets — those are the engagement.
+ *  The default personal domains are left out: every project has them. Null
+ *  when there is nothing to take or the config cannot be read. Read only. */
+export interface InheritableScope { excludeTargets: string[]; personalDomains: string[] }
+
+export function readInheritableScope(projectDir: string): InheritableScope | null {
+  let parsed: unknown
+  try { parsed = loadYamlDocument(fs.readFileSync(path.join(projectDir, 'config.yaml'), 'utf-8')) } catch { return null }
+  const scope = (parsed as { scope?: unknown } | null)?.scope
+  if (typeof scope !== 'object' || scope === null || Array.isArray(scope)) return null
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const { excludeTargets, personalDomains } = scope as { excludeTargets?: unknown; personalDomains?: unknown }
+  const out = {
+    excludeTargets: strings(excludeTargets),
+    personalDomains: strings(personalDomains).filter((d) => !LOCAL_TRAFFIC_RULES.includes(d))
+  }
+  return out.excludeTargets.length + out.personalDomains.length > 0 ? out : null
 }
 
 /** What the project picker may say about a project's scope without opening it.

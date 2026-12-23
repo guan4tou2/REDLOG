@@ -55,7 +55,7 @@ import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
-  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
+  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, ProjectMeta
 } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
@@ -72,7 +72,7 @@ import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQu
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
+import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, localFootprint, restoreLocalFootprint, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
 import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
 import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
@@ -1591,6 +1591,7 @@ app.whenReady().then(() => {
   // --- Project management ---
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
+  ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
   ipcMain.handle('project:root', () => projectsRoot())
   ipcMain.handle('project:availableBytes', () => availableProjectBytes(projectsRoot()))
   ipcMain.handle('project:canRestoreIndex', () => !projectRuntime.current() && canRestoreProjectIndex())
@@ -1626,7 +1627,7 @@ app.whenReady().then(() => {
     // main-window title bar reads it on subsequent renders.
     const open = projectRuntime.current()
     if (updated && open?.projectId === id) projectRuntime.renameProject(open, updated.name)
-    // The bridge contract (env.d.ts) is `{ ok, name?, error? }`. This returned
+    // The bridge contract (preload/api-contract.ts) is `{ ok, name?, error? }`. This returned
     // the bare ProjectMeta, so both callers read `res.ok` as undefined and
     // treated every successful rename as a refusal.
     return updated ? { ok: true, name: updated.name } : { ok: false, error: 'rename-refused' }
@@ -1909,7 +1910,7 @@ app.whenReady().then(() => {
   ipcMain.handle('config:importProfile', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       filters: [
-        { name: 'REDLOG Profile', extensions: ['yaml', 'yml', 'json'] }
+        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
       ],
       properties: ['openFile']
     })
@@ -1987,6 +1988,15 @@ app.whenReady().then(() => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = uninstallHook(hookId)
     auditHookChange(hookId, false, r)
+    return r
+  })
+  // #175: what RedLog changed on this machine, and the one click that takes
+  // the hook lines back out. Each removal is audited as an uninstall is.
+  ipcMain.handle('local:footprint', () => localFootprint())
+  ipcMain.handle('local:restore', () => {
+    invalidateHooksCache(); invalidateHooksDetectCache()
+    const r = restoreLocalFootprint()
+    for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
     return r
   })
   // #879. Recorded when a file was rewritten: the copy the line names may
