@@ -10,7 +10,7 @@ import { readClipboard, writeClipboard } from '../lib/clipboard'
 import { toast, UNDO_MS } from './Toast'
 import { castHistory, endedRecording, type CastHistory, type EndedRecording } from '../lib/terminalRecordingSummary'
 import { usePersistentState } from '../lib/usePersistentState'
-import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, TERMINAL_FONT_FAMILY, clampFontSize } from '../lib/terminalFont'
+import { DEFAULT_FONT_SIZE, FONT_MIN, FONT_MAX, TERMINAL_BACKGROUND, TERMINAL_FONT_FAMILY, clampFontSize } from '../lib/terminalFont'
 import { createAckBatcher, createFitScheduler } from '../lib/terminalFlow'
 import { createSetupHold, type SetupHold } from '../lib/terminalSetupHold'
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
@@ -18,6 +18,7 @@ import { confirmGraded } from './ConfirmDialog'
 import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import { isFailedExit } from '../lib/commandStatus'
+import type { TerminalCastState } from '../../../preload/api-contract'
 
 interface Tab {
   id: string
@@ -470,7 +471,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                   // Clean up the dead pane's search-addon ref
                   paneSearchRefs.current.delete(tab.id)
                 }}
-                className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-emerald-500/70 hover:text-emerald-400 hover:bg-emerald-950/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500/40 ${HIT_AREA}`}
+                className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-safe/70 hover:text-redlog-safe hover:bg-redlog-safe/12 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-safe/40 ${HIT_AREA}`}
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
               ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
@@ -537,9 +538,9 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                       {/* The point of the picker: an unhookable shell is
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
-                        ? <span className="shrink-0 text-xs text-amber-400">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
+                        ? <span className="shrink-0 text-xs text-redlog-warn">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
                         : wslDelayed && sh.id.startsWith('wsl:')
-                        ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-amber-400">{t('terminal.wslDelayed')}</span>
+                        ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-redlog-warn">{t('terminal.wslDelayed')}</span>
                         : <span data-testid="terminal-shell-hooked" className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.hookSupported')}</span>}
                     </button>
                   ))}
@@ -563,7 +564,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               if (e.key === 'Escape') { e.preventDefault(); closeSearch() }
             }}
             placeholder={t('terminal.searchPlaceholder')}
-            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500/40 ${FIELD_FOCUS_RING}`}
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
           />
           {searchQuery && searchResult && (
             <span data-testid="terminal-search-count" role="status" className="shrink-0 text-xs font-mono tabular-nums text-redlog-text-dim">
@@ -660,8 +661,8 @@ function tabTitle(tab: Tab, name: string): string {
 
 const WORD = 'shrink-0 rounded border px-1 text-xs font-mono'
 const WORD_TONE = {
-  warn: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
-  bad: 'border-red-500/40 bg-red-500/15 text-red-300',
+  warn: 'border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn',
+  bad: 'border-redlog-danger/40 bg-redlog-danger/12 text-redlog-danger',
   quiet: 'border-redlog-border bg-redlog-elevated text-redlog-text-dim'
 } as const
 
@@ -693,7 +694,7 @@ function TabState({ tab }: { tab: Tab }): JSX.Element {
         ? <span data-testid="terminal-tab-state" data-state={word.state} className={`${WORD} ${WORD_TONE[word.tone]}`} title={word.title}>{word.text}</span>
         // Recording, or not known yet: a dot, filled only once recording is confirmed.
         : <span data-testid="terminal-tab-state" data-state={tab.castRecording ? 'recording' : 'unknown'}
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.castRecording ? 'bg-emerald-500' : 'border border-redlog-text-faint'}`}
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.castRecording ? 'bg-redlog-safe' : 'border border-redlog-text-faint'}`}
             title={tab.castRecording ? t('terminal.castRecording') : undefined} />}
       {hook}
     </>
@@ -793,10 +794,10 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
       fontFamily: TERMINAL_FONT_FAMILY,
       lineHeight: 1.3,
       theme: {
-        background: '#0a0a0a',
+        background: TERMINAL_BACKGROUND,
         foreground: '#d4d4d4',
         cursor: '#ef4444',
-        cursorAccent: '#0a0a0a',
+        cursorAccent: TERMINAL_BACKGROUND,
         selectionBackground: '#ef444430',
         black: '#171717',
         red: '#ef4444',
@@ -993,7 +994,7 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
   return (
     <div className="w-full h-full flex flex-col">
       {gap !== null && (
-        <div role="status" data-testid="terminal-recording-gap" className="shrink-0 px-3 py-2 border-b border-amber-500/30 bg-amber-500/10 text-xs text-amber-300">
+        <div role="status" data-testid="terminal-recording-gap" className="shrink-0 px-3 py-2 border-b border-redlog-warn/30 bg-redlog-warn/12 text-xs text-redlog-warn">
           {gap}
         </div>
       )}
@@ -1001,9 +1002,9 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
         <div
           role="status"
           data-testid="terminal-no-hook"
-          className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-amber-500/12 text-xs text-redlog-text-dim"
+          className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-redlog-warn/12 text-xs text-redlog-text-dim"
         >
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-amber-400 shrink-0" />
+          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-redlog-warn shrink-0" />
           <span>{t('terminal.noHook', { shell: unhookedShell.split(/[\\/]/).pop() ?? unhookedShell })}</span>
         </div>
       )}

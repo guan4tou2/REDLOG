@@ -1,3 +1,4 @@
+import type { CaptureHealthInfo } from '../../../preload/api-contract'
 // One capture-health snapshot, shared by every reader.
 //
 // The status bar, the dashboard card and two settings pages each used to poll

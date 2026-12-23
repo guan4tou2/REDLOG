@@ -110,7 +110,7 @@ describe('the verification block', () => {
     await verify()
     const details = openDetails()
     expect(details.textContent).not.toContain('✓ Anchor matches the events it covers')
-    expect(within(details).getByText(/The latest anchor was never accepted/).className).toContain('amber')
+    expect(within(details).getByText(/The latest anchor was never accepted/).className).toContain('redlog-warn')
     expect(screen.getByTestId('evidence-verify-line').textContent).toContain('Latest anchor provided no external timestamp')
     expect(screen.getByTestId('evidence-verify-line').textContent).not.toContain('✗')
   })
@@ -176,7 +176,7 @@ describe('the verification block', () => {
     await verify()
     expect(result().textContent).not.toContain('Chain intact')
     expect(result().textContent).toContain('⚠ Anchor mismatch')
-    expect(result().innerHTML).not.toContain('emerald')
+    expect(result().innerHTML).not.toContain('redlog-safe')
     // The full sentence once, in the disclosure, which a verdict that is not clean opens.
     expect(within(screen.getByTestId('evidence-verify-details')).getAllByText(/Anchor does not match the events it covers/)).toHaveLength(1)
     expect(screen.getAllByText(/Anchor does not match the events it covers/)).toHaveLength(1)

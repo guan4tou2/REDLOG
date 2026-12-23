@@ -6,9 +6,11 @@
 //
 // It drives the managed proxy the dashboard already owns (httpCapture IPC and
 // its stopped/starting/running/unavailable/failed state) and the existing
-// proxied-browser launch. The default route is the operator's own browser:
-// point it at the listener, trust the CA, open the check address. The browser
-// RedLog launches stays as the alternative.
+// proxied-browser launch. The default route is the capture browser RedLog
+// launches: it trusts the CA by its key (`trustSpki`) and changes nothing on
+// the machine. The operator's own browser, which needs the CA in the system
+// store, is the alternative (#135). A client that refused the certificate
+// moves the card to that route, because the CA is then the step to take.
 //
 // Spec 039: a running proxy is not "capturing". #220: nor is "some HTTP event
 // arrived" — the capture browser makes its own requests the moment it starts.
@@ -32,6 +34,7 @@ import {
 import { clientLabel, newVerifyNonce, verifyUrl, type HttpVerifyReport } from '../../../core/http-verify'
 import { DEFAULT_BROWSER } from '../../../core/browser-defaults'
 import { visibleInterval } from '../lib/visibleInterval'
+import type { ManagedProxyStatus } from '../../../preload/api-contract'
 
 /** Same window as the shell activation: long enough to launch a browser and
  *  load a page, short enough to be named while the operator is watching. */
@@ -107,12 +110,12 @@ function VerifyRow({ label, report, caveat, rejected, testId, t }: {
     <li data-testid={testId} data-verified={report ? 'true' : 'false'} className="flex items-baseline gap-2">
       <span className="w-12 shrink-0 font-medium text-redlog-text">{label}</span>
       {report ? (
-        <span className="text-emerald-500">
+        <span className="text-redlog-safe">
           {t('firstRun.http.verifiedVia', { client: clientLabel(report.userAgent) })}
-          {caveat && <span data-testid={`${testId}-caveat`} className="block text-amber-400">{caveat}</span>}
+          {caveat && <span data-testid={`${testId}-caveat`} className="block text-redlog-warn">{caveat}</span>}
         </span>
       ) : rejected ? (
-        <span className="text-amber-400">{t('firstRun.http.rejected')}</span>
+        <span className="text-redlog-warn">{t('firstRun.http.rejected')}</span>
       ) : (
         <span className="text-redlog-text-faint">{t('firstRun.core.pending')}</span>
       )}
@@ -142,7 +145,7 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
   // says the certificate is step two. A client that refused the certificate
   // makes the CA the current step, so it opens itself then (effect below).
   const [showCa, setShowCa] = useState(false)
-  const [browserPath, setBrowserPath] = useState<'own' | 'capture'>('own')
+  const [browserPath, setBrowserPath] = useState<'own' | 'capture'>('capture')
   const [attempt, setAttempt] = useState<VerifyAttempt>(() => newAttempt(newVerifyNonce()))
   const [timedOut, setTimedOut] = useState(false)
   const [verificationStarted, setVerificationStarted] = useState(0)
@@ -324,18 +327,17 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
         <div className="space-y-2">
           <div hidden={verified}>
           <div role="group" aria-label={t('firstRun.http.browserChoice')} className="flex flex-wrap gap-2">
-            <Button level="secondary" className="aria-pressed:border-redlog-accent aria-pressed:bg-redlog-accent/10" aria-pressed={browserPath === 'own'} onClick={() => setBrowserPath('own')}>
-              {t('firstRun.http.ownBrowser')}
-            </Button>
             <Button level="secondary" className="aria-pressed:border-redlog-accent aria-pressed:bg-redlog-accent/10" aria-pressed={browserPath === 'capture'} onClick={() => setBrowserPath('capture')}>
               {t('firstRun.http.captureBrowser')}
             </Button>
+            <Button level="secondary" className="aria-pressed:border-redlog-accent aria-pressed:bg-redlog-accent/10" aria-pressed={browserPath === 'own'} onClick={() => setBrowserPath('own')}>
+              {t('firstRun.http.ownBrowser')}
+            </Button>
           </div>
           {browserPath === 'own' && <div className="space-y-2">
-          {/* The default route, as Burp does it, in the order the operator does
-              it: a listener to point their own browser at (1), a CA to trust
-              once (2), and a check (3). The browser RedLog launches is the
-              alternative, not the plan. */}
+          {/* The operator's own browser, as Burp does it, in the order the
+              operator does it: a listener to point it at (1), a CA to trust
+              once (2), and a check (3). */}
           <div data-testid="first-run-http-proxy" className="space-y-0.5">
             <p className="text-redlog-text-dim">{t('firstRun.http.proxyLead')}</p>
             <div className="flex flex-wrap items-center gap-2">

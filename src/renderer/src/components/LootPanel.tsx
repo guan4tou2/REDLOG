@@ -4,8 +4,10 @@ import { useState, useMemo, useCallback } from 'react'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useI18n } from '../i18n/I18nContext'
 import { LoadingSpinner } from './Feedback'
-import { Gem, ChevronDown, ChevronRight, Search } from 'lucide-react'
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { Gem, ChevronDown, ChevronRight } from 'lucide-react'
+import { Button } from './Button'
+import { FilterChip } from './FilterChip'
+import { SearchInput } from './SearchInput'
 import { EmptyState } from './EmptyState'
 import { formatDateTime } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -15,6 +17,7 @@ import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { EmptyByConstructionNotice } from './FilterNotice'
 import { EventContentReader } from './EventContentReader'
 import { listRow } from '../lib/listRow'
+import type { RedLogEvent } from '../../../core/db/events'
 
 interface LootEvent {
   id: string
@@ -97,18 +100,6 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
   const { hasMore, loadingMore: loadingOlder, loadMore: loadOlder, retry } = lootRead
   const loadError = lootRead.state.phase === 'failed' ? 'initial' : lootRead.moreFailed ? 'older' : null
 
-  const typeColor: Record<string, string> = {
-    password_hash: 'text-red-400',
-    ntlm_hash: 'text-red-400',
-    private_key: 'text-red-400',
-    aws_key: 'text-orange-400',
-    jwt: 'text-yellow-400',
-    generic_api_key: 'text-yellow-400',
-    database_url: 'text-red-400',
-    shadow_entry: 'text-red-400',
-    flag: 'text-green-400',
-    base64_creds: 'text-orange-400'
-  }
 
   // v0.7.1 P1: derive the visible list here so both the header count and the
   // rendered rows see the same number. Pre-v0.7.1 the header read
@@ -166,7 +157,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             {t(hasMore ? 'loot.recentSubset' : lootEvents.some((le) => le.found !== null) ? 'loot.partialEvents' : 'list.allLoaded')}
           </span>
         </div>
-        <p className="mt-0.5 font-medium text-amber-300">{t('loot.disclaimerTitle')}</p>
+        <p className="mt-0.5 font-medium text-redlog-warn">{t('loot.disclaimerTitle')}</p>
         <p className="mt-0.5 text-redlog-text-dim">{t('loot.disclaimerBody')}</p>
       </section>
 
@@ -180,37 +171,25 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             <div className="flex flex-wrap items-center gap-1">
               <span className="mr-1 text-xs text-redlog-text-faint">{t('loot.typeFilter')}</span>
               {[{ id: null as string | null, label: t('loot.allTypes'), count: total }, ...types.map(([id, count]) => ({ id: id as string | null, label: lootTypeLabel(id, t), count }))].map((chip) => (
-                <button
+                <FilterChip
                   key={chip.id ?? 'all'}
-                  type="button"
-                  aria-pressed={typeFilter === chip.id}
+                  mono
+                  pressed={typeFilter === chip.id}
                   onClick={() => setTypeFilter(chip.id === null || typeFilter === chip.id ? null : chip.id)}
-                  className={`px-2 py-0.5 text-xs font-mono rounded border transition-colors focus-visible:outline-none focus-visible:ring-1 ${
-                    typeFilter === chip.id ? SELECTED_CHIP : 'focus-visible:ring-red-500/40 border-transparent bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover'
-                  }`}
                 >
-                  <span className={chip.id && typeFilter !== chip.id ? typeColor[chip.id] : undefined}>{chip.label}</span> <span className="text-redlog-text-faint">·{chip.count}</span>
-                </button>
+                  {chip.label}<span className="tabular-nums text-redlog-text-faint">{chip.count}</span>
+                </FilterChip>
               ))}
             </div>
-            <label className="relative">
-              <span className="sr-only">{t('loot.searchLabel')}</span>
-              <Search size={14} aria-hidden className="pointer-events-none absolute left-2 top-1.5 text-redlog-text-faint" />
-              <input
-                data-testid="loot-search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('loot.searchPlaceholder')}
-                className={`w-56 rounded border border-redlog-border bg-redlog-bg py-1 pl-7 pr-2 text-xs text-redlog-text placeholder-redlog-muted focus:border-red-500/40 ${FIELD_FOCUS_RING}`}
-              />
-            </label>
+            <SearchInput data-testid="loot-search" className="w-56" label={t('loot.searchLabel')}
+              value={query} onChange={setQuery} placeholder={t('loot.searchPlaceholder')} />
           </div>
         )
       })()}
       {needle && hasMore && <p data-testid="loot-search-scope" className="my-4 text-xs text-redlog-text-faint">{t('loot.searchLoadedOnly')}</p>}
 
       {loadError === 'initial' && lootEvents.length === 0 ? (
-        <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+        <div data-testid="loot-load-error" role="alert" className="rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
           <div>{t('loot.loadFailed')}</div>
           <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
             {t('common.retry')}
@@ -276,11 +255,11 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                     <div>{le.matches.map((m, j) => (
                       <div key={j} className="border-t border-redlog-border-subtle pt-1 mt-1 first:border-0 first:pt-0 first:mt-0">
                         <div className="flex items-center gap-2">
-                          <span className={`text-xs font-mono ${typeColor[m.type] || 'text-redlog-text-dim'}`}>
+                          <span className="text-xs font-mono text-redlog-text-dim">
                             {lootTypeLabel(m.type, t)}
                           </span>
                           <span className={`text-xs px-1 rounded ${
-                            m.confidence === 'high' ? 'bg-red-400/10 text-red-400' : 'bg-yellow-400/10 text-yellow-400'
+                            m.confidence === 'high' ? 'bg-redlog-danger/12 text-redlog-danger' : 'bg-redlog-warn/12 text-redlog-warn'
                           }`}>
                             {lootConfidenceLabel(m.confidence, t)}
                           </span>
@@ -325,7 +304,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
           })}
           <ListFooter shown={paged.shown} total={paged.total} sentinelRef={paged.sentinelRef} />
           {loadError === 'initial' && (
-            <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <div data-testid="loot-load-error" role="alert" className="rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
               <div>{t('loot.loadFailed')}</div>
               <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
                 {t('common.retry')}
@@ -333,7 +312,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             </div>
           )}
           {loadError === 'older' && (
-            <div data-testid="loot-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <div data-testid="loot-load-error" role="alert" className="rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
               <div>{t('loot.loadOlderFailed')}</div>
               <Button size="compact" level="quiet" type="button" onClick={retry} className="mt-2">
                 {t('common.retry')}
