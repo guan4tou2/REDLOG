@@ -61,12 +61,6 @@ for full commit body + generated notes.
   and nothing out of scope, the scope chip is gone; it returns for an
   observation, a read that failed or a scope that is not set. Its state colours
   and the IP and recording states use the app's safe, warn and danger tokens.
-- **Paste an image to keep it as a screenshot.** ⌘V (Ctrl+V) on the
-  Screenshots or Evidence page stores the image on the clipboard in the
-  project's screenshots folder, with its SHA-256, as a screenshot event marked
-  "pasted", so it is in the chain like any capture. A paste into a text field
-  is still the field's; no image, an empty one or one over 50 MB stores
-  nothing and says why. Checked on macOS; Windows and Linux are #163.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
