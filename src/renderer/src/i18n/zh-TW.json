@@ -1598,7 +1598,6 @@
   "settings.handoffProfileHint": "把目標清單與排除清單寫成一個檔案。隊友在建立專案時匯入。",
   "settings.home.badge.local": "本機",
   "settings.home.badge.mixed": "專案與本機",
-  "settings.home.badge.perProject": "依專案啟用",
   "settings.home.badge.project": "目前專案",
   "settings.home.group.capture": "擷取來源",
   "settings.home.group.machine": "這台機器",

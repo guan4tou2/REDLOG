@@ -1598,7 +1598,6 @@
   "settings.handoffProfileHint": "Writes the target and exclusion lists to one file. A teammate imports it when creating their project.",
   "settings.home.badge.local": "This machine",
   "settings.home.badge.mixed": "Project and machine",
-  "settings.home.badge.perProject": "Enabled per project",
   "settings.home.badge.project": "Current project",
   "settings.home.group.capture": "Capture sources",
   "settings.home.group.machine": "This machine",
