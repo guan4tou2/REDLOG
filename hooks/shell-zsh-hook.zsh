@@ -753,18 +753,34 @@ _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
 # command's:
 #   - not in a subshell: `( exit 5 )` and `$( exit 6 )` run this hook too, with
 #     the same `$$`;
-#   - the terminal is still there (`-t 0`): a closed terminal is not `exit`;
+#   - the terminal is still there (`-t 0`): a closed terminal is not `exit`.
+#     That holds on Linux. On macOS a terminal closed under `sleep 30; exit`
+#     still answers as one when this runs (measured, macOS runner, zsh 5.9:
+#     `-t 0` true, `/dev/tty` opens, `ps` names the terminal), so there the
+#     next but one rule is the one that tells;
 #   - the line names `exit` or `logout`: a `sleep 30` the shell was hung up
 #     during is not ended with the status of the hang-up;
+#   - a 1 has something behind it. A bare `exit` passes on the status of the
+#     last command, which `$pipestatus` still holds, so its 1 is that
+#     command's 1; `exit 1` says so itself. A 1 with neither is the hang-up's:
+#     under `sleep 30; exit` the last status is 0, or 129 once `sleep` has been
+#     reaped. This is what leaves a closed terminal on macOS, and a `kill -HUP`
+#     of a shell running `sleep 30; exit` anywhere, unfinished;
 #   - not 129, the status a hang-up carries where it does.
-# What none of these rules out is an external `kill -HUP` of a shell that is
-# running `sleep 30; exit`: that row is ended with status 1. No relay `finish`:
-# it starts python and waits while the shell is going, so the row carries
-# metadata only.
+# What none of these rules out is a hang-up during a line whose `exit` carries
+# a status, `sleep 30; exit 1`, where the terminal still answers: that row is
+# ended with status 1. A bare `exit` behind `!` or a test whose 1 never reaches
+# `$pipestatus` is left unfinished, as every `exit` was before. No relay
+# `finish`: it starts python and waits while the shell is going, so the row
+# carries metadata only.
 _redlog_zshexit() {
-  local exit_code=$?
+  local exit_code=$? last_status=${pipestatus[-1]:-0}
+  # The line as the shell's own words, one space apart: `exit` followed by
+  # anything but the end of its command is an `exit` that names a status.
+  local words=" ${(j: :)${(z)_REDLOG_LAST_CMD:-}} "
   if (( ZSH_SUBSHELL == 0 )) && [[ -n "${_REDLOG_LAST_CMD:-}" ]] && [[ -t 0 ]] \
-     && (( exit_code != 129 )) && [[ " ${_REDLOG_LAST_CMD//[^[:alnum:]_]/ } " == *" "(exit|logout)" "* ]]; then
+     && (( exit_code != 129 )) && [[ " ${_REDLOG_LAST_CMD//[^[:alnum:]_]/ } " == *" "(exit|logout)" "* ]] \
+     && { (( exit_code != 1 || last_status == 1 )) || [[ "$words" == *" "(exit|logout)" "[^\;\&\|\)\}]* ]] }; then
     local duration=0
     [[ -n "$_REDLOG_CMD_START" ]] && duration=$(( EPOCHSECONDS - _REDLOG_CMD_START ))
     # Nothing printed, however the line left the descriptors; the shell is going.

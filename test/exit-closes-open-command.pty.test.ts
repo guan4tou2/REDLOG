@@ -226,6 +226,40 @@ for (const kind of kinds) {
       })
     })
 
+    describe('a hang-up signal on a line that names `exit`', () => {
+      let result: Awaited<ReturnType<typeof drive>>
+      beforeAll(async () => {
+        // The terminal is still there and the line names `exit`, which never
+        // ran. This is also what a closed terminal looks like on macOS, where
+        // the terminal still answers as one while the shell goes.
+        result = await drive([{ exit: 'kill -HUP $$; exit' }])
+      }, 300_000)
+
+      it('invents no exit code: the line stays unfinished', () => {
+        const { run, events } = result
+        expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+        expect(named(events, 'command_start', 'kill -HUP $$; exit'), dump(events)).toHaveLength(1)
+        expect(named(events, 'command_end', 'kill -HUP $$; exit'), dump(events)).toHaveLength(0)
+      })
+    })
+
+    describe('a bare `exit` after a command that failed', () => {
+      let result: Awaited<ReturnType<typeof drive>>
+      beforeAll(async () => {
+        // 1 is also what a hang-up leaves in zsh. Here it is `false`'s own.
+        result = await drive([{ exit: 'false; exit' }])
+      }, 300_000)
+
+      it('ends the line with the status it passed on', () => {
+        const { run, events } = result
+        expect(run.ok, `${run.error}\n${run.transcript}`).toBe(true)
+        expect(run.steps[0].output).toBe('1')
+        const ends = named(events, 'command_end', 'false; exit')
+        expect(ends, dump(events)).toHaveLength(1)
+        expect(ends[0].data.exit_code).toBe(1)
+      })
+    })
+
     describe('RedLog unreachable', () => {
       let result: Awaited<ReturnType<typeof drive>>
       beforeAll(async () => {
