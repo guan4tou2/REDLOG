@@ -26,6 +26,10 @@ const SRC = path.join(ROOT, 'src', 'renderer', 'src')
 const OWNS_THE_SYSTEM = new Set([
   'components/Button.tsx',
   'components/IconButton.tsx',
+  // The shared chip, tab row and search field (#154): the one place each shape is written.
+  'components/FilterChip.tsx',
+  'components/TabBar.tsx',
+  'components/SearchInput.tsx',
   // The HUD is the standard's one density exception (§8): a floating strip
   // with an 11px floor and its own scale, where a 34px box would not fit.
   'OverlayApp.tsx',

@@ -16,6 +16,32 @@ for full commit body + generated notes.
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
+- **The title bar says which project is recording, and when it is not.** The
+  project name is the strip's brightest text. A pause draws a thin warn line
+  along the title bar's top edge, with "Paused" and Resume beside the name.
+  When several out-of-scope targets arrive within two minutes, one quiet line
+  asks "Recording into <project>. Switch project or pause?"; it acts only on
+  your answer, and "Keep recording" quiets it for 30 minutes.
+- **The title bar is the project, export and the capture browser.** The
+  screenshot, add-file and marker buttons moved off it, so it stays one row at
+  the 800px window floor. Each keeps its shortcut and a command palette entry
+  (Add marker is new there), and screenshots and files keep a button on their
+  own page.
+- **The status bar says nothing about a scope that is fine.** With rules set
+  and nothing out of scope, the scope chip is gone; it returns for an
+  observation, a read that failed or a scope that is not set. Its state colours
+  and the IP and recording states use the app's safe, warn and danger tokens.
+- **The Settings home tags only the rows that cross their block.** "Current
+  project" and "Enabled per project" are gone from rows already under Capture
+  sources or Project settings; the command hook keeps "This machine" and data
+  retention keeps "Project and machine".
+- **The content reader can show only matching lines, line numbers and
+  terminal colours.** Three toggles next to Find: "Matching lines only" keeps
+  the lines that contain what you typed, numbered where they were; "Line
+  numbers" numbers the section on screen; "Terminal colours" draws ANSI colour
+  and bold and hides the escape codes. All three apply to the section that is
+  loaded, change nothing that is stored, and copy and save still give the
+  recorded bytes. Marking a selection needs them off.
 - **Undo instead of a dialog for changes that can be taken back.** Deleting a
   screenshot file, removing a delivery rule and resetting the layout no longer
   ask first. The change shows at once, with Undo for eight seconds; a file or
@@ -45,6 +71,32 @@ for full commit body + generated notes.
   the first-run card, that screen's "nothing has arrived" check, and the
   search index's catch-up. Capture runs in the main process and is not
   affected. The 30-second capture health read is left running. (#153)
+- **One filter chip, one tab row and one search field across the app.** The
+  HTTP history's method and status buttons now have an edge before they are
+  chosen and say whether they are pressed; its toolbar is two rows, the page
+  heading and a filter strip, instead of one that wrapped. Loot, screenshots
+  and the filter bar draw the same chip, Evidence, Targets & Scope and the
+  activity page the same tabs, and their searches the same field. Status
+  colours are the app's own warn, safe and danger tokens, error text is danger
+  red rather than the brand red, and the terminal and session replay draw on
+  the app background in JetBrains Mono at 13px. Settings group headings and
+  page titles follow the standard's sizes. (#154)
+- **An HTTP request can be copied as raw HTTP.** Beside "Copy as curl", the
+  HTTP detail has "Copy raw request": the request line, the headers in the
+  order recorded, a blank line and the body, with CRLF line ends, which is
+  what `sqlmap -r`, `ffuf -request` and a proxy's repeater read. An HTTP/2
+  capture is written as HTTP/1.1 with its `:authority` as `Host`, and
+  `Content-Length` is the length of the body given. A request whose headers
+  or body the capture cut short, a binary body and one over 1 MiB are refused
+  with the curl copy's reason, not copied in part. (#131)
+- **First run starts on the capture browser, and names its other ways in.**
+  The HTTP(S) step now defaults to the capture browser RedLog launches, which
+  trusts the CA by its key and changes nothing on the machine; your own browser
+  is the second choice. An AI agent link sits on the first screen. When only
+  mitmproxy is missing, the way past it says "Record commands, set up HTTP
+  later". With the built-in terminal open, both verification states stay at
+  the top of the page. The external terminal path says what ssh and tmux
+  sessions record. (#135)
 - **The Timeline of a large project shows its first rows in about a second.**
   Each page the Timeline shows asks which of its rows are held back from
   delivery, and the app answers on its main process. Two of the reads behind

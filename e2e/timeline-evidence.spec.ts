@@ -470,7 +470,7 @@ test.describe.serial('marker-amend: amending a marker', () => {
     await page.waitForTimeout(2000)
 
     const html = await page.content()
-    expect(html, 'a paging gap must never render as a broken chain').not.toContain('border-red-500/50')
+    expect(html, 'a paging gap must never render as a broken chain').not.toContain('bg-redlog-danger/5 border-l border-redlog-danger/30')
   })
 
   test('a marker written while recording is paused still appears, with its drop point', async () => {
