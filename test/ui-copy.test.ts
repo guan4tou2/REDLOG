@@ -11,7 +11,7 @@ import glob from 'fast-glob'
 //
 // This is the mechanical half of that rule — the part a machine can decide
 // without taste. It deliberately does NOT try to judge whether a sentence is
-// worth saying: that needs the four questions in §2 and a human. What it
+// worth saying: that needs the four questions in §25.2 and a human. What it
 // catches is the shapes that are never right, however good the intent:
 //
 //   1. the same explanation stored twice (copy drifts, and one copy goes stale)
@@ -146,7 +146,7 @@ describe('UI copy: no redundant descriptions', () => {
           // says something the heading cannot, and a gate that fails on it is a
           // gate someone turns off. Only a hint that carries no information
           // beyond its label is caught here; judging whether prose is *worth*
-          // saying is §2's four questions, not a regex.
+          // saying is §25.2's four questions, not a regex.
           if (strip(v) === strip(v2)) offenders.push(`${loc}: ${k} repeats its label ${k2}`)
         }
       }

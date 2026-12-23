@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-11，`main@69ed4e59`，也就是 `v0.20.0-rc.3` 的 tag 指向的 commit。這次核對了版本與 tag、開放 issue 數，以及 12 月 10 日之後合併的 PR。規格統計、交付遮蔽的呼叫端與「12 月 9 日之後合併的工作」那張表是 12 月 10 日在 `main@199afb24` 核對的，這次沒有重看。「12 月 7 日以前合併的工作」那張表只把失效的連結改成文字，敘述沒有重新核對。
+> **最後核對**：2026-12-23，`main@35b2c01e`。這次核對了版本與 tag、開放 issue 數、規格統計、`main` 的 CI，以及 rc.3 之後合併的 PR。那張表的內容取自各 PR 與 `CHANGELOG.md`，沒有在 app 裡重做。rc.3 以前的幾張表沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -16,11 +16,27 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 |---|---|
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
 | 候選版 | `v0.20.0-rc.3`，2026-12-11 發行，標為 pre-release。tag 指向 `main@69ed4e59`。與 rc.2 只差更新檢查。安裝包沒有簽章也沒有公證。**rc.3 本身沒有人安裝過**；rc.2 的 Windows 實測見下一列，macOS 與 Kali 還沒有。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
-| 之前的候選版 | `v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；實測紀錄在 [#103](https://github.com/guan4tou2/REDLOG/pull/103)，這一頁寫的時候還沒有合併。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。兩版都不會自己檢查更新，也不會被提示下一個候選版；驗收改對 rc.3 做。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
-| 開發主線 | `69ed4e59`，第三個候選版準備（[#92](https://github.com/guan4tou2/REDLOG/pull/92)）的合併。它的 push CI 六項全部通過（三個平台的 unit、Ubuntu 三個 e2e 分片）。這一頁之後的 commit 只改文件。 |
-| 規格 | 共 79 份。44 份 Verified、6 份 Implemented、27 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
+| 之前的候選版 | `v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，三個候選版都沒有。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。兩版都不會自己檢查更新，也不會被提示下一個候選版；驗收改對 rc.3 做。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
+| 開發主線 | `35b2c01e`，2026-12-23 合併 [#168](https://github.com/guan4tou2/REDLOG/pull/168)。[push CI](https://github.com/guan4tou2/REDLOG/actions/runs/51366690871) 通過。rc.3 之後的工作還沒有候選版。 |
+| 規格 | 共 79 份。44 份 Verified、7 份 Implemented、26 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
-12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+
+## rc.3 之後合併的工作
+
+這些**不在**任何候選版裡。使用者可見的變更整理在此，相依套件、測試與文件的 PR 略過；完整清單見 [CHANGELOG](../CHANGELOG.md) 的 Unreleased。各項在哪個平台實機跑過，以該 PR 的說明為準。安裝版要補跑的項目在 [#111](https://github.com/guan4tou2/REDLOG/issues/111) 與 [#163](https://github.com/guan4tou2/REDLOG/issues/163)。
+
+| 工作 | 操作者會看到什麼 | 來源 |
+|---|---|---|
+| Windows 終端機 | PowerShell 與 WSL 分頁的指令輸出改依事件發生時間對應錄影，修正輸出 0 B。RedLog 不在時，PowerShell 不再每道指令等兩次逾時。WSL 只提供一個入口。 | [#105](https://github.com/guan4tou2/REDLOG/pull/105)、[#143](https://github.com/guan4tou2/REDLOG/pull/143)、[#150](https://github.com/guan4tou2/REDLOG/pull/150) |
+| 擷取瀏覽器 | 改用偵錯管線，不再開 9222 連接埠。以管線的第一個回應判斷是否啟動成功。 | [#106](https://github.com/guan4tou2/REDLOG/pull/106)、[#151](https://github.com/guan4tou2/REDLOG/pull/151)，裁定 100 |
+| 指令分類與結束 | `rlwrap`、`sshpass`、`timeout`、`nohup`、`graftcp` 等包裝指令會讀到裡面的指令。外部 bash／zsh 輸入 `exit` 會記下結束狀態。 | [#141](https://github.com/guan4tou2/REDLOG/pull/141)、[#157](https://github.com/guan4tou2/REDLOG/pull/157)、[#160](https://github.com/guan4tou2/REDLOG/pull/160) |
+| 網路 | 內部 IP、網路名稱與監看的 MAC 取自預設路由的網卡，並分辨換路由與換 MAC。 | [#139](https://github.com/guan4tou2/REDLOG/pull/139)、[#140](https://github.com/guan4tou2/REDLOG/pull/140) |
+| 設定 | 收斂為十頁，AI 整合在該工具自己的列上安裝與移除。每種選用來源各一個開關，舊專案的設定讀一次後轉換；舊版 RedLog 開啟轉換後的專案，四個來源會顯示為關閉。 | [#152](https://github.com/guan4tou2/REDLOG/pull/152)、[#156](https://github.com/guan4tou2/REDLOG/pull/156) |
+| 證據與匯出 | 總覽成為證據頁的分頁。時間軸事件、HTTP 往返與截圖可複製成 Markdown。匯出先列證據包與 HAR，其餘收進「其他格式」。HAR 記下每條串流如何結束。 | [#142](https://github.com/guan4tou2/REDLOG/pull/142)、[#144](https://github.com/guan4tou2/REDLOG/pull/144)、[#147](https://github.com/guan4tou2/REDLOG/pull/147)、[#149](https://github.com/guan4tou2/REDLOG/pull/149) |
+| 儀表板 | 只說有沒有在錄；鏈與錨定狀態在證據頁，出問題才在儀表板提示。 | [#168](https://github.com/guan4tou2/REDLOG/pull/168) |
+| 專案選擇與桌面操作 | 清單復原、改名後的焦點、窄窗狀態列與設定返回。 | [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#113](https://github.com/guan4tou2/REDLOG/pull/113)、[#114](https://github.com/guan4tou2/REDLOG/pull/114)、[#116](https://github.com/guan4tou2/REDLOG/pull/116)、[#117](https://github.com/guan4tou2/REDLOG/pull/117)、[#122](https://github.com/guan4tou2/REDLOG/pull/122) |
+| 大型專案效能 | 19.8 萬筆的專案在 #19 的 Windows 筆電上：時間軸首批列由 11 秒降到 1.2 秒，證據包預覽由 63 秒降到 17 秒，寫入由 128 秒降到 31 秒（後兩項各量一次）。捲動沒有變順。視窗隱藏時停止顯示用計時器。 | [#161](https://github.com/guan4tou2/REDLOG/pull/161)、[#162](https://github.com/guan4tou2/REDLOG/pull/162) |
 
 ## rc.2 之後合併的工作
 

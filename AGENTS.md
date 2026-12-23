@@ -29,6 +29,25 @@ The rules below are additional and apply to every agent working in this repo.
   from it. A note there that the terminal font shortcuts were unbound outlived
   the fix and was filed as a new defect.
 
+## Carrying a task through verification
+
+- For multi-step work, name the observable result that will confirm success
+  before you start. Use the relevant spec and the checks in `CLAUDE.md`.
+  For a UI change, exercise the affected workflow through its final state.
+- When feedback or a failed check challenges an assumption, inspect the evidence.
+  Correct mistakes, explain conclusions that still hold, and try another approach
+  within scope when the first one fails. Finish independent work while blocked.
+  Ask before substituting a different deliverable.
+- While working, report a finding that could change the plan, or a blocker, when it
+  happens.
+- On long tasks, carry the goal, constraints, verified results and next check
+  across context compaction. Apply mid-task guidance to the remaining work.
+  If persistent reasoning is active, use the deadline reported by the runtime.
+  Tool waits count toward it. New guidance and compaction do not extend it.
+- Stop when the requested outcome is verified. If time runs out or a blocker
+  remains, report what passed, what is still unverified, why, and the next
+  concrete step. Write handoffs for the recipient and omit internal notes.
+
 ## UI: let the layout explain
 
 Avoid unnecessary secondary labels and descriptions.
@@ -65,7 +84,7 @@ fails on: the same explanation stored under two keys, a descriptive key nothing
 renders, a hint that only repeats its label, a tooltip that repeats the visible
 text beside it, and a helper line over three sentences without being on its
 allow-list of warnings. It runs against both locales. It cannot judge whether a
-sentence is *worth* saying — that is §2's four questions — so it only catches
+sentence is *worth* saying — that is §25.2's four questions — so it only catches
 the shapes that are never right. If it fails, fix the copy; do not add to the
 allow-list unless the string states a consequence the operator must know before
 acting.
@@ -92,6 +111,14 @@ resulting crash report as an environment failure, not an app bug.
 
 A normal Terminal session needs no special flag. Do not switch the global
 sandbox to `danger-full-access` to work around this.
+
+## Creating a worktree from an agent sandbox
+
+Claude Code's sandbox can hold `.claude/agents/` read-only. `git worktree add`
+then stops with `unable to create file .claude/agents/…: Operation not
+permitted` and `Could not reset index file`, and leaves the new branch behind
+without a worktree. Do not retry it, and do not clean up under `.git`. Ask the
+owner to run the command in a normal terminal, then work in that worktree.
 
 ## Commits
 
