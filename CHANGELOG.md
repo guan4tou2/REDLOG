@@ -52,6 +52,14 @@ for full commit body + generated notes.
   `Content-Length` is the length of the body given. A request whose headers
   or body the capture cut short, a binary body and one over 1 MiB are refused
   with the curl copy's reason, not copied in part. (#131)
+- **First run starts on the capture browser, and names its other ways in.**
+  The HTTP(S) step now defaults to the capture browser RedLog launches, which
+  trusts the CA by its key and changes nothing on the machine; your own browser
+  is the second choice. An AI agent link sits on the first screen. When only
+  mitmproxy is missing, the way past it says "Record commands, set up HTTP
+  later". With the built-in terminal open, both verification states stay at
+  the top of the page. The external terminal path says what ssh and tmux
+  sessions record. (#135)
 - **The Timeline of a large project shows its first rows in about a second.**
   Each page the Timeline shows asks which of its rows are held back from
   delivery, and the app answers on its main process. Two of the reads behind
