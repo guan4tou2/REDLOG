@@ -125,6 +125,13 @@ export function appShortcuts(order: readonly string[], isMac: boolean): Shortcut
       match: (e) => mod(e) && (e.key === 'k' || e.key === 'K' || e.key === '/' || e.code === 'Slash')
     },
     {
+      // t16j polish: `?` opens the key list on every page, not only the
+      // Timeline. The Timeline answers it itself, with its own keys first.
+      id: 'app:shortcuts', keys: '?', label: 'dashboard.shortcutsHelp', scope: 'app',
+      guardTyping: true,
+      match: (e) => e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey
+    },
+    {
       id: 'app:findInPage', keys: `${m}F`, label: 'dashboard.findInPage', scope: 'app',
       guardTyping: true,
       match: (e) => mod(e) && (e.key === 'f' || e.key === 'F')
@@ -236,10 +243,8 @@ export function timelineShortcuts(isMac: boolean): ShortcutGroup[] {
         { keys: 'click cause chip', label: 'timeline.help.jumpCause' },
         { keys: 'Copy full', label: 'timeline.help.copyFull' }
       ]
-    },
-    {
-      label: 'timeline.help.group.misc',
-      rows: [{ keys: '?', label: 'timeline.help.thisMenu' }]
     }
+    // `?` itself is listed with the app's keys, which the panel shows below
+    // these: it opens this panel on every page now.
   ]
 }

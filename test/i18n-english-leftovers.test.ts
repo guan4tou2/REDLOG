@@ -32,10 +32,11 @@ const SAME_IN_BOTH = new Set([
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted
- *  2026-11-11. Most are identifiers that stay English (SHA-256, PID, WSL, tool
- *  and terminal names, the wordmark). Not yet decided: TierBadge's
- *  `aria-label="tier: chained|logged"` and WslPanel's "Shells:" label. */
-const JSX_ENGLISH_BASELINE = 24
+ *  2026-11-11 and again 2026-12-23. Most are identifiers that stay English
+ *  (SHA-256, PID, WSL, tool and terminal names, the wordmark). TierBadge's
+ *  `tier: chained|logged` labels went through t() in B8. Not yet decided:
+ *  WslPanel's "Shells:" label. */
+const JSX_ENGLISH_BASELINE = 19
 
 function jsxEnglish(): string[] {
   const out: string[] = []

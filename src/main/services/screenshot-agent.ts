@@ -1,4 +1,4 @@
-import { desktopCapturer, screen } from 'electron'
+import { clipboard, desktopCapturer, nativeImage, screen, type NativeImage } from 'electron'
 import crypto from 'crypto'
 import path from 'path'
 import fs from 'fs'
@@ -34,7 +34,27 @@ export interface CaptureOptions {
    *  `manual` capture only: an `api` capture has no operator selection behind
    *  it and records none. */
   targetId?: string
+  /** A frame from somewhere other than the screen (a pasted image). Internal:
+   *  the IPC never passes one. */
+  frame?: Frame
 }
+
+/** A pasted image larger than this, encoded, is refused rather than stored. */
+const PASTE_MAX_BYTES = 50 * 1024 * 1024
+
+/** The first image entry on the system clipboard, decoded; null when none. */
+async function readClipboardImage(): Promise<NativeImage | null> {
+  for (const item of await clipboard.read()) {
+    const type = item.types.find((t) => t.startsWith('image/'))
+    if (!type) continue
+    const blob = await item.getType(type)
+    if (!(blob instanceof Blob)) continue
+    return nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()))
+  }
+  return null
+}
+
+export type PasteResult = { ok: true; filePath: string } | { ok: false; reason: 'no-image' | 'too-large' | 'failed' }
 
 export class ScreenshotAgent {
   // Held by reference and read when an event is written: the operator can be
@@ -50,7 +70,27 @@ export class ScreenshotAgent {
   private held: { token: string; frame: Frame } | null = null
   private hider: WindowHider | null = null
 
-  constructor(private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording) {}
+  constructor(
+    private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
+    private readonly clipboardImage: () => Promise<NativeImage | null> = readClipboardImage
+  ) {}
+
+  /** A2: the image on the system clipboard, stored as a screenshot of this
+   *  project — written into its screenshots folder, hashed (SHA-256) and
+   *  recorded as a `screenshot` event like any capture, so it is in the
+   *  chain. Main reads the clipboard itself: no image bytes cross from the
+   *  renderer. Encoded as JPEG at the capture quality, because everything
+   *  that serves, exports and retains screenshots reads JPEG. */
+  async importClipboardImage(targetId?: string): Promise<PasteResult> {
+    const image = await this.clipboardImage().catch(() => null)
+    if (!image || image.isEmpty()) return { ok: false, reason: 'no-image' }
+    const { width, height } = image.getSize()
+    const jpeg = image.toJPEG(this.quality)
+    if (jpeg.length === 0 || width === 0 || height === 0) return { ok: false, reason: 'no-image' }
+    if (jpeg.length > PASTE_MAX_BYTES) return { ok: false, reason: 'too-large' }
+    const filePath = await this.captureNow('paste', undefined, { frame: { jpeg, width, height, displayId: null, at: Date.now() }, ...(targetId ? { targetId } : {}) })
+    return filePath ? { ok: true, filePath } : { ok: false, reason: 'failed' }
+  }
 
   setWindowHider(hider: WindowHider | null): void { this.hider = hider }
 
@@ -164,8 +204,8 @@ export class ScreenshotAgent {
     // file in the previous project's folder.
     const opened = dbGeneration()
     try {
-      let frame = this.takeHeld(opts.heldFrame)
-      const heldAt = frame ? frame.at : null
+      let frame = opts.frame ?? this.takeHeld(opts.heldFrame)
+      const heldAt = frame && !opts.frame ? frame.at : null
       if (!frame) {
         const restore = opts.hideOwnWindows && this.hider ? await this.hider() : null
         try {
@@ -229,7 +269,7 @@ export class ScreenshotAgent {
         engagementId: identity.engagementId,
         operatorId: identity.operatorId,
         bypassPause: true,
-        ...(trigger === 'manual' && opts.targetId ? { targetId: opts.targetId, targetVia: 'operator-selected' as const } : {})
+        ...((trigger === 'manual' || trigger === 'paste') && opts.targetId ? { targetId: opts.targetId, targetVia: 'operator-selected' as const } : {})
       }) } catch (e) {
         // The picture is on disk but no event points at it: a file nothing in
         // the project accounts for. Remove it rather than leave one behind.

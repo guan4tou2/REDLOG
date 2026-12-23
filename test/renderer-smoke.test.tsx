@@ -603,7 +603,11 @@ describe('renderer views render without throwing', () => {
       async () => ({ items: [], hasMore: false, nextCursor: null })
     renderView(<ScreenshotsView />)
     const empty = (await screen.findByText('Screenshots will appear here when captured')).parentElement as HTMLElement
-    expect(within(empty).getAllByRole('button').map((b) => b.textContent)).toEqual(['Capture Now'])
+    // The accessible name is the action; the shortcut is drawn beside it (B9)
+    // and hidden from assistive technology, which reads aria-keyshortcuts.
+    const buttons = within(empty).getAllByRole('button')
+    expect(buttons).toEqual([within(empty).getByRole('button', { name: 'Capture Now' })])
+    expect(buttons[0].querySelector('kbd[aria-hidden="true"]')).not.toBeNull()
     expect(empty.textContent).not.toMatch(/timer|periodic/i)
   })
 })

@@ -71,8 +71,6 @@ export const TITLEBAR_CONTROL =
  *  (MARK_HIT_PX) and the 20px bordered buttons (`after:-inset-1`) did the same
  *  by hand; the icon buttons, the status bar and the filter chips did not. */
 export const HIT_AREA = 'relative after:absolute after:-inset-0.5'
-/** The same for a control drawn at 20px. */
-export const HIT_AREA_20 = 'relative after:absolute after:-inset-1'
 
 /** Same box, sized for a single icon. */
 export const TITLEBAR_ICON = TITLEBAR_CONTROL.replace('px-2.5', 'w-7 px-0')

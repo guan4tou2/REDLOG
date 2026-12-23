@@ -26,7 +26,7 @@ describe('the tier chip', () => {
 
   it('is always visible, and sets the shared tier', async () => {
     mount()
-    const chip = await screen.findByRole('button', { name: /Chained only/ })
+    const chip = await screen.findByRole('button', { name: /Hash chain only/ })
     expect(filterApi.filter.tier).toBe('all')
     fireEvent.click(chip)
     await waitFor(() => expect(filterApi.filter.tier).toBe('chained'))
@@ -40,7 +40,7 @@ describe('the tier chip', () => {
   it('starts at all tiers, whatever the Timeline remembered', async () => {
     localStorage.setItem('redlog-timeline-auditor-view:p1', '1')
     mount()
-    await screen.findByRole('button', { name: /Chained only/ })
+    await screen.findByRole('button', { name: /Hash chain only/ })
     expect(filterApi.filter.tier).toBe('all')
   })
 
