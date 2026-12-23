@@ -38,7 +38,7 @@ import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcut
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { installCapturePrerequisites } from './services/capture-prerequisites'
+import { currentScreenRecording, installCapturePrerequisites } from './services/capture-prerequisites'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { externalUrlAllowed } from '../core/external-url'
 import { LootDetector, listLootRules } from '../core/loot-detector'
@@ -2038,7 +2038,9 @@ app.whenReady().then(() => {
   // answer cannot be read off the filesystem.
   ipcMain.handle('runtime:preflight', async () => {
     await loginPathReady
-    const result = runPreflight()
+    // #175: the screenshot permission rides along, so the first-run page can
+    // say it before the first capture comes back with the wallpaper only.
+    const result = { ...runPreflight(), screenRecording: currentScreenRecording() }
     const shell = result.platform === 'win32' ? result.shell?.name : null
     return shell ? { ...result, powershell: await readExecutionPolicy(shell) } : result
   })

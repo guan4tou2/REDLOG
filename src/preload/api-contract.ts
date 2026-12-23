@@ -644,6 +644,9 @@ export interface RuntimePreflight {
    *  A Restricted policy stops `$PROFILE` loading, which is the one Windows
    *  failure that leaves the hook installed and the terminal silent. */
   powershell?: { shell: string; policy: string; blocksProfile: boolean } | null
+  /** #175: macOS Screen Recording, read without prompting. `unknown` on macOS
+   *  is not-determined (the first capture asks) and on Wayland the portal. */
+  screenRecording?: import('../core/capture-health').CapturePrerequisite
 }
 
 export interface CaptureSourceInfo {
