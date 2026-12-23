@@ -16,6 +16,22 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 type Inheritable = { projectName: string; excludeTargets: string[]; personalDomains: string[] }
 
+const unionList = (a: string[] | undefined, b: string[]): string[] => [...(a ?? []), ...b.filter((x) => !(a ?? []).includes(x))]
+
+/** The initial config with what the last project lends added to it: its
+ *  exclusions and personal domains, after whatever was typed or imported. */
+function withLent<C extends { scope?: { excludeTargets?: string[]; personalDomains?: string[] } }>(config: C | undefined, lent: Inheritable | null): C | undefined {
+  if (!lent) return config
+  return {
+    ...config,
+    scope: {
+      ...config?.scope,
+      excludeTargets: unionList(config?.scope?.excludeTargets, lent.excludeTargets),
+      personalDomains: unionList(config?.scope?.personalDomains, lent.personalDomains)
+    }
+  } as C
+}
+
 const TOOL_NAME = { burp: 'Burp Suite', caido: 'Caido' } as const
 
 function describeFailure(f: ProfileFailure, t: Translate): string {
@@ -130,18 +146,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
             }
           }
         : fromProfile
-      const lent = inheritOn && inherit ? inherit : null
-      const withInherited = lent
-        ? {
-            ...initialConfig,
-            scope: {
-              ...initialConfig?.scope,
-              excludeTargets: union(initialConfig?.scope?.excludeTargets, lent.excludeTargets),
-              personalDomains: union(initialConfig?.scope?.personalDomains, lent.personalDomains)
-            }
-          }
-        : initialConfig
-      const project = await window.redlog.project.create(trimmed, withInherited)
+      const project = await window.redlog.project.create(trimmed, withLent(initialConfig, inheritOn ? inherit : null))
       onCreated({ id: project.id, name: project.name })
     } catch (e) {
       setCreateError(String((e as Error)?.message ?? e))
