@@ -5,6 +5,10 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **⌘⇧M gives focus back.** Inside RedLog, the marker line takes focus to its
+  title. When it closes, by saving or with Esc, focus returns to the field
+  it was opened from, such as the terminal, so the next keystroke lands
+  where you were typing.
 - **Copy answers in place.** After a copy, the button shows a check and
   "Copied" in the safe colour for 1.5 seconds and announces it to screen
   readers. It keeps its width, so nothing beside it moves.
