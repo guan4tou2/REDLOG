@@ -421,6 +421,8 @@ export interface RedLogAPI {
     anchorNow: () => Promise<ChainAnchorInfo | ChainSkipped | null>
     verify: () => Promise<{ ok: boolean; anchor: ChainAnchorInfo | null; currentHead: string | null; walked?: number; brokenAtEventId?: string | null; brokenReason?: string | null; clockAnomalies?: Array<{ eventId: string; reason: string }>; anchorMatchesWalkedHead?: boolean; signedCount?: number; unsignedCount?: number; noPubKeyCount?: number; authentication?: 'verified' | 'none' | 'failed'; authenticationReasons?: string[]; firstUncheckedEventId?: string | null }>
     upgrade: (id?: string) => Promise<ChainAnchorInfo | { upgraded: number; scanned: number } | ChainSkipped | null>
+    /** How far the running walk has got: rows walked of the chained rows there were when it started. */
+    onVerifyProgress: (cb: (p: { walked: number; total: number }) => void) => () => void
   }
   loot: {
     getCount: () => Promise<number>

@@ -255,6 +255,11 @@ const api: RedLogAPI = {
     anchors: () => ipcRenderer.invoke('chain:anchors'),
     anchorNow: () => ipcRenderer.invoke('chain:anchorNow'),
     verify: () => ipcRenderer.invoke('chain:verify'),
+    onVerifyProgress: (cb: (p: { walked: number; total: number }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, p: { walked: number; total: number }): void => cb(p)
+      ipcRenderer.on('chain:verifyProgress', handler)
+      return () => ipcRenderer.removeListener('chain:verifyProgress', handler)
+    },
     upgrade: (id?: string) => ipcRenderer.invoke('chain:upgrade', id)
   },
   loot: {

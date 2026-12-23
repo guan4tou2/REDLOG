@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { getChainLength } from './evidence-chain'
 import { ingestEvent } from './ingest'
 import { engagementForWrite } from './ingest/stamp'
 import { getPrimaryOperator } from './db/operators'
@@ -743,10 +744,17 @@ const WALK_STMT_SQL =
 // was removed in Spec 030: only tests called it, so they verified a path the
 // app never ran.)
 const ASYNC_CHUNK_ROWS = 1000
-export async function verifyChainFullAsync(): Promise<FullVerifyResult> {
+/** How far a full walk has got: rows walked of the chained rows there were
+ *  when it started. Rows chained during the walk are walked too, so `walked`
+ *  can pass `total` by the few that arrived. */
+export interface VerifyProgress { walked: number; total: number }
+
+export async function verifyChainFullAsync(onProgress?: (p: VerifyProgress) => void): Promise<FullVerifyResult> {
   const anchor = getLastAnchor()
   const currentHead = computeChainHead()
   const state = initWalkerState()
+  const total = onProgress ? getChainLength() : 0
+  onProgress?.({ walked: 0, total })
   // v0.11.1 (AUDIT P1-1): walk on a SEPARATE read-only connection.
   //
   // The iterator below stays open across every setImmediate yield, and
@@ -765,6 +773,7 @@ export async function verifyChainFullAsync(): Promise<FullVerifyResult> {
       if (broken) return broken
       if (++inChunk >= ASYNC_CHUNK_ROWS) {
         inChunk = 0
+        onProgress?.({ walked: state.walked, total })
         // Yield so queued IPC / renderer messages get a turn between chunks.
         await new Promise<void>((resolve) => setImmediate(resolve))
       }
