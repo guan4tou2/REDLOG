@@ -9,6 +9,9 @@
 // A report, not a gate. It fails nothing; the rules that have stabilised move
 // into test/ as they do (docs/UIUX-STANDARD.md §25.8).
 //
+// What it must not do is miss a tag: test/audit-ui-scanner.test.ts holds the
+// scanner to that.
+//
 //   node scripts/audit-ui.mjs          all findings, grouped by file
 //   node scripts/audit-ui.mjs --rule=button
 //   node scripts/audit-ui.mjs --rule=button --lines
@@ -92,6 +95,49 @@ function* walk(dir) {
   }
 }
 
+/** Where the tag whose attributes start at `from` closes: the index of its
+ *  `>`, or -1 when this `<` did not open a tag.
+ *
+ *  A `>` inside an attribute value is not the end of the tag. The first version
+ *  of this script matched tags with one lazy regex, which stopped at the `>` of
+ *  the first `=>`: a button with `onClick={() => …}` written before its
+ *  `className` was cut off before the class the rules read, and was never
+ *  reported. That was most of them (#129). */
+function tagEnd(text, from) {
+  const open = []   // '{' for an expression, '`' for one inside a template literal
+  let quote = ''
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      if (c === '\\' && open.length > 0) i++
+      else if (c === quote) quote = ''
+      else if (quote === '`' && c === '$' && text[i + 1] === '{') { open.push('`'); quote = ''; i++ }
+      continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+    if (c === '{') { open.push('{'); continue }
+    if (c === '}') { if (open.pop() === '`') quote = '`'; continue }
+    if (open.length > 0) continue
+    if (c === '>') return i
+    if (c === '<') return -1
+  }
+  return -1
+}
+
+/** Every JSX opening tag in a file: where it starts, its name, its attributes. */
+function* openingTags(text) {
+  const start = /<([A-Za-z]\w*)\b/g
+  let m
+  while ((m = start.exec(text))) {
+    // A type argument or a comparison, not a tag: `useState<string>`, `i<n`.
+    const before = text[m.index - 1]
+    if (before !== undefined && /[\w)\]]/.test(before)) continue
+    const end = tagEnd(text, start.lastIndex)
+    if (end < 0) continue
+    yield { index: m.index, tag: m[1], attrs: text.slice(start.lastIndex, text[end - 1] === '/' ? end - 1 : end) }
+  }
+}
+
 const only = process.argv.find((a) => a.startsWith('--rule='))?.split('=')[1]
 const withLines = process.argv.includes('--lines')
 const sites = []
@@ -101,15 +147,14 @@ for (const file of walk(SRC)) {
   const rel = path.relative(SRC, file).split(path.sep).join('/')
   if (OWNS_THE_SYSTEM.has(rel)) continue
   const text = fs.readFileSync(file, 'utf-8')
-  for (const m of text.matchAll(/<(\w+)\b((?:[^<>]|\{[^{}]*\})*?)\/?>/gs)) {
-    const [, tag, attrs] = m
+  for (const { index, tag, attrs } of openingTags(text)) {
     for (const rule of RULES) {
       if (only && rule.id !== only) continue
       if (!rule.test(tag, attrs)) continue
       const byRule = findings.get(rel) ?? new Map()
       byRule.set(rule.id, (byRule.get(rule.id) ?? 0) + 1)
       findings.set(rel, byRule)
-      sites.push({ rel, rule: rule.id, line: text.slice(0, m.index).split(/\r?\n/).length, tag })
+      sites.push({ rel, rule: rule.id, line: text.slice(0, index).split(/\r?\n/).length, tag })
     }
   }
 }
