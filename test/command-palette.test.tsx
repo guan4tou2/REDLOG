@@ -459,6 +459,51 @@ describe('one line per result', () => {
     expect(screen.queryByText('Go to')).toBeNull()
   })
 
+  // t16j polish: the list is driven from the field, and the mouse takes the
+  // selection only when it moves.
+  it('keeps the selection where the keys put it when the list scrolls under a resting pointer', async () => {
+    open()
+    const options = await screen.findAllByRole('option')
+    fireEvent.mouseMove(options[1], { clientX: 40, clientY: 100 })
+    expect(options[1].getAttribute('aria-selected')).toBe('true')
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' })
+    expect(screen.getAllByRole('option')[3].getAttribute('aria-selected')).toBe('true')
+    // The scroll moves another row under the same point: same coordinates.
+    fireEvent.mouseMove(screen.getAllByRole('option')[2], { clientX: 40, clientY: 100 })
+    expect(screen.getAllByRole('option')[3].getAttribute('aria-selected')).toBe('true')
+    // A real move does select.
+    fireEvent.mouseMove(screen.getAllByRole('option')[2], { clientX: 40, clientY: 130 })
+    expect(screen.getAllByRole('option')[2].getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps focus in the field: rows are not tab stops and a press does not take focus', async () => {
+    open()
+    const options = await screen.findAllByRole('option')
+    for (const o of options) expect(o.getAttribute('tabindex')).toBe('-1')
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    options[0].dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+  })
+
+  it('draws a hairline between kinds and none inside one', async () => {
+    bridge.project.list.mockResolvedValue([{ id: 'b', name: 'project-b', lastOpened: Date.now() }])
+    open()
+    await screen.findByText('project-b')
+    const seen = kinds()
+    const changes = seen.filter((k, i) => i > 0 && k !== seen[i - 1]).length
+    expect(changes).toBeGreaterThan(0)
+    expect(screen.getAllByTestId('palette-separator')).toHaveLength(changes)
+    expect(screen.getAllByTestId('palette-separator').every((s) => s.getAttribute('aria-hidden') === 'true')).toBe(true)
+  })
+
+  it('names its keys along the bottom, hidden from assistive technology', async () => {
+    open()
+    const row = await screen.findByTestId('palette-keys')
+    expect(row.textContent).toMatch(/move.*open.*close|移動.*開啟.*關閉/)
+    expect(row.querySelectorAll('kbd[aria-hidden="true"]').length).toBe(4)
+  })
+
   it('never lists a kind twice, whatever the scores', async () => {
     bridge.project.list.mockResolvedValue([{ id: 'b', name: 'timeline project', lastOpened: Date.now() }])
     bridge.events.distinctHosts.mockResolvedValue([{ host: 'time.example.com', count: 3 }] as never)
