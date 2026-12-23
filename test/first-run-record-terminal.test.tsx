@@ -377,9 +377,11 @@ describe('first run: record my terminal', () => {
     await waitFor(() => expect(bridge.install).toHaveBeenCalledWith('shell-zsh'))
     const cmdEl = await screen.findByTestId('record-terminal-command')
     const cmd = cmdEl.textContent ?? ''
-    expect(cmd).toMatch(/^echo redlog-ok-[a-z0-9]{4,}$/)
-    const nonce = cmd.replace('echo ', '')
-    expect(screen.getByText('開一個新的終端分頁，貼上：')).toBeTruthy()
+    // #175: zsh's line loads the hook first and puts the nonce command on the
+    // next prompt, so a tab opened before the install verifies too.
+    expect(cmd).toMatch(/^source ~\/\.redlog\/shell-hook\.zsh; print -z 'echo redlog-ok-[a-z0-9]{4,}'$/)
+    const nonce = /redlog-ok-[a-z0-9]+/.exec(cmd)![0]
+    expect(screen.getByText('在終端機分頁貼上後按 Enter。如果是安裝前就開著的分頁，再按一次 Enter。')).toBeTruthy()
 
     // The built-in terminal is not the terminal being connected.
     emit([{ id: 'x1', timestamp: 2, agentType: 'shell', data: { subtype: 'command_start', source: 'builtin-terminal', command: cmd } }])
@@ -391,6 +393,7 @@ describe('first run: record my terminal', () => {
 
     emit([{ id: 'x4', timestamp: 5, agentType: 'shell', data: { subtype: 'command_start', shell: 'zsh', command: `echo ${nonce}` } }])
     expect((await screen.findByTestId('record-terminal-verified')).textContent).toContain('已收到 Zsh 指令')
+    expect(screen.getByTestId('record-terminal-cli-ready').textContent).toContain('redlog status')
   })
 
   it('after 60 s without the event, names the likely reasons and offers another attempt with a new nonce', async () => {
