@@ -5,6 +5,72 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Screen Recording, said before the first screenshot (#175).** On macOS the
+  first-run page reads the permission without asking for it. When it is
+  denied, a notice says a screenshot would hold only the wallpaper, opens the
+  Screen Recording pane, and says macOS may ask to quit and reopen RedLog. It
+  blocks nothing, and coming back to the window re-checks.
+- **Verify and export count instead of spinning.** While the chain walk runs,
+  the Evidence line says "1,000 of 2,500 events walked" and updates every
+  thousand rows. While an export runs, its button says how many events it is
+  writing.
+- **⌘⇧M gives focus back.** Inside RedLog, the marker line takes focus to its
+  title. When it closes, by saving or with Esc, focus returns to the field
+  it was opened from, such as the terminal, so the next keystroke lands
+  where you were typing.
+- **Copy answers in place.** After a copy, the button shows a check and
+  "Copied" in the safe colour for 1.5 seconds and announces it to screen
+  readers. It keeps its width, so nothing beside it moves.
+- **Dropping files says where they go.** The overlay over the window now names
+  the project ("Drop to add to the evidence chain of Acme-Q3"), the number of
+  files when the drag says it, and that RedLog computes each file's SHA-256
+  and asks you to confirm before anything is copied.
+- **`?` lists the keys on every page.** It used to work only on the Timeline.
+  The panel shows the page's own keys first (the Timeline's, or the
+  Terminal's tabs and font size), then the keys that work everywhere, all
+  from the table the handlers use. In a text field or the terminal, `?` is
+  still just a character. The panel closes from a labelled icon button.
+- **Settings lists what RedLog changed on this machine, and undoes it.**
+  Settings ▸ Commands & terminal ▸ Changes on this machine names each shell
+  profile or settings file that carries a RedLog hook line. Restore takes the
+  lines out after a confirm and leaves your own lines in place. RedLog's
+  mitmproxy CA needs administrator rights to untrust, so the page shows its
+  fingerprint and the command instead of a button. The first-run screen says
+  where this page is. (#175)
+- **A new project can start from the scope you already have.** The import
+  button on the create dialog now also reads a Burp Suite scope (advanced or
+  simple mode) or a Caido scope preset. RedLog scope is by host, so the dialog
+  says how many rules also limited a protocol, port or path, and names any
+  rule whose host it cannot match instead of guessing. From the second
+  project on, the dialog offers the exclusions and personal domains of the
+  project opened last, off until ticked; targets are never copied. A Burp
+  file used as a project's scope file now yields matchable entries. Before,
+  its regexes came through as text that matched nothing. (#175)
+- **Storage used, by store, and a cleanup of large files.** Settings, under
+  data rules and retention, shows how much the project's database, HTTP
+  bodies, terminal recordings and screenshots take. It offers to remove the
+  files of 10 MB or more that no in-scope event uses, after an acknowledged
+  confirmation. Every event stays on the timeline with its hash, so the hash
+  chain does not change; a recording whose session has not ended and anything
+  written in the last minute are left alone. With no scope set, the
+  confirmation says that evidence files count too.
+- **The terminal check works in a tab that was already open.** For zsh, the
+  line to paste now loads the RedLog hook and puts the check on the next
+  prompt, so a tab opened before the install needs one more Enter instead of
+  a 60-second wait. For bash, the timeout offers the one line to run in that
+  tab. Once connected, RedLog says that `redlog status` and `redlog attach`
+  work in that terminal. (#175)
+- **Plain words for the two kinds of event.** The interface no longer says
+  "chained", "logged tier", "cast" or "unattributed": events are in or outside
+  the hash chain, a terminal session has a terminal recording, and an
+  attachment is "not linked to a target". The filter chip is "Hash chain
+  only". The tier badge and its tooltip are translated for the first time.
+- **Paste an image to keep it as a screenshot.** ⌘V (Ctrl+V) on the
+  Screenshots or Evidence page stores the image on the clipboard in the
+  project's screenshots folder, with its SHA-256, as a screenshot event marked
+  "pasted", so it is in the chain like any capture. A paste into a text field
+  is still the field's; no image, an empty one or one over 50 MB stores
+  nothing and says why. Checked on macOS; Windows and Linux are #163.
 - **⌘K keeps the selection where the keys put it.** Scrolling the list under a
   resting pointer no longer moves the highlight back under the mouse, and a
   click no longer takes focus out of the search field. A hairline now
