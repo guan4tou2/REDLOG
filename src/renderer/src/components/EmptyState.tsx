@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { Button } from './Button'
+import { ariaKeys, Kbd } from './Kbd'
 import { PROSE_WIDTH } from '../lib/pageLayout'
 
 // The empty state, in three parts (docs/UIUX-STANDARD.md §5.4).
@@ -26,7 +27,10 @@ export interface EmptyStateProps {
   reason: string
   /** The one next step. Omitted only when there genuinely isn't one.
    *  `secondary` when the page around it already has its primary (§4). */
-  action?: { label: string; onClick: () => void; level?: 'primary' | 'secondary' }
+  action?: { label: string; onClick: () => void; level?: 'primary' | 'secondary'
+    /** B9: the Electron accelerator that does the same from anywhere, drawn
+     *  in the button so the key is learned where the action is taken. */
+    accelerator?: string }
   /** A second, quieter route — usually "turn on the thing that fills this". */
   secondary?: { label: string; onClick: () => void }
 }
@@ -50,8 +54,10 @@ export function EmptyState({
               one by definition. It used to copy the level's styles by hand,
               which is how a design system drifts. */}
           {action && (
-            <Button level={action.level ?? 'primary'} onClick={action.onClick}>
+            <Button level={action.level ?? 'primary'} onClick={action.onClick}
+              aria-keyshortcuts={action.accelerator ? ariaKeys(action.accelerator) : undefined}>
               {action.label}
+              {action.accelerator && <Kbd accelerator={action.accelerator} className="ml-2 border-current/30 text-current opacity-70" />}
             </Button>
           )}
           {secondary && (

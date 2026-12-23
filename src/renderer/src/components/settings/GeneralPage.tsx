@@ -2,9 +2,9 @@ import { Button } from '../Button'
 import { SaveStatus } from '../Feedback'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n, type Locale } from '../../i18n'
-import { confirmGraded } from '../ConfirmDialog'
+import { toastUndo } from '../Toast'
 import { useDisplayZone, setDisplayZone } from '../../lib/time'
-import { applyDensity, resetLayoutPreferences, resolveDensity, storedDensity, subscribeDensity } from '../../lib/density'
+import { applyDensity, resetLayoutPreferences, resolveDensity, saveDensity, storedDensity, subscribeDensity, type Density } from '../../lib/density'
 import { UI_SCALE_KEY, UI_SCALE_OPTIONS, DEFAULT_UI_SCALE, storedUiScale, zoomFor } from '../../lib/uiScale'
 import { SectionLabel } from '../SectionLabel'
 import { isMac, isWindows } from '../../lib/platform'
@@ -95,7 +95,7 @@ function UiScaleControl({ t }: { t: (key: string, vars?: Record<string, string |
   const density = useSyncExternalStore(subscribeDensity, storedDensity)
   const normal = useRef<HTMLButtonElement>(null)
   const percent = Math.round(scale * 100)
-  const change = (next: number, reset = false): void => {
+  const change = (next: number, reset = false): boolean => {
     try {
       if (reset) {
         resetLayoutPreferences()
@@ -105,20 +105,24 @@ function UiScaleControl({ t }: { t: (key: string, vars?: Record<string, string |
       }
     } catch {
       setFailed(true)
-      return
+      return false
     }
     document.body.style.setProperty('--app-zoom', String(zoomFor(next)))
     setScale(next)
     setFailed(false)
     if (reset) normal.current?.focus()
+    return true
   }
-  const resetLayout = async (): Promise<void> => {
-    const accepted = await confirmGraded({
-      title: t('preferences.resetLayout'),
-      message: t('preferences.layoutImpact', { percent, defaultPercent: DEFAULT_UI_SCALE * 100 }),
-      confirmLabel: t('preferences.reset')
+  // B9: the reset clears two values whose old ones are known (the scale and a
+  // chosen density), so it happens at once and Undo puts both back, instead
+  // of a dialog in front of it. A reset that failed has nothing to undo.
+  const resetLayout = (): void => {
+    const previous = scale
+    const previousDensity = density as Density | null
+    if (!change(DEFAULT_UI_SCALE, true)) return
+    toastUndo(t('preferences.layoutReset', { percent, defaultPercent: DEFAULT_UI_SCALE * 100 }), () => {
+      if (change(previous)) { try { saveDensity(previousDensity, previous) } catch { setFailed(true) } }
     })
-    if (accepted) change(DEFAULT_UI_SCALE, true)
   }
   return (
     <div className="space-y-2">
