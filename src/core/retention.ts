@@ -388,6 +388,31 @@ function pinnedFiles(scopeTargets: string[]): Set<string> {
 // the chain keeps verifying and the file reads back as "content no longer on
 // disk" rather than as evidence that was silently erased.
 
+/** Every ended terminal session that names a recording: its target and the
+ *  basenames of the recording and its segments. The one query both the
+ *  scope pin and the large-file cleanup (which needs "has ended") read. */
+function castSessionRows(db: ReturnType<typeof getDB>): Array<{ target: string | null; files: string[] }> {
+  let rows: Array<{ target_id: string | null; p: string | null; parts: string | null }>
+  try {
+    rows = db.prepare(
+      `SELECT target_id, json_extract(data,'$.castPath') AS p, json_extract(data,'$.castSegments') AS parts FROM events
+         WHERE agent_type = 'shell'
+           AND subtype = 'session_end'
+           AND json_extract(data,'$.castPath') IS NOT NULL`
+    ).all() as typeof rows
+  } catch { return [] }
+  return rows.map((row) => {
+    const files: string[] = []
+    if (row.p) files.push(path.basename(row.p))
+    if (typeof row.parts === 'string') {
+      for (const part of JSON.parse(row.parts) as Array<{ path?: unknown }>) {
+        if (typeof part.path === 'string') files.push(path.basename(part.path))
+      }
+    }
+    return { target: row.target_id, files }
+  })
+}
+
 /** Basenames of cast/screenshot files pinned by an in-scope reference. A file
  *  is pinned if ANY event that points at it carries an in-scope target. Empty
  *  scope pins nothing (no declared scope → no "in-scope" to protect), and
@@ -401,12 +426,14 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
   // Casts and screenshots live only in the chained `events` table (the
   // shell/screenshot agents write there), so — unlike bodies — no
   // events_logged pass is needed.
-  const query = kind === 'cast'
-    ? `SELECT target_id, json_extract(data,'$.castPath') AS p, NULL AS fn, json_extract(data,'$.castSegments') AS parts FROM events
-         WHERE agent_type = 'shell'
-           AND subtype = 'session_end'
-           AND json_extract(data,'$.castPath') IS NOT NULL`
-    : `SELECT target_id,
+  if (kind === 'cast') {
+    for (const row of castSessionRows(db)) {
+      if (!row.target || !scopeTargets.some((p) => matchPattern(row.target!, p))) continue
+      for (const file of row.files) pinned.add(file)
+    }
+    return pinned
+  }
+  const query = `SELECT target_id,
               json_extract(data,'$.filePath') AS p,
               json_extract(data,'$.filename') AS fn FROM events
          WHERE agent_type = 'screenshot'
@@ -419,11 +446,6 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
     if (!scopeTargets.some((p) => matchPattern(target, p))) continue
     const p = row.p as string | null
     if (p) pinned.add(path.basename(p))
-    if (kind === 'cast' && typeof row.parts === 'string') {
-      for (const part of JSON.parse(row.parts) as Array<{ path?: unknown }>) {
-        if (typeof part.path === 'string') pinned.add(path.basename(part.path))
-      }
-    }
     const fn = row.fn as string | null
     if (fn) pinned.add(path.basename(fn))
   }
@@ -497,4 +519,157 @@ export function sweepArtifactStore(
   } catch (e) { noteDbError('artifact-eviction', e) }
 
   return { evicted, freedBytes, shortfallBytes: plan.shortfallBytes }
+}
+
+// ── Storage breakdown and the operator's large-file cleanup (A4) ────────────
+//
+// Settings shows where the project's disk goes, and offers one cleanup: the
+// large sidecar files — HTTP bodies, terminal recordings, screenshots — that
+// no in-scope event points at. It is the store-budget eviction above, run once
+// by hand with a size floor instead of a budget, and the same safety model:
+// the event rows and their hashes stay, so the timeline and the chain are
+// untouched and a removed file reads back as "content no longer on disk".
+//
+// Two things differ because it runs mid-session rather than on project open:
+// a recording is a candidate only once its session has ended, and nothing
+// written in the last minute is touched.
+
+/** A sidecar at least this large is "large". */
+const LARGE_SIDECAR_BYTES = 10 * 1024 * 1024
+const SETTLED_MS = 60_000
+
+type SidecarKind = 'httpBodies' | 'casts' | 'screenshots'
+const SIDECAR_DIRS: Record<SidecarKind, { dir: string; match: (n: string) => boolean }> = {
+  httpBodies: { dir: 'http-bodies', match: (n) => n.endsWith('.body') },
+  casts: { dir: 'casts', match: (n) => n.endsWith('.cast') },
+  screenshots: { dir: 'screenshots', match: (n) => /\.(jpg|jpeg|png)$/i.test(n) }
+}
+
+export interface StorageBreakdown {
+  /** timeline.db with its -wal and -shm. */
+  database: number
+  httpBodies: number
+  casts: number
+  screenshots: number
+  /** What the cleanup would remove now, and the newest write time among it:
+   *  the cleanup is held to what was shown. */
+  large: { count: number; bytes: number; newestAt: number }
+  /** False when the project has no scope: nothing is pinned, so every large
+   *  file counts, evidence included. The page says so. */
+  scoped: boolean
+}
+
+function fileSize(p: string): number {
+  try { return fs.statSync(p).size } catch { return 0 }
+}
+
+function scanSidecars(projectDir: string): Array<{ kind: SidecarKind; file: string; sizeBytes: number; mtimeMs: number }> {
+  const out: Array<{ kind: SidecarKind; file: string; sizeBytes: number; mtimeMs: number }> = []
+  for (const kind of Object.keys(SIDECAR_DIRS) as SidecarKind[]) {
+    const { dir, match } = SIDECAR_DIRS[kind]
+    let names: string[]
+    try { names = fs.readdirSync(path.join(projectDir, dir)).filter(match) } catch { continue }
+    for (const file of names) {
+      try {
+        const s = fs.statSync(path.join(projectDir, dir, file))
+        if (s.isFile()) out.push({ kind, file, sizeBytes: s.size, mtimeMs: s.mtimeMs })
+      } catch { /* vanished mid-scan */ }
+    }
+  }
+  return out
+}
+
+/** Basenames of recordings whose session has ended. A cast without its
+ *  session_end is still being written, or was cut off; neither is cleaned. */
+function endedCasts(): Set<string> {
+  let db: ReturnType<typeof getDB>
+  try { db = getDB() } catch { return new Set() }
+  return new Set(castSessionRows(db).flatMap((row) => row.files))
+}
+
+function largeCandidates(
+  projectDir: string,
+  scopeTargets: string[],
+  now: number
+): Array<{ kind: SidecarKind; file: string; sizeBytes: number; mtimeMs: number }> {
+  const files = scanSidecars(projectDir).filter((f) => f.sizeBytes >= LARGE_SIDECAR_BYTES && now - f.mtimeMs >= SETTLED_MS)
+  if (files.length === 0) return []
+  const pinned: Record<SidecarKind, Set<string>> = {
+    httpBodies: pinnedFiles(scopeTargets),
+    casts: pinnedArtifactFiles('cast', scopeTargets),
+    screenshots: pinnedArtifactFiles('screenshot', scopeTargets)
+  }
+  const ended = files.some((f) => f.kind === 'casts') ? endedCasts() : new Set<string>()
+  return files.filter((f) => !pinned[f.kind].has(f.file) && (f.kind !== 'casts' || ended.has(f.file)))
+}
+
+export function storageBreakdown(scopeTargets: string[], now = Date.now()): StorageBreakdown | null {
+  let projectDir: string
+  try { projectDir = getProjectDir() } catch { return null }
+  const db = path.join(projectDir, 'timeline.db')
+  const sums: Record<SidecarKind, number> = { httpBodies: 0, casts: 0, screenshots: 0 }
+  for (const f of scanSidecars(projectDir)) sums[f.kind] += f.sizeBytes
+  const large = largeCandidates(projectDir, scopeTargets, now)
+  return {
+    database: fileSize(db) + fileSize(`${db}-wal`) + fileSize(`${db}-shm`),
+    ...sums,
+    large: {
+      count: large.length,
+      bytes: large.reduce((n, f) => n + f.sizeBytes, 0),
+      newestAt: large.reduce((n, f) => Math.max(n, f.mtimeMs), 0)
+    },
+    scoped: scopeTargets.length > 0
+  }
+}
+
+/** Removes the large unpinned sidecars written no later than `upTo` — what the
+ *  operator was shown — and records one summary event per store, under the
+ *  store's own eviction subtype, marked as the operator's. */
+export function cleanLargeSidecars(
+  scopeTargets: string[],
+  upTo: number,
+  opts: { engagementId: string; operatorId: string },
+  now = Date.now()
+): { removed: number; freedBytes: number; failed: number } {
+  const result = { removed: 0, freedBytes: 0, failed: 0 }
+  if (!opts.operatorId) return result
+  let projectDir: string
+  try { projectDir = getProjectDir() } catch { return result }
+  const perKind: Record<SidecarKind, { count: number; bytes: number }> = {
+    httpBodies: { count: 0, bytes: 0 }, casts: { count: 0, bytes: 0 }, screenshots: { count: 0, bytes: 0 }
+  }
+  for (const f of largeCandidates(projectDir, scopeTargets, now)) {
+    if (f.mtimeMs > upTo) continue
+    try {
+      fs.unlinkSync(path.join(projectDir, SIDECAR_DIRS[f.kind].dir, f.file))
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') result.failed++
+      continue
+    }
+    // An index that outlives its file is a lie: drop the entry with it.
+    try {
+      if (f.kind === 'httpBodies') pruneHttpBodyIndex(path.basename(f.file, '.body'), projectDir)
+      if (f.kind === 'casts') pruneCast(f.file)
+    } catch (e) { noteDbError('large-sidecar-index', e) }
+    perKind[f.kind].count++
+    perKind[f.kind].bytes += f.sizeBytes
+    result.removed++
+    result.freedBytes += f.sizeBytes
+  }
+  const subtype: Record<SidecarKind, string> = { httpBodies: 'body_evicted', casts: 'cast_evicted', screenshots: 'screenshot_evicted' }
+  for (const kind of Object.keys(perKind) as SidecarKind[]) {
+    const { count, bytes } = perKind[kind]
+    if (count === 0) continue
+    try {
+      ingestEvent('system', {
+        subtype: subtype[kind],
+        count,
+        freed_bytes: bytes,
+        reason: 'operator_large_cleanup',
+        min_bytes: LARGE_SIDECAR_BYTES,
+        description: `Removed ${count} large ${SIDECAR_DIRS[kind].dir} file(s) at the operator's request (freed ${bytes} bytes; files an in-scope event points at were kept, and every event stays).`
+      }, opts)
+    } catch (e) { noteDbError('large-sidecar-cleanup', e) }
+  }
+  return result
 }
