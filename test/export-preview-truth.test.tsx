@@ -312,7 +312,7 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.queryByTestId('export-preview-no-attachments')).toBeNull()
     const panel = screen.getByRole('dialog').textContent ?? ''
     expect(panel).toMatch(/Attachments missing/i)
-    expect(panel).toMatch(/Attachments unattributed/i)
+    expect(panel).toMatch(/Attachments not linked to a target/i)
   })
 
   // #290: a crash-recovered recording is cut off, not finished, and the

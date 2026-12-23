@@ -65,7 +65,7 @@ describe('record summary', () => {
     install({ chained: 1960, logged: 224 }); show()
     await waitFor(() => expect(screen.getByTestId('dashboard-record-total').textContent).toBe('2,184'))
     const text = screen.getByTestId('dashboard-record-summary').textContent ?? ''
-    expect(text).toContain('Chained events (written to the hash chain) 1,960')
+    expect(text).toContain('Events in the hash chain 1,960')
     expect(text).toContain('Local-only events (outside the hash chain) 224')
     expect(text).not.toMatch(/buffer|waiting for chain/i)
   })

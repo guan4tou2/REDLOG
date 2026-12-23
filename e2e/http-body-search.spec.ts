@@ -293,7 +293,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     appendFileSync(rawFile,'{"unsnapshotted":"UNCONFIRMED-CONTENT-696"}\n')
     const privacy=page.getByRole('button',{name:'Non-work hidden',exact:true})
     if(await privacy.count())await privacy.click()
-    const chained=page.getByRole('button',{name:/Chained only/})
+    const chained=page.getByRole('button',{name:/Hash chain only/})
     if(await chained.getAttribute('aria-pressed')==='true')await chained.click()
     await page.getByTestId('search-input').fill('RAW-CONTENT-695')
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
