@@ -21,7 +21,7 @@ hooks、CLI、bundled producers、optional AI integrations
 ```
 
 - [src/main/index.ts](../src/main/index.ts) 是 composition root，仍有部分 IPC；已拆出的 handlers 位於 [src/main/ipc/](../src/main/ipc/)。不要再寫成「所有 IPC 都在 index」。
-- [src/preload/](../src/preload/) 與 [env.d.ts](../src/renderer/src/env.d.ts) 共同形成 renderer 的 Interface；目前型別有明列定義，不能宣稱已全面自動推導。新增 IPC 要同步其契約與測試。
+- [src/preload/](../src/preload/) 形成 renderer 的 Interface：契約在 [api-contract.ts](../src/preload/api-contract.ts)，preload 的 bridge 物件以它為型別由 tsc 檢查。main 的 `ipcMain.handle` 回傳值尚未對契約檢查。新增 IPC 要同步其契約與測試。
 - [src/core/](../src/core/) 保留不依賴 Electron 的領域行為；平台能力由 main 注入。renderer 可用純資料契約，不能從閱讀面直接取得 Node／檔案系統能力。
 - 原生 capture implementations 位於 main services／hooks；多個 Adapter 沿現有 seam 接入，不能每來源複製 ingest／pause／export 政策。
 

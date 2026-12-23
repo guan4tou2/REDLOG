@@ -47,7 +47,7 @@ export function ReplayCommand({ eventId, mode = 'command' }: { eventId: string; 
     }
   }
   const btnLabel = mode === 'session' ? 'timeline.replay.sessionButton' : 'timeline.replay.button'
-  if (error) return <p role="alert" className="mt-1.5 text-xs text-red-400">{t('timeline.replay.failed', { error })}</p>
+  if (error) return <p role="alert" className="mt-1.5 text-xs text-redlog-danger">{t('timeline.replay.failed', { error })}</p>
   if (!expanded) {
     return (
       <div className="mt-1.5 flex items-center gap-2">
@@ -63,7 +63,7 @@ export function ReplayCommand({ eventId, mode = 'command' }: { eventId: string; 
   const heightCls = mode === 'session' ? 'max-h-[400px]' : 'max-h-[200px]'
   return (
     <>
-    {truncated && <p className="text-xs text-amber-400">{t('timeline.replay.truncated')}</p>}
+    {truncated && <p className="text-xs text-redlog-warn">{t('timeline.replay.truncated')}</p>}
     <pre className={`mt-1.5 p-2 bg-redlog-bg rounded border border-redlog-border text-xs text-redlog-text font-mono overflow-x-auto leading-relaxed ${heightCls} overflow-y-auto whitespace-pre-wrap`}>
       {text || t('timeline.replay.empty')}
     </pre>

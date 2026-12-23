@@ -74,12 +74,12 @@ describe('StatusBar capture dot', () => {
     health.mockResolvedValueOnce(snap('healthy')).mockRejectedValue(new Error('ipc'))
     show(<StatusBar />)
     await waitFor(() => expect(rec().getAttribute('data-capture')).toBe('healthy'))
-    expect(rec().querySelector('span')!.className).toContain('bg-red-500')
+    expect(rec().querySelector('span')!.className).toContain('bg-redlog-danger')
 
     await tickStatusBar()
     await waitFor(() => expect(rec().getAttribute('aria-label')).toMatch(/Last confirmed healthy \d{1,2}:\d{2}.*; current state unknown/))
     const dot = rec().querySelector('span')!.className
-    expect(dot).not.toMatch(/bg-red-500|bg-amber-500|animate-pulse/)
+    expect(dot).not.toMatch(/bg-redlog-danger|bg-redlog-warn|animate-pulse/)
     expect(rec().getAttribute('data-capture')).toBe('unknown')
   })
 
@@ -95,7 +95,7 @@ describe('StatusBar capture dot', () => {
     health.mockRejectedValue(new Error('ipc'))
     show(<StatusBar />)
     await waitFor(() => expect(rec().getAttribute('aria-label')).toMatch(/never confirmed/i))
-    expect(rec().querySelector('span')!.className).not.toMatch(/bg-red-500|bg-amber-500/)
+    expect(rec().querySelector('span')!.className).not.toMatch(/bg-redlog-danger|bg-redlog-warn/)
   })
 
   it('a failed read after a healthy one raises no issue and fires no toast', async () => {

@@ -81,11 +81,15 @@ vi.mock('../src/renderer/src/components/CommandPalette', () => ({
       <button data-testid="palette-go-dashboard" onClick={() => onNavigate('dashboard')}>dashboard</button>
       <button data-testid="palette-go-timeline" onClick={() => onNavigate('timeline')}>timeline</button>
       <button data-testid="palette-open-event" onClick={() => onOpenEvent('e2', 2)}>event</button>
+      {/* The real palette's "Add files", which hands addArtifactsWithFeedback the same
+          onOpenEvent; the title-bar button it stands in for is gone (B5). */}
+      <button data-testid="palette-add-file" onClick={() => { h.state.shows.push(onOpenEvent) }}>add file</button>
     </>
   )
 }))
 vi.mock('../src/renderer/src/components/ProjectPicker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
+vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
 vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayDrawer: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({ default: () => null }))
@@ -160,7 +164,7 @@ describe('navigation return paths', () => {
     await mountApp()
     click('nav-timeline')
     const first = standin()
-    click('titlebar-add-file')
+    click('palette-add-file')
     await act(async () => {})
     expect(h.state.shows).toHaveLength(1)
     click('nav-loot')
@@ -175,7 +179,7 @@ describe('navigation return paths', () => {
   it('a toast made on Loot, pressed on the Timeline, focuses the Timeline that is there and starts no trail', async () => {
     await mountApp()
     click('nav-loot')
-    click('titlebar-add-file')
+    click('palette-add-file')
     await act(async () => {})
     click('nav-timeline')
     const first = standin()

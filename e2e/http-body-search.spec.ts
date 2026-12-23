@@ -273,7 +273,8 @@ test('Search opens indexed Activity output and returns from original evidence wi
     const picked=join(tmpHome,'search-coverage.txt'),attachmentText='saved report ATTACHMENT-CONTENT-694'
     writeFileSync(picked,attachmentText)
     await app.evaluate(({dialog},filePath)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[filePath]})},picked)
-    await page.getByTestId('titlebar-add-file').click()
+    await openView(page,'evidence')
+    await page.getByTestId('evidence-add-file').click()
     await openView(page,'search')
     await page.getByRole('tab',{name:'Operations',exact:true}).click()
     await page.getByTestId('search-input').fill('ATTACHMENT-CONTENT-694')

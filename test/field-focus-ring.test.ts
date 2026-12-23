@@ -50,11 +50,7 @@ describe('text fields show keyboard focus with a ring', () => {
 
   // [component file, a string that only that field's tag carries]
   const SEARCH_FIELDS: Array<[string, string, string]> = [
-    ['Activity', 'RecordingWorkspace.tsx', 'data-testid="search-input"'],
     ['Targets', 'TargetView.tsx', 'data-testid="targets-search"'],
-    ['Screenshots', 'ScreenshotsView.tsx', 'data-testid="screenshots-search"'],
-    ['Loot', 'LootPanel.tsx', 'data-testid="loot-search"'],
-    ['HTTP history filter', 'HttpHistoryPanel.tsx', "t('httpHistory.filterPlaceholder')"],
     ['Settings search', 'Settings.tsx', "t('settings.searchSettings')"],
     ['Timeline search', 'timeline/TimelineStatusStrips.tsx', "t('timeline.search.placeholder')"]
   ]
@@ -62,6 +58,26 @@ describe('text fields show keyboard focus with a ring', () => {
     const tag = fieldTags(read(file)).filter((t) => t.includes(marker))
     expect(tag, `${file}: no field tag carries ${marker}`).toHaveLength(1)
     expect(tag[0]).toContain('FIELD_FOCUS_RING')
+  })
+
+  // The in-page searches that draw the one SearchInput (#154): the ring is on
+  // its field, once.
+  it('the shared search field carries the ring', () => {
+    const tags = fieldTags(read('SearchInput.tsx'))
+    expect(tags).toHaveLength(1)
+    expect(tags[0]).toContain('FIELD_FOCUS_RING')
+  })
+  const SHARED_SEARCH: Array<[string, string, string]> = [
+    ['Activity', 'RecordingWorkspace.tsx', 'data-testid="search-input"'],
+    ['Screenshots', 'ScreenshotsView.tsx', 'data-testid="screenshots-search"'],
+    ['Loot', 'LootPanel.tsx', 'data-testid="loot-search"'],
+    ['HTTP history filter', 'HttpHistoryPanel.tsx', "placeholder={t('httpHistory.filterPlaceholder')}"]
+  ]
+  it.each(SHARED_SEARCH)('%s uses it', (_name, file, marker) => {
+    const src = read(file)
+    const at = src.indexOf(marker)
+    expect(at, `${file}: ${marker}`).toBeGreaterThan(-1)
+    expect(src.lastIndexOf('<SearchInput', at), `${file}: ${marker} is not on a SearchInput`).toBeGreaterThan(src.lastIndexOf('>', at - 1) - 400)
   })
 
   // Borderless fields that fill an open popover or palette: the open panel is

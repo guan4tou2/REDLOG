@@ -62,6 +62,8 @@ describe('an HTTPS check, now that the capture browser trusts the CA by itself',
   it('from the operator\'s own browser carries no such caveat', async () => {
     localStorage.setItem('redlog-locale', 'en')
     const deliver = await mount()
+    // The capture browser is the default route (#135); the own-browser check is on the other.
+    ;(await screen.findByRole('button', { name: 'My browser' })).click()
     ;(await screen.findByTestId('first-run-http-verify-own')).click()
     await waitFor(() => expect(window.redlog.app.openExternal).toHaveBeenCalled())
     deliver(httpsFrom(CHROME))

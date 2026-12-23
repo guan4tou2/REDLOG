@@ -236,7 +236,7 @@ export function TimelineEventInspector({
           <>
             <dt className="text-redlog-text-faint">{t('timeline.detail.recorded')}</dt>
             <dd
-              className="font-mono text-amber-400 text-right tabular-nums"
+              className="font-mono text-redlog-warn text-right tabular-nums"
               title={formatDateTime(event.createdAt, { seconds: true })}
             >
               {formatTime(event.createdAt, { seconds: true })}
@@ -252,7 +252,7 @@ export function TimelineEventInspector({
         {typeof exit === 'number' && (
           <>
             <dt className="text-redlog-text-faint">{t('timeline.detail.exit')}</dt>
-            <dd data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={`font-mono text-right ${exit === 0 ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{exit}</dd>
+            <dd data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={`font-mono text-right ${exit === 0 ? 'text-redlog-text-dim' : 'text-redlog-warn'}`}>{exit}</dd>
           </>
         )}
         {typeof duration === 'number' && (
@@ -287,7 +287,7 @@ export function TimelineEventInspector({
             {badges.map((b) => (
               <span
                 key={b.key}
-                className="text-xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200 font-mono"
+                className="text-xs px-1.5 py-0.5 rounded border border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn font-mono"
                 title={b.reasonKey ? t(b.reasonKey) : b.reason}
               >
                 {b.icon} {b.reasonKey ? t(b.reasonKey) : b.reason}
@@ -354,7 +354,7 @@ export function TimelineEventInspector({
                     key={cid}
                     type="button"
                     onClick={() => onResolve(cid)}
-                    className="text-xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:text-amber-100 font-mono"
+                    className="text-xs px-1.5 py-0.5 rounded border border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn hover:text-redlog-warn font-mono"
                     title={cid}
                   >
                     {t('timeline.detail.causeNotFound', { id: cid.slice(0, 8) })}
@@ -389,8 +389,8 @@ export function TimelineEventInspector({
         })
         if (candidates.length === 0) return null
         return (
-          <div className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5">
-            <p className="text-xs text-amber-200 font-mono">{t('timeline.detail.relatedCommands')}</p>
+          <div className="mt-1 rounded border border-redlog-warn/30 bg-redlog-warn/12 px-2 py-1.5">
+            <p className="text-xs text-redlog-warn font-mono">{t('timeline.detail.relatedCommands')}</p>
             <p className="text-xs text-redlog-text-dim mt-0.5">{t('timeline.detail.relatedCommandsHint')}</p>
             <div className="mt-1 flex flex-wrap gap-1">
               {candidates.map((candidate) => {
@@ -401,7 +401,7 @@ export function TimelineEventInspector({
                     key={`${candidate.event_id}:${candidate.method}`}
                     type="button"
                     onClick={() => related ? onJump(related) : onResolve(candidate.event_id)}
-                    className="text-xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:text-amber-100 font-mono"
+                    className="text-xs px-1.5 py-0.5 rounded border border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn hover:text-redlog-warn font-mono"
                     title={`${candidate.method} · ${candidate.state}`}
                   >
                     ≈ {label} · {t(candidate.state === 'recent' ? 'timeline.detail.relatedRecent' : 'timeline.detail.relatedActive')}
