@@ -30,8 +30,8 @@ export const PAGE_SOURCES = {
     // and it is listed here so its words are searchable too.
     { file: 'settings/SourceLastSeen.tsx' }
   ],
-  loot: [{ file: 'settings/LootRulesGroup.tsx' }],
   retention: [
+    { file: 'settings/LootRulesGroup.tsx' },
     { file: 'settings/RetentionPage.tsx' },
     { file: 'settings/DeliveryRulesGroup.tsx', only: ['settings.deliveryRules'] }
   ],
@@ -39,8 +39,7 @@ export const PAGE_SOURCES = {
   scope: [{ file: 'settings/ScopePage.tsx' }, { file: 'settings/ProjectSettings.tsx' }],
   network: [{ file: 'settings/NetworkPage.tsx' }],
   plugins: [{ file: 'settings/PluginsPanel.tsx' }],
-  general: [{ file: 'settings/GeneralPage.tsx' }],
-  hud: [{ file: 'settings/HudPage.tsx' }],
+  general: [{ file: 'settings/GeneralPage.tsx' }, { file: 'settings/HudPage.tsx' }],
   about: [{ file: 'settings/AboutPage.tsx' }]
 }
 

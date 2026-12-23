@@ -160,12 +160,18 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'toolCard.source.override'
   ],
   agents: [
+    'settings.agents.removeCapture',
     'settings.agents.pickWork',
     'settings.agents.pathAlreadyAdded',
     'settings.agents.pathRequired',
     'settings.agents.sourceUnchanged',
     'settings.agents.changeSource',
     'settings.agents.installCapture',
+    'settings.agents.updateCapture',
+    'settings.agents.restoreCapture',
+    'settings.agents.manageOnPlugins',
+    'plugins.openFolder',
+    'plugins.integration.conflictHint',
     'settings.agents.scopeChanged',
     'settings.agents.projectWork',
     'settings.agents.removeWork',
@@ -178,7 +184,6 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.agents.sourcePathPlaceholder',
     'settings.agents.applySource',
     'settings.agents.defaultSource',
-    'settings.agents.manageOnPlugins',
     'settings.agents.emitThinking',
     'settings.agents.rawCopy',
     'settings.source.lastReceived',
@@ -222,14 +227,12 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.externalDesc.c2-tailers',
     'settings.externalDesc.pcap-capture'
   ],
-  loot: [
+  retention: [
     'settings.lootGroup',
     'settings.lootHint',
     'settings.lootRulesFailed',
     'settings.lootBuiltin',
-    'settings.lootRuleStopped'
-  ],
-  retention: [
+    'settings.lootRuleStopped',
     'settings.retentionGroup',
     'settings.home.badge.project',
     'settings.rotationHint',
@@ -248,6 +251,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.cdpNotConnected',
     'firstRun.http.verifySettings',
     'settings.hookOptionalSteps',
+    'settings.cdpAdvanced',
     'settings.cdp',
     'settings.cdpPort',
     'settings.numberInvalidRange',
@@ -428,11 +432,6 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'plugins.grantFailedWhyInstall',
     'plugins.revokeFailed',
     'plugins.loadFailed',
-    'settings.agents.removeTitle',
-    'settings.agents.removeWhy',
-    'settings.agents.removeConfirm',
-    'settings.agents.removeStops',
-    'settings.agents.removeKeeps',
     'plugins.consentTitle',
     'plugins.consentTitleProfiles',
     'plugins.consentTitleSteps',
@@ -479,9 +478,8 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.startupLoginPath',
     'settings.startupShortcuts',
     'settings.displayZone',
-    'settings.displayZoneHint'
-  ],
-  hud: [
+    'settings.displayZoneHint',
+    'settings.hudGroup',
     'settings.hudLoadFailed',
     'settings.hudSaveFailed',
     'settings.overlayAutoShow',

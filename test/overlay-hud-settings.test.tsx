@@ -24,6 +24,22 @@ function mount(initial: Partial<HudPrefs> = {}) {
 describe('Settings ▸ HUD', () => {
   afterEach(() => cleanup())
 
+  // #138 S2: the HUD is a section of the appearance page. A window whose
+  // preload has no `hudPrefs` must lose this section, not the page.
+  it('says the section could not be read, under its title, when the bridge is missing', async () => {
+    ;(window as unknown as { redlog: unknown }).redlog = {}
+    render(<HudPage t={(k) => k} />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('settings.hudLoadFailed')
+    expect(screen.getByText('settings.hudGroup')).toBeTruthy()
+  })
+
+  it('draws under the HUD title once read', async () => {
+    mount()
+    await screen.findByTestId('settings-overlay-autoshow')
+    expect(screen.getByText('settings.hudGroup')).toBeTruthy()
+  })
+
   // A failed save was `.catch(() => {})`: the control kept the value it was
   // moved to, and the bar below still said changes save automatically.
   it('says a change was not saved, shows what is really in effect, and retries it', async () => {

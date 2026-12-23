@@ -53,8 +53,8 @@ describe('AI optional installation settings', () => {
     catalog.mockResolvedValue([installed]); render(<Harness />)
     expect((await screen.findByTestId('agent-raw-copy')).textContent).toBe('settings.agents.rawCopy')
   })
-  // Owner decision 2026-12-02: a not-installed row installs in place. Update and
-  // removal stay on the Plugins page, which the row links to.
+  // Owner decision 2026-12-02: a not-installed row installs in place. #138 S2
+  // (owner decision 2026-12-22): so do update, restore and removal.
   it('installs a not-installed integration from its own row, once, and does not authorise the project', async () => {
     render(<Harness />)
     const row = await screen.findByTestId('agent-source-codex')
@@ -120,16 +120,43 @@ describe('AI optional installation settings', () => {
     fireEvent.click(screen.getByTestId('agent-enabled-codex'))
     expect(saved).toMatchObject({ agentTailer: { sources: { codex: { enabled: true, workPaths: ['/work/client'], installationId: 'receipt-1', startedAt: expect.any(Number) } } } })
   })
-  it('sends a disabled integration to the Plugins page without authorizing the project', async () => {
+  it('restores a disabled integration from its own row without authorizing the project', async () => {
     catalog.mockResolvedValue([installed])
     window.redlog.plugins.list = vi.fn().mockResolvedValue([{ id: 'official-ai-codex', status: 'disabled' }])
     render(<Harness />)
+    const restore = await screen.findByTestId('agent-restore-codex')
+    expect(restore.textContent).toBe('settings.agents.restoreCapture')
+    expect(screen.queryByTestId('agent-manage-codex')).toBeNull()
+    fireEvent.click(restore)
+    await waitFor(() => expect(install).toHaveBeenCalledWith('codex'))
+    expect(openPlugins).not.toHaveBeenCalled(); expect(saved).toBeUndefined(); expect(shown).toHaveLength(0)
+    expect(screen.queryByTestId('agent-enabled-codex')).toBeNull()
+  })
+  // Reviewing what an integration may do is a decision made on the Plugins
+  // page, with the permissions in view; the row does not make it.
+  it.each(['needs-consent', 'hash-changed'])('leaves an integration waiting for review (%s) to the Plugins page', async (status) => {
+    catalog.mockResolvedValue([installed])
+    window.redlog.plugins.list = vi.fn().mockResolvedValue([{ id: 'official-ai-codex', status }])
+    render(<Harness />)
     const manage = await screen.findByTestId('agent-manage-codex')
-    expect(manage.textContent).toBe('settings.agents.enableOnPlugins')
+    expect(manage.textContent).toBe('settings.agents.manageOnPlugins')
+    expect(screen.queryByTestId('agent-restore-codex')).toBeNull()
     fireEvent.click(manage)
     expect(openPlugins).toHaveBeenCalledWith('official-ai-codex')
     expect(install).not.toHaveBeenCalled(); expect(saved).toBeUndefined()
     expect(screen.queryByTestId('agent-enabled-codex')).toBeNull()
+  })
+  it('says why a conflicting integration was left alone and opens its folder, with nothing to install', async () => {
+    const openFolder = vi.fn(async () => undefined)
+    ;(window.redlog.plugins as unknown as { openFolder: unknown }).openFolder = openFolder
+    catalog.mockResolvedValue([{ ...uninstalled, state: 'conflict', error: 'a folder RedLog did not create is in the way' }])
+    render(<Harness />)
+    const row = await screen.findByTestId('agent-source-codex')
+    expect(within(row).getByRole('alert').textContent).toBe('a folder RedLog did not create is in the way')
+    expect(within(row).getByText('plugins.integration.conflictHint')).toBeTruthy()
+    fireEvent.click(within(row).getByTestId('agent-open-folder-codex'))
+    expect(openFolder).toHaveBeenCalledTimes(1)
+    expect(install).not.toHaveBeenCalled(); expect(openPlugins).not.toHaveBeenCalled()
   })
   it('stops recording and clears the activation boundary when the transcript source changes', async () => {
     catalog.mockResolvedValue([installed]); render(<Harness />)
@@ -217,14 +244,35 @@ describe('AI optional installation settings', () => {
     expect(screen.queryByTestId('source-last-agent-codex')).toBeNull()
   })
 
-  it('offers no removal here: the source settings link to the Plugins page instead', async () => {
+  // #138 S2: removal is on the row, behind the dialog the Plugins page shows.
+  it('removes an integration from its source settings only after the machine-wide dialog is accepted', async () => {
     catalog.mockResolvedValue([installed])
     render(<Harness />)
-    expect(await screen.findByTestId('agent-manage-codex-details')).toBeTruthy()
-    expect(screen.queryByTestId('agent-remove-codex')).toBeNull()
-    fireEvent.click(screen.getByTestId('agent-manage-codex-details'))
-    expect(openPlugins).toHaveBeenCalledWith('official-ai-codex')
-    expect(shown).toHaveLength(0); expect(remove).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('agent-manage-codex-details')).toBeNull()
+    answer = false
+    fireEvent.click(await screen.findByTestId('agent-remove-codex'))
+    await waitFor(() => expect(shown).toHaveLength(1))
+    expect(shown[0]).toMatchObject({
+      title: 'settings.agents.removeTitle', message: 'settings.agents.removeWhy', level: 'plain',
+      confirmLabel: 'settings.agents.removeConfirm', cancelLabel: 'common.cancel',
+      consequences: ['settings.agents.removeStops', 'settings.agents.removeKeeps']
+    })
+    await Promise.resolve()
+    expect(remove).not.toHaveBeenCalled()
+    answer = true
+    fireEvent.click(screen.getByTestId('agent-remove-codex'))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('codex'))
+    expect(shown).toHaveLength(2)
+    expect(openPlugins).not.toHaveBeenCalled(); expect(saved).toBeUndefined()
+  })
+  it('says a refused removal on the row and leaves the integration as main reports it', async () => {
+    catalog.mockResolvedValue([installed])
+    remove.mockResolvedValue({ ok: false, error: 'the plugin folder is read-only' })
+    render(<Harness />)
+    fireEvent.click(await screen.findByTestId('agent-remove-codex'))
+    const row = screen.getByTestId('agent-source-codex')
+    await waitFor(() => expect(within(row).getByRole('alert').textContent).toBe('plugins.integration.removeFailed: the plugin folder is read-only'))
+    expect(screen.getByTestId('agent-remove-codex')).toBeTruthy()
   })
 
   // UIUX audit: with the integration not installed, the row still said "start
@@ -299,14 +347,15 @@ it('stops only the selected conversation and reauthorizes it from now', async ()
   expect(saved).toMatchObject({ agentTailer: { sources: { codex: { enabled: true, excludedSessions: [], sessionStarts: { 'session-a': expect.any(Number) } } } } })
 })
 
-it('points an available update at the Plugins page without granting project permission', async () => {
+it('applies an available update from the row without granting project permission', async () => {
   catalog.mockResolvedValue([{ ...installed, state: 'update-available' }])
   render(<Harness />)
-  const manage = await screen.findByTestId('agent-manage-codex')
-  expect(manage.textContent).toBe('settings.agents.updateOnPlugins')
-  fireEvent.click(manage)
-  expect(openPlugins).toHaveBeenCalledWith('official-ai-codex')
-  expect(install).not.toHaveBeenCalled()
+  const update = await screen.findByTestId('agent-update-codex')
+  expect(update.textContent).toBe('settings.agents.updateCapture')
+  expect(screen.getByTestId('agent-remove-codex')).toBeTruthy()
+  fireEvent.click(update)
+  await waitFor(() => expect(install).toHaveBeenCalledWith('codex'))
+  expect(openPlugins).not.toHaveBeenCalled()
   expect(saved).toBeUndefined()
   expect(screen.queryByTestId('agent-enabled-codex')).toBeNull()
 })

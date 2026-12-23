@@ -27,6 +27,16 @@ it('only the Capture sources page takes a source, and only a well-formed id', ()
   }
 })
 
+// #138 S2: the HUD and the loot rules became sections of two other pages. A
+// target that still names the old page opens the page they are on now.
+it('opens the merged page for a target that names a page that became a section', () => {
+  expect(parseTarget('settings/hud')).toEqual({ view: 'settings', settingsPage: 'general' })
+  expect(parseTarget('settings/loot')).toEqual({ view: 'settings', settingsPage: 'retention' })
+  expect(parseTarget('settings/general')).toEqual({ view: 'settings', settingsPage: 'general' })
+  // A name that is also a property of every object is not a merged page.
+  expect(parseTarget('settings/constructor')).toEqual({ view: 'settings', settingsPage: 'constructor' })
+})
+
 it('carries a scope candidate and a source independently', () => {
   expect(parseTarget(settingsTarget('scope', { candidate: 'a.test', source: 'screenshot' }))).toEqual({ view: 'settings', settingsPage: 'scope', scopeCandidate: 'a.test' })
 })

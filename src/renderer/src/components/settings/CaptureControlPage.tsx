@@ -65,9 +65,10 @@ export default function CaptureControlPage({
       {/* What is left once the shell, HTTP and the AI tools have pages of
           their own: sources that are off unless asked for. Most to least
           likely to be turned on. Each host monitor is one switch for this
-          project, with its tuning beneath while it is on; the tools the
-          operator starts by hand are commands to run on this machine;
-          screenshot quality is a value set once, so it is last. */}
+          project, with its tuning beneath while it is on; screenshot quality
+          is the last of this project's own settings; the tools the operator
+          starts by hand are commands to run on this machine, and their list
+          grows, so nothing sits below them (#138 S2). */}
       <OptionalSourceRow
         source="fileWatcher" sourceId={SOURCE_HEALTH_ID.fileWatcher} title={t('settings.fileWatcherGroup')}
         hint={t('settings.fileWatcherEnableHint')}
@@ -111,15 +112,6 @@ export default function CaptureControlPage({
         config={config} setConfig={setConfig} t={t}
       />
 
-      {/* The one block on this page that is not per project: what
-          the operator wires up on the machine itself. It sits here rather
-          than on the Plugins page because the question it answers -- "is
-          anything actually recording" -- is this page's question, and because
-          what ships with RedLog is not a plugin. */}
-      <div className="empty:hidden">
-        <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
-      </div>
-
       <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
       <FieldGroup title={t('settings.screenshotGroup')}>
         {/* Ruling 7 (2026-11-12): no timed capture and no capture when a
@@ -137,6 +129,15 @@ export default function CaptureControlPage({
           pending={t('settings.numberPending')}
         />
       </FieldGroup>
+      </div>
+
+      {/* The one block on this page that is not per project: what
+          the operator wires up on the machine itself. It sits here rather
+          than on the Plugins page because the question it answers -- "is
+          anything actually recording" -- is this page's question, and because
+          what ships with RedLog is not a plugin. */}
+      <div className="empty:hidden">
+        <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
     </>
   )
