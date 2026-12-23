@@ -301,6 +301,8 @@ const api: RedLogAPI = {
     install: (hookId: string) => ipcRenderer.invoke('hooks:install', hookId),
     installPreview: (hookId: string) => ipcRenderer.invoke('hooks:installPreview', hookId),
     uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
+    footprint: () => ipcRenderer.invoke('local:footprint'),
+    restoreFootprint: () => ipcRenderer.invoke('local:restore'),
     removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
   tools: {

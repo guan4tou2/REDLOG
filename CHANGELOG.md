@@ -5,6 +5,13 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Settings lists what RedLog changed on this machine, and undoes it.**
+  Settings ▸ Commands & terminal ▸ Changes on this machine names each shell
+  profile or settings file that carries a RedLog hook line. Restore takes the
+  lines out after a confirm and leaves your own lines in place. RedLog's
+  mitmproxy CA needs administrator rights to untrust, so the page shows its
+  fingerprint and the command instead of a button. The first-run screen says
+  where this page is. (#175)
 - **A new project can start from the scope you already have.** The import
   button on the create dialog now also reads a Burp Suite scope (advanced or
   simple mode) or a Caido scope preset. RedLog scope is by host, so the dialog
