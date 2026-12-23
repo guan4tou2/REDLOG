@@ -20,6 +20,10 @@ for full commit body + generated notes.
   and nothing out of scope, the scope chip is gone; it returns for an
   observation, a read that failed or a scope that is not set. Its state colours
   and the IP and recording states use the app's safe, warn and danger tokens.
+- **The Settings home tags only the rows that cross their block.** "Current
+  project" and "Enabled per project" are gone from rows already under Capture
+  sources or Project settings; the command hook keeps "This machine" and data
+  retention keeps "Project and machine".
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
