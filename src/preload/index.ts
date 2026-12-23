@@ -330,6 +330,10 @@ const api: RedLogAPI = {
     grant: (id: string) => ipcRenderer.invoke('plugins:grant', id),
     revoke: (id: string) => ipcRenderer.invoke('plugins:revoke', id)
   },
+  storage: {
+    breakdown: () => ipcRenderer.invoke('storage:breakdown') as Promise<import('../core/retention').StorageBreakdown | null>,
+    cleanLarge: (upTo: number) => ipcRenderer.invoke('storage:cleanLarge', upTo) as Promise<{ removed: number; freedBytes: number; failed: number }>
+  },
   capture: {
     health: () => ipcRenderer.invoke('capture:health'),
     clearUnattributedSpool: (upTo: number) => ipcRenderer.invoke('capture:clearUnattributedSpool', upTo),

@@ -1326,6 +1326,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
   'browser:status': 'no-event-content:a boolean: whether the capture browser is running',
   'browser:stop': 'no-event-content:stops the capture browser; the response is whether it stopped',
+  'storage:breakdown': 'no-event-content:returns the byte size of each project store and the count, bytes and newest write time of the large files the cleanup would remove',
+  'storage:cleanLarge': 'no-event-content:deletes the large sidecar files the operator confirmed and logs one *_evicted summary row per store; the response is removed, freed and failed counts',
   'capture:clearUnattributedSpool': 'no-event-content:deletes the set-aside spool files the operator chose; the response is removed and failed counts',
   'capture:health': 'no-event-content:capture verdicts per source and DB error counts, no rows',
   'capture:openPrerequisiteFix': 'no-event-content:opens a macOS settings URL; the response is whether it opened',
