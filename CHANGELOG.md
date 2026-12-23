@@ -24,14 +24,6 @@ for full commit body + generated notes.
   project" and "Enabled per project" are gone from rows already under Capture
   sources or Project settings; the command hook keeps "This machine" and data
   retention keeps "Project and machine".
-- **Storage used, by store, and a cleanup of large files.** Settings, under
-  data rules and retention, shows how much the project's database, HTTP
-  bodies, terminal recordings and screenshots take. It offers to remove the
-  files of 10 MB or more that no in-scope event uses, after an acknowledged
-  confirmation. Every event stays on the timeline with its hash, so the hash
-  chain does not change; a recording whose session has not ended and anything
-  written in the last minute are left alone. With no scope set, the
-  confirmation says that evidence files count too.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
