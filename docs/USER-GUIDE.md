@@ -92,7 +92,7 @@ macOS／Linux 上 RedLog
 
 這不是漏掉，是權衡過的：
 
-- **`nc`、`ncat`、`netcat` 完全不碰，前面有 `rlwrap`、`sudo`、`timeout` 這類包裝指令時也一樣。** 經過 relay 的 `nc` 會讓你失去本機暫停，
+- **`nc`、`ncat`、`netcat` 完全不碰，前面有 `rlwrap`、`sudo`、`timeout`、`nohup`、`graftcp` 這類包裝指令時也一樣。** 經過 relay 的 `nc` 會讓你失去本機暫停，
   `Ctrl-Z` → `stty raw -echo` → `fg` 那套升級互動 shell 的做法就壞了——
   而那通常發生在你花了兩天才打進去的機器上。
 - **編輯器、pager 和全螢幕程式（`vim`、`nano`、`less`、`man`、`tmux`、`screen`、`top`…）也不碰。** 記下來的會是游標移動和重繪，

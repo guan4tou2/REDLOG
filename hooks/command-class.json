@@ -55,7 +55,7 @@
     "`sshpass` or `timeout` goes on matching the lines it matched, and",
     "`sshpass -p` stays a password. The relay does not read this key."
   ],
-  "native": ["nc", "ncat", "netcat", "stty", "nvim", "nano", "emacs", "less", "more", "man", "tmux", "screen", "zellij", "top", "htop", "btop", "vim", "vi", "claude", "codex"],
+  "native": ["nc", "ncat", "netcat", "stty", "nvim", "nano", "emacs", "less", "more", "man", "tmux", "screen", "zellij", "top", "htop", "btop", "watch", "fzf", "vim", "vi", "claude", "codex"],
   "pty": ["socat", "ssh", "pwncat-cs"],
   "terminalProfiles": [
     {
@@ -107,7 +107,9 @@
     "doas": ["-u", "-C", "-a"],
     "timeout": ["-k", "-s"],
     "stdbuf": ["-i", "-o", "-e"],
-    "unbuffer": []
+    "unbuffer": [],
+    "nohup": [],
+    "graftcp": ["-b", "--blackip-file", "-w", "--whiteip-file", "-u", "--username", "--socks5", "--socks5_username", "--socks5_password", "--http_proxy", "--select_proxy_mode", "--dns-server", "--config"]
   },
   "wrapperOperands": {
     "timeout": 1
