@@ -10,7 +10,7 @@ import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
 import { evidenceToMarkdown, httpSnippet } from '../lib/evidenceSnippet'
-import { recordedRequestCurl } from '../lib/recordedRequestCurl'
+import { recordedRawRequest, recordedRequestCurl } from '../lib/recordedRequestCurl'
 import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
 // ---------------------------------------------------------------------------
@@ -19,8 +19,8 @@ import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
 
 export const STREAM_ACCENTS: Record<'emerald' | 'amber' | 'zinc', { label: string; bar: string; bg: string; badge: string }> = {
-  emerald: { label: 'text-emerald-400', bar: 'border-emerald-600/40', bg: 'bg-emerald-900/10', badge: 'text-emerald-300 bg-emerald-900/30' },
-  amber:   { label: 'text-amber-400',   bar: 'border-amber-600/40',   bg: 'bg-amber-900/10',   badge: 'text-amber-300 bg-amber-900/30' },
+  emerald: { label: 'text-redlog-safe', bar: 'border-redlog-safe/40', bg: 'bg-redlog-safe/12', badge: 'text-redlog-safe bg-redlog-safe/12' },
+  amber:   { label: 'text-redlog-warn',   bar: 'border-redlog-warn/40',   bg: 'bg-redlog-warn/12',   badge: 'text-redlog-warn bg-redlog-warn/12' },
   zinc:    { label: 'text-redlog-text',    bar: 'border-redlog-border/60',    bg: 'bg-redlog-surface/40',    badge: 'text-redlog-text bg-redlog-elevated/60' }
 }
 
@@ -91,9 +91,9 @@ export function CollapsibleStream({
         <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${acc.badge}`}>
           {formatBytes(shownBytes)}
         </span>
-        {truncated && truncatedLabel && <span className="text-xs font-mono text-amber-400">{truncatedLabel}</span>}
+        {truncated && truncatedLabel && <span className="text-xs font-mono text-redlog-warn">{truncatedLabel}</span>}
         {truncated && !truncatedLabel && (
-          <span className="text-xs font-mono text-amber-400" title={t('timeline.detail.truncatedHint')}>
+          <span className="text-xs font-mono text-redlog-warn" title={t('timeline.detail.truncatedHint')}>
             {t('timeline.detail.truncated')}
           </span>
         )}
@@ -171,6 +171,22 @@ function CopyRequestCurl({ data, projectId, eventId }: {
     title={window.redlog.platform === 'win32' ? t('http.copyCurl.windows') : undefined} />
 }
 
+/** The request as raw HTTP (#131), for `sqlmap -r` and a proxy's repeater.
+ *  It refuses for the same reasons the curl copy does, and says them in the
+ *  same words. */
+function CopyRequestRaw({ data, projectId, eventId }: {
+  data: Record<string, unknown>; projectId: string; eventId: string
+}): JSX.Element {
+  const { t } = useI18n()
+  const text = async (): Promise<string | null> => {
+    const result = await recordedRawRequest(data, projectId, eventId)
+    if ('text' in result) return result.text
+    toast(t('http.copyRaw.failed'), { type: 'error', why: t(`http.copyCurl.${result.error}`) })
+    return null
+  }
+  return <CopyButton text={text} label={t('http.copyRaw.label')} size="compact" level="quiet" />
+}
+
 /** The exchange as a Markdown snippet (#128): its request line and status
  *  line with where it came from. Read from the flow's rows when asked for, so
  *  it has the response whichever half is selected. */
@@ -243,7 +259,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
   return (
     <div className="@container mt-2">
       <div className={pairedData ? 'grid grid-cols-1 @min-[880px]:grid-cols-2 gap-x-4 gap-y-1.5' : 'space-y-1.5'}>
-        {stream && <p role="status" data-testid="http-stream-status" className={`col-span-full text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{stream.text}</p>}
+        {stream && <p role="status" data-testid="http-stream-status" className={`col-span-full text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-redlog-warn'}`}>{stream.text}</p>}
         {pairedData && requestData && responseData ? (
           <>
             <section className="min-w-0" data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
@@ -252,6 +268,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
                 <div className="flex flex-wrap items-center gap-2">
                   <CopyExchangeMarkdown key={`${requestId}:markdown`} flowId={flowId} eventId={requestId} />
                   <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+                  <CopyRequestRaw key={`${requestId}:raw`} data={requestData} projectId={projectId} eventId={requestId} />
                 </div>
               </div>
               <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
@@ -269,12 +286,13 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
             {(isRequest || isResponse) && <div className="flex flex-wrap items-center gap-2">
               <CopyExchangeMarkdown key={`${eventId}:markdown`} flowId={flowId} eventId={eventId} />
               {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+              {isRequest && <CopyRequestRaw key={`${eventId}:raw`} data={data} projectId={projectId} eventId={eventId} />}
             </div>}
             <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} duration={duration} />
           </>
         )}
         {pairedLoading && <p role="status" className="col-span-full text-xs text-redlog-text-dim">{t('http.loadingPaired')}</p>}
-        {pairedError && <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-xs text-amber-400">
+        {pairedError && <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-xs text-redlog-warn">
           <span>{t('http.pairedFailed')}</span>
           <button type="button" className="min-h-8 underline" onClick={() => setAttempt(value => value + 1)}>{t('common.retry')}</button>
         </div>}
@@ -307,7 +325,7 @@ function HttpMessageHead({ startLine, headers }: { startLine: string; headers: u
           <span className="text-redlog-text">{String(value)}</span>
         </div>
       ))}
-      {marker && <p className="text-amber-400">
+      {marker && <p className="text-redlog-warn">
         {counts ? t('timeline.detail.httpHeadersSavedOf', { total: counts[1], shown: counts[2] }) : t('timeline.detail.httpHeadersTruncated')}
       </p>}
     </div>
@@ -450,7 +468,7 @@ function HttpHalf({ data, projectId, eventId, reader, duration }: {
       )}
 
       {bodyless && (
-        <p className="text-xs text-amber-400/80 font-mono px-2 py-1 rounded border border-amber-600/30 bg-amber-900/10">
+        <p className="text-xs text-redlog-warn/80 font-mono px-2 py-1 rounded border border-redlog-warn/30 bg-redlog-warn/12">
           {t(binaryish ? 'timeline.detail.httpBodyBinary' : 'timeline.detail.httpBodyNotCaptured', {
             type: contentType || '—', size: formatBytes(contentLength ?? 0)
           })}

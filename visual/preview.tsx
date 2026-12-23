@@ -156,7 +156,7 @@ function Preview() {
     })) setEmpty(true)
   }
   return <main className="mx-auto max-w-xl p-pad space-y-section">
-    {view === 'general' ? <GeneralPage /> : view === 'about' ? <AboutPage t={t} /> : view === 'loading' ? <LoadingSpinner label={t('common.loading')} /> :
+    {view === 'general' ? <><GeneralPage /><ToastContainer /></> : view === 'about' ? <AboutPage t={t} /> : view === 'loading' ? <LoadingSpinner label={t('common.loading')} /> :
       empty ? <EmptyState icon={FolderOpen} title={zh ? '可用字型' : 'Available typefaces'}
         reason={zh ? '這個資料夾沒有字型。' : 'This folder contains no typefaces.'}
         action={{ label: zh ? '選擇其他資料夾' : 'Choose another folder', onClick: () => setEmpty(false) }}

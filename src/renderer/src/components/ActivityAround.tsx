@@ -52,7 +52,7 @@ function AroundList({ item, projectId, scope, id }: {
   const empty = around !== null && around.before.length === 0 && around.after.length === 0
   return <div id={id} data-testid="activity-around" className="min-w-0 rounded border border-redlog-border-subtle bg-redlog-bg">
     {read.state.phase === 'loading' && <span role="status" className="block px-2 py-1 text-xs text-redlog-text-dim">{t('search.loading')}</span>}
-    {read.state.phase === 'failed' && <div role="alert" className="px-2 py-1 text-xs text-amber-300">{read.state.error} <Button size="compact" level="quiet" onClick={read.retry}>{t('activity.refresh')}</Button></div>}
+    {read.state.phase === 'failed' && <div role="alert" className="px-2 py-1 text-xs text-redlog-warn">{read.state.error} <Button size="compact" level="quiet" onClick={read.retry}>{t('activity.refresh')}</Button></div>}
     {around && !empty && <ol className="m-0 list-none p-0">
       {around.before.map(event => <AroundRow key={event.id} anchor={item.anchor} event={event} t={t} />)}
       <li aria-current="true" className="px-2 py-0.5 text-xs text-redlog-text-faint">{t('activity.around.this')}</li>

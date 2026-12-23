@@ -10,6 +10,7 @@
 // the operator's terminal).
 
 import type { RedLogEvent } from '../../../core/db/events'
+import type { RuntimePreflight } from '../../../preload/api-contract'
 
 /** The POSIX adapters build events with python3 and send them with curl. The
  *  shell binaries in preflight are not dependencies — they are the thing being
@@ -166,10 +167,23 @@ export function activationNonce(): string {
  *  is an alias for Write-Output, and saying the alias when the shell has a
  *  real verb is how a copied line stops looking like something typed into
  *  PowerShell. */
-export function activationCommand(nonce: string, shell?: ShellName | null): string {
+export function activationCommand(nonce: string, shell?: ShellName | null, opts: { reload?: boolean } = {}): string {
   if (shell === 'powershell') return `Write-Output redlog-ok-${nonce}`
+  // #175: in a tab opened before the install the hook is not loaded, and the
+  // pasted line cannot load it for itself: zsh's preexec for that line has
+  // already run (checked on a real zsh: `source hook && echo …` records
+  // nothing). So the line loads the hook and then puts the nonce command on
+  // the NEXT prompt with `print -z`; one more Enter sends it. In a tab that
+  // already has the hook, this line carries the nonce itself and verifies at
+  // once. Native zsh only: under WSL the hook lives elsewhere.
+  if (shell === 'zsh' && opts.reload) return `source ${ZSH_HOOK_PATH}; print -z 'echo redlog-ok-${nonce}'`
   return `echo redlog-ok-${nonce}`
 }
+
+/** Where the installer puts each shell's hook (core/hooks-manager.ts
+ *  STARTER_PACK_FALLBACK installTarget), spelled for the operator's shell. */
+const ZSH_HOOK_PATH = '~/.redlog/shell-hook.zsh'
+export const BASH_HOOK_SOURCE = 'source ~/.redlog/shell-bash-hook.sh'
 
 type ActivationCandidate = Pick<RedLogEvent, 'agentType' | 'data'>
 

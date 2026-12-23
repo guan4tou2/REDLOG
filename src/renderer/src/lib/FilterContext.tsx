@@ -5,6 +5,7 @@ import { formatTime, formatDate, formatDateTime } from './time'
 import { agentTypeLabel } from './timelineDomain'
 import { mergeKnownAgentTypes, mergeKnownTargets, type KnownTarget } from './knownLists'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
+import type { RedLogEvent } from '../../../core/db/events'
 
 export interface TimeRange {
   since?: number

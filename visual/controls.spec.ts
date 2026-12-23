@@ -1,4 +1,3 @@
-import { release } from 'node:os'
 import { test, expect, type Page } from '@playwright/test'
 import { measureFocus } from './focus'
 
@@ -443,18 +442,15 @@ test('preferences · persisted state, cancellation, reset and focus', async ({ p
   await open(page, 'view=general&lang=zh-TW')
   await button(page, 'UTC').click()
   await button(page, '140%').click()
+  // B9: the reset happens at once and says what it changed; 復原 puts it back.
   await button(page, '重設版面').click()
-  await expect(page.getByRole('dialog')).toContainText('140%')
-  // macOS 15 (Darwin 24) wraps the sentence after 調. On macOS 27 it
-  // wraps after 整。 Keep a reviewed image for each without relaxing the diff.
-  const macOS15 = process.platform === 'darwin' && release().startsWith('24.')
-  await expect(page).toHaveScreenshot(macOS15 ? 'reset-macos15.png' : 'reset.png')
-  await page.keyboard.press('Escape')
-  await expect(button(page, '重設版面')).toBeFocused()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: '140%' })).toBeVisible()
+  await button(page, '復原').click()
+  await expect(button(page, '140%')).toHaveAttribute('aria-pressed', 'true')
   await page.reload()
   await expect(button(page, '140%')).toHaveAttribute('aria-pressed', 'true')
   await button(page, '重設版面').click()
-  await button(page, '重設').click()
   await expect(button(page, '100%')).toBeFocused()
   await expect(button(page, 'UTC')).toHaveAttribute('aria-pressed', 'true')
   await expect(button(page, '重設版面')).toHaveCount(0)
@@ -589,7 +585,7 @@ test.describe('touch emulation', () => {
     expect(smallest).toBeGreaterThanOrEqual(43.98)
     await button(page, '140%').tap()
     await button(page, 'Reset layout').tap()
-    await button(page, 'Cancel').tap()
+    await button(page, 'Undo').tap()
     await expect(button(page, '140%')).toHaveAttribute('aria-pressed', 'true')
     await fits(page)
   })

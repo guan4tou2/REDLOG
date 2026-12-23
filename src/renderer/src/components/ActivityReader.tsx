@@ -134,7 +134,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
   }, [current?.event.id])
   return <div className="space-y-3 min-w-0">
     {read.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-    {(error || read.state.phase === 'failed') && <div role="alert" className="text-xs text-amber-300">{error ?? (read.state.phase === 'failed' ? read.state.error : '')} <Button onClick={read.retry}>{t('activity.refresh')}</Button></div>}
+    {(error || read.state.phase === 'failed') && <div role="alert" className="text-xs text-redlog-warn">{error ?? (read.state.phase === 'failed' ? read.state.error : '')} <Button onClick={read.retry}>{t('activity.refresh')}</Button></div>}
     {current && <>
       <div className="flex flex-wrap items-center gap-2 min-w-0">
         <span className="text-xs text-redlog-text-dim">{t('activity.reader.sourceEvents')}</span>
