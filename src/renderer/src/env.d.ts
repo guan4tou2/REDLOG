@@ -341,6 +341,7 @@ interface RedLogAPI {
     /** The global screenshot chord fired; whether a frame was stored. */
     onShortcutResult: (cb: (r: { ok: boolean }) => void) => () => void
     deleteFile: (eventId: string, filePath: string) => Promise<{ ok: boolean; error?: string }>
+    paste: () => Promise<import('../../main/services/screenshot-agent').PasteResult>
   }
   scope: {
     policy: () => Promise<{ targets: string[]; excludeTargets: string[] } | null>
