@@ -234,7 +234,7 @@ export function EventContentReader({ projectId, eventId, active = true, anchor, 
     }}
     className={expanded?'fixed inset-3 z-[60] rounded-xl border border-redlog-border bg-redlog-bg p-pad overflow-auto space-y-2 shadow-xl':'min-w-0 space-y-2'} aria-busy={fields.state.phase === 'loading'}>
     {fields.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-    {fields.state.phase === 'failed' && <div role="alert" className="text-amber-300 text-xs">{fields.state.error} <Button onClick={fields.retry}>{t('common.retry')}</Button></div>}
+    {fields.state.phase === 'failed' && <div role="alert" className="text-redlog-warn text-xs">{fields.state.error} <Button onClick={fields.retry}>{t('common.retry')}</Button></div>}
     {(current || streamId) && <div className="flex flex-wrap gap-2 items-center">
       <Button size="compact" level="quiet" onClick={()=>setExpanded(!expanded)}>{t(expanded?'content.collapseReader':'content.expandReader')}</Button>
       {current && <select aria-label={t('content.field')} value={current.field} onChange={e => setSelected(e.target.value)} className="max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1 text-sm">
@@ -243,7 +243,7 @@ export function EventContentReader({ projectId, eventId, active = true, anchor, 
     </div>}
     {streamId && <div className="min-w-0 space-y-2" aria-busy={stream.state.phase === 'loading'}>
       {stream.state.phase === 'loading' && <span role="status">{t('search.loading')}</span>}
-      {stream.state.phase === 'failed' && <div role="alert" className="text-xs text-amber-300">
+      {stream.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-warn">
         {t('content.status.failed')} <Button onClick={stream.retry}>{t('common.retry')}</Button>
       </div>}
       {streamOutput && <>

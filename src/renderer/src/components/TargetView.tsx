@@ -70,12 +70,12 @@ function Relation({ inScope, excluded, scopeFailed }: { inScope: boolean | null;
   const [glyph, word, tone] = inScope === true
     ? ['●', t('targets.inScopeBadge'), 'text-redlog-text-dim']
     : inScope === false
-      ? ['▲', t(excluded ? 'targets.excluded' : 'targets.out'), 'font-medium text-amber-300']
+      ? ['▲', t(excluded ? 'targets.excluded' : 'targets.out'), 'font-medium text-redlog-warn']
       : scopeFailed
-        ? ['○', t('targets.scopeUnknown'), 'text-amber-300']
+        ? ['○', t('targets.scopeUnknown'), 'text-redlog-warn']
         : ['–', t('targets.scopeUnset'), 'text-redlog-text-faint']
   return <span data-testid="target-relation" className={`flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs ${tone}`}>
-    <span aria-hidden="true" className={`w-3 shrink-0 text-center font-mono ${inScope === true ? 'text-emerald-400' : ''}`}>{glyph}</span>
+    <span aria-hidden="true" className={`w-3 shrink-0 text-center font-mono ${inScope === true ? 'text-redlog-safe' : ''}`}>{glyph}</span>
     <span className="min-w-0 overflow-hidden text-ellipsis" title={word}>{word}</span>
   </span>
 }
@@ -330,7 +330,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
         <div className="flex flex-wrap items-center justify-between gap-2 py-3 border-b border-redlog-border">
           <input type="search" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder={t('targets.searchPlaceholder')} aria-label={t('targets.searchLabel')}
-            className={`min-w-[12rem] flex-1 max-w-md rounded border border-redlog-border bg-redlog-bg px-3 py-1.5 text-sm text-redlog-text focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
+            className={`min-w-[12rem] flex-1 max-w-md rounded border border-redlog-border bg-redlog-elevated px-3 h-[var(--control-h)] text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
           <div className="flex gap-1 rounded border border-redlog-border p-0.5" role="group" aria-label={t('targets.scopeFilter')}>
             {(['all', 'in_scope', 'out_scope'] as const).map((f) => (
               <button
@@ -359,16 +359,16 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
         </div>
 
       {scopeFailed && (
-        <div data-testid="targets-scope-failed" role="status" className="my-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <div data-testid="targets-scope-failed" role="status" className="my-2 rounded-lg border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn">
           {t('targets.scopeFailed')}{' '}
-          <button type="button" onClick={loadScope} className="underline hover:text-amber-100">{t('common.retry')}</button>
+          <button type="button" onClick={loadScope} className="underline hover:text-redlog-text">{t('common.retry')}</button>
         </div>
       )}
       {loadError && (
-        <div data-testid="targets-load-error" role="alert" className="my-2 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+        <div data-testid="targets-load-error" role="alert" className="my-2 rounded-lg border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-danger">
           <div>{t('targets.loadFailed')}</div>
-          <div className="mt-1 truncate font-mono text-redlog-text-faint" title={loadError}>{loadError}</div>
-          <button type="button" onClick={() => { setLoading(true); targetsReadRef.current?.now() }} className="mt-2 text-red-300 underline hover:text-red-200">
+          <div className="mt-1 truncate font-mono text-redlog-text-dim" title={loadError}>{loadError}</div>
+          <button type="button" onClick={() => { setLoading(true); targetsReadRef.current?.now() }} className="mt-2 text-redlog-text underline hover:text-redlog-text-dim">
             {t('common.retry')}
           </button>
         </div>

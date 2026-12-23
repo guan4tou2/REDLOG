@@ -36,11 +36,11 @@ const settingsHome = async (p: Page): Promise<void> => {
   for (let i = 0; i < 3 && (await p.getByTestId('settings-content').getAttribute('data-page')) !== 'home'; i++) await p.getByTestId('settings-back').click()
 }
 
-// Fresh project: the setup view. Its heading is an h2 with no test id; the
+// Fresh project: the setup view. Its heading is an h1 with no test id; the
 // body is the heading block's grandparent (PAGE_BODY itself while the setup
 // step shows, the full-width title row once it is behind the working page).
 const FIRST_RUN: PageSpec = { name: 'first run', open: p => openView(p, 'dashboard'),
-  first: '[data-testid="view-root"] h2', body: '[data-testid="view-root"] h2 >> ../..' }
+  first: '[data-testid="view-root"] h1', body: '[data-testid="view-root"] h1 >> ../..' }
 
 const PAGES: PageSpec[] = [
   { name: 'dashboard', open: p => openView(p, 'dashboard'), first: '[data-testid="dashboard-header"] h1', body: '[data-testid="dashboard-header"]' },

@@ -8,6 +8,7 @@ import { FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
+import { useTick } from '../lib/useTick'
 
 interface EventMarkerProps {
   onClose: () => void
@@ -35,11 +36,7 @@ export interface MarkerDraft { title: string; notes: string }
 /** The time of saving, drawn beside 「現在」 and kept current while the row is
  *  open. Its own component so a tick redraws this span and not the row. */
 function NowTime(): JSX.Element {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
+  const now = useTick(1000)
   return <time className="font-mono tabular-nums">{formatTime(now, { seconds: true })}</time>
 }
 

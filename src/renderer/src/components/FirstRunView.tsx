@@ -214,7 +214,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   const preparation = preparing ? (
     <div className="h-full overflow-auto p-pad"><div className={`${PAGE_BODY} space-y-4`}>
       <div>
-        <h2 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h2>
+        <h1 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h1>
       </div>
       <CapturePreparation onInstalling={(id, pending) => {
         if (pending) activeDependencyInstalls.current.add(id); else activeDependencyInstalls.current.delete(id)
@@ -230,7 +230,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     <div hidden={preparing} className="h-full p-pad overflow-auto"><div className={`${PAGE_BODY} flex flex-col gap-gap`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h2>
+          <h1 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h1>
         </div>
         <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
           {commands !== 'none' && (
@@ -240,7 +240,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
           )}
           {ready ? (
             <>
-              <p data-testid="first-run-core-ready" className="text-emerald-500 font-medium">{t('firstRun.core.ready')}</p>
+              <p data-testid="first-run-core-ready" className="text-redlog-safe font-medium">{t('firstRun.core.ready')}</p>
             </>
           ) : (
             <>
@@ -266,14 +266,14 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
           data-first-run-lit={rows.length > 0 ? 'true' : 'false'}
           data-core-ready={ready ? 'true' : 'false'}
         >
-          <div className="grid grid-cols-1 items-start gap-3 [&>*]:min-w-0">
+          <div className="grid grid-cols-1 items-start gap-gap [&>*]:min-w-0">
             <div className="min-w-0 space-y-4">
-              <section data-testid="first-run-commands" className="border border-redlog-border rounded-lg p-3 text-xs space-y-2">
+              <section data-testid="first-run-commands" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
                   <span
                     data-testid="first-run-commands-status"
-                    className={commands !== 'none' ? 'text-emerald-500' : 'text-redlog-text-faint'}
+                    className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}
                   >
                     {commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}
                   </span>
@@ -293,7 +293,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                       {commands === 'external' ? t('firstRun.commands.verifiedExternal') : t('firstRun.commands.verifiedBuiltin')}
                     </p>
                     {recordingOn === false && (
-                      <p data-testid="first-run-commands-paused" role="status" className="text-amber-400">
+                      <p data-testid="first-run-commands-paused" role="status" className="text-redlog-warn">
                         {t('firstRun.commands.pausedNow')}
                       </p>
                     )}
@@ -341,7 +341,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                   <div data-testid="first-run-path-builtin" className="flex flex-wrap items-center justify-between gap-2 rounded border border-redlog-border-subtle bg-redlog-bg px-3 py-2">
                     <div className="min-w-0 flex-1">
                       <p className="flex flex-wrap items-center gap-1.5 font-medium text-redlog-text">{t('firstRun.paths.builtin')}
-                        <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 font-mono text-xs text-emerald-400">{t('firstRun.paths.builtinTag')}</span></p>
+                        <span className="rounded border border-redlog-safe/40 bg-redlog-safe/12 px-1.5 font-mono text-xs text-redlog-safe">{t('firstRun.paths.builtinTag')}</span></p>
                       <p className="mt-0.5 text-redlog-text-dim">{t('firstRun.paths.builtinWhy')}</p>
                     </div>
                     <Button size="compact" data-testid="first-run-builtin-toggle" aria-expanded={showBuiltin} onClick={() => setShowBuiltin((v) => !v)}>
@@ -380,7 +380,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
             {/* After both steps: in one column, rows between 01 and 02 split the setup in two. */}
             {rows.length > 0 && (
               <div data-testid="first-run-recent">
-                <p className="text-xs font-semibold text-redlog-accent uppercase tracking-wider mb-2">
+                <p className="text-xs font-semibold text-redlog-accent uppercase tracking-[0.14em] mb-2">
                   {t('firstRun.recording')}
                 </p>
                 <ul className="space-y-1">

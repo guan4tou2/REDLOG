@@ -141,12 +141,12 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       {/* Title and the controls that act on the whole page share one row,
           and wrap when the pane is narrow. */}
       <div data-testid="activity-title-row" className="flex flex-wrap items-center gap-2">
-        <h1 data-testid="activity-title" className="text-base font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
+        <h1 data-testid="activity-title" className="text-lg font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
         <div className="relative min-w-0 flex-1 basis-60">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={field} type="search" data-testid="search-input" aria-label={t('search.placeholder')}
             value={query} onChange={e => { setLocating(null); setQuery(e.target.value) }} placeholder={t('search.placeholder')}
-            className={`h-8 w-full min-w-0 rounded-lg border border-redlog-border bg-redlog-surface pl-8 pr-3 text-sm focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
+            className={`h-[var(--control-h)] w-full min-w-0 rounded border border-redlog-border bg-redlog-elevated pl-8 pr-3 text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
         </div>
         {searching && <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
           {SOURCE_KINDS.map(({ agentType, label }) => <Button key={agentType} level="quiet" size="compact" aria-pressed={filter.agentType === agentType}
@@ -168,7 +168,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
             // No horizontal padding: the first label starts at the title's x and the
             // line sits under the label alone. The ::after gives back the click
             // area the padding was, 12px each side, which meets the next tab's.
-            className={`relative after:absolute after:inset-y-0 after:-inset-x-3 py-2 text-xs border-b-2 ${reading === mode ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
+            className={`relative after:absolute after:inset-y-0 after:-inset-x-3 py-2 text-sm border-b-2 ${reading === mode ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
           >{t(`workspace.reading.${mode}`)}</button>)}
         </div>
         {/* The activity count lands here (ActivityResults portals it in),
