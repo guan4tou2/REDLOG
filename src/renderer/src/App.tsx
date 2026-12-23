@@ -18,6 +18,7 @@ import { LootPanel } from './components/LootPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
+import { EvidenceDropOverlay, draggedFileCount } from './components/EvidenceDropOverlay'
 import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
 import { ExportMenu } from './components/ExportMenu'
@@ -147,7 +148,10 @@ export default function App(): JSX.Element {
   const [recordingOn, setRecordingOn] = useState<boolean | null>(null)
   const [markerAtTs, setMarkerAtTs] = useState<number | undefined>(undefined)
   const [markerHeldFrame, setMarkerHeldFrame] = useState<string | undefined>(undefined)
-  const [dropping, setDropping] = useState(false)
+  // Files over the window: how many, when the drag says (Chromium lists the
+  // items during dragover, not their names); 0 when it does not. False when
+  // nothing is being dragged.
+  const [dropping, setDropping] = useState<number | false>(false)
   // The Settings page a link asked for; see lib/navigation.ts.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
   const { t } = useI18n()
@@ -432,7 +436,8 @@ export default function App(): JSX.Element {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'copy'
-        if (!dropping) setDropping(true)
+        const count = draggedFileCount(e.dataTransfer)
+        if (dropping !== count) setDropping(count)
       }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDropping(false) }}
       onDrop={(e) => {
@@ -442,11 +447,7 @@ export default function App(): JSX.Element {
         void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimelineNow)
       }}
     >
-      {dropping && (
-        <div data-testid="evidence-drop-overlay" className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-redlog-accent/60 bg-redlog-bg/80 text-sm text-redlog-text">
-          {t('artifacts.dropHere')}
-        </div>
-      )}
+      {dropping !== false && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
       {/* One row at every width (B5): the project name truncates first, and
           the two controls on the right keep their size. Leave overlays
           unclipped and OS caption controls free. */}

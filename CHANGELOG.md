@@ -5,6 +5,10 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Dropping files says where they go.** The overlay over the window now names
+  the project ("Drop to add to the evidence chain of Acme-Q3"), the number of
+  files when the drag says it, and that RedLog computes each file's SHA-256
+  and asks you to confirm before anything is copied.
 - **`?` lists the keys on every page.** It used to work only on the Timeline.
   The panel shows the page's own keys first (the Timeline's, or the
   Terminal's tabs and font size), then the keys that work everywhere, all
