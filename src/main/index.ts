@@ -52,7 +52,7 @@ import { activeObservationCount, invalidateObservationCount } from '../core/scop
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
-import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
+import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore, storageBreakdown, cleanLargeSidecars } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
@@ -1931,6 +1931,19 @@ app.whenReady().then(() => {
   ipcMain.handle('capture:health', () => projectRuntime.project() ? getCaptureHealth() : null)
   // #255. `upTo` is the newest write time the card was showing: the operator
   // confirmed deleting what they were shown, not whatever has arrived since.
+  // A4: where the open project's disk goes, and the operator's cleanup of the
+  // large sidecars no in-scope event points at. `upTo` is the newest write
+  // time the page showed, as with the spool below.
+  ipcMain.handle('storage:breakdown', () => {
+    if (!projectRuntime.project()) return null
+    return storageBreakdown(loadConfig(getProjectDir()).scope?.targets ?? [])
+  })
+  ipcMain.handle('storage:cleanLarge', (_e, upTo: unknown) => {
+    const none = { removed: 0, freedBytes: 0, failed: 0 }
+    if (!projectRuntime.project() || typeof upTo !== 'number' || !Number.isFinite(upTo)) return none
+    const config = loadConfig(getProjectDir())
+    return cleanLargeSidecars(config.scope?.targets ?? [], upTo, { engagementId: config.engagement.id, operatorId: config.operator.id })
+  })
   ipcMain.handle('capture:clearUnattributedSpool', (_e, upTo: unknown) => {
     if (typeof upTo !== 'number' || !Number.isFinite(upTo)) return { removed: 0, failed: 0 }
     return clearUnattributedCommands(upTo)
