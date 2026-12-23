@@ -33,6 +33,8 @@ import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { KEY_OWNING_CONTROLS, resolveTimelineKey } from '../lib/timelineKeys'
 import { ChevronDown, ChevronRight, Rows3 } from 'lucide-react'
+import { Kbd } from './Kbd'
+import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
 import { formatDateTime, formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { parseTimelineMode, type TimelineMode } from '../lib/timelineMode'
@@ -2185,6 +2187,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             <Rows3 size={24} strokeWidth={1.5} aria-hidden className="text-redlog-muted" />
           </div>
           <p className="text-sm text-redlog-text-dim">{t('timeline.noEvents')}</p>
+          {/* B9: the one thing an operator can add before anything is captured. */}
+          <p data-testid="timeline-empty-marker-hint" className="flex items-center gap-2 text-xs text-redlog-text-faint">
+            {t('timeline.emptyMarkerHint')}<Kbd accelerator={QUICK_MARK_ACCELERATOR} />
+          </p>
         </div>
       </div>
     )
