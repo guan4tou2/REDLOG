@@ -167,6 +167,13 @@ export function registerMarkersIpc(
     })
   })
 
+  // A2: ⌘V / Ctrl+V on the Screenshots or Evidence page.
+  ipcMain.handle('screenshot:paste', () => {
+    const proj = ctx.getActiveProject()
+    if (!proj) return { ok: false, reason: 'failed' }
+    return screenshotAgent.importClipboardImage(operatorSelectedTarget(ctx.getSelectedTarget()).targetId)
+  })
+
   ipcMain.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
     try {
       return deleteScreenshotFile(eventId, filePath, {

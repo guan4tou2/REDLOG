@@ -421,3 +421,55 @@ describe('a body cut at the capture cap', () => {
     expect(screen.getByText('已保存 10.0 MB・總量未知')).toBeTruthy()
   })
 })
+
+// #131: the same request as raw HTTP, for `sqlmap -r`, `ffuf -request` and a
+// proxy's repeater. It is held to the curl copy's contract: whole or refused.
+describe('copy raw request', () => {
+  const label = '複製原始請求'
+  const request = {
+    ...REQUEST,
+    url: 'https://10.10.4.12/api/v1/login?next=%2F',
+    request_headers: [['Host', '10.10.4.12'], ['Content-Type', 'application/json'], ['Content-Length', '99']],
+    request_body: { data: '{"user":"測試"}', encoding: 'text', size: 17 }
+  }
+
+  it('copies request line, headers, a blank line and the body, in CRLF', async () => {
+    bridge(RESPONSE)
+    draw(request)
+    const requestSection = await screen.findByTestId('http-section-request')
+    expect(within(screen.getByTestId('http-section-response')).queryByRole('button', { name: label })).toBeNull()
+    fireEvent.click(within(requestSection).getByRole('button', { name: label }))
+    await screen.findByRole('button', { name: '已複製' })
+    expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith([
+      'POST /api/v1/login?next=%2F HTTP/1.1',
+      'Host: 10.10.4.12',
+      'Content-Type: application/json',
+      // Recomputed for the body given, in bytes: the recorded 99 is not copied.
+      'Content-Length: 17',
+      '',
+      '{"user":"測試"}'
+    ].join('\r\n'))
+  })
+
+  it('writes an HTTP/2 capture as HTTP/1.1 with its authority as Host', async () => {
+    bridge(null)
+    draw({ ...REQUEST, flow_id: undefined, method: 'GET', request_body_preview: undefined, http_version: 'HTTP/2.0',
+      request_headers: [[':authority', 'app.example'], [':path', '/x'], ['Accept', '*/*']] })
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    await screen.findByRole('button', { name: '已複製' })
+    expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('GET /api/v1/login HTTP/1.1\r\nHost: app.example\r\nAccept: */*\r\n\r\n')
+  })
+
+  it.each([
+    { data: { request_body: { data: 'partial', encoding: 'text', size: 7, truncated: true } }, why: '請求主體在擷取時遭截斷。' },
+    { data: { request_body: { data: 'AAEC', encoding: 'base64', size: 3 } }, why: '請求主體含有二進位資料。' },
+    { data: { request_headers: [['x-redlog-truncated', '40 total, showing 20']] }, why: '請求標頭在擷取時遭截斷。' }
+  ])('refuses, with the curl copy\'s reason, a request it cannot give whole: $why', async ({ data, why }) => {
+    bridge(null)
+    draw({ ...REQUEST, flow_id: undefined, request_body_preview: undefined, ...data })
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(await screen.findByText('無法複製原始請求')).toBeTruthy()
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect(window.redlog.clipboard.writeText).not.toHaveBeenCalled()
+  })
+})

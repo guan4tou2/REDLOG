@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import type { CaptureHealthInfo } from '../../../preload/api-contract'
 import {
   acquireCaptureHealth, getCaptureHealth, listenCaptureHealth, refreshCaptureHealth,
   type CaptureHealthState

@@ -1,3 +1,4 @@
+import type { RedLogEvent } from '../../../core/db/events'
 // The shared filter's target and type menus, kept current from live batches.
 //
 // Both lists are whole-project reads (`aggregateTargets`, `distinctAgentTypes`)

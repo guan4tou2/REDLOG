@@ -14,6 +14,26 @@ import { profileSummary, profileToInitialConfig, type ImportedProfile, type Prof
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
+type Inheritable = { projectName: string; excludeTargets: string[]; personalDomains: string[] }
+
+const unionList = (a: string[] | undefined, b: string[]): string[] => [...(a ?? []), ...b.filter((x) => !(a ?? []).includes(x))]
+
+/** The initial config with what the last project lends added to it: its
+ *  exclusions and personal domains, after whatever was typed or imported. */
+function withLent<C extends { scope?: { excludeTargets?: string[]; personalDomains?: string[] } }>(config: C | undefined, lent: Inheritable | null): C | undefined {
+  if (!lent) return config
+  return {
+    ...config,
+    scope: {
+      ...config?.scope,
+      excludeTargets: unionList(config?.scope?.excludeTargets, lent.excludeTargets),
+      personalDomains: unionList(config?.scope?.personalDomains, lent.personalDomains)
+    }
+  } as C
+}
+
+const TOOL_NAME = { burp: 'Burp Suite', caido: 'Caido' } as const
+
 function describeFailure(f: ProfileFailure, t: Translate): string {
   switch (f.code) {
     case 'read': return t('project.importFailedRead', { detail: f.detail })
@@ -22,6 +42,8 @@ function describeFailure(f: ProfileFailure, t: Translate): string {
     case 'version': return f.found === null ? t('project.importFailedVersionMissing') : t('project.importFailedVersion', { found: f.found })
     case 'unknown': return t('project.importFailedUnknown', { fields: f.fields.join(', ') })
     case 'shape': return t('project.importFailedShape', { field: f.field, expected: t(`project.expect.${f.expected}`) })
+    case 'unconvertible': return t('project.importFailedUnconvertible', { tool: TOOL_NAME[f.format], entries: f.skipped.join(', ') })
+    case 'presets': return t('project.importFailedPresets', { count: f.count })
   }
 }
 
@@ -41,12 +63,15 @@ function takeResidual(items: string[], draft: string): { items: string[]; invali
  *  body that scrolls, and a footer that stays put. The project's own folder
  *  name is chosen by RedLog, so the dialog shows where projects live rather
  *  than a guessed path. */
-export function CreateProjectModal({ open, onClose, onCreated, root }: {
+export function CreateProjectModal({ open, onClose, onCreated, root, inherit = null }: {
   open: boolean
   onClose: () => void
   onCreated: (project: { id: string; name: string }) => void
   /** The directory projects are created in; null while unknown. */
   root: string | null
+  /** #175: what the project opened last can lend this one; null for the
+   *  first project, or when it has nothing to lend. */
+  inherit?: Inheritable | null
 }): JSX.Element {
   const { t } = useI18n()
   const titleId = useId()
@@ -59,6 +84,10 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
   const [importing, setImporting] = useState(false)
   const importPending = useRef(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  // Off until asked for: an exclusion hides a host's events and drops them
+  // on export, so one carried into an engagement where that host is in
+  // scope must be something the operator chose.
+  const [inheritOn, setInheritOn] = useState(false)
   // The safe/exposed IPs and the violation warning are owned by Settings; the
   // form holds them only when a profile was imported (#297). Targets typed
   // here are added to what the profile carries — importing never discards
@@ -117,7 +146,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
             }
           }
         : fromProfile
-      const project = await window.redlog.project.create(trimmed, initialConfig)
+      const project = await window.redlog.project.create(trimmed, withLent(initialConfig, inheritOn ? inherit : null))
       onCreated({ id: project.id, name: project.name })
     } catch (e) {
       setCreateError(String((e as Error)?.message ?? e))
@@ -176,9 +205,22 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
               placeholder={t('project.placeholder')}
               className={`mt-1.5 block w-full rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text ${FIELD_FOCUS_RING}`} />
           </label>
-          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
+          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-redlog-danger">{t('project.nameRequired')}</p>}
 
           {root && <LocalPath path={root} t={t} testId="create-project-root" />}
+
+          {inherit && (
+            <label data-testid="create-project-inherit" className="flex items-start gap-2.5 rounded-lg border border-redlog-border px-3.5 py-3 text-xs text-redlog-text">
+              <input type="checkbox" checked={inheritOn} disabled={busy} onChange={(e) => setInheritOn(e.target.checked)}
+                className={`mt-0.5 ${FIELD_FOCUS_RING}`} />
+              <span className="space-y-1">
+                <span className="block">{t('project.inherit', { project: inherit.projectName })}</span>
+                <span data-testid="create-project-inherit-detail" className="block text-redlog-text-dim">
+                  {t('project.inheritDetail', { excluded: inherit.excludeTargets.length, personal: inherit.personalDomains.length })}
+                </span>
+              </span>
+            </label>
+          )}
 
           <div className="rounded-lg border border-redlog-border bg-redlog-elevated/40">
             <button type="button" data-testid="create-project-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((v) => !v)}
@@ -197,10 +239,10 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
                 <ListField label={t('project.excludeLabel')} items={excludes} onChange={setExcludes} placeholder={t('settings.excludePlaceholder')} parse={parseScopeInput}
                   draft={excludeDraft} onDraftChange={(d) => { setExcludeDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
                 {residualProse > 0 && (
-                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-red-300">{t('project.residualProse', { count: residualProse })}</p>
+                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-redlog-danger">{t('project.residualProse', { count: residualProse })}</p>
                 )}
                 {residualInvalid.length > 0 && (
-                  <p role="alert" data-testid="create-project-residual" className="text-xs text-red-300">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
+                  <p role="alert" data-testid="create-project-residual" className="text-xs text-redlog-danger">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
                 )}
                 <div className="border-t border-redlog-border-subtle pt-2">
                   <div className="relative my-2 flex items-center justify-center">
@@ -213,12 +255,21 @@ export function CreateProjectModal({ open, onClose, onCreated, root }: {
                   </button>
                   {appliedText && <div className="mt-2 flex items-center gap-2"><p data-testid="profile-applied" className="text-xs text-redlog-text-dim">{appliedText}</p>
                     <Button type="button" level="quiet" disabled={busy} onClick={() => { setImported(null); setImportFailure(null) }}>{t('project.clearImported')}</Button></div>}
-                  {failureText && <p role="alert" data-testid="profile-error" className="mt-2 text-xs text-red-300">{failureText}</p>}
+                  {imported?.source && (
+                    <div data-testid="profile-source" className="mt-2 space-y-1 text-xs text-redlog-text-dim">
+                      <p>{t('project.importedFrom', { tool: TOOL_NAME[imported.source.format] })}</p>
+                      {imported.source.narrowed > 0 && <p data-testid="profile-source-narrowed">{t('project.importedNarrowed', { count: imported.source.narrowed })}</p>}
+                      {imported.source.skipped.length > 0 && (
+                        <p data-testid="profile-source-skipped" className="break-all text-redlog-warn">{t('project.importedSkipped', { count: imported.source.skipped.length, entries: imported.source.skipped.join(', ') })}</p>
+                      )}
+                    </div>
+                  )}
+                  {failureText && <p role="alert" data-testid="profile-error" className="mt-2 text-xs text-redlog-danger">{failureText}</p>}
                 </div>
               </div>
             )}
           </div>
-          {createError && <p role="alert" className="text-xs text-red-300">{createError}</p>}
+          {createError && <p role="alert" className="text-xs text-redlog-danger">{createError}</p>}
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-3 border-t border-redlog-border-subtle bg-redlog-elevated/40 px-6 py-3.5">

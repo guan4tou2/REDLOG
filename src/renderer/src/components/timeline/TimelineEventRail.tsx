@@ -43,7 +43,7 @@ function Spine({ lane, selected }: { lane: keyof typeof LANE_COLORS; selected: b
     <span aria-hidden="true" className="relative w-4 shrink-0 flex justify-center">
       <span className="absolute inset-y-0 w-px bg-redlog-border/60" />
       <span
-        className={`relative mt-2.5 w-2 h-2 rounded-full ${selected ? 'ring-2 ring-red-400/70' : ''}`}
+        className={`relative mt-2.5 w-2 h-2 rounded-full ${selected ? 'ring-2 ring-redlog-danger/70' : ''}`}
         style={{ backgroundColor: LANE_COLORS[lane] }}
       />
     </span>
@@ -71,7 +71,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
       <Spine lane={card.lane} selected={isSel} />
       <div
         data-testid="rail-card"
-        className={`flex-1 min-w-0 my-0.5 ml-1 px-2.5 py-1 rounded border cursor-pointer transition-colors text-xs focus-visible:outline focus-visible:outline-red-400 ${
+        className={`flex-1 min-w-0 my-0.5 ml-1 px-2.5 py-1 rounded border cursor-pointer transition-colors text-xs focus-visible:outline focus-visible:outline-redlog-accent ${
           isSel ? 'bg-redlog-elevated/50 border-redlog-border' : 'border-redlog-border-subtle/40 hover:bg-redlog-elevated/20'
         }`}
         role="button"
@@ -117,7 +117,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
           {card.meta.length > 0 && (
             <span data-testid="rail-card-meta" className="ml-auto shrink-0 font-mono tabular-nums text-redlog-text-faint">
               {card.meta.map((m, i) => (
-                <span key={i} title={endsCommand && i === 0 ? exitSignalHint(evt.data.exit_code, t, evt.data.shell) : undefined} className={endsCommand && i === 0 && typeof evt.data.exit_code === 'number' && evt.data.exit_code !== 0 ? 'text-amber-400' : ''}>
+                <span key={i} title={endsCommand && i === 0 ? exitSignalHint(evt.data.exit_code, t, evt.data.shell) : undefined} className={endsCommand && i === 0 && typeof evt.data.exit_code === 'number' && evt.data.exit_code !== 0 ? 'text-redlog-warn' : ''}>
                   {i > 0 ? ' · ' : ''}{m}
                 </span>
               ))}

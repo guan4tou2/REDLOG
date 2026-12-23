@@ -106,7 +106,7 @@ export default function BrowserPanel({
           its switch sat eighth, under two fields about the optional browser. */}
       <FieldGroup title={t('settings.httpCaptureGroup')}>
         <div className="flex items-center gap-2 text-xs">
-          <span className={proxyKnown && proxyStatus.state === 'running' ? 'text-emerald-400' : proxyRead.state.phase === 'failed' || proxyStatus.state === 'failed' || proxyStatus.state === 'unavailable' ? 'text-red-400' : 'text-redlog-text-faint'}>
+          <span className={proxyKnown && proxyStatus.state === 'running' ? 'text-redlog-safe' : proxyRead.state.phase === 'failed' || proxyStatus.state === 'failed' || proxyStatus.state === 'unavailable' ? 'text-redlog-danger' : 'text-redlog-text-faint'}>
             {proxyRead.state.phase === 'loading' ? t('common.loading') : !proxyKnown ? t('httpCapture.statusUnknown') : t(`httpCapture.state.${proxyStatus.state}`)}{proxyKnown && proxyStatus.url ? ` · ${proxyStatus.url}` : ''}
           </span>
           <button
@@ -129,9 +129,9 @@ export default function BrowserPanel({
             {proxyStatus.verificationEvidence && <> · {proxyStatus.verificationEvidence.clientLabel} · <time dateTime={new Date(proxyStatus.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(proxyStatus.verificationEvidence.verifiedAt)}</time></>}
           </p>
         )}
-        {proxyRead.state.phase === 'failed' && <p role="alert" className="text-xs text-red-400 break-all">{proxyRead.state.error}</p>}
-        {proxyActionError && <p role="alert" className="text-xs text-red-400 break-all">{proxyActionError}</p>}
-        {proxyStatus.error && <p className="text-xs text-red-400 break-all">{proxyErrorText(proxyStatus, t)}</p>}
+        {proxyRead.state.phase === 'failed' && <p role="alert" className="text-xs text-redlog-danger break-all">{proxyRead.state.error}</p>}
+        {proxyActionError && <p role="alert" className="text-xs text-redlog-danger break-all">{proxyActionError}</p>}
+        {proxyStatus.error && <p className="text-xs text-redlog-danger break-all">{proxyErrorText(proxyStatus, t)}</p>}
         {/* The listener, as Burp shows it: the address to put in your own
             browser's proxy settings. */}
         {proxyKnown && proxyStatus.state === 'running' && proxyStatus.url && (
@@ -142,13 +142,13 @@ export default function BrowserPanel({
           </div>
         )}
         {proxyStatus.state !== 'running' && staleTerminals > 0 && (
-          <p data-testid="http-capture-stale-terminals" className="text-xs text-amber-400">
+          <p data-testid="http-capture-stale-terminals" className="text-xs text-redlog-warn">
             {t('httpCapture.staleTerminals', { count: staleTerminals })}
           </p>
         )}
         {proxyStatus.caPath && (
           <>
-            <p data-settings-key="httpCapture.caReady" className={`text-xs break-all ${proxyStatus.certReady ? 'text-redlog-text-faint' : 'text-amber-400'}`}>
+            <p data-settings-key="httpCapture.caReady" className={`text-xs break-all ${proxyStatus.certReady ? 'text-redlog-text-faint' : 'text-redlog-warn'}`}>
               {proxyStatus.certReady
                 ? t('httpCapture.caReady', { path: proxyStatus.caPath })
                 : t('httpCapture.caMissing', { path: proxyStatus.caPath })}
@@ -223,7 +223,7 @@ export default function BrowserPanel({
             machine — and it is also an open proxy on the engagement network.
             Say so where the choice is made, not in a doc. */}
         {exposed && (
-          <p data-testid="http-capture-exposed-warning" className="text-xs text-amber-400">
+          <p data-testid="http-capture-exposed-warning" className="text-xs text-redlog-warn">
             {t('settings.httpCaptureExposedWarning', { host: listenHost })}
           </p>
         )}
@@ -259,7 +259,7 @@ export default function BrowserPanel({
             label={t('settings.browserIsolate')}
             describedBy={b.isolateProfile ? undefined : profileNoticeId}
           />
-          <p id={profileNoticeId} role="status" className="pl-6 text-xs text-amber-400 empty:sr-only">
+          <p id={profileNoticeId} role="status" className="pl-6 text-xs text-redlog-warn empty:sr-only">
             {!b.isolateProfile && t('settings.browserPersonalProfileWarning')}
           </p>
         </div>
