@@ -55,7 +55,7 @@ import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore, storageBreakdown, cleanLargeSidecars } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import {
-  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, createProject, openProject, deleteProject, renameProject,
+  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, ProjectMeta
 } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
@@ -1591,6 +1591,7 @@ app.whenReady().then(() => {
   // --- Project management ---
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
+  ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
   ipcMain.handle('project:root', () => projectsRoot())
   ipcMain.handle('project:availableBytes', () => availableProjectBytes(projectsRoot()))
   ipcMain.handle('project:canRestoreIndex', () => !projectRuntime.current() && canRestoreProjectIndex())
@@ -1909,7 +1910,7 @@ app.whenReady().then(() => {
   ipcMain.handle('config:importProfile', async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       filters: [
-        { name: 'REDLOG Profile', extensions: ['yaml', 'yml', 'json'] }
+        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
       ],
       properties: ['openFile']
     })
