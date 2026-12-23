@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useI18n } from '../i18n'
-import { DEFAULT_FONT_SIZE, TERMINAL_FONT_FAMILY } from '../lib/terminalFont'
+import { DEFAULT_FONT_SIZE, TERMINAL_BACKGROUND, TERMINAL_FONT_FAMILY } from '../lib/terminalFont'
 
 // Frame-accurate asciinema player for a whole session's .cast slice. Extracted
 // from Timeline so it can render in the app-level replay drawer (survives view
@@ -52,7 +52,7 @@ export function SessionReplayPlayer({ events, truncated, initialSeekMs }: { even
       convertEol: true,
       fontSize: DEFAULT_FONT_SIZE,
       fontFamily: TERMINAL_FONT_FAMILY,
-      theme: { background: '#09090b', foreground: '#e4e4e7' },
+      theme: { background: TERMINAL_BACKGROUND, foreground: '#e4e4e7' },
       scrollback: 5000,
       disableStdin: true,
       cursorBlink: false
@@ -219,7 +219,7 @@ export function SessionReplayPlayer({ events, truncated, initialSeekMs }: { even
         </label>
       </div>
       {truncated && (
-        <p className="px-2 py-1 text-xs text-amber-400 border-t border-redlog-border bg-redlog-surface/40">{t('timeline.replay.truncated')}</p>
+        <p className="px-2 py-1 text-xs text-redlog-warn border-t border-redlog-border bg-redlog-surface/40">{t('timeline.replay.truncated')}</p>
       )}
     </div>
   )

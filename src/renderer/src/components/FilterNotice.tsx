@@ -21,7 +21,7 @@ export function UnappliedFilterNotice({ title, reason }: {
     <div
       data-testid="unapplied-filter-notice"
       role="status"
-      className="mx-3 my-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+      className="mx-3 my-2 rounded border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn"
     >
       <div className="font-medium">{title}</div>
       <div className="mt-1 text-redlog-text-dim">{reason}</div>

@@ -167,17 +167,17 @@ function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, o
       : <Button level="quiet" type="button" data-testid={`agent-open-folder-${item.agentKind}`} onClick={() => { void window.redlog.plugins.openFolder() }}>{t('plugins.openFolder')}</Button>}
     </div>
     {(item.state === 'conflict' || item.state === 'error') && <div className="space-y-1 text-xs">
-      <p role="alert" className="text-red-400 break-words">{item.error}</p>
+      <p role="alert" className="text-redlog-danger break-words">{item.error}</p>
       <p className="text-redlog-text-dim">{t('plugins.integration.conflictHint')}</p>
     </div>}
-    {health?.lastError && <p role="alert" className="text-xs text-red-400 break-words">{health.lastError.message}</p>}
+    {health?.lastError && <p role="alert" className="text-xs text-redlog-danger break-words">{health.lastError.message}</p>}
     {item.state === 'installed' && <>
-      {scopeChanged && <p role="status" data-testid={`agent-scope-changed-${item.agentKind}`} className="text-xs text-amber-400">{t('settings.agents.scopeChanged')}</p>}
+      {scopeChanged && <p role="status" data-testid={`agent-scope-changed-${item.agentKind}`} className="text-xs text-redlog-warn">{t('settings.agents.scopeChanged')}</p>}
       <div className="space-y-2">
         {paths.length > 0 && <ul aria-label={t('settings.agents.projectWork')} className="space-y-1">{paths.map(dir => <li key={dir} className="flex flex-wrap items-center gap-2 text-xs"><span className="min-w-0 flex-1 break-all font-mono">{dir}</span><Button level="secondary" type="button" disabled={picking} aria-label={t('settings.agents.removeWork', { path: dir })} onClick={() => changeScope(paths.filter(p => p !== dir))}>{t('settings.agents.removeDirectory')}</Button></li>)}</ul>}
         <Button level="secondary" type="button" data-testid={`agent-add-path-${item.agentKind}`} disabled={picking} onClick={() => void pick()}>{t('settings.agents.pickWork')}</Button>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="text" data-testid={`agent-path-input-${item.agentKind}`} aria-label={t('settings.agents.workPathPlaceholder')} placeholder={t('settings.agents.workPathPlaceholder')} value={manualPath} onChange={(e) => setManualPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addManualPath() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`} disabled={picking} />
+          <input type="text" data-testid={`agent-path-input-${item.agentKind}`} aria-label={t('settings.agents.workPathPlaceholder')} placeholder={t('settings.agents.workPathPlaceholder')} value={manualPath} onChange={(e) => setManualPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addManualPath() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`} disabled={picking} />
           <Button level="secondary" type="button" data-testid={`agent-path-add-${item.agentKind}`} disabled={picking || !manualPath.trim()} onClick={addManualPath}>{t('settings.agents.addWork')}</Button>
         </div>
       </div>
@@ -193,7 +193,7 @@ function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, o
           }}>{t(excluded ? 'settings.agents.allowSession' : 'settings.agents.excludeSession')}</Button>
         </li>
       })}</ul></details>}
-      {!projectRecording && paths.length > 0 && <p className="text-xs text-amber-400">{t('settings.agents.captureBoundary')}</p>}
+      {!projectRecording && paths.length > 0 && <p className="text-xs text-redlog-warn">{t('settings.agents.captureBoundary')}</p>}
       <SourceLastSeen source={health} t={t} />
       <details className="text-xs space-y-2" data-testid={`agent-details-${item.agentKind}`}>
         <summary className="min-h-8 content-center cursor-pointer text-redlog-text-dim">{t('settings.agents.sourceSettings')}</summary>
@@ -203,7 +203,7 @@ function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, o
           <div className="flex flex-wrap gap-2">
             <Button level="secondary" type="button" data-testid={`agent-source-path-${item.agentKind}`} disabled={picking} onClick={() => void pickSource()}>{t('settings.agents.changeSource')}</Button>
             <div className="flex flex-wrap items-center gap-2">
-              <input type="text" data-testid={`agent-source-input-${item.agentKind}`} aria-label={t('settings.agents.sourcePathPlaceholder')} placeholder={t('settings.agents.sourcePathPlaceholder')} value={manualSource} onChange={(e) => setManualSource(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManualSource() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`} disabled={picking} />
+              <input type="text" data-testid={`agent-source-input-${item.agentKind}`} aria-label={t('settings.agents.sourcePathPlaceholder')} placeholder={t('settings.agents.sourcePathPlaceholder')} value={manualSource} onChange={(e) => setManualSource(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyManualSource() } }} className={`flex-1 min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`} disabled={picking} />
               <Button level="secondary" type="button" data-testid={`agent-source-apply-${item.agentKind}`} disabled={picking || !manualSource.trim()} onClick={applyManualSource}>{t('settings.agents.applySource')}</Button>
             </div>
             {value.sourceRoot !== undefined && <Button level="secondary" type="button" disabled={picking} onClick={() => update({ ...value, sourceRoot: undefined, enabled: false, startedAt: undefined, scopeChangedAt: value.enabled ? Date.now() : undefined })}>{t('settings.agents.defaultSource')}</Button>}
@@ -212,7 +212,7 @@ function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, o
         </div>
       </details>
     </>}
-    {error && <p role="alert" className="text-xs text-red-400 break-words">{error}</p>}
+    {error && <p role="alert" className="text-xs text-redlog-danger break-words">{error}</p>}
   </section>
 }
 
@@ -258,7 +258,7 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
   useEffect(() => { if (focusAgentKind && items) onFocusHandled?.() }, [focusAgentKind, items])
   // No group title: this panel is the whole of its page, which is named for it.
   return <div className="space-y-2">
-    {error && <div role="alert" className="mb-3 text-xs text-red-400"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
+    {error && <div role="alert" className="mb-3 text-xs text-redlog-danger"><p>{error}</p><Button level="secondary" type="button" onClick={() => void load()} className="underline">{t('common.retry')}</Button></div>}
     {!items && !error && <p role="status" className="text-xs text-redlog-text-dim">{t('common.loading')}</p>}
     <div data-testid="agent-sources" className="divide-y divide-redlog-border">{items?.map(item => <AgentRow key={item.agentKind} item={item} source={sources.find(s => s.id === item.agentKind)} status={statuses[item.pluginId]} config={config} setConfig={setConfig} t={t} onOpenPlugins={onOpenPlugins} onInstalled={load} focused={focusAgentKind === item.agentKind} sessions={sessions.filter(s => s.agentKind === item.agentKind)} health={health?.sources.find(s => s.id === `agent-${item.agentKind}`)} />)}</div>
     {items?.some(item => item.state === 'installed') && <>

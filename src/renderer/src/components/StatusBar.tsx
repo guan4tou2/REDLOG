@@ -78,6 +78,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
   // display zone changes there (spec 038).
   const zone = useDisplayZone()
   const { eventCount, loggedCount, scopeObservations, scopeConfigured, scopeUnknown, countsUnknown, loading: countsLoading } = useAppCounts()
+  const scopeQuiet = scopeConfigured && !scopeUnknown && scopeObservations === 0
   const [ipStatus, setIpStatus] = useState<IPStatus | null>(null)
   const [uptime, setUptime] = useState(0)
   // The counter runs from the project's creation (audit P1 #33), which a bare
@@ -288,9 +289,9 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
   }
 
   const safety = shownIpSafety(ipStatus)
-  const safetyDot = offline ? 'bg-redlog-text-faint' : safety === 'safe' ? 'bg-emerald-500' : safety === 'exposed' ? 'bg-redlog-danger' : 'bg-amber-500'
+  const safetyDot = offline ? 'bg-redlog-text-faint' : safety === 'safe' ? 'bg-redlog-safe' : safety === 'exposed' ? 'bg-redlog-danger' : 'bg-redlog-warn'
   const safetyLabel = offline ? t('statusBar.ipOffline') : safety === 'safe' ? t('statusBar.safeIp') : safety === 'exposed' ? t('statusBar.exposedIp') : t('statusBar.ipUnknown')
-  const safetyText = offline ? 'text-redlog-text-dim' : safety === 'safe' ? 'text-emerald-400/80' : safety === 'exposed' ? 'text-red-400/80' : 'text-amber-400/80'
+  const safetyText = offline ? 'text-redlog-text-dim' : safety === 'safe' ? 'text-redlog-safe' : safety === 'exposed' ? 'text-redlog-danger' : 'text-redlog-warn'
 
   const hours = Math.floor(uptime / 3600)
   const mins = Math.floor((uptime % 3600) / 60)
@@ -343,22 +344,22 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         // Recording ON + capture dark → amber non-pulsing (nothing has fed events).
         const pauseWarn = !recording && pauseElapsed >= PAUSE_WARN_SECS
         const dotColor = recording === null ? 'bg-redlog-text-faint' : !recording
-          ? pauseWarn ? 'bg-amber-500 animate-pulse-slow' : 'bg-redlog-text-dim'
+          ? pauseWarn ? 'bg-redlog-warn animate-pulse-slow' : 'bg-redlog-text-dim'
           // Capture could not be read: neither the old colour nor a warning.
           : captureUnknown
             ? 'bg-redlog-text-faint'
           : captureVerdict === 'dark'
-            ? 'bg-amber-500'
+            ? 'bg-redlog-warn'
             : captureVerdict === 'partial'
-              ? 'bg-amber-500 animate-pulse-slow'
-              : 'bg-red-500 animate-pulse-slow'
+              ? 'bg-redlog-warn animate-pulse-slow'
+              : 'bg-redlog-danger animate-pulse-slow'
         const labelColor = recording === null ? 'text-redlog-text-dim' : !recording
-          ? pauseWarn ? 'text-amber-400/80' : 'text-redlog-text-dim'
+          ? pauseWarn ? 'text-redlog-warn' : 'text-redlog-text-dim'
           : captureUnknown
             ? 'text-redlog-text-dim'
           : captureVerdict === 'dark' || captureVerdict === 'partial'
-            ? 'text-amber-400/80'
-            : 'text-red-400/80'
+            ? 'text-redlog-warn'
+            : 'text-redlog-danger'
         const lastEventLine = lastEventAt
           ? t('statusBar.lastEvent', { time: formatTime(lastEventAt, { seconds: true }) })
           : recording ? t('statusBar.lastEventNever') : ''
@@ -449,13 +450,17 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         {!offline && narrow && <span className="sr-only">{ipStatus?.externalIP ?? ''}</span>}
       </div>
 
-      <Sep narrow={narrow} />
+      {/* A scope that is set and has nothing to report says nothing (B6): a
+          green "set" on every screen was a standing line whose whole content
+          was that all was well. The chip comes back for an observation, a
+          failed read or an unset scope, each with somewhere to go. */}
+      {!scopeQuiet && <Sep narrow={narrow} />}
 
       {/* Clickable like its fault-counter neighbours: an unfixed scope is a
           setup debt the chip can only point at, so it opens Settings ▸ 範圍規則,
           where the lists are edited. The 越界 count belongs here because the
           clash already happened, and it opens the observations it counts. */}
-      <button
+      {!scopeQuiet && <button
         type="button"
         data-testid="status-bar-scope"
         // Observations open the tab that lists them; every other state, the rules.
@@ -469,26 +474,21 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
       >
         {scopeObservations > 0 ? (
           <>
-            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-            <span data-testid="status-bar-scope-state" className="text-red-400/80">{t('statusBar.scopeObservations', { count: scopeObservations })}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-redlog-danger" />
+            <span data-testid="status-bar-scope-state" className="text-redlog-danger">{t('statusBar.scopeObservations', { count: scopeObservations })}</span>
           </>
         ) : scopeUnknown ? (
           <>
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            <span data-testid="status-bar-scope-state" className="text-amber-400/80">{t('statusBar.scopeUnknown')}</span>
-          </>
-        ) : scopeConfigured ? (
-          <>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span data-testid="status-bar-scope-state" className="text-emerald-400/80">{t('statusBar.scopeOk')}</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-redlog-warn" />
+            <span data-testid="status-bar-scope-state" className="text-redlog-warn">{t('statusBar.scopeUnknown')}</span>
           </>
         ) : (
           <>
-            <span className="w-1.5 h-1.5 rounded-full bg-zinc-500" />
+            <span className="w-1.5 h-1.5 rounded-full bg-redlog-text-faint" />
             <span data-testid="status-bar-scope-state" className="text-redlog-text-dim">{t('statusBar.scopeNotConfigured')}</span>
           </>
         )}
-      </button>
+      </button>}
 
       {/* No loot count here. The Sidebar's 戰利品 item already carries it as a
        *  badge, next to the page it opens; a second copy on the status bar was
@@ -522,11 +522,11 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           // Narrow, the label is gone and only the dot is left — which made
           // this the smallest target in the bar (18x10 at 150% zoom). The box
           // keeps a 24px floor either way; the dot stays 6px.
-          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] transition-colors ${overlayVisible ? 'text-emerald-400 hover:text-emerald-300' : 'text-redlog-text-dim hover:text-redlog-text'}`}
+          className={`${HIT_AREA} flex items-center justify-center gap-1.5 min-w-6 min-h-6 px-1.5 py-0.5 rounded hover:bg-white/[0.05] transition-colors ${overlayVisible ? 'text-redlog-safe hover:text-redlog-text' : 'text-redlog-text-dim hover:text-redlog-text'}`}
           title={t('statusBar.toggleOverlay')}
           aria-label={t('statusBar.toggleOverlay')}
         >
-          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${overlayVisible ? 'bg-emerald-500' : 'border border-redlog-border'}`} />
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${overlayVisible ? 'bg-redlog-safe' : 'border border-redlog-border'}`} />
           {!narrow && <span>{t('statusBar.overlay')}</span>}
         </button>
       </div>

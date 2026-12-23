@@ -107,12 +107,12 @@ function VerifyRow({ label, report, caveat, rejected, testId, t }: {
     <li data-testid={testId} data-verified={report ? 'true' : 'false'} className="flex items-baseline gap-2">
       <span className="w-12 shrink-0 font-medium text-redlog-text">{label}</span>
       {report ? (
-        <span className="text-emerald-500">
+        <span className="text-redlog-safe">
           {t('firstRun.http.verifiedVia', { client: clientLabel(report.userAgent) })}
-          {caveat && <span data-testid={`${testId}-caveat`} className="block text-amber-400">{caveat}</span>}
+          {caveat && <span data-testid={`${testId}-caveat`} className="block text-redlog-warn">{caveat}</span>}
         </span>
       ) : rejected ? (
-        <span className="text-amber-400">{t('firstRun.http.rejected')}</span>
+        <span className="text-redlog-warn">{t('firstRun.http.rejected')}</span>
       ) : (
         <span className="text-redlog-text-faint">{t('firstRun.core.pending')}</span>
       )}

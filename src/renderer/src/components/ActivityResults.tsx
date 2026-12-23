@@ -36,8 +36,8 @@ export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCove
   })??(coverage ? describe(coverage) : [])
   if (!behind && !issues.length) return null
   return <>
-    {behind && <p role="status" className="mb-2 text-xs text-amber-300">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
-    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-amber-300">{issues.join(' · ')}</p>}
+    {behind && <p role="status" className="mb-2 text-xs text-redlog-warn">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
+    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(' · ')}</p>}
   </>
 }
 
@@ -368,9 +368,9 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         // own, and only while this reading is the one shown.
         const stats = <div data-testid="activity-stats" className={`flex flex-wrap items-center gap-2 text-xs text-redlog-text-dim ${statsSlot ? '' : 'mb-2 justify-between'}`}>
           <span>{t('activity.count', { groups: page.totalGroups })}
-            {filtering && onClearQuery && <button type="button" data-testid="activity-clear-filter" onClick={onClearQuery} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('activity.clearFilter')}</button>}
+            {filtering && onClearQuery && <button type="button" data-testid="activity-clear-filter" onClick={onClearQuery} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('activity.clearFilter')}</button>}
           </span>
-          {newEvents && <button type="button" data-testid="activity-new-events" onClick={refresh} className="underline underline-offset-2 text-redlog-text-dim hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('activity.refresh')}</button>}
+          {newEvents && <button type="button" data-testid="activity-new-events" onClick={refresh} className="underline underline-offset-2 text-redlog-text-dim hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('activity.refresh')}</button>}
         </div>
         if (!statsSlot) return stats
         return active ? createPortal(stats, statsSlot) : null
@@ -381,7 +381,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         const narrowed = narrowsEvents(request.filter)
         return <p data-testid="activity-empty" className="text-sm text-redlog-text-faint">
           {t(narrowed ? 'activity.noMatchesFiltered' : filtering ? 'activity.noMatches' : 'activity.empty')}
-          {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('filter.clearAll')}</button>}
+          {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
         </p>
       })()}
       <div hidden={reading}>

@@ -89,13 +89,13 @@ it('lets the recording label truncate at a wide width as well', async () => {
   expect(label.className).toContain('min-w-0')
 })
 
-// With rules set and nothing observed the chip used to read "SCOPE OK", while a
-// host unrelated to the scope (which produces no observation by default) could
-// be recorded and listed as out of scope on the Targets tab. The chip says what
-// it knows: the rules are set.
-it('says the scope is set, not that it is OK, when nothing has been observed', async () => {
+// With rules set and nothing observed the chip used to read "SCOPE OK", then
+// "SCOPE SET": a standing green line whose content was that all was well. It
+// now says nothing until there is something to act on (B6).
+it('hides the scope chip when the rules are set and nothing has been observed', async () => {
   installBridge(true)
   width(1400)
   render(<I18nProvider><StatusBar /></I18nProvider>)
-  await waitFor(() => expect(visibleWord('status-bar-scope-state')).toBe('SCOPE SET'))
+  await waitFor(() => expect(screen.getByTestId('status-bar-ip-state')).toBeTruthy())
+  expect(screen.queryByTestId('status-bar-scope')).toBeNull()
 })

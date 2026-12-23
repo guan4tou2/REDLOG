@@ -22,7 +22,7 @@ export const listRow = {
   rule: 'border-b border-redlog-border-subtle',
   box: 'grid min-h-9 w-full items-center gap-x-3 py-1 text-left',
   // Offset: the box has no padding, so an outline on its edge would touch the text.
-  focus: 'focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-red-400',
+  focus: 'focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-redlog-accent',
   primary: 'min-w-0 truncate font-mono text-sm text-redlog-text',
   meta: 'text-xs',
   target: 'hidden @min-[720px]:block min-w-0 truncate font-mono text-xs tabular-nums text-redlog-text-dim',

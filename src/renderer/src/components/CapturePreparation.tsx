@@ -97,7 +97,7 @@ function DependencyRow({ check, onRecheck, onInstalling }: {
       {cancelled && <p role="status" data-testid={`prepare-cancelled-${check.id}`} className="text-xs text-redlog-text-dim">{t('captureSetup.installCancelled')}</p>}
       {error !== null && (
         <div role="alert" data-testid={`prepare-error-${check.id}`} className="text-xs space-y-2">
-          <p className="text-amber-300 break-words">{error}</p>
+          <p className="text-redlog-warn break-words">{error}</p>
           {check.remediation && (
             <>
               <p className="text-redlog-text-dim">{t('captureSetup.manual')}</p>
