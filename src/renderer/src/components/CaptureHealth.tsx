@@ -85,14 +85,14 @@ async function runPrerequisiteFix(fix: NonNullable<Prerequisite['fix']>, t: (key
 
 type Tone = 'ok' | 'warn' | 'err' | 'neutral' | 'off'
 const TAG_TONE: Record<Tone, string> = {
-  ok: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
-  warn: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  err: 'border-redlog-danger/50 bg-redlog-danger/10 text-red-300',
+  ok: 'border-redlog-safe/40 bg-redlog-safe/12 text-redlog-safe',
+  warn: 'border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn',
+  err: 'border-redlog-danger/50 bg-redlog-danger/10 text-redlog-danger',
   neutral: 'border-redlog-border bg-redlog-elevated text-redlog-text-dim',
   off: 'border-redlog-border bg-redlog-elevated text-redlog-text-faint'
 }
 const LIGHT_TONE: Record<Tone, string> = {
-  ok: 'bg-emerald-500', warn: 'bg-amber-500', err: 'bg-red-500', neutral: 'bg-redlog-text-faint', off: 'bg-redlog-elevated-hover'
+  ok: 'bg-redlog-safe', warn: 'bg-redlog-warn', err: 'bg-redlog-danger', neutral: 'bg-redlog-text-faint', off: 'bg-redlog-elevated-hover'
 }
 function Tag({ tone, testid, children }: { tone: Tone; testid?: string; children: React.ReactNode }): JSX.Element {
   return <span data-testid={testid} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs [overflow-wrap:anywhere] ${TAG_TONE[tone]}`}>{children}</span>
@@ -185,11 +185,11 @@ function CoreCaptureLine({ readiness, readUnknown, paused, http, listenAddress, 
           </Tag>}
           {/* What it buys, while HTTP capture is not running. */}
           {(http === 'unset' || http === 'stopped') && <span className="basis-full text-xs text-redlog-text-faint">{t('capture.mitmproxyCapability')}</span>}
-          {proxyError && <span className="basis-full text-red-400">{proxyError}</span>}
+          {proxyError && <span className="basis-full text-redlog-danger">{proxyError}</span>}
           {(unsavedGapEvents ?? 0) > 0 && (
-            <span data-testid="capture-http-gap-unsaved" className="basis-full text-red-400">{t('capture.http.gapUnsaved', { count: unsavedGapEvents ?? 0 })}</span>
+            <span data-testid="capture-http-gap-unsaved" className="basis-full text-redlog-danger">{t('capture.http.gapUnsaved', { count: unsavedGapEvents ?? 0 })}</span>
           )}
-          {source?.lastError && <span className="basis-full text-red-400" title={source.lastError.message}>{source.lastError.message}</span>}
+          {source?.lastError && <span className="basis-full text-redlog-danger" title={source.lastError.message}>{source.lastError.message}</span>}
         </span>
         <StatusLight tone={httpPaused ? 'off' : httpTone}>{httpPaused ? t('statusBar.paused') : httpWord}</StatusLight>
         <span data-testid="capture-core-http-age" className="w-16 text-right font-mono tabular-nums text-redlog-text-faint">{age(source?.lastEventAt ?? null)}</span>
@@ -234,13 +234,13 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
   // quiet", which is what a capture source looks like whenever its operator is
   // reading rather than typing.
   const dot = (s: string): string =>
-    s === 'ready' ? 'bg-emerald-500'
-      : s === 'error' ? 'bg-red-500' : 'bg-redlog-elevated-hover'
+    s === 'ready' ? 'bg-redlog-safe'
+      : s === 'error' ? 'bg-redlog-danger' : 'bg-redlog-elevated-hover'
 
   // Same three colours as every other row: running, failed, or neither.
   const httpDot = (s: HttpCaptureState): string =>
-    s === 'ready' ? 'bg-emerald-500'
-      : s === 'failed' ? 'bg-red-500' : s === 'recorded' || s === 'unknown' || s === 'starting' ? 'bg-amber-500' : 'bg-redlog-elevated-hover'
+    s === 'ready' ? 'bg-redlog-safe'
+      : s === 'failed' ? 'bg-redlog-danger' : s === 'recorded' || s === 'unknown' || s === 'starting' ? 'bg-redlog-warn' : 'bg-redlog-elevated-hover'
 
   // v0.9.7: this card is an exception report, not an inventory. It used to
   // list all eight sources unconditionally, so the healthy majority pushed the
@@ -452,7 +452,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
   // plain "Recording" over it. Deliberately not every coreGap — an operator who
   // does not use the proxy would otherwise see an amber headline for good.
   const healthyGap = unknown === undefined && !dark && !partial && http === 'ready' && !capture.managedHttpProxy?.httpsVerification
-  const barColor = unknown !== undefined ? 'bg-redlog-elevated-hover' : dark ? 'bg-redlog-danger' : partial || healthyGap ? 'bg-amber-500' : 'bg-emerald-500'
+  const barColor = unknown !== undefined ? 'bg-redlog-elevated-hover' : dark ? 'bg-redlog-danger' : partial || healthyGap ? 'bg-redlog-warn' : 'bg-redlog-safe'
   // The badge: the verdict, in the worse of working and authorised.
   const headline = unknown !== undefined ? t('capture.readFailed')
     : rogue.length > 0 ? t('capture.rogueHeadline', { count: rogue.length })
@@ -509,7 +509,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
               </span>
             )}
             {detail && s.id === 'mitmproxy' && capture.managedHttpProxy?.error && (
-              <span className="block text-red-400">{proxyErrorText(capture.managedHttpProxy, t)}</span>
+              <span className="block text-redlog-danger">{proxyErrorText(capture.managedHttpProxy, t)}</span>
             )}
             {s.informational && <span className="ml-1.5 text-redlog-text-faint text-xs uppercase tracking-wide">{t('capture.pluginTag')}</span>}
             {/* The operator believes they stopped this. They stopped
@@ -524,8 +524,8 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
             {/* Why it failed, not just that it did — the operator cannot
                 act on a red dot alone. */}
             {detail && missing
-              ? <span data-testid={`capture-prereq-${s.id}`} className="block text-red-400">{prerequisiteText(missing, t)}</span>
-              : detail && s.lastError && <span className="block text-red-400" title={s.lastError.message}>{s.lastError.message}</span>}
+              ? <span data-testid={`capture-prereq-${s.id}`} className="block text-redlog-danger">{prerequisiteText(missing, t)}</span>
+              : detail && s.lastError && <span className="block text-redlog-danger" title={s.lastError.message}>{s.lastError.message}</span>}
             {s.unrecordedActivityAt != null && (manage || note) && (
               <span data-testid={`capture-unrecorded-${s.id}`} className="block text-redlog-text-dim">{t('capture.unrecordedActivity')}</span>
             )}
@@ -619,7 +619,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
           block beside the title and the badge, and (for the danger 'dark'
           verdict only) a red-tinted border. */}
       <div data-testid="capture-card" className={`rounded-lg border shadow-card overflow-hidden bg-redlog-surface ${
-        dark ? 'border-red-900/60' : 'border-redlog-border'
+        dark ? 'border-redlog-danger/60' : 'border-redlog-border'
       }`}>
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-redlog-border-subtle px-pad py-3">
           <div className="flex min-w-0 items-start gap-2.5">

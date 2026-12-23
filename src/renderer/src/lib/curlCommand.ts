@@ -38,3 +38,33 @@ export function curlCommand(method: string, url: string, headers: readonly Heade
   if (body !== undefined) lines.push(`--data-raw ${quote(body)}`)
   return lines.join(' \\\n  ')
 }
+
+/** The request as it goes on the wire in HTTP/1.1: request line, headers in
+ *  the order recorded, a blank line, the body. Lines end in CRLF, which
+ *  `sqlmap -r`, `ffuf -request` and Burp's Repeater all read.
+ *
+ *  An HTTP/2 or HTTP/3 capture is written as HTTP/1.1, because the tools that
+ *  read this file speak it: its `:authority` becomes `Host`, the other pseudo
+ *  headers are dropped. `Content-Length` is written for the body actually
+ *  given, not copied, so a file edited by hand stays readable. Returns null
+ *  for a URL that has no host or path to put in the request line. */
+export function rawHttpRequest(method: string, url: string, headers: readonly HeaderPair[], body?: string, httpVersion?: string): string | null {
+  let target: URL
+  try { target = new URL(url) } catch { return null }
+  if (!target.host) return null
+  const version = httpVersion && /^HTTP\/1\.[01]$/.test(httpVersion) ? httpVersion : 'HTTP/1.1'
+  const lines = [`${method} ${target.pathname || '/'}${target.search} ${version}`]
+  const authority = headers.find(([name]) => name.toLowerCase() === ':authority')?.[1]
+  if (!headers.some(([name]) => name.toLowerCase() === 'host')) lines.push(`Host: ${authority || target.host}`)
+  for (const [name, value] of headers) {
+    const lower = name.toLowerCase()
+    // The body below is written whole, so its framing is the length of it.
+    if (name.startsWith(':') || lower === 'content-length' || lower === 'transfer-encoding') continue
+    // A header value cannot hold a line break; one that does would start a
+    // header of its own in the file.
+    if (/[\r\n]/.test(name) || /[\r\n]/.test(value)) return null
+    lines.push(`${name}: ${value}`)
+  }
+  if (body !== undefined && body !== '') lines.push(`Content-Length: ${new TextEncoder().encode(body).length}`)
+  return `${lines.join('\r\n')}\r\n\r\n${body ?? ''}`
+}

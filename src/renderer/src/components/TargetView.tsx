@@ -442,7 +442,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
                   {evidencePhase === 'loading' ? (
                     <p data-testid="target-evidence-loading" role="status" className="text-redlog-text-faint text-xs">{t('targets.loading')}</p>
                   ) : evidencePhase === 'failed' ? (
-                    <div data-testid="target-evidence-failed" role="alert" className="flex flex-wrap items-center gap-2 text-xs text-red-400">
+                    <div data-testid="target-evidence-failed" role="alert" className="flex flex-wrap items-center gap-2 text-xs text-redlog-danger">
                       <span>{t('targets.evidenceFailed')}</span>
                       <Button size="compact" level="quiet" onClick={evidenceRead.retry}>{t('common.retry')}</Button>
                     </div>

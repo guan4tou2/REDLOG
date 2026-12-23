@@ -404,7 +404,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           onChange={(e) => onChange(e.target.value)}
           placeholder={t('search.placeholder')}
           autoFocus
-          className={`w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:border-red-500 placeholder-redlog-text-faint ${FIELD_FOCUS_RING}`}
+          className={`w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:border-redlog-accent placeholder-redlog-text-faint ${FIELD_FOCUS_RING}`}
         />
         {searching && (
           <span className="absolute right-3 top-3 text-redlog-text-dim text-xs animate-pulse">...</span>
@@ -428,20 +428,20 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           </div>
         )}
         {mode === 'events' && searchError && (
-          <div data-testid="search-error" role="alert" className="mb-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+          <div data-testid="search-error" role="alert" className="mb-3 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-sm text-redlog-text">
             <div className="font-medium">{t('search.failedTitle')}</div>
             <div className="mt-1 text-xs text-redlog-text-dim">{t('search.failedBody')}</div>
             <div className="mt-1 truncate font-mono text-xs text-redlog-text-faint" title={searchError}>{searchError}</div>
-            <button type="button" onClick={() => doSearch(queryRef.current)} className="mt-2 text-xs text-red-300 underline hover:text-red-200">
+            <button type="button" onClick={() => doSearch(queryRef.current)} className="mt-2 text-xs text-redlog-danger underline hover:text-redlog-text">
               {t('common.retry')}
             </button>
           </div>
         )}
         {castError && !searchError && searched && (
-          <div data-testid="search-partial-warning" role="status" className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div data-testid="search-partial-warning" role="status" className="mb-3 rounded border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn">
             <div className="font-medium">{t('search.partialTitle')}</div>
             <div className="mt-1 text-redlog-text-dim">{t('search.partialBody')}</div>
-            <button type="button" onClick={() => doSearch(queryRef.current)} className="mt-2 text-xs text-amber-300 underline hover:text-amber-200">
+            <button type="button" onClick={() => doSearch(queryRef.current)} className="mt-2 text-xs text-redlog-warn underline hover:text-redlog-warn">
               {t('common.retry')}
             </button>
           </div>
@@ -452,7 +452,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             were. Results below stay usable. ("pending" has its own wording,
             shown with the recording hits.) */}
         {searched && (indexStatus.kind === 'unknown' || indexStatus.kind === 'failed') && (
-          <div data-testid="search-index-status" data-kind={indexStatus.kind} role="status" className="mb-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div data-testid="search-index-status" data-kind={indexStatus.kind} role="status" className="mb-3 rounded border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn">
             <div className="font-medium">
               {indexStatus.kind === 'failed' ? t('castSearch.statusFailed') : t('castSearch.statusUnknown')}
             </div>
@@ -460,12 +460,12 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             {indexStatus.kind === 'failed' && indexStatus.error && (
               <div className="mt-1 truncate font-mono text-xs text-redlog-text-faint" title={indexStatus.error}>{indexStatus.error}</div>
             )}
-            <button type="button" onClick={castStatus.retry} className="mt-2 text-xs text-amber-300 underline hover:text-amber-200">
+            <button type="button" onClick={castStatus.retry} className="mt-2 text-xs text-redlog-warn underline hover:text-redlog-warn">
               {t('common.retry')}
             </button>
           </div>
         )}
-        {searched && indexStatus.kind==='partial' && <p role="status" className="mb-2 text-xs text-amber-300">
+        {searched && indexStatus.kind==='partial' && <p role="status" className="mb-2 text-xs text-redlog-warn">
           {t('castSearch.coverageFailures',indexStatus)}
         </p>}
         <div hidden={mode !== 'events'}>
@@ -478,10 +478,10 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           <div className="text-redlog-text-faint text-sm text-center mt-8">
             {narrowsEvents(toEventFilter(sharedFilter)) ? <>
               {t('search.noEventsFiltered')}
-              {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-red-400">{t('filter.clearAll')}</button>}
+              {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
             </> : t('search.noResults', { query })}
             {castPending > 0 && (
-              <p className="text-xs text-amber-500/80 mt-2" role="status">
+              <p className="text-xs text-redlog-warn/80 mt-2" role="status">
                 {t('castSearch.stillIndexing', { pending: castPending })}
               </p>
             )}
@@ -536,7 +536,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
             {hasMore && (
               <>
                 {loadMoreError && (
-                  <div data-testid="search-load-more-error" role="alert" className="mt-2 text-center text-xs text-amber-300">
+                  <div data-testid="search-load-more-error" role="alert" className="mt-2 text-center text-xs text-redlog-warn">
                     {t('search.loadMoreFailed')}
                   </div>
                 )}
@@ -553,8 +553,8 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
         </div>
         {/* Said only when something was left out: the status read already
             counts the project's recordings, so a project with none says nothing. */}
-        {searched && castsRestricted && hasRecordings && <p role="status" className="mt-3 text-xs text-amber-300">{t('activity.castsRestricted')}</p>}
-        {searched && castHits.length === 50 && <p role="status" className="mt-3 text-xs text-amber-300">{t('activity.castLimit')}</p>}
+        {searched && castsRestricted && hasRecordings && <p role="status" className="mt-3 text-xs text-redlog-warn">{t('activity.castsRestricted')}</p>}
+        {searched && castHits.length === 50 && <p role="status" className="mt-3 text-xs text-redlog-warn">{t('activity.castLimit')}</p>}
         {searched && (
           <CastResults
             hits={castHits}

@@ -434,7 +434,7 @@ function AdapterPicker({ choices, selectedHook, recommended, detected, onSelect 
                 </span>
               )}
               {!c.available && (
-                <span className="text-xs text-amber-400">{t('firstRun.record.adapterUnavailable')}</span>
+                <span className="text-xs text-redlog-warn">{t('firstRun.record.adapterUnavailable')}</span>
               )}
             </button>
           )
@@ -495,7 +495,7 @@ function VerifiedScope({ shell, label }: { shell: ShellName; label: string }): J
   const [detailsOpen, setDetailsOpen] = useState(false)
   return (
     <div className="space-y-2">
-      <p data-testid="record-terminal-verified" className="text-emerald-500 font-medium">
+      <p data-testid="record-terminal-verified" className="text-redlog-safe font-medium">
         {t('firstRun.record.verified', { shell: label })}
       </p>
       <div data-testid="record-terminal-scope" className="space-y-1">
@@ -562,11 +562,11 @@ function OutputCheck(): JSX.Element {
         <CopyButton text={viaRun} />
       </div>
       {result?.kind === 'output' ? (
-        <p data-testid="record-terminal-output-verified" className="text-emerald-500 font-medium">
+        <p data-testid="record-terminal-output-verified" className="text-redlog-safe font-medium">
           {t('firstRun.record.outputVerified', { via: result.capturedBy })}
         </p>
       ) : result?.kind === 'metadata-only' ? (
-        <p data-testid="record-terminal-output-metadata-only" className="text-amber-400">
+        <p data-testid="record-terminal-output-metadata-only" className="text-redlog-warn">
           {t('firstRun.record.outputMetadataOnly')}
         </p>
       ) : null}

@@ -98,7 +98,7 @@ function DependencyRow({ check, onRecheck, onInstalling }: {
       {cancelled && <p role="status" data-testid={`prepare-cancelled-${check.id}`} className="text-xs text-redlog-text-dim">{t('captureSetup.installCancelled')}</p>}
       {error !== null && (
         <div role="alert" data-testid={`prepare-error-${check.id}`} className="text-xs space-y-2">
-          <p className="text-amber-300 break-words">{error}</p>
+          <p className="text-redlog-warn break-words">{error}</p>
           {check.remediation && (
             <>
               <p className="text-redlog-text-dim">{t('captureSetup.manual')}</p>
@@ -147,7 +147,7 @@ export function CapturePreparation({ preflight, failed, onRecheck, onSkip, onLea
         </>
       )}
       <div className="flex flex-wrap gap-3 pt-2">
-        <Button level="secondary" data-testid="capture-prepare-skip" onClick={onSkip}>{t('captureSetup.skip')}</Button>
+        <Button level="secondary" data-testid="capture-prepare-skip" onClick={onSkip}>{onlyWeb ? t('captureSetup.skipWeb') : t('captureSetup.skip')}</Button>
         <Button level="quiet" data-testid="first-run-later" onClick={onLeave}>{t('firstRun.core.later')}</Button>
       </div>
       <p data-testid="capture-prepare-exits" className="text-xs text-redlog-text-faint">{t('captureSetup.exitsExplained')}</p>

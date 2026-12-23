@@ -47,7 +47,7 @@ export function OptionalSourceRow({
         {/* When it last delivered. The switch says what was asked for; this says
             what arrived. */}
         <SourceLastSeen source={health} active={on} t={t} />
-        {warn && <p className="text-xs text-amber-500/80">{warn}</p>}
+        {warn && <p className="text-xs text-redlog-warn/80">{warn}</p>}
         {/* Tuning for a source that is off would be controls for something that
             is not running. */}
         {on && children}

@@ -65,7 +65,7 @@ describe('screenshot trigger chips', () => {
     }
   }
   const chipCounts = (): string[] => [...screen.getByTestId('screenshots-toolbar').querySelectorAll('button[aria-pressed]')]
-    .map((el) => el.textContent ?? '').filter((s) => s.includes('·'))
+    .map((el) => el.textContent ?? '').filter((s) => /\d\+?$/.test(s))
 
   it('marks every chip when only the first page is loaded', async () => {
     install([shot(3, 'manual'), shot(2, 'manual'), shot(1, 'command')], true)
@@ -74,7 +74,7 @@ describe('screenshot trigger chips', () => {
     // "All" carries no count: the project's is on the Evidence tab, once.
     await waitFor(() => expect(chipCounts()).toHaveLength(2))
     expect(screen.getByRole('button', { name: /^All/ }).textContent).toBe('All')
-    for (const c of chipCounts()) expect(c, 'a trigger count of the first page read as the total').toMatch(/·\d+\+$/)
+    for (const c of chipCounts()) expect(c, 'a trigger count of the first page read as the total').toMatch(/\D\d+\+$/)
   })
 
   // The chips are counted from the first unfiltered page, so whether they
@@ -93,7 +93,7 @@ describe('screenshot trigger chips', () => {
     fireEvent.click(commandChip)
     await waitFor(() => expect(r.events.queryScreenshotPage).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'command' })))
     await waitFor(() => expect(screen.getAllByRole('button', { name: /^Screenshot at/ })).toHaveLength(1))
-    for (const c of chipCounts()) expect(c).toMatch(/·\d+\+$/)
+    for (const c of chipCounts()) expect(c).toMatch(/\D\d+\+$/)
   })
 
   it('leaves the chips plain when the first page is everything', async () => {
@@ -101,6 +101,6 @@ describe('screenshot trigger chips', () => {
     render(<I18nProvider><ScreenshotsView /></I18nProvider>)
     await screen.findByTestId('screenshot-list')
     await waitFor(() => expect(chipCounts()).toHaveLength(2))
-    for (const c of chipCounts()) expect(c).toMatch(/·\d+$/)
+    for (const c of chipCounts()) expect(c).toMatch(/\D\d+$/)
   })
 })

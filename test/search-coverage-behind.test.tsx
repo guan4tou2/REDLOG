@@ -57,7 +57,7 @@ it.each(['en', 'zh-TW'])('renders saved-content progress with %s interpolation e
 it('keeps the issues line and renders nothing for clean coverage without progress', () => {
   const view = render(<I18nProvider><SearchCoverage coverage={{ ...cleanCoverage, pending: 2 }} /></I18nProvider>)
   expect(screen.getByRole('status').outerHTML).toMatchInlineSnapshot(
-    `"<p role="status" class="mb-2 text-xs text-amber-300">Pending source indexes: 2</p>"`
+    `"<p role="status" class="mb-2 text-xs text-redlog-warn">Pending source indexes: 2</p>"`
   )
   view.rerender(<I18nProvider><SearchCoverage coverage={cleanCoverage} /></I18nProvider>)
   expect(view.container.firstChild).toBeNull()

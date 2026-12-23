@@ -163,7 +163,7 @@ export function NumberField({ label, value, min, max, onCommit, invalid, pending
         error={error}
         type="number"
       />
-      {pending && draft !== String(value) && !error && <p role="status" className="text-xs text-amber-400">{pending}</p>}
+      {pending && draft !== String(value) && !error && <p role="status" className="text-xs text-redlog-warn">{pending}</p>}
     </>
   )
 }
@@ -244,7 +244,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
             onChange={(e) => { setInput(e.target.value); setRejected([]); setProseCount(0) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposing(e)) { e.preventDefault(); addItem() } }}
             placeholder={placeholder}
-            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono resize-y focus:border-red-500 ${FIELD_FOCUS_RING}`}
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono resize-y focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
           />
         ) : (
           <input
@@ -255,7 +255,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
             onChange={(e) => { setInput(e.target.value); setRejected([]) }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) addItem() }}
             placeholder={placeholder}
-            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-red-500 ${FIELD_FOCUS_RING}`}
+            className={`flex-1 bg-redlog-surface border border-redlog-border rounded px-2 py-1 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
           />
         )}
         <IconButton label={t('common.addItem')} onClick={addItem} className="px-2 py-1 bg-redlog-elevated text-redlog-text-dim text-xs hover:bg-redlog-elevated-hover">+</IconButton>
@@ -282,7 +282,7 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
           {items.map((item, i) => (
             <span key={i} className="inline-flex items-center gap-1 bg-redlog-elevated text-redlog-text text-xs font-mono px-2 py-0.5 rounded">
               {item}
-              <IconButton label={t('common.removeItem', { item })} onClick={() => onChange(items.filter((_, j) => j !== i))} className="text-redlog-text-dim hover:text-red-400">&times;</IconButton>
+              <IconButton label={t('common.removeItem', { item })} onClick={() => onChange(items.filter((_, j) => j !== i))} className="text-redlog-text-dim hover:text-redlog-danger">&times;</IconButton>
             </span>
           ))}
         </div>

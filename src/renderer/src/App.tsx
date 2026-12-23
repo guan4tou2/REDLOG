@@ -1,8 +1,7 @@
 import type { ContentAnchor } from '../../core/content-contract'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './components/Button'
-import { useNarrowViewport } from './hooks/useNarrowViewport'
+import { Button, TITLEBAR_CONTROL } from './components/Button'
 import { ControlBoundary } from './components/ControlBoundary'
 import Sidebar from './components/Sidebar'
 import { Wordmark } from './components/Wordmark'
@@ -50,10 +49,7 @@ import { FilterProvider } from './lib/FilterContext'
 import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
 import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
-import { addArtifactsWithFeedback, addDroppedWithFeedback } from './lib/addArtifacts'
-import { captureScreenshotWithFeedback } from './lib/captureScreenshot'
-import { QUICK_SHOT_ACCELERATOR, formatAccelerator } from './lib/shortcuts'
-import { Camera, FilePlus } from 'lucide-react'
+import { addDroppedWithFeedback } from './lib/addArtifacts'
 import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
 import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
@@ -134,8 +130,11 @@ export default function App(): JSX.Element {
   const displayZone=useDisplayZone()
   useEffect(()=>{
     const open=(event:Event):void=>{setContentAnchor((event as CustomEvent<ContentAnchor>).detail);setShowMarker(true)}
+    // The palette's "Add marker" (B5): the same dialog, with nothing preselected.
+    const plain=():void=>{setContentAnchor(undefined);setShowMarker(true)}
     window.addEventListener('redlog:mark-content',open)
-    return ()=>window.removeEventListener('redlog:mark-content',open)
+    window.addEventListener('redlog:open-marker',plain)
+    return ()=>{window.removeEventListener('redlog:mark-content',open);window.removeEventListener('redlog:open-marker',plain)}
   },[])
   // Feeds the export menu's "N events · about X" line. Refreshed on view
   // changes rather than per event — the preview exists to catch "I meant the
@@ -149,7 +148,6 @@ export default function App(): JSX.Element {
   // The Settings page a link asked for; see lib/navigation.ts.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
   const { t } = useI18n()
-  const narrow = useNarrowViewport()
   // Installed here rather than in main.tsx: the toast needs `t` and this
   // component's ToastContainer. The overlay has no toast surface, so there an
   // unhandled rejection stays a devtools log.
@@ -446,10 +444,11 @@ export default function App(): JSX.Element {
           {t('artifacts.dropHere')}
         </div>
       )}
-      {/* Narrow windows keep project navigation and evidence actions on
-          separate rows. Leave overlays unclipped and OS caption controls free. */}
+      {/* One row at every width (B5): the project name truncates first, and
+          the two controls on the right keep their size. Leave overlays
+          unclipped and OS caption controls free. */}
       <div
-        className={`flex items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap ${narrow ? 'flex-wrap min-h-10 py-1' : 'h-10'}`}
+        className="flex h-10 items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         <div className="flex items-center gap-2 shrink-0 pl-caption">
@@ -463,7 +462,7 @@ export default function App(): JSX.Element {
             and this one closes a project. */}
         <ControlBoundary name={t('app.closeProject')}>
           <button
-            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${narrow ? 'flex-1 mr-caption' : 'ml-2'}`}
+            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ml-2`}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             data-testid="titlebar-leave-project"
             onClick={async () => {
@@ -491,12 +490,15 @@ export default function App(): JSX.Element {
             (below), so until now a throw here unmounted the app root and left
             a black window -- with the shortcuts still working and nothing on
             screen to say what had happened. */}
-        <div className={`flex gap-2 ${narrow ? 'w-full flex-wrap justify-end pr-caption' : 'ml-auto shrink-0 pr-caption'}`} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <div className="flex gap-2 ml-auto shrink-0 pr-caption" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <ControlBoundary name={t('control.titlebar')}>
-            {/* Each of the two stateful controls gets its own barrier, so one
-                failing leaves the other four working. These are the two that
-                hold hooks and talk to main, which is the class of failure that
-                reaches a boundary at all; the three below are inline markup. */}
+            {/* B5: the project name, export and the capture browser, nothing
+                else, so the strip is one row at the 800px window floor. The
+                evidence verbs are a shortcut and a palette action each
+                (⌘⇧M marker, the quick-shot key, ⌘K) and a button on their own
+                page (Evidence ▸ add file, Screenshots ▸ capture). Each stateful
+                control gets its own barrier, so one failing leaves the other
+                working. */}
             {/* §10: one export control, in the shell rather than six places.
                 Its scope is an option, not a location. */}
             <ControlBoundary name={t('export.title')}>
@@ -505,38 +507,6 @@ export default function App(): JSX.Element {
             <ControlBoundary name={t('browser.launch')}>
               <LaunchBrowserButton onNavigate={link} />
             </ControlBoundary>
-            {/* The evidence verbs sit together (UI/UX audit F8): screenshot and
-                add-file used to be reachable only from ⌘K. */}
-            <button
-              type="button"
-              data-testid="titlebar-screenshot"
-              onClick={() => { void captureScreenshotWithFeedback(t) }}
-              aria-label={t('app.evidenceShot')}
-              title={`${t('app.evidenceShot')} · ${formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac)}`}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
-            >
-              <Camera size={14} strokeWidth={1.75} aria-hidden />
-            </button>
-            <button
-              type="button"
-              data-testid="titlebar-add-file"
-              onClick={() => { void addArtifactsWithFeedback(t, openInTimelineNow) }}
-              aria-label={t('app.evidenceFile')}
-              title={t('app.evidenceFile')}
-              className={`${TITLEBAR_ICON} border-transparent text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated hover:border-redlog-border`}
-            >
-              <FilePlus size={14} strokeWidth={1.75} aria-hidden />
-            </button>
-            <button
-              onClick={() => setShowMarker(true)}
-              /* A command button, so it carries the brand accent rather than a
-                 raw red the palette has no token for (§1: brand red fills a verb
-                 you can press; danger red reports a state). */
-              className={`${TITLEBAR_CONTROL} bg-redlog-accent/10 text-redlog-accent border-redlog-accent/25 hover:bg-redlog-accent/20`}
-              title={isMac ? '⌘⇧M' : 'Ctrl+Shift+M'}
-            >
-              {t('app.mark')}
-            </button>
           </ControlBoundary>
         </div>
       </div>
@@ -611,7 +581,7 @@ function PickerTerminals(): JSX.Element | null {
   useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
   if (!hasPanes) return null
   // Each pane says it is not recorded in its own line; no second heading here.
-  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-redlog-warn/30 flex flex-col">
     <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
   </section>
 }

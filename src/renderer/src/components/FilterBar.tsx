@@ -1,4 +1,5 @@
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
+import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
+import { FilterChip } from './FilterChip'
 import { useState, useRef, useEffect } from 'react'
 import { Filter, X, ChevronDown } from 'lucide-react'
 import { TimeRangeFields } from './TimeRangeFields'
@@ -57,52 +58,37 @@ export function FilterBar(): JSX.Element | null {
           />
         )}
         {(scopeTargets.length > 0 || scopeExcludeTargets.length > 0) && (
-          <button
+          <FilterChip
             onClick={() => setInScopeOnly(!filter.inScopeOnly)}
-            aria-pressed={filter.inScopeOnly}
-            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
-              filter.inScopeOnly
-                ? SELECTED_CHIP
-                : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
-            }`}
+            pressed={filter.inScopeOnly}
             title={t('filter.inScopeHint')}
           >
             {t('filter.inScopeOnly')}
-          </button>
+          </FilterChip>
         )}
         {/* Spec 038: the auditor's "chained evidence only", as a condition
             every event view applies, not a Timeline display switch. Always
             shown: every project has the chained tier. */}
-        <button
+        <FilterChip
           onClick={() => setTier(filter.tier === 'chained' ? 'all' : 'chained')}
-          aria-pressed={filter.tier === 'chained'}
-          className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
-            filter.tier === 'chained'
-              ? SELECTED_CHIP
-              : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
-          }`}
+          pressed={filter.tier === 'chained'}
           title={t('filter.chainedOnlyHint')}
         >
           {t('filter.chainedOnly')}
-        </button>
+        </FilterChip>
         {personalDomains.length > 0 && (
-          <button
+          <FilterChip
             onClick={() => setHidePersonal(!filter.hidePersonal)}
-            aria-pressed={filter.hidePersonal}
-            className={`${HIT_AREA} inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${
-              filter.hidePersonal
-                ? SELECTED_CHIP
-                : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text'
-            }`}
+            pressed={filter.hidePersonal}
             title={filter.hidePersonal ? t('filter.personalHiddenHint') : t('filter.personalShownHint')}
           >
             {filter.hidePersonal ? t('filter.personalHidden') : t('filter.personalShown')}
-          </button>
+          </FilterChip>
         )}
         {activeCount > 1 && (
           <button
             onClick={clearAll}
-            className="text-redlog-text-faint hover:text-red-400 text-xs underline ml-1"
+            className="text-redlog-text-faint hover:text-redlog-text text-xs underline ml-1"
           >{t('filter.clearAll')}</button>
         )}
       </div>
@@ -117,7 +103,7 @@ export function FilterBar(): JSX.Element | null {
             <div
               data-testid="filter-lists-error"
               role="status"
-              className="w-full rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center gap-3"
+              className="w-full rounded border border-redlog-warn/40 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-text flex items-center gap-3"
             >
               <span className="flex-1">{t('filter.listsFailed')}</span>
               <Button size="compact" level="quiet"
@@ -165,16 +151,12 @@ export function FilterBar(): JSX.Element | null {
                   && Date.now() - filter.timeRange.since < preset.ms * 1.1
                   && Date.now() - filter.timeRange.since > preset.ms * 0.5
                 return (
-                  <button
+                  <FilterChip
                     key={preset.ms}
                     title={t('filter.presetIsSnapshot')}
+                    pressed={!!active}
                     onClick={() => setTimeRange({ since: Date.now() - preset.ms })}
-                    className={`px-2 py-0.5 rounded text-xs border transition-colors ${
-                      active
-                        ? SELECTED_CHIP
-                        : 'border-redlog-border text-redlog-text-dim hover:text-redlog-text hover:border-redlog-accent/30'
-                    }`}
-                  >{preset.label}</button>
+                  >{preset.label}</FilterChip>
                 )
               })}
               {filter.timeRange && (
@@ -199,7 +181,7 @@ function Chip({ label, title, onClear }: { label: string; title?: string; onClea
       <span title={title ?? label} className="truncate">{label}</span>
       <button
         onClick={onClear}
-        className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] shrink-0 hover:text-red-400 transition-colors"
+        className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] shrink-0 hover:text-redlog-danger transition-colors"
         /* Names the condition it removes, and in the operator's language.
            Every chip used to announce the same untranslated "Clear". */
         aria-label={t('filter.clearCondition', { condition: label })}
@@ -224,7 +206,7 @@ function FilterSelect({ label, value, onChange, options, placeholder }: {
       <select
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value || null)}
-        className={`min-w-0 max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-0.5 text-xs text-redlog-text font-mono focus:border-red-500/50 ${FIELD_FOCUS_RING}`}
+        className={`min-w-0 max-w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-0.5 text-xs text-redlog-text font-mono focus:border-redlog-accent ${FIELD_FOCUS_RING}`}
       >
         <option value="">{placeholder}</option>
         {options.map((o) => (

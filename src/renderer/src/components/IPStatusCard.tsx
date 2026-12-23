@@ -14,9 +14,9 @@ const PIVOT_LIST_CAP = 5
 
 type Tone = 'ok' | 'warn' | 'err' | 'neutral'
 const TONE: Record<Tone, string> = {
-  ok: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
-  warn: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  err: 'border-redlog-danger/50 bg-redlog-danger/10 text-red-300',
+  ok: 'border-redlog-safe/40 bg-redlog-safe/12 text-redlog-safe',
+  warn: 'border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn',
+  err: 'border-redlog-danger/50 bg-redlog-danger/10 text-redlog-danger',
   neutral: 'border-redlog-border bg-redlog-elevated text-redlog-text-dim'
 }
 function Tag({ tone, testid, children }: { tone: Tone; testid?: string; children: React.ReactNode }): JSX.Element {
@@ -156,7 +156,7 @@ export default function IPStatusCard(): JSX.Element {
       </dl>
 
       {!offline && safety === 'exposed' && !lookupFailed && (
-        <p className="text-xs text-red-400/90 flex items-start gap-1.5">
+        <p className="text-xs text-redlog-danger/90 flex items-start gap-1.5">
           <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
           <span>{t('ip.exposedHint')}</span>
         </p>
@@ -164,7 +164,7 @@ export default function IPStatusCard(): JSX.Element {
 
       {lookupFailed && (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-xs text-red-400 [overflow-wrap:anywhere]">{status.error}</p>
+          <p className="text-xs text-redlog-danger [overflow-wrap:anywhere]">{status.error}</p>
           <Button size="compact" onClick={read}>{t('ip.recheck')}</Button>
         </div>
       )}
