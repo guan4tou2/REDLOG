@@ -11,11 +11,6 @@ for full commit body + generated notes.
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
-- **Plain words for the two kinds of event.** The interface no longer says
-  "chained", "logged tier", "cast" or "unattributed": events are in or outside
-  the hash chain, a terminal session has a terminal recording, and an
-  attachment is "not linked to a target". The filter chip is "Hash chain
-  only". The tier badge and its tooltip are translated for the first time.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
