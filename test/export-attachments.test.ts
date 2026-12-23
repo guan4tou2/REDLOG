@@ -8,7 +8,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { isAttachmentId, listExportAttachments, withheldAttachments, withheldCastCount, type DeliveryVerdict } from '../src/core/export-attachments'
+import { isAttachmentId, withheldAttachments, withheldCastCount, type DeliveryVerdict } from '../src/core/export-attachments'
+import { listExportAttachments } from './helpers/export-attachment-folds'
 import { normalizeExportRequest } from '../src/core/export-plan'
 
 const base = { timestamp: 1, engagementId: 'e', sessionId: 's', operatorId: 'o', hostname: '', sourceIP: null, hash: null, prevHash: null, signature: null, createdAt: 1 }

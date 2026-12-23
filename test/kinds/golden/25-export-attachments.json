@@ -185,7 +185,7 @@
  "n": 25,
  "table": "export attachments",
  "words": {
-  "listExportAttachments": [
+  "attachmentListingFold": [
    "screenshot"
   ]
  }
