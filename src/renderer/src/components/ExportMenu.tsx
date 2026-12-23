@@ -11,6 +11,8 @@ import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
 import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
+import type { ExportAttachmentRow, ExportFormat, ResolvedExportPlan } from '../../../preload/api-contract'
+import type { ExportRequest, ExportSubset } from '../../../core/export-plan'
 
 export interface ExportMenuProps {
   totalCount?: number

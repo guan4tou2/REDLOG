@@ -34,6 +34,7 @@ import {
 import { clientLabel, newVerifyNonce, verifyUrl, type HttpVerifyReport } from '../../../core/http-verify'
 import { DEFAULT_BROWSER } from '../../../core/browser-defaults'
 import { visibleInterval } from '../lib/visibleInterval'
+import type { ManagedProxyStatus } from '../../../preload/api-contract'
 
 /** Same window as the shell activation: long enough to launch a browser and
  *  load a page, short enough to be named while the operator is watching. */

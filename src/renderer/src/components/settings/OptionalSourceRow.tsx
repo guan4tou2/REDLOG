@@ -4,6 +4,7 @@ import { SourceLastSeen } from './SourceLastSeen'
 import { CheckRow } from './CheckRow'
 import { SOURCE_ROW } from '../../lib/sourceRow'
 import { isOptionalCaptureOn, type OptionalCaptureSource } from '../../../../core/optional-capture'
+import type { CaptureSourceInfo } from '../../../../preload/api-contract'
 
 /** One optional capture source: its switch, then its tuning while it is on.
  *

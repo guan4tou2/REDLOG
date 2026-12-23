@@ -7,6 +7,7 @@ import { Button } from './Button'
 import { useTick } from '../lib/useTick'
 import { shownIpSafety } from '../../../core/alert/ip-safety'
 import { linkLabel } from '../lib/linkLabel'
+import type { IPStatus } from '../../../preload/api-contract'
 
 /** Mirrors the main-process limit in active-pivots.ts. */
 const PIVOT_LIST_CAP = 5

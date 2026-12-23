@@ -19,6 +19,7 @@ import { FilterChip } from './FilterChip'
 import { SearchInput } from './SearchInput'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
+import type { RedLogEvent } from '../../../core/db/events'
 
 const PAGE_SIZE = 100
 const shotKey = (shot: RedLogEvent): string => shot.id

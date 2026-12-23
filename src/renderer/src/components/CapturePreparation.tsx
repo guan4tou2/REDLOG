@@ -7,6 +7,7 @@ import { CopyButton } from './CopyButton'
 import { requestRunInTerminal } from '../lib/terminalRunner'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { visibleInterval } from '../lib/visibleInterval'
+import type { RuntimePreflight } from '../../../preload/api-contract'
 
 type PreparationSource = 'all' | 'commands' | 'web'
 

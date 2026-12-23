@@ -45,6 +45,7 @@ import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { classifyCanaryEvent, mergeCanary, outputCanary, type CanaryResult } from '../lib/outputCanary'
 import type { RedLogEvent } from '../../../core/db/events'
 import type { HookInstallPreview } from '../../../core/hook-install-preview'
+import type { RuntimePreflight } from '../../../preload/api-contract'
 
 export type RecordTarget =
   | { kind: 'host'; hookId: string; label: string }

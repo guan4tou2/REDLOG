@@ -41,6 +41,7 @@ import { ChevronRight } from 'lucide-react'
 import { settingsTarget } from '../lib/navigation'
 import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
+import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
 
 const TerminalView = lazy(() => import('./TerminalView'))
 

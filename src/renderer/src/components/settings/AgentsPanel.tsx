@@ -10,6 +10,7 @@ import type { OfficialAgentPlugin } from '../../../../core/plugins/official-agen
 import type { AgentKind, AgentCaptureSourceConfig } from '../../../../core/agent-capture-policy'
 import { addWorkPath } from '../../../../core/agent-capture-policy'
 import { visibleInterval } from '../../lib/visibleInterval'
+import type { CaptureSourceInfo } from '../../../../preload/api-contract'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }

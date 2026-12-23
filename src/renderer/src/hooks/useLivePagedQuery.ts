@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createThrottledRead, type ThrottledRead } from '../lib/throttledRead'
+import type { RedLogEvent } from '../../../core/db/events'
 import {
   describeError, initialRead, readFailed, readStarted, readSucceeded, readValueUpdated, type ReadState
 } from '../lib/readState'

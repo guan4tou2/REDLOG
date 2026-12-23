@@ -23,6 +23,8 @@ import { IconButton } from './IconButton'
 import { FilterChip } from './FilterChip'
 import { SearchInput } from './SearchInput'
 import { BackgroundHostsNotice } from './BackgroundHostsNotice'
+import type { ExportRequest } from '../../../core/export-plan'
+import type { RedLogEvent } from '../../../core/db/events'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
 const HTTP_FLOW_AGENT_TYPE = 'scanner'

@@ -18,6 +18,7 @@ import { writeClipboard } from '../lib/clipboard'
 import { RecordTerminalFlow } from './RecordTerminalFlow'
 import { shellLabel, shellNameForHook } from '../lib/terminalActivation'
 import { dismissUnrecordedAgent, dismissedUnrecordedAgents } from '../lib/unrecordedAgentDismissals'
+import type { CaptureHealthInfo, CaptureSourceInfo, ManagedProxyStatus } from '../../../preload/api-contract'
 
 
 /** What the `terminal` row says about the operator's OWN shell — three states,

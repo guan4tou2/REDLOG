@@ -717,7 +717,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
   - `send()` 只吃一個 payload，但 `overlay:passThrough` 送的是 `(on, opacity)`，第二個被靜默丟掉——HUD 從來收不到設定的穿透透明度
   - `ErrorBoundary` 呼叫的是 `window.redlog.openExternal`，而它其實在 `app` 底下；樂觀鏈把它吞掉，所以〈開啟 GitHub issue〉按鈕一直沒有作用
   - 另外還有一個是我自己在 8a 留下的：範圍重算排程器比較的是 `activeProject` **物件**而型別寫 string，專案改名會產生新物件，排隊中的重算會被當成換專案而靜默丟棄
-- **未修，已記錄**：`env.d.ts` 仍是手抄的 preload 鏡像。真正的修法是讓它推導自 preload（`typeof api`），這樣漂移不可能發生；但那會把 `env.d.ts` 從 global script 變成 module，連帶影響每個裸用 `ProjectMeta` / `HookInfo` 等全域型別的檔案，屬於另一次重構
+- ✓ **已修**（2026-12-23，#132）bridge 契約搬到 module `src/preload/api-contract.ts`，main、preload、renderer 都以 `import type` 取用；`env.d.ts` 只剩 `Window.redlog` 指向它。preload 以 `const api: RedLogAPI` 建 bridge，tsc 雙向檢查兩邊的方法與簽章。沒有改成 `typeof api` 推導：preload 的 172 個 `ipcRenderer.invoke` 只有 68 個帶型別，推導會讓其餘回傳變成 `Promise<any>`。搬移同時揭露舊 `.d.ts` 因 `skipLibCheck` 從未被檢查：`overlay.setPassThrough` 重複宣告、`HookInfo` 未定義而解析為 `any`，兩者已修。仍未檢查的一段是 main 的 `ipcMain.handle` 回傳值對契約
 - **未修，已記錄**：`docs/archive/SPEC-SCOPE-AWARE-LIFECYCLE.md` 的狀態宣告曾說 Part A/B/C 全部出貨，點名的模組一個都不存在（2026-09-04 已改寫該段為實際狀況；規格本身仍待實作）
 
 ---

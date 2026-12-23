@@ -7,6 +7,7 @@ import { SectionLabel } from './SectionLabel'
 import { Button } from './Button'
 import { toast } from './Toast'
 import { IconButton } from './IconButton'
+import type { WslDiagnosticResult } from '../../../preload/api-contract'
 
 interface WslPanelProps {
   t: (key: string, vars?: Record<string, string | number>) => string

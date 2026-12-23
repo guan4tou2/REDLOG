@@ -27,6 +27,7 @@ import { blockToMarkdown } from '../lib/transcriptSnippet'
 import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
 import { exitSignalHint } from '../lib/commandStatus'
 import { EventContentReader } from './EventContentReader'
+import type { ExportRequest } from '../../../core/export-plan'
 
 /**
  * v0.11.2 (design note T5): the Timeline read vertically.

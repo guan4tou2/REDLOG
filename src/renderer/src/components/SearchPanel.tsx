@@ -22,6 +22,8 @@ import { indexStatusOf } from '../lib/castIndexStatus'
 import { narrowsEvents } from '../lib/filterNarrowing'
 import { agentTypeLabel } from '../lib/timelineDomain'
 import { listRow } from '../lib/listRow'
+import type { ExportRequest } from '../../../core/export-plan'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // §1 collapsed the timeline's eighteen lane hues into one grey, because a
 // colour per category means colour says nothing when something is actually

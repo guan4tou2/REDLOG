@@ -22,6 +22,8 @@ import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import type { TimelineFilterRequest } from './Timeline'
+import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // ⌘K — the jumper.
 //
