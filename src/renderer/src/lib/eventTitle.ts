@@ -9,6 +9,7 @@ import { AMENDMENT_READ_FIELDS, markerHeadline } from './markerFold'
 import { firstStringArg } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
 import { safeDisplay } from './evidenceText'
+import type { RedLogEvent } from '../../../core/db/events'
 
 /** The IP policy's verdict, in the words the IP card already uses. */
 const IP_VERDICT_KEY: Record<string, string> = {

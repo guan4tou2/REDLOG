@@ -547,7 +547,7 @@ export default function App(): JSX.Element {
           {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={link} firstRun={firstRunActive} projectName={project.name} />}
+            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} firstRun={firstRunActive} projectName={project.name} />}
             {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
@@ -599,7 +599,7 @@ function PickerTerminals(): JSX.Element | null {
   useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
   if (!hasPanes) return null
   // Each pane says it is not recorded in its own line; no second heading here.
-  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-redlog-warn/30 flex flex-col">
     <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
   </section>
 }

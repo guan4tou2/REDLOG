@@ -11,6 +11,8 @@ import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
 import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
+import type { ExportAttachmentRow, ExportFormat, ResolvedExportPlan } from '../../../preload/api-contract'
+import type { ExportRequest, ExportSubset } from '../../../core/export-plan'
 
 export interface ExportMenuProps {
   totalCount?: number
@@ -40,10 +42,10 @@ function ScopeNotes({ scopeSet, failedScopeFile, onSetScope, t }: {
         </p>
       )}
       {!scopeSet && !failedScopeFile && (
-        <div data-testid="export-scope-unset" className="text-amber-400 space-y-1">
+        <div data-testid="export-scope-unset" className="text-redlog-warn space-y-1">
           <p>{t('export.scopeUnset')}</p>
           {onSetScope && (
-            <button type="button" data-testid="export-set-scope" onClick={onSetScope} className="underline hover:text-amber-300">
+            <button type="button" data-testid="export-set-scope" onClick={onSetScope} className="underline hover:text-redlog-warn">
               {t('export.scopeSetFirst')}
             </button>
           )}
@@ -130,10 +132,10 @@ function AttachmentList({ rows, onToggle, busy, t }: {
                 <span className="block truncate font-mono text-redlog-text" title={a.id}>
                   {t(`export.attachments.kind.${a.kind}`)} · {name}
                 </span>
-                {a.unredactable && <span className="block text-amber-400">{t('export.attachments.unredactable')}</span>}
+                {a.unredactable && <span className="block text-redlog-warn">{t('export.attachments.unredactable')}</span>}
                 <span
                   title={detail}
-                  className={`block truncate ${a.kind === 'cast' && a.attribution !== 'target' ? 'text-amber-400' : 'text-redlog-text-faint'}`}
+                  className={`block truncate ${a.kind === 'cast' && a.attribution !== 'target' ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
                 >
                   {detail}
                 </span>
@@ -153,8 +155,8 @@ function PreviewRow({ label, value, warn, always, testId }: {
   if (value === 0 && !always) return null
   return (
     <div className="flex justify-between text-xs px-3 py-0.5">
-      <span className={warn ? 'text-amber-500' : 'text-redlog-text-dim'}>{label}</span>
-      <span data-testid={testId} className={`font-mono tabular-nums ${warn ? 'text-amber-500' : 'text-redlog-text'}`}>{value}</span>
+      <span className={warn ? 'text-redlog-warn' : 'text-redlog-text-dim'}>{label}</span>
+      <span data-testid={testId} className={`font-mono tabular-nums ${warn ? 'text-redlog-warn' : 'text-redlog-text'}`}>{value}</span>
     </div>
   )
 }
@@ -177,7 +179,7 @@ function captureGapReason(t: (key: string, params?: Record<string, string>) => s
 /** A warned row whose value is a sentence, for what one number cannot say. */
 function PreviewText({ label, value }: { label: string; value: string }): JSX.Element {
   return (
-    <div className="flex justify-between gap-3 text-xs px-3 py-0.5 text-amber-500">
+    <div className="flex justify-between gap-3 text-xs px-3 py-0.5 text-redlog-warn">
       <span>{label}</span>
       <span className="text-right">{value}</span>
     </div>
@@ -203,7 +205,7 @@ function Toggle({ on, setOn, label, warn, disabled, inputRef }: {
         onChange={(e) => setOn(e.target.checked)}
         className="mt-0.5 w-4 h-4 shrink-0 accent-red-600"
       />
-      <span className={`min-w-0 flex-1 ${warn ? 'text-amber-500' : 'text-redlog-text-dim'}`}>{label}</span>
+      <span className={`min-w-0 flex-1 ${warn ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{label}</span>
     </label>
   )
 }
@@ -369,7 +371,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
       <PreviewRow label={t('export.inclusion.byDecision')} value={counts.deliveredByDecision} testId="export-inclusion-byDecision" />
       {counts.outOfScope > 0 && (
         <div className="flex items-center justify-between gap-3 text-xs px-3 py-0.5">
-          <span className="text-amber-500">{t('export.inclusion.outOfScope')}</span>
+          <span className="text-redlog-warn">{t('export.inclusion.outOfScope')}</span>
           <span className="flex items-center gap-3">
             <label className="flex items-center gap-1.5 text-redlog-text-dim cursor-pointer">
               <input
@@ -382,7 +384,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
               />
               {t('export.inclusion.includeThisTime')}
             </label>
-            <span data-testid="export-inclusion-outOfScope" className="font-mono tabular-nums text-amber-500">{counts.outOfScope}</span>
+            <span data-testid="export-inclusion-outOfScope" className="font-mono tabular-nums text-redlog-warn">{counts.outOfScope}</span>
           </span>
         </div>
       )}
@@ -390,14 +392,14 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
         <>
           <Button size="compact" level="quiet" type="button" data-testid="export-unanswered" aria-expanded={questionsOpen} onClick={onToggleQuestions}
             className="w-full justify-between !border-transparent !px-3 !py-0.5 !font-normal">
-            <span className="text-amber-500">{t('export.inclusion.unanswered')}</span>
-            <span data-testid="export-inclusion-unanswered" className="font-mono tabular-nums text-amber-500">{counts.unanswered}</span>
+            <span className="text-redlog-warn">{t('export.inclusion.unanswered')}</span>
+            <span data-testid="export-inclusion-unanswered" className="font-mono tabular-nums text-redlog-warn">{counts.unanswered}</span>
           </Button>
           {questionsOpen && (
             <>
               <QuestionList questions={questions} split={split} onAnswer={onAnswer} onSplit={onSplit} disabled={disabled} t={t} />
               {answerError !== null && (
-                <p data-testid="export-answer-error" role="alert" className="px-3 py-0.5 text-xs text-red-400">
+                <p data-testid="export-answer-error" role="alert" className="px-3 py-0.5 text-xs text-redlog-danger">
                   {t('export.questions.notRecorded')} <span className="font-mono text-redlog-text-faint">{answerError}</span>
                 </p>
               )}
@@ -767,18 +769,18 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                       data-out-of-scope={completion.counts.outOfScope - completion.counts.includedOutOfScope}
                       data-unanswered={completion.counts.unanswered}
                       data-operator-excluded={completion.counts.operatorExcluded}
-                      className="px-3 py-0.5 text-amber-500"
+                      className="px-3 py-0.5 text-redlog-warn"
                     >{withheld}</div>
                   )}
                   {completion.counts.exchanges !== undefined && <div className="px-3">{t('export.exchanges', { count: completion.counts.exchanges })}</div>}
                   {(completion.counts.attachmentsIncluded ?? 0) > 0 && <PreviewRow label={t('export.preview.attachments')} value={completion.counts.attachmentsIncluded} />}
                 </div>}
-                {completion.availability !== 'available' && <p role="alert" className="text-amber-400">{t(completion.availability === 'missing' ? 'export.artifactMissing' : 'export.artifactUnavailable')}</p>}
-                {resultWarning && <p role="alert" className="text-amber-400">{t('export.recentNotSaved')}</p>}
-                {revealError && <p role="alert" data-testid="export-reveal-error" className="text-red-400">{t('artifacts.revealFailed')}</p>}
+                {completion.availability !== 'available' && <p role="alert" className="text-redlog-warn">{t(completion.availability === 'missing' ? 'export.artifactMissing' : 'export.artifactUnavailable')}</p>}
+                {resultWarning && <p role="alert" className="text-redlog-warn">{t('export.recentNotSaved')}</p>}
+                {revealError && <p role="alert" data-testid="export-reveal-error" className="text-redlog-danger">{t('artifacts.revealFailed')}</p>}
               </div>
             ) : <>
-            {recentError && <div role="alert" className="px-3 pt-2 text-xs text-amber-400"><span>{t('export.recentFailed')}</span> <Button size="compact" level="quiet" onClick={() => void loadRecent()}>{t('common.retry')}</Button></div>}
+            {recentError && <div role="alert" className="px-3 pt-2 text-xs text-redlog-warn"><span>{t('export.recentFailed')}</span> <Button size="compact" level="quiet" onClick={() => void loadRecent()}>{t('common.retry')}</Button></div>}
             <div className="px-3 pt-3 pb-2 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.rangeLabel')}
@@ -900,7 +902,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                       onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
                       t={t}
                     />
-                    {resolvedPlan.request.subset.kind !== 'all' && <p data-testid="export-projection-notice" className="px-3 py-2 text-xs text-amber-400">{t('export.projectionNotice')}</p>}
+                    {resolvedPlan.request.subset.kind !== 'all' && <p data-testid="export-projection-notice" className="px-3 py-2 text-xs text-redlog-warn">{t('export.projectionNotice')}</p>}
                     {resolvedPlan.counts.exchanges !== undefined && <p className="px-3 text-xs">{t('export.exchanges', { count: resolvedPlan.counts.exchanges })}</p>}
                     <PreviewRow label={t('export.preview.total')} value={resolvedPlan.counts.examined} />
                     <InclusionSection
@@ -966,20 +968,20 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                       </div>
                     </div>
                     {runError && (
-                      <div data-testid="export-run-error" role="alert" className="mx-3 mt-2 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+                      <div data-testid="export-run-error" role="alert" className="mx-3 mt-2 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
                         <div>{t('export.runFailed')}</div>
                         {KNOWN_RUN_ERRORS.has(runError) && <div data-testid="export-run-error-meaning" className="mt-1">{t(`export.error.${runError}`)}</div>}
                         <div className="mt-1 break-all font-mono text-redlog-text-faint">{runError}</div>
-                        <button type="button" onClick={() => void retryRun()} className="mt-2 text-red-300 underline hover:text-red-200">
+                        <button type="button" onClick={() => void retryRun()} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
                           {t('export.retryResolve')}
                         </button>
                       </div>
                     )}
                   </div>
                 ) : previewError ? (
-                  <div data-testid="export-preview-error" role="alert" className="px-3 py-2 text-xs text-red-400">
+                  <div data-testid="export-preview-error" role="alert" className="px-3 py-2 text-xs text-redlog-danger">
                     <div>{t('export.failed', { label: pending?.label ?? t('export.title') })}: {previewError}</div>
-                    <button type="button" onClick={() => { if (pending) updateDraft(draft) }} className="mt-2 text-red-300 underline hover:text-red-200">
+                    <button type="button" onClick={() => { if (pending) updateDraft(draft) }} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
                       {t('common.retry')}
                     </button>
                   </div>
