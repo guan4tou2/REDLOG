@@ -7,8 +7,10 @@
 //   B. "Hide personal traffic" was said twice, and a format that cannot scrub
 //      PII showed a disabled checkbox plus a sentence saying so;
 //   C. HAR was offered only from the HTTP page.
+// The formats come in two tiers (owner, 2026-12-22, #138 S5): the evidence
+// bundle and HAR are buttons in sight, the raw dumps are one select.
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { I18nProvider } from '../src/renderer/src/i18n'
@@ -38,10 +40,12 @@ const open = (): void => { fireEvent.click(screen.getByLabelText('Export')) }
 const ready = async (): Promise<void> => { await screen.findByTestId('export-confirm') }
 const rangeValue = (): string => (screen.getByLabelText('Export range') as HTMLSelectElement).value
 const format = (value: string): void => {
-  const secondary = value !== 'bundle'
-  fireEvent.change(screen.getByLabelText('Export format'), { target: { value: secondary ? 'other' : value } })
-  if (secondary) fireEvent.change(screen.getByLabelText('Other formats'), { target: { value } })
+  if (value === 'bundle' || value === 'har') fireEvent.click(screen.getByTestId(`export-format-${value}`))
+  else fireEvent.change(screen.getByLabelText('Other formats'), { target: { value } })
 }
+const pressed = (): string[] => within(screen.getByRole('group', { name: 'Export format' })).getAllByRole('button')
+  .filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent ?? '')
+const otherOptions = (): string[] => [...(screen.getByLabelText('Other formats') as HTMLSelectElement).options].filter(o => !o.disabled).map(o => o.value)
 function draw(value?: ViewExport): void {
   render(<I18nProvider>{value && <View value={value} />}<ExportMenu totalCount={9} /></I18nProvider>)
 }
@@ -116,7 +120,7 @@ describe('B. each fact said once', () => {
   })
   it('shows no PII control for a format that cannot scrub, and no sentence about it', async () => {
     draw(); open(); await ready()
-    expect((screen.getByLabelText('Export format') as HTMLSelectElement).value).toBe('bundle')
+    expect(pressed()).toEqual(['Evidence bundle (with verifier)'])
     expect(screen.queryByLabelText(/scrub operator pii/i)).toBeNull()
     // The deleted sentence, by its meaning rather than its words.
     expect(screen.getByRole('dialog').textContent).not.toMatch(/cannot scrub/i)
@@ -136,21 +140,44 @@ describe('B. each fact said once', () => {
   })
 })
 
-describe('C. HAR is offered on every page', () => {
-  it('offers HAR under the other formats from a page that is not the HTTP page, with the exchange count', async () => {
+describe('C. the deliverables are in sight, the raw dumps behind one select', () => {
+  it('shows the bundle and HAR as the two buttons of the format group, and nothing else', async () => {
     draw(); open(); await ready()
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'other' } }); await ready()
+    const group = screen.getByRole('group', { name: 'Export format' })
+    expect(within(group).getAllByRole('button').map(b => b.textContent)).toEqual(['Evidence bundle (with verifier)', 'HAR'])
+    expect(pressed()).toEqual(['Evidence bundle (with verifier)'])
     const other = screen.getByLabelText('Other formats') as HTMLSelectElement
-    expect([...other.options].map(o => o.value)).toContain('har')
-    fireEvent.change(other, { target: { value: 'har' } }); await ready()
+    expect(group.contains(other)).toBe(true)
+    expect(other.value).toBe('')
+    expect(otherOptions()).toEqual(['json', 'ndjson'])
+  })
+  it('offers HAR from a page that is not the HTTP page, with the exchange count', async () => {
+    draw(); open(); await ready()
+    format('har'); await ready()
     expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'har', subset: { kind: 'all' } })
+    expect(pressed()).toEqual(['HAR'])
     expect(screen.getByText('HTTP exchanges: 7')).toBeTruthy()
   })
   it('does not offer HAR for an activity or a session, which it cannot carry', async () => {
     draw({ label: 'Session', request: { format: 'json', subset: { kind: 'session', projectId: 'p', anchorEventId: 'e', snapshot: SNAP } } })
     open(); await ready()
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'other' } }); await ready()
-    const other = screen.getByLabelText('Other formats') as HTMLSelectElement
-    await waitFor(() => expect([...other.options].map(o => o.value)).not.toContain('har'))
+    expect(screen.queryByTestId('export-format-har')).toBeNull()
+    expect(otherOptions()).toEqual(['json', 'ndjson'])
+  })
+  it('picks a raw dump in one step, with neither button left pressed', async () => {
+    draw(); open(); await ready()
+    format('ndjson'); await ready()
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'ndjson' })
+    expect((screen.getByLabelText('Other formats') as HTMLSelectElement).value).toBe('ndjson')
+    expect(pressed()).toEqual([])
+    format('bundle'); await ready()
+    expect((screen.getByLabelText('Other formats') as HTMLSelectElement).value).toBe('')
+  })
+  it('keeps the Timeline format with the Timeline, among the raw dumps', async () => {
+    draw({ label: 'Timeline', request: { format: 'timeline', subset: { kind: 'selection', projection: 'events', filter: DEFAULT_FILTER } } })
+    open(); await ready()
+    expect(otherOptions()).toEqual(['json', 'ndjson', 'timeline'])
+    expect((screen.getByLabelText('Other formats') as HTMLSelectElement).value).toBe('timeline')
+    expect(pressed()).toEqual([])
   })
 })

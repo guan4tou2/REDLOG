@@ -204,8 +204,8 @@ test.describe.serial('do-not-export mark keeps the event and its recording out o
       // Opened from the Timeline the dialog starts on the view's own slice
       // format: Timeline.tsx:1534 contributes `format: 'timeline'` and
       // ExportMenu.tsx openDialog (334-345) adopts it, so choose bundle here.
-      await page.getByLabel('Export format', { exact: true }).selectOption('bundle')
-      await expect(page.getByLabel('Export format', { exact: true })).toHaveValue('bundle')
+      await page.getByTestId('export-format-bundle').click()
+      await expect(page.getByTestId('export-format-bundle')).toHaveAttribute('aria-pressed', 'true')
       await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
 
       // Both rows of the marked command are withheld, and the inclusion section

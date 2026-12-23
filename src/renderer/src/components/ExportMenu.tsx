@@ -471,6 +471,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const attachmentFocus = useRef<string | null>(null)
   const panel = useRef<HTMLDivElement | null>(null)
   useFocusTrap(panel, open)
+  const formatLabel = useId()
 
   const loadPreview = useCallback(async (p: PendingExport) => {
     const sequence = ++previewSequence.current
@@ -703,14 +704,16 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     await loadPreview(pending)
   }
 
-  const formats: ExportFormat[] = ['bundle']
   const viewFormat = selection.current?.request?.format
-  if (viewFormat === 'har') formats.push(viewFormat)
   // HAR is planned for any selection (the exchanges among it) or the whole
   // project; an activity or a session it cannot carry. The Timeline format is
   // the visible slice, so it stays with the Timeline.
   const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
-  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat !== 'har' && !operation ? ['har' as const] : []), ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  // Two tiers (#138 S5): what is handed over is a button in plain sight; the
+  // raw dumps sit behind one select.
+  const formats: ExportFormat[] = ['bundle', ...(viewFormat === 'har' || !operation ? ['har' as const] : [])]
+  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  const otherFormat = otherFormats.includes(draft.format) ? draft.format : ''
   const withheld = completion?.counts ? withheldLine(completion.counts, t) : null
   const capability = capabilitiesFor(draft.format)
   const failedScopeFile = resolvedPlan?.scopeFileState === 'unreadable' || resolvedPlan?.scopeFileState === 'invalid'
@@ -784,20 +787,23 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                   <option value="all">{t('export.range.all')}</option>
                 </select>
               </label>
-              <label className="min-w-0 text-redlog-text-dim">
-                {t('export.currentFormat')}
-                <select aria-label={t('export.currentFormat')} value={formats.includes(draft.format) ? draft.format : 'other'} disabled={busy} onChange={e => changeFormat(e.target.value === 'other' ? 'json' : e.target.value as ExportFormat)} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                  {formats.map(format => <option key={format} value={format}>{format === 'bundle' ? t('export.bundle') : format.toUpperCase()}</option>)}
-                  <option value="other">{t('export.otherFormats')}</option>
-                </select>
-              </label>
+              <div role="group" aria-labelledby={formatLabel} className="min-w-0 sm:col-span-2 text-redlog-text-dim">
+                <span id={formatLabel}>{t('export.currentFormat')}</span>
+                <div className="mt-1 flex flex-wrap items-stretch gap-1.5">
+                  {formats.map(format => (
+                    <Button key={format} type="button" size="compact" level="quiet" data-testid={`export-format-${format}`}
+                      aria-pressed={draft.format === format} disabled={busy} onClick={() => changeFormat(format)}>
+                      {format === 'bundle' ? t('export.bundle') : format.toUpperCase()}
+                    </Button>
+                  ))}
+                  <select aria-label={t('export.otherFormats')} value={otherFormat} disabled={busy} onChange={e => changeFormat(e.target.value as ExportFormat)}
+                    className={`min-w-0 bg-redlog-elevated border rounded px-2 py-1.5 ${otherFormat ? 'border-redlog-text-dim text-redlog-text' : 'border-redlog-border text-redlog-text-dim'}`}>
+                    <option value="" disabled hidden>{t('export.otherFormats')}</option>
+                    {otherFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
+                  </select>
+                </div>
+              </div>
             </div>
-            {!formats.includes(draft.format) && <label className="block px-3 pb-2 text-xs text-redlog-text-dim">
-              {t('export.otherFormats')}
-              <select aria-label={t('export.otherFormats')} value={draft.format} disabled={busy} onChange={e => changeFormat(e.target.value as ExportFormat)} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                {otherFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}
-              </select>
-            </label>}
             {/* What "current" covers is said once, in the preview's Selection
                 row. This line is only for leaving a filter the operator set. */}
             {draft.range === 'all' && subsetNarrows(selection.current!.subset)

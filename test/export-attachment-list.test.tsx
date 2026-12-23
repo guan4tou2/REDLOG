@@ -47,7 +47,7 @@ describe('bundle preview: per-attachment selection (#222)', () => {
       }
     }}><I18nProvider><ExportMenu totalCount={3} /></I18nProvider></Profiler>)
     fireEvent.click(screen.getByLabelText('Export'))
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'bundle' } })
+    fireEvent.click(screen.getByTestId('export-format-bundle'))
 
     const list = await screen.findByTestId('export-attachments')
     const cross = within(list).getByTestId('export-attachment-casts/term-1.cast')
@@ -85,7 +85,7 @@ it('warns that screenshot pixels are raw attachments too', async () => {
   } }
   render(<I18nProvider><ExportMenu totalCount={3} /></I18nProvider>)
   fireEvent.click(screen.getByLabelText('Export'))
-  fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'bundle' } })
+  fireEvent.click(screen.getByTestId('export-format-bundle'))
   const list = await screen.findByTestId('export-attachments')
   expect(list.textContent).toContain('Raw attachments do not apply content-level scope filtering')
 })
@@ -102,7 +102,7 @@ it('shows a recording that holds a withheld row unticked, disabled, with the cou
   } }
   render(<I18nProvider><ExportMenu totalCount={3} /></I18nProvider>)
   fireEvent.click(screen.getByLabelText('Export'))
-  fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'bundle' } })
+  fireEvent.click(screen.getByTestId('export-format-bundle'))
   const list = await screen.findByTestId('export-attachments')
   const row = within(list).getByTestId('export-attachment-casts/term-1.cast')
   expect(row.getAttribute('data-status')).toBe('contains-withheld')

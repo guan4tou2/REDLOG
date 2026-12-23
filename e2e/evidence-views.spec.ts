@@ -565,8 +565,6 @@ test.describe('filtered-export', () => {
      await expect(page.getByTestId('export-preview-subset')).toContainText('needle')
      // Search has a 100-row page. Export must include all 106 matches without
      // requiring Load more, and switching format must retain that query.
-     const formatLabel=locale==='en'?'Export format':'匯出格式'
-     await page.getByLabel(formatLabel,{exact:true}).selectOption('other')
      const otherLabel=locale==='en'?'Other formats':'其他格式'
      await page.getByLabel(otherLabel,{exact:true}).selectOption('ndjson')
      await expect(page.getByTestId('export-preview-subset')).toContainText('needle')
