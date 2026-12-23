@@ -5,6 +5,9 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Copy answers in place.** After a copy, the button shows a check and
+  "Copied" in the safe colour for 1.5 seconds and announces it to screen
+  readers. It keeps its width, so nothing beside it moves.
 - **Dropping files says where they go.** The overlay over the window now names
   the project ("Drop to add to the evidence chain of Acme-Q3"), the number of
   files when the drag says it, and that RedLog computes each file's SHA-256

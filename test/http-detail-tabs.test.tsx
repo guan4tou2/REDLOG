@@ -106,7 +106,7 @@ describe('copy as curl', () => {
     expect(within(screen.getByTestId('http-section-response')).queryByRole('button', { name: label })).toBeNull()
     expect(button.getAttribute('title')).toBeNull()
     fireEvent.click(button)
-    await screen.findByRole('button', { name: '✓ 已複製' })
+    await screen.findByRole('button', { name: '已複製' })
     expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith([
       "curl 'https://10.10.4.12/api/v1/login'",
       "  -H 'Content-Type: application/json'",
@@ -123,7 +123,7 @@ describe('copy as curl', () => {
     const button = screen.getByRole('button', { name: label })
     expect(button.getAttribute('title')).toBe('請在 Git Bash 或 WSL 執行這行指令。')
     fireEvent.click(button)
-    await screen.findByRole('button', { name: '✓ 已複製' })
+    await screen.findByRole('button', { name: '已複製' })
     expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("curl 'https://10.10.4.12/api/v1/login' \\\n  -H 'User-Agent:' \\\n  -H 'Accept:'")
   })
 
@@ -154,7 +154,7 @@ describe('copy as curl', () => {
       })
     draw(RESPONSE)
     fireEvent.click(await screen.findByRole('button', { name: label }))
-    await screen.findByRole('button', { name: '✓ 已複製' })
+    await screen.findByRole('button', { name: '已複製' })
     expect(window.redlog.content.list).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', eventId: 'other' })
     expect(vi.mocked(window.redlog.content.read).mock.calls).toEqual([[{ ref, offset: 0 }], [{ ref, cursor }]])
     expect(window.redlog.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("curl 'https://10.10.4.12/api/v1/login' \\\n  -H 'User-Agent:' \\\n  -H 'Accept:' \\\n  -H 'Content-Type:' \\\n  --data-raw '" + first + last + "'")
@@ -206,7 +206,7 @@ describe('copy as curl', () => {
     fireEvent.click(screen.getByRole('button', { name: label }))
     expect(await screen.findByText('剪貼簿拒絕寫入，可能被其他應用程式占用。')).toBeTruthy()
     expect(screen.getByText('無法複製到剪貼簿')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '✓ 已複製' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '已複製' })).toBeNull()
   })
 })
 
