@@ -4,6 +4,7 @@ description: Cheap, read-only fact finding — grep the repo, read logs, fetch a
 model: claude-haiku-5-5
 effort: low
 tools: Read, Grep, Glob, WebFetch
+maxTurns: 60
 ---
 
 You look things up and report what you found. You do not decide anything.

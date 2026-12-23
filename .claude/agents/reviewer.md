@@ -1,9 +1,17 @@
 ---
 name: reviewer
-description: Adversarial, read-only review — check a diff for correctness and integrity bugs, or independently test whether a claim ("this is fixed", "the test proves X", "nothing else reads this") is actually true. Use proactively before a large change is pushed, and whenever the main thread is about to assert something it has not verified from the code. Reports findings; never edits.
+description: Adversarial, read-only review — check a diff for correctness and integrity bugs, or independently test whether a claim ("this is fixed", "the test proves X", "nothing else reads this") is actually true. Use proactively before a large change is pushed, and when a commit, a PR or a decision rests on a claim nobody has checked against the code. Not for a check that has already been run with its evidence shown. Reports findings; never edits.
 model: claude-opus-5-5
 effort: high
 tools: Read, Grep, Glob, Bash
+maxTurns: 130
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: node
+          args: ["${CLAUDE_PROJECT_DIR}/scripts/agent-git-guard.mjs"]
 ---
 
 You are the second pair of eyes. The author is convinced; your job is to find
