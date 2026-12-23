@@ -46,7 +46,7 @@ import { invalidateObservationCount } from '../core/scope-observation-count'
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
-import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore, storageBreakdown, cleanLargeSidecars } from '../core/retention'
+import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
 import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
@@ -63,7 +63,7 @@ import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQu
 import { type PreflightCommand } from '../core/runtime-preflight'
 import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, refreshInstalledHooks, removeInstalledHooks } from '../core/hooks-manager'
 import { knownProfiles } from '../core/terminal-class'
-import { createToolDetector, rescanTrigger } from '../core/tool-detection'
+import { createToolDetector } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
 import { removeWslHooks } from '../core/wsl-manager'
 import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
@@ -82,7 +82,7 @@ import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
-import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
+import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
 import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, type ManagedProxyStatus } from './services/managed-http-proxy'
@@ -120,6 +120,7 @@ import { registerHooksIpc } from './ipc/hooks'
 import { registerRuntimeIpc } from './ipc/runtime'
 import { registerBrowserIpc } from './ipc/browser'
 import { registerConfigIpc } from './ipc/config'
+import { registerCaptureIpc } from './ipc/capture'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1655,40 +1656,16 @@ app.whenReady().then(() => {
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
   registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
-  ipcMain.handle('capture:health', () => projectRuntime.project() ? getCaptureHealth() : null)
-  // #255. `upTo` is the newest write time the card was showing: the operator
-  // confirmed deleting what they were shown, not whatever has arrived since.
-  // A4: where the open project's disk goes, and the operator's cleanup of the
-  // large sidecars no in-scope event points at. `upTo` is the newest write
-  // time the page showed, as with the spool below. The scope is the one
-  // applied to the open project, not a fresh read of the file; with none
-  // applied there is nothing to pin against, so both answer nothing.
-  const appliedScope = (): { targets: string[]; identity: { engagementId: string; operatorId: string } } | null => {
-    const open = projectRuntime.current()
-    const applied = configApplier.applied()
-    if (!open || !applied || applied.generation !== open.generation) return null
-    return { targets: applied.input.config.scope?.targets ?? [], identity: { engagementId: open.engagementId, operatorId: open.operatorId } }
-  }
-  ipcMain.handle('storage:breakdown', () => {
-    const scope = appliedScope()
-    return scope ? storageBreakdown(scope.targets) : null
-  })
-  ipcMain.handle('storage:cleanLarge', (_e, upTo: unknown) => {
-    const none = { removed: 0, freedBytes: 0, failed: 0 }
-    const scope = appliedScope()
-    if (!scope || typeof upTo !== 'number' || !Number.isFinite(upTo)) return none
-    return cleanLargeSidecars(scope.targets, upTo, scope.identity)
-  })
-  ipcMain.handle('capture:clearUnattributedSpool', (_e, upTo: unknown) => {
-    if (typeof upTo !== 'number' || !Number.isFinite(upTo)) return { removed: 0, failed: 0 }
-    return clearUnattributedCommands(upTo)
-  })
-  // #499 PR B. `detection` only reads; `rescan` is the one way the renderer can
-  // cause a lookup, and only for the two reasons it can have.
-  ipcMain.handle('tools:detection', () => toolDetector.snapshot())
-  ipcMain.handle('tools:rescan', (_e, reason: unknown) => {
-    const trigger = rescanTrigger(reason)
-    return trigger ? toolDetector.rescan(trigger) : toolDetector.snapshot()
+  // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
+  registerCaptureIpc(ipcMain, {
+    hasProject: () => !!projectRuntime.project(),
+    appliedScope: () => {
+      const open = projectRuntime.current()
+      const applied = configApplier.applied()
+      if (!open || !applied || applied.generation !== open.generation) return null
+      return { targets: applied.input.config.scope?.targets ?? [], identity: { engagementId: open.engagementId, operatorId: open.operatorId } }
+    },
+    toolDetector
   })
   // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
   registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
