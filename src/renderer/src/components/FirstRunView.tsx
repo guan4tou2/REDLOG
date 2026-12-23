@@ -452,6 +452,8 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
         </button>
         {showSources && <div className="mt-2">{renderCaptureCard()}</div>}
       </div>
+      {/* #175: the one sentence that says the setup can be undone, and where. */}
+      <p data-testid="first-run-footprint-note" className="text-xs text-redlog-text-faint">{t('firstRun.footprintNote')}</p>
     </div></div>
     </>
   )
