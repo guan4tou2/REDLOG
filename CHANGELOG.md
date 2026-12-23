@@ -5,6 +5,11 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **⌘K keeps the selection where the keys put it.** Scrolling the list under a
+  resting pointer no longer moves the highlight back under the mouse, and a
+  click no longer takes focus out of the search field. A hairline now
+  separates the kinds of result, a row along the bottom names the keys, and
+  the search warnings use the danger and warning colours.
 - **A new project can start from the scope you already have.** The import
   button on the create dialog now also reads a Burp Suite scope (advanced or
   simple mode) or a Caido scope preset. RedLog scope is by host, so the dialog
@@ -56,6 +61,15 @@ for full commit body + generated notes.
 - **Shortcuts beside the actions they do.** The empty Screenshots view draws
   the capture shortcut in its button, and the empty timeline shows the marker
   shortcut.
+- **The title bar is the project, export and the capture browser.** The
+  screenshot, add-file and marker buttons moved off it, so it stays one row at
+  the 800px window floor. Each keeps its shortcut and a command palette entry
+  (Add marker is new there), and screenshots and files keep a button on their
+  own page.
+- **The status bar says nothing about a scope that is fine.** With rules set
+  and nothing out of scope, the scope chip is gone; it returns for an
+  observation, a read that failed or a scope that is not set. Its state colours
+  and the IP and recording states use the app's safe, warn and danger tokens.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
