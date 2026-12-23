@@ -43,6 +43,31 @@ describe('skip baseline gate', () => {
     expect(r.status).toBe(1)
   })
 
+  it('counts the shards of one run together', () => {
+    // CI splits each OS's run with `vitest --shard`; every shard writes its own
+    // report and the gate reads them all. The must-run file is in the second.
+    const xml = (suites: string[]): string => `<?xml version="1.0" encoding="UTF-8" ?>\n<testsuites name="vitest tests">\n${suites.join('\n')}\n</testsuites>\n`
+    for (const n of [1, 2]) fs.mkdirSync(path.join(dir, `shard-${n}`))
+    fs.writeFileSync(path.join(dir, 'shard-1', 'unit-junit.xml'), xml([suite('test/perf.test.ts', 3, 3), suite('test/other.test.ts', 5, 0)]))
+    fs.writeFileSync(path.join(dir, 'shard-2', 'unit-junit.xml'), xml([suite('test/must.test.ts', 4, 0)]))
+    fs.writeFileSync(path.join(dir, 'baseline.json'), JSON.stringify({ linux: BASE }))
+    const gate = (files: string[]): { status: number | null; out: string } => {
+      const r = spawnSync(process.execPath, [SCRIPT, ...files, '--platform', 'linux', '--baseline', path.join(dir, 'baseline.json')], {
+        encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '', REDLOG_CI_CAPABILITIES: '' }
+      })
+      return { status: r.status, out: r.stdout + r.stderr }
+    }
+    const both = gate([path.join(dir, 'shard-1', 'unit-junit.xml'), path.join(dir, 'shard-2', 'unit-junit.xml')])
+    expect(both.out).toContain('3 files, 3 skipped cases (baseline 3)')
+    expect(both.status).toBe(0)
+    // One shard alone is missing the must-run file, so a lost shard fails.
+    const one = gate([path.join(dir, 'shard-1', 'unit-junit.xml')])
+    expect(one.out).toMatch(/test\/must\.test\.ts must run on linux but is not in the report/)
+    expect(one.status).toBe(1)
+    // A shard whose report was never written fails before anything is counted.
+    expect(gate([path.join(dir, 'shard-1', 'unit-junit.xml'), path.join(dir, 'shard-3', 'unit-junit.xml')]).status).toBe(1)
+  })
+
   it('fails more skips in a listed file, and a higher total', () => {
     const r = run([suite('test/must.test.ts', 4, 0), suite('test/perf.test.ts', 5, 5), suite('test/other.test.ts', 5, 0)], BASE)
     expect(r.out).toMatch(/test\/perf\.test\.ts: 5 skipped, baseline 3/)
