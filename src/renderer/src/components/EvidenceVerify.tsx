@@ -10,6 +10,7 @@ import { createThrottledRead } from '../lib/throttledRead'
 import { ANCHOR_DEAD_HOURS } from '../lib/integrityPulse'
 import { anchorNowWithFeedback, upgradeAnchorsWithFeedback, verifyChainWithFeedback, verifyVerdict, type FullVerifyResult, type VerifyVerdict } from '../lib/chainActions'
 import { getOpenVerification, verifyInFlight, VERIFY_UPDATED_EVENT, type VerifyRecord } from '../lib/verifyResultCache'
+import type { ChainAnchorInfo } from '../../../preload/api-contract'
 
 // Is the evidence intact? The Evidence page's answer, above every tab (owner's
 // ruling 6, 2026-11-12: verification moved here from Settings).

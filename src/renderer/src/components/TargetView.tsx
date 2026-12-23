@@ -18,6 +18,7 @@ import { createThrottledRead, type ThrottledRead } from '../lib/throttledRead'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
+import type { RedLogEvent } from '../../../core/db/events'
 
 interface TargetEntry {
   target: string

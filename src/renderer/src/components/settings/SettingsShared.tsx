@@ -54,43 +54,8 @@ export interface ConfigState {
   }
 }
 
-export interface ManualStep {
-  /** RedLog's own steps: translated as `settings.hookStep.<id>`. */
-  id?: string
-  label: string
-  command?: string
-}
-
-export interface HookInfo {
-  platforms?: Array<'darwin' | 'linux' | 'win32'>
-  id: string
-  name: string
-  description: string
-  agentType: string
-  installed: boolean
-  available: boolean
-  /** Listed dependencies not found on PATH, by name from the manifest. */
-  missing?: string[]
-  /** Set when a plugin capture's commands are withheld, and why. */
-  stepsWithheld?: 'needs-consent' | 'hash-changed' | 'bundled-changed'
-  installMethod: 'claude-settings' | 'shell-source' | 'powershell-profile' | 'manual'
-  hookFile: string
-  manualSteps?: ManualStep[]
-  /** How to undo it. Computed in core for every hook and, until now, rendered
-   *  by nothing — including the mitmproxy CA removal, which is the longest
-   *  lived thing RedLog can leave on a machine. */
-  removalSteps?: ManualStep[]
-  /** Where this shell's rc files load a hook file RedLog no longer ships. */
-  retiredLines?: Array<{ file: string; line: number }>
-  /** Shipped with RedLog, rather than contributed by an installed plugin. */
-  builtin?: boolean
-  /** Contributed by a plugin that has been switched off. Still listed: these
-   *  producers run outside RedLog, so switching them off here does not stop
-   *  them, and a row that disappears reads as one that is not happening. */
-  disabled?: boolean
-  /** The steps are an extra, not a setup RedLog needs the operator to do. */
-  stepsAreOptional?: boolean
-}
+// The hook shapes are the bridge's (`hooks.detect`), declared with it.
+export type { HookInfo, ManualStep } from '../../../../preload/api-contract'
 
 export function FieldGroup({ title, children }: { title: React.ReactNode; children: React.ReactNode }): JSX.Element {
   return (

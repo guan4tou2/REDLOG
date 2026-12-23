@@ -14,6 +14,7 @@ import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
 import { shownIpSafety } from '../../../core/alert/ip-safety'
+import type { CaptureHealthInfo, IPStatus } from '../../../preload/api-contract'
 
 // What the first click on a recording item shows. It states what is true and
 // holds the one action that changes it: the click that used to pause stopped

@@ -17,6 +17,7 @@ import { Modal } from './Modal'
 import { Button, FIELD_FOCUS_RING, SELECTED_CHIP, HIT_AREA } from './Button'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
+import type { RedLogEvent } from '../../../core/db/events'
 
 const PAGE_SIZE = 100
 const shotKey = (shot: RedLogEvent): string => shot.id

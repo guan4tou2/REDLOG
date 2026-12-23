@@ -18,6 +18,7 @@ import { confirmGraded } from './ConfirmDialog'
 import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import { isFailedExit } from '../lib/commandStatus'
+import type { TerminalCastState } from '../../../preload/api-contract'
 
 interface Tab {
   id: string

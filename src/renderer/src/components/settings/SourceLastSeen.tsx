@@ -1,4 +1,5 @@
 import { formatDateTime } from '../../lib/time'
+import type { CaptureSourceInfo } from '../../../../preload/api-contract'
 
 /** When this source last delivered something.
  *

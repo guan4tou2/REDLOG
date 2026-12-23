@@ -15,6 +15,7 @@ import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { EmptyByConstructionNotice } from './FilterNotice'
 import { EventContentReader } from './EventContentReader'
 import { listRow } from '../lib/listRow'
+import type { RedLogEvent } from '../../../core/db/events'
 
 interface LootEvent {
   id: string

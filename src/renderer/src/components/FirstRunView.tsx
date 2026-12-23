@@ -39,6 +39,7 @@ import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
 import { ChevronRight } from 'lucide-react'
 import type { RedLogEvent } from '../../../core/db/events'
+import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
 
 const TerminalView = lazy(() => import('./TerminalView'))
 

@@ -19,6 +19,7 @@ import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
 import { configInvalidDetail } from '../../../core/config-invalid'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
+import type { ProjectMeta, ProjectScopeSummary } from '../../../preload/api-contract'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 

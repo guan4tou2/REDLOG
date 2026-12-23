@@ -72,6 +72,8 @@ import {
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
 import type { MarkEventAnchor } from '../lib/markAnchor'
+import type { ExportRequest } from '../../../core/export-plan'
+import type { RedLogEvent } from '../../../core/db/events'
 
 const MIN_LANE_H = 36
 // A dot is 9px. A lane taller than this is empty space either side of it, and

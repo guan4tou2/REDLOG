@@ -21,6 +21,8 @@ import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 import { BackgroundHostsNotice } from './BackgroundHostsNotice'
+import type { ExportRequest } from '../../../core/export-plan'
+import type { RedLogEvent } from '../../../core/db/events'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
 const HTTP_FLOW_AGENT_TYPE = 'scanner'
