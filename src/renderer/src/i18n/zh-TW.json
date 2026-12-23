@@ -1916,7 +1916,6 @@
   "statusBar.safeIp": "安全",
   "statusBar.scopeNotConfigured": "範圍 未設定",
   "statusBar.scopeObservations": "範圍外 {{count}}",
-  "statusBar.scopeOk": "範圍 已設定",
   "statusBar.scopeOpen": "查看範圍設定",
   "statusBar.scopeUnknown": "範圍：未知",
   "statusBar.toggleOverlay": "切換 HUD",
