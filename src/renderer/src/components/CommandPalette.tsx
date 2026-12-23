@@ -422,12 +422,12 @@ export function CommandPalette({
 
         <div id="palette-listbox" role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto py-1">
           {shownSearchState === 'failed' && (
-            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-red-300 text-center">
+            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-redlog-danger text-center">
               {t('palette.searchFailed')}
             </p>
           )}
           {shownSearchState === 'unparsable' && (
-            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-amber-300 text-center">
+            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-redlog-warn text-center">
               {t('palette.searchUnparsable')}
             </p>
           )}

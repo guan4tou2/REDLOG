@@ -19,7 +19,7 @@ export function ContentAnchorView({anchor}:{anchor:ContentAnchor}): JSX.Element 
     <Button size="compact" level="quiet" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>{t('content.openFragment')}</Button>
     {open && <>
       {check.state.phase==='loading' && <span role="status">{t('search.loading')}</span>}
-      {check.state.phase==='failed' && <p role="alert" className="text-xs text-amber-300">{check.state.error} <Button onClick={check.retry}>{t('common.retry')}</Button></p>}
+      {check.state.phase==='failed' && <p role="alert" className="text-xs text-redlog-warn">{check.state.error} <Button onClick={check.retry}>{t('common.retry')}</Button></p>}
       {check.state.phase==='loaded' && <><span className="font-mono text-xs text-redlog-text-dim">{anchor.start}–{anchor.end} B</span><EventContentReader projectId={anchor.ref.projectId} eventId={anchor.ref.eventId} anchor={anchor} agentSource={check.state.value.agent} /></>}
     </>}
   </div>

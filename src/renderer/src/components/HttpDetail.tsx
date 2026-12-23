@@ -19,8 +19,8 @@ import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
 
 export const STREAM_ACCENTS: Record<'emerald' | 'amber' | 'zinc', { label: string; bar: string; bg: string; badge: string }> = {
-  emerald: { label: 'text-emerald-400', bar: 'border-emerald-600/40', bg: 'bg-emerald-900/10', badge: 'text-emerald-300 bg-emerald-900/30' },
-  amber:   { label: 'text-amber-400',   bar: 'border-amber-600/40',   bg: 'bg-amber-900/10',   badge: 'text-amber-300 bg-amber-900/30' },
+  emerald: { label: 'text-redlog-safe', bar: 'border-redlog-safe/40', bg: 'bg-redlog-safe/12', badge: 'text-redlog-safe bg-redlog-safe/12' },
+  amber:   { label: 'text-redlog-warn',   bar: 'border-redlog-warn/40',   bg: 'bg-redlog-warn/12',   badge: 'text-redlog-warn bg-redlog-warn/12' },
   zinc:    { label: 'text-redlog-text',    bar: 'border-redlog-border/60',    bg: 'bg-redlog-surface/40',    badge: 'text-redlog-text bg-redlog-elevated/60' }
 }
 
@@ -91,9 +91,9 @@ export function CollapsibleStream({
         <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${acc.badge}`}>
           {formatBytes(shownBytes)}
         </span>
-        {truncated && truncatedLabel && <span className="text-xs font-mono text-amber-400">{truncatedLabel}</span>}
+        {truncated && truncatedLabel && <span className="text-xs font-mono text-redlog-warn">{truncatedLabel}</span>}
         {truncated && !truncatedLabel && (
-          <span className="text-xs font-mono text-amber-400" title={t('timeline.detail.truncatedHint')}>
+          <span className="text-xs font-mono text-redlog-warn" title={t('timeline.detail.truncatedHint')}>
             {t('timeline.detail.truncated')}
           </span>
         )}
@@ -243,7 +243,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
   return (
     <div className="@container mt-2">
       <div className={pairedData ? 'grid grid-cols-1 @min-[880px]:grid-cols-2 gap-x-4 gap-y-1.5' : 'space-y-1.5'}>
-        {stream && <p role="status" data-testid="http-stream-status" className={`col-span-full text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-amber-400'}`}>{stream.text}</p>}
+        {stream && <p role="status" data-testid="http-stream-status" className={`col-span-full text-xs ${stream.settled ? 'text-redlog-text-dim' : 'text-redlog-warn'}`}>{stream.text}</p>}
         {pairedData && requestData && responseData ? (
           <>
             <section className="min-w-0" data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
@@ -274,7 +274,7 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
           </>
         )}
         {pairedLoading && <p role="status" className="col-span-full text-xs text-redlog-text-dim">{t('http.loadingPaired')}</p>}
-        {pairedError && <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-xs text-amber-400">
+        {pairedError && <div role="alert" className="col-span-full flex flex-wrap items-center gap-2 text-xs text-redlog-warn">
           <span>{t('http.pairedFailed')}</span>
           <button type="button" className="min-h-8 underline" onClick={() => setAttempt(value => value + 1)}>{t('common.retry')}</button>
         </div>}
@@ -307,7 +307,7 @@ function HttpMessageHead({ startLine, headers }: { startLine: string; headers: u
           <span className="text-redlog-text">{String(value)}</span>
         </div>
       ))}
-      {marker && <p className="text-amber-400">
+      {marker && <p className="text-redlog-warn">
         {counts ? t('timeline.detail.httpHeadersSavedOf', { total: counts[1], shown: counts[2] }) : t('timeline.detail.httpHeadersTruncated')}
       </p>}
     </div>
@@ -450,7 +450,7 @@ function HttpHalf({ data, projectId, eventId, reader, duration }: {
       )}
 
       {bodyless && (
-        <p className="text-xs text-amber-400/80 font-mono px-2 py-1 rounded border border-amber-600/30 bg-amber-900/10">
+        <p className="text-xs text-redlog-warn/80 font-mono px-2 py-1 rounded border border-redlog-warn/30 bg-redlog-warn/12">
           {t(binaryish ? 'timeline.detail.httpBodyBinary' : 'timeline.detail.httpBodyNotCaptured', {
             type: contentType || '—', size: formatBytes(contentLength ?? 0)
           })}

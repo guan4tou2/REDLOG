@@ -1,12 +1,14 @@
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { TabBar } from './TabBar'
+import { SearchInput } from './SearchInput'
 import SourceSessionPicker from './SourceSessionPicker'
 import type { SourceSession } from '../../../core/source-sessions'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
 import { useSharedFilter } from '../lib/FilterContext'
-import { Search, ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { agentSourceName } from '../lib/agentSourceName'
@@ -28,7 +30,7 @@ function SourceAlert({ onFilter, knownAgentTypes }: { onFilter: (agentType: stri
   const filterable = failing.map((s) => SOURCE_AGENT_TYPE[s.id]).find((at) => at && knownAgentTypes.includes(at))
   return <button type="button" data-testid="activity-source-alert" disabled={!filterable}
     onClick={() => { if (filterable) onFilter(filterable) }}
-    className="flex items-center gap-1 rounded border border-redlog-danger/80 bg-redlog-danger/15 px-2 py-0.5 text-xs font-medium text-red-300 hover:bg-redlog-danger/25 disabled:cursor-default">
+    className="flex items-center gap-1 rounded border border-redlog-danger/80 bg-redlog-danger/15 px-2 py-0.5 text-xs font-medium text-redlog-danger hover:bg-redlog-danger/25 disabled:cursor-default">
     <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-redlog-danger" />
     {t('activity.status.sourceAlert', { count: failing.length, names: failing.map((s) => s.label ?? s.id).join('、') })}
     {filterable && <span aria-hidden>→</span>}
@@ -142,12 +144,8 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
           and wrap when the pane is narrow. */}
       <div data-testid="activity-title-row" className="flex flex-wrap items-center gap-2">
         <h1 data-testid="activity-title" className="text-lg font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
-        <div className="relative min-w-0 flex-1 basis-60">
-          <Search size={16} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
-          <input ref={field} type="search" data-testid="search-input" aria-label={t('search.placeholder')}
-            value={query} onChange={e => { setLocating(null); setQuery(e.target.value) }} placeholder={t('search.placeholder')}
-            className={`h-[var(--control-h)] w-full min-w-0 rounded border border-redlog-border bg-redlog-elevated pl-8 pr-3 text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
-        </div>
+        <SearchInput ref={field} size="normal" data-testid="search-input" className="flex-1 basis-60" label={t('search.placeholder')}
+          value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
         {searching && <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
           {SOURCE_KINDS.map(({ agentType, label }) => <Button key={agentType} level="quiet" size="compact" aria-pressed={filter.agentType === agentType}
             onClick={() => setAgentType(filter.agentType === agentType ? null : agentType)}>{t(label)}</Button>)}
@@ -155,22 +153,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
       <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
-        <div role="tablist" aria-label={t('activity.view')} className="flex flex-wrap gap-x-6 gap-y-1">
-          {READINGS.map((mode, index) => <button key={mode} type="button" role="tab"
-            id={`reading-tab-${mode}`} aria-controls={mode === 'activities' || mode === 'events' ? 'reading-panel-search' : `reading-panel-${mode}`} aria-selected={reading === mode}
-            tabIndex={reading === mode ? 0 : -1} onClick={() => choose(mode)}
-            onKeyDown={e => {
-              const next = e.key === 'ArrowRight' ? READINGS[(index + 1) % READINGS.length]
-                : e.key === 'ArrowLeft' ? READINGS[(index + READINGS.length - 1) % READINGS.length]
-                  : e.key === 'Home' ? READINGS[0] : e.key === 'End' ? READINGS.at(-1) : undefined
-              if (next) { e.preventDefault(); choose(next); document.getElementById(`reading-tab-${next}`)?.focus() }
-            }}
-            // No horizontal padding: the first label starts at the title's x and the
-            // line sits under the label alone. The ::after gives back the click
-            // area the padding was, 12px each side, which meets the next tab's.
-            className={`relative after:absolute after:inset-y-0 after:-inset-x-3 py-2 text-sm border-b-2 ${reading === mode ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}
-          >{t(`workspace.reading.${mode}`)}</button>)}
-        </div>
+        <TabBar label={t('activity.view')} idPrefix="reading-tab" selected={reading} onSelect={choose}
+          tabs={READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`),
+            controls: mode === 'activities' || mode === 'events' ? 'reading-panel-search' : `reading-panel-${mode}` }))} />
         {/* The activity count lands here (ActivityResults portals it in),
             beside the way to the Timeline, rather than on a row of its own. */}
         <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ml-auto self-center flex items-center" />

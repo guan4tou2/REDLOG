@@ -741,16 +741,16 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const olderBlock = (
     <>
         {!loading && loadError && (
-          <div data-testid="transcript-load-error" role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+          <div data-testid="transcript-load-error" role="alert" className="rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
             <div>{t(events.length > 0 ? 'transcript.loadOlderFailed' : 'transcript.loadFailed')}</div>
             <div className="mt-1 truncate font-mono text-redlog-text-faint" title={loadError}>{loadError}</div>
-            <button type="button" onClick={() => void (events.length > 0 ? loadOlder() : load())} className="mt-2 text-red-300 underline hover:text-red-200">
+            <button type="button" onClick={() => void (events.length > 0 ? loadOlder() : load())} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
               {t('common.retry')}
             </button>
           </div>
         )}
         {!loading && hasMore && (
-          <button type="button" onClick={() => void loadOlder()} disabled={loadingOlder} className="w-full rounded border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-300 hover:bg-amber-500/10 disabled:text-redlog-text-faint">
+          <button type="button" onClick={() => void loadOlder()} disabled={loadingOlder} className="w-full rounded border border-redlog-warn/30 bg-redlog-warn/12 px-3 py-2 text-xs text-redlog-warn hover:bg-redlog-warn/12 disabled:text-redlog-text-faint">
             {loadingOlder ? t('transcript.loadingOlder') : t('transcript.loadOlder')}
           </button>
         )}
@@ -765,7 +765,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         {!reading && <h1 className="text-sm font-semibold text-redlog-text">{t('transcript.title')}</h1>}
         <span className="text-xs text-redlog-text-faint font-mono">{t('transcript.count', { n: shown.length })}</span>
         {!loading && (!loadError || events.length > 0) && (
-          <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-amber-400' : 'text-emerald-500'}`}>
+          <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-redlog-warn' : 'text-redlog-safe'}`}>
             {t(backendQuery
               ? (hasMore ? 'transcript.querySubset' : 'transcript.queryComplete')
               : (hasMore ? 'transcript.recentSubset' : 'list.allLoaded'))}
@@ -828,7 +828,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
           </p>
         )}
         {kinds.size > 0 && (
-          <p data-testid="transcript-kind-local" className="text-xs text-amber-300">
+          <p data-testid="transcript-kind-local" className="text-xs text-redlog-warn">
             {t('transcript.kindLoadedOnly')}
           </p>
         )}
@@ -914,18 +914,18 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     data-testid="transcript-receipt-time"
                     data-recorded-at={recordedAt}
                     title={timeTitle}
-                    className="text-xs text-amber-400 font-mono tabular-nums shrink-0"
+                    className="text-xs text-redlog-warn font-mono tabular-nums shrink-0"
                   >
                     {lag}
                   </span>
                 )}
                 <span title={b.actor} className="text-xs text-redlog-text-dim font-mono truncate flex-1">{b.actor}</span>
-                {partial && <span data-testid="transcript-partial" className="text-xs text-amber-400">{t('content.partial')}</span>}
+                {partial && <span data-testid="transcript-partial" className="text-xs text-redlog-warn">{t('content.partial')}</span>}
                 {b.meta && (
                   <span
                     data-testid="transcript-meta"
                     title={exitSignalHint(b.exitCode, t, b.shell)}
-                    className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-amber-400' : 'text-redlog-text-faint'}`}
+                    className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
                   >{b.meta}</span>
                 )}
                 {hasOutput && (
@@ -1009,12 +1009,12 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
               {(revealed || outputUnavailable) && !b.output && b.outputNote && (
                 <p className={`mx-2.5 mb-2 px-2 py-1 text-xs font-mono rounded border ${
                   b.outputNote === 'recorded'
-                    ? 'text-emerald-400/80 border-emerald-600/30 bg-emerald-900/10'
+                    ? 'text-redlog-safe/80 border-redlog-safe/30 bg-redlog-safe/12'
                     : b.outputNote === 'pending'
-                      ? 'text-amber-400/80 border-amber-600/30 bg-amber-900/10'
+                      ? 'text-redlog-warn/80 border-redlog-warn/30 bg-redlog-warn/12'
                       : b.outputNote === 'interrupted'
-                        ? 'text-amber-400/80 border-amber-600/30 bg-amber-900/10'
-                        : 'text-amber-400/80 border-amber-600/30 bg-amber-900/10'
+                        ? 'text-redlog-warn/80 border-redlog-warn/30 bg-redlog-warn/12'
+                        : 'text-redlog-warn/80 border-redlog-warn/30 bg-redlog-warn/12'
                 }`}>
                   {b.outputNote === 'pending' ? '⏳ ' : ''}{t(SHARED_OUTPUT_NOTES.has(b.outputNote) ? OUTPUT_NOTE_KEY[b.outputNote as CommandOutputState]! : `transcript.note.${b.outputNote}`, { size: fmtBytes(b.outputBytes ?? 0) })}
                 </p>

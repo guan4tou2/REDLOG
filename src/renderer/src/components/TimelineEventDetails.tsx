@@ -45,7 +45,7 @@ function LateOutput({ commandId }: { commandId: string }): JSX.Element {
 
   return (
     <div className="space-y-1.5" data-testid="late-output">
-      {read.state.phase === 'failed' && <div role="alert" className="text-xs text-amber-400">{t('content.status.failed')} <Button level="quiet" size="compact" onClick={read.retry}>{t('common.retry')}</Button></div>}
+      {read.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-warn">{t('content.status.failed')} <Button level="quiet" size="compact" onClick={read.retry}>{t('common.retry')}</Button></div>}
       <p className="text-xs text-redlog-text-dim font-mono">
         {t('timeline.detail.lateHeading')} · {status}
         {last && lateBytes > 0 ? ` · ${formatBytes(lateBytes)}` : ''}
@@ -66,7 +66,7 @@ function LateOutput({ commandId }: { commandId: string }): JSX.Element {
 export function CommandUnfinishedNote(): JSX.Element {
   const { t } = useI18n()
   return (
-    <p role="status" className="mt-2 text-xs text-amber-300">
+    <p role="status" className="mt-2 text-xs text-redlog-warn">
       <strong className="font-semibold">{t('timeline.command.unfinished')}</strong> — {t('timeline.command.unfinishedHint')}
     </p>
   )
@@ -223,7 +223,7 @@ export function IoAbsenceNote({ builtin, io, data }: { builtin: boolean; io?: Re
 
   if (state === 'recorded') {
     return (
-      <p className="text-xs text-emerald-400/80 font-mono px-2 py-1 rounded border border-emerald-600/30 bg-emerald-900/10">
+      <p className="text-xs text-redlog-safe/80 font-mono px-2 py-1 rounded border border-redlog-safe/30 bg-redlog-safe/12">
         {t(key, { size: formatBytes(len) })}
       </p>
     )
@@ -236,7 +236,7 @@ export function IoAbsenceNote({ builtin, io, data }: { builtin: boolean; io?: Re
     )
   }
   return (
-    <p data-output-state={state} className="text-xs text-amber-400/80 font-mono px-2 py-1 rounded border border-amber-600/30 bg-amber-900/10">
+    <p data-output-state={state} className="text-xs text-redlog-warn/80 font-mono px-2 py-1 rounded border border-redlog-warn/30 bg-redlog-warn/12">
       {t(key)}
     </p>
   )
@@ -324,7 +324,7 @@ export function AgentTurnDetail(
         </>
       )}
       {isToolCall && !paired && allLoaded && (
-        <p className="text-xs text-amber-400/80 font-mono px-1 py-0.5">⏳ {t('timeline.detail.toolNoResult')}</p>
+        <p className="text-xs text-redlog-warn/80 font-mono px-1 py-0.5">⏳ {t('timeline.detail.toolNoResult')}</p>
       )}
       {isToolResult && paired?.kind === 'call' && pairedCallStr.length > 0 && (
         <CollapsibleStream
