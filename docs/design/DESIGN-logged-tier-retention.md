@@ -1,10 +1,9 @@
 # Logged-tier retention
 
-> **Status:** current — implemented; the "Status: proposed" line below predates the implementation  
+> **Status:** current — the sweep and its summary event are implemented. The manifest fields in §8.3 (`pruneWatermark`, `retentionPolicy`) are not: no code writes them. The body is the design as argued before the build  
 > **Scope:** row-level retention of the logged tier  
 > **Last verified:** spot-checked 2026-11-11 at `9f60882d`: `src/core/retention.ts` emits `system.retention_pruned_logged`; the rest not re-verified in this pass
 
-**Status:** proposed, targeting v0.13.0 (co-lands with the two-tier chain)
 **Author:** logged-tier retention design pass
 **Parent doc:** [DESIGN-two-tier-chain.md](DESIGN-two-tier-chain.md) — the two-tier chain is a prerequisite; this doc closes the gap §13.3 of that doc explicitly deferred.
 **Key names (2026-09-23, Spec 028):** this doc predates the single `retention` section. `terminal.castKeepDays` is now `retention.casts.keepDays` and `screenshots.keepDays` is `retention.screenshots.keepDays`; the reasoning below is unchanged.
@@ -697,75 +696,19 @@ The chained tier remains fully verifiable. The `system.retention_pruned_logged` 
 
 ---
 
-## 12. Test plan
+## 12. Tests
 
-New tests, `test/retention/` prefix following existing conventions:
+The design listed nine test files under `test/retention/`. These are the ones
+that exist:
 
-### 12.1 `test/retention/logged-sweep-total.test.ts`
+| Contract | Test |
+|---|---|
+| Age cutoff, batching, the summary event, pause, no operator, and leaving `events` alone | `test/retention-logged-tier.test.ts` |
+| How many rows each sweep writes and publishes | `test/retention-publish-characterization.test.ts` |
+| One `retention` section for every store | `test/one-retention-model.test.ts` |
 
-- Populate `events_logged` with 5,000 rows all `created_at` well past the 30-day cutoff.
-- Run `sweepLoggedTier({ keepDays: 30 }, ctx)`.
-- Assert 5,000 rows deleted; assert `SELECT COUNT(*) FROM events_logged === 0`; assert `SELECT COUNT(*) FROM events` is unchanged.
-
-### 12.2 `test/retention/logged-sweep-partial.test.ts`
-
-- Populate 100 rows with `created_at = now - 45d`, 100 with `created_at = now - 15d`.
-- Run `sweepLoggedTier({ keepDays: 30 }, ctx)`.
-- Assert 100 rows remain (the 15-day-old ones); assert `min(created_at) > now - 30 * DAY_MS`.
-
-### 12.3 `test/retention/logged-sweep-summary-event.test.ts`
-
-- Populate 10,000 rows past the cutoff; grab pre-sweep chain head hash.
-- Run sweep.
-- Assert exactly one `system.retention_pruned_logged` event was inserted; assert `data.count === 10_000`, `data.oldest_deleted_at` and `newest_deleted_at` bracket the seeded window, `data.duration_ms > 0`.
-- Assert `verifyChainFull()` returns `ok: true` — the new summary event chains cleanly onto the pre-sweep head.
-
-### 12.4 `test/retention/logged-sweep-empty.test.ts`
-
-- Empty `events_logged` table.
-- Run `sweepLoggedTier({ keepDays: 30 }, ctx)`.
-- Assert 0 rows deleted; assert **no** `system.retention_pruned_logged` event was inserted (§6.1 — empty sweep is a no-op).
-
-### 12.5 `test/retention/logged-sweep-respects-pause.test.ts`
-
-- Populate 5,000 rows past cutoff.
-- Call `eventBus.pause('api')`; run `sweepLoggedTier`.
-- Assert 0 rows deleted; assert no summary event fired.
-- Call `eventBus.resume('api')`; run again.
-- Assert 5,000 rows deleted; assert summary event fired.
-
-### 12.6 `test/retention/logged-sweep-does-not-touch-events.test.ts`
-
-- Populate 500 rows in `events` (chained) with `created_at = now - 45d`; 500 rows in `events_logged` same age.
-- Run sweep with `keepDays: 30`.
-- Assert `SELECT COUNT(*) FROM events === 500 + 1` (the +1 is the summary event); `SELECT COUNT(*) FROM events_logged === 0`.
-- Explicitly asserts the `no_delete_events` trigger is NOT tripped by the sweep — the sweep's SQL string doesn't reference the `events` table at all.
-
-### 12.7 `test/retention/logged-sweep-dangling-causes.test.ts`
-
-- Insert a `dns.dns_query` (logged), capture its id.
-- Insert a `system.scope_violation` (chained) with `_causes: [dnsId]`.
-- Run sweep past the DNS row's cutoff.
-- Assert `verifyChainFull()` returns `ok: true` (chained row's hash unaffected by pruned target).
-- Assert `queryEventById(dnsId) === null`.
-- (Renderer test, split off) Assert the scope_violation row renders with a "referenced row pruned" chip citing the retention_pruned_logged sweep whose window brackets the DNS row's `created_at`.
-
-### 12.8 `test/retention/logged-sweep-bundle-watermark.test.ts`
-
-- Populate 1,000 old rows, 500 recent.
-- Run sweep with `keepDays: 30`.
-- Export a bundle.
-- Assert `manifest.pruneWatermark` equals `min(created_at)` of the 500 recent rows.
-- Assert `events_logged.jsonl` contains 500 rows (not 1,500).
-- Assert `manifest.retentionPolicy.keepDays === 30`.
-
-### 12.9 `test/retention/logged-sweep-during-export.test.ts`
-
-- Populate 20,000 rows past cutoff.
-- Start a bundle export in one worker; kick off `sweepLoggedTier` in another with a 5ms delay.
-- Assert the exported `events_logged.jsonl` has row count matching either the pre-sweep OR post-sweep state (not a partial mid-sweep state); assert the manifest's `pruneWatermark` matches the state in the file.
-
-Total: 9 new tests; 3 renderer tests for the UI pieces (§10) live under `test/renderer/retention-*.test.tsx` alongside existing renderer tests.
+The design's tests for the bundle watermark and for a sweep during an export
+were not written.
 
 ---
 

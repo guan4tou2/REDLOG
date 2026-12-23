@@ -1,10 +1,9 @@
 # Two-tier evidence chain: chained + logged
 
-> **Status:** current — implemented in v0.13; the "Status: proposed" line below predates it  
+> **Status:** current — implemented in v0.13. The body is the design as argued before the build, so it still speaks of a proposal  
 > **Scope:** chained and logged event tiers  
 > **Last verified:** spot-checked 2026-11-11 at `9f60882d`: `classifyTier` in `src/core/db/event-write.ts` and the `events_logged` table in `src/core/db/index.ts`; the rest not re-verified in this pass
 
-**Status:** proposed, targeting v0.13.0
 **Author:** two-tier-chain design pass
 **Prior art:** [audit-trail.md](../audit-trail.md), [redaction-design.md](../redaction-design.md), [event-schema.md](../event-schema.md), [ROADMAP.md](../archive/ROADMAP.md)
 
@@ -738,52 +737,17 @@ The one lossy step: any logged-tier row written between the v0.13 install and ro
 
 ---
 
-## 11. Test plan
+## 11. Tests
 
-New tests, all in `test/` following the existing pattern:
+The design listed seven test files. These are the ones that exist:
 
-### 11.1 `test/db/tier-classifier.test.ts`
-
-- **totality**: for every `(agent_type, subtype)` pair actually emitted anywhere in `src/**/*.ts` (extracted by grep — the same list §2 was built from), assert `classifyTier(agent_type, { subtype })` returns exactly one of `'chained' | 'logged'`. Fails loudly if a new pair is added without a tier decision.
-- **default is chained**: for a made-up `(agent_type, subtype)` pair not in `LOGGED_TIER`, assert `'chained'`.
-- **ip_verdict special case**: `system.ip_verdict` with `ip_verdict_kind: 'unchanged'` returns `'logged'`; with `ip_verdict_kind: 'ip_changed'` returns `'chained'`.
-- **subtype absent**: `system` with no subtype returns `'chained'` (unknown pairs fail safe).
-
-### 11.2 `test/db/logged-insert.test.ts`
-
-- `insertEvent('dns', { subtype: 'dns_query', ... })` lands in `events_logged` and returns an event with `hash === undefined`, `signature === null`.
-- The same call does NOT bump `cachedLastHash`, does NOT bump the chained event count, does NOT run the clock-anomaly detector.
-- `insertEvent('shell', { subtype: 'command_end', ... })` right after lands in `events` and chains onto the true chain head (i.e. the DNS row in between did not corrupt the chain).
-
-### 11.3 `test/chain/verify-ignores-logged.test.ts`
-
-- Insert 10 chained rows, 100 logged rows interleaved, another 10 chained rows.
-- `verifyChainFull()` returns `ok: true, walked: 20` (only chained rows).
-- `verifyRandomSample(50)` returns `ok: true, sampled ≤ 20` (only chained rows exist to sample).
-
-### 11.4 `test/bundle/two-tier-export.test.ts`
-
-- Export a bundle with both tiers populated.
-- Both `events.jsonl` and `events_logged.jsonl` exist.
-- `manifest.json` `bundleVersion === 2` and `tiers` is populated with correct counts.
-- Running `python3 redlog-verify.py <bundleDir>` exits 0 and prints the "logged tier: N rows present" line.
-
-### 11.5 `test/causes/cross-tier-links.test.ts`
-
-- Insert a `dns.dns_query` (logged) whose id is captured.
-- Insert a `system.scope_violation` (chained) with `_causes: [dnsId]`.
-- Assert `verifyChainFull()` returns `ok: true` — the chained row's `_causes` field is inside its hashed `data`, but the chain integrity check does NOT dereference `_causes`.
-- Assert `queryEventById(dnsId).tier === 'logged'`.
-
-### 11.6 `test/renderer/timeline-tier-badge.test.tsx`
-
-- Rows render with the correct tier badge (`⛓` chained, `⌇` logged).
-- Auditor view filter hides logged rows.
-
-### 11.7 `test/migration/schema-drop-and-recreate.test.ts`
-
-- Run `initDB` on an empty projectDir → assert `events_logged` table exists.
-- `DROP TABLE events_logged` → run `initDB` again → assert it's recreated with the correct indexes (idempotency).
+| Contract | Test |
+|---|---|
+| Every kind has a decided tier, and an unknown one is chained | `test/db/tier-classifier.test.ts` |
+| A logged insert leaves the chain alone, and reads cover both tiers | `test/db/logged-insert.test.ts` |
+| The bundle carries both tiers with correct counts | `test/bundle-two-tier.test.ts` |
+| The logged-tier digest event | `test/bundle-logged-digest.test.ts` |
+| The tier as a filter | `test/shared-filter-tier.test.ts`, `test/filter-bar-tier.test.tsx` |
 
 ---
 
