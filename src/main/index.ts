@@ -7,7 +7,6 @@ import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
 import { visibleWindowBounds } from './window-bounds'
-import { availableProjectBytes } from './project-storage'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording, setTrayText } from './tray'
 import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
@@ -15,7 +14,7 @@ import { exportableProfile, writeProfileFile } from '../core/profile-export'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, mergeInitialConfig, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { debugLog, debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { findCli } from '../core/shipped-file'
@@ -54,10 +53,7 @@ import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore, storageBreakdown, cleanLargeSidecars } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
-import {
-  listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
-  canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, ProjectMeta
-} from '../core/project-manager'
+import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { runExportTask } from './services/export-runner'
@@ -127,6 +123,7 @@ import { registerPluginsIpc } from './ipc/plugins'
 import { registerOperatorsIpc } from './ipc/operators'
 import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
+import { registerProjectIpc } from './ipc/project'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1589,57 +1586,7 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipcMain, ipcCtx)
 
   // --- Project management ---
-  ipcMain.handle('project:list', () => listProjects())
-  ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
-  ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
-  ipcMain.handle('project:root', () => projectsRoot())
-  ipcMain.handle('project:availableBytes', () => availableProjectBytes(projectsRoot()))
-  ipcMain.handle('project:canRestoreIndex', () => !projectRuntime.current() && canRestoreProjectIndex())
-  ipcMain.handle('project:restoreIndex', () => !projectRuntime.current() && restoreProjectIndex())
-  ipcMain.handle('project:create', (_e, name: string, initialConfig?: Partial<RedLogConfig>) => {
-    const project = createProject(name)
-    // The engagement is the project. Every new project used to inherit the
-    // template's `default` / "Default Engagement", so the dashboard of a
-    // project called Review-Engagement announced a different name, and every
-    // event carried `engagement_id: default` — the same id for every project
-    // on the box. Seed both from what the operator just typed; the advanced
-    // setup (or a later edit) still overrides.
-    const projectDir = getProjectPath(project)
-    // Written, not applied: another project may still be open. The open below
-    // applies it.
-    configStore.commit(projectDir, mergeInitialConfig(loadConfig(projectDir), project.id, initialConfig), { reason: 'create' })
-    startProject(project)
-    return project
-  })
-  ipcMain.handle('project:open', (_e, id: string) => {
-    const project = openProject(id)
-    if (!project) return null
-    startProject(project)
-    return project
-  })
-  // Never the open project: its database, casts and API token are in use, and
-  // the API answered 401 once the folder went. The picker deletes from the
-  // closed state; `false` is the refusal it already reports.
-  ipcMain.handle('project:delete', (_e, id: string) => deleteProject(id, projectRuntime.project()?.id))
-  ipcMain.handle('project:rename', (_e, id: string, name: string) => {
-    const updated = renameProject(id, name)
-    // Keep the open project's name in sync if it is the one renamed — the
-    // main-window title bar reads it on subsequent renders.
-    const open = projectRuntime.current()
-    if (updated && open?.projectId === id) projectRuntime.renameProject(open, updated.name)
-    // The bridge contract (preload/api-contract.ts) is `{ ok, name?, error? }`. This returned
-    // the bare ProjectMeta, so both callers read `res.ok` as undefined and
-    // treated every successful rename as a refusal.
-    return updated ? { ok: true, name: updated.name } : { ok: false, error: 'rename-refused' }
-  })
-  ipcMain.handle('project:active', () => {
-    const project = projectRuntime.project()
-    return project ? { id: project.id, name: project.name, createdAt: project.createdAt } : null
-  })
-  ipcMain.handle('project:close', () => {
-    if (projectRuntime.current()) stopProject()
-    return true
-  })
+  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject })
 
   // --- IP ---
   ipcMain.handle('ip:getStatus', () => alertRuntime.ipStatus())
