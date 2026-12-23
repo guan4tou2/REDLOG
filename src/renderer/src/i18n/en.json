@@ -1916,7 +1916,6 @@
   "statusBar.safeIp": "SAFE",
   "statusBar.scopeNotConfigured": "SCOPE —",
   "statusBar.scopeObservations": "SCOPE {{count}}",
-  "statusBar.scopeOk": "SCOPE SET",
   "statusBar.scopeOpen": "Open scope settings",
   "statusBar.scopeUnknown": "scope: unknown",
   "statusBar.toggleOverlay": "Toggle HUD",
