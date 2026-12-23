@@ -46,7 +46,7 @@ const EXPECTED: Record<string, Mode> = {
 // cannot hold one answer across the pairings: a policy file from before them
 // does not name them, so with it they are relayed, as they were. Under the
 // current file both relays read them from the flat list.
-const NATIVE_SINCE = ['netcat', 'tmux', 'screen', 'zellij', 'man', 'top', 'htop', 'btop']
+const NATIVE_SINCE = ['netcat', 'tmux', 'screen', 'zellij', 'man', 'top', 'htop', 'btop', 'watch', 'fzf']
 
 interface PolicyFile { native: string[]; pty: string[]; terminalProfiles?: Array<{ mode: string; executables: string[] }> }
 const before = JSON.parse(fs.readFileSync(path.join(BEFORE, 'command-class.json'), 'utf8')) as PolicyFile

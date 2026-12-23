@@ -5,6 +5,13 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **A listener started behind `nohup` or `graftcp` is left alone, like one
+  started bare.** `nohup nc -lvnp 4444` and `graftcp nc 10.0.0.1 4444` were
+  read as `nohup` and `graftcp`, and so went through a relay, which costs `nc`
+  its Ctrl-Z / `stty raw -echo` / `fg` upgrade. Both are read through now.
+  `watch` and `fzf` draw the whole screen and are left alone as well, as `top`
+  is. An operator's own
+  `~/.redlog/command-class.json` still has the last word. (#134)
 - **Picking a host or an operator in the command palette filters the Timeline
   on the first visit too.** The pick is held until a Timeline has applied it.
   It used to be an event sent a tick after the page move, which a Timeline not

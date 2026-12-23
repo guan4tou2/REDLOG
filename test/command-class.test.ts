@@ -94,7 +94,12 @@ describe('command classification', () => {
       'stdbuf -oL nc -lvnp 4444',
       'stdbuf -o L nc -lvnp 4444',
       'unbuffer -p nc -lvnp 4444',
-      'sudo rlwrap nc -lvnp 4444'
+      'sudo rlwrap nc -lvnp 4444',
+      // Left running after the terminal closes, and through a proxy.
+      'nohup nc -lvnp 4444',
+      'graftcp nc 10.0.0.1 4444',
+      'graftcp --socks5 127.0.0.1:1080 -n nc 10.0.0.1 4444',
+      'graftcp --enable-debug-log -- nc 10.0.0.1 4444'
     ]) {
       expect(classify(line), line).toBe('native')
     }
@@ -103,6 +108,9 @@ describe('command classification', () => {
     // …and around something ordinary they change nothing.
     expect(classify('torsocks nmap -sT 10.0.0.1')).toBe('relayed')
     expect(classify('stdbuf -oL nmap -sV 10.0.0.1')).toBe('relayed')
+    expect(classify('nohup nmap -sV 10.0.0.1')).toBe('relayed')
+    expect(classify('graftcp --socks5 127.0.0.1:1080 curl https://example.com')).toBe('relayed')
+    expect(classify('graftcp -u operator ssh root@10.0.0.1')).toBe('pty')
   })
 
   it('steps over the duration `timeout` takes before the command', () => {
@@ -116,9 +124,10 @@ describe('command classification', () => {
     expect(classify('timeout')).toBe('native')
   })
 
-  it('leaves `netcat`, multiplexers, monitors and `man` alone', () => {
-    // netcat is nc under its other name. The rest draw the whole screen.
-    for (const line of ['netcat -lvnp 4444', 'tmux new -s recon', 'screen -S recon', 'zellij', 'man nmap', 'top', 'htop', 'btop']) {
+  it('leaves `netcat`, multiplexers, monitors, `watch`, `fzf` and `man` alone', () => {
+    // netcat is nc under its other name. The rest draw the whole screen:
+    // `watch` redraws it on a timer whatever it runs, and `fzf` is a picker.
+    for (const line of ['netcat -lvnp 4444', 'tmux new -s recon', 'screen -S recon', 'zellij', 'man nmap', 'top', 'htop', 'btop', 'watch -n 5 ss -tlnp', 'fzf', 'sudo watch -n 1 nc -zv 10.0.0.1 80']) {
       expect(classify(line), line).toBe('native')
     }
   })
@@ -170,7 +179,7 @@ const parseOverlay = (file: string | null): unknown => {
 // A second thing, also on purpose: the defaults added since (#134) are in no
 // overlay of the table, so every case's native list has them as well. The
 // modes of the table's own probes are untouched.
-const NATIVE_SINCE_GOLDEN = ['btop', 'htop', 'man', 'netcat', 'screen', 'tmux', 'top', 'zellij']
+const NATIVE_SINCE_GOLDEN = ['btop', 'fzf', 'htop', 'man', 'netcat', 'screen', 'tmux', 'top', 'watch', 'zellij']
 const expectedLists = (c: { id: string; native: string[]; pty: string[] }): { native: string[]; pty: string[] } => ({
   native: [...c.native.filter((x) => c.id !== 'O11' || x !== 'curl'), ...NATIVE_SINCE_GOLDEN].sort(),
   pty: c.pty
@@ -484,6 +493,13 @@ describeShell(`the shell and RedLog agree (${target?.label ?? 'no shell reachabl
     'timeout -k 5 30 nmap -sV 10.0.0.1',
     'timeout 30 sudo nc -lvnp 4444',
     'timeout 30',
+    'nohup nc -lvnp 4444',
+    'nohup nmap -sV 10.0.0.1',
+    'graftcp --socks5 127.0.0.1:1080 -n nc 10.0.0.1 4444',
+    'graftcp --enable-debug-log -- nc 10.0.0.1 4444',
+    'graftcp -u operator ssh root@10.0.0.1',
+    'watch -n 5 ss -tlnp',
+    'fzf',
     'netcat -lvnp 4444',
     'tmux new -s recon',
     'man nmap'
