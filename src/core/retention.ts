@@ -388,6 +388,31 @@ function pinnedFiles(scopeTargets: string[]): Set<string> {
 // the chain keeps verifying and the file reads back as "content no longer on
 // disk" rather than as evidence that was silently erased.
 
+/** Every ended terminal session that names a recording: its target and the
+ *  basenames of the recording and its segments. The one query both the
+ *  scope pin and the large-file cleanup (which needs "has ended") read. */
+function castSessionRows(db: ReturnType<typeof getDB>): Array<{ target: string | null; files: string[] }> {
+  let rows: Array<{ target_id: string | null; p: string | null; parts: string | null }>
+  try {
+    rows = db.prepare(
+      `SELECT target_id, json_extract(data,'$.castPath') AS p, json_extract(data,'$.castSegments') AS parts FROM events
+         WHERE agent_type = 'shell'
+           AND subtype = 'session_end'
+           AND json_extract(data,'$.castPath') IS NOT NULL`
+    ).all() as typeof rows
+  } catch { return [] }
+  return rows.map((row) => {
+    const files: string[] = []
+    if (row.p) files.push(path.basename(row.p))
+    if (typeof row.parts === 'string') {
+      for (const part of JSON.parse(row.parts) as Array<{ path?: unknown }>) {
+        if (typeof part.path === 'string') files.push(path.basename(part.path))
+      }
+    }
+    return { target: row.target_id, files }
+  })
+}
+
 /** Basenames of cast/screenshot files pinned by an in-scope reference. A file
  *  is pinned if ANY event that points at it carries an in-scope target. Empty
  *  scope pins nothing (no declared scope → no "in-scope" to protect), and
@@ -401,12 +426,14 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
   // Casts and screenshots live only in the chained `events` table (the
   // shell/screenshot agents write there), so — unlike bodies — no
   // events_logged pass is needed.
-  const query = kind === 'cast'
-    ? `SELECT target_id, json_extract(data,'$.castPath') AS p, NULL AS fn, json_extract(data,'$.castSegments') AS parts FROM events
-         WHERE agent_type = 'shell'
-           AND subtype = 'session_end'
-           AND json_extract(data,'$.castPath') IS NOT NULL`
-    : `SELECT target_id,
+  if (kind === 'cast') {
+    for (const row of castSessionRows(db)) {
+      if (!row.target || !scopeTargets.some((p) => matchPattern(row.target!, p))) continue
+      for (const file of row.files) pinned.add(file)
+    }
+    return pinned
+  }
+  const query = `SELECT target_id,
               json_extract(data,'$.filePath') AS p,
               json_extract(data,'$.filename') AS fn FROM events
          WHERE agent_type = 'screenshot'
@@ -419,11 +446,6 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
     if (!scopeTargets.some((p) => matchPattern(target, p))) continue
     const p = row.p as string | null
     if (p) pinned.add(path.basename(p))
-    if (kind === 'cast' && typeof row.parts === 'string') {
-      for (const part of JSON.parse(row.parts) as Array<{ path?: unknown }>) {
-        if (typeof part.path === 'string') pinned.add(path.basename(part.path))
-      }
-    }
     const fn = row.fn as string | null
     if (fn) pinned.add(path.basename(fn))
   }
@@ -560,24 +582,9 @@ function scanSidecars(projectDir: string): Array<{ kind: SidecarKind; file: stri
 /** Basenames of recordings whose session has ended. A cast without its
  *  session_end is still being written, or was cut off; neither is cleaned. */
 function endedCasts(): Set<string> {
-  const ended = new Set<string>()
   let db: ReturnType<typeof getDB>
-  try { db = getDB() } catch { return ended }
-  try {
-    const rows = db.prepare(
-      `SELECT json_extract(data,'$.castPath') AS p, json_extract(data,'$.castSegments') AS parts FROM events
-         WHERE agent_type = 'shell' AND subtype = 'session_end' AND json_extract(data,'$.castPath') IS NOT NULL`
-    ).all() as Array<{ p: string | null; parts: string | null }>
-    for (const row of rows) {
-      if (row.p) ended.add(path.basename(row.p))
-      if (typeof row.parts === 'string') {
-        for (const part of JSON.parse(row.parts) as Array<{ path?: unknown }>) {
-          if (typeof part.path === 'string') ended.add(path.basename(part.path))
-        }
-      }
-    }
-  } catch { /* an older DB without the shape: nothing counts as ended */ }
-  return ended
+  try { db = getDB() } catch { return new Set() }
+  return new Set(castSessionRows(db).flatMap((row) => row.files))
 }
 
 function largeCandidates(

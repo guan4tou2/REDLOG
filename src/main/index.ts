@@ -1933,16 +1933,24 @@ app.whenReady().then(() => {
   // confirmed deleting what they were shown, not whatever has arrived since.
   // A4: where the open project's disk goes, and the operator's cleanup of the
   // large sidecars no in-scope event points at. `upTo` is the newest write
-  // time the page showed, as with the spool below.
+  // time the page showed, as with the spool below. The scope is the one
+  // applied to the open project, not a fresh read of the file; with none
+  // applied there is nothing to pin against, so both answer nothing.
+  const appliedScope = (): { targets: string[]; identity: { engagementId: string; operatorId: string } } | null => {
+    const open = projectRuntime.current()
+    const applied = configApplier.applied()
+    if (!open || !applied || applied.generation !== open.generation) return null
+    return { targets: applied.input.config.scope?.targets ?? [], identity: { engagementId: open.engagementId, operatorId: open.operatorId } }
+  }
   ipcMain.handle('storage:breakdown', () => {
-    if (!projectRuntime.project()) return null
-    return storageBreakdown(loadConfig(getProjectDir()).scope?.targets ?? [])
+    const scope = appliedScope()
+    return scope ? storageBreakdown(scope.targets) : null
   })
   ipcMain.handle('storage:cleanLarge', (_e, upTo: unknown) => {
     const none = { removed: 0, freedBytes: 0, failed: 0 }
-    if (!projectRuntime.project() || typeof upTo !== 'number' || !Number.isFinite(upTo)) return none
-    const config = loadConfig(getProjectDir())
-    return cleanLargeSidecars(config.scope?.targets ?? [], upTo, { engagementId: config.engagement.id, operatorId: config.operator.id })
+    const scope = appliedScope()
+    if (!scope || typeof upTo !== 'number' || !Number.isFinite(upTo)) return none
+    return cleanLargeSidecars(scope.targets, upTo, scope.identity)
   })
   ipcMain.handle('capture:clearUnattributedSpool', (_e, upTo: unknown) => {
     if (typeof upTo !== 'number' || !Number.isFinite(upTo)) return { removed: 0, failed: 0 }
