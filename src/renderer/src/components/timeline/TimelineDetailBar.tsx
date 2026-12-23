@@ -77,7 +77,7 @@ export function TimelineDetailBar({
   const title = titleWithoutExit(titleOf(event), exit)
   const facts: JSX.Element[] = []
   if (typeof exit === 'number') {
-    facts.push(<span key="exit">{t('timeline.detail.exit')} <span data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={exit === 0 ? '' : 'text-amber-400'}>{exit}</span></span>)
+    facts.push(<span key="exit">{t('timeline.detail.exit')} <span data-testid="detail-exit" title={exitSignalHint(exit, t, event.data?.shell)} className={exit === 0 ? '' : 'text-redlog-warn'}>{exit}</span></span>)
   }
   if (typeof duration === 'number') facts.push(<span key="dur">{t('timeline.detail.duration')} {duration} s</span>)
   if (typeof pid === 'number') facts.push(<span key="pid">PID: {pid}</span>)

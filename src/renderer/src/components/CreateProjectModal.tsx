@@ -205,7 +205,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
               placeholder={t('project.placeholder')}
               className={`mt-1.5 block w-full rounded-lg border border-redlog-border bg-redlog-bg px-3.5 py-2 font-mono text-xs text-redlog-text ${FIELD_FOCUS_RING}`} />
           </label>
-          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-red-300">{t('project.nameRequired')}</p>}
+          {nameMissing && <p id={`${titleId}-name-error`} role="alert" data-testid="create-project-name-missing" className="-mt-3 text-xs text-redlog-danger">{t('project.nameRequired')}</p>}
 
           {root && <LocalPath path={root} t={t} testId="create-project-root" />}
 
@@ -239,10 +239,10 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
                 <ListField label={t('project.excludeLabel')} items={excludes} onChange={setExcludes} placeholder={t('settings.excludePlaceholder')} parse={parseScopeInput}
                   draft={excludeDraft} onDraftChange={(d) => { setExcludeDraft(d); setResidualProse(0); setResidualInvalid([]) }} proseReportedByOwner={residualProse > 0} />
                 {residualProse > 0 && (
-                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-red-300">{t('project.residualProse', { count: residualProse })}</p>
+                  <p role="alert" data-testid="create-project-residual-prose" className="text-xs text-redlog-danger">{t('project.residualProse', { count: residualProse })}</p>
                 )}
                 {residualInvalid.length > 0 && (
-                  <p role="alert" data-testid="create-project-residual" className="text-xs text-red-300">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
+                  <p role="alert" data-testid="create-project-residual" className="text-xs text-redlog-danger">{t('project.residualInvalid', { entries: residualInvalid.join(' ') })}</p>
                 )}
                 <div className="border-t border-redlog-border-subtle pt-2">
                   <div className="relative my-2 flex items-center justify-center">
@@ -264,12 +264,12 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
                       )}
                     </div>
                   )}
-                  {failureText && <p role="alert" data-testid="profile-error" className="mt-2 text-xs text-red-300">{failureText}</p>}
+                  {failureText && <p role="alert" data-testid="profile-error" className="mt-2 text-xs text-redlog-danger">{failureText}</p>}
                 </div>
               </div>
             )}
           </div>
-          {createError && <p role="alert" className="text-xs text-red-300">{createError}</p>}
+          {createError && <p role="alert" className="text-xs text-redlog-danger">{createError}</p>}
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-3 border-t border-redlog-border-subtle bg-redlog-elevated/40 px-6 py-3.5">

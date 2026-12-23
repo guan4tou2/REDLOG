@@ -123,18 +123,16 @@ describe('UIUX §21 · source rules', () => {
   })
 
   it('uses the neutral selected chip style on the audited filters (§4)', () => {
-    const audited = [
-      ['FilterBar', /filter\.inScopeOnly|filter\.tier === 'chained'|filter\.hidePersonal|\bactive/],
-      ['ScreenshotsView', /triggerFilter === chip\.id/],
-      ['LootPanel', /typeFilter === chip\.id/]
-    ] as const
-
-    for (const [component, condition] of audited) {
+    // The filters draw their chips with the one FilterChip (#154), and that
+    // chip's selected branch is SELECTED_CHIP. A chip written by hand again
+    // would bring its own selected colour with it.
+    for (const component of ['FilterBar', 'ScreenshotsView', 'LootPanel', 'HttpHistoryPanel']) {
       const { src } = RENDERER.find(({ f }) => f.endsWith(`/${component}.tsx`))!
-      const branches = [...src.matchAll(new RegExp(`\\$\\{\\s*(${condition.source})\\s*\\?\\s*([^\\n:]+?)\\s*:`, 'g'))]
-      expect(branches.map(([, , selected]) => selected.trim()), component)
-        .toEqual(Array<string>(component === 'FilterBar' ? 4 : 1).fill('SELECTED_CHIP'))
+      expect(src, component).toMatch(/<FilterChip\b/)
+      expect(src, component).not.toMatch(/SELECTED_CHIP/)
     }
+    const chip = RENDERER.find(({ f }) => f.endsWith('/FilterChip.tsx'))!.src
+    expect(chip).toMatch(/pressed \? SELECTED_CHIP :/)
 
     const { src } = RENDERER.find(({ f }) => f.endsWith('/Button.tsx'))!
     const style = src.match(/SELECTED_CHIP = '([^']+)'/)?.[1] ?? ''

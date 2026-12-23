@@ -3,6 +3,7 @@ import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { EvidenceVerify } from './EvidenceVerify'
+import { TabBar, TabCount } from './TabBar'
 
 export type EvidencePage = 'evidence' | 'screenshots' | 'loot'
 const PAGES: EvidencePage[] = ['evidence', 'screenshots', 'loot']
@@ -44,22 +45,13 @@ export function EvidenceHeader({ page, onNavigate }: {
     {/* The heading and the verification line share one row; the block's
         disclosure, when open, sits between it and the tabs. */}
     <EvidenceVerify standing={page === 'evidence'} heading={<h1 className="shrink-0 text-lg font-semibold text-redlog-text">{t('sidebar.evidence')}</h1>} />
-    <div role="tablist" aria-label={t('sidebar.evidence')} className="flex gap-4 border-b border-redlog-border">
-      {PAGES.map((id, index) => {
+    <TabBar label={t('sidebar.evidence')} idPrefix="evidence-tab" viewButtons className="border-b border-redlog-border"
+      selected={page} onSelect={onNavigate}
+      tabs={PAGES.map((id) => {
         const count = counts[id]
-        const selected = page === id
-        return <button key={id} type="button" role="tab" data-view-btn={id} aria-selected={selected} tabIndex={selected ? 0 : -1}
-          onClick={() => onNavigate(id)}
-          onKeyDown={(e) => {
-            const next = e.key === 'ArrowRight' ? PAGES[(index + 1) % PAGES.length] : e.key === 'ArrowLeft' ? PAGES[(index + PAGES.length - 1) % PAGES.length] : undefined
-            if (next) { e.preventDefault(); onNavigate(next); document.querySelector<HTMLButtonElement>(`button[role="tab"][data-view-btn="${next}"]`)?.focus() }
-          }}
-          className={`px-1 py-2 text-sm border-b-2 ${selected ? 'border-redlog-accent text-redlog-text' : 'border-transparent text-redlog-text-dim hover:text-redlog-text'}`}>
-          {t(TAB_LABEL[id])}
-          {typeof count === 'number' && <span data-testid={`tab-count-${id}`} className={`ml-1.5 font-mono text-xs tabular-nums ${selected ? 'text-redlog-accent' : 'text-redlog-text-faint'}`}>{count}</span>}
-        </button>
-      })}
-    </div>
+        return { id, label: t(TAB_LABEL[id]),
+          trailing: typeof count === 'number' ? (selected: boolean) => <TabCount testId={`tab-count-${id}`} value={count} selected={selected} /> : undefined }
+      })} />
   </div>
     {/* The page below keeps a scrollbar gutter; this keeps the same one. */}
     <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />

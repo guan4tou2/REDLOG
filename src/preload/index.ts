@@ -1,12 +1,13 @@
-/// <reference path="../renderer/src/env.d.ts" />
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RedLogEvent } from '../core/db/events'
 import type { ArtifactAddResponse } from '../core/artifacts'
 import type { EventNote } from '../core/db/event-notes'
 import type { HudPrefs } from '../core/hud-prefs'
+import type { ExportRequest } from '../core/export-plan'
+import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 
 // Single source of truth: the bridge is typed against the RedLogAPI contract
-// declared in the renderer's env.d.ts. Before this, env.d.ts was a hand-copied
+// in ./api-contract. Before this, the renderer's env.d.ts was a hand-copied
 // mirror of this object and drifted (a method added here but not there, or a
 // signature that disagreed, went unnoticed — the renderer just saw `any`).
 // Now `tsc` checks this literal against the contract, so the two cannot

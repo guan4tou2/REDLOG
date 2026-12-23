@@ -157,6 +157,8 @@
 
 ▲ **2026-12-23（#129）**：上一條的「剩一處」是腳本看漏的結果，不是程式的狀態。腳本原本用一條 lazy regex 抓標籤，遇到第一個 `>` 就停，所以 `onClick={() => …}` 寫在 `className` 前面的元素會在讀到 class 之前被截斷，永遠不會被回報。改成會跳過大括號、字串與樣板字面值的掃描後（`test/audit-ui-scanner.test.ts`），同一份程式的數字是：手寫按鈕 63、無框的可點元素 8、自訂高度或 focus ring 的輸入框 29，分布在 44 個檔案；狀態列是 5 個手寫按鈕，不是 1 個。這些還沒有逐一分類（篩選 chip、狀態列項目、列內動作是不同的形狀），所以腳本仍然是報告，不是 gate。
 
+▲ **2026-12-23（#154）**：篩選 chip、頁籤列、頁內搜尋框各收斂為一份實作：`FilterChip`（永遠 1px 邊框與 `aria-pressed`，選取態 `SELECTED_CHIP`）、`TabBar`（標籤與上方標題同一條左緣，←/→/Home/End）、`SearchInput`（`elevated` 底、一般邊框、accent 外環、放大鏡圖示；compact 28px、normal 34px）。HTTP 歷史、戰利品、截圖、篩選列、證據／目標與範圍／活動的頁籤改用它們；三個檔案與 `Button.tsx` 一樣列在 `scripts/audit-ui.mjs` 的 `OWNS_THE_SYSTEM`。HTTP 歷史工具列拆為兩列：頁首（`h1` 與載入狀態）與篩選帶（chip、主機、文字篩選）。
+
 ## 5. UX 原則
 
 1. 一屏只回答一個問題——每畫面選一個主問題給最大字級，其餘降為單行摘要
@@ -661,6 +663,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
 ### 25.7 色彩收斂
 
 - 只用 §1 的 token（`danger`、`warn`、`safe`、`redlog-cyan`、`--lane`）；Tailwind 原色（red/amber/emerald/blue/indigo/purple/orange）屬待收斂的既存債，新程式碼不得新增。連結與資訊狀態用 `redlog-cyan`。
+  ▲ **2026-12-23（#154）**：renderer 的 red／amber／yellow／orange／emerald／green 狀態色改為 `redlog-danger`／`redlog-warn`／`redlog-safe`（12% 底色一律寫 `/12`）；錯誤文字從品牌紅（原 `red-400` 即 `accent`）改為危險紅，危險底色上的內文用 `redlog-text`；對焦外框與輸入框 focus 邊框改為 `accent`。狀態列（`StatusBar.tsx`）與 HUD（UX-007）不在這次範圍。終端機與回放器的畫布底色改為 `TERMINAL_BACKGROUND`（= `--color-redlog-bg`），字型在 Nerd Font 之後先用內建的 JetBrains Mono。
 - **分類不上色**：事件類型、書籤標籤、HTTP 方法一律 dim——每個分類一個顏色，等於真的出事時顏色什麼都不代表。DELETE 不是紅色，那是目標的動詞，不是 RedLog 的警告。
 - **狀態只留例外的顏色**：HTTP 2xx／3xx dim，4xx 與 5xx 都是 `warn`（擁有者 2026-11-30 裁定：狀態碼是數字，§1 的狀態表與 §21 規則 6 規定數字不用 `danger`；`test/http-history-host-column.test.tsx` 守住兩者同色）。篩選 chip 選取態用 elevated + 1px 邊框。
 
@@ -714,7 +717,7 @@ app 自己要發現機器變了：視窗重新取得焦點時重探環境（`hoo
   - `send()` 只吃一個 payload，但 `overlay:passThrough` 送的是 `(on, opacity)`，第二個被靜默丟掉——HUD 從來收不到設定的穿透透明度
   - `ErrorBoundary` 呼叫的是 `window.redlog.openExternal`，而它其實在 `app` 底下；樂觀鏈把它吞掉，所以〈開啟 GitHub issue〉按鈕一直沒有作用
   - 另外還有一個是我自己在 8a 留下的：範圍重算排程器比較的是 `activeProject` **物件**而型別寫 string，專案改名會產生新物件，排隊中的重算會被當成換專案而靜默丟棄
-- **未修，已記錄**：`env.d.ts` 仍是手抄的 preload 鏡像。真正的修法是讓它推導自 preload（`typeof api`），這樣漂移不可能發生；但那會把 `env.d.ts` 從 global script 變成 module，連帶影響每個裸用 `ProjectMeta` / `HookInfo` 等全域型別的檔案，屬於另一次重構
+- ✓ **已修**（2026-12-23，#132）bridge 契約搬到 module `src/preload/api-contract.ts`，main、preload、renderer 都以 `import type` 取用；`env.d.ts` 只剩 `Window.redlog` 指向它。preload 以 `const api: RedLogAPI` 建 bridge，tsc 雙向檢查兩邊的方法與簽章。沒有改成 `typeof api` 推導：preload 的 172 個 `ipcRenderer.invoke` 只有 68 個帶型別，推導會讓其餘回傳變成 `Promise<any>`。搬移同時揭露舊 `.d.ts` 因 `skipLibCheck` 從未被檢查：`overlay.setPassThrough` 重複宣告、`HookInfo` 未定義而解析為 `any`，兩者已修。仍未檢查的一段是 main 的 `ipcMain.handle` 回傳值對契約
 - **未修，已記錄**：`docs/archive/SPEC-SCOPE-AWARE-LIFECYCLE.md` 的狀態宣告曾說 Part A/B/C 全部出貨，點名的模組一個都不存在（2026-09-04 已改寫該段為實際狀況；規格本身仍待實作）
 
 ---

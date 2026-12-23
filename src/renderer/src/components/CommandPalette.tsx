@@ -22,6 +22,8 @@ import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import type { TimelineFilterRequest } from './Timeline'
+import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // ⌘K — the jumper.
 //
@@ -422,12 +424,12 @@ export function CommandPalette({
 
         <div id="palette-listbox" role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto py-1">
           {shownSearchState === 'failed' && (
-            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-red-300 text-center">
+            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-redlog-danger text-center">
               {t('palette.searchFailed')}
             </p>
           )}
           {shownSearchState === 'unparsable' && (
-            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-amber-300 text-center">
+            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-redlog-warn text-center">
               {t('palette.searchUnparsable')}
             </p>
           )}

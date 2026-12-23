@@ -38,10 +38,16 @@ import { commandCaptureBlockers, missingDependencies, shellLabel } from '../lib/
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
 import { ChevronRight } from 'lucide-react'
+import { settingsTarget } from '../lib/navigation'
 import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
+import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
 
 const TerminalView = lazy(() => import('./TerminalView'))
+
+/** The progress strip reaches the scroller's edges and sticks at its top edge,
+ *  over the page padding, so nothing scrolls past above it. */
+const PROGRESS_BLEED = { top: 'calc(var(--pad) * -1)', marginInline: 'calc(var(--pad) * -1)', marginTop: 'calc(var(--pad) * -1)' } as const
 
 /** How long to wait after the operator starts typing before admitting that
  *  nothing is arriving — used only once preflight has found every dependency,
@@ -229,6 +235,16 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     <>
     {preparation}
     <div hidden={preparing} className="h-full p-pad overflow-auto"><div className={`${PAGE_BODY} flex flex-col gap-gap`}>
+      {/* The built-in terminal opens below both steps and is scrolled to, which
+          took the two verification states out of view while the operator
+          typed the command meant to light one of them (#135). This keeps both
+          at the top for as long as the terminal is open. */}
+      {showBuiltin && (
+        <div data-testid="first-run-progress" role="status" style={PROGRESS_BLEED} className="sticky z-10 flex flex-wrap gap-x-6 gap-y-1 border-b border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs">
+          <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
+          <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={httpVerified ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{httpVerified ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
+        </div>
+      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h1>
@@ -354,6 +370,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                     <p className="flex flex-wrap items-center gap-1.5 font-medium text-redlog-text">{t('firstRun.paths.external')}
                       <span className="rounded border border-redlog-border bg-redlog-elevated px-1.5 font-mono text-xs text-redlog-text-dim">{t('firstRun.paths.externalTag')}</span></p>
                     <p className="text-redlog-text-dim">{t(preflight?.platform === 'win32' ? 'firstRun.paths.externalWhyWindows' : 'firstRun.paths.externalWhy')}</p>
+                    {/* The coverage boundary an operator finds out about after
+                        the engagement otherwise (#135). */}
+                    <p data-testid="first-run-remote-boundary" className="text-redlog-text-faint">{t('firstRun.paths.remoteBoundary')}</p>
                     <div className="flex flex-wrap gap-2">
                       {hostTarget && (
                         <Button
@@ -378,6 +397,13 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
               </section>
             </div>
             {!preparingFor('web') && <HttpCaptureStep onVerified={onHttpVerified} onPrepare={() => openPreparation('web')} paused={recordingOn === false} />}
+            {/* An AI agent operator's way in, on the first screen rather than
+                inside the collapsed list of sources below (#135). Not a core
+                step: nothing waits on it. */}
+            <section data-testid="first-run-ai" className="flex flex-wrap items-center justify-between gap-2 bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs shadow-card">
+              <p className="font-semibold text-redlog-text">{t('firstRun.ai.title')}</p>
+              <Button level="secondary" size="compact" data-testid="first-run-ai-connect" onClick={() => onNavigate(settingsTarget('agents'))}>{t('firstRun.ai.connect')}</Button>
+            </section>
             {/* After both steps: in one column, rows between 01 and 02 split the setup in two. */}
             {rows.length > 0 && (
               <div data-testid="first-run-recent">

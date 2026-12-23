@@ -72,6 +72,8 @@ import {
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
 import type { MarkEventAnchor } from '../lib/markAnchor'
+import type { ExportRequest } from '../../../core/export-plan'
+import type { RedLogEvent } from '../../../core/db/events'
 
 const MIN_LANE_H = 36
 // A dot is 9px. A lane taller than this is empty space either side of it, and
@@ -2042,9 +2044,9 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return (
       <div className="flex items-center justify-center h-full">
         <div data-testid="timeline-load-failed" role="alert" className="flex flex-col items-center gap-2 text-center px-8 max-w-md">
-          <p className="text-sm text-red-300">{t('timeline.loadFailed')}</p>
+          <p className="text-sm text-redlog-danger">{t('timeline.loadFailed')}</p>
           <p className="text-xs text-redlog-text-faint font-mono break-all">{loadError}</p>
-          <button onClick={() => loadFirstPage()} className="text-xs text-red-300 underline hover:text-red-200">
+          <button onClick={() => loadFirstPage()} className="text-xs text-redlog-danger underline hover:text-redlog-text">
             {t('common.retry')}
           </button>
         </div>
@@ -2733,7 +2735,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                   const x0 = toX(displayTs(brokenEvt))
                   return (
                     <div
-                      className="absolute top-0 bg-red-500/5 border-l border-red-500/30 pointer-events-none"
+                      className="absolute top-0 bg-redlog-danger/5 border-l border-redlog-danger/30 pointer-events-none"
                       style={{ left: x0, width: Math.max(0, TRACK_W - x0), height: totalH }}
                     />
                   )
@@ -2938,7 +2940,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                           rest surface in the tooltip and in the detail panel. */}
                       {single && badges && badges.length > 0 && (
                         <span
-                          className="absolute -top-0.5 -right-0.5 rounded-full bg-redlog-bg/95 border border-amber-500/60 text-xs leading-none flex items-center justify-center pointer-events-none"
+                          className="absolute -top-0.5 -right-0.5 rounded-full bg-redlog-bg/95 border border-redlog-warn/60 text-xs leading-none flex items-center justify-center pointer-events-none"
                           style={{ width: 12, height: 12 }}
                         >
                           {badges[0].icon}
@@ -3113,7 +3115,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           {/* 4px hit strip on the edge the pane grows from. */}
           <div
             data-testid="timeline-detail-resize"
-            className={`shrink-0 bg-redlog-elevated/50 hover:bg-red-500/40 transition-colors relative ${
+            className={`shrink-0 bg-redlog-elevated/50 hover:bg-redlog-accent/40 transition-colors relative ${
               layout === 'bottom' ? 'h-1 cursor-row-resize' : 'w-1 cursor-col-resize'
             }`}
             title={t('timeline.resizeDetailPanel')}
