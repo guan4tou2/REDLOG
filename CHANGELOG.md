@@ -5,6 +5,10 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The status bar says nothing about a scope that is fine.** With rules set
+  and nothing out of scope, the scope chip is gone; it returns for an
+  observation, a read that failed or a scope that is not set. Its state colours
+  and the IP and recording states use the app's safe, warn and danger tokens.
 - **A hidden or minimised RedLog window stops its display timers.** Counters
   that redraw every second and status reads that feed a card ran whether or
   not anyone could see the window, and RedLog spends most of an engagement
