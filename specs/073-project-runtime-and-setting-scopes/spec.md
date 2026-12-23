@@ -41,6 +41,8 @@
 | B6 | 擴充功能的設定進兩層檔案、以擴充功能 id 為命名空間：`machine.yaml` 的 `extensions.<id>.config.<key>`、專案 `config.yaml` 的 `extensions.<id>.<key>`；設定登記表（FR-011）以擴充功能 manifest 動態登記這些鍵，每鍵恰好一個 scope；未知鍵保留（FR-023）。`httpCapture.port`／`listenHost` 移入受管代理擴充功能的設定（Spec 076 T057） | Spec 076 K 段 |
 | B7 | **operator 只在機器層**（2026-11-13 晚間，DECISIONS §9 對 Q4 的答覆，與建議不同）：`operator.id`、`operator.name` 歸屬機器、**不可**在專案覆寫；專案 `config.yaml` 中的 `operator`（既有的值、建立卡片或匯入的設定檔帶來的值）一律不讀、不顯示、不視為錯誤，下一次存檔時不再寫出。設定頁不再有「此專案覆寫」的 operator，也沒有「只套用到此專案」。舊格式規則中 operator 的例外（FR-016）與給舊版 app 的 operator 鏡像（FR-019、plan D6）一併取消（plan D12） | 擁有者裁定：專案不可以覆寫 operator | FR-016、FR-019、FR-01D；US4；plan D5、D6、D12 與歸屬表；tasks T04A、T04B；071 FR-009 的註記 |
 
+> **現況（2026-12-22，#138 S1）**：B1 寫的 `packs.<id>`、`packMembers` 已不是專案設定的鍵。四個選用來源各有一個專案層開關 `optionalCapture.<source>`；舊鍵在讀入時換算一次（[Spec 035](../035-capture-packs/spec.md) 開頭的註記）。本規格實作 B1 時，遷移的初值取自 `optionalCapture`。
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **`ProjectSession` 吸收 `ProjectRuntime`**：一個開著的專案只有一個擁有者物件。`ProjectContext`（generation + signal）保留為交給非同步工作的「session token」型別，不再另有 `ProjectRuntime` 實例（plan D1）。

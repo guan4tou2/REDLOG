@@ -165,7 +165,7 @@ export function withCaptureSeen(plugins: PluginView[], sources: readonly PluginC
 export const needsAttention = (p: PluginView): boolean => attentionIssues(p).length > 0
 
 /** Where a plugin comes from, as the list names it. An official integration is
- *  one RedLog installs and updates (Spec 066); a bundled pack ships inside the
+ *  one RedLog installs and updates (Spec 066); a bundled plugin ships inside the
  *  app; everything else was placed in the plugins folder by the operator. */
 export type PluginKind = 'official' | 'builtin' | 'user'
 export const pluginKind = (p: PluginView): PluginKind => p.official ? 'official' : p.source === 'bundled' ? 'builtin' : 'user'
@@ -201,7 +201,7 @@ export function cannotBeTrusted(p: PluginView): boolean {
 }
 
 /** Everything the search box may match against. `describe` applies the
- *  translated line for builtin packs, so a Chinese search hits them too. */
+ *  translated line for builtin plugins, so a Chinese search hits them too. */
 export function pluginSearchText(p: PluginView, describe: (p: PluginView) => string): string {
   return [
     p.name, p.id, p.author, p.version, p.tier, describe(p),

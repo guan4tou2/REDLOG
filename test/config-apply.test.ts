@@ -6,6 +6,7 @@ import {
   type ConfigApplyInput, type ConfigApplyStep
 } from '../src/core/config-apply-plan'
 import { createConfigApplier, type ConfigApplyDeps, type ConfigApplier } from '../src/main/config-apply'
+import { diffSecurityConfig } from '../src/main/config-audit'
 import type { ProjectContext } from '../src/core/project-runtime'
 import type { LoadedPlugin } from '../src/core/plugins/types'
 
@@ -14,7 +15,7 @@ import type { LoadedPlugin } from '../src/core/plugins/types'
 // Recorded from src/main/index.ts at a087c16c, BEFORE the apply path existed:
 // the config-applying calls of `startProjectResources` (up to configureApi)
 // and of `saveProjectConfig`, in source order, applyCapturePacks expanded in
-// place. `hook:*` marks where the open did its own work in between
+// place (its four calls are the four source switches now). `hook:*` marks where the open did its own work in between
 // (invalidateObservationCount…, setTailerContributionSink + initPlugins,
 // configureTerminalProxy + setCastProbe, sweepRetention … startOpsecMonitor).
 // The save list began with applyOperatorChange and saveConfig, which stay in
@@ -54,10 +55,9 @@ const cfg = (mut?: (c: RedLogConfig) => void): RedLogConfig => {
 const input = (config: RedLogConfig, scopeInForce: string[] = config.scope.targets): ConfigApplyInput => ({ config, scopeInForce })
 const steps = (plan: ReturnType<typeof planConfigApply>): string[] => plan.entries.map((e) => ('step' in e ? e.step : `hook:${e.hook}`))
 
-const ACTIVE_PACK_PLUGINS = [
-  { manifest: { id: 'pack-host-monitors' }, source: 'bundled', status: 'active' },
-  { manifest: { id: 'pack-windows-output' }, source: 'bundled', status: 'active' }
-] as unknown as LoadedPlugin[]
+// No plugin stands in front of an optional source (#138 S1): every test here
+// runs with none loaded.
+const NO_PLUGINS: LoadedPlugin[] = []
 
 function harness(): { deps: ConfigApplyDeps; log: string[]; args: Array<[string, unknown]>; current: Set<number>; ctx: (generation: number) => ProjectContext } {
   const log: string[] = []
@@ -101,7 +101,7 @@ function harness(): { deps: ConfigApplyDeps; log: string[]; args: Array<[string,
     lootDetector: {},
     scopeDispatch: () => {},
     hookExcludedPaths: () => [],
-    listPlugins: () => ACTIVE_PACK_PLUGINS,
+    listPlugins: () => NO_PLUGINS,
     agentCatalog: () => ({ catalog: [], modulePath: () => undefined }),
     homedir: () => '/home/op'
   }
@@ -129,9 +129,10 @@ describe('config apply plan: the dependency map', () => {
     ['connection monitor poll', (c) => { c.connectionMonitor = { pollMs: 5000 } }, ['connectionMonitorOptions']],
     ['process monitor ignore list', (c) => { c.processMonitor = { pollMs: 500, ignoreCommands: ['ls'] } }, ['processMonitorOptions']],
     ['file watcher paths', (c) => { c.fileWatcher = { watchPaths: ['/w'], ignorePatterns: [] } }, ['fileWatcherOptions']],
-    ['the host monitors pack', (c) => { c.packs!.hostMonitors = true }, ['packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor']],
-    ['one pack member', (c) => { c.packMembers = { processMonitor: false } }, ['packProcessMonitor']],
-    ['the Windows output pack', (c) => { c.packs!.windowsOutput = true }, ['packPowershellTranscript']],
+    ['the file watcher switch', (c) => { c.optionalCapture!.fileWatcher = true }, ['fileWatcherSwitch']],
+    ['the connection monitor switch', (c) => { c.optionalCapture!.connectionMonitor = true }, ['connectionMonitorSwitch']],
+    ['the process monitor switch', (c) => { c.optionalCapture!.processMonitor = true }, ['processMonitorSwitch']],
+    ['the PowerShell transcript switch', (c) => { c.optionalCapture!.powershellTranscript = true }, ['powershellTranscriptSwitch']],
     ['an AI source', (c) => { c.agentTailer = { sources: { 'claude-code': { enabled: true } } } }, ['agentTailer']],
     ['agent thinking blocks', (c) => { c.agentTailer = { emitThinking: true } }, ['agentTailer']],
     ['the proxy port', (c) => { c.httpCapture.port = 7000 }, ['managedProxy']],
@@ -197,8 +198,9 @@ describe('config apply plan: the dependency map', () => {
   })
 
   it('plugins and hook exclusions plan what the diff cannot see, and only that', () => {
-    expect(steps(planConfigApply(input(cfg()), input(cfg()), 'plugins-changed'))).toEqual(
-      ['packFileWatcher', 'packConnectionMonitor', 'packProcessMonitor', 'packPowershellTranscript', 'agentTailer'])
+    // A plugin change reaches the AI sources and nothing else: the optional
+    // sources are built in, and no plugin starts or stops one.
+    expect(steps(planConfigApply(input(cfg()), input(cfg()), 'plugins-changed'))).toEqual(['agentTailer'])
     expect(steps(planConfigApply(input(cfg()), input(cfg()), 'hook-config'))).toEqual(['agentTailer'])
   })
 
@@ -299,15 +301,60 @@ describe('config apply: one path for every entry point', () => {
     expect(records()[1]).toEqual({ subtype: 'opsec_airgap', enabled: false, description: 'Air-gap OFF' })
   })
 
-  it('turning the host monitors pack on reconfigures its three members and nothing else', () => {
-    const before = cfg()
-    openWith(before)
-    h.log.length = 0
-    h.args.length = 0
-    save(before, cfg((c) => { c.packs!.hostMonitors = true }))
-    expect(h.log.filter((c) => CAPTURE_CALLS.has(c)).sort()).toEqual(
-      ['configureConnectionMonitor', 'configureFileWatcher', 'configureProcessMonitor'])
-    expect(h.args.find(([n]) => n === 'configureProcessMonitor')?.[1]).toEqual({ enabled: true })
+  // One switch starts and stops exactly one source (#138 S1).
+  const SWITCHES = [
+    ['fileWatcher', 'configureFileWatcher'],
+    ['connectionMonitor', 'configureConnectionMonitor'],
+    ['processMonitor', 'configureProcessMonitor'],
+    ['powershellTranscript', 'configurePowershellTranscript']
+  ] as const
+  for (const [source, call] of SWITCHES) {
+    it(`the ${source} switch starts that source and no other, then stops it`, () => {
+      const off = cfg()
+      const on = cfg((c) => { c.optionalCapture![source] = true })
+      openWith(off)
+      h.log.length = 0
+      h.args.length = 0
+      save(off, on)
+      expect(h.args.filter(([n]) => CAPTURE_CALLS.has(n))).toEqual([[call, { enabled: true }]])
+      h.args.length = 0
+      save(on, off)
+      expect(h.args.filter(([n]) => CAPTURE_CALLS.has(n))).toEqual([[call, { enabled: false }]])
+    })
+  }
+
+  it('a switch change is handed to the audit row as that switch, from the file as it was', () => {
+    // main's logConfigDiff writes `diffSecurityConfig(prev, next)` as the
+    // `config_changed` row; this is what it is given on a save.
+    const rows: Array<Record<string, unknown>> = []
+    h.deps.logConfigDiff = (prev, next) => { rows.push(diffSecurityConfig(prev, next)); return 'audit-row' }
+    const off = cfg()
+    const on = cfg((c) => { c.optionalCapture!.connectionMonitor = true })
+    openWith(off)
+    save(off, on)
+    save(on, off)
+    expect(rows).toEqual([
+      { 'optionalCapture.connectionMonitor': { from: false, to: true } },
+      { 'optionalCapture.connectionMonitor': { from: true, to: false } }
+    ])
+  })
+
+  it('opens with every optional source off unless its own switch is on', () => {
+    const enabledAtOpen = (c: RedLogConfig): Record<string, unknown> => {
+      h.args.length = 0
+      openWith(c)
+      return Object.fromEntries(SWITCHES.map(([source, call]) =>
+        [source, h.args.filter(([n, a]) => n === call && typeof (a as { enabled?: unknown })?.enabled === 'boolean').map(([, a]) => (a as { enabled: boolean }).enabled)]))
+    }
+    expect(enabledAtOpen(cfg())).toEqual({ fileWatcher: [false], connectionMonitor: [false], processMonitor: [false], powershellTranscript: [false] })
+    expect(enabledAtOpen(cfg((c) => { c.optionalCapture = { connectionMonitor: true } })))
+      .toEqual({ fileWatcher: [false], connectionMonitor: [true], processMonitor: [false], powershellTranscript: [false] })
+    // Keys an old file still carries start nothing: they are converted when
+    // the file is read (core/optional-capture.ts), never read here.
+    expect(enabledAtOpen(cfg((c) => {
+      Object.assign(c, { packs: { hostMonitors: true, windowsOutput: true }, packMembers: { fileWatcher: true } })
+      Object.assign(c.processMonitor!, { enabled: true })
+    }))).toEqual({ fileWatcher: [false], connectionMonitor: [false], processMonitor: [false], powershellTranscript: [false] })
   })
 
   // Ruling 7 (2026-11-12): no timed capture, no capture on command end. A
@@ -343,7 +390,7 @@ describe('config apply: one path for every entry point', () => {
   it('create applies nothing, even to the project that is open', () => {
     openWith(cfg())
     h.log.length = 0
-    expect(applier.apply({ reason: 'create', identity: open, next: cfg((c) => { c.packs!.hostMonitors = true }) })?.entries).toEqual([])
+    expect(applier.apply({ reason: 'create', identity: open, next: cfg((c) => { c.optionalCapture!.fileWatcher = true }) })?.entries).toEqual([])
     expect(h.log).toEqual([])
   })
 

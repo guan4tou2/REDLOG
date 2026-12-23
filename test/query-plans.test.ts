@@ -155,9 +155,7 @@ describeDB('query plans', () => {
       hook('pcap-capture.pcap-tcpdump', { agentType: 'scanner', emits: ['packet_flow', 'pcap_segment'], installed: false }),
       hook('c2-tailers.sliver', { agentType: 'scanner', emits: ['c2_checkin'], installed: false })
     ])
-    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue(
-      ['pack-host-monitors', 'pack-windows-output'].map((id) => ({ manifest: { id }, source: 'bundled', status: 'active' }) as never)
-    )
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
 
     const db = getDB()
     const realPrepare = db.prepare.bind(db)

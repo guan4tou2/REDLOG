@@ -43,7 +43,7 @@ afterEach(() => cleanup())
 
 function Capture(): JSX.Element {
   const [config, setConfig] = useState({
-    engagement: { id: 'p' }, packs: {}, packMembers: {},
+    engagement: { id: 'p' }, optionalCapture: {},
     // An old project file still carrying the removed keys.
     screenshot: { quality: 70, intervalSec: 30, captureOnCommand: true, diffThreshold: 12 }
   } as unknown as ConfigState)

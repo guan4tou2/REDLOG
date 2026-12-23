@@ -91,9 +91,11 @@ const DEFAULTS: Record<string, Check> = {
   'connectionMonitor.pollMs': 2000,
   'agentTailer.emitThinking': false,
 
-  // 2.12a packs
-  'packs.hostMonitors': false,
-  'packs.windowsOutput': false,
+  // 2.12a optionalCapture
+  'optionalCapture.fileWatcher': false,
+  'optionalCapture.connectionMonitor': false,
+  'optionalCapture.processMonitor': false,
+  'optionalCapture.powershellTranscript': false,
 
   // 2.13 loot
   'loot.disabledRules': ['jwt', 'generic_api_key']

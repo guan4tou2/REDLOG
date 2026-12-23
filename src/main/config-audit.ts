@@ -5,15 +5,10 @@
 // Behaviour is identical to the previous inline versions.
 
 import type { RedLogConfig } from '../core/config'
-import { CAPTURE_PACKS, type CapturePackId, type PackMemberId } from '../core/capture-packs'
+import { OPTIONAL_CAPTURE_SOURCES } from '../core/optional-capture'
 import type { OpsecStateDelta } from './services/opsec-state'
 
 export type ConfigFieldChange = { from: unknown; to: unknown }
-
-/** Every pack member, derived from the pack declarations so a member added to
- *  a pack cannot be left out of the audit by forgetting a line here. */
-const PACK_MEMBERS: readonly PackMemberId[] = (Object.keys(CAPTURE_PACKS) as CapturePackId[])
-  .flatMap((id) => CAPTURE_PACKS[id].members as readonly PackMemberId[])
 
 /** The security-relevant fields whose change is worth an audit row on
  *  config:save. Cosmetic settings (Dock icon, HUD flash) are deliberately
@@ -38,17 +33,13 @@ export function diffSecurityConfig(
   check('engagement.id', oldCfg.engagement?.id, newCfg.engagement?.id)
   check('operator.id', oldCfg.operator?.id, newCfg.operator?.id)
   check('operator.name', oldCfg.operator?.name, newCfg.operator?.name)
-  // What the engagement records is part of the audit trail (Spec 035: packs
-  // replaced the per-source switches).
-  check('packs.hostMonitors', oldCfg.packs?.hostMonitors, newCfg.packs?.hostMonitors)
+  // What the engagement records is part of the audit trail. Switching the file
+  // watcher off leaves a gap in the record, and a gap nobody can account for
+  // later is exactly what this audit row exists to prevent. Read from the
+  // source list, so a source added to it cannot be left out here.
   check('agentTailer.sources', oldCfg.agentTailer?.sources, newCfg.agentTailer?.sources)
-  check('packs.windowsOutput', oldCfg.packs?.windowsOutput, newCfg.packs?.windowsOutput)
-  // A per-member opt-out changes what the engagement records just as much as
-  // the pack switch does -- switching the file watcher off inside a running Host
-  // monitors pack leaves a gap in the record, and a gap nobody can account for
-  // later is exactly what this audit row exists to prevent.
-  for (const member of PACK_MEMBERS) {
-    check(`packMembers.${member}`, oldCfg.packMembers?.[member], newCfg.packMembers?.[member])
+  for (const source of OPTIONAL_CAPTURE_SOURCES) {
+    check(`optionalCapture.${source}`, oldCfg.optionalCapture?.[source], newCfg.optionalCapture?.[source])
   }
   check('network.checkInterval', oldCfg.network?.checkInterval, newCfg.network?.checkInterval)
   check('network.ipMode', oldCfg.network?.ipMode, newCfg.network?.ipMode)

@@ -18,12 +18,12 @@ beforeEach(() => {
   onRefresh.mockClear()
   save = vi.fn(async () => ({ ok: false, reason: 'conflict', conflicts: [], config: {}, revision: 'r' }))
   ;(window as unknown as { redlog: unknown }).redlog = {
-    config: { get: async () => ({ engagement: { id: 'proj-a' }, packs: { hostMonitors: true } }), patch: (...a: unknown[]) => save(...a) },
+    config: { get: async () => ({ engagement: { id: 'proj-a' }, optionalCapture: { fileWatcher: true } }), patch: (...a: unknown[]) => save(...a) },
     hooks: { install: async () => ({ success: true, message: '' }), uninstall: async () => ({ success: true, message: '' }) }
   }
   const capture = {
     verdict: 'partial', recording: false, lastEventAt: null, checkedAt: 1,
-    sources: [{ id: 'file-watcher', configPath: 'packMembers.fileWatcher', packPath: 'packs.hostMonitors', enabled: true, state: 'ready', lastEventAt: 1 }]
+    sources: [{ id: 'file-watcher', configPath: 'optionalCapture.fileWatcher', enabled: true, state: 'ready', lastEventAt: 1 }]
   }
   render(
     <I18nProvider>

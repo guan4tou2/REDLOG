@@ -16,8 +16,7 @@ let health: ReturnType<typeof vi.fn>
 
 const initial = {
   engagement: { id: 'capture-source-rows' },
-  packs: { hostMonitors: true },
-  packMembers: { fileWatcher: true },
+  optionalCapture: { fileWatcher: true },
   screenshot: { quality: 85 }
 } as unknown as ConfigState
 
@@ -39,7 +38,7 @@ beforeEach(() => {
   })
   Object.assign(window, { redlog: {
     plugins: {
-      list: vi.fn().mockResolvedValue([{ id: 'pack-host-monitors', source: 'bundled', status: 'active' }]),
+      list: vi.fn().mockResolvedValue([]),
       officialAgents: vi.fn().mockResolvedValue([])
     },
     agents: { sources: vi.fn().mockResolvedValue([]) },
@@ -83,9 +82,9 @@ describe('capture source rows', () => {
   it('keeps the settings usable when the health read fails', async () => {
     health.mockRejectedValue(new Error('health bridge rejected'))
     draw()
-    // The member row is still there — a failing health read must not blank the
-    // controls that configure the capture.
-    expect(await screen.findByTestId('pack-member-fileWatcher')).toBeTruthy()
+    // The source's switch is still there — a failing health read must not
+    // blank the controls that configure the capture.
+    expect(await screen.findByTestId('optional-source-fileWatcher')).toBeTruthy()
     expect(screen.queryByTestId('source-last-file-watcher')).toBeNull()
   })
 })

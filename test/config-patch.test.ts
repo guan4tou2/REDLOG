@@ -79,12 +79,12 @@ describe('config patch: applying', () => {
 
   it('creates a section that was absent and removes a key on unset', () => {
     const before = cfg()
-    delete before.packMembers
+    delete before.optionalCapture
     const { config } = applyConfigPatch(before, [
-      { path: ['packMembers', 'fileWatcher'], value: true, baseAbsent: true },
+      { path: ['optionalCapture', 'fileWatcher'], value: true, baseAbsent: true },
       { path: ['retention', 'casts'], unset: true, base: before.retention!.casts }
     ])
-    expect(config.packMembers).toEqual({ fileWatcher: true })
+    expect(config.optionalCapture).toEqual({ fileWatcher: true })
     expect(config.retention!.casts).toBeUndefined()
   })
 
@@ -120,11 +120,12 @@ describe('config patch: the renderer side', () => {
     const draft = structuredClone(base)
     draft.network.checkInterval = 45
     draft.scope.targets = ['x']
-    draft.packMembers = { fileWatcher: true }
+    delete base.optionalCapture
+    draft.optionalCapture = { fileWatcher: true }
     expect(diffConfig(base, draft)).toEqual([
       { path: ['network', 'checkInterval'], value: 45, base: 60 },
       { path: ['scope', 'targets'], value: ['x'], base: [] },
-      { path: ['packMembers'], value: { fileWatcher: true }, baseAbsent: true }
+      { path: ['optionalCapture'], value: { fileWatcher: true }, baseAbsent: true }
     ])
     expect(diffConfig(base, structuredClone(base))).toEqual([])
   })

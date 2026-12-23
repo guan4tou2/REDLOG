@@ -1077,7 +1077,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
 
   // Everything the config decides, in the order open has always run it, with
   // the work above slotted between: plugins load after loot and redaction so
-  // their contributions layer on top, and the capture packs (Spec 035) are
+  // their contributions layer on top, and the AI sources they gate are
   // decided after the plugins are listed.
   configApplier.apply({
     reason: 'open', identity: opening, next: config,

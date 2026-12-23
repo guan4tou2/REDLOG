@@ -9,10 +9,18 @@
 // cannot be read is no baseline: `loadConfig` throws, and nothing is written
 // over it (Settings reports the save as failed and keeps the draft).
 
-import { loadConfig, readConfigRevision, saveConfig, type RedLogConfig } from '../core/config'
+import { loadConfig, readConfigRevision, saveConfig, setLegacyPackPluginState, type RedLogConfig } from '../core/config'
 import { applyConfigPatch, diffConfig, sameConfigValue, validateConfigPatch, type ConfigSaveResult } from '../core/config-patch'
 import type { ProjectContext } from '../core/project-runtime'
 import type { ConfigApplyRequest } from './config-apply'
+import { isDisabled as isPluginDisabled } from '../core/plugins/state'
+
+// A project file from before the capture packs were removed is converted when
+// it is read, and one of the three things it is converted from is on this
+// computer, not in the file: whether the pack's plugin had been disabled.
+// core/config.ts cannot read that itself (the renderer imports it), so the main
+// process supplies it here, as this module loads and before any project opens.
+setLegacyPackPluginState(isPluginDisabled)
 
 export interface ConfigStoreDeps {
   /** The open project's directory, or null when none is open. */

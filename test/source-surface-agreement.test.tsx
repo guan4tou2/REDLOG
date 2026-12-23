@@ -100,7 +100,7 @@ function bridge(extra: Record<string, Record<string, unknown>> = {}): void {
     scope: { getObservationCount: async () => 0, isConfigured: async () => true, getLastRecompute: async () => null },
     loot: { getCount: async () => 0 },
     config: { get: async () => ({ browser: { ignoreCertErrors: false }, httpCapture: { port: 8080, routeTerminals: false } }), getPrefs: async () => ({}) },
-    plugins: { list: async () => [{ id: 'pack-host-monitors', source: 'bundled', status: 'active' }], officialAgents: async () => [CLAUDE_ENTRY] },
+    plugins: { list: async () => [], officialAgents: async () => [CLAUDE_ENTRY] },
     agents: { sources: async () => [], sessions: async () => [] },
     hooks: { detect: async () => [ZSH_HOOK], terminalPolicy: async () => null },
     pivots: { getActive: async () => [], onChange: () => noop },
@@ -156,9 +156,9 @@ async function statusBar(): Promise<void> {
 }
 
 async function controlPage(): Promise<void> {
-  bridge({ plugins: { list: async () => [{ id: 'pack-host-monitors', source: 'bundled', status: 'active' }, CLAUDE_PLUGIN], officialAgents: async () => [CLAUDE_ENTRY] } })
+  bridge({ plugins: { list: async () => [CLAUDE_PLUGIN], officialAgents: async () => [CLAUDE_ENTRY] } })
   function Harness(): JSX.Element {
-    const [config, setConfig] = useState({ engagement: { id: 'p' }, packs: { hostMonitors: true }, screenshot: { quality: 85 }, agentTailer: { sources: { 'claude-code': CLAUDE_CONFIG } } } as never)
+    const [config, setConfig] = useState({ engagement: { id: 'p' }, optionalCapture: { fileWatcher: true, connectionMonitor: true, processMonitor: true }, screenshot: { quality: 85 }, agentTailer: { sources: { 'claude-code': CLAUDE_CONFIG } } } as never)
     // Two pages of Settings: the optional sources, and the AI tools.
     return <I18nProvider><CaptureControlPage config={config} setConfig={setConfig} t={t} /><AgentsPanel config={config} setConfig={setConfig} t={t} /></I18nProvider>
   }

@@ -17,7 +17,7 @@
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { agentTranscriptRoot, resolveAgentCapture } from '../core/agent-capture-policy'
-import { isPackMemberOn, type PackMemberId } from '../core/capture-packs'
+import { isOptionalCaptureOn, type OptionalCaptureSource } from '../core/optional-capture'
 import { snapshotScope, type RedLogConfig } from '../core/config'
 import {
   APPLY_ORDER, planConfigApply,
@@ -105,11 +105,11 @@ export interface ConfigApplier {
   applied(): { generation: number; input: ConfigApplyInput } | null
 }
 
-const PACK_MEMBER: Partial<Record<ConfigApplyStep, PackMemberId>> = {
-  packFileWatcher: 'fileWatcher',
-  packConnectionMonitor: 'connectionMonitor',
-  packProcessMonitor: 'processMonitor',
-  packPowershellTranscript: 'powershellTranscript'
+const SWITCH_SOURCE: Partial<Record<ConfigApplyStep, OptionalCaptureSource>> = {
+  fileWatcherSwitch: 'fileWatcher',
+  connectionMonitorSwitch: 'connectionMonitor',
+  processMonitorSwitch: 'processMonitor',
+  powershellTranscriptSwitch: 'powershellTranscript'
 }
 
 interface StepContext {
@@ -120,7 +120,7 @@ interface StepContext {
   /** What was in force for this project before this run; null after open. */
   applied: RedLogConfig | null
   /** Shared by the steps of one run: the audit row's id for the recompute,
-   *  and the plugin list, read once like applyCapturePacks read it. */
+   *  and the plugin list, read once. */
   configChangedId: string | null
   plugins: LoadedPlugin[] | null
 }
@@ -236,18 +236,17 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
         scopeDispatch: deps.scopeDispatch
       })
       return
-    case 'packFileWatcher':
-    case 'packConnectionMonitor':
-    case 'packProcessMonitor':
-    case 'packPowershellTranscript': {
-      // Per member, not per pack: the pack switch is the preset and
-      // `packMembers` records where the operator departed from it. Nothing
-      // here defaults a pack on.
-      const member = PACK_MEMBER[step]!
-      const enabled = isPackMemberOn(cfg, member, plugins())
-      if (member === 'fileWatcher') void deps.configureFileWatcher({ enabled })
-      else if (member === 'connectionMonitor') deps.configureConnectionMonitor({ enabled })
-      else if (member === 'processMonitor') deps.configureProcessMonitor({ enabled })
+    case 'fileWatcherSwitch':
+    case 'connectionMonitorSwitch':
+    case 'processMonitorSwitch':
+    case 'powershellTranscriptSwitch': {
+      // One switch, one source. Nothing here defaults a source on, and no
+      // plugin stands between the switch and the source.
+      const source = SWITCH_SOURCE[step]!
+      const enabled = isOptionalCaptureOn(cfg, source)
+      if (source === 'fileWatcher') void deps.configureFileWatcher({ enabled })
+      else if (source === 'connectionMonitor') deps.configureConnectionMonitor({ enabled })
+      else if (source === 'processMonitor') deps.configureProcessMonitor({ enabled })
       else void deps.configurePowershellTranscript({ enabled })
       return
     }

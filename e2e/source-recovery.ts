@@ -34,13 +34,16 @@ export async function checkSourceRecovery(app: ElectronApplication, page: Page, 
     env: { _REDLOG_DIR: join(tmpHome, '.redlog'), REDLOG_EXTERNAL_SESSION: '', REDLOG_TERMINAL: '' } })
   expect(output.ok, output.error).toBe(true)
   await expect(page.getByTestId('record-terminal-output-verified')).toBeVisible()
+  // A capture pack disabled before the packs were removed (#138 S1) leaves its
+  // id in the plugin state. Nothing gates the built-in sources now: each
+  // switch is offered, and off until the project turns it on.
   await page.evaluate(async () => { await window.redlog.plugins.setEnabled('pack-host-monitors', false) })
   await openSettingsPage(page, 'captureControl')
-  await page.getByTestId('pack-repair-hostMonitors').click()
-  const toggle = page.getByTestId('pack-switch-hostMonitors')
-  await expect(toggle).not.toBeChecked()
-  const config = await page.evaluate(() => window.redlog.config.get())
-  expect(config.packs?.hostMonitors).toBe(false)
+  for (const source of ['fileWatcher', 'processMonitor', 'connectionMonitor']) {
+    await expect(page.getByTestId(`optional-source-${source}`)).not.toBeChecked()
+  }
+  const config = await page.evaluate(() => window.redlog.config.get()) as { optionalCapture?: Record<string, boolean> }
+  expect(config.optionalCapture?.fileWatcher).toBe(false)
   await resizeMainWindow(app, 800, 600)
   for (const setting of ['hooks', 'browser', 'captureControl']) {
     await openSettingsPage(page, setting)

@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 const PAGES = ['hooks', 'browser', 'agents', 'captureControl', 'scope', 'network', 'loot', 'plugins', 'retention', 'general', 'hud', 'about']
 const CONFIG = {
-  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, packs: {}, screenshot: {},
+  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, optionalCapture: {}, screenshot: {},
   processMonitor: {}, connectionMonitor: {}, fileWatcher: {},
   scope: { targets: ['10.0.0.1', '10.0.0.2'], excludeTargets: ['10.0.0.9'], personalDomains: [] },
   loot: { disabledRules: ['b'] }, retention: { loggedTier: { keepDays: 30 } },

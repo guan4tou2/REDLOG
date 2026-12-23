@@ -21,16 +21,9 @@ export interface ConfigState {
   fileWatcher?: { watchPaths?: string[]; ignorePatterns?: string[] }
   processMonitor?: { pollMs?: number; ignoreCommands?: string[] }
   connectionMonitor?: { pollMs?: number }
-  // Optional capture packs (Spec 035); mirrors RedLogConfig['packs'].
-  packs?: { hostMonitors?: boolean; windowsOutput?: boolean }
-  // Per-member opt-outs inside a pack that is on. Absent means on: the pack
-  // switch is the preset, this records where the operator departed from it.
-  packMembers?: {
-    processMonitor?: boolean
-    connectionMonitor?: boolean
-    fileWatcher?: boolean
-    powershellTranscript?: boolean
-  }
+  // One switch per optional source; mirrors RedLogConfig['optionalCapture'].
+  // Absent or false is off.
+  optionalCapture?: import('../../../../core/optional-capture').OptionalCaptureConfig['optionalCapture']
   browser?: {
     binary: string
     proxy: string

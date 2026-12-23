@@ -10,16 +10,14 @@ vi.mock('../src/core/hooks-manager', () => ({ detectHooks: () => [], invalidateC
 vi.mock('../src/core/terminal-enrollment', () => ({ listTerminalEnrollments: () => [] }))
 vi.mock('../src/core/spool-replay', () => ({ summarizeUnattributedSpool: () => null, clearUnattributedSpool: () => ({}) }))
 vi.mock('../src/core/plugins/official-agents', () => ({ createOfficialAgentPluginManager: () => ({ list: () => [] }) }))
-vi.mock('../src/core/plugins', () => ({
-  listPlugins: () => [{ manifest: { id: 'pack-host-monitors' }, source: 'bundled', status: 'active' }]
-}))
+vi.mock('../src/core/plugins', () => ({ listPlugins: () => [] }))
 
 const ch = await import('../src/core/capture-health')
 
 const missing = (id: string): CapturePrerequisite => ({ id, state: 'missing' })
 let tick = 1_000_000
-const read = (prereqs: Record<string, CapturePrerequisite[]>, hostMonitors: boolean) => {
-  ch.configureCaptureHealth({ packs: { hostMonitors } })
+const read = (prereqs: Record<string, CapturePrerequisite[]>, connectionMonitor: boolean) => {
+  ch.configureCaptureHealth({ optionalCapture: { connectionMonitor } })
   ch.configureCapturePrerequisites(() => prereqs)
   tick += 10_000 // past the health cache
   const h = ch.getCaptureHealth(tick)

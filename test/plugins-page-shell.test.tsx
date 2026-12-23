@@ -11,7 +11,7 @@ import Settings from '../src/renderer/src/components/Settings'
 import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
 
 const CONFIG = {
-  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, packs: {}, screenshot: {},
+  engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, optionalCapture: {}, screenshot: {},
   processMonitor: {}, connectionMonitor: {}, fileWatcher: {}, scope: { targets: [], excludeTargets: [], personalDomains: [] }
 }
 const plugin = {

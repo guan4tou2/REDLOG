@@ -88,9 +88,11 @@ processMonitor:
   ignoreCommands: []
 connectionMonitor:
   pollMs: 2000
-packs:
-  hostMonitors: false
-  windowsOutput: false
+optionalCapture:
+  fileWatcher: false
+  connectionMonitor: false
+  processMonitor: false
+  powershellTranscript: false
 agentTailer:
   emitThinking: false
 loot:

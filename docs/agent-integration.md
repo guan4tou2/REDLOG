@@ -42,8 +42,8 @@ RedLog captures **nothing** until a source is wired up. Being open is not enough
 | **mitmproxy (DNS)** | DNS queries + responses; useful when target resolution matters (subdomain takeover, DoH bypass checks) | `mitmdump --mode dns@5353 -s /path/to/redlog/hooks/mitmproxy-addon.py` — point the target at 127.0.0.1:5353. Root required for port 53. | Yes |
 | **RedLog terminal** | Commands run inside RedLog's own terminal pane, **with output** (asciinema `.cast`) | Built in, always on | — |
 | **Browser console (CDP)** | `console.error`/`warn`/`log` + uncaught exceptions from every open tab | Enabled automatically once you launch Chrome through the Proxied Browser (read over a private pipe; no debugging port is opened) | Yes |
-| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default; add absolute paths. | Yes |
-| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Part of the **Host monitors** capture pack (Settings ▸ Other capture sources), off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
+| **File watcher** *(optional)* | File create/modify/delete in operator-defined paths | Its own switch in Settings ▸ Other capture sources, off by default; add absolute paths. | Yes |
+| **Process spawn tree** *(optional)* | Every process spawned/exited on the box (macOS + Linux) | Its own switch in Settings ▸ Other capture sources, off by default. RedLog and its subprocesses are auto-filtered. Windows: not yet supported. | Yes |
 
 **Three things that trip people up:**
 
@@ -89,7 +89,7 @@ These sources can record command output; a PTY stream does not imply separately 
 | RedLog's built-in terminal | PTY output, as an asciinema `.cast` per pane (per-command and full-session replay) |
 | `redlog-run <cmd>` in a hooked shell | Capped, separated stdout/stderr in that command's `command_end` |
 | `redlog-session` (macOS/Linux) | The full terminal session, bounded — see [external session recording](external-session-recording.md) |
-| **Windows terminal output** capture pack (off by default) | PowerShell sessions, via a `Start-Transcript` follower |
+| **Windows terminal output** (Settings ▸ Commands & terminal, Windows; off by default) | PowerShell sessions, via a `Start-Transcript` follower |
 
 The shell adapter records command metadata for Bash, Zsh and PowerShell.
 Ordinary Bash/Zsh commands can also record bounded output automatically.

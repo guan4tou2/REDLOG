@@ -7,7 +7,7 @@ import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, op
 // project. One Electron launch for the file; each describe keeps its old spec's
 // name, resets window size/zoom/localStorage, and opens a project of its own.
 //
-// connection-capture is last on purpose: it switches the Host monitors pack on,
+// connection-capture is last on purpose: it switches the connection monitor on,
 // and nothing after it should find that on.
 
 let app: ElectronApplication
@@ -634,15 +634,15 @@ test.describe.serial('connection-capture: connection-level capture', () => {
   test('the operator can turn connection capture on and it sticks', async () => {
     await openView(page, 'settings')
     await openSettingsPage(page, 'captureControl')
-    // Spec 035: connection capture is part of the Host monitors pack.
-    const toggle = page.getByTestId('pack-switch-hostMonitors')
+    // Connection capture has a switch of its own (#138 S1).
+    const toggle = page.getByTestId('optional-source-connectionMonitor')
     await expect(toggle).toHaveCount(1)
     await toggle.check()
     // Settings autosaves on a 350ms debounce; wait for the round-trip to land
     // rather than reading config the instant the box flips.
     await expect.poll(async () => page.evaluate(async () =>
       (await (window as unknown as { redlog: { config: { get: () => Promise<Record<string, unknown>> } } })
-        .redlog.config.get() as { packs?: { hostMonitors?: boolean } }).packs?.hostMonitors),
+        .redlog.config.get() as { optionalCapture?: { connectionMonitor?: boolean } }).optionalCapture?.connectionMonitor),
       { timeout: 5000 }
     ).toBe(true)
   })
