@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// Spec 069 T019 (dashboard): the page's title-only header, the record summary with its
-// chain / local-only / anchor breakdown, the network card and the project
-// summary. Each block says only what its data says.
+// Spec 069 T019 (dashboard): the page's title-only header, the record summary
+// (a total, the recent markers, and what is wrong with the chain or anchor; the
+// breakdown itself is the Evidence page's, #136 UX-012), the network card and
+// the project summary. Each block says only what its data says.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -15,6 +16,7 @@ const noop = (): void => {}
 interface Opts {
   chained?: number; logged?: number; chainLen?: number
   anchors?: Array<{ createdAt: number; status: string }>
+  markers?: Array<{ id: string; timestamp: number; data: Record<string, unknown> }>; markersFail?: boolean
   targets?: string[]; excludes?: string[]; opId?: string; ip?: Record<string, unknown> | null
 }
 
@@ -22,7 +24,10 @@ function install(o: Opts = {}): void {
   const counts = { chained: o.chained ?? 120, logged: o.logged ?? 30 }
   const named: Record<string, Record<string, unknown>> = {
     capture: { health: async () => ({ verdict: 'healthy', hasRecorded: true, sources: [], lastEventAt: Date.now(), checkedAt: Date.now(), dbErrorTotal: 0, dbErrorFirstAt: null }) },
-    events: { getCount: async (tier?: string) => (tier === 'logged' ? counts.logged : counts.chained), onNewBatch: () => noop },
+    events: {
+      getCount: async (tier?: string) => (tier === 'logged' ? counts.logged : counts.chained), onNewBatch: () => noop,
+      queryPage: async () => { if (o.markersFail) throw new Error('locked'); return { items: (o.markers ?? []).map(m => ({ agentType: 'marker', ...m })), hasMore: false, nextCursor: null } }
+    },
     chain: { length: async () => o.chainLen ?? counts.chained, anchors: async () => o.anchors ?? [] },
     project: { active: async () => ({ createdAt: Date.now() - 60_000 }) },
     ip: { getStatus: async () => (o.ip === undefined ? { externalIP: '203.0.113.18', internalIP: '10.0.2.15', ipSafety: 'unknown', lastCheck: Date.now() } : o.ip), onStatus: () => noop },
@@ -61,13 +66,12 @@ describe('dashboard header', () => {
 })
 
 describe('record summary', () => {
-  it('splits the total into the chain and local-only rows', async () => {
+  it('shows one total, not the chain and local-only breakdown (#136)', async () => {
     install({ chained: 1960, logged: 224 }); show()
     await waitFor(() => expect(screen.getByTestId('dashboard-record-total').textContent).toBe('2,184'))
     const text = screen.getByTestId('dashboard-record-summary').textContent ?? ''
-    expect(text).toContain('Chained events (written to the hash chain) 1,960')
-    expect(text).toContain('Local-only events (outside the hash chain) 224')
-    expect(text).not.toMatch(/buffer|waiting for chain/i)
+    expect(text).not.toMatch(/hash chain|Local-only|OTS/)
+    expect(screen.queryByTestId('dashboard-anchor')).toBeNull()
   })
 
   it('opens the activity page', async () => {
@@ -76,20 +80,34 @@ describe('record summary', () => {
     expect(go).toHaveBeenCalledWith('search')
   })
 
-  it('says "none yet" with no anchor, and never "anchored" for one that is only submitted', async () => {
-    install(); show()
-    await waitFor(() => expect(screen.getByTestId('dashboard-anchor').textContent).toBe('none yet'))
-    cleanup(); install({ anchors: [{ createdAt: Date.now() - 3_600_000, status: 'pending' }] }); show()
-    await waitFor(() => expect(screen.getByTestId('dashboard-anchor').textContent).toMatch(/^submitted, not yet confirmed/))
-    expect(screen.getByTestId('dashboard-anchor').textContent).not.toMatch(/^confirmed/)
+  it('lists the newest markers, leaves amendments out, and opens one on the timeline', async () => {
+    const at = Date.now() - 60_000
+    install({ markers: [
+      { id: 'm-edit', timestamp: at + 2, data: { subtype: 'amended', markerId: 'm1', title: 'renamed' } },
+      { id: 'm2', timestamp: at + 1, data: { title: 'Admin panel reachable' } },
+      { id: 'm1', timestamp: at, data: { title: 'Got a shell' } }
+    ] })
+    const open = vi.fn()
+    render(<I18nProvider><DashboardView onNavigate={noop} onOpenEvent={open} projectName="p" /></I18nProvider>)
+    const rows = await screen.findAllByTestId('dashboard-marker')
+    expect(rows.map(r => r.textContent)).toEqual([expect.stringContaining('Admin panel reachable'), expect.stringContaining('Got a shell')])
+    fireEvent.click(rows[1])
+    expect(open).toHaveBeenCalledWith('m1', at)
   })
 
-  it('reports each anchor state as its own', async () => {
-    for (const [status, text] of [['complete', /^confirmed ·/], ['partial', /^partly confirmed/], ['failed', /^failed/]] as const) {
-      install({ anchors: [{ createdAt: Date.now() - 60_000, status }] }); show()
-      await waitFor(() => expect(screen.getByTestId('dashboard-anchor').textContent).toMatch(text))
-      cleanup()
-    }
+  it('says there are no markers yet, and says a failed read as a failed read', async () => {
+    install(); show()
+    await waitFor(() => expect(screen.getByTestId('dashboard-recent-markers').textContent).toContain('No markers yet'))
+    cleanup(); install({ markersFail: true }); show()
+    await waitFor(() => expect(screen.getByTestId('dashboard-recent-markers').textContent).toContain('Could not be read'))
+  })
+
+  it('says nothing about a healthy anchor, and names a failed one', async () => {
+    install({ anchors: [{ createdAt: Date.now() - 60_000, status: 'complete' }] }); show()
+    await screen.findByTestId('dashboard-record-total')
+    expect(screen.queryByTestId('dashboard-record-warning')).toBeNull()
+    cleanup(); install({ anchors: [{ createdAt: Date.now() - 60_000, status: 'failed' }] }); show()
+    expect((await screen.findByTestId('dashboard-record-warning')).textContent).toMatch(/anchoring failed/)
   })
 
   it('keeps the chain-drift warning under the numbers', async () => {

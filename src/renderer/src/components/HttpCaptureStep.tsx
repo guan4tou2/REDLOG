@@ -31,6 +31,7 @@ import {
 } from '../lib/httpVerification'
 import { clientLabel, newVerifyNonce, verifyUrl, type HttpVerifyReport } from '../../../core/http-verify'
 import { DEFAULT_BROWSER } from '../../../core/browser-defaults'
+import { visibleInterval } from '../lib/visibleInterval'
 
 /** Same window as the shell activation: long enough to launch a browser and
  *  load a page, short enough to be named while the operator is watching. */
@@ -205,10 +206,9 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
   // operator had already started, and never began listening for the first
   // request. Same cadence as the app-wide toggle.
   useEffect(() => {
-    const timer = setInterval(() => {
+    return visibleInterval(() => {
       window.redlog.httpCapture.status().then(takeStatus).catch(() => { /* keep the last known state */ })
     }, 3_000)
-    return () => clearInterval(timer)
   }, [])
 
   const start = async (): Promise<void> => {
