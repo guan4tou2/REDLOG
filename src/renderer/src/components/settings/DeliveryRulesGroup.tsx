@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../Button'
-import { confirmGraded } from '../ConfirmDialog'
+import { toastDeferred } from '../Toast'
 import { StagedLoading } from '../Feedback'
 import { FieldGroup } from './SettingsShared'
 
@@ -28,37 +28,33 @@ export default function DeliveryRulesGroup({ t }: { t: Translate }): JSX.Element
     return t(rule.scope === 'project' ? 'export.questions.ruleProject' : 'export.questions.ruleMachine')
   }
 
-  async function remove(rule: Rule): Promise<void> {
+  // B9: removing a rule is undone by not removing it. The row goes at once;
+  // the removal is sent when the undo window closes, and not at all if the
+  // operator takes it back, so an undone removal never reaches the project or
+  // machine file.
+  function remove(rule: Rule): void {
     if (removing.current) return
-    removing.current = true
-    try {
-      const label = t('settings.deliveryRulesRemove')
-      const confirmed = await confirmGraded({
-        level: 'irreversible',
-        title: label,
-        message: t('settings.deliveryRuleRemoveMatch', { pattern: rule.match.pattern, scope: ruleScope(rule) }),
-        consequences: [
-          t(rule.action === 'withhold' ? 'settings.deliveryRuleRemoveWithhold' : 'settings.deliveryRuleRemoveDeliver')
-        ],
-        confirmLabel: label
-      })
-      if (!confirmed || !live.current) return
-      setBusy(true)
-      setFailed(false)
-
-      if (!await window.redlog.delivery.removeRule(rule.id, rule.scope)) {
-        setFailed(true)
-        return
-      }
-      setRules(current => current?.filter(row => row.id !== rule.id || row.scope !== rule.scope) ?? null)
-      const remaining = await window.redlog.delivery.listRules()
-      if (remaining === null) setFailed(true)
-      else setRules(remaining)
-    } catch { setFailed(true) }
-    finally {
-      removing.current = false
-      setBusy(false)
-    }
+    const same = (row: Rule): boolean => row.id === rule.id && row.scope === rule.scope
+    const before = rules
+    setRules(current => current?.filter(row => !same(row)) ?? null)
+    toastDeferred(t('settings.deliveryRuleRemoved', { pattern: rule.match.pattern, scope: ruleScope(rule) }), () => {
+      removing.current = true
+      if (live.current) { setBusy(true); setFailed(false) }
+      void (async () => {
+        try {
+          const ok = await window.redlog.delivery.removeRule(rule.id, rule.scope)
+          const remaining = await window.redlog.delivery.listRules()
+          if (!live.current) return
+          if (!ok || remaining === null) setFailed(true)
+          if (remaining !== null) setRules(remaining)
+        } catch { if (live.current) setFailed(true) }
+        finally { removing.current = false; if (live.current) setBusy(false) }
+      })()
+    }, {
+      // What the removal leads to, which the confirmation used to say.
+      why: t(rule.action === 'withhold' ? 'settings.deliveryRuleRemoveWithhold' : 'settings.deliveryRuleRemoveDeliver'),
+      revert: () => { if (live.current) setRules(before) }
+    })
   }
 
   return (
