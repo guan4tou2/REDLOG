@@ -22,6 +22,7 @@ import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
 import { createThrottledRead } from '../lib/throttledRead'
 import { scopeConfigured } from '../lib/scope'
+import { visibleInterval } from '../lib/visibleInterval'
 
 type HudTone = 'red' | 'amber' | 'cyan'
 
@@ -211,8 +212,8 @@ export function DashboardView({ onNavigate, firstRun = false }: { onNavigate: (v
     // them a few times a second for a card nobody reads that fast.
     const live = createThrottledRead({ read: () => { refreshCapture(); return loadAnchor() }, minIntervalMs: 1000 })
     const unsub = window.redlog.events.onNewBatch(() => live.request())
-    const anchorTimer = setInterval(loadAnchor, 60_000)
-    return () => { unsub(); live.dispose(); clearInterval(anchorTimer) }
+    const stopAnchorTimer = visibleInterval(() => void loadAnchor(), 60_000)
+    return () => { unsub(); live.dispose(); stopAnchorTimer() }
   }, [refreshCapture, loadConfig])
 
   if (loading) {

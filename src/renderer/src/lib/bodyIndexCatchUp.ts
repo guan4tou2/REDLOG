@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { visibleInterval } from './visibleInterval'
 
 export interface IndexBehind { rows: number; total: number }
 
@@ -12,7 +13,7 @@ export function useBodyIndexCatchUp(behind: IndexBehind | undefined, onCaughtUp:
     setLatest(undefined)
     if (!behind) return
     let live = true
-    const timer = setInterval(async () => {
+    const stop = visibleInterval(() => void (async () => {
       if (pending.current) return
       pending.current = true
       let status: IndexBehind
@@ -26,16 +27,16 @@ export function useBodyIndexCatchUp(behind: IndexBehind | undefined, onCaughtUp:
       if (!live || !status || !Number.isSafeInteger(status.rows) || status.rows < 0 ||
         !Number.isSafeInteger(status.total) || status.total < 0) return
       if (status.rows === 0) {
-        clearInterval(timer)
+        stop()
         setLatest({ source: behind, value: undefined })
         onCaughtUpRef.current()
       } else {
         setLatest({ source: behind, value: status })
       }
-    }, 1000)
+    })(), 1000)
     return () => {
       live = false
-      clearInterval(timer)
+      stop()
     }
   }, [behind])
 

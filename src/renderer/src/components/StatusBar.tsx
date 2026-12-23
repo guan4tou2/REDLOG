@@ -14,6 +14,7 @@ import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
 import { shownIpSafety } from '../../../core/alert/ip-safety'
+import { visibleInterval } from '../lib/visibleInterval'
 
 // What the first click on a recording item shows. It states what is true and
 // holds the one action that changes it: the click that used to pause stopped
@@ -270,8 +271,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
 
   useEffect(() => {
     if (pausedAt == null) return
-    const tick = setInterval(() => setPauseElapsed(Math.floor((Date.now() - pausedAt) / 1000)), 1000)
-    return () => clearInterval(tick)
+    return visibleInterval(() => setPauseElapsed(Math.floor((Date.now() - pausedAt) / 1000)), 1000)
   }, [pausedAt])
 
   const PAUSE_WARN_SECS = 300
