@@ -6,6 +6,7 @@ import { Button } from './Button'
 import { CopyButton } from './CopyButton'
 import { requestRunInTerminal } from '../lib/terminalRunner'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
+import { visibleInterval } from '../lib/visibleInterval'
 import type { RuntimePreflight } from '../../../preload/api-contract'
 
 type PreparationSource = 'all' | 'commands' | 'web'
@@ -42,8 +43,7 @@ function DependencyRow({ check, onRecheck, onInstalling }: {
     if (!busy) return
     const started = Date.now()
     setElapsed(0)
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
-    return () => clearInterval(timer)
+    return visibleInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
   }, [busy])
   const install = async (): Promise<void> => {
     pending.current = true

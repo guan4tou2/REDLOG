@@ -39,6 +39,7 @@ import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
 import { ChevronRight } from 'lucide-react'
 import type { RedLogEvent } from '../../../core/db/events'
+import { visibleInterval } from '../lib/visibleInterval'
 import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
 
 const TerminalView = lazy(() => import('./TerminalView'))
@@ -193,10 +194,10 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     if (commands !== 'none') { setStuck(false); return }
     const onKey = (): void => { if (waitingSince.current === null) waitingSince.current = Date.now() }
     window.addEventListener('keydown', onKey)
-    const iv = setInterval(() => {
+    const stop = visibleInterval(() => {
       if (waitingSince.current !== null && Date.now() - waitingSince.current > STUCK_AFTER_MS) setStuck(true)
     }, 1000)
-    return () => { window.removeEventListener('keydown', onKey); clearInterval(iv) }
+    return () => { window.removeEventListener('keydown', onKey); stop() }
   }, [commands])
 
   const ready = coreCaptureReady({ commands, http: httpVerified })

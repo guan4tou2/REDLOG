@@ -242,7 +242,8 @@ test.describe.serial('view-reachability', () => {
     // has reported, and an empty cell has no box, so this asserts it is there.
     await expect(page.getByTestId('capture-core-commands-age')).toHaveCount(1)
     await expect(page.getByTestId('dashboard-record-total')).toBeVisible()
-    await expect(page.getByTestId('dashboard-record-summary')).toContainText('Local-only events (outside the hash chain)')
+    // The chain breakdown is the Evidence page's (#136); the dashboard lists markers.
+    await expect(page.getByTestId('dashboard-recent-markers')).toBeVisible()
     await expect(page.getByTestId('dashboard-scope-state')).toHaveText('Not set')
     await page.getByTestId('dashboard-open-activity').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')

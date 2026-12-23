@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { formatSize } from '../lib/time'
+import { visibleInterval } from '../lib/visibleInterval'
 
 // An advisory on the storage volume, never a promise that a write will fit.
 const WARN_BELOW = 1024 ** 3
@@ -25,9 +26,9 @@ export function ProjectStorageStatus(): JSX.Element | null {
   }
   useEffect(() => {
     void refresh()
-    const timer = window.setInterval(refresh, RECHECK_MS)
+    const stop = visibleInterval(() => void refresh(), RECHECK_MS)
     return () => {
-      window.clearInterval(timer)
+      stop()
       pending.current = false
       generation.current++
     }

@@ -10,6 +10,7 @@ import { createThrottledRead } from '../lib/throttledRead'
 import { ANCHOR_DEAD_HOURS } from '../lib/integrityPulse'
 import { anchorNowWithFeedback, upgradeAnchorsWithFeedback, verifyChainWithFeedback, verifyVerdict, type FullVerifyResult, type VerifyVerdict } from '../lib/chainActions'
 import { getOpenVerification, verifyInFlight, VERIFY_UPDATED_EVENT, type VerifyRecord } from '../lib/verifyResultCache'
+import { visibleInterval } from '../lib/visibleInterval'
 import type { ChainAnchorInfo } from '../../../preload/api-contract'
 
 // Is the evidence intact? The Evidence page's answer, above every tab (owner's
@@ -311,8 +312,8 @@ export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Ele
     const unsub = window.redlog.events.onNewBatch(() => live.request())
     // A fresh anchor lands without an event of its own; read the list on a
     // minute's tick as the dashboard does, so "stale" clears by itself.
-    const anchorTimer = setInterval(rereadAnchors, 60_000)
-    return () => { unsub(); live.dispose(); clearInterval(anchorTimer) }
+    const stopAnchorTimer = visibleInterval(rereadAnchors, 60_000)
+    return () => { unsub(); live.dispose(); stopAnchorTimer() }
   }, [rereadLength, rereadAnchors])
 
   const handleVerify = useCallback(async (): Promise<void> => {
