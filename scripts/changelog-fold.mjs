@@ -11,6 +11,8 @@
 //
 // Order: the commit that added each fragment, newest first, as the entries at
 // the top of Unreleased always were. A fragment not committed yet sorts first.
+// Fragments added in the same commit go by name, later name first, so names
+// that start with an issue or PR number keep the newest on top.
 //
 // Usage: node scripts/changelog-fold.mjs [--dry-run] [--root <dir>]
 import fs from 'node:fs'
@@ -42,7 +44,7 @@ const entries = fragments
     console.log(`changelog-fold: ${e.file} is empty; skipped and kept`)
     return false
   })
-  .sort((a, b) => (b.at - a.at) || a.file.localeCompare(b.file))
+  .sort((a, b) => (b.at - a.at) || b.file.localeCompare(a.file, 'en', { numeric: true }))
 
 const text = fs.readFileSync(changelog, 'utf8')
 const heading = '## Unreleased\n'
@@ -50,7 +52,10 @@ const at = text.indexOf(heading)
 if (at < 0) { console.error('changelog-fold: CHANGELOG.md has no "## Unreleased" heading'); process.exit(1) }
 const insertAt = at + heading.length
 const block = '\n' + entries.map((e) => e.text).join('\n') + '\n'
-const next = text.slice(0, insertAt) + block + text.slice(insertAt).replace(/^\n+/, '\n')
+// The entries already under Unreleased continue the same list, with no blank
+// line between; anything else (the next release's heading) gets one.
+const rest = text.slice(insertAt).replace(/^\n+/, '')
+const next = text.slice(0, insertAt) + block + (rest.startsWith('- ') ? '' : '\n') + rest
 
 if (dry) { process.stdout.write(block); process.exit(0) }
 fs.writeFileSync(changelog, next)
