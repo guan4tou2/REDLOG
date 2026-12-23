@@ -48,7 +48,7 @@ const ALLOWED: Allowed[] = [
   { file: C + 'TranscriptView.tsx', snippet: 'flex-1 max-w-md bg-redlog-surface', kind: 'control' },
   { file: C + 'settings/NetworkPage.tsx', snippet: 'truncate max-w-[240px]', kind: 'control' },
   { file: C + 'settings/PluginsPanel.tsx', snippet: 'p-pad max-w-md mx-4', kind: 'dialog' },
-  { file: C + 'timeline/TimelineEventInspector.tsx', snippet: 'truncate max-w-[280px]', kind: 'control' },
+  { file: C + 'timeline/TimelineEventInspector.tsx', snippet: 'font-mono max-w-[280px]', kind: 'control' },
   { file: C + 'timeline/TimelineEventRail.tsx', snippet: 'shrink-0 max-w-[80px] truncate', kind: 'control' }
 ]
 

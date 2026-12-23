@@ -18,7 +18,7 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft, ArrowUpRight } from 'lucide-react'
+import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { narrowsEvents } from '../lib/filterNarrowing'
@@ -717,10 +717,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const unseenButton = (
     <div className={`sticky ${newestFirst ? 'top-0' : 'bottom-0'} z-10 h-0 flex justify-center`}>
       {unseen > 0 && (
-        <button type="button" data-testid="transcript-unseen" onClick={toLiveEnd}
-          className={`${newestFirst ? '' : '-translate-y-full'} h-fit rounded-full border border-redlog-cyan/40 bg-redlog-surface px-3 py-1 text-xs text-redlog-cyan shadow`}>
+        <Button size="compact" type="button" data-testid="transcript-unseen" onClick={toLiveEnd}
+          className={`${newestFirst ? '' : '-translate-y-full'} h-fit shadow`}>
           {t('transcript.unseen', { n: unseen })}
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -941,10 +941,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                       if (next.has(b.id)) next.delete(b.id); else next.add(b.id)
                       return next
                     })}
-                    className="text-xs text-redlog-text-faint hover:text-redlog-text font-mono shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1 text-xs text-redlog-text-faint hover:text-redlog-text font-mono shrink-0 transition-colors"
                     title={revealed ? t('transcript.collapse') : t('transcript.expand')}
                   >
-                    {revealed ? '▼' : '▶'}{b.outputBytes ? ` ${fmtBytes(b.outputBytes)}` : ''}
+                    {revealed ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
                   </button>
                 )}
                 <button

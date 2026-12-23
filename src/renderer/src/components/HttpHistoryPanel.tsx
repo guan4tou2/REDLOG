@@ -19,6 +19,7 @@ import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice'
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { IconButton } from './IconButton'
 import { BackgroundHostsNotice } from './BackgroundHostsNotice'
 
 /** HTTP flows are recorded by the proxy, which publishes as `scanner`. */
@@ -714,13 +715,13 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     ? <PanelBottom size={14} aria-hidden />
                     : <PanelRight size={14} aria-hidden />}
                 </button>
-                <button
+                <IconButton
+                  label={t('httpHistory.closeDetail')}
                   onClick={closeDetail}
-                  className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40"
-                  aria-label={t('httpHistory.closeDetail')}
+                  className="text-redlog-text-dim hover:text-redlog-text p-0.5 hover:bg-redlog-elevated/40"
                 >
-                  <X size={14} />
-                </button>
+                  <X size={14} aria-hidden />
+                </IconButton>
               </div>
               {detailLoading ? (
                 <div className="flex items-center justify-center py-6">

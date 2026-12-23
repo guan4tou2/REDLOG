@@ -1,5 +1,6 @@
 import { bodyTruncation, capturedContentIsPartial } from '../../../core/content-contract'
 import type { StreamCompletion } from '../../../core/stream-completion'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
@@ -80,7 +81,7 @@ export function CollapsibleStream({
         onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center gap-2 px-2 py-1 text-left"
       >
-        <span className="text-xs text-redlog-text-dim font-mono w-3">{open ? '▼' : '▶'}</span>
+        {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" />}
         <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${acc.label}`}>{label}</span>
         <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${acc.badge}`}>
           {formatBytes(shownBytes)}

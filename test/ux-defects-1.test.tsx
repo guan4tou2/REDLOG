@@ -90,7 +90,8 @@ it('12: tiny controls use invisible hit areas of at least 24 device pixels', () 
   for (const name of ['FilterBar', 'Toast', 'HttpHistoryPanel']) {
     const s = source(`renderer/src/components/${name}.tsx`)
     const controls = s.split('\n').filter(line => line.includes('after:-inset-1.5'))
-    expect(controls).toHaveLength(name === 'HttpHistoryPanel' ? 4 : 1)
+    // The panel's close-detail X is an IconButton now: its HIT_AREA is 28 CSS px, 25.2 on screen.
+    expect(controls).toHaveLength(name === 'HttpHistoryPanel' ? 3 : 1)
     for (const control of controls) expect(control).toContain('after:min-w-[27px] after:min-h-[27px]')
   }
   // The pseudo-element floor also covers the 10px chip and narrow toast glyph.

@@ -11,7 +11,7 @@ import { toast } from '../Toast'
 
 import { useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
-import { ArrowUpRight, ChevronDown, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { CausalGraph } from './CausalGraph'
 import { EventNoteField } from './EventNoteField'
@@ -363,11 +363,12 @@ export function TimelineEventInspector({
                 <button
                   key={cid}
                   onClick={() => onJump(cev)}
-                  className="text-xs px-1.5 py-0.5 rounded font-mono truncate max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                  className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-mono max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
                   style={{ color: cc, backgroundColor: `${cc}18`, border: `1px solid ${cc}40` }}
                   title={titleOf(cev)}
                 >
-                  ◂ {titleOf(cev)}
+                  <ChevronLeft size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <span className="min-w-0 truncate" title={titleOf(cev)}>{titleOf(cev)}</span>
                 </button>
               )
             })}
@@ -429,11 +430,12 @@ export function TimelineEventInspector({
                 <button
                   key={eid}
                   onClick={() => onJump(ev)}
-                  className="text-xs px-1.5 py-0.5 rounded font-mono truncate max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
+                  className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded font-mono max-w-[280px] hover:brightness-125 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim"
                   style={{ color: ec, backgroundColor: `${ec}18`, border: `1px solid ${ec}40` }}
                   title={titleOf(ev)}
                 >
-                  ▸ {titleOf(ev)}
+                  <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <span className="min-w-0 truncate" title={titleOf(ev)}>{titleOf(ev)}</span>
                 </button>
               )
             })}
