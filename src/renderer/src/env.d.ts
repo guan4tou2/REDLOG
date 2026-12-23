@@ -668,6 +668,10 @@ interface BrowserLaunchResult {
   args?: string[]
   profileDir?: string
   error?: string
+  transport?: 'pipe' | 'none'
+  product?: string
+  /** Started, but RedLog cannot read it and is not recording it. */
+  unrecorded?: boolean
 }
 
 interface ManagedProxyStatus {

@@ -109,7 +109,8 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
         const r = await window.redlog.browser.launch()
         if (r.ok) {
           setRunning(true)
-          toast(t('browser.launched'), 'success')
+          if (r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
+          else toast(t('browser.launched'), 'success')
         } else {
           toast(t('browser.failed'), {
             type: 'error',

@@ -240,7 +240,8 @@ export default function BrowserPanel({
         <button
           onClick={async () => {
             const r = await window.redlog.browser.launch()
-            toast(r.ok ? t('browser.launched') : (r.error || t('browser.failed')), r.ok ? 'success' : 'error')
+            if (r.ok && r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
+            else toast(r.ok ? t('browser.launched') : (r.error || t('browser.failed')), r.ok ? 'success' : 'error')
           }}
           className="px-3 py-1.5 bg-redlog-elevated text-redlog-text text-xs rounded hover:bg-redlog-elevated-hover"
         >

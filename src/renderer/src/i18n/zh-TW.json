@@ -137,6 +137,7 @@
   "browser.hint": "開啟走 proxy 的 Chromium，已啟用 CDP 並使用獨立設定檔。可在「設定 ▸ {{page}}」調整。",
   "browser.launch": "啟動擷取瀏覽器",
   "browser.launched": "瀏覽器已透過 proxy 開啟",
+  "browser.launchedUnrecorded": "瀏覽器已開啟，RedLog 沒有在記錄它。",
   "browser.openSettings": "開啟設定",
   "browser.stop": "關閉瀏覽器",
   "browser.stopped": "瀏覽器已關閉",

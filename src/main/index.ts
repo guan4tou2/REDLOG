@@ -97,6 +97,7 @@ import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregist
 import { applyLoginPath } from './login-path'
 import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory, clearUnattributedCommands } from '../core/capture-health'
 import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from './services/browser-launcher'
+import { settleLaunch } from './services/browser-first-response'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, readCaSpki, type ManagedProxyStatus } from './services/managed-http-proxy'
 import { managedProxyUrl, isManagedProxy, proxyAlreadyOn, type CaptureEndpoint } from '../core/managed-proxy-url'
@@ -1830,27 +1831,37 @@ app.whenReady().then(() => {
     // now would carry this project's profile into the next one.
     if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
     const result = launchBrowser(browserCfg, projectDir, { trustSpki })
+    if (!result.ok) return result
 
-    if (result.ok) {
-      // Read the browser over its pipe so every navigation lands in the
-      // timeline as an http_navigation event, and its console as browser rows.
-      const pipe = browserPipe()
-      configureCdpMonitor({ identity: open, enabled: true, pipe })
-      const event = insertEvent('system', {
-        subtype: 'browser_launched',
-        binary: result.binary,
-        proxy: browserCfg.proxy || null,
-        // #99: how RedLog reads this browser. There is no debugging port, and
-        // with `cdpPort: 0` there is no pipe either -- so say which. A pipe that
-        // was opened but never answers (Chrome and Edge on the operator's own
-        // profile) still reads 'pipe' here; telling those apart needs a reply.
-        cdpTransport: pipe ? 'pipe' : 'none',
-        isolatedProfile: browserCfg.isolateProfile,
-        pid: result.pid
-      }, open)
-      if (event) eventBus.publish(event)
-    }
-    return result
+    // #109: started is not readable. The browser's first answer on the pipe
+    // says whether RedLog can read it; one that ends first never was a launch.
+    const pipe = browserPipe()
+    const settled = await settleLaunch(result, pipe, { onExit: onBrowserExit })
+    if (!settled.ok) return settled
+    // The wait can be seconds long: a project opened meanwhile must not get
+    // this launch's record or its monitor.
+    if (!projectRuntime.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
+
+    // Read the browser over its pipe so every navigation lands in the
+    // timeline as an http_navigation event, and its console as browser rows.
+    // Only one that answered: a monitor on a silent pipe would disagree with
+    // the record below.
+    if (settled.transport === 'pipe') configureCdpMonitor({ identity: open, enabled: true, pipe })
+    const event = insertEvent('system', {
+      subtype: 'browser_launched',
+      binary: settled.binary,
+      proxy: browserCfg.proxy || null,
+      // #99/#109: how RedLog reads this browser, as the browser answered. A
+      // pipe that never answers (Chrome and Edge on the operator's own profile)
+      // is 'none' with reason 'no_answer'; `cdpPort: 0` is 'none' with 'disabled'.
+      cdpTransport: settled.transport,
+      ...(settled.product ? { cdpProduct: settled.product } : {}),
+      ...(settled.transport === 'none' ? { cdpReason: settled.reason } : {}),
+      isolatedProfile: browserCfg.isolateProfile,
+      pid: settled.pid
+    }, open)
+    if (event) eventBus.publish(event)
+    return settled
   }
   ipcMain.handle('browser:stop', () => { stopCdpMonitor(); return { stopped: stopBrowser() } })
   // However the browser ends -- the button here, or the operator closing the

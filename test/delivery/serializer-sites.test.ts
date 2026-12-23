@@ -362,6 +362,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'Compares two overlay preference objects by their JSON text.'
   },
+  'src/main/services/browser-first-response.ts': {
+    notEvents: 1,
+    why: 'The one Browser.getVersion command written to the browser pipe to see whether it answers; a protocol message, no events.'
+  },
   'src/main/services/cdp-connector.ts': {
     notEvents: 1,
     why: 'Chrome DevTools Protocol commands written to the browser pipe; protocol messages, no events.'

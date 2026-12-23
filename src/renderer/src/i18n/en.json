@@ -137,6 +137,7 @@
   "browser.hint": "Open a Chromium browser routed through your proxy, with CDP enabled and an isolated profile. Configure in Settings ▸ {{page}}.",
   "browser.launch": "Launch capture browser",
   "browser.launched": "Browser launched through proxy",
+  "browser.launchedUnrecorded": "Browser opened. RedLog is not recording it.",
   "browser.openSettings": "Open settings",
   "browser.stop": "Stop Browser",
   "browser.stopped": "Browser stopped",
