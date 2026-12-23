@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { PROJECT_NAME_MAX } from './project-name'
 export { PROJECT_NAME_MAX } from './project-name'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
-import { readProjectScope, type ProjectScopeSummary } from './config'
+import { readInheritableScope, readProjectScope, type InheritableScope, type ProjectScopeSummary } from './config'
 
 export interface ProjectMeta {
   id: string
@@ -281,4 +281,19 @@ export function getProjectDir(project: ProjectMeta): string {
   ensureDir(project.path)
   ensureDir(path.join(project.path, 'screenshots'))
   return project.path
+}
+
+/** The project a new one may inherit from: the one opened last, and only that
+ *  one (#175). "The previous project" is a thing the operator can picture; the
+ *  newest project that happens to have exclusions is not. Read only. */
+export function inheritableFromLatest(
+  projects: readonly ProjectMeta[],
+  read: (projectDir: string) => InheritableScope | null = readInheritableScope
+): (InheritableScope & { projectName: string }) | null {
+  const latest = [...projects].sort((a, b) => b.lastOpened - a.lastOpened)[0]
+  if (!latest) return null
+  try {
+    const scope = read(latest.path)
+    return scope ? { projectName: latest.name, ...scope } : null
+  } catch { return null }
 }
