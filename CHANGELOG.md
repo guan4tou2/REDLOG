@@ -5,6 +5,22 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The dashboard says whether you are recording, not how the chain is
+  doing.** The record overview shows the total, the three newest markers (one
+  click opens it on the timeline) and the way into the activity page. The
+  chained / local-only counts and the anchor state are on the Evidence page;
+  the dashboard mentions them only when something is wrong. On a wide window
+  the network card and the project summary sit side by side. (#136)
+- **A hidden or minimised RedLog window stops its display timers.** Counters
+  that redraw every second and status reads that feed a card ran whether or
+  not anyone could see the window, and RedLog spends most of an engagement
+  behind the operator's own tools. Eight of them now stop while the window is
+  hidden and run once, at once, when it comes back: the elapsed time of an
+  install and of a pause, the AI session list, the anchor list on the
+  dashboard and the Evidence page, free disk space, the HTTP proxy's state on
+  the first-run card, that screen's "nothing has arrived" check, and the
+  search index's catch-up. Capture runs in the main process and is not
+  affected. The 30-second capture health read is left running. (#153)
 - **One filter chip, one tab row and one search field across the app.** The
   HTTP history's method and status buttons now have an edge before they are
   chosen and say whether they are pressed; its toolbar is two rows, the page

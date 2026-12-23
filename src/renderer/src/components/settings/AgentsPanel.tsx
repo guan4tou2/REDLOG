@@ -9,6 +9,7 @@ import { landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import type { OfficialAgentPlugin } from '../../../../core/plugins/official-agents'
 import type { AgentKind, AgentCaptureSourceConfig } from '../../../../core/agent-capture-policy'
 import { addWorkPath } from '../../../../core/agent-capture-policy'
+import { visibleInterval } from '../../lib/visibleInterval'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
@@ -250,8 +251,8 @@ export default function AgentsPanel({ t, config, setConfig, onOpenPlugins, focus
       catch (e) { if (current) { setSessions([]); setError(String((e as Error).message ?? e)) } }
     }
     void refresh()
-    const timer = setInterval(() => void refresh(), 5_000)
-    return () => { current = false; clearInterval(timer) }
+    const stop = visibleInterval(() => void refresh(), 5_000)
+    return () => { current = false; stop() }
   }, [config.engagement.id, agentSignature])
   // Handled once the row has rendered (the effect inside the row scrolls to it).
   useEffect(() => { if (focusAgentKind && items) onFocusHandled?.() }, [focusAgentKind, items])
