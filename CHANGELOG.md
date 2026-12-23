@@ -5,6 +5,10 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Verify and export count instead of spinning.** While the chain walk runs,
+  the Evidence line says "1,000 of 2,500 events walked" and updates every
+  thousand rows. While an export runs, its button says how many events it is
+  writing.
 - **⌘⇧M gives focus back.** Inside RedLog, the marker line takes focus to its
   title. When it closes, by saving or with Esc, focus returns to the field
   it was opened from, such as the terminal, so the next keystroke lands

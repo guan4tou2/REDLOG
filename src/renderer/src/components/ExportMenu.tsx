@@ -995,7 +995,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                 onClick={() => { if (completion) void reveal(); else void confirmExport() }}
                 disabled={completion ? completion.availability !== 'available' : busy || !!runError || resolvedPlan?.counts.included === 0}
                 aria-busy={busy}>
-                {completion ? t('export.reveal') : busy ? t('export.running') : t('export.preview.confirm')}
+                {completion ? t('export.reveal') : busy ? (resolvedPlan ? t('export.runningCount', { count: resolvedPlan.counts.included.toLocaleString() }) : t('export.running')) : t('export.preview.confirm')}
               </Button>}
             </div>
           </div>

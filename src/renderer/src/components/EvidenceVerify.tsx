@@ -295,6 +295,13 @@ export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Ele
   const [, bump] = useReducer((x: number) => x + 1, 0)
   const record = getOpenVerification()
   const verifying = verifyInFlight() !== null
+  // How far the running walk has got, from main, once per thousand rows.
+  // Cleared when no walk runs, so a finished walk shows its result line.
+  const [progress, setProgress] = useState<{ walked: number; total: number } | null>(null)
+  useEffect(() => {
+    if (!verifying) { setProgress(null); return }
+    return window.redlog.chain.onVerifyProgress?.((p) => setProgress(p))
+  }, [verifying])
   useEffect(() => {
     // Every walk (here, or the dashboard's fix button) and its start and end.
     const onUpdate = (): void => { bump(); rereadLength() }
@@ -381,7 +388,13 @@ export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Ele
         <Button level="primary" size="compact" className="shrink-0" onClick={() => { void handleVerify() }} disabled={verifying}>
           {verifying ? t('settings.integrityVerifying') : t('evidence.verify')}
         </Button>
-        <ResultLine record={shown} list={list} t={t} />
+        {verifying && progress && progress.total > 0
+          ? <span data-testid="evidence-verify-progress" role="progressbar" aria-label={t('settings.integrityVerifying')}
+              aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={Math.min(progress.walked, progress.total)}
+              className="min-w-0 flex-1 truncate text-xs tabular-nums text-redlog-text-dim">
+              {t('evidence.verifyProgress', { walked: n(Math.min(progress.walked, progress.total)), total: n(progress.total) })}
+            </span>
+          : <ResultLine record={shown} list={list} t={t} />}
         <IconButton label={t('evidence.details')} aria-expanded={open} aria-controls={detailsId}
           className="h-7 w-7 shrink-0 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
           onClick={() => setOpenFor({ at: resultAt, open: !open })}>

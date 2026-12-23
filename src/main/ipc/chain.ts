@@ -22,9 +22,12 @@ export function registerChainIpc(ipcMain: IpcMain, ctx: IpcContext): void {
 
   // The walk also checks the latest anchor, so the app has one verify. The
   // anchor-only check stays on the local API and the CLI, where it is cheap.
-  ipcMain.handle('chain:verify', async () => {
+  // The walk reports how far it has got to the window that asked, once per
+  // chunk (a thousand rows), so the button can say a number instead of a
+  // spinner on a chain that takes tens of seconds.
+  ipcMain.handle('chain:verify', async (e) => {
     if (!ctx.getActiveProject()) return { ok: false, anchor: null, currentHead: null }
-    return await verifyChainFullAsync()
+    return await verifyChainFullAsync((p) => { if (!e.sender.isDestroyed()) e.sender.send('chain:verifyProgress', p) })
   })
 
   ipcMain.handle('chain:upgrade', async (_e, id?: string) => {
