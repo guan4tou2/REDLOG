@@ -5,6 +5,11 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **⌘K keeps the selection where the keys put it.** Scrolling the list under a
+  resting pointer no longer moves the highlight back under the mouse, and a
+  click no longer takes focus out of the search field. A hairline now
+  separates the kinds of result, a row along the bottom names the keys, and
+  the search warnings use the danger and warning colours.
 - **The dashboard says whether you are recording, not how the chain is
   doing.** The record overview shows the total, the three newest markers (one
   click opens it on the timeline) and the way into the activity page. The
