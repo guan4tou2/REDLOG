@@ -43,7 +43,8 @@ export function useAppShortcuts(
   setView: (v: View) => void,
   setPaletteOpen: (open: boolean) => void,
   t: (key: string, params?: Record<string, string | number>) => string,
-  jump: (target: string) => void
+  jump: (target: string) => void,
+  toggleShortcuts: () => void = () => {}
 ): void {
   // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
   // Re-read fresh inside the handler so a drag-reorder in the sidebar takes
@@ -93,6 +94,14 @@ export function useAppShortcuts(
           setPaletteOpen(true)
           return
         }
+        case 'app:shortcuts': {
+          // The Timeline's own `?` handler opens the same panel with the
+          // Timeline's keys first; answering here too would open it twice.
+          if (view === 'timeline') return
+          e.preventDefault()
+          toggleShortcuts()
+          return
+        }
         case 'app:findInPage': {
           // §5.7 / §10: in-page filtering is Cmd+F, which every other desktop
           // app has already taught. The view that has a filter takes it; the
@@ -138,5 +147,5 @@ export function useAppShortcuts(
     }
     // `view` is read inside the handler to route Cmd+K in Timeline to the local
     // palette rather than the Search sidebar (v0.6.91 W3).
-  }, [project, t, view, setView, setPaletteOpen, jump])
+  }, [project, t, view, setView, setPaletteOpen, jump, toggleShortcuts])
 }

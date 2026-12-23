@@ -35,7 +35,7 @@ describe('the filter bar reports its own state', () => {
   it('reports every toggle as pressed or not', async () => {
     mount()
     await waitFor(() => expect(api).toBeTruthy())
-    const tier = await screen.findByRole('button', { name: /Chained only/i })
+    const tier = await screen.findByRole('button', { name: /Hash chain only/i })
     expect(tier.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(tier)
     await waitFor(() => expect(tier.getAttribute('aria-pressed')).toBe('true'))

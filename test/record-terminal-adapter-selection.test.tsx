@@ -245,7 +245,7 @@ describe('record my terminal: adapter selection', () => {
     expect(failed.textContent).toContain('copy failed')
     fireEvent.click(screen.getByRole('button', { name: '重試', exact: true }))
     await waitFor(() => expect(bridge.install).toHaveBeenCalledTimes(2))
-    expect(await commandText()).toMatch(/^echo redlog-ok-[a-z0-9]{4,}$/)
+    expect(await commandText()).toMatch(/^source ~\/\.redlog\/shell-hook\.zsh; print -z 'echo redlog-ok-[a-z0-9]{4,}'$/)
   })
 })
 
