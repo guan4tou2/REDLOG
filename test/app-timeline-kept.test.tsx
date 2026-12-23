@@ -55,6 +55,8 @@ vi.mock('../src/renderer/src/components/ProjectPicker', () => ({
     <button data-testid="picker-open-p2" onClick={() => onProjectOpen({ id: 'p2', name: 'Other' })}>open p2</button>
   )
 }))
+// The scope question reads the shared counts this harness does not provide.
+vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayDrawer: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
