@@ -228,6 +228,27 @@ describe('UI copy: no redundant descriptions', () => {
   //   A hint opening with "Off by default" or "This is a read failure". Two,
   //   both stating a fact the control cannot: that a switch is off unless
   //   asked, and that an empty list is not a failed capture.
+  // B8: words from the code and the storage layout, not from the operator's
+  // work. "chained" and "the logged tier" name storage tiers, "spool" a staging
+  // folder, "unattributed" a resolver state, "cast" a file format. The copy
+  // says what they mean instead: in or outside the hash chain, a terminal
+  // recording, not linked to a target. Paths and file names (`.cast`,
+  // `~/.redlog/spool`) belong in code formatting, not here.
+  it('uses no internal storage or resolver terms', () => {
+    const TERMS: Array<[RegExp, string]> = [
+      [/\bchained\b/i, 'chained'], [/\blogged[- ]tier\b|\blogged event/i, 'logged tier'], [/\bspool/i, 'spool'],
+      [/\bunattributed\b/i, 'unattributed'], [/\bcasts?\b/i, 'cast'],
+      [/logged 層|上鏈|暫存區|未歸因/, 'zh internal term']
+    ]
+    const offenders: string[] = []
+    for (const locale of LOCALES) {
+      for (const [key, value] of Object.entries(load(locale))) {
+        for (const [re, name] of TERMS) if (re.test(value)) offenders.push(`${locale} ${key} (${name}): ${value.slice(0, 80)}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('documents the layout patterns it does not police', () => {
     // The comment above is the deliverable; this test exists so the file fails
     // to compile if someone deletes it while "simplifying".

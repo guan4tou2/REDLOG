@@ -1412,6 +1412,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
+  'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
   'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
