@@ -18,6 +18,7 @@ import CaptureControlPage from './settings/CaptureControlPage'
 import AgentsPanel from './settings/AgentsPanel'
 import { OptionalSourceRow } from './settings/OptionalSourceRow'
 import HooksPanel from './settings/HooksPanel'
+import { LocalFootprintGroup } from './settings/LocalFootprintGroup'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
 import RetentionPage from './settings/RetentionPage'
@@ -751,6 +752,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'hooks' && (
           <>
             <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
+            <LocalFootprintGroup t={t} />
             {/* Windows only. Still shown elsewhere while the project has it on,
                 so a project brought from Windows can turn it off. */}
             {(isWindows || config.optionalCapture?.powershellTranscript === true) && (

@@ -1377,6 +1377,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'hooks:setTerminalApp': 'no-event-content:writes the terminal-app preference file; the response is the value written',
   'hooks:terminalPolicy': 'no-event-content:the terminal mode, app and class policy, no rows',
   'hooks:uninstall': 'no-event-content:removes a shell hook and logs a system:config_changed row; the response is the uninstall result',
+  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, no rows',
+  'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',

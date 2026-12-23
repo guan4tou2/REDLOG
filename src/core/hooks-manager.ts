@@ -1091,6 +1091,66 @@ export function removeInstalledHooks(): string[] {
   return removed
 }
 
+/** Everything RedLog has changed on this machine outside its own data, in one
+ *  place (#175): which files carry a RedLog hook line, whether the hook copies
+ *  are on disk, and the mitmproxy CA an operator may have trusted. Read only.
+ *
+ *  `files` are the files that hold the line now, as `~/…`, read from the
+ *  same formats removal uses, so what is listed is what Restore takes out. */
+export interface LocalFootprint {
+  hooks: Array<{ id: string; name: string; files: string[] }>
+  /** `~/.redlog` when it exists: the hook copies and per-terminal state. It
+   *  is inert once nothing sources it, and it is kept, as the uninstaller
+   *  keeps it: it can hold events that have not reached a project yet. */
+  hookDir: string | null
+  /** RedLog cannot see whether the CA is in a trust store without asking for
+   *  privileges, so this is the CA that exists and the command that removes
+   *  it from the store if it was added. */
+  ca: { sha1: string; untrust: string } | null
+}
+
+function footprintFiles(plugin: PluginManifest): string[] {
+  switch (plugin.installMethod) {
+    case 'shell-source': {
+      const dest = installTargetFor(plugin)
+      return rcLayout(plugin).candidates.filter((file) => {
+        const text = readText(file)
+        if (text === null) return false
+        return rcWithoutHook(text, dest) !== text || (plugin.id === 'shell-bash' && retiredHookLineNumbers(text).length > 0)
+      }).map((f) => tildePath(f))
+    }
+    case 'powershell-profile': {
+      const needle = `.redlog\\${installTargetFor(plugin).split(/[\\/]/).pop() ?? ''}`
+      return powershellProfileCandidates().filter((profile) => (readText(profile) ?? '').includes(needle)).map((f) => tildePath(f))
+    }
+    case 'claude-settings':
+      return checkInstalled(plugin) ? ['~/.claude/settings.json'] : []
+    default:
+      return []
+  }
+}
+
+export function localFootprint(): LocalFootprint {
+  const hooks = allManifests()
+    .map((plugin) => ({ id: plugin.id, name: plugin.name, files: footprintFiles(plugin) }))
+    .filter((h) => h.files.length > 0)
+  const dir = join(homedir(), '.redlog')
+  const ca = readMitmproxyCa()
+  return {
+    hooks,
+    hookDir: existsSync(dir) ? tildePath(dir) : null,
+    ca: ca ? { sha1: ca.sha1, untrust: caUntrustCommand(ca) } : null
+  }
+}
+
+/** Restore: take every hook line out, as uninstalling RedLog does, and say
+ *  what is left — the CA step, which needs the operator's privileges. */
+export function restoreLocalFootprint(): { removed: string[]; footprint: LocalFootprint } {
+  const removed = removeInstalledHooks()
+  invalidateHooksCache()
+  return { removed, footprint: localFootprint() }
+}
+
 // Removal outlives the manifest (08-plugin-system F3).
 //
 // Uninstall used to look only at what is loaded right now, so once a plugin

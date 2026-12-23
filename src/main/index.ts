@@ -72,7 +72,7 @@ import { quitImpact, quitDialog, defaultQuitText, parseQuitText, allowQuit, isQu
 import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
 import { readExecutionPolicy } from '../core/powershell-policy'
 import { installDependency } from './services/dependency-installer'
-import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
+import { detectHooks, detectHooksAsync, getCachedHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, localFootprint, restoreLocalFootprint, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, removeRetiredHookLines, uninstallHook } from '../core/hooks-manager'
 import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp } from '../core/terminal-enrollment'
 import { compileClassPolicy, knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
@@ -2009,6 +2009,15 @@ app.whenReady().then(() => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = uninstallHook(hookId)
     auditHookChange(hookId, false, r)
+    return r
+  })
+  // #175: what RedLog changed on this machine, and the one click that takes
+  // the hook lines back out. Each removal is audited as an uninstall is.
+  ipcMain.handle('local:footprint', () => localFootprint())
+  ipcMain.handle('local:restore', () => {
+    invalidateHooksCache(); invalidateHooksDetectCache()
+    const r = restoreLocalFootprint()
+    for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
     return r
   })
   // #879. Recorded when a file was rewritten: the copy the line names may

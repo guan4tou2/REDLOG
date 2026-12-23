@@ -20,6 +20,9 @@ export interface TerminalCastState {
   recordingError?: string
 }
 
+/** core/hooks-manager LocalFootprint (#175). */
+export type LocalFootprint = import('../core/hooks-manager').LocalFootprint
+
 export type ProjectScopeSummary = { state: 'set'; count: number } | { state: 'unset' } | { state: 'unknown' }
 
 export interface ProjectMeta {
@@ -544,6 +547,10 @@ export interface RedLogAPI {
     install: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
     installPreview: (hookId: string) => Promise<import('../core/hook-install-preview').HookInstallPreview | null>
     uninstall: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
+    /** #175: what RedLog changed on this machine (core/hooks-manager LocalFootprint). */
+    footprint: () => Promise<LocalFootprint>
+    /** #175: takes every hook line out; the CA step is left to the operator. */
+    restoreFootprint: () => Promise<{ removed: string[]; footprint: LocalFootprint }>
     /** Spec 052: what the SHELL will do — the machine's mode and the effective
      *  class lists, defaults with the operator's `redlog class` edits on top.
      *  `entries` say where each named command's mode came from; `problems` are
