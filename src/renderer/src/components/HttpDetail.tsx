@@ -8,6 +8,7 @@ import { useState, useEffect } from 'react'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
+import { evidenceToMarkdown, httpSnippet } from '../lib/evidenceSnippet'
 import { recordedRequestCurl } from '../lib/recordedRequestCurl'
 import { TRUNCATION_HEADER } from '../lib/curlCommand'
 
@@ -169,6 +170,21 @@ function CopyRequestCurl({ data, projectId, eventId }: {
     title={window.redlog.platform === 'win32' ? t('http.copyCurl.windows') : undefined} />
 }
 
+/** The exchange as a Markdown snippet (#128): its request line and status
+ *  line with where it came from. Read from the flow's rows when asked for, so
+ *  it has the response whichever half is selected. */
+function CopyExchangeMarkdown({ flowId, eventId }: { flowId: string; eventId: string }): JSX.Element {
+  const { t } = useI18n()
+  const markdown = async (): Promise<string | null> => {
+    const snippet = await (flowId ? window.redlog.events.queryByFlowId(flowId) : window.redlog.events.getById([eventId]))
+      .then(httpSnippet).catch(() => null)
+    if (snippet) return evidenceToMarkdown(snippet, t)
+    toast(t('common.copyFailed'), 'error')
+    return null
+  }
+  return <CopyButton text={markdown} label={t('snippet.copy')} size="compact" level="quiet" />
+}
+
 export function HttpDetail({ data, eventId, projectId, reader }: {
   data: Record<string, unknown>; eventId: string; projectId: string
   /** Held by the Timeline so its bar can open the same Reader. */
@@ -232,7 +248,10 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
             <section className="min-w-0" data-testid="http-section-request" aria-labelledby={`http-request-${eventId}`}>
               <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-redlog-border-subtle pb-1">
                 <h4 id={`http-request-${eventId}`} className="text-xs font-semibold text-redlog-text-dim">{t('timeline.detail.tabRequest')}</h4>
-                <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyExchangeMarkdown key={`${requestId}:markdown`} flowId={flowId} eventId={requestId} />
+                  <CopyRequestCurl key={requestId} data={requestData} projectId={projectId} eventId={requestId} />
+                </div>
               </div>
               <HttpHalf key={`${eventId}:request`} data={requestData} projectId={projectId} eventId={requestId} reader={requestId === eventId ? reader : undefined} />
             </section>
@@ -246,7 +265,10 @@ export function HttpDetail({ data, eventId, projectId, reader }: {
           </>
         ) : (
           <>
-            {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+            {(isRequest || isResponse) && <div className="flex flex-wrap items-center gap-2">
+              <CopyExchangeMarkdown key={`${eventId}:markdown`} flowId={flowId} eventId={eventId} />
+              {isRequest && <CopyRequestCurl key={`${eventId}:copy`} data={data} projectId={projectId} eventId={eventId} />}
+            </div>}
             <HttpHalf key={eventId} data={data} projectId={projectId} eventId={eventId} reader={reader} duration={duration} />
           </>
         )}

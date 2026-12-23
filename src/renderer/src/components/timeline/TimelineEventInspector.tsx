@@ -1,6 +1,8 @@
 import { Button } from '../Button'
 import { titleWithoutExit } from '../../lib/timelineCard'
 import { writeClipboard } from '../../lib/clipboard'
+import { evidenceToMarkdown, timelineSnippet } from '../../lib/evidenceSnippet'
+import { CopyButton } from '../CopyButton'
 import { toast } from '../Toast'
 // The Timeline's detail panel body: everything shown for the selected event,
 // below the resize handle. Moved out of Timeline.tsx (UI/UX audit F13); every
@@ -129,7 +131,7 @@ export function TimelineEventInspector({
           </span>
           <TierBadge tier={event.tier} variant="detail" show={tierChip} />
         </div>
-        {/* No `shrink-0` and `flex-wrap`: at 280px these five do not fit on one
+        {/* No `shrink-0` and `flex-wrap`: at 280px these do not fit on one
             line, and a group that cannot wrap pushes the pane sideways. */}
         <div className="flex flex-wrap items-center justify-end gap-2 max-w-full ml-auto">
           {/* The two actions the summary bar carries while the body is closed.
@@ -159,6 +161,8 @@ export function TimelineEventInspector({
           <Button size="compact" level="quiet" type="button" data-testid="detail-copy-ref"
             onClick={() => { void writeClipboard(`event:${event.id}`).then((ok) => ok ? toast(t('common.copied'), 'success') : toast(t('common.copyFailed'), 'error')) }}
           >{t('timeline.copyRef')}</Button>
+          <CopyButton size="compact" level="quiet" label={t('snippet.copy')}
+            text={() => Promise.resolve(evidenceToMarkdown(timelineSnippet(event, t(LANE_LABEL_KEYS[lane]), titleOf(event)), t))} />
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
             disabled={exportRuleLocked}

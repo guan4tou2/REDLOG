@@ -89,16 +89,25 @@ export function outputState(b: SnippetBlock): OutputState | null {
   return b.outputNote ? { kind: 'none', note: b.outputNote } : null
 }
 
+/** Where a snippet came from: target, time with its offset and in UTC, event
+ *  IDs, and the session when the events name one. One list for every snippet
+ *  (#128), so a pasted HTTP exchange is traced the same way a step is. */
+export function provenance(ts: number, events: SnippetEvent[], t: Translate): string[] {
+  const targets = targetsOf(events)
+  const session = sessionOf(events)
+  return [
+    `- ${t('snippet.target')}: ${targets.length ? targets.map((x) => `\`${x}\``).join(', ') : t('snippet.noTarget')}`,
+    `- ${t('snippet.time')}: ${localTimeWithOffset(ts)} (UTC ${new Date(ts).toISOString()})`,
+    `- ${t('snippet.events')}: ${events.map((e) => `\`${e.id}\``).join(', ')}`,
+    ...(session ? [`- ${t('snippet.session')}: \`${session}\``] : [])
+  ]
+}
+
 /** One step as Markdown, with where it came from. The step is copied whole. */
 export function blockToMarkdown(b: SnippetBlock, t: Translate): string {
   const lines: string[] = []
   lines.push(`### ${localTimeWithOffset(b.ts)} — ${b.actor}${b.meta ? ` (${b.meta})` : ''}`, '')
-  const targets = targetsOf(b.events)
-  const session = sessionOf(b.events)
-  lines.push(`- ${t('snippet.target')}: ${targets.length ? targets.map((x) => `\`${x}\``).join(', ') : t('snippet.noTarget')}`)
-  lines.push(`- ${t('snippet.time')}: ${localTimeWithOffset(b.ts)} (UTC ${new Date(b.ts).toISOString()})`)
-  lines.push(`- ${t('snippet.events')}: ${b.events.map((e) => `\`${e.id}\``).join(', ')}`)
-  if (session) lines.push(`- ${t('snippet.session')}: \`${session}\``)
+  lines.push(...provenance(b.ts, b.events, t))
   lines.push('')
   lines.push(...fenced(b.input), '')
   const state = outputState(b)
