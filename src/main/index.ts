@@ -14,7 +14,7 @@ import { exportableProfile, writeProfileFile } from '../core/profile-export'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, snapshotScope, readScopeFile, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { loadConfig, prepareOpenConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
@@ -44,8 +44,8 @@ import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
 import { readProfileFile } from '../core/profile-file'
 import type { ProfileImportResult } from '../core/profile-import'
-import { runScopeRecompute,queryScopeObservationRows, queryLastScopeRecompute } from '../core/scope-recompute-run'
-import { activeObservationCount, invalidateObservationCount } from '../core/scope-observation-count'
+import { runScopeRecompute } from '../core/scope-recompute-run'
+import { invalidateObservationCount } from '../core/scope-observation-count'
 import { getVisibilitySignals, resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
@@ -123,6 +123,7 @@ import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
+import { registerScopeIpc } from './ipc/scope'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1633,22 +1634,7 @@ app.whenReady().then(() => {
   // sets its fixtures through it. Same validation, write and apply as a patch.
   ipcMain.handle('config:save', (_e, newConfig: unknown, opts?: { expectProjectId?: string }) =>
     configStore.saveWhole(newConfig, opts))
-  // Widening the scope by one target. The Targets view used to read the whole
-  // config when the button was pressed and write the whole thing back when the
-  // undo window closed, seconds later: a project switch in between wrote A's
-  // settings into B, and two targets added inside the window overwrote each
-  // other. The merge belongs here, against the config as it is NOW, and the
-  // caller says which project it meant.
-  ipcMain.handle('scope:addTarget', (_e, target: unknown, opts?: { expectProjectId?: string }) => {
-    const projectDir = openProjectDir()
-    if (!projectDir || typeof target !== 'string' || !target.trim()) return false
-    const targets = loadConfig(projectDir).scope?.targets ?? []
-    if (targets.includes(target)) return true
-    return configStore.patch({
-      ops: [{ path: ['scope', 'targets'], value: [...targets, target], base: targets }],
-      ...(opts?.expectProjectId ? { expectProjectId: opts.expectProjectId } : {})
-    }).ok
-  })
+  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.
@@ -1684,32 +1670,7 @@ app.whenReady().then(() => {
 
   // --- Markers + Screenshots (extracted to ipc/markers.ts) ---
 
-  // --- Scope ---
-  // Read from the chain, not from the in-process log the alert runtime keeps.
-  // That log holds 500 rows and resets on every project switch, so it could
-  // never show a retroactive row and would go on counting one that had been
-  // withdrawn — the page would contradict the record it exists to show.
-  ipcMain.handle('scope:getObservations', () => (projectRuntime.project() ? queryScopeObservationRows() : { rows: [], truncated: false }))
-  ipcMain.handle('scope:getObservationCount', () => (projectRuntime.project() ? activeObservationCount() : 0))
-  ipcMain.handle('scope:getLastRecompute', () => (projectRuntime.project() ? queryLastScopeRecompute() : null))
-  ipcMain.handle('scope:isConfigured', () => alertRuntime.scopeIsConfigured())
-  // The scope file merged into the lists, as the app enforces it. Only the
-  // path saved in this project's config is read: the renderer never supplies a
-  // path, so this cannot be used to read an arbitrary file.
-  ipcMain.handle('scope:policy', () => {
-    const projectDir = openProjectDir()
-    if (!projectDir) return null
-    const config = loadConfig(projectDir)
-    const scope = snapshotScope(config)
-    if (scope.scopeFileState === 'unreadable' || scope.scopeFileState === 'invalid') throw new Error('Scope file unavailable')
-    return { targets: scope.targets, excludeTargets: scope.excludeTargets }
-  })
-  ipcMain.handle('scope:fileInForce', () => {
-    const projectDir = openProjectDir()
-    if (!projectDir) return null
-    const file = loadConfig(projectDir).scope?.scopeFile
-    return file ? { path: file, ...readScopeFile(file) } : null
-  })
+  // --- Scope (ipc/scope.ts, registered with config:patch above) ---
 
   // §22: which nouns this engagement has the data for. Read-only, and the
   // flags are monotonic, so a mature project costs no queries at all.
