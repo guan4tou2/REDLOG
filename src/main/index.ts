@@ -36,7 +36,7 @@ import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcut
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { currentScreenRecording, installCapturePrerequisites } from './services/capture-prerequisites'
+import { installCapturePrerequisites } from './services/capture-prerequisites'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector, listLootRules } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
@@ -63,15 +63,12 @@ import {
 } from './terminal-manager'
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
 import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
-import { runPreflight, type PreflightCommand } from '../core/runtime-preflight'
-import { readExecutionPolicy } from '../core/powershell-policy'
-import { installDependency } from './services/dependency-installer'
+import { type PreflightCommand } from '../core/runtime-preflight'
 import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, installHook, previewHookInstall, refreshInstalledHooks, removeInstalledHooks, uninstallHook } from '../core/hooks-manager'
 import { knownProfiles } from '../core/terminal-class'
 import { createToolDetector, rescanTrigger } from '../core/tool-detection'
 import { readContributedProfiles } from '../core/terminal-profiles'
-import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics, removeWslHooks } from '../core/wsl-manager'
-import { isInternalWslDistro } from '../core/shell-catalog'
+import { removeWslHooks } from '../core/wsl-manager'
 import { removeRuntimeStateOnUninstall } from './uninstall-cleanup'
 import { configureFileWatcher, stopFileWatcher } from './services/file-watcher'
 import { configureProcessMonitor, stopProcessMonitor } from './services/process-monitor'
@@ -124,6 +121,7 @@ import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
 import { registerScopeIpc } from './ipc/scope'
 import { registerHooksIpc } from './ipc/hooks'
+import { registerRuntimeIpc } from './ipc/runtime'
 import { registerMarkersIpc, MARKER_TEXT_FIELDS, hudMarkerFields, hudDraftBelongsHere } from './ipc/markers'
 import { registerTargetContextIpc, operatorSelectedTarget, selectedTargetOf } from './ipc/target-context'
 import { registerArtifactsIpc } from './ipc/artifacts'
@@ -1844,68 +1842,8 @@ app.whenReady().then(() => {
     const trigger = rescanTrigger(reason)
     return trigger ? toolDetector.rescan(trigger) : toolDetector.snapshot()
   })
-  // Wait for the login shell's PATH (login-path.ts): a Dock-launched app starts
-  // with a minimal PATH, and probing before it lands reports installed tools
-  // (python3, curl, mitmdump in ~/.local/bin or /opt/homebrew/bin) as missing.
-  // The PowerShell execution policy rides along rather than living in
-  // runPreflight: that function is documented as spawning nothing, so it stays
-  // safe to call from the main thread on every onboarding render. This handler
-  // is already async, and the probe is the one question on Windows whose
-  // answer cannot be read off the filesystem.
-  ipcMain.handle('runtime:preflight', async () => {
-    await loginPathReady
-    // #175: the screenshot permission rides along, so the first-run page can
-    // say it before the first capture comes back with the wallpaper only.
-    const result = { ...runPreflight(), screenRecording: currentScreenRecording() }
-    const shell = result.platform === 'win32' ? result.shell?.name : null
-    return shell ? { ...result, powershell: await readExecutionPolicy(shell) } : result
-  })
-  // The operator's PATH has to be resolved first, or uv/brew installed outside
-  // launchd's minimal PATH are invisible and the install ENOENTs.
-  // An install changes what is on PATH, and `commandExists` caches a miss for
-  // the session — so without this a mitmdump installed from the first-run card
-  // stayed "not installed" in the health row while the proxy ran it (#254).
-  ipcMain.handle('runtime:install', async (e, id: PreflightCommand) => {
-    if (dependencyInstalls.has(id)) return { success: false, message: `An installation for ${id} is already running` }
-    const controller = new AbortController()
-    dependencyInstalls.set(id, controller)
-    const cancelOwned = (): void => controller.abort()
-    // A renderer reload does not run React unmount cleanup. Never leave a
-    // hidden installer behind when its requesting frame reloads or crashes.
-    e.sender.once('did-start-loading', cancelOwned)
-    e.sender.once('destroyed', cancelOwned)
-    e.sender.once('render-process-gone', cancelOwned)
-    try {
-      await loginPathReady
-      return await installDependency(id, { signal: controller.signal })
-    } finally {
-      e.sender.removeListener('did-start-loading', cancelOwned)
-      e.sender.removeListener('destroyed', cancelOwned)
-      e.sender.removeListener('render-process-gone', cancelOwned)
-      if (dependencyInstalls.get(id) === controller) dependencyInstalls.delete(id)
-      invalidateHooksCache(); invalidateHooksDetectCache()
-    }
-  })
-  ipcMain.handle('runtime:cancelInstall', (_e, id: PreflightCommand) => {
-    const controller = dependencyInstalls.get(id)
-    if (!controller) return false
-    controller.abort()
-    return true
-  })
-
-  // --- WSL ---
-  // What Settings and first run show: not Docker Desktop's plumbing (#101).
-  // The full list stays in wsl-manager, where removal walks every distro.
-  ipcMain.handle('wsl:listDistros', async () => (await listWslDistros()).filter((d) => !isInternalWslDistro(d.name)))
-  ipcMain.handle('wsl:getNetworkMode', () => getNetworkMode())
-  ipcMain.handle('wsl:installHook', (_e, distro: string, shell: string) =>
-    wslInstallHook(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:installPreview', (_e, distro: string, shell: string) =>
-    wslPreviewHookInstall(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:uninstallHook', (_e, distro: string, shell: string) =>
-    wslUninstallHook(distro, shell as 'bash' | 'zsh'))
-  ipcMain.handle('wsl:runDiagnostics', (_e, distro: string) =>
-    wslRunDiagnostics(distro))
+  // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
+  registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
 
   // --- Recording ---
   ipcMain.handle('recording:get', () => !eventBus.paused)
