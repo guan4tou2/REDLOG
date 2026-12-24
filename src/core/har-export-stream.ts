@@ -8,7 +8,7 @@ import { applyReplacements } from './delivery/transitional-mask'
 import type { DeliveryMask, DeliverySummary } from './delivery/deliver'
 import { fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import { observeHarRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
-import { getSanitizedFields } from './sanitize'
+import { manualReplacementsOf } from './delivery/replacements'
 import type { RedLogEvent } from './db/events'
 
 /** What the HAR writer is bounded by. The ids are the delivered ones: the writer
@@ -34,7 +34,7 @@ function* iterateHar(opts: HarWriteOptions, redact?: DeliveryMask, preview?: Fil
   const chunks = new Map<string, Meta>(), messages = new Map<string, Meta>()
   const metadata = new Map<string, Meta>()
   // The mask `deliver` applies to a delivered row; the ids are already its output.
-  const mask = (row: RedLogEvent): RedLogEvent => applyReplacements(row, getSanitizedFields(row.id)).row
+  const mask = (row: RedLogEvent): RedLogEvent => applyReplacements(row, manualReplacementsOf(row.id)).row
   for (const raw of iterateSnapshotEvents(opts.snapshot, { agentType: 'scanner', tier: 'logged', since: opts.since, before: opts.before, targetId: opts.targetId })) {
     if (!opts.includeEventIds.has(raw.id)) continue
     const event = mask(raw)

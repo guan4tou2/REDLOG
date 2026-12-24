@@ -155,7 +155,7 @@ function secretRows(): void {
     response_body_ref: { sha256: sha(BODY), file: `${sha(BODY)}.body`, size: BODY.length, encoding: 'text' } }, OP)!.id
   ids.logged = ins('dns', { subtype: 'dns_query', query_name: `${CANARY}.client.example` }, OP)!.id
   // A replacement the operator made with the old sanitize action.
-  getDB().prepare(`INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+  getDB().prepare(`INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
     VALUES (?, 'command', '[manually masked]', ?, 1, 'none')`).run(ids.start, sha('[manually masked]'))
 }
 

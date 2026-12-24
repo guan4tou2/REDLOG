@@ -259,7 +259,7 @@ const BARREL = 'src/core/db/events.ts'
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
     reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir']
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir', 'migrateManualReplacements']
   },
   'src/core/http-body-store.ts': {
     reads: ['readBody', 'readBodyForDelivery'],
@@ -405,6 +405,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'delivery',
     why: 'reads the old project\'s do_not_export side table (not the event log) and writes its ids as delivery marks, then drops it, once on open (ruling 31); it reads no evidence and hands nothing out'
   },
+  'src/core/delivery/replacements.ts': {
+    role: 'delivery',
+    why: 'reads the operator\'s manual replacements from `delivery_replacements` (Spec 077 T055), which every exit applies before the current policy; it reads no event row'
+  },
   'src/core/delivery/load.ts': {
     role: 'delivery',
     why: 'reads every row at a basis (queryEventsPage, both tiers, paged to the end) and the marks at the same basis, so `deliver` has the snapshot its answers are worked out from; the rows are cut down to what the judging code reads (judging-row.ts)'
@@ -456,7 +460,7 @@ const READERS: Record<string, ReaderEntry> = {
   },
   'src/core/sanitize.ts': {
     role: 'exit',
-    why: 'the layer-4 masked copy: bundle-export and redact-export call getSanitizedFields for the bytes they write; also the write path behind POST /api/sanitize'
+    why: 'the write path behind POST /api/sanitize; the replacements it writes are read through delivery/replacements.ts'
   },
   'src/main/ipc/data-export.ts': {
     role: 'exit',

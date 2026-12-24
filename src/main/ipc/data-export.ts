@@ -11,7 +11,7 @@ import { pluginDeliveryLiterals } from '../../core/redaction'
 import { loadConfig } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { getProjectDir, getReadonlyDB } from '../../core/db/index'
-import { createHash } from 'node:crypto'
+import { manualReplacementsRevision } from '../../core/delivery/replacements'
 import type { EventFileMetadata } from '../../core/export-events-file'
 import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
 import { deliveryMarkSince, writeAnswerMarks, writeDeliveryMark } from '../../core/delivery/marks'
@@ -28,9 +28,7 @@ function currentDeliveryFingerprint(project: Parameters<typeof getProjectPath>[0
 }
 
 function sanitizationRevision(): string {
-  const hash = createHash('sha256')
-  for (const row of getReadonlyDB().prepare('SELECT source_event_id,field,replacement_sha256 FROM sanitized_events ORDER BY source_event_id,field').iterate()) hash.update(JSON.stringify(row))
-  return hash.digest('hex')
+  return manualReplacementsRevision(getReadonlyDB())
 }
 
 async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, splitGroups: string[], plans: ExportPlanRegistry, runTask: ExportTaskRunner): Promise<ExportPlan> {

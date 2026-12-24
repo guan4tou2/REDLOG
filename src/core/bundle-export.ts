@@ -17,7 +17,7 @@ import { canonicalStringify } from './db/event-write'
 import { rebuildBundleCompanions } from './bundle-companions'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
-import { getSanitizedFields, countSanitizedEvents } from './sanitize'
+import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
@@ -553,7 +553,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     let stored: Record<string, unknown>
     try { stored = JSON.parse(raw) as Record<string, unknown> } catch { return null }
     const row = { id, agentType, tier, timestamp, data: stored } as unknown as DeliverableRow
-    const out = maskDeliveredRow(row, getSanitizedFields(id), mask)
+    const out = maskDeliveredRow(row, manualReplacementsOf(id), mask)
     if (!out.changed) return null
     const entries = redactionEntries(id, stored, out.row.data)
     return entries.length ? { data: out.row.data, entries } : null
@@ -598,7 +598,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const eventId = row.id as string
     const agentType = (row.agent_type as string) ?? 'unknown'
     sourceBreakdown[agentType] = (sourceBreakdown[agentType] ?? 0) + 1
-    if (Object.keys(getSanitizedFields(eventId)).length > 0) sanitizedRowsWritten++
+    if (Object.keys(manualReplacementsOf(eventId)).length > 0) sanitizedRowsWritten++
     const data = masked(eventId, agentType, 'chained', row.timestamp, row.data as string)
     if (data) {
       const delivered = JSON.stringify(data)
@@ -655,7 +655,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   for (const row of loggedIter) {
     if (!deliveredIds.has(row.id as string)) continue
     const eventId = row.id as string
-    if (Object.keys(getSanitizedFields(eventId)).length > 0) sanitizedRowsWritten++
+    if (Object.keys(manualReplacementsOf(eventId)).length > 0) sanitizedRowsWritten++
     const data = masked(eventId, (row.agent_type as string) ?? 'unknown', 'logged', row.timestamp, row.data as string)
     if (data) {
       const delivered = JSON.stringify(data)
@@ -1182,7 +1182,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     signedBy,
     chainHead: head ? { hash: head.hash, eventCount: head.eventCount } : null,
     lastAnchor: lastAnchorBlock,
-    sanitized: { events: sanitizedRowsWritten, totalInDb: countSanitizedEvents() },
+    sanitized: { events: sanitizedRowsWritten, totalInDb: countManuallyReplacedEvents() },
     sanitizedOutOfScope: 0,
     // Planned policy counts describe the approved candidate population, not
     // every omitted source row (a filtered subset can omit unrelated rows).
