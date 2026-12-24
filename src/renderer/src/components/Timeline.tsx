@@ -27,12 +27,12 @@ import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from
 import { BrokenChainBanner, FocusChainBadge, StripAlert } from './timeline/TimelineStatusStrips'
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
-import { TimelineLanesHeader, laneCountText } from './timeline/TimelineLanesHeader'
+import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
 import { FollowBadge, NowLine } from './timeline/TimelineClock'
 import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { KEY_OWNING_CONTROLS, resolveTimelineKey } from '../lib/timelineKeys'
-import { ChevronDown, ChevronRight, Rows3 } from 'lucide-react'
+import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
 import { formatTime } from '../lib/time'
@@ -45,6 +45,7 @@ import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } fr
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
+import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
@@ -2185,58 +2186,11 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           {/* Lane labels. The standard ruler has none; the swim lanes keep
               this as the scroller's first child (the geometry suite reads it). */}
           {timelineMode !== 'standard' && (
-          <div className="shrink-0 border-r border-redlog-border/60 bg-redlog-bg/50" style={{ width: LABEL_W }}>
-            <div className="h-7 border-b border-redlog-border/60" />
-            {visibleRows.map((rowKey) => {
-              const band = BANDS.find((b) => b.id === rowKey)
-              if (band) {
-                // The band row, rendered whether or not the band is expanded.
-                // Collapsed, the track draws its lanes' dots here and the count
-                // says how many lanes are folded into them; expanded, the lanes
-                // are listed below and counting them again is noise.
-                const expanded = !collapsedBands.has(band.id)
-                const popCount = band.lanes.filter((l) => populatedLanes.has(l)).length
-                return (
-                  <button
-                    key={rowKey}
-                    data-testid={`timeline-band-${rowKey}`}
-                    onClick={() => toggleBand(band.id)}
-                    className="w-full flex items-center gap-1.5 px-2 border-b border-redlog-border/30 font-mono text-xs text-left hover:bg-white/[0.04] focus-visible:outline-none focus-visible:bg-white/[0.04]"
-                    style={{ height: laneH }}
-                    title={t(expanded ? 'timeline.band.collapseHint' : 'timeline.band.expandHint', { band: t(`timeline.band.${band.id}`) })}
-                    aria-expanded={expanded}
-                  >
-                    {expanded ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />}
-                    <span title={t(`timeline.band.${band.id}`)} className="text-redlog-text truncate">{t(`timeline.band.${band.id}`)}</span>
-                    {!expanded && <span className="text-redlog-text-faint tabular-nums ml-auto shrink-0">{popCount}</span>}
-                  </button>
-                )
-              }
-              const id = rowKey as LaneId
-              // A lane row, indented under the band heading above it. The whole
-              // row is the lane's hide/solo control, carrying the gestures the
-              // header chips used to. Hidden reads as struck through, the way
-              // the chips did, and clicking it again brings the dots back.
-              const hidden = hiddenLanes.has(id)
-              return (
-                <button
-                  key={rowKey}
-                  data-testid={`timeline-lane-${rowKey}`}
-                  onClick={(e) => { if (e.altKey) soloLane(id, populatedLanes); else toggleLane(id) }}
-                  title={t('timeline.laneChipHint', { lane: laneLabels[id] })}
-                  aria-pressed={!hidden}
-                  className={`w-full flex items-center gap-1.5 pl-6 pr-2 border-b border-redlog-border/30 font-mono text-xs text-left hover:bg-white/[0.04] focus-visible:outline-none focus-visible:bg-white/[0.04] ${
-                    hidden ? 'opacity-40 line-through' : ''
-                  }`}
-                  style={{ height: laneH }}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: LANE_COLORS[id] }} />
-                  <span title={laneLabels[id]} className="text-redlog-text-dim truncate">{laneLabels[id]}</span>
-                  <span className="ml-auto shrink-0 pl-1 text-redlog-text-faint tabular-nums">{laneCountText(laneCounts.get(id) ?? 0, hasMore, t)}</span>
-                </button>
-              )
-            })}
-          </div>
+            <TimelineLaneLabels
+              rows={visibleRows} width={LABEL_W} laneH={laneH} labels={laneLabels} counts={laneCounts} partial={hasMore}
+              populated={populatedLanes} collapsedBands={collapsedBands} hiddenLanes={hiddenLanes}
+              onToggleBand={toggleBand} onToggleLane={toggleLane} onSoloLane={soloLane} t={t}
+            />
           )}
 
           {/* Scrollable track */}
