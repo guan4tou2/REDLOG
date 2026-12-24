@@ -148,6 +148,8 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8')
     expect(source).not.toMatch(/route === '\/api/)
     expect(source).not.toMatch(/route\.match\(/)
+    expect(source).not.toMatch(/(route|pathname)\.(startsWith|endsWith|includes)\(/)
+    expect(source).not.toMatch(/case '\/api/)
     const dispatched = new Set([...source.matchAll(/rule\.id === '([A-Z]+ \/api[^']*)'/g)].map((m) => m[1]))
     expect([...dispatched].sort()).toEqual([...seen].sort())
     // The reference's summary lists the same routes with the same capability.
@@ -179,6 +181,59 @@ describeDB('route capabilities (Spec 071 T040)', () => {
       expect(events.getEventCount()).toBe(count)
     } finally {
       api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: false })
+    }
+  })
+
+  it.fails('on every append route, a source reaches the handler only where its class may write', async () => {
+    // Expected from the table alone: the capability, then `sources`, then the
+    // fixed kind a route writes (marker: only agent-tools; artifact: none).
+    const appendRules = routes().filter((r) => r.capability === 'append')
+    expect(appendRules.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
+      ['GET /api/whoami', 'POST /api/artifact', 'POST /api/events', 'POST /api/http-verify', 'POST /api/marker'])
+    const mayReach = (rule: Rule, cls: string): boolean => {
+      if (rule.sources && !rule.sources.includes(cls)) return false
+      if (rule.path === '/api/marker') return cls === 'agent-tools'
+      if (rule.path === '/api/artifact') return false
+      return true
+    }
+    for (const s of SOURCES) {
+      const cls = s.producer.split(':')[0]
+      for (const rule of appendRules) {
+        // A body no handler accepts: reaching the handler is a 400, not a 403.
+        const res = await fetch(`${base}${rule.path}`, {
+          method: rule.method,
+          headers: { Authorization: `Bearer ${bearer[s.producer]}`, 'Content-Type': 'application/json' },
+          ...(rule.method === 'POST' ? { body: '{"not": "accepted", "agent_type": 7}' } : {})
+        })
+        const reached = res.status !== 403 && res.status !== 401
+        expect(reached, `${s.producer} ${rule.method} ${rule.path} -> ${res.status}`).toBe(mayReach(rule, cls))
+      }
+    }
+  })
+
+  it.fails('the capability is checked before the body is read', async () => {
+    for (const body of ['{not json', '[]', 'x'.repeat(64 * 1024)]) {
+      const res = await fetch(`${base}/api/export/bundle`, {
+        method: 'POST', headers: { Authorization: `Bearer ${bearer.shell}`, 'Content-Type': 'application/json' }, body
+      })
+      expect(res.status).toBe(403)
+    }
+    const qs = await call('GET', '/api/events?limit=1&agent_type=shell', bearer.shell)
+    expect(qs.status).toBe(403)
+  })
+
+  it.fails('a rotated credential keeps its previous generation through the grace, and a refused one is 401 everywhere', async () => {
+    creds.issueCredential({ producer: 'plugin:rotating', kinds: ['scanner:packet_flow'] })
+    const gen1 = fs.readFileSync(creds.credentialFilePath('plugin:rotating'), 'utf8').trim()
+    creds.rotateCredential('plugin:rotating')
+    const gen2 = fs.readFileSync(creds.credentialFilePath('plugin:rotating'), 'utf8').trim()
+    const body = { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.10' } }
+    expect((await call('POST', '/api/events', gen1, body)).status).toBe(201)
+    expect((await call('POST', '/api/events', gen2, body)).status).toBe(201)
+    expect((await call('GET', '/api/events', gen1)).status).toBe(403)
+    creds.rotateCredential('plugin:rotating')
+    for (const [m, r] of [['POST', '/api/events'], ['GET', '/api/events'], ['POST', '/api/recording'], ['GET', '/api/whoami']]) {
+      expect((await call(m, r, gen1, m === 'POST' ? body : undefined)).status, `${m} ${r}`).toBe(401)
     }
   })
 

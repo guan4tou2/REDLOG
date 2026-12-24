@@ -157,4 +157,69 @@ describe('source credentials', () => {
     expect(creds.looksLikeSourceBearer('rlc1.x')).toBe(true)
     expect(creds.looksLikeSourceBearer('0'.repeat(64))).toBe(false)
   })
+  it('holds a lock across each change: a live one waits and refuses, a stale one is taken over', () => {
+    fs.mkdirSync(DIR, { recursive: true, mode: 0o700 })
+    const lock = path.join(DIR, 'registry.lock')
+    fs.writeFileSync(lock, '')
+    expect(() => creds.issueCredential({ producer: 'shell' })).toThrow(/locked/)
+    expect(fs.existsSync(REGISTRY)).toBe(false)
+    const old = new Date(Date.now() - 60_000)
+    fs.utimesSync(lock, old, old)
+    expect(creds.issueCredential({ producer: 'shell' }).generation).toBe(1)
+    expect(fs.existsSync(lock)).toBe(false)
+  })
+
+  it.skipIf(!posix)('narrows a wider credentials directory and refuses a symlink in its place', () => {
+    fs.mkdirSync(DIR, { recursive: true, mode: 0o755 })
+    fs.chmodSync(DIR, 0o755)
+    creds.issueCredential({ producer: 'shell' })
+    expect(mode(DIR)).toBe(0o700)
+    fs.rmSync(DIR, { recursive: true, force: true })
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cred-elsewhere-'))
+    try {
+      fs.symlinkSync(elsewhere, DIR)
+      expect(() => creds.issueCredential({ producer: 'shell' })).toThrow(/not a directory/)
+      expect(fs.readdirSync(elsewhere)).toEqual([])
+    } finally {
+      fs.rmSync(DIR, { force: true })
+      fs.rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+
+  it('a registry entry of the wrong shape fails closed, and the error does not quote the file', () => {
+    creds.issueCredential({ producer: 'shell' })
+    const bearer = bearerOf('shell')
+    const reg = JSON.parse(fs.readFileSync(REGISTRY, 'utf8'))
+    for (const broken of [
+      (r: any) => { r.credentials[0].generations[0].retired_at = '1' },
+      (r: any) => { r.credentials[0].kinds = 'shell:command_start' },
+      (r: any) => { r.credentials[0].class = 'plugin' },
+      (r: any) => { r.credentials.push(structuredClone(r.credentials[0])) }
+    ]) {
+      const copy = structuredClone(reg)
+      broken(copy)
+      fs.writeFileSync(REGISTRY, JSON.stringify(copy))
+      expect(creds.verifyBearer(bearer)).toEqual({ ok: false, reason: 'registry-unreadable' })
+    }
+    fs.writeFileSync(REGISTRY, `{"v":1,"mac":"${reg.credentials[0].generations[0].mac_key}",`)
+    let message = ''
+    try { creds.rotateCredential('shell') } catch (e) { message = (e as Error).message }
+    expect(message).toMatch(/not valid JSON/)
+    expect(message).not.toContain(reg.credentials[0].generations[0].mac_key)
+  })
+
+  it('a same-size rewrite of the registry with the old timestamps is still read', () => {
+    creds.issueCredential({ producer: 'shell' })
+    const bearer = bearerOf('shell')
+    expect(creds.verifyBearer(bearer).ok).toBe(true)
+    const text = fs.readFileSync(REGISTRY, 'utf8')
+    // Change the credential's id by one character: same size, same mtime.
+    const swapped = text.replace(/"id": "([A-Za-z0-9_-]{22})"/, (_m, id: string) => `"id": "${id.slice(0, -1)}${id.endsWith('A') ? 'B' : 'A'}"`)
+    expect(swapped.length).toBe(text.length)
+    expect(swapped).not.toBe(text)
+    const st = fs.statSync(REGISTRY)
+    fs.writeFileSync(REGISTRY, swapped)
+    fs.utimesSync(REGISTRY, st.atime, st.mtime)
+    expect(creds.verifyBearer(bearer)).toEqual({ ok: false, reason: 'invalid' })
+  })
 })

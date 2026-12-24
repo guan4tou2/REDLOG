@@ -8,10 +8,11 @@
 // the SHA-256 of the secret and the handoff MAC key derived from it. The secret
 // itself is never stored by the receiver, logged or written to an event.
 //
-// Only the app writes the registry. Every write replaces the whole file
-// atomically, owner-only. Readers stat the file before each lookup, so a
-// revocation is seen by the next request even if it was written by another
-// copy of this module.
+// Every change to the registry holds `registry.lock` from its read to its
+// write, so two writers (the app and, later, the CLI) cannot lose each other's
+// changes, and replaces the whole file atomically, owner-only. Readers compare
+// the file's text with the copy they parsed before each lookup, so a
+// revocation is seen by the next request whoever wrote it.
 //
 // Spec 073's install ledger (`install-ledger.apply`, type `credential-file`) is
 // not on main yet (073 T071). Until it is, the credential files are written
@@ -25,17 +26,20 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { restrictToOwner } from './fs-acl'
-import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { BUILTIN_TERMINAL_TAG } from './kinds/types'
+import { retryBusy, writePrivateFileAtomic } from './private-fs'
 
 /** FR-071. A plugin's credential is `plugin:<id>`, a remote host's
  *  `remote:<name>`; the other classes have one credential each. */
 export type SourceClass =
-  | 'shell' | 'builtin-terminal' | 'http-proxy' | 'pcap-agent'
+  | 'shell' | typeof BUILTIN_TERMINAL_TAG | 'http-proxy' | 'pcap-agent'
   | 'plugin' | 'remote' | 'agent-tools' | 'legacy'
 
-const SINGLE_CLASSES: readonly SourceClass[] = ['shell', 'builtin-terminal', 'http-proxy', 'pcap-agent', 'agent-tools', 'legacy']
+const SINGLE_CLASSES: readonly SourceClass[] = ['shell', BUILTIN_TERMINAL_TAG, 'http-proxy', 'pcap-agent', 'agent-tools', 'legacy']
 const NAMED_CLASSES: readonly SourceClass[] = ['plugin', 'remote']
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const KIND_RE = /^[a-z0-9_]{1,64}:[A-Za-z0-9_.*-]{0,64}$/
 
 /** FR-075: the previous generation still authenticates a bearer for this long
  *  after a rotation. */
@@ -45,6 +49,10 @@ const BEARER_PREFIX = 'rlc1'
 const BEARER_RE = /^rlc1\.([A-Za-z0-9_-]{22})\.([1-9][0-9]{0,8})\.([A-Za-z0-9_-]{43})$/
 const BEARER_MAX = 128
 const MAC_LABEL = 'redlog-handoff-mac/1'
+const HEX64_RE = /^[0-9a-f]{64}$/
+const ID_RE = /^[A-Za-z0-9_-]{22}$/
+const LOCK_STALE_MS = 10_000
+const LOCK_WAIT_MS = 2_000
 
 interface Generation {
   gen: number
@@ -106,12 +114,12 @@ function classOf(producer: string): SourceClass | null {
 /** Where a source finds its credential. `plugin:x` is `plugin.x.cred`: a colon
  *  is not a file name character on Windows, and no single-class name has a dot. */
 export function credentialFilePath(producer: string): string {
-  if (!classOf(producer)) throw new Error(`not a source name: ${JSON.stringify(producer)}`)
+  if (!classOf(producer)) throw new Error('not a source name')
   return path.join(credentialsDir(), `${producer.replace(':', '.')}.cred`)
 }
 
-function sha256Hex(text: string): string {
-  return crypto.createHash('sha256').update(text, 'utf8').digest('hex')
+function sha256(text: string): Buffer {
+  return crypto.createHash('sha256').update(text, 'utf8').digest()
 }
 
 /** The handoff MAC key (plan D6): HMAC-SHA256 keyed with the secret, over a
@@ -122,76 +130,132 @@ export function deriveMacKey(secret: string): Buffer {
 }
 
 // ---------------------------------------------------------------------------
+// The directory and the lock
+
+/** `~/.redlog/credentials`, created owner-only. An existing one is checked:
+ *  a symlink or another user's directory is refused, a wider mode is narrowed.
+ *  On Windows the ACL is made owner-only and inheritable before any secret is
+ *  written into it, so the temp files inherit it. */
+function ensureDir(): string {
+  const dir = credentialsDir()
+  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 })
+  try { fs.mkdirSync(dir, { mode: 0o700 }) } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  const st = fs.lstatSync(dir)
+  if (!st.isDirectory()) throw new Error('the credentials directory is not a directory')
+  if (process.platform === 'win32') {
+    restrictToOwner(dir, 'inheritable')
+  } else {
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error('the credentials directory belongs to another user')
+    if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
+  }
+  return dir
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** Hold `registry.lock` around a read-modify-write. A lock older than
+ *  LOCK_STALE_MS was left by a writer that died, and is taken over. */
+function withRegistryLock<T>(fn: () => T): T {
+  const lock = path.join(ensureDir(), 'registry.lock')
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx', 0o600))
+      break
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.rmSync(lock, { force: true }); continue }
+      } catch { continue }
+      if (Date.now() > deadline) throw new Error('the credential registry is locked by another writer')
+      sleepSync(20)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    try { retryBusy(() => fs.rmSync(lock, { force: true })) } catch { /* taken over as stale */ }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Registry I/O
 
-let cache: { key: string; registry: Registry } | null = null
+let cache: { text: string; registry: Registry } | null = null
 
-function statKey(file: string): string | null {
-  try {
-    const st = fs.statSync(file)
-    return `${file}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw e
-  }
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+function isGeneration(value: unknown): value is Generation {
+  if (!value || typeof value !== 'object') return false
+  const g = value as Record<string, unknown>
+  return Number.isSafeInteger(g.gen) && (g.gen as number) >= 1
+    && typeof g.secret_sha256 === 'string' && HEX64_RE.test(g.secret_sha256)
+    && typeof g.mac_key === 'string' && HEX64_RE.test(g.mac_key)
+    && isTime(g.issued_at) && (g.retired_at === undefined || isTime(g.retired_at))
 }
 
 function isEntry(value: unknown): value is Entry {
   if (!value || typeof value !== 'object') return false
   const e = value as Record<string, unknown>
-  return typeof e.id === 'string' && typeof e.producer === 'string' && typeof e.class === 'string'
-    && classOf(e.producer) === e.class && Array.isArray(e.generations)
-    && e.generations.every((g) => !!g && typeof g === 'object'
-      && Number.isSafeInteger((g as Generation).gen) && typeof (g as Generation).secret_sha256 === 'string'
-      && typeof (g as Generation).mac_key === 'string')
+  if (typeof e.id !== 'string' || !ID_RE.test(e.id) || typeof e.producer !== 'string') return false
+  const cls = classOf(e.producer)
+  if (!cls || e.class !== cls) return false
+  if (cls === 'plugin' ? !(Array.isArray(e.kinds) && e.kinds.length > 0 && e.kinds.every((k) => typeof k === 'string' && KIND_RE.test(k))) : e.kinds !== undefined) return false
+  if (cls === 'remote' ? !(typeof e.project === 'string' && PROJECT_RE.test(e.project)) : e.project !== undefined) return false
+  if (e.revoked_at !== undefined && !isTime(e.revoked_at)) return false
+  if (!Array.isArray(e.generations) || e.generations.length === 0 || !e.generations.every(isGeneration)) return false
+  return new Set(e.generations.map((g) => (g as Generation).gen)).size === e.generations.length
 }
 
 /** The registry as it is on disk. A missing file is an empty registry; a file
- *  that does not parse throws, so that no write replaces it with less. */
+ *  in any other shape throws, so that no write replaces it with less. The
+ *  error never quotes the file: it holds MAC keys. */
 function readRegistry(): Registry {
-  const file = registryPath()
-  const key = statKey(file)
-  if (key === null) { cache = null; return { v: 1, credentials: [] } }
-  if (cache && cache.key === key) return cache.registry
-  const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
-  const p = parsed as Partial<Registry> | null
-  if (!p || p.v !== 1 || !Array.isArray(p.credentials) || !p.credentials.every(isEntry)) {
-    throw new Error('credential registry is not in a known format')
+  let text: string
+  try { text = fs.readFileSync(registryPath(), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') { cache = null; return { v: 1, credentials: [] } }
+    throw new Error('the credential registry could not be read')
   }
-  const registry = parsed as Registry
-  cache = { key, registry }
-  return registry
+  if (cache && cache.text === text) return cache.registry
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { throw new Error('the credential registry is not valid JSON') }
+  const p = parsed as Partial<Registry> | null
+  const valid = !!p && typeof p === 'object' && p.v === 1 && Array.isArray(p.credentials) && p.credentials.every(isEntry)
+    && new Set(p.credentials.map((e) => e.id)).size === p.credentials.length
+    && new Set(p.credentials.filter((e) => e.revoked_at === undefined).map((e) => e.producer)).size
+      === p.credentials.filter((e) => e.revoked_at === undefined).length
+  if (!valid) throw new Error('the credential registry is not in a known format')
+  cache = { text, registry: parsed as Registry }
+  return cache.registry
+}
+
+function writePrivate(file: string, text: string): void {
+  writePrivateFileAtomic(file, text)
+  if (process.platform === 'win32') restrictToOwner(file)
 }
 
 function writeRegistry(registry: Registry): void {
-  mkdirPrivate(credentialsDir())
-  const file = registryPath()
-  writePrivateFileAtomic(file, `${JSON.stringify(registry, null, 2)}\n`)
-  if (process.platform === 'win32') { try { restrictToOwner(file) } catch { /* best effort, as for api-token */ } }
+  ensureDir()
+  writePrivate(registryPath(), `${JSON.stringify(registry, null, 2)}\n`)
   cache = null
 }
 
-function writeCredentialFile(producer: string, bearer: string): void {
-  mkdirPrivate(credentialsDir())
-  const file = credentialFilePath(producer)
-  writePrivateFileAtomic(file, `${bearer}\n`)
-  if (process.platform === 'win32') { try { restrictToOwner(file) } catch { /* best effort, as for api-token */ } }
-}
-
-/** Write the registry, then the source's file. A failure on the file puts the
- *  registry back, so the two never disagree about the current generation. */
+/** Write the registry, then the source's file. An error writing the file puts
+ *  the registry back. A crash between the two leaves the source with the
+ *  previous generation, which keeps working for the rotation grace only; the
+ *  app's start (T044) re-issues a source whose file does not match. */
 function commit(before: Registry, after: Registry, producer: string, bearer: string): void {
   writeRegistry(after)
   try {
-    writeCredentialFile(producer, bearer)
+    writePrivate(credentialFilePath(producer), `${bearer}\n`)
   } catch (e) {
     try { writeRegistry(before) } catch { /* the throw below reports the original failure */ }
     throw e
   }
-}
-
-function clone(registry: Registry): Registry {
-  return JSON.parse(JSON.stringify(registry)) as Registry
 }
 
 function activeEntry(registry: Registry, producer: string): Entry | undefined {
@@ -201,7 +265,7 @@ function activeEntry(registry: Registry, producer: string): Entry | undefined {
 function newGeneration(id: string, gen: number, now: number): { generation: Generation; bearer: string } {
   const secret = crypto.randomBytes(32).toString('base64url')
   return {
-    generation: { gen, secret_sha256: sha256Hex(secret), mac_key: deriveMacKey(secret).toString('hex'), issued_at: now },
+    generation: { gen, secret_sha256: sha256(secret).toString('hex'), mac_key: deriveMacKey(secret).toString('hex'), issued_at: now },
     bearer: `${BEARER_PREFIX}.${id}.${gen}.${secret}`
   }
 }
@@ -214,7 +278,7 @@ function currentGeneration(entry: Entry): Generation {
 // Issue, rotate, revoke
 
 export interface IssueOptions {
-  /** `shell`, `builtin-terminal`, … or `plugin:<id>`, `remote:<name>`. */
+  /** A single-class name such as `shell`, or `plugin:<id>`, `remote:<name>`. */
   producer: string
   /** Required for a plugin (its manifest `emits`), refused for every other class. */
   kinds?: readonly string[]
@@ -228,64 +292,69 @@ export interface IssueOptions {
  *  source gets a new id. */
 export function issueCredential(opts: IssueOptions): SourceCredential {
   const cls = classOf(opts.producer)
-  if (!cls) throw new Error(`not a source name: ${JSON.stringify(opts.producer)}`)
+  if (!cls) throw new Error('not a source name')
   if (cls === 'plugin') {
-    if (!opts.kinds?.length || !opts.kinds.every((k) => typeof k === 'string' && k.length > 0 && k.length <= 128)) {
+    if (!opts.kinds?.length || !opts.kinds.every((k) => typeof k === 'string' && KIND_RE.test(k))) {
       throw new Error('a plugin credential needs the kinds its manifest emits')
     }
   } else if (opts.kinds !== undefined) {
     throw new Error(`a ${cls} credential takes its kinds from the kind registry`)
   }
   if (cls === 'remote') {
-    if (typeof opts.project !== 'string' || !opts.project) throw new Error('a remote credential is bound to one project')
+    if (typeof opts.project !== 'string' || !PROJECT_RE.test(opts.project)) throw new Error('a remote credential is bound to one project')
   } else if (opts.project !== undefined) {
     throw new Error(`a ${cls} credential is not bound to a project`)
   }
   const now = opts.now ?? Date.now()
-  const before = readRegistry()
-  if (activeEntry(before, opts.producer)) throw new Error(`${opts.producer} already holds a credential; rotate it`)
-  const id = crypto.randomBytes(16).toString('base64url')
-  const { generation, bearer } = newGeneration(id, 1, now)
-  const entry: Entry = {
-    id, producer: opts.producer, class: cls,
-    ...(cls === 'plugin' ? { kinds: [...new Set(opts.kinds)] } : {}),
-    ...(cls === 'remote' ? { project: opts.project } : {}),
-    generations: [generation]
-  }
-  const after = clone(before)
-  after.credentials.push(entry)
-  commit(before, after, opts.producer, bearer)
-  return describe(entry, generation.gen)
+  return withRegistryLock(() => {
+    const before = readRegistry()
+    if (activeEntry(before, opts.producer)) throw new Error(`${opts.producer} already holds a credential; rotate it`)
+    const id = crypto.randomBytes(16).toString('base64url')
+    const { generation, bearer } = newGeneration(id, 1, now)
+    const entry: Entry = {
+      id, producer: opts.producer, class: cls,
+      ...(cls === 'plugin' ? { kinds: [...new Set(opts.kinds)] } : {}),
+      ...(cls === 'remote' ? { project: opts.project } : {}),
+      generations: [generation]
+    }
+    const after = structuredClone(before)
+    after.credentials.push(entry)
+    commit(before, after, opts.producer, bearer)
+    return describe(entry, generation.gen)
+  })
 }
 
 /** FR-075: a new generation replaces the file. The one before it keeps
  *  authenticating a bearer for ROTATION_GRACE_MS from now; any older one does
  *  not, so rotating twice does not extend the first. */
 export function rotateCredential(producer: string, now = Date.now()): SourceCredential {
-  const before = readRegistry()
-  const after = clone(before)
-  const entry = activeEntry(after, producer)
-  if (!entry) throw new Error(`${producer} holds no credential to rotate`)
-  const current = currentGeneration(entry)
-  current.retired_at = now
-  const { generation, bearer } = newGeneration(entry.id, current.gen + 1, now)
-  entry.generations.push(generation)
-  commit(before, after, producer, bearer)
-  return describe(entry, generation.gen)
+  return withRegistryLock(() => {
+    const before = readRegistry()
+    const after = structuredClone(before)
+    const entry = activeEntry(after, producer)
+    if (!entry) throw new Error(`${producer} holds no credential to rotate`)
+    const current = currentGeneration(entry)
+    current.retired_at = now
+    const { generation, bearer } = newGeneration(entry.id, current.gen + 1, now)
+    entry.generations.push(generation)
+    commit(before, after, producer, bearer)
+    return describe(entry, generation.gen)
+  })
 }
 
 /** FR-076: takes effect on the next request. The source's file is removed; the
  *  registry keeps the entry so later arrivals can be counted as
  *  `credential-revoked`. False when there was nothing live to revoke. */
 export function revokeCredential(producer: string, now = Date.now()): boolean {
-  const before = readRegistry()
-  const after = clone(before)
-  const entry = activeEntry(after, producer)
-  if (!entry) return false
-  entry.revoked_at = now
-  writeRegistry(after)
-  try { fs.rmSync(credentialFilePath(producer), { force: true }) } catch { /* the registry already refuses it */ }
-  return true
+  return withRegistryLock(() => {
+    const after = structuredClone(readRegistry())
+    const entry = activeEntry(after, producer)
+    if (!entry) return false
+    entry.revoked_at = now
+    writeRegistry(after)
+    try { fs.rmSync(credentialFilePath(producer), { force: true }) } catch { /* the registry already refuses it */ }
+    return true
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -299,11 +368,7 @@ function describe(entry: Entry, gen: number): SourceCredential {
   }
 }
 
-function sameDigest(secret: string, storedHex: string): boolean {
-  const actual = crypto.createHash('sha256').update(secret, 'utf8').digest()
-  const stored = Buffer.from(storedHex, 'hex')
-  return stored.length === actual.length && crypto.timingSafeEqual(actual, stored)
-}
+const DUMMY_DIGEST = Buffer.alloc(32)
 
 /** Is this an `Authorization: Bearer` value of a source credential's shape?
  *  Anything else is not a source credential (the operator token is 64 hex). */
@@ -312,8 +377,8 @@ export function looksLikeSourceBearer(value: string): boolean {
 }
 
 /** Check a bearer value against the registry. The secret is compared by its
- *  SHA-256 in constant time; an unknown id, an unknown generation and a wrong
- *  secret answer the same `invalid`. */
+ *  SHA-256 in constant time, also when the id or generation is unknown, and an
+ *  unknown id, an unknown generation and a wrong secret all answer `invalid`. */
 export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
   if (value.length > BEARER_MAX) return { ok: false, reason: 'malformed' }
   const m = BEARER_RE.exec(value)
@@ -324,12 +389,16 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
   try { registry = readRegistry() } catch { return { ok: false, reason: 'registry-unreadable' } }
   const entry = registry.credentials.find((e) => e.id === id)
   const generation = entry?.generations.find((g) => g.gen === gen)
-  if (!entry || !generation || !sameDigest(secret, generation.secret_sha256)) return { ok: false, reason: 'invalid' }
+  const stored = generation ? Buffer.from(generation.secret_sha256, 'hex') : DUMMY_DIGEST
+  const match = crypto.timingSafeEqual(sha256(secret), stored)
+  if (!entry || !generation || !match) return { ok: false, reason: 'invalid' }
   if (entry.revoked_at !== undefined) return { ok: false, reason: 'revoked' }
   const current = currentGeneration(entry)
   if (generation.gen !== current.gen) {
-    const inGrace = generation.gen === current.gen - 1
-      && generation.retired_at !== undefined && now < generation.retired_at + ROTATION_GRACE_MS
+    // Only the generation just before the current one, only from its
+    // retirement on: a clock set back does not stretch the grace.
+    const inGrace = generation.gen === current.gen - 1 && generation.retired_at !== undefined
+      && now >= generation.retired_at && now < generation.retired_at + ROTATION_GRACE_MS
     if (!inGrace) return { ok: false, reason: 'retired' }
   }
   return { ok: true, credential: describe(entry, generation.gen) }
@@ -337,14 +406,18 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
 
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
- *  observed before it was retired; a revoked credential counts for none. */
+ *  observed while it was current; a revoked credential counts for none.
+ *
+ *  `observedAt` must be a time the receiver establishes (when it first saw the
+ *  file), not one the file states: a stated time would let a leaked old secret
+ *  sign files for as long as it likes. */
 export function handoffMacKey(id: string, gen: number, observedAt: number): Buffer | null {
   let registry: Registry
   try { registry = readRegistry() } catch { return null }
   const entry = registry.credentials.find((e) => e.id === id)
   if (!entry || entry.revoked_at !== undefined) return null
   const generation = entry.generations.find((g) => g.gen === gen)
-  if (!generation) return null
+  if (!generation || observedAt < generation.issued_at) return null
   if (generation.retired_at !== undefined && !(observedAt < generation.retired_at)) return null
   return Buffer.from(generation.mac_key, 'hex')
 }
