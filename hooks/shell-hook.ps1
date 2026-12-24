@@ -293,11 +293,13 @@ $script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
-# The far end took the connection and reset it: something holds the port, so
-# it is not the stale port above, however long the attempt took. The first
-# request of a shell also loads the web stack, which on a busy Windows machine
-# took 0.7-1.3 s by itself, past the threshold (#196). A POST that ran out its
-# timeout ends in OperationAborted, not in either of these.
+# The far end took the connection and then closed it: something holds the
+# port, so it is not the stale port above, however long the attempt took. The
+# first request of a shell also loads the web stack, which on a busy Windows
+# machine took 0.7-1.3 s by itself, past the threshold (#196). Windows and macOS
+# report the close as a reset or an abort; Linux, and macOS at times, as a
+# response that ended early. A POST that ran out its timeout ends in
+# OperationAborted, which is neither.
 function _RedLogPeerDropped {
     param($Exception)
     $e = $Exception
@@ -305,6 +307,8 @@ function _RedLogPeerDropped {
         if ($e -is [System.Net.Sockets.SocketException] -and
             ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionReset -or
              $e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionAborted)) { return $true }
+        $kind = $e.PSObject.Properties['HttpRequestError']
+        if ($null -ne $kind -and "$($kind.Value)" -eq 'ResponseEnded') { return $true }
         $e = $e.InnerException
     }
     $false
@@ -456,7 +460,6 @@ function _RedLogSendEvent {
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
         $dropped = _RedLogPeerDropped $_.Exception
-        if ($env:REDLOG_DEBUG_TIMING) { $chain = @(); $e = $_.Exception; while ($e) { $c = $e.GetType().Name; if ($e -is [System.Net.Sockets.SocketException]) { $c += "($($e.SocketErrorCode))" }; if ($e -is [System.Net.WebException]) { $c += "($($e.Status))" }; if ($e.PSObject.Properties['HttpRequestError']) { $c += "[$($e.HttpRequestError)]" }; $c += "{" + $e.Message + "}"; $chain += $c; $e = $e.InnerException }; Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} total={1} dropped={2} chain={3}" -f $Subtype, $asked.ElapsedMilliseconds, $dropped, ($chain -join ' > ')) }
         if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
