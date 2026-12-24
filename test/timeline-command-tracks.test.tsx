@@ -95,6 +95,24 @@ describe('standard mode: one row per terminal (Spec 078 S1)', () => {
     expect(screen.getByTestId('timeline-lane-scroll').style.maxHeight).toBe(`${3 * LANE_H + AXIS_H}px`)
   })
 
+  it('a terminal in tmux is named by its pane, and one outside tmux as before (#176)', async () => {
+    const inTmux = { shell: 'zsh', pid: 4821, tmux_pane: '%12', tmux_target: 'op:2.1' }
+    const paneOnly = { shell: 'bash', pid: 977, tmux_pane: '%3' }
+    const outside = { shell: 'zsh', pid: 555 }
+    b.queryPage.mockResolvedValue(page([
+      cmd('t1s', T0, 'command_start', 'ta', 'c1', 'id', inTmux),
+      cmd('t1e', T0 + 2 * S, 'command_end', 'ta', 'c1', 'id', inTmux),
+      cmd('t2s', T0 + 10 * S, 'command_start', 'tb', 'd1', 'id', paneOnly),
+      cmd('t2e', T0 + 12 * S, 'command_end', 'tb', 'd1', 'id', paneOnly),
+      cmd('t3s', T0 + 20 * S, 'command_start', 'tc', 'e1', 'id', outside),
+      cmd('t3e', T0 + 22 * S, 'command_end', 'tc', 'e1', 'id', outside)
+    ]))
+    mount()
+    await waitFor(() => expect(tracks()).toHaveLength(3))
+    expect(tracks().map((t) => t.querySelector('[data-testid="timeline-track-label"]')?.textContent))
+      .toEqual(['zsh 555', 'bash tmux %3', 'zsh tmux op:2.1'])
+  })
+
   it('a terminal row says where it is: the shell, the pid and the working directory, the full path in the title', async () => {
     const a = { shell: 'zsh', pid: 4821 }
     const b2 = { shell: 'zsh', pid: 977 }

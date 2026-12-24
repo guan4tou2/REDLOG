@@ -19,6 +19,7 @@ import type { RedLogEvent } from '../../../core/db/event-types'
 import { operationPairKey } from '../../../core/operation-pair-key'
 import { collapseCommandPairs, unfinishedCommandIds } from './timelineEvents'
 import { sameSourceContent } from './eventContent'
+import { tmuxPaneOf, type TmuxPane } from './tmuxPane'
 
 /** The three of 074 FR-043's closed list a command can have. */
 export type IntervalEndBasis = 'observed' | 'superseded' | 'open'
@@ -61,6 +62,9 @@ export interface TimelineTrack {
   /** The label's facts, from the track's earliest row that carries them; not inferred. */
   shell: string | null
   pid: number | null
+  /** The tmux pane the terminal's shell is in (#176); null outside tmux and
+   *  for every row recorded before the hooks sent it. */
+  tmux: TmuxPane | null
   /** The working directory as recorded: the track's latest command row that
    *  carries one, else its terminal's start row; null when none does. */
   cwd: string | null
@@ -242,6 +246,7 @@ export function buildCommandIntervals(rows: readonly RedLogEvent[]): TimelineInt
       terminalId: key.slice('terminal:'.length),
       shell: firstValue(members, (e) => (typeof e.data.shell === 'string' && e.data.shell ? e.data.shell : null)),
       pid: firstValue(members, (e) => numberOrNull(e.data.pid)),
+      tmux: firstValue(members, (e) => tmuxPaneOf(e.data)),
       // `members` is in time order; the latest command that says where it ran.
       cwd: firstValue([...members].reverse(), (e) => stringOrNull(e.data.cwd)) ?? startCwd.get(key) ?? null,
       builtin: members.some((e) => e.data.source === 'builtin-terminal'),

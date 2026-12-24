@@ -81,3 +81,17 @@ describe('the Inspector states a signal-range exit', () => {
     expect(exit.getAttribute('title')).toBeNull()
   })
 })
+
+// #176. The pane a shell row came from, beside its PID, only when the row
+// carries one.
+describe('the Inspector states the tmux pane', () => {
+  it('shows session:window.pane and the pane id', () => {
+    drawInspector(ev({ subtype: 'command_end', command: 'id', exit_code: 0, shell: 'zsh', pid: 7, tmux_pane: '%12', tmux_target: 'op:2.1' }))
+    expect(screen.getByTestId('detail-tmux').textContent).toBe('op:2.1 %12')
+  })
+
+  it('shows nothing for a row from outside tmux, or from before #176', () => {
+    drawInspector(ev({ subtype: 'command_end', command: 'id', exit_code: 0, shell: 'zsh', pid: 7 }))
+    expect(screen.queryByTestId('detail-tmux')).toBeNull()
+  })
+})

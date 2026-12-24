@@ -94,6 +94,17 @@ export interface ParsedTurn {
   role?: string
   isCompactSummary?: boolean
   isSidechain?: boolean
+  /** #15, Claude Code: the subagent a row belongs to (the line's `agentId`).
+   *  Set only on rows of a `subagents/agent-<id>.jsonl` file. */
+  agentId?: string
+  /** #15: the session that started this subagent. The file's own session id
+   *  (`agent-<id>`) stays the row's `session_id`. */
+  parentSessionId?: string
+  /** #15: the tool call (`tool_use` id) that started this subagent, when the
+   *  agent's `.meta.json` was readable as the row was parsed. */
+  parentToolUseId?: string
+  /** #15: on a tool result, the subagent that the tool call started. */
+  spawnedAgentId?: string
   model?: string
   version?: string
   gitBranch?: string
@@ -738,6 +749,10 @@ function emitTurn(t: ParsedTurn, ctx: EmitContext): void {
     ...(t.promptId ? { prompt_id: t.promptId } : {}),
     ...(t.permissionMode ? { permission_mode: t.permissionMode } : {}),
     ...(t.isSidechain ? { is_sidechain: true } : {}),
+    ...(t.agentId ? { agent_id: t.agentId } : {}),
+    ...(t.parentSessionId ? { parent_session_id: t.parentSessionId } : {}),
+    ...(t.parentToolUseId ? { parent_tool_use_id: t.parentToolUseId } : {}),
+    ...(t.spawnedAgentId ? { spawned_agent_id: t.spawnedAgentId } : {}),
     ...(s.postCompact ? { post_compact: true } : {}),
     ...(typeof t.usageTokensIn === 'number' ? { usage_tokens_in: t.usageTokensIn } : {}),
     ...(typeof t.usageTokensOut === 'number' ? { usage_tokens_out: t.usageTokensOut } : {}),
