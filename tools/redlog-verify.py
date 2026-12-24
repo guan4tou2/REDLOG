@@ -475,7 +475,11 @@ def _rebuild_shapes(row: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], Dict[st
 # ---------------------------------------------------------------------------
 # Shared rules — port of src/core/evidence-rules.ts
 # ---------------------------------------------------------------------------
-BUNDLE_VERSION = 4
+# The newest bundle version this verifier understands. v5 (Spec 077 FR-042):
+# every chain position is its row or a four-field stub, the manifest counts
+# what was withheld, and kinds.json / intervals.jsonl travel in it. Versions
+# 1-4 are verified as before. Same as src/core/evidence-rules.ts.
+BUNDLE_VERSION = 5
 SEAL_SUBTYPE = "export_sealed"
 SEAL_VERSION = 1
 ATTACHMENT_DIRS = ("screenshots/", "casts/", "http-bodies/", "artifacts/", "agent-transcripts/")
@@ -498,6 +502,71 @@ V4_MANIFEST_KEYS = {
 SEAL_DATA_KEYS = {"subtype", "sealVersion", "exportId", "bundleVersion", "manifestSha256", "events", "description",
                   "delivery", "_ingest", "_clock_anomaly"}
 SEAL_EVENTS_KEYS = {"count", "bytes", "sha256", "headHash"}
+
+# -- Bundle v5: stubs and what was withheld (Spec 077 FR-042, FR-043, FR-114) --
+WITHHELD_REASONS = ("operator-excluded", "out-of-scope", "unanswered", "cleared")
+WITHHELD_COUNT_KEYS = ("operatorExcluded", "outOfScope", "unanswered", "cleared")
+STUB_KEYS = ("hash", "id", "prev_hash", "withheld")
+V5_MANIFEST_KEYS = {
+    "evidence", "bundleVersion", "createdAt", "hostname", "engagementId", "signedBy", "chainHead", "lastAnchor",
+    "withheld", "includedOutOfScope", "redacted", "unredactable", "exportPlan", "tiers", "attachments",
+    "attachmentScopePolicy", "eventSourceBreakdown", "files", "seal", "omittedAttachments",
+}
+V5_EVIDENCE_KEYS = {"kind", "selection", "sourceChain"}
+V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "intervals.jsonl")
+
+
+def _stub_problem(row: Dict[str, Any]) -> Optional[str]:
+    """Why a line naming a `withheld` reason is not a well-formed stub, or None."""
+    if sorted(row.keys()) != list(STUB_KEYS):
+        return f"stub {row.get('id')} has fields other than {', '.join(STUB_KEYS)}"
+    if not isinstance(row.get("id"), str) or not row["id"]:
+        return "stub has no identity"
+    if row.get("withheld") not in WITHHELD_REASONS:
+        return f"stub {row['id']} names an unknown withheld reason"
+    if not _hex64(row.get("hash")):
+        return f"stub {row['id']} has no valid hash"
+    if not (row.get("prev_hash") is None or _hex64(row.get("prev_hash"))):
+        return f"stub {row['id']} has no valid prev_hash"
+    return None
+
+
+def _read_tally(v: Any) -> Optional[Dict[str, int]]:
+    if not isinstance(v, dict) or sorted(v.keys()) != sorted(WITHHELD_COUNT_KEYS):
+        return None
+    if any(_size(v[k]) is None for k in WITHHELD_COUNT_KEYS):
+        return None
+    return v
+
+
+def _empty_tally() -> Dict[str, int]:
+    return {k: 0 for k in WITHHELD_COUNT_KEYS}
+
+
+def _same_tally(a: Dict[str, int], b: Dict[str, int]) -> bool:
+    return all(a[k] == b[k] for k in WITHHELD_COUNT_KEYS)
+
+
+def id_list_digest(ids: List[str]) -> str:
+    """FR-113 stubIdsSha256: ids sorted by their UTF-8 bytes, each followed by LF."""
+    h = hashlib.sha256()
+    for raw in sorted(i.encode("utf-8") for i in ids):
+        h.update(raw)
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def withheld_line(chained: Dict[str, int], logged: Dict[str, int]) -> str:
+    t = {k: chained[k] + logged[k] for k in WITHHELD_COUNT_KEYS}
+    return (f"{sum(t.values())} rows withheld by the operator (operator-excluded {t['operatorExcluded']}, "
+            f"out-of-scope {t['outOfScope']}, unanswered {t['unanswered']}, content cleared {t['cleared']})")
+
+
+def filtered_line(stubs: int, positions: int, policy_version: Any, scope_version: Any) -> str:
+    policy = policy_version if isinstance(policy_version, str) and policy_version else "not recorded"
+    scope = scope_version["id"] if isinstance(scope_version, dict) and isinstance(scope_version.get("id"), str) else "not recorded"
+    return (f"This is a filtered delivery, not the complete original chain: {stubs} of {positions} chain positions "
+            f"are withheld placeholders (policy {policy}, scope version {scope})")
 
 
 def _hex64(v: Any) -> bool:
@@ -808,7 +877,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         return no_manifest_verdict("bundleVersion missing or not an integer", "MALFORMED BUNDLE")
     if bundle_version > BUNDLE_VERSION:
         return no_manifest_verdict(f"unsupported bundle version {bundle_version} (supports up to {BUNDLE_VERSION})")
+    # v4 and v5 are both sealed and declare their omissions; v5 adds stubs.
     v4 = bundle_version >= 4
+    v5 = bundle_version >= 5
     if v4:
         paths = [e.get("path") for e in file_entries]
         if (any(not isinstance(e.get("path"), str) or not isinstance(e.get("sha256"), str)
@@ -822,7 +893,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     om = []
     unknown_manifest_keys = []
     if v4:
-        unknown_manifest_keys = sorted((k for k in manifest if k not in V4_MANIFEST_KEYS), key=_utf16_order)
+        known_keys = V5_MANIFEST_KEYS if v5 else V4_MANIFEST_KEYS
+        unknown_manifest_keys = sorted((k for k in manifest if k not in known_keys), key=_utf16_order)
         if unknown_manifest_keys:
             unavailable.append(f"unsupported manifest field(s): {', '.join(unknown_manifest_keys)}")
         seal_block = manifest.get("seal")
@@ -837,6 +909,38 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("v4 manifest has no valid omittedAttachments list")
             omissions_valid = False
             om = []
+
+    # -- v5: the withheld counts and the selection (FR-042 items 3 and 6) --
+    declared_withheld: Optional[Dict[str, Dict[str, int]]] = None
+    selection = "all"
+    if v5:
+        ev5 = manifest.get("evidence")
+        if not isinstance(ev5, dict):
+            malformed.append("v5 manifest has no valid evidence declaration")
+        else:
+            ev_unknown = sorted((k for k in ev5 if k not in V5_EVIDENCE_KEYS), key=_utf16_order)
+            if ev_unknown or ev5.get("kind") != "complete-chain":
+                what = (f"field(s) {', '.join(ev_unknown)}" if ev5.get("kind") == "complete-chain"
+                        else f"kind {json.dumps(ev5.get('kind'))}")
+                return no_manifest_verdict(f"unsupported v5 evidence {what}")
+            if ev5.get("selection") not in ("all", "filtered"):
+                malformed.append("v5 manifest evidence.selection is neither all nor filtered")
+            else:
+                selection = ev5["selection"]
+        w = manifest.get("withheld")
+        wc = _read_tally(w.get("chained")) if isinstance(w, dict) else None
+        wl = _read_tally(w.get("logged")) if isinstance(w, dict) else None
+        if not isinstance(w, dict) or sorted(w.keys()) != ["chained", "logged"] or wc is None or wl is None:
+            malformed.append("v5 manifest has no valid withheld counts")
+        else:
+            declared_withheld = {"chained": wc, "logged": wl}
+        t5 = manifest.get("tiers")
+        if not isinstance(t5, dict) or not _is_int(t5.get("chained")) or not _is_int(t5.get("logged")):
+            malformed.append("v5 manifest has no valid per-tier counts")
+        listed_files = {e.get("path") for e in file_entries}
+        unlisted_required = [f for f in V5_REQUIRED_FILES if f not in listed_files]
+        if unlisted_required:
+            malformed.append(f"v5 bundle does not list {', '.join(unlisted_required)} in its manifest files")
 
     for field in ("evidence", "tiers", "chainHead"):
         # HEAD treated an empty evidence list as empty metadata. The seal
@@ -938,10 +1042,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # Already collected by the scan for the seal.
         pass
 
+    stub_tally = _empty_tally()
+    stub_ids: List[str] = []
     previous_row_readable = True
     chain_lines = _iter_lines(events_path, ignore_line_problem, unavailable.append) if total else ()
     unavailable_before = len(unavailable)
-    for _lineno, offset, row in chain_lines:
+    for lineno, offset, row in chain_lines:
         walked += 1
         if row is None:
             previous_row_readable = False
@@ -958,6 +1064,23 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # between the export boundary and the seal are not in the bundle. What
         # it follows is checked against its own `events` commitment instead.
         row_prev = row.get("prev_hash")
+        # FR-043: a stub's link is checked; its hash is not recomputed and it
+        # has no signature. The next row's prev_hash (or the chain head and the
+        # seal's headHash, for the last position) is what proves it.
+        if v5 and not is_seal and "withheld" in row:
+            problem = _stub_problem(row)
+            if problem:
+                return report_failure(f"STUB MALFORMED at line {lineno}: {problem}")
+            if previous_row_readable and row_prev != expected_prev:
+                return report_failure(
+                    f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
+                    f"(expected {expected_prev!r}, got {row_prev!r})")
+            previous_row_readable = True
+            stub_tally[WITHHELD_COUNT_KEYS[WITHHELD_REASONS.index(row["withheld"])]] += 1
+            stub_ids.append(rid)
+            expected_prev = row["hash"]
+            last_hash = row["hash"]
+            continue
         if not projection and not is_seal and previous_row_readable and row_prev != expected_prev:
             return report_failure(
                 f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
@@ -1076,8 +1199,19 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     if malformed_logged:
         return report_failure(f"VERIFICATION FAILED: {malformed_logged[0]}")
     logged_readable = logged_mode is not None and len(unavailable) == unavailable_before
-    if projection and logged_readable and (logged_rows or 0) != tiers["logged"]:
+    if (projection or v5) and logged_readable and (logged_rows or 0) != tiers.get("logged"):
         return report_failure("ERROR: logged row count differs from manifest")
+
+    # -- v5: the stubs against the manifest's counts and its selection --
+    withheld_lines: List[str] = []
+    if v5 and declared_withheld is not None and events_readable:
+        if not _same_tally(stub_tally, declared_withheld["chained"]):
+            return report_failure("VERIFICATION FAILED: withheld counts in the manifest differ from the stubs in events.jsonl")
+        any_withheld = bool(stub_ids) or any(v > 0 for v in declared_withheld["logged"].values())
+        if (selection == "filtered") != any_withheld:
+            return report_failure(f"VERIFICATION FAILED: evidence.selection is {selection}, but "
+                                  + ("rows were" if any_withheld else "no row was") + " withheld")
+        withheld_lines.append(withheld_line(stub_tally, declared_withheld["logged"]))
     if events_readable and logged_readable and not transformed.issubset(seen_ids):
         return report_failure("ERROR: transformed event identity is not delivered")
 
@@ -1119,6 +1253,24 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if delivery_object is not None and (delivery_object.get("exportId") != d.get("exportId")
                                                     or delivery_object.get("format") != "bundle"):
                     seal_failures.append("the delivery record names another export")
+                # FR-042 item 4: a v5 seal commits to what was withheld through
+                # its delivery record: both tiers' counts and the stub ids' digest.
+                if v5 and declared_withheld is not None and events_readable:
+                    result = delivery_object.get("result") if delivery_object is not None else None
+                    sealed_w = result.get("withheld") if isinstance(result, dict) else None
+                    sc = _read_tally(sealed_w.get("chained")) if isinstance(sealed_w, dict) else None
+                    sl = _read_tally(sealed_w.get("logged")) if isinstance(sealed_w, dict) else None
+                    if delivery_object is None:
+                        seal_failures.append("a v5 seal carries no delivery record, so it does not commit to what was withheld")
+                    elif sc is None or sl is None or not _same_tally(sc, stub_tally) or not _same_tally(sl, declared_withheld["logged"]):
+                        seal_failures.append("the withheld counts differ from the ones the export sealed")
+                    elif result.get("stubIdsSha256") != id_list_digest(stub_ids):
+                        seal_failures.append("the stubs differ from the ones the export sealed")
+                    if withheld_lines and selection == "filtered":
+                        basis = delivery_object.get("basis") if delivery_object is not None else None
+                        basis = basis if isinstance(basis, dict) else {}
+                        withheld_lines.append(filtered_line(len(stub_ids), before_seal,
+                                                            basis.get("policyVersion"), basis.get("scopeVersion")))
                 manifest_checkable = not (unknown_manifest_keys or malformed)
                 if manifest_checkable and d.get("manifestSha256") != sealed_manifest_digest(manifest):
                     seal_failures.append("manifest differs from the one the export sealed")
@@ -1181,6 +1333,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # ---------------------------------------------------------------------
     logged_digest_state = "n/a"
     declared_digest = tiers.get("loggedDigest")
+    # v5: the digest covers exactly the delivered logged rows (FR-042 item 5).
+    if v5 and isinstance(declared_digest, dict) and logged_readable and declared_digest.get("count") != (logged_rows or 0):
+        failures.append("logged tier differs from its recorded digest")
     if isinstance(declared_digest, dict) and _is_int(declared_digest.get("count")) and isinstance(declared_digest.get("sha256"), str):
         if (logged_readable and logged_rows is not None and logged_rows == declared_digest["count"]
                 and not any(r.get("id") in transformed for r, _d in logged_list)):
@@ -1312,6 +1467,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     print(f"Bundle version   : {bundle_version}")
     print(f"Engagement ID    : {bundle_engagement}")
     print(f"Events walked    : {walked}")
+    for line in withheld_lines:
+        print(f"Withheld         : {line}")
     print(f"Manifest checksum: {checksum_state}")
     if projection:
         print("Evidence         : Projection (delivered subset)")

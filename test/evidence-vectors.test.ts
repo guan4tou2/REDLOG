@@ -255,9 +255,6 @@ afterAll(() => {
 })
 
 // ── v5 (Spec 077 FR-042, FR-043, FR-114; US5) ────────────────────────────────
-// Until tools/redlog-verify.py reads v5 it refuses every v5 bundle as a
-// version it does not understand (exit 2); `pythonExpect` says so per vector.
-const PY_V5: VerifyCategory = 'malformed'
 const stubAt = (list: Array<Record<string, any>>, reason?: string): number =>
   list.findIndex((r, i) => 'withheld' in r && (reason === undefined || r.withheld === reason) && i < list.length - 1)
 const lastStub = (list: Array<Record<string, any>>): number => {
@@ -275,8 +272,10 @@ function editRows(src: string, name: string, edit: (list: Array<Record<string, a
 }
 function v5Vectors(): Vector[] {
   return [
-    { name: 'v5: rows withheld at the first, middle and last chain positions', expect: 'verified', pythonExpect: PY_V5, build: () => E.bundle,
-      check: (ts) => {
+    { name: 'v5: rows withheld at the first, middle and last chain positions', expect: 'verified', build: () => E.bundle,
+      check: (ts, py) => {
+        // FR-043, FR-114: both verifiers print the same two lines.
+        if (python) for (const line of ts.withheld!.lines) expect(py).toContain(`Withheld         : ${line}`)
         const m = readManifest(E.bundle)
         expect(m.bundleVersion).toBe(5)
         expect(m.evidence).toEqual({ kind: 'complete-chain', selection: 'filtered', sourceChain: m.chainHead })
@@ -302,73 +301,80 @@ function v5Vectors(): Vector[] {
         expect(ts.seal).toBe('sealed')
         expect(fs.existsSync(path.join(E.bundle, 'agent-transcripts'))).toBe(false)
       } },
-    { name: 'v5: nothing withheld', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => F.bundle,
-      check: (ts) => {
+    { name: 'v5: nothing withheld', expect: 'notAuthenticated', build: () => F.bundle,
+      check: (ts, py) => {
         expect(readManifest(F.bundle).evidence.selection).toBe('all')
+        if (python) {
+          expect(py).toContain(`Withheld         : ${ts.withheld!.lines[0]}`)
+          expect(py).not.toContain('filtered delivery')
+        }
         expect(ts.withheld?.lines).toEqual(['0 rows withheld by the operator (operator-excluded 0, out-of-scope 0, unanswered 0, content cleared 0)'])
       } },
-    { name: 'v5: a run of 1,000 stubs', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => G.bundle,
+    { name: 'v5: a run of 1,000 stubs', expect: 'notAuthenticated', build: () => G.bundle,
       check: (ts) => expect(ts.withheld?.chained.unanswered).toBe(1001) },
-    { name: 'v5: a stub\'s hash changed', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a stub\'s hash changed', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-stub-hash', (list) => { list[stubAt(list, 'operator-excluded')].hash = sha('forged') }) },
     // The last position is proven by the chain head and the seal's headHash.
-    { name: 'v5: the last chain position is a stub', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => H.bundle,
+    { name: 'v5: the last chain position is a stub', expect: 'notAuthenticated', build: () => H.bundle,
       check: () => { const list = rows(H.bundle); expect(lastStub(list)).toBe(list.length - 2) } },
-    { name: 'v5: the last stub\'s hash changed', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: the last stub\'s hash changed', expect: 'failed',
       build: () => editRows(H.bundle, 'v5-last-stub-hash', (list) => { list[lastStub(list)].hash = sha('forged') }) },
-    { name: 'v5: a stub deleted', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a stub deleted', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-stub-deleted', (list) => { list.splice(stubAt(list, 'operator-excluded'), 1) }) },
-    { name: 'v5: a stub with an extra field', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a stub with an extra field', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-stub-extra', (list) => { list[stubAt(list)].timestamp = 1 }) },
-    { name: 'v5: a stub with an unknown reason', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a stub with an unknown reason', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-stub-reason', (list) => { list[stubAt(list)].withheld = 'personal' }) },
-    { name: 'v5: a stub replaced by a fabricated full row (US5 scenario 2)', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a stub replaced by a fabricated full row (US5 scenario 2)', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-stub-fabricated', (list) => {
         const i = stubAt(list, 'unanswered'), stub = list[i]
         const like = list.find((r) => !('withheld' in r))!
         list[i] = { ...like, id: stub.id, hash: stub.hash, prev_hash: stub.prev_hash, data: JSON.stringify({ subtype: 'command_start', command: 'ls' }) }
       }) },
-    { name: 'v5: a delivered row replaced by a stub (US5 scenario 3)', expect: 'failed', pythonExpect: PY_V5,
+    { name: 'v5: a delivered row replaced by a stub (US5 scenario 3)', expect: 'failed',
       build: () => editRows(E.bundle, 'v5-row-stubbed', (list) => {
         const i = list.findIndex((r) => !('withheld' in r))
         list[i] = { id: list[i].id, withheld: 'out-of-scope', hash: list[i].hash, prev_hash: list[i].prev_hash }
       }) },
-    { name: 'v5: the manifest\'s withheld count differs from the stubs', expect: 'failed', pythonExpect: PY_V5, build: () => {
+    { name: 'v5: the manifest\'s withheld count differs from the stubs', expect: 'failed', build: () => {
       const d = copy(E.bundle, 'v5-count')
       const m = readManifest(d); m.withheld.chained.unanswered = 0; writeManifest(d, m)
       return d
     } },
-    { name: 'v5: selection edited from filtered to all (US5 scenario 4)', expect: 'failed', pythonExpect: PY_V5, build: () => {
+    { name: 'v5: selection edited from filtered to all (US5 scenario 4)', expect: 'failed', build: () => {
       const d = copy(E.bundle, 'v5-selection')
       const m = readManifest(d); m.evidence.selection = 'all'; writeManifest(d, m)
       return d
     } },
-    { name: 'v5: the seal\'s stub digest differs (unsigned, re-hashed)', expect: 'sealMismatch', pythonExpect: PY_V5,
+    { name: 'v5: the seal\'s stub digest differs (unsigned, re-hashed)', expect: 'sealMismatch',
       build: () => editRows(G.bundle, 'v5-seal-stubs', (list) => {
         const seal = list.at(-1)!, data = JSON.parse(seal.data)
         data.delivery.result.stubIdsSha256 = sha('other ids')
         seal.data = JSON.stringify(data); rehash(seal)
       }),
-      check: (ts) => expect(ts.problems.join('\n')).toContain('the stubs differ from the ones the export sealed') },
-    { name: 'v5: the seal carries no delivery record (unsigned, re-hashed)', expect: 'sealMismatch', pythonExpect: PY_V5,
+      check: (ts, py) => {
+        expect(ts.problems.join('\n')).toContain('the stubs differ from the ones the export sealed')
+        if (python) expect(py).toContain('the stubs differ from the ones the export sealed')
+      } },
+    { name: 'v5: the seal carries no delivery record (unsigned, re-hashed)', expect: 'sealMismatch',
       build: () => editRows(G.bundle, 'v5-seal-no-delivery', (list) => {
         const seal = list.at(-1)!, data = JSON.parse(seal.data)
         delete data.delivery
         seal.data = JSON.stringify(data); rehash(seal)
       }) },
-    { name: 'v5: kinds.json not listed', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+    { name: 'v5: kinds.json not listed', expect: 'malformed', build: () => {
       const d = copy(F.bundle, 'v5-kinds-unlisted'); unlist(d, 'kinds.json'); return d
     }, check: (ts) => expect(ts.problems[0]).toContain('kinds.json') },
     // A listed file that is gone fails before either verifier reads the format.
-    { name: 'v5: intervals.jsonl listed and absent', expect: 'failed', pythonV5Pending: true, build: () => {
+    { name: 'v5: intervals.jsonl listed and absent', expect: 'failed', build: () => {
       const d = copy(F.bundle, 'v5-intervals-gone'); fs.rmSync(path.join(d, 'intervals.jsonl')); return d
     } },
-    { name: 'v5: an evidence kind this verifier does not know (window)', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+    { name: 'v5: an evidence kind this verifier does not know (window)', expect: 'malformed', build: () => {
       const d = copy(F.bundle, 'v5-window')
       const m = readManifest(d); m.evidence.kind = 'window'; writeManifest(d, m)
       return d
     } },
-    { name: 'v5: a v4 field in a v5 manifest', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+    { name: 'v5: a v4 field in a v5 manifest', expect: 'malformed', build: () => {
       const d = copy(F.bundle, 'v5-v4-field')
       const m = readManifest(d); m.doNotExportDropped = 0; writeManifest(d, m)
       return d
@@ -376,10 +382,7 @@ function v5Vectors(): Vector[] {
   ]
 }
 
-type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory;
-  /** The Python verifier does not read v5 yet: it reaches the same category
-   *  without reading the rows, so it reports no provenance. */
-  pythonV5Pending?: true; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
+type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
 const vectors: Vector[] = [
   { name: 'clean signed', expect: 'verified', build: () => A.bundle,
     check: (ts, py) => {
@@ -661,7 +664,7 @@ describe('golden evidence vectors: tools/redlog-verify.py and the app agree', ()
       if (py) expect(py.category, py.out).toBe(v.pythonExpect ?? ts.category)
       // Receiver provenance (FR-023): the same counts, or none from either
       // when the verdict came before every row was read.
-      if (py && py.category === ts.category && !v.pythonV5Pending) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
+      if (py && py.category === ts.category) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
       v.check?.(ts, py?.out ?? '')
     })
   }
