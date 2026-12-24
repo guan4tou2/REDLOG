@@ -26,6 +26,7 @@ import { isAgentEvent } from '../lib/timelineEvents'
 import { blockToMarkdown } from '../lib/transcriptSnippet'
 import { commandStreamText, readCommandStream, type LateOutputSummary } from '../lib/lateOutput'
 import { exitSignalHint } from '../lib/commandStatus'
+import { toolInputText, toolInputView, type ToolInputField } from '../lib/toolInputView'
 import { EventContentReader } from './EventContentReader'
 import type { ExportRequest } from '../../../core/export-plan'
 
@@ -97,11 +98,26 @@ async function completeToolPairs(events: Ev[]): Promise<Ev[]> {
 
 type Kind = 'shell' | 'agent-turn' | 'agent-tool' | 'http' | 'marker' | 'loot' | 'other'
 
+/** Who is speaking in an agent turn (#15): the person, the model, or the
+ *  model's own reasoning, which is folded away until asked for. */
+type Turn = 'user' | 'assistant' | 'thinking'
+const TURN_OF: Record<string, Turn> = { user_message: 'user', assistant_message: 'assistant', thinking: 'thinking' }
+const TURN_LABEL: Record<Turn, string> = {
+  user: 'timeline.detail.agentUser',
+  assistant: 'timeline.detail.agentAssistant',
+  thinking: 'timeline.detail.agentThinking'
+}
+
 interface Block {
   id: string
   ts: number
   kind: Kind
   actor: string
+  /** what the actor is in this block: a turn's speaker, or the tool it ran */
+  label?: string
+  turn?: Turn
+  /** a tool call's input fields the one-line input did not use */
+  fields?: ToolInputField[]
   /** the operator's / agent's side of the exchange */
   input: string
   /** what came back, when we have it */
@@ -261,20 +277,25 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       if (sub === 'user_message' || sub === 'assistant_message' || sub === 'thinking') {
         const body = typeof d.full === 'string' ? (d.full as string) : String(d.preview ?? '')
         if (!body) continue
+        const turn = TURN_OF[sub]
+        // Thinking is read on demand, so its row says how much there is.
+        const chars = typeof d.full_length === 'number' ? d.full_length : body.length
         out.push({
           id: e.id, ts: e.timestamp, kind: 'agent-turn',
-          actor: `${d.agent ?? 'agent'} · ${sub.replace('_message', '')}`,
+          actor: String(d.agent ?? 'agent'), label: t(TURN_LABEL[turn]), turn,
           input: body,
-          meta: d.model ? String(d.model) : undefined,
+          meta: turn === 'thinking' ? t('transcript.chars', { n: chars.toLocaleString() }) : d.model ? String(d.model) : undefined,
           events: [e]
         })
         continue
       }
       if (sub === 'tool_call') {
+        const tool = String(d.tool_name ?? 'tool')
+        const view = toolInputView(tool, d.tool_input)
         const b: Block = {
           id: e.id, ts: e.timestamp, kind: 'agent-tool',
-          actor: `${d.agent ?? 'agent'} · ${d.tool_name ?? 'tool'}`,
-          input: safeJson(d.tool_input),
+          actor: String(d.agent ?? 'agent'), label: tool,
+          input: view.summary, fields: view.fields,
           outputNote: 'unpaired',
           events: [e]
         }
@@ -328,10 +349,12 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       // has nothing to pair — the row is already the whole call and result.
       if (sub.endsWith('_tool') && d.tool_input !== undefined) {
         const preview = typeof d.output_preview === 'string' ? d.output_preview : undefined
+        const tool = String(d.tool ?? d.tool_name ?? 'tool')
+        const view = toolInputView(tool, d.tool_input)
         out.push({
           id: e.id, ts: e.timestamp, kind: 'agent-tool',
-          actor: `${d.agent ?? 'agent'} · ${d.tool ?? d.tool_name ?? 'tool'}`,
-          input: safeJson(d.tool_input),
+          actor: String(d.agent ?? 'agent'), label: tool,
+          input: view.summary, fields: view.fields,
           output: preview, outputBytes: preview?.length,
           outputNote: preview === undefined ? 'uncaptured' : undefined,
           events: [e]
@@ -407,12 +430,6 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
     }
   }
   return out
-}
-
-function safeJson(v: unknown): string {
-  if (v == null) return ''
-  if (typeof v === 'string') return v
-  try { return JSON.stringify(v, null, 2) } catch { return String(v) }
 }
 
 export default function TranscriptView({ onOpenInTimeline, active = true, reading, externalQuery, sessionExport }: {
@@ -727,7 +744,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   )
 
   const copyStep = useCallback(async (b: Block) => {
-    if (await writeClipboard(blockToMarkdown(b, t))) toast(t('transcript.stepCopied'), 'success')
+    // The copied step names the speaker and keeps every input field.
+    const step = { ...b, actor: b.label ? `${b.actor} ${b.label}` : b.actor, input: b.fields?.length ? toolInputText({ summary: b.input, fields: b.fields }) : b.input }
+    if (await writeClipboard(blockToMarkdown(step, t))) toast(t('transcript.stepCopied'), 'success')
     else toast(t('transcript.copyFailed'), { type: 'error', why: t('transcript.copyFailedWhy') })
   }, [t])
 
@@ -864,7 +883,12 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         {!newestFirst && olderBlock}
         {newestFirst && unseenButton}
         {displayed.map((b) => {
-          const revealed = expanded.has(b.id)
+          // Thinking opens under its own key, so the AI reading's open-all
+          // leaves it folded and the conversation reads first.
+          const thinking = b.turn === 'thinking'
+          const openKey = thinking ? `${b.id}:thinking` : b.id
+          const revealed = expanded.has(openKey)
+          const folds = b.kind === 'agent-turn' || b.kind === 'agent-tool'
           const outputUnavailable = b.kind === 'shell' && !b.output && (b.outputNote === 'interactive' || b.outputNote === 'uncaptured')
           const hasOutput = !outputUnavailable && (!!b.output || !!b.outputNote)
           const big = (b.output?.length ?? 0) > MAX_INLINE
@@ -899,7 +923,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             })
             : formatDateTime(b.ts, { seconds: true })
           return (
-            <div key={b.id} data-block-id={b.id} className="rounded border border-redlog-border/70 bg-redlog-bg/40">
+            <div key={b.id} data-block-id={b.id} data-turn={b.turn} className={`rounded border border-redlog-border/70 ${b.turn === 'user' ? 'bg-redlog-surface' : 'bg-redlog-bg/40'}`}>
               <div className="flex items-center gap-2 px-2.5 py-1.5 border-b border-redlog-border/50">
                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: KIND_COLOR[b.kind] }} />
                 <span
@@ -920,6 +944,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     {lag}
                   </span>
                 )}
+                {b.label && (
+                  <span data-testid="transcript-label" title={b.label} className={`text-xs truncate min-w-0 ${b.kind === 'agent-tool' ? 'font-mono' : ''} ${thinking ? 'text-redlog-text-faint' : 'text-redlog-text'}`}>{b.label}</span>
+                )}
                 <span title={b.actor} className="text-xs text-redlog-text-dim font-mono truncate flex-1">{b.actor}</span>
                 {partial && <span data-testid="transcript-partial" className="text-xs text-redlog-warn">{t('content.partial')}</span>}
                 {b.meta && (
@@ -929,7 +956,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     className={`text-xs font-mono shrink-0 ${typeof b.exitCode === 'number' && b.exitCode !== 0 ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
                   >{b.meta}</span>
                 )}
-                {hasOutput && (
+                {(hasOutput || thinking) && (
                   <button
                     // Stable hook: the e2e reached this by matching the ▶ glyph
                     // inside `button[title]`, which also matched the neighbouring
@@ -939,11 +966,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     data-expanded={revealed ? 'true' : 'false'}
                     onClick={() => setExpanded((p) => {
                       const next = new Set(p)
-                      if (next.has(b.id)) next.delete(b.id); else next.add(b.id)
+                      if (next.has(openKey)) next.delete(openKey); else next.add(openKey)
                       return next
                     })}
                     className="inline-flex items-center gap-1 text-xs text-redlog-text-faint hover:text-redlog-text font-mono shrink-0 transition-colors"
-                    title={revealed ? t('transcript.collapse') : t('transcript.expand')}
+                    title={t(thinking ? (revealed ? 'transcript.thinkingHide' : 'transcript.thinkingShow') : revealed ? 'transcript.collapse' : 'transcript.expand')}
+                    aria-label={thinking ? t(revealed ? 'transcript.thinkingHide' : 'transcript.thinkingShow') : undefined}
+                    aria-expanded={revealed}
                   >
                     {revealed ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
                   </button>
@@ -970,19 +999,29 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   </button>
                 )}
               </div>
-              <pre
-                className={`px-2.5 py-1.5 text-xs text-redlog-text font-mono break-all ${
-                  !revealed && (b.kind === 'agent-turn' || b.kind === 'agent-tool')
+              {(!thinking || revealed) && <pre
+                className={`px-2.5 py-1.5 text-xs font-mono break-all ${thinking ? 'text-redlog-text-dim' : 'text-redlog-text'} ${
+                  !revealed && folds
                     ? 'whitespace-nowrap overflow-hidden text-ellipsis cursor-pointer'
                     : 'whitespace-pre-wrap'
                 }`}
-                onClick={!revealed && (b.kind === 'agent-turn' || b.kind === 'agent-tool') ? () => setExpanded((p) => new Set(p).add(b.id)) : undefined}
-                title={!revealed && (b.kind === 'agent-turn' || b.kind === 'agent-tool') ? t('transcript.expand') : undefined}
+                onClick={!revealed && folds ? () => setExpanded((p) => new Set(p).add(openKey)) : undefined}
+                title={!revealed && folds ? t('transcript.expand') : undefined}
               >
-                {!revealed && (b.kind === 'agent-turn' || b.kind === 'agent-tool')
+                {!revealed && folds
                   ? (b.kind === 'agent-tool' ? b.input.replace(/\n\s*/g, ' ') : b.input.split('\n')[0]).slice(0, 200)
                   : b.input}
-              </pre>
+              </pre>}
+              {revealed && !!b.fields?.length && (
+                <dl data-testid="transcript-tool-fields" className="mx-2.5 mb-2 space-y-1">
+                  {b.fields.map((field) => (
+                    <div key={field.key} className="min-w-0">
+                      <dt className="text-xs text-redlog-text-faint font-mono">{field.key}</dt>
+                      <dd><pre className="text-xs text-redlog-text-dim font-mono whitespace-pre-wrap break-all max-h-60 overflow-y-auto">{field.value}</pre></dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
               {!revealed && b.kind === 'shell' && b.output && (
                 <pre data-testid="transcript-output-preview" className="mx-2.5 mb-2 text-xs text-redlog-text-dim font-mono truncate">
                   {matchAt >= 0 ? preview : b.output.slice(0, 512).split(/\r?\n/, 1)[0].slice(0, 160)}
@@ -1020,7 +1059,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   {b.outputNote === 'pending' ? '⏳ ' : ''}{t(SHARED_OUTPUT_NOTES.has(b.outputNote) ? OUTPUT_NOTE_KEY[b.outputNote as CommandOutputState]! : `transcript.note.${b.outputNote}`, { size: fmtBytes(b.outputBytes ?? 0) })}
                 </p>
               )}
-              {savedSource && !outputUnavailable && (big || b.outputNote === 'recorded' || reading) && <div className="px-2.5 pb-2 min-w-0">
+              {savedSource && !outputUnavailable && (!thinking || revealed) && (big || b.outputNote === 'recorded' || reading) && <div className="px-2.5 pb-2 min-w-0">
                 <Button size="compact" level="quiet" aria-expanded={readerOpen}
                   onClick={() => setExpanded(prev => {
                     const next = new Set(prev)
