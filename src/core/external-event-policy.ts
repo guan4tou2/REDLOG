@@ -84,22 +84,35 @@ export function isKindAllowed(producer: ProducerClass, agentType: string, data: 
  *    `writers` name its class (a plugin: the kinds its manifest `emits`), and
  *    the liveness beat every source may send (`scope` otherwise). */
 export function appendRefusal(
-  writer: { class: 'operator' } | { class: SourceClass; kinds: readonly string[] | null },
+  writer: { class: 'operator' } | { class: SourceClass; producer: string; kinds: readonly string[] | null },
   agentType: string,
   data: Record<string, unknown>
 ): 'type' | 'amendment' | 'scope' | null {
   if (!isExternalEventAllowed(agentType, data)) return 'type'
   if (agentType === 'marker' && data.subtype === 'amended') return 'amendment'
   if (writer.class === 'operator' || writer.class === 'legacy') return null
-  if (agentType === 'system') return null  // the heartbeat: the only `system` row the check above lets through
+  // The heartbeat, the only `system` row the check above lets through: a source
+  // beats for itself only (`shell`, or `c2` for `plugin:c2`).
+  if (agentType === 'system') return data.producer === heartbeatName(writer.producer) ? null : 'scope'
   return mayWriteKind(writer, kindTagOf(agentType, data), agentType) ? null : 'scope'
+}
+
+function heartbeatName(producer: string): string {
+  const colon = producer.indexOf(':')
+  return colon < 0 ? producer : producer.slice(colon + 1)
 }
 
 /** May this source class write a row of this kind? The kind registry's
  *  `writers` decide; a plugin's credential carries its own list. */
 export function mayWriteKind(writer: { class: SourceClass; kinds: readonly string[] | null }, tag: KindTag, agentType: string): boolean {
   if (writer.class === 'legacy') return true
-  if (writer.class === 'plugin') return !!writer.kinds && (writer.kinds.includes(tag) || writer.kinds.includes(`${agentType}:*`))
   const def = exactKind(tag) ?? exactKind(`${agentType}:*`)
+  if (writer.class === 'plugin') {
+    // Its manifest's `emits`, and of the core kinds only those the registry
+    // lets a plugin write: `emits` cannot claim a shell command, a derived
+    // row or an artifact copy.
+    const emitted = !!writer.kinds && (writer.kinds.includes(tag) || writer.kinds.includes(`${agentType}:*`))
+    return emitted && (!def || (def.writers as readonly string[]).includes('plugin'))
+  }
   return !!def && (def.writers as readonly string[]).includes(writer.class)
 }

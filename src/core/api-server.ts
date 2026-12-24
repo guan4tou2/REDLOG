@@ -327,6 +327,15 @@ export function authorize(rule: RouteRule, principal: Principal): { error: strin
   return null
 }
 
+/** What a write answers. The operator gets the stored row, as always. A source
+ *  gets the row's id and time only: the row carries the engagement, the
+ *  operator, the host and RedLog's enrichment, none of which a source needs,
+ *  and a remote host must never learn the project (FR-131). */
+function writtenRow(principal: Principal, event: import('./db/events').RedLogEvent): object {
+  if (principal.kind === 'operator') return withoutRowId(event)
+  return { id: event.id, timestamp: event.timestamp }
+}
+
 function authenticate(req: http.IncomingMessage): Principal | null {
   const token = extractBearerToken(req)
   if (!token) return null
@@ -603,7 +612,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // it always was, so a forged type is a 403 whatever its data.
       const writer = principal.kind === 'operator'
         ? { class: 'operator' as const }
-        : { class: principal.credential.class, kinds: principal.credential.kinds }
+        : { class: principal.credential.class, producer: principal.credential.producer, kinds: principal.credential.kinds }
       const refuseKind = (why: 'type' | 'amendment' | 'scope'): void => {
         // Bound the sender-controlled type named in the error.
         const named = agentType.length > 64 ? `${agentType.slice(0, 64)}…` : agentType
@@ -688,10 +697,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // hook says so at the next prompt. The key comes first (the hook matches
       // that prefix) and only a host-like value is offered; it is not stored.
       if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)) {
-        json(res, 201, { scope_excluded: result.scopeExcluded, ...withoutRowId(result.event) })
+        json(res, 201, { scope_excluded: result.scopeExcluded, ...writtenRow(principal, result.event) })
         return
       }
-      json(res, 201, withoutRowId(result.event))
+      json(res, 201, writtenRow(principal, result.event))
       return
     }
     if (rule.id === 'GET /api/events') {
@@ -897,7 +906,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
       }, engagementId, operatorId: actorId,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
-      json(res, 201, event && withoutRowId(event))
+      json(res, 201, event && writtenRow(principal, event))
       return
     }
 

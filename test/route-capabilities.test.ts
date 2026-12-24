@@ -47,7 +47,7 @@ const SOURCES: ReadonlyArray<{ producer: string; kinds?: string[]; project?: str
   { producer: 'http-proxy', writes: { agent_type: 'dns', data: { subtype: 'dns_query', query: 'example.test' } } },
   { producer: 'pcap-agent', writes: { agent_type: 'pcap', data: { subtype: 'udp_flow', dst: '192.0.2.1' } } },
   { producer: 'plugin:fixture', kinds: ['scanner:packet_flow'], writes: { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.2' } } },
-  { producer: 'remote:fixture', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -n', command_id: 'c-remote' } } },
+  { producer: 'remote:jumpbox', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -n', command_id: 'c-remote' } } },
   { producer: 'agent-tools', writes: { agent_type: 'agent', data: { subtype: 'tool_call', tool: 'fixture' } } },
   { producer: 'legacy', writes: { agent_type: 'external', data: { subtype: 'fixture' } } }
 ]
@@ -149,6 +149,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(source).not.toMatch(/route\.match\(/)
     expect(source).not.toMatch(/(route|pathname)\.(startsWith|endsWith|includes)\(/)
     expect(source).not.toMatch(/case '\/api/)
+    expect(source).not.toMatch(/(url\.pathname|req\.url) ===/)
     const dispatched = new Set([...source.matchAll(/rule\.id === '([A-Z]+ \/api[^']*)'/g)].map((m) => m[1]))
     expect([...dispatched].sort()).toEqual([...seen].sort())
     // The reference's summary lists the same routes with the same capability.
@@ -241,10 +242,20 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     for (const s of SOURCES) {
       const res = await call('POST', '/api/events', bearer[s.producer], s.writes)
       expect(res.status, `${s.producer} ${await res.clone().text()}`).toBe(201)
+      // A source learns the row's id and time, not the engagement, the
+      // operator or the enrichment; the row is the primary operator's.
       const row = await res.json()
-      expect(row.operatorId ?? row.operator_id, s.producer).toBe('op-primary')
-      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: `fixture-${s.producer.replace(':', '-')}` } })
+      expect(Object.keys(row).sort(), s.producer).toEqual(['id', 'timestamp'])
+      expect(events.queryEventById(row.id)?.operatorId, s.producer).toBe('op-primary')
+      const name = s.producer.split(':').pop()
+      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: name } })
       expect(beat.status, `${s.producer} heartbeat`).toBe(201)
+      // It beats for itself only. `legacy` is today's token, copied into
+      // plugins that beat under their own names, and keeps doing so.
+      if (s.producer !== 'legacy') {
+        const forged = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: name === 'http-proxy' ? 'shell' : 'http-proxy' } })
+        expect(forged.status, `${s.producer} forged heartbeat`).toBe(403)
+      }
       const who = await call('GET', '/api/whoami', bearer[s.producer])
       expect(who.status).toBe(200)
       const body = await who.json()
@@ -283,11 +294,36 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
+  it('a plugin\'s emits cannot claim a core kind the registry keeps from plugins', async () => {
+    creds.issueCredential({ producer: 'plugin:greedy', kinds: ['shell:command_start', 'file_transfer:artifact_added', 'file_transfer:download', 'scanner:pcap_segment'] })
+    const value = fs.readFileSync(creds.credentialFilePath('plugin:greedy'), 'utf8').trim()
+    expect((await call('POST', '/api/events', value, { agent_type: 'shell', data: { subtype: 'command_start', command: 'greedy' } })).status).toBe(403)
+    expect((await call('POST', '/api/events', value, { agent_type: 'file_transfer', data: { subtype: 'download', path: '/tmp/x' } })).status).toBe(403)
+    expect((await call('POST', '/api/artifact', value, { path: '/etc/hosts' })).status).toBe(403)
+    expect((await call('POST', '/api/events', value, { agent_type: 'scanner', data: { subtype: 'pcap_segment', path: '/tmp/seg.pcap' } })).status).toBe(201)
+  })
+
+  it('the operator token passes authorize on every declared route, and seed only with test hooks on', () => {
+    const operator = operators.listOperators().find((o) => o.id === 'op-primary')!
+    const principal = { kind: 'operator', operator } as Parameters<typeof api.authorize>[1]
+    for (const hooks of [false, true]) {
+      api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: hooks })
+      for (const rule of api.ROUTES) {
+        const verdict = api.authorize(rule, principal)
+        if (rule.capability === 'seed' && !hooks) expect(verdict?.capability, rule.path).toBe('seed')
+        else expect(verdict, `${rule.method} ${rule.path} hooks=${hooks}`).toBeNull()
+      }
+    }
+    api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: false })
+  })
+
   it('a remote credential writes only to the project it is bound to', async () => {
     creds.issueCredential({ producer: 'remote:elsewhere', project: 'eng-other' })
     const other = fs.readFileSync(creds.credentialFilePath('remote:elsewhere'), 'utf8').trim()
     const res = await call('POST', '/api/events', other, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } })
     expect(res.status).toBe(403)
+    const beat = await call('POST', '/api/events', other, { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'elsewhere' } })
+    expect(beat.status).toBe(403)
     expect((await call('GET', '/api/whoami', other)).status).toBe(200)
   })
 
