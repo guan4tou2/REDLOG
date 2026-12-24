@@ -11,7 +11,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useEarlierMatches } from '../src/renderer/src/hooks/useEarlierMatches'
 
-type Props = { key: string | null; cursor: string | null; hasMore: boolean }
+type Props = { key: string | null; cursor: string | null; hasMore: boolean; loading?: boolean }
 const parsedFor = (key: string | null) => (key ? { conditions: [], text: key, tokens: [] } : null) as never
 
 let count: ReturnType<typeof vi.fn>
@@ -26,7 +26,7 @@ afterEach(() => { vi.useRealTimers() })
 
 const settle = (ms = 0): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const mount = (initial: Props) => renderHook(
-  (p: Props) => useEarlierMatches(parsedFor(p.key), p.key, p.hasMore, p.cursor, { current: {} }),
+  (p: Props) => useEarlierMatches(parsedFor(p.key), p.key, p.hasMore, p.cursor, p.loading ?? false, { current: {} }),
   { initialProps: initial }
 )
 const cursors = (): string[] => count.mock.calls.map(([req]) => (req as { cursor: string }).cursor)
@@ -55,6 +55,26 @@ describe('useEarlierMatches', () => {
     expect(cursors()).toEqual(['c9', 'c6'])
     expect(runQuery).toHaveBeenCalledTimes(2)
     expect(hook.result.current.earlier).toEqual({ state: 'ok', count: 6, nearestId: 'near-c6' })
+  })
+
+  it('does not count while a page is on its way, however long that takes', async () => {
+    const hook = mount({ key: 'q', cursor: 'c9', hasMore: true })
+    await settle()
+    // Each page: the cursor moves, then the next page is asked for and takes
+    // longer than the settle time to arrive.
+    for (const cursor of ['c8', 'c7']) {
+      hook.rerender({ key: 'q', cursor, hasMore: true })
+      hook.rerender({ key: 'q', cursor, hasMore: true, loading: true })
+      await settle(2000)
+      expect(hook.result.current.earlier).toEqual({ state: 'pending' })
+    }
+    expect(cursors()).toEqual(['c9'])
+    hook.rerender({ key: 'q', cursor: 'c6', hasMore: true })
+    await settle(500)
+    expect(cursors()).toEqual(['c9', 'c6'])
+    // A query typed while a page is on its way is answered at once.
+    hook.rerender({ key: 'q2', cursor: 'c6', hasMore: true, loading: true })
+    expect(cursors()).toEqual(['c9', 'c6', 'c6'])
   })
 
   it('asks nothing once every row is loaded, and a retry asks at once', async () => {

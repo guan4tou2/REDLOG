@@ -741,7 +741,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   useEffect(() => { matchStore.sync(queryKey, parsedQuery, rawEvents) }, [queryKey, rawEvents])
 
   // How many matches lie past the drawn range, and the nearest to load back to.
-  const { earlier, retryEarlier } = useEarlierMatches(parsedQuery, queryKey, hasMore, pageCursor, eventFilterRef)
+  const { earlier, retryEarlier } = useEarlierMatches(parsedQuery, queryKey, hasMore, pageCursor, loading, eventFilterRef)
 
   // Kept across flushes only while there is an answer to map; otherwise they
   // follow an empty array and cost nothing.

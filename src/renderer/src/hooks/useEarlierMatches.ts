@@ -4,11 +4,13 @@ import type { EarlierMatches } from '../components/timeline/TimelineQueryStrip'
 
 type ParsedQuery = Parameters<Window['redlog']['events']['count']>[0]['parsed']
 
-/** How long the page cursor has to stay put before the matches past it are
- *  counted again. At zoom 1 the whole track is on screen and history pages in
- *  until it runs out, a few pages a second; every page moved the cursor and
- *  asked for a count and a nearest match that the next page made stale before
- *  they were read. A new query, or a retry, still asks at once. */
+/** How long the page cursor has to stay put, with no page on its way, before
+ *  the matches past it are counted again. At zoom 1 the whole track is on
+ *  screen and history pages in until it runs out; every page moved the cursor
+ *  and asked for a count and a nearest match that the next page made stale
+ *  before they were read. While a page is being read the cursor is about to
+ *  move, however long the read takes. A new query, or a retry, still asks at
+ *  once. */
 const CURSOR_SETTLE_MS = 500
 
 /** Spec 038 US3: how many matches of the filter box lie past the drawn range,
@@ -19,6 +21,8 @@ export function useEarlierMatches(
   queryKey: string | null,
   hasMore: boolean,
   pageCursor: string | null,
+  /** A page of history is being read. */
+  loading: boolean,
   eventFilterRef: MutableRefObject<EventFilter>
 ): { earlier: EarlierMatches; retryEarlier: () => void } {
   const [earlier, setEarlier] = useState<EarlierMatches>({ state: 'none' })
@@ -41,12 +45,13 @@ export function useEarlierMatches(
     const subject = `${queryKey}\u0000${earlierRetry}`
     const cursorOnly = asked.current === subject
     asked.current = subject
+    if (cursorOnly && loading) return () => { stale = true }
     const timer = cursorOnly ? setTimeout(ask, CURSOR_SETTLE_MS) : null
     if (!timer) ask()
     return () => { stale = true; if (timer) clearTimeout(timer) }
     // The parsed query is read for the key it was parsed from.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey, hasMore, pageCursor, earlierRetry])
+  }, [queryKey, hasMore, pageCursor, loading, earlierRetry])
   const retryEarlier = useCallback(() => setEarlierRetry((n) => n + 1), [])
   return { earlier, retryEarlier }
 }
