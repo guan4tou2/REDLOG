@@ -45,6 +45,7 @@ import { buildTimeMap, computeDomainBounds, placeRulerMarkers, tickLabelAlign, t
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
+import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
   appendedFrom, drawnEvents, unfinishedCommands, toolPairs, laneIndex, singleTrack, swimRows, trackGap, laneGap,
@@ -926,62 +927,15 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const queryKey = parsedQuery ? `${JSON.stringify(parsedQuery)}|${filterKey}` : null
 
   // Which loaded rows the query matches, checked by id and cached per query
-  // and filter, so each new page or live row is asked about once.
-  // `asked` is the row array whose every id has been asked about (or is being
-  // asked about), so a flush that appended to it asks about the new rows only;
-  // `inflight` holds the answer back until every check under way has replied.
-  type MatchCache = { key: string | null; checked: Map<string, boolean>; hits: Set<string>; asked: readonly RedLogEvent[] | null; inflight: number }
-  const freshMatchCache = (key: string | null): MatchCache => ({ key, checked: new Map(), hits: new Set(), asked: null, inflight: 0 })
-  const matchCacheRef = useRef<MatchCache>(freshMatchCache(null))
-  const [matchedIds, setMatchedIds] = useState<Set<string> | null>(null)
-  const [boxState, setBoxState] = useState<'idle' | 'matching' | 'matched' | 'failed'>('idle')
-  const [boxRetry, setBoxRetry] = useState(0)
-  useEffect(() => {
-    if (!parsedQuery || !queryKey) {
-      matchCacheRef.current = freshMatchCache(null)
-      setMatchedIds(null)
-      setBoxState('idle')
-      return
-    }
-    if (matchCacheRef.current.key !== queryKey) {
-      matchCacheRef.current = freshMatchCache(queryKey)
-      setMatchedIds(null)
-    }
-    const cache = matchCacheRef.current
-    // A publish with no new match keeps the set it has: under a live burst
-    // every flush asks about its rows, and most of them do not match.
-    const publish = (): void => {
-      if (cache.inflight > 0) return
-      setMatchedIds((prev) => (prev && prev.size === cache.hits.size ? prev : new Set(cache.hits)))
-      setBoxState('matched')
-    }
-    const from = cache.asked ? appendedFrom(cache.asked, rawEvents) : -1
-    const unchecked = (from >= 0
-      ? rawEvents.slice(from).filter((e) => !cache.checked.has(e.id))
-      : rawEvents.filter((e) => !cache.checked.has(e.id))).map((e) => e.id)
-    cache.asked = rawEvents
-    if (unchecked.length === 0) { publish(); return }
-    // Rows appended to an answered set are checked without taking the answer
-    // back to "matching": the rows already drawn are still answered.
-    if (from < 0 || cache.checked.size === 0) setBoxState('matching')
-    cache.inflight++
-    void (async () => {
-      for (let i = 0; i < unchecked.length; i += MATCH_CHUNK) {
-        const ids = unchecked.slice(i, i + MATCH_CHUNK)
-        const hit = new Set(await window.redlog.events.matchIds({
-          ids, parsed: parsedQuery, filter: eventFilterRef.current, excludeHousekeeping: true
-        }))
-        if (matchCacheRef.current !== cache) return
-        for (const id of ids) {
-          cache.checked.set(id, hit.has(id))
-          if (hit.has(id)) cache.hits.add(id)
-        }
-      }
-      cache.inflight--
-      if (matchCacheRef.current === cache) publish()
-    })().catch(() => { if (matchCacheRef.current === cache) setBoxState('failed') })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey, rawEvents, boxRetry])
+  // and filter, so each new page or live row is asked about once
+  // (lib/timelineQueryMatchStore.ts). `queryKey` carries the parse.
+  const [matchStore] = useState(() => createQueryMatchStore(
+    async (ids, parsed) => window.redlog.events.matchIds({ ids, parsed, filter: eventFilterRef.current, excludeHousekeeping: true }),
+    MATCH_CHUNK
+  ))
+  const { matchedIds, boxState } = useQueryMatches(matchStore)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { matchStore.sync(queryKey, parsedQuery, rawEvents) }, [queryKey, rawEvents])
 
   // How many matches lie past the drawn range, counted from the page cursor
   // with the same predicates, and the nearest of them to load back to.
@@ -2046,7 +2000,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           )}
           {parsedQuery && boxState === 'failed' && (
             <StripAlert testId="timeline-query-failed" message={t('timeline.queryFailed')} t={t}
-              onRetry={() => { matchCacheRef.current = freshMatchCache(null); setBoxRetry((n) => n + 1) }} />
+              onRetry={matchStore.retry} />
           )}
           {parsedQuery && boxState === 'matched' && (
             <span data-testid="timeline-match-count" className="sr-only" aria-live="polite">
