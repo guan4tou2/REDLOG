@@ -30,9 +30,11 @@ try {
     }
   }
   out.countBefore = await win.evaluate(`window.redlog.events.getCount('all').catch(() => null)`)
-  await app.main.evaluate(`(() => { globalThis.__lag = { max: 0, over100: 0, over1000: 0, n: 0, sum: 0 }; let last = Date.now(); const t0 = last; clearInterval(globalThis.__lagTimer); globalThis.__lagTimer = setInterval(() => { const n = Date.now(); const d = n - last - 20; last = n; const L = globalThis.__lag; L.n++; if (d > L.max) L.max = d; if (d > 100) { L.over100++; L.sum += d } if (d > 1000) L.over1000++ }, 20); return true })()`)
+  await app.main.evaluate(`(() => { globalThis.__lag = { max: 0, over100: 0, over1000: 0, n: 0, sum: 0, long: [] }; let last = Date.now(); const t0 = last; clearInterval(globalThis.__lagTimer); globalThis.__lagTimer = setInterval(() => { const n = Date.now(); const d = n - last - 20; last = n; const L = globalThis.__lag; L.n++; if (d > L.max) L.max = d; if (d > 100) { L.over100++; L.sum += d } if (d > 1000) L.over1000++; if (d > 400) L.long.push({ endUs: Number(process.hrtime.bigint() / 1000n), ms: d }) }, 20); return true })()`)
   await win.evaluate(`(() => { window.__raf = { max: 0, over100: 0, over1000: 0, frames: 0 }; let last = performance.now(); const tick = () => { const n = performance.now(); const d = n - last; last = n; const R = window.__raf; R.frames++; if (d > R.max) R.max = d; if (d > 100) R.over100++; if (d > 1000) R.over1000++; requestAnimationFrame(tick) }; tick(); return true })()`)
 
+  // CALLS=1: how often the window asked the main process for what, and how long each answer held it
+  if (process.env.CALLS) await app.main.evaluate(`(() => { const { ipcMain } = process.mainModule.require('electron'); const C = globalThis.__calls = {}; for (const [ch, fn] of ipcMain._invokeHandlers) { if (fn.__counted) continue; const w = (...a) => { const q = a[1] ?? {}; const key = ch === 'events:matchIds' ? ch + (q.parsed ? ' query' : ' filter only') + ' ids<=' + [1, 10, 100, 1000].find((n) => (q.ids?.length ?? 0) <= n) : ch === 'events:queryPage' ? ch + (q.cursor ? ' older' : ' first') : ch; const c = C[key] ??= { n: 0, ms: 0, max: 0 }; const t = performance.now(); const done = () => { const d = performance.now() - t; c.n++; c.ms += d; if (d > c.max) c.max = d }; try { const r = fn(...a); if (r && typeof r.then === 'function') return r.finally(done); done(); return r } catch (e) { done(); throw e } }; w.__counted = true; ipcMain._invokeHandlers.set(ch, w) } return true })()`)
   // the writer: what a shell hook sends, start and end of a command, RATE events a second
   let sent = 0, failed = 0, slowest = 0, stop = false
   const post = async (subtype, i) => {
@@ -64,6 +66,7 @@ try {
     const r = await app.main.send('Profiler.stop')
     const prof = r.result.profile
     fs.writeFileSync(process.env.PROFILE, JSON.stringify(prof))
+    out.profileStartUs = prof.startTime
     const dt = prof.timeDeltas, self = new Map(); const byId = new Map(prof.nodes.map((n) => [n.id, n]))
     prof.samples.forEach((id, i) => { const n = byId.get(id); const k = `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.split(/[\\/]/).slice(-2).join('/')}:${n.callFrame.lineNumber}`; self.set(k, (self.get(k) ?? 0) + (dt[i] ?? 0)) })
     const total = dt.reduce((a, b) => a + b, 0)
@@ -74,6 +77,7 @@ try {
   out.writer = { sent, failed, slowestPostMs: slowest, perSecond: +(sent / ((Date.now() - t0 - 3000) / 1000)).toFixed(1) }
   out.lag = await app.main.evaluate(`globalThis.__lag`)
   out.raf = await win.evaluate(`window.__raf`)
+  if (process.env.CALLS) out.calls = Object.entries(await app.main.evaluate(`globalThis.__calls`)).map(([ch, c]) => ({ ch, n: c.n, ms: Math.round(c.ms), max: Math.round(c.max) })).sort((x, y) => y.ms - x.ms).slice(0, 14)
   out.countAfter = await win.evaluate(`window.redlog.events.getCount('all').catch(() => null)`)
   out.bodyIndex = await win.evaluate(`window.redlog.events.bodyIndexStatus().catch(() => null)`)
   console.log(JSON.stringify(out))

@@ -79,6 +79,54 @@ describe('timeline query match store (#179)', () => {
     expect([...store.getSnapshot().matchedIds!]).toEqual(['b'])
   })
 
+  // #23: a page of history and a flush of live rows each start a check, and
+  // asked together they queued in the main process ahead of its ingest.
+  it('asks one check of a query at a time, in the order the rows arrived', async () => {
+    const pending: Array<{ ids: string[]; reply: (hits: string[]) => void }> = []
+    const ask = vi.fn<MatchAsk>((ids) => new Promise((reply) => { pending.push({ ids, reply }) }))
+    const store = createQueryMatchStore(ask, 10)
+    const first = rows('a', 'b')
+    const second = [...first, ...rows('c')]
+    store.sync('q', parsed, first)
+    store.sync('q', parsed, second)
+    store.sync('q', parsed, [...second, ...rows('d')])
+    await flush()
+    expect(pending.map((p) => p.ids)).toEqual([['a', 'b']])
+    pending[0].reply(['a'])
+    await flush()
+    expect(pending.map((p) => p.ids)).toEqual([['a', 'b'], ['c']])
+    // Nothing is published while a check is still waiting its turn.
+    expect(store.getSnapshot().matchedIds).toBeNull()
+    pending[1].reply([])
+    await flush()
+    expect(pending.map((p) => p.ids)).toEqual([['a', 'b'], ['c'], ['d']])
+    pending[2].reply(['d'])
+    await flush()
+    expect(store.getSnapshot().boxState).toBe('matched')
+    expect([...store.getSnapshot().matchedIds!]).toEqual(['a', 'd'])
+  })
+
+  it('a check waiting its turn asks nothing once its query is replaced, and a failed check passes the turn on', async () => {
+    const pending: Array<{ ids: string[]; reply: (hits: string[]) => void; fail: (e: Error) => void }> = []
+    const ask = vi.fn<MatchAsk>((ids) => new Promise((reply, fail) => { pending.push({ ids, reply, fail }) }))
+    const store = createQueryMatchStore(ask, 10)
+    const first = rows('a')
+    store.sync('q1', parsed, first)
+    store.sync('q1', parsed, [...first, ...rows('b')])
+    const other = rows('z')
+    store.sync('q2', parsed, other)
+    // The new query asks at once; q1's second check never does.
+    expect(pending.map((p) => p.ids)).toEqual([['a'], ['z']])
+    pending[0].reply(['a'])
+    await flush()
+    expect(pending).toHaveLength(2)
+    store.sync('q2', parsed, [...other, ...rows('y')])
+    pending[1].fail(new Error('gone'))
+    await flush()
+    expect(store.getSnapshot().boxState).toBe('failed')
+    expect(pending.map((p) => p.ids)).toEqual([['a'], ['z'], ['y']])
+  })
+
   it('reports a failed check, and a retry asks about every row again', async () => {
     let fail = true
     const calls: string[][] = []
