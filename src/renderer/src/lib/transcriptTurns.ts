@@ -53,11 +53,16 @@ export function useTranscriptMode(): [TranscriptMode, (mode: TranscriptMode) => 
 }
 
 /** The agent session a block came from. `subagent` is the row's
- *  `is_sidechain`: a turn of a subagent's own reasoning thread. */
+ *  `is_sidechain`: a turn of a subagent's own reasoning thread. The other
+ *  fields are what a subagent row records about where it came from, when it
+ *  records it: `agent_id`, `parent_session_id` and `parent_tool_use_id`. */
 export interface BlockSession {
   agent: string
   id: string
   subagent: boolean
+  agentId?: string
+  parentSessionId?: string
+  parentToolUseId?: string
 }
 
 export interface GroupableBlock {
@@ -66,7 +71,13 @@ export interface GroupableBlock {
   kind: string
   turn?: 'user' | 'assistant' | 'thinking'
   session?: BlockSession
+  /** A tool call's `tool_use_id`. */
+  toolUseId?: string
+  /** The subagent a tool call started, from its result's `spawned_agent_id`. */
+  spawnedAgentId?: string
 }
+
+type SessionEntry<B> = { type: 'session'; key: string; session: BlockSession; entries: TranscriptEntry<B>[] }
 
 /** The kinds the commands mode keeps: a command or request and what came back. */
 const COMMAND_KINDS: ReadonlySet<string> = new Set(['agent-tool', 'shell', 'http'])
@@ -77,15 +88,16 @@ export function filterForMode<B extends GroupableBlock>(blocks: B[], mode: Trans
   return blocks.filter((b) => b.turn !== 'thinking')
 }
 
+/** `spawned` holds, by block id, the subagent groups a tool call started. */
 export type TranscriptEntry<B> =
-  | { type: 'block'; block: B }
+  | { type: 'block'; block: B; spawned?: Record<string, SessionEntry<B>[]> }
   /** A user prompt and everything after it in the same session until the
    *  next prompt. `blocks[0]` is the prompt. */
-  | { type: 'turn'; id: string; blocks: B[] }
-  | { type: 'session'; key: string; session: BlockSession; entries: TranscriptEntry<B>[] }
+  | { type: 'turn'; id: string; blocks: B[]; spawned?: Record<string, SessionEntry<B>[]> }
+  | SessionEntry<B>
 
 const sessionKey = (s: BlockSession): string => `${s.agent}\u0000${s.id}\u0000${s.subagent ? 'sub' : 'main'}`
-const mainKey = (s: BlockSession): string => sessionKey({ ...s, subagent: false })
+const mainKey = (s: BlockSession): string => sessionKey({ agent: s.agent, id: s.parentSessionId ?? s.id, subagent: false })
 
 function firstTs<B extends GroupableBlock>(entry: TranscriptEntry<B>): number {
   if (entry.type === 'block') return entry.block.ts
@@ -109,10 +121,18 @@ function intoTurns<B extends GroupableBlock>(blocks: B[], turns: boolean): Trans
 
 /**
  * Group blocks (oldest first) by agent session, and inside a session into
- * turns. A subagent's rows (`is_sidechain`) form their own group. It sits
- * inside its parent session when the rows name that session, and at the top
- * level otherwise. The rows do not name the tool call that spawned a
- * subagent, so a subagent is never placed under one.
+ * turns. A subagent's rows (`is_sidechain`) form their own group, placed by
+ * the first of these that holds:
+ *
+ * 1. Under the tool call that started it. The link is the rows'
+ *    `parent_tool_use_id`, or the agent id that the tool call's result names
+ *    (`spawned_agent_id`). The tool call must be among the loaded blocks.
+ * 2. Inside its parent session: the session its rows' `parent_session_id`
+ *    names, or the session with the rows' own `session_id`.
+ * 3. At the top level.
+ *
+ * Nothing is matched by text, so a subagent without a recorded link is never
+ * placed under a tool call.
  *
  * Session groups are only drawn when there is more than one, or a subagent:
  * a single session is the whole list and needs no heading.
@@ -129,24 +149,73 @@ export function groupTranscript<B extends GroupableBlock>(blocks: B[], opts: { t
     group.blocks.push(block)
     bySession.set(key, group)
   }
-  const groups = new Map<string, TranscriptEntry<B> & { type: 'session' }>()
+  const groups = new Map<string, SessionEntry<B>>()
+  const toolAt = new Map<string, { key: string; block: B }>()
+  const toolOfAgent = new Map<string, string>()
+  const linkOf = new Map<string, string>()
+  const spawnAt = new Map<string, { key: string; block: B }>()
   for (const [key, { session, blocks: rows }] of bySession) {
-    groups.set(key, { type: 'session', key, session, entries: intoTurns(rows, opts.turns) })
+    // The link fields can be missing from a group's first rows, so the
+    // group takes them from any of its rows.
+    const parentSessionId = rows.find((b) => b.session?.parentSessionId)?.session?.parentSessionId
+    const parentToolUseId = rows.find((b) => b.session?.parentToolUseId)?.session?.parentToolUseId
+    const agentId = rows.find((b) => b.session?.agentId)?.session?.agentId
+    const merged: BlockSession = { ...session, ...(agentId ? { agentId } : {}), ...(parentSessionId ? { parentSessionId } : {}), ...(parentToolUseId ? { parentToolUseId } : {}) }
+    groups.set(key, { type: 'session', key, session: merged, entries: intoTurns(rows, opts.turns) })
+    for (const b of rows) {
+      if (b.kind !== 'agent-tool' || !b.toolUseId) continue
+      toolAt.set(`${session.agent}\u0000${b.toolUseId}`, { key, block: b })
+      if (b.spawnedAgentId) toolOfAgent.set(`${session.agent}\u0000${b.spawnedAgentId}`, b.toolUseId)
+    }
   }
   const hasSubagent = [...groups.values()].some((g) => g.session.subagent)
   if (groups.size <= 1 && !hasSubagent) {
     const only = [...groups.values()][0]
     return merge(only ? only.entries : [], loose.map((block) => ({ type: 'block' as const, block })))
   }
+  // Which group each subagent's spawning tool call sits in.
+  for (const [key, group] of groups) {
+    const s = group.session
+    if (!s.subagent) continue
+    const toolUseId = s.parentToolUseId ?? (s.agentId ? toolOfAgent.get(`${s.agent}\u0000${s.agentId}`) : undefined)
+    const at = toolUseId ? toolAt.get(`${s.agent}\u0000${toolUseId}`) : undefined
+    if (at && at.key !== key) { linkOf.set(key, at.key); spawnAt.set(key, at) }
+  }
+  // A chain of links that comes back to where it started is not followed.
+  const inCycle = (start: string): boolean => {
+    const seen = new Set<string>([start])
+    for (let k = linkOf.get(start); k !== undefined; k = linkOf.get(k)) {
+      if (seen.has(k)) return true
+      seen.add(k)
+    }
+    return false
+  }
   const top: TranscriptEntry<B>[] = loose.map((block) => ({ type: 'block' as const, block }))
-  for (const group of groups.values()) {
+  for (const [key, group] of groups) {
     if (group.session.subagent) {
+      const at = inCycle(key) ? undefined : spawnAt.get(key)
+      const host = at ? findHost(groups.get(at.key)!.entries, at.block.id) : undefined
+      if (at && host) {
+        const spawned = host.spawned ?? {}
+        spawned[at.block.id] = [...(spawned[at.block.id] ?? []), group].sort((x, y) => firstTs(x) - firstTs(y))
+        host.spawned = spawned
+        continue
+      }
       const parent = groups.get(mainKey(group.session))
       if (parent) { parent.entries = merge(parent.entries, [group]); continue }
     }
     top.push(group)
   }
   return top.sort((a, b) => firstTs(a) - firstTs(b))
+}
+
+/** The turn or block entry that holds block `id`, at this level. */
+function findHost<B extends GroupableBlock>(entries: TranscriptEntry<B>[], id: string): (TranscriptEntry<B> & { type: 'turn' | 'block' }) | undefined {
+  for (const e of entries) {
+    if (e.type === 'block' && e.block.id === id) return e
+    if (e.type === 'turn' && e.blocks.some((b) => b.id === id)) return e
+  }
+  return undefined
 }
 
 function merge<B extends GroupableBlock>(a: TranscriptEntry<B>[], b: TranscriptEntry<B>[]): TranscriptEntry<B>[] {
@@ -157,5 +226,12 @@ function merge<B extends GroupableBlock>(a: TranscriptEntry<B>[], b: TranscriptE
  *  reads top down: prompt, thinking, tool calls, reply. */
 export function orderEntries<B extends GroupableBlock>(entries: TranscriptEntry<B>[], newestFirst: boolean): TranscriptEntry<B>[] {
   if (!newestFirst) return entries
-  return [...entries].reverse().map((entry) => entry.type === 'session' ? { ...entry, entries: orderEntries(entry.entries, true) } : entry)
+  return [...entries].reverse().map((entry) => {
+    if (entry.type === 'session') return { ...entry, entries: orderEntries(entry.entries, true) }
+    if (!entry.spawned) return entry
+    // A subagent under a tool call reads like a session: newest first inside.
+    const spawned = Object.fromEntries(Object.entries(entry.spawned).map(([id, list]) =>
+      [id, [...list].reverse().map((g) => ({ ...g, entries: orderEntries(g.entries, true) }))]))
+    return { ...entry, spawned }
+  })
 }

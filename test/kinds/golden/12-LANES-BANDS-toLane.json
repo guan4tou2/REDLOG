@@ -652,6 +652,10 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:redacted": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:retention_pruned_logged": {
    "band": "signals",
    "lane": "system"

@@ -136,15 +136,28 @@ interface Block {
   shell?: string
   /** the agent session an agent row belongs to (#15 grouping) */
   session?: BlockSession
+  /** a tool call's id, and the subagent it started (#15 nesting) */
+  toolUseId?: string
+  spawnedAgentId?: string
   events: Ev[]
 }
 
 /** An agent row's session, as the row records it. A row without a
- *  `session_id` is not grouped. */
+ *  `session_id` is not grouped. A subagent row can also name its agent, its
+ *  parent session and the tool call that started it. */
 function sessionOf(d: Record<string, unknown>): BlockSession | undefined {
   if (typeof d.session_id !== 'string' || !d.session_id) return undefined
-  return { agent: String(d.agent ?? 'agent'), id: d.session_id, subagent: d.is_sidechain === true }
+  const str = (v: unknown): string | undefined => typeof v === 'string' && v ? v : undefined
+  const agentId = str(d.agent_id)
+  const parentSessionId = str(d.parent_session_id)
+  const parentToolUseId = str(d.parent_tool_use_id)
+  return {
+    agent: String(d.agent ?? 'agent'), id: d.session_id, subagent: d.is_sidechain === true,
+    ...(agentId ? { agentId } : {}), ...(parentSessionId ? { parentSessionId } : {}), ...(parentToolUseId ? { parentToolUseId } : {})
+  }
 }
+const spawnedOf = (d: Record<string, unknown> | undefined): string | undefined =>
+  typeof d?.spawned_agent_id === 'string' && d.spawned_agent_id ? d.spawned_agent_id : undefined
 
 const MAX_INLINE = 4096
 /** How close to the live end still counts as being at it. */
@@ -310,6 +323,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           input: view.summary, fields: view.fields,
           outputNote: 'unpaired',
           session: sessionOf(d),
+          toolUseId: typeof d.tool_use_id === 'string' ? d.tool_use_id : undefined,
           events: [e]
         }
         const tk = safeToolKey(e)
@@ -318,6 +332,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.output = typeof result.data.output === 'string' ? result.data.output : ''
           b.outputBytes = typeof result.data.output_length === 'number' ? result.data.output_length : b.output.length
           b.outputNote = undefined
+          b.spawnedAgentId = spawnedOf(result.data)
           b.events.push(result)
         } else if (tk) pendingTool.set(tk, b)
         out.push(b)
@@ -347,6 +362,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.output = body
           b.outputBytes = typeof d.output_length === 'number' ? (d.output_length as number) : body.length
           b.outputNote = undefined
+          b.spawnedAgentId = spawnedOf(d)
           b.events.push(e)
           pendingTool.delete(tk!)
         } else {
@@ -930,18 +946,35 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     </div>
   )
 
-  function renderEntry(entry: TranscriptEntry<Block>, parent?: BlockSession): JSX.Element {
-    if (entry.type === 'block') return renderBlock(entry.block)
+  /** A block, then the subagents its tool call started, indented under it. */
+  function renderWithSpawned(b: Block, spawned: Record<string, Array<TranscriptEntry<Block> & { type: 'session' }>> | undefined, parent?: BlockSession): JSX.Element {
+    const children = spawned?.[b.id]
+    if (!children?.length) return renderBlock(b)
+    return (
+      <div key={b.id} className="space-y-2">
+        {renderBlock(b)}
+        <div data-testid="transcript-spawned" data-tool-use-id={b.toolUseId} className="space-y-2 border-l border-redlog-border-subtle pl-3">
+          {children.map((child) => renderEntry(child, parent, b.label ?? ''))}
+        </div>
+      </div>
+    )
+  }
+
+  function renderEntry(entry: TranscriptEntry<Block>, parent?: BlockSession, spawnedBy?: string): JSX.Element {
+    if (entry.type === 'block') return renderWithSpawned(entry.block, entry.spawned, parent)
     if (entry.type === 'session') {
       const { session } = entry
       // A subagent inside its parent session shares the parent's agent and id.
+      // Under a tool call it shares the agent and keeps its own id.
       const nested = parent !== undefined && parent.agent === session.agent && parent.id === session.id
+      const sameAgent = parent !== undefined && parent.agent === session.agent
+      const label = `${session.subagent ? `${t('transcript.subagent')} ` : ''}${agentSourceName(session.agent)} ${session.id}`
       return (
         <section key={entry.key} data-testid="transcript-session" data-session-id={session.id} data-subagent={session.subagent ? 'true' : undefined}
-          aria-label={`${session.subagent ? `${t('transcript.subagent')} ` : ''}${agentSourceName(session.agent)} ${session.id}`} className="space-y-2">
+          aria-label={spawnedBy !== undefined ? `${label}, ${t('transcript.spawnedBy', { tool: spawnedBy })}` : label} className="space-y-2">
           <h2 className="flex items-center gap-2 min-w-0 text-xs font-normal">
             {session.subagent && <span className="text-redlog-text shrink-0">{t('transcript.subagent')}</span>}
-            {!nested && <span className="text-redlog-text-dim shrink-0">{agentSourceName(session.agent)}</span>}
+            {!sameAgent && <span className="text-redlog-text-dim shrink-0">{agentSourceName(session.agent)}</span>}
             {!nested && <span title={session.id} className="text-redlog-text-faint font-mono truncate">{session.id}</span>}
           </h2>
           <div className="space-y-2 border-l border-redlog-border-subtle pl-3">
@@ -970,7 +1003,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
           <span className="min-w-0 flex-1 truncate text-redlog-text">{open ? '' : prompt.input.split('\n')[0].slice(0, 200)}</span>
           {steps > 0 && <span className="font-mono tabular-nums shrink-0">{t('transcript.turnSteps', { n: steps })}</span>}
         </button>
-        {open && <div className="space-y-2">{entry.blocks.map((b) => renderBlock(b))}</div>}
+        {open && <div className="space-y-2">{entry.blocks.map((b) => renderWithSpawned(b, entry.spawned, parent))}</div>}
       </div>
     )
   }

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Worker, MessageChannel } from 'node:worker_threads'
 import type { ExportTask, ExportTaskResult } from '../../core/export-task'
 import { writeExportSeal } from '../../core/bundle-export'
+import { pluginDeliveryLiterals } from '../../core/redaction'
 
 /** What a json / ndjson / timeline / HAR export hands over before the file is
  *  published: the SHA-256 of the staged file. */
@@ -59,7 +60,10 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
   let timer: ReturnType<typeof setInterval> | undefined
   try {
     if (!isAllowed()) throw new Error('project-changed')
-    const task: ExportTask = input.kind === 'bundle' || input.kind === 'direct-bundle' ? { ...input, options: { ...input.options, outRoot: stage } }
+    // A bundle is masked in the worker, which has no plugins: the literal
+    // denylist entries registered here go with it (Spec 077 ruling 47).
+    const task: ExportTask = input.kind === 'bundle' || input.kind === 'direct-bundle'
+      ? { ...input, pluginLiterals: input.pluginLiterals ?? pluginDeliveryLiterals(), options: { ...input.options, outRoot: stage } }
       : input.kind === 'har' ? { ...input, outDir: stage! }
       : input.kind === 'events' ? { ...input, outDir: stage!, ...stagedEventFile() } : input
     // A bundle's seal is the one chained row the worker asks main for. The

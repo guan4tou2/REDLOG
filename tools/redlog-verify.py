@@ -515,6 +515,93 @@ V5_MANIFEST_KEYS = {
 V5_EVIDENCE_KEYS = {"kind", "selection", "sourceChain"}
 V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "intervals.jsonl")
 
+# -- Bundle v5: rows delivered with replaced values (Spec 077 FR-053) --
+# The chained row a v5 export writes just before its seal. Same sets as
+# src/core/evidence-rules.ts.
+REDACTION_SUBTYPE = "redacted"
+REDACTION_DATA_KEYS = {"subtype", "exportId", "policyVersion", "replacements", "description", "_ingest", "_clock_anomaly"}
+REDACTION_ENTRY_KEYS = ["event", "field", "sha256"]
+
+
+def _utf8(s: str) -> bytes:
+    """UTF-8 as JavaScript's Buffer.from writes it: a lone surrogate is U+FFFD."""
+    try:
+        return s.encode("utf-8")
+    except UnicodeEncodeError:
+        return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def read_redaction_record(data: Any) -> Any:
+    """The record a `system.redacted` row's data holds, or why it is not one (a str)."""
+    if not isinstance(data, dict):
+        return "the redaction row has no data"
+    unknown = sorted((k for k in data if k not in REDACTION_DATA_KEYS), key=_utf16_order)
+    if unknown:
+        return f"the redaction row has field(s) this verifier does not understand: {', '.join(unknown)}"
+    if not isinstance(data.get("exportId"), str) or not data["exportId"]:
+        return "the redaction row names no export"
+    pv = data.get("policyVersion")
+    if not isinstance(pv, str) or len(pv) != 12 or any(c not in "0123456789abcdef" for c in pv):
+        return "the redaction row has no valid policyVersion"
+    entries = data.get("replacements")
+    if not isinstance(entries, list) or not entries:
+        return "the redaction row has no replacements"
+    seen = set()
+    for e in entries:
+        if not isinstance(e, dict):
+            return "a redaction entry is not an object"
+        if sorted(e.keys()) != REDACTION_ENTRY_KEYS:
+            return "a redaction entry has fields other than event, field, sha256"
+        if not isinstance(e.get("event"), str) or not e["event"]:
+            return "a redaction entry names no row"
+        if not isinstance(e.get("field"), str) or not e["field"].startswith("/"):
+            return f"a redaction entry of {e['event']} has no valid field pointer"
+        if not (e.get("sha256") is None or _hex64(e.get("sha256"))):
+            return f"a redaction entry of {e['event']} has no valid sha256"
+        key = (e["event"], e["field"])
+        if key in seen:
+            return f"a redaction entry of {e['event']} is listed twice"
+        seen.add(key)
+    return {"exportId": data["exportId"], "policyVersion": pv, "replacements": entries}
+
+
+_MISSING = object()
+
+
+def resolve_pointer(data: Any, pointer: str) -> Any:
+    """What an RFC 6901 pointer names in `data`, or _MISSING."""
+    if pointer == "":
+        return data
+    node = data
+    for raw in pointer[1:].split("/"):
+        key = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, list):
+            if not (key == "0" or (key[:1] in "123456789" and key.isdigit() and key.isascii())) or int(key) >= len(node):
+                return _MISSING
+            node = node[int(key)]
+        elif isinstance(node, dict):
+            if key not in node:
+                return _MISSING
+            node = node[key]
+        else:
+            return _MISSING
+    return node
+
+
+def redaction_entry_problem(data: Any, entry: Dict[str, Any]) -> Optional[str]:
+    at = resolve_pointer(data, entry["field"])
+    if entry["sha256"] is None:
+        return f"{entry['event']} {entry['field']} is declared removed but is delivered" if at is not _MISSING else None
+    if at is _MISSING or not isinstance(at, str):
+        return f"{entry['event']} {entry['field']} is declared replaced but no string is delivered there"
+    if hashlib.sha256(_utf8(at)).hexdigest() != entry["sha256"]:
+        return f"{entry['event']} {entry['field']} differs from the value the export declared"
+    return None
+
+
+def redacted_line(rows: int, policy_version: str) -> str:
+    return f"{rows} rows redacted by policy {policy_version}; their content cannot be checked against the chain"
+
 
 def _stub_problem(row: Dict[str, Any]) -> Optional[str]:
     """Why a line naming a `withheld` reason is not a well-formed stub, or None."""
@@ -912,6 +999,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
     # -- v5: the withheld counts and the selection (FR-042 items 3 and 6) --
     declared_withheld: Optional[Dict[str, Dict[str, int]]] = None
+    declared_redacted = 0
     selection = "all"
     if v5:
         ev5 = manifest.get("evidence")
@@ -934,6 +1022,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("v5 manifest has no valid withheld counts")
         else:
             declared_withheld = {"chained": wc, "logged": wl}
+        red = manifest.get("redacted")
+        if (not isinstance(red, dict) or list(red.keys()) != ["rows"] or not _is_int(red.get("rows"))
+                or red["rows"] < 0):
+            malformed.append("v5 manifest has no valid redacted count")
+        else:
+            declared_redacted = red["rows"]
         t5 = manifest.get("tiers")
         if not isinstance(t5, dict) or not _is_int(t5.get("chained")) or not _is_int(t5.get("logged")):
             malformed.append("v5 manifest has no valid per-tier counts")
@@ -984,6 +1078,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     seal_offset: Optional[int] = None
     seal_row: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
+    line_before: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
     total = 0
     operators = read_path(bundle_dir / "operators.json", _load_operators)
     signed_no_operators = 0
@@ -996,6 +1091,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("events.jsonl missing")
     else:
         for _lineno, offset, row in _iter_lines(events_path, malformed_events.append, unavailable.append):
+            line_before = last
             last = (offset, row)
             total += 1
             if operators is None and row is not None and row.get("signature"):
@@ -1009,6 +1105,25 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             # With a malformed seal declaration we can still check the final
             # row's hash and signature without assuming that it links directly.
             seal_offset, seal_row = last
+    # v5 (FR-053): the line just before the seal, when it is this export's
+    # redaction row. Like the seal it follows the boundary, so it is exempt
+    # from linking to the row before it; the seal's `events` commitment covers it.
+    redaction_offset: Optional[int] = None
+    redaction: Optional[Dict[str, Any]] = None
+    if v5 and seal_row is not None and seal_block_valid and line_before is not None and line_before[1] is not None:
+        d = _parsed_data(line_before[1])
+        if (line_before[1].get("agent_type") == "system" and isinstance(d, dict)
+                and d.get("subtype") == REDACTION_SUBTYPE and d.get("exportId") == seal_id):
+            read = read_redaction_record(d)
+            if isinstance(read, str):
+                if "does not understand" in read:
+                    return no_manifest_verdict(f"unsupported redaction row: {read}")
+                print(f"VERIFICATION FAILED: REDACTION MALFORMED: {read}", file=sys.stderr)
+                return 1
+            redaction_offset = line_before[0]
+            redaction = read
+    redacted_ids = {e["event"] for e in redaction["replacements"]} if redaction else set()
+    redacted_data: Dict[str, Any] = {}
 
     def print_unchecked_signatures(stream):
         if signed_no_operators:
@@ -1058,7 +1173,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
         seen_ids.add(rid)
         is_seal = seal_offset is not None and offset == seal_offset
-        if is_seal:
+        is_redaction = redaction_offset is not None and offset == redaction_offset
+        if is_redaction or (is_seal and redaction_offset is None):
             hash_before_seal = last_hash
         # The seal is exempt from linking to the row before it: rows recorded
         # between the export boundary and the seal are not in the bundle. What
@@ -1067,7 +1183,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # FR-043: a stub's link is checked; its hash is not recomputed and it
         # has no signature. The next row's prev_hash (or the chain head and the
         # seal's headHash, for the last position) is what proves it.
-        if v5 and not is_seal and "withheld" in row:
+        if v5 and not is_seal and not is_redaction and "withheld" in row:
             problem = _stub_problem(row)
             if problem:
                 return report_failure(f"STUB MALFORMED at line {lineno}: {problem}")
@@ -1081,7 +1197,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             expected_prev = row["hash"]
             last_hash = row["hash"]
             continue
-        if not projection and not is_seal and previous_row_readable and row_prev != expected_prev:
+        if not projection and not is_seal and not is_redaction and previous_row_readable and row_prev != expected_prev:
             return report_failure(
                 f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
                 f"(expected {expected_prev!r}, got {row_prev!r})")
@@ -1093,6 +1209,17 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         if row.get("signature"):
             any_signature = True
+
+        # FR-053: a redacted row's link is checked; its hash and signature
+        # cover bytes that were not delivered, so neither is checked. What was
+        # delivered in their place is checked against the redaction row below.
+        if not is_seal and not is_redaction and rid in redacted_ids:
+            data = _parsed_data(row)
+            redacted_data[rid] = data
+            unverified_rows.append((row, data))
+            expected_prev = stored_hash
+            last_hash = stored_hash
+            continue
 
         # Transformed projections prove the delivered bytes via file digests,
         # not their original payload hash/signature. Never call that a chain.
@@ -1158,7 +1285,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     events_readable = events_readable and walked == total and len(unavailable) == unavailable_before
     if malformed_events:
         return report_failure(f"VERIFICATION FAILED: {malformed_events[0]}")
-    before_seal = walked - 1 if seal_row is not None else walked
+    before_seal = walked - (1 if seal_row is not None else 0) - (1 if redaction_offset is not None else 0)
     head_last = hash_before_seal if seal_row is not None else last_hash
     head_ok: Optional[bool] = None
     manifest_head = manifest.get("chainHead") or {}
@@ -1194,7 +1321,10 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             if not isinstance(rid, str) or rid in seen_ids:
                 return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
             seen_ids.add(rid)
-            logged_list.append((row, _parsed_data(row)))
+            data = _parsed_data(row)
+            if rid in redacted_ids:
+                redacted_data[rid] = data
+            logged_list.append((row, data))
             logged_rows += 1
     if malformed_logged:
         return report_failure(f"VERIFICATION FAILED: {malformed_logged[0]}")
@@ -1214,6 +1344,21 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         withheld_lines.append(withheld_line(stub_tally, declared_withheld["logged"]))
     if events_readable and logged_readable and not transformed.issubset(seen_ids):
         return report_failure("ERROR: transformed event identity is not delivered")
+
+    # -- v5: what the redaction row declares against what was delivered --
+    redacted_lines: List[str] = []
+    if v5 and events_readable and logged_readable:
+        if len(redacted_ids) != declared_redacted:
+            return report_failure("VERIFICATION FAILED: redacted count in the manifest differs from the redaction row")
+        if redaction is not None:
+            for entry in redaction["replacements"]:
+                if entry["event"] not in redacted_data:
+                    return report_failure(f"VERIFICATION FAILED: REDACTION MISMATCH: {entry['event']} is declared "
+                                          "redacted but is not a delivered row")
+                problem = redaction_entry_problem(redacted_data[entry["event"]], entry)
+                if problem:
+                    return report_failure(f"VERIFICATION FAILED: REDACTION MISMATCH: {problem}")
+            redacted_lines.append(redacted_line(len(redacted_ids), redaction["policyVersion"]))
 
     if projection and file_entries_valid:
         covered = {entry.get("path") for entry in file_entries if entry.get("sha256")}
@@ -1469,6 +1614,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     print(f"Events walked    : {walked}")
     for line in withheld_lines:
         print(f"Withheld         : {line}")
+    for line in redacted_lines:
+        print(f"Redacted         : {line}")
     print(f"Manifest checksum: {checksum_state}")
     if projection:
         print("Evidence         : Projection (delivered subset)")

@@ -207,7 +207,7 @@ const CHAINED_TODAY: readonly string[] = [
   'system:capture_gap', 'system:cast_evicted', 'system:cast_pruned',
   'system:chain_sample_broken', 'system:config_changed', 'system:connection_capture_started',
   'system:connection_monitor_saturated', 'system:delivery_mark', 'system:delivery_rule', 'system:export_sealed',
-  'system:http_body_pruned', 'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed',
+  'system:http_body_pruned', 'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed', 'system:redacted',
   'system:http_proxy_started', 'system:http_proxy_stopped', 'system:ip_verdict',
   'system:logged_tier_digest', 'system:opsec_airgap', 'system:opsec_state_changed',
   'system:producer_heartbeat', 'system:recording_paused', 'system:recording_resumed',

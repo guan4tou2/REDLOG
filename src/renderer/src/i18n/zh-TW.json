@@ -2534,6 +2534,7 @@
   "transcript.recentSubset": "近期子集",
   "transcript.sessionChunk": "Session {{terminal}} · 第 {{seq}} 段",
   "transcript.showAll": "顯示全部 {{size}}",
+  "transcript.spawnedBy": "由 {{tool}} 啟動",
   "transcript.stepCopied": "已複製步驟",
   "transcript.subagent": "子代理",
   "transcript.thinkingHide": "隱藏思考",
