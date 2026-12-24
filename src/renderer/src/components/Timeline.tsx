@@ -39,6 +39,7 @@ import { useLaneRows } from '../hooks/useLaneRows'
 import { useParsedQuery } from '../hooks/useParsedQuery'
 import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
 import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/useTimelineSources'
+import { useTrackWheel } from '../hooks/useTrackWheel'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -877,39 +878,9 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [eventFilter, fromX, view.left, view.width, TRACK_W])
   useContributeExport(active ? { label: t('timeline.exportSlice'), request: sliceExportRequest } : null)
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent): void => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-        setCluster(null)
-        const cursorX = e.clientX - el.getBoundingClientRect().left
-        pendingZoomAnchor.current = { frac: (el.scrollLeft + cursorX) / TRACK_W, cursorX }
-        // Proportional zoom: a trackpad pinch (macOS sends it as ctrl+wheel) fires
-        // many small events — a fixed step per event slammed straight to the limit
-        // and felt like nothing happened. Scaling by deltaY makes pinch smooth and
-        // still gives a mouse wheel a reasonable step.
-        setZoom((prev) => Math.min(maxZoomRef.current, Math.max(MIN_ZOOM, prev * Math.exp(-e.deltaY * 0.002))))
-      } else if (e.deltaY !== 0) {
-        // v0.9.4 P0-2: while the lane stack overflows its container, deltaY
-        // has to drive the vertical axis or the newly-scrollable lanes are
-        // unreachable by wheel; shift+wheel keeps the horizontal scroll that
-        // deltaY does otherwise (dragging and the minimap also still pan).
-        // With no vertical overflow — the common case — behaviour is
-        // unchanged.
-        // The overflow is on the lane scroller, not the measured wrapper
-        // around it (Spec 078 E-1): asking the wrapper, which is never capped,
-        // meant the wheel always panned and capped rows were out of its reach.
-        const outer = laneScrollRef.current
-        if (outer && !e.shiftKey && outer.scrollHeight > outer.clientHeight + 1) return
-        e.preventDefault()
-        el.scrollLeft += e.deltaY
-      }
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [TRACK_W])
+  // Ctrl/⌘+wheel zooms about the pointer; a plain wheel pans, or scrolls the
+  // lanes while they overflow.
+  useTrackWheel(scrollRef, laneScrollRef, { trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, closeCluster: () => setCluster(null) })
 
   // Jumping from Search, Loot or Targets opens the event handed over and
   // centres it; an open with nothing handed over lands on the present.
