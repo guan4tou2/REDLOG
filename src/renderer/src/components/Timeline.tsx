@@ -4,7 +4,6 @@ import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
 import { useTimelinePages } from '../hooks/useTimelinePages'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
-import { Button } from './Button'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import { useI18n } from '../i18n'
@@ -36,9 +35,7 @@ import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
-import { Rows3 } from 'lucide-react'
-import { Kbd } from './Kbd'
-import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
+import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -51,6 +48,7 @@ import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { TimelineDetailPane } from './timeline/TimelineDetailPane'
+import { TimelineAllFolded, TimelineEmptyFiltered, TimelineLoadFailed, TimelineNoEvents } from './timeline/TimelineEmptyStates'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -396,36 +394,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // swim-lane track above it. Selection, zoom and hidden lanes live above this
   // switch, so changing mode never discards them. Remembered per project, in
   // the view store above.
-  // v0.6.91 W1: the `/` box. Persisted per project; empty string means "no
-  // filter". Declared here because the load effect below restores it.
-  const [filterQuery, setFilterQuery] = useState('')
-  // What the operator typed this visit is never overwritten by what is
-  // restored: the project's stored settings arrive asynchronously (one IPC
-  // round trip, seconds late under a capture burst), and applying them after
-  // the operator had started typing replaced the box with the stored query, or
-  // restored a focus anchor whose chain then cleared the box.
-  const queryTouchedRef = useRef(false)
-  const filterQueryRef = useRef(filterQuery)
-  filterQueryRef.current = filterQuery
-  const typeFilterQuery = useCallback((value: string): void => {
-    queryTouchedRef.current = true
-    setFilterQuery(value)
-  }, [])
-  // How this mount was opened, decided once: later prop changes in the same
-  // mount are navigation inside the panel, not a new arrival.
-  const arrivalRef = useRef<{ kind: 'plain' | 'focus-id' | 'focus-ts'; id?: string }>(
-    focusEventId ? { kind: 'focus-id', id: focusEventId } : { kind: focusTs ? 'focus-ts' : 'plain' }
-  )
-  // A stored query held back on a focus arrival (it may dim the event the
-  // operator jumped to). While set, the box is untouched and an empty box does
-  // not erase the stored value; the operator's first non-empty input clears it.
-  const heldQueryRef = useRef<string | null>(null)
-  const aliveRef = useRef(true)
-  useEffect(() => {
-    aliveRef.current = true
-    return () => { aliveRef.current = false }
-  }, [])
-  const settingsLoadedFor = useRef<string | null>(null)
   useEffect(() => {
     // v0.6.100 F5: fall back to `__global__` sentinel when there's no active
     // project (or the call rejects). Anything downstream that reads
@@ -435,38 +403,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       .then((p) => setProjectIdForKeys(p?.id ?? '__global__'))
       .catch(() => setProjectIdForKeys('__global__'))
   }, [])
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    if (settingsLoadedFor.current === projectIdForKeys) return
-    settingsLoadedFor.current = projectIdForKeys
-    const load = <T,>(base: string, decode: (s: string) => T, apply: (v: T) => void): void => {
-      try {
-        const stored = localStorage.getItem(`${base}:${projectIdForKeys}`)
-        if (stored !== null) apply(decode(stored))
-      } catch { /* ignore */ }
-    }
-    load('redlog-timeline-focus-anchor', (s) => s, (anchor) => { if (!filterQueryRef.current) focusStore.setAnchor(anchor) })
-    load('redlog-timeline-filter-query', (s) => s, (stored) => {
-      if (queryTouchedRef.current) return
-      const { kind, id: focusId } = arrivalRef.current
-      if (!stored || kind === 'plain') { setFilterQuery(stored); return }
-      heldQueryRef.current = stored
-      if (kind !== 'focus-id' || !focusId) return
-      // A return visit (goBack) arrives with the id too: keep the query when
-      // the event it focuses is one the query matches. Same parse and request
-      // shape as the box itself; unparsable or a failed check is "no match".
-      const outcome = stored.trim() ? parseQuery(stored) : null
-      if (!outcome?.ok) return
-      window.redlog.events.matchIds({
-        ids: [focusId], parsed: outcome.parsed, filter: eventFilterRef.current, excludeHousekeeping: true
-      }).then((hit) => {
-        if (!aliveRef.current || heldQueryRef.current !== stored || queryTouchedRef.current) return
-        if (!hit.includes(focusId)) return
-        heldQueryRef.current = null
-        setFilterQuery(stored)
-      }).catch(() => { /* stays held: box empty, stored value kept */ })
-    })
-  }, [projectIdForKeys])
+  // v0.6.91 W1: the `/` box, persisted per project with the focus anchor.
+  const { filterQuery, setFilterQuery, typeFilterQuery } = useTimelineQueryBox({
+    focusEventId, focusTs, projectIdForKeys, focusStore, focusAnchorId, eventFilterRef
+  })
   const [verifyResult, setVerifyResult] = useState<FullVerifyResult | null>(() => getOpenVerification()?.result ?? null)
   const [verifyDismissed, setVerifyDismissed] = useState(false)
   useEffect(() => {
@@ -477,34 +417,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     window.addEventListener(VERIFY_UPDATED_EVENT, onUpdate)
     return () => window.removeEventListener(VERIFY_UPDATED_EVENT, onUpdate)
   }, [])
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    try {
-      const scoped = `redlog-timeline-focus-anchor:${projectIdForKeys}`
-      if (focusAnchorId) localStorage.setItem(scoped, focusAnchorId)
-      else localStorage.removeItem(scoped)
-    } catch { /* ignore */ }
-  }, [focusAnchorId, projectIdForKeys])
 
-  // v0.6.91 W1: inline `/` search — dims events whose title / command / URL /
-  // host / operator doesn't substring-match the query. Persisted so the
-  // filter survives a reload; empty string means "no filter".
-  // The target is not a Timeline control (spec 038): it is the shared
-  // filter's target_id, set by the FilterBar or by the Targets page, and the
-  // pages above never return a row outside it.
-
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    if (heldQueryRef.current !== null) {
-      if (!filterQuery) return
-      heldQueryRef.current = null
-    }
-    try {
-      const scoped = `redlog-timeline-filter-query:${projectIdForKeys}`
-      if (filterQuery) localStorage.setItem(scoped, filterQuery)
-      else localStorage.removeItem(scoped)
-    } catch { /* ignore */ }
-  }, [filterQuery, projectIdForKeys])
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // v0.6.91 W2: follow mode — auto-scrolls the track's right edge to keep the
@@ -1540,13 +1453,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (loadError && rawEvents.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-load-failed" role="alert" className="flex flex-col items-center gap-2 text-center px-8 max-w-md">
-          <p className="text-sm text-redlog-danger">{t('timeline.loadFailed')}</p>
-          <p className="text-xs text-redlog-text-faint font-mono break-all">{loadError}</p>
-          <button onClick={() => loadFirstPage()} className="text-xs text-redlog-danger underline hover:text-redlog-text">
-            {t('common.retry')}
-          </button>
-        </div>
+        <TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />
       </div>
     )
   }
@@ -1556,12 +1463,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (rawEvents.length > 0 && events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-all-folded" role="status" className="flex flex-col items-center gap-2 text-center px-8">
-          <p className="text-sm text-redlog-text-dim">{t('timeline.allFolded', { count: hiddenAgentTurnCount })}</p>
-          <button onClick={() => setCollapseAgentTurns(false)} className="text-xs text-redlog-text-dim underline hover:text-redlog-text">
-            {t('timeline.showAgentTurns')}
-          </button>
-        </div>
+        <TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />
       </div>
     )
   }
@@ -1634,13 +1536,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
         {toolbar}
         <div className="flex-1 flex items-center justify-center">
-          <div data-testid="timeline-empty-filtered" className="flex flex-col items-center gap-2 text-center px-8">
-            <p className="text-sm text-redlog-text-dim">{t('timeline.emptyFiltered')}</p>
-            <ul className="text-xs text-redlog-text-faint font-mono">
-              {activeConditions.map((label) => <li key={label}>{label}</li>)}
-            </ul>
-            <Button size="compact" level="secondary" type="button" onClick={clearSharedFilter}>{t('filter.clearAll')}</Button>
-          </div>
+          <TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />
         </div>
       </div>
     )
@@ -1649,16 +1545,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="flex flex-col items-center gap-3 text-center px-8">
-          <div className="w-16 h-16 rounded-full bg-redlog-surface border border-redlog-border flex items-center justify-center">
-            <Rows3 size={24} strokeWidth={1.5} aria-hidden className="text-redlog-muted" />
-          </div>
-          <p className="text-sm text-redlog-text-dim">{t('timeline.noEvents')}</p>
-          {/* B9: the one thing an operator can add before anything is captured. */}
-          <p data-testid="timeline-empty-marker-hint" className="flex items-center gap-2 text-xs text-redlog-text-faint">
-            {t('timeline.emptyMarkerHint')}<Kbd accelerator={QUICK_MARK_ACCELERATOR} />
-          </p>
-        </div>
+        <TimelineNoEvents t={t} />
       </div>
     )
   }
