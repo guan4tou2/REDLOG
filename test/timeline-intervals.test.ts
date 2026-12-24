@@ -52,7 +52,7 @@ describe('buildCommandIntervals: pairing', () => {
     expect(set.byMemberId.get('s1')).toBe(set.intervals[0])
     expect(set.byMemberId.get('e1')).toBe(set.intervals[0])
     expect(set.tracks).toEqual([{
-      key: 'terminal:t1', terminalId: 't1', shell: 'zsh', pid: 4821, cwd: null, builtin: false,
+      key: 'terminal:t1', terminalId: 't1', shell: 'zsh', pid: 4821, tmux: null, cwd: null, builtin: false,
       firstTs: T0, lastTs: T0 + 42_000, intervalCount: 1
     }])
   })

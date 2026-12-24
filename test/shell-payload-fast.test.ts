@@ -74,6 +74,11 @@ const CASES: Case[] = [
 
   { name: 'a built-in terminal', command: 'ls', identity: '{"engagementId":"builtin-project","operatorId":"op-1"}', env: { REDLOG_TERMINAL: '1', REDLOG_TERMINAL_ID: 'term-7' }, fast: true },
   { name: 'WSL distro identity', command: 'id', env: { WSL_DISTRO_NAME: 'Ubuntu' }, fast: true },
+  // #176: what `_redlog_tmux_pin` left for this shell.
+  { name: 'a tmux pane and its target', command: 'id', env: { _REDLOG_TMUX_PANE: '%12', _REDLOG_TMUX_TARGET: 'op:2.1' }, fast: true },
+  { name: 'a tmux pane alone', command: 'id', env: { _REDLOG_TMUX_PANE: '%0' }, fast: true },
+  { name: 'a tmux session name that needs escaping', command: 'id', env: { _REDLOG_TMUX_PANE: '%3', _REDLOG_TMUX_TARGET: 'a"b\\c:0.0' }, fast: true },
+  { name: 'a tmux session name that is not ASCII', command: 'id', env: { _REDLOG_TMUX_PANE: '%3', _REDLOG_TMUX_TARGET: '作戰:1.0' }, fast: false },
   { name: 'a terminal id that needs escaping', command: 'ls', env: { REDLOG_TERMINAL_ID: 'a"b\\c' }, fast: true },
   { name: 'a terminal id that is not ASCII', command: 'ls', env: { REDLOG_TERMINAL_ID: 'ターミナル' }, fast: false },
   { name: 'a shell name that needs escaping', command: 'ls', env: { SHELL: '/bin/we"ird' }, fast: true }
@@ -200,6 +205,15 @@ describeShell('the shell-built event payload', () => {
           if (c.env?.WSL_DISTRO_NAME) {
             expect(fast).toHaveLength(1)
             expect((fast[0] as { data: { wsl_distro: string } }).data.wsl_distro).toBe(c.env.WSL_DISTRO_NAME)
+          }
+          if (c.env?._REDLOG_TMUX_PANE) {
+            expect(fast).toHaveLength(1)
+            const data = (fast[0] as { data: Record<string, unknown> }).data
+            expect(data.tmux_pane).toBe(c.env._REDLOG_TMUX_PANE)
+            if (c.env._REDLOG_TMUX_TARGET) expect(data.tmux_target).toBe(c.env._REDLOG_TMUX_TARGET)
+            else expect(data).not.toHaveProperty('tmux_target')
+          } else {
+            for (const sent of fast) expect((sent as { data: Record<string, unknown> }).data).not.toHaveProperty('tmux_pane')
           }
         })
 

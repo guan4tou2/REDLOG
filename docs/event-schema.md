@@ -37,6 +37,14 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 
 **Recorded from operator / agent activity:**
 - `shell` — commands captured via hooks or the built-in terminal
+  A shell row from a hook inside tmux also carries `tmux_pane` (tmux's pane
+  id, such as `%3`, fixed for the pane's life) and `tmux_target`
+  (`session:window.pane`, such as `op:2.1`, as tmux named the pane when the
+  shell started; absent when tmux did not answer). The hook asks tmux once,
+  when the shell starts. Moving the pane or renaming the session later does
+  not change what that shell sends, so `tmux_pane` is the field to join on.
+  Outside tmux (`$TMUX` unset) neither field is sent, and a row without them
+  reads as it always did (#176).
 - `agent` — Claude Code / Codex tool calls (via the transcript tailer)
 - `http_navigation` — page loads inside the built-in CDP-connected browser
 - `dns` — DNS resolutions and probes (`subtype: dns_query` / `dns_response`)

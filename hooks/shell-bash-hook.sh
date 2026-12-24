@@ -109,6 +109,8 @@ _redlog_accept_exec_boundary
 _redlog_mint_command_id
 _REDLOG_SESSION_ID=${REDLOG_TERMINAL_ID:-$_redlog_id}
 export _REDLOG_SESSION_ID
+# Which tmux pane, if any: one `tmux` at load, none per command (#176).
+_redlog_tmux_pin
 _REDLOG_SKIP=""
 
 _redlog_state_file() {
