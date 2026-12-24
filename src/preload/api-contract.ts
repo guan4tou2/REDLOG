@@ -606,7 +606,7 @@ export interface RedLogAPI {
   }
   pivots: {
     getActive: () => Promise<unknown[]>
-    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number }>) => void) => () => void
+    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => void) => () => void
   }
   storage: {
     /** A4: the open project's disk by store, and what the large-file cleanup

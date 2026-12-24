@@ -28,10 +28,10 @@ contextBridge.exposeInMainWorld('redlog', {
     }
   },
   pivots: {
-    getActive: (): Promise<Array<{ via: string; tool: string; route?: string; ts: number }>> =>
+    getActive: (): Promise<Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>> =>
       ipcRenderer.invoke('pivots:getActive'),
-    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number }>) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, p: Array<{ via: string; tool: string; route?: string; ts: number }>) => cb(p)
+    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, p: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => cb(p)
       ipcRenderer.on('pivots:changed', handler)
       return () => ipcRenderer.removeListener('pivots:changed', handler)
     }

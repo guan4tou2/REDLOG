@@ -42,7 +42,7 @@ const ROOT = path.join(__dirname, '..')
 const READ_SYMBOLS: readonly string[] = [
   'getReadonlyDB', 'openReadOnlyDB',
   'executeEventQuery', 'queryEvents', 'countEvents', 'spanEvents',
-  'querySourceSessions', 'queryEventCausalChain', 'queryScreenshotPage', 'queryHttpFlowPage', 'queryEventsPage',
+  'querySourceSessions', 'queryEventCausalChain', 'queryCommandStartsMentioning', 'queryScreenshotPage', 'queryHttpFlowPage', 'queryEventsPage',
   'distinctAgentTypes', 'getLootCount', 'aggregateTargets', 'distinctHosts',
   // http-body-index writes
   'linkHttpBodyEvent', 'pruneHttpBodyIndex', 'pruneSavedFileIndex', 'searchHttpBodyTermIds', 'startHttpBodyIndexCatchUp',
@@ -55,7 +55,7 @@ const DYNAMIC_READ_MODULE = /\b(?:await\s+|=\s*|\.then\(\s*\(\)\s*=>\s*)import\(
 /** Counted 2026-11-30: 24 entries in 8 files. Main starts the index catch-up until Spec 074 T045 moves the writer. */
 const BASELINE: Record<string, readonly string[]> = {
   'src/core/api-server.ts': ['executeEventQuery', 'queryEvents'],
-  'src/main/active-pivots.ts': ['queryEvents'],
+  'src/main/active-pivots.ts': ['queryCommandStartsMentioning'],
   'src/main/index.ts': ['backfillCastIndex', 'queryEvents', 'startHttpBodyIndexCatchUp'],
   'src/main/ipc/data-export.ts': ['getReadonlyDB'],
   'src/main/ipc/events.ts': [

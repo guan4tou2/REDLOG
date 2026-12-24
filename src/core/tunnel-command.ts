@@ -64,6 +64,12 @@ export function tunnelsInCommand(command: unknown, shell: unknown): TunnelFact[]
   return out
 }
 
+/** Every program name `tunnelsInCommand` reads contains one of these
+ *  (`sshuttle` and the ligolo-ng names included), so a line without any of
+ *  them opens no tunnel. A coarse filter for a reader that cannot afford to
+ *  parse every command line. */
+export const TUNNEL_PROGRAM_WORDS = ['ssh', 'chisel', 'socat', 'agent', 'proxy'] as const
+
 /** One simple command's tunnels; null when it is a tunnel tool used in a way
  *  this reader does not know, which refuses the whole line. */
 function readCommand(words: string[]): TunnelFact[] | null {

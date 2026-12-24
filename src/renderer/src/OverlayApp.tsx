@@ -572,6 +572,9 @@ export default function OverlayApp(): JSX.Element {
                               <span style={{ color: HUD.internal }}>{p.route}</span>
                             </span>
                           )}
+                          {p.end === 'background' && (
+                            <span data-testid="hud-pivot-end-background" style={{ gridColumn: '2 / -1', color: HUD.muted, overflowWrap: 'anywhere' }}>{t('timeline.tunnel.endBackground')}</span>
+                          )}
                         </div>
                       )
                     })}

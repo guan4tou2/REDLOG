@@ -57,6 +57,7 @@ function PivotNodes({ read }: { read: ReturnType<typeof usePivotRead> }): JSX.El
           <span className="rounded border border-cyan-700/50 bg-cyan-900/20 px-1 font-mono text-xs text-cyan-300">{p.tool}</span>
           <span className="font-mono text-redlog-text [overflow-wrap:anywhere]">{p.via}</span>
           {p.route && <span className="font-mono text-redlog-text-dim [overflow-wrap:anywhere]">{t('pivot.route', { route: p.route })}</span>}
+          {p.end === 'background' && <span data-testid="pivot-end-background" className="text-redlog-text-faint">{t('timeline.tunnel.endBackground')}</span>}
         </span>
         <span className="font-mono text-redlog-text-faint whitespace-nowrap">{t('pivot.lastSeen', { when: formatFreshness(p.ts, t) })}</span>
       </li>)}
