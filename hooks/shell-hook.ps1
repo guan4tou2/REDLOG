@@ -456,6 +456,7 @@ function _RedLogSendEvent {
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
         $dropped = _RedLogPeerDropped $_.Exception
+        if ($env:REDLOG_DEBUG_TIMING) { $chain = @(); $e = $_.Exception; while ($e) { $c = $e.GetType().Name; if ($e -is [System.Net.Sockets.SocketException]) { $c += "($($e.SocketErrorCode))" }; if ($e -is [System.Net.WebException]) { $c += "($($e.Status))" }; if ($e.PSObject.Properties['HttpRequestError']) { $c += "[$($e.HttpRequestError)]" }; $c += "{" + $e.Message + "}"; $chain += $c; $e = $e.InnerException }; Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} total={1} dropped={2} chain={3}" -f $Subtype, $asked.ElapsedMilliseconds, $dropped, ($chain -join ' > ')) }
         if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {

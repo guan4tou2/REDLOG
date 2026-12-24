@@ -31,7 +31,7 @@ type Spooled = { subtype: string; command: string }
 
 async function runShell(exe: string, home: string, commands: string[], after = ''): Promise<Spooled[]> {
   const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `. '${HOOK}'${after}`], {
-    env: { ...process.env, USERPROFILE: home, HOME: home },
+    env: { ...process.env, USERPROFILE: home, HOME: home, REDLOG_DEBUG_TIMING: path.join(home, 'timing.log') },
     stdio: ['pipe', 'pipe', 'pipe']
   })
   child.stdout.on('data', () => undefined)
@@ -40,6 +40,8 @@ async function runShell(exe: string, home: string, commands: string[], after = '
   for (const c of commands) child.stdin.write(`${c}\n`)
   child.stdin.end()
   await closed
+  const tlog = path.join(home, 'timing.log')
+  console.log(`[DEBUG-196] ${process.platform} ${exe} ${after}:\n` + (fs.existsSync(tlog) ? fs.readFileSync(tlog, 'utf8') : '(no timing)'))
   const pending = path.join(home, '.redlog', 'pending')
   if (!fs.existsSync(pending)) return []
   return fs.readdirSync(pending).filter((f) => f.endsWith('.json')).sort()
