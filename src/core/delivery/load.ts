@@ -65,6 +65,7 @@ import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
 import { deliveryOf, type DeliveryState } from './state'
 import type { ChainHead } from './record'
+import { scopeVersionAt, type ScopeVersionRef } from '../scope-version'
 import { readDeliveryPolicy } from './rule-store'
 import { shellRuleDirectory, type DeliveryRules } from './rules'
 
@@ -125,7 +126,7 @@ function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: C
  *  and the last chained row at that basis. */
 export function loadDeliveryRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null } {
   const { rows: snapshot, chainHead } = readSnapshot(input.basis)
   return {
     rows: input.rows,
@@ -138,7 +139,9 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
     replacementsOf: (id) => manualReplacementsOf(id),
-    chainHead
+    chainHead,
+    // FR-116: the version the frozen scope belongs to at the basis, or null.
+    scopeVersion: scopeVersionAt(input.basis.chainedMaxRowId, input.scope)
   }
 }
 
@@ -253,7 +256,7 @@ function readChainHead(basis: ExportSnapshot): ChainHead | null {
  *  `closure.ts` on `selectorsUnresolvable`. */
 export function loadClosureRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null } {
   const rows = [...input.rows]
   const lookup = closureLookup(input.basis)
   // (a) as the project holds them at the basis: a row asked for that is not
@@ -268,7 +271,8 @@ export function loadClosureRequest<R extends DeliverableRow>(
     includeOutOfScope: input.includeOutOfScope,
     isCleared: () => false,
     replacementsOf: (id) => manualReplacementsOf(id),
-    chainHead: readChainHead(input.basis)
+    chainHead: readChainHead(input.basis),
+    scopeVersion: scopeVersionAt(input.basis.chainedMaxRowId, input.scope)
   }
 }
 

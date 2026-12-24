@@ -32,7 +32,7 @@ import { redact, getRules } from './redaction'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
-import { observeEffectiveScope } from './scope-version'
+import { observeEffectiveScope, requireScopeVersion } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
 import { writeApprovedHar } from './har-export-stream'
@@ -633,6 +633,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
+        // FR-116: a file is made only from a scope the chain holds (the observed
+        // row above put it there); a read leaves `null` as it is.
+        requireScopeVersion(loaded.scopeVersion)
         const redact = fileDeliveryMask(config, loaded.basis, false)
         const includeEventIds = new Set<string>()
         let summary: DeliverySummary | undefined
@@ -993,7 +996,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId }))
         const scope = activeExportScope(config)
         const exporter = bundleExporterRef
-        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope }))
+        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope, requireScopeVersion: true }))
         json(res, 201, { outDir: bundle.outDir, manifest: bundle.manifest })
       } catch (e) {
         const err = e as Error

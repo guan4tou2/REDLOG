@@ -45,6 +45,16 @@ export interface EffectiveScope {
 
 export type ScopeVersionBasis = 'saved' | 'observed'
 
+/** A delivery's scope version (FR-116): the `id` of the `config_changed` row
+ *  whose `to` was in force, and that scope's hash. `scopeHash` is the hash of
+ *  the scope (`scopeHash` in scope-recompute.ts, the `to.hash` of the row), not
+ *  the row's chain hash: two deliveries with the same `scopeHash` were judged
+ *  against the same scope. */
+export interface ScopeVersionRef {
+  id: string
+  scopeHash: string
+}
+
 /** A `config_changed` row that carries a `scope.effective`. */
 export interface ScopeVersionRow {
   id: string
@@ -95,17 +105,38 @@ function versionOf(row: { id: string; timestamp: number; data: string }): ScopeV
   return { id: row.id, timestamp: row.timestamp, basis, from: from as EffectiveScope | null, to }
 }
 
-/** The `config_changed` rows, the only rows a version rides on. */
-const CONFIG_CHANGED_SQL = `SELECT id, timestamp, data FROM events WHERE agent_type = 'system' AND subtype = 'config_changed' ORDER BY rowid DESC`
+/** The `config_changed` rows at or before a chained rowid, newest first: the
+ *  only rows a version rides on. */
+const CONFIG_CHANGED_SQL = `SELECT id, timestamp, data FROM events WHERE agent_type = 'system' AND subtype = 'config_changed' AND rowid <= ? ORDER BY rowid DESC`
 
-/** The last scope version on the chain, or null when there is none. */
-function lastScopeVersion(): ScopeVersionRow | null {
-  const rows = getDB().prepare(CONFIG_CHANGED_SQL).iterate() as IterableIterator<{ id: string; timestamp: number; data: string }>
+/** The last scope version on the chain at or before `maxRowId` (every row when
+ *  omitted), or null when there is none. */
+function lastScopeVersion(maxRowId = Number.MAX_SAFE_INTEGER): ScopeVersionRow | null {
+  const rows = getDB().prepare(CONFIG_CHANGED_SQL).iterate(maxRowId) as IterableIterator<{ id: string; timestamp: number; data: string }>
   for (const row of rows) {
     const version = versionOf(row)
     if (version) return version
   }
   return null
+}
+
+/** FR-116: the scope version a delivery's frozen scope belongs to. It is the
+ *  version in force at the basis — the last one at or before the chained rowid
+ *  — when its `to.hash` is the frozen scope's hash, and `null` otherwise (the
+ *  chain holds no version yet, or the scope on disk moved after the last one).
+ *  A file delivery refuses `null` (`requireScopeVersion`); an API read carries
+ *  it as it is. Read only: it never writes the `observed` row. */
+export function scopeVersionAt(chainedMaxRowId: number, scope: { targets: string[]; excludeTargets: string[] }): ScopeVersionRef | null {
+  const hash = scopeHash(scope)
+  const last = lastScopeVersion(chainedMaxRowId)
+  return last && last.to.hash === hash ? { id: last.id, scopeHash: hash } : null
+}
+
+/** A file delivery's scope version, or a throw: a file is never made from a
+ *  scope the chain does not hold (FR-116). */
+export function requireScopeVersion(version: ScopeVersionRef | null): ScopeVersionRef {
+  if (!version) throw new Error('scope-not-on-chain')
+  return version
 }
 
 /** FR-115 item 2: compare the effective scope of `config` (what is on disk) with

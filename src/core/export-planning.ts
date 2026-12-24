@@ -19,7 +19,9 @@ import { attachmentCountsFold, referencedAttachmentsFold, truncatedOutputsFold, 
   captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, sequenceFingerprint,
   createExportPlan, fingerprintValue, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
-type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null }
+import type { ScopeVersionRef } from './scope-version'
+
+type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null; scopeVersion: ScopeVersionRef | null }
 
 /** `deliver`'s verdict on a row, as the attachment reader asks it: why the row
  *  is withheld, or null when it is delivered. One `deliveryContext` for every
@@ -61,7 +63,7 @@ export function deliverySelection(
  *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
  *  own walk of the rows. */
 export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
-  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
+  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']; scopeVersion: Loaded['scopeVersion']
 } {
   const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
   const ids = new Set<string>()
@@ -75,7 +77,7 @@ export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: Exp
     else if (item.kind === 'summary') summary = item
   }
   if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
-  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
+  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead, scopeVersion: loaded.scopeVersion }
 }
 
 /** Why `deliver` withholds the row `id` of `loaded`'s snapshot, or null when it
@@ -129,6 +131,9 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   // refuses only a mark written after the plan.
   const snapshot = takeExportSnapshot()
   const loaded = deliverySelection(request, snapshot, scope, rules)
+  // FR-116: the version the plan's frozen scope belongs to, or null. The door
+  // that makes a plan for the operator (`data:resolveExportPlan`) refuses null.
+  const scopeVersion = loaded.scopeVersion
   let redactionPreview: FileRedactionPreview | undefined = request.format !== 'har' ? { fields: 0, entries: [] } : undefined
   loaded.redact = fileDeliveryMask(cfg, snapshot, request.scrubPii, options.pluginLiterals,
     redactionPreview && observeFileRedaction(redactionPreview))
@@ -264,6 +269,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
     },
     delivery: summary,
     chainHead: loaded.chainHead,
+    scopeVersion,
     attachments,
     selectedEventIds,
     questions,

@@ -93,5 +93,5 @@ export function writeApprovedEvents(
   if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
     || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
-  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope }) })
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
 }
