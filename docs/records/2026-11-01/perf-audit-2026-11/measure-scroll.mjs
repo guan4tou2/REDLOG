@@ -30,9 +30,12 @@
 //
 // A frame is the time between two animation frames while the phase drives the
 // track once per frame. p95 and the count over 50 ms are what issue #19 reads.
-// `dots` is how many markers are in the DOM at the end of each phase and
-// `loaded` the row count the status reports: the evidence drawn, checked
-// against the same number before and after a change.
+// `dots` is how many markers are in the DOM at the end of each phase,
+// `railCount` the rail's "Latest 50 of N" and `loaded` the row count the status
+// reports: a coarse check of the evidence drawn. The app writes two rows at the
+// current time on every launch, which moves the end of the track, so the same
+// scroll position can cover a slightly different span from one run to the next
+// and N can differ by a few dozen rows between runs.
 
 import { _electron as electron } from '@playwright/test'
 import fs from 'node:fs'

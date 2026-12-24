@@ -29,7 +29,7 @@
   - `drag`：在軌道上按住滑鼠，每個 frame 移 40 px（走 `useTimelinePan` 的實際路徑）。
   - `wheel`：每個 frame 一個 `deltaY` 120 的滾輪事件（走 `useTrackWheel`）。
 
-frame 時間是相鄰兩次 `requestAnimationFrame` 的間隔。每個階段記 p50、p95、最大值、超過 50 ms 的 frame 數、long task，以及結束時 DOM 裡的標記數（`dots`）與卡片欄的「Latest 50 of N」。後兩項是證據的對照：改前改後在同一位置必須一樣。
+frame 時間是相鄰兩次 `requestAnimationFrame` 的間隔。每個階段記 p50、p95、最大值、超過 50 ms 的 frame 數、long task，以及結束時 DOM 裡的標記數（`dots`）與卡片欄的「Latest 50 of N」。後兩項是粗略的證據對照：App 每次啟動會寫 2 列當下時間的系統列，時間軸的終點每輪往後移，同一個捲動位置對到的時間範圍每輪略有不同，「N」在輪次之間可能差幾十列。嚴格的比對要靠單元測試。
 
 `--profile` 另存 settled 階段的 renderer CPU profile，`--profile-audit` 存 audit 階段的，`--trace` 存 Chromium trace 並把 layout／style／paint 的時間加總寫進 `scroll.json`。開這三個選項時 frame 數字會變慢，不拿來比較。
 
