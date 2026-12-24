@@ -124,8 +124,9 @@ function HudTick({ clock, active, dimOpacity, style }: {
 
 /** The exposed alarm: while `active`, `data-alarm` on the frame is "peak" and
  *  "dim" in turn, on the HUD's blink clock. The inline <style> turns the two
- *  into colours. While hidden or under reduced motion the frame is at "rest",
- *  which draws the inline colours: the steady exposed panel. */
+ *  into the opacity of layers that are already drawn: the tint for the peak,
+ *  the corner marks for the dim half. While hidden or under reduced motion the
+ *  frame is at "rest", which has no rule: the steady exposed panel. */
 function useAlarmStep(clock: BlinkClock, ref: React.RefObject<HTMLElement | null>, active: boolean): void {
   useEffect(() => {
     const frame = ref.current
@@ -429,13 +430,21 @@ export default function OverlayApp(): JSX.Element {
         data-pass-through={passThrough || undefined}
         data-alarm={alarm ? 'rest' : undefined}
         style={{
-          position: 'relative', height: '100%',
+          // Its own stacking context: the alarm's tint sits at z-index -1,
+          // over this background and border and under everything else.
+          position: 'relative', height: '100%', isolation: 'isolate',
           background: exposed ? HUD.panelExposed : HUD.panel,
           border: `1px solid ${exposed ? HUD.borderExposed : HUD.border}`,
           opacity: interactive ? 1 : 0.94, transition: 'opacity 0.15s',
           color: HUD.text, fontFamily: HUD_FONT.mono, fontVariantNumeric: 'tabular-nums', lineHeight: 1.4
         }}
       >
+        {/* The alarm's peak, drawn once on a layer of its own: the tinted panel
+            and the frame in the danger colour. A step of the alarm changes
+            this layer's opacity and nothing is painted again. Changing the
+            frame's own colours rasterised the whole panel, text included, on
+            every step (#37). */}
+        {alarm && <span aria-hidden="true" data-testid="hud-alarm-tint" className="hudAlarmTint" style={{ position: 'absolute', inset: -1, zIndex: -1, background: HUD.alarm, border: `1px solid ${HUD.danger}`, willChange: 'opacity', pointerEvents: 'none' }} />}
         {/* panel */}
         <div
           style={{
@@ -747,9 +756,15 @@ export default function OverlayApp(): JSX.Element {
           </div>
         )}
 
-        {/* corner marks: the state colour; dashed while click-through is on */}
+        {/* What the alarm's dim half shows where the corner marks are: the
+            same marks in the exposed frame's colour, under the real ones. */}
+        {alarm && CORNERS.map((pos, i) => (
+          <span key={`dim-${i}`} aria-hidden="true" data-testid="hud-corner-dim" style={{ position: 'absolute', width: 10, height: 10, borderStyle: passThrough ? 'dashed' : 'solid', borderColor: HUD.borderExposed, pointerEvents: 'none', ...noDrag, ...pos }} />
+        ))}
+        {/* corner marks: the state colour; dashed while click-through is on.
+            Under the alarm each is a layer, hidden for the dim half. */}
         {CORNERS.map((pos, i) => (
-          <span key={i} aria-hidden="true" data-testid="hud-corner" className="hudMark" style={{ position: 'absolute', width: 10, height: 10, borderStyle: passThrough ? 'dashed' : 'solid', borderColor: FRAME, pointerEvents: 'none', ...noDrag, ...pos }} />
+          <span key={i} aria-hidden="true" data-testid="hud-corner" className="hudMark" style={{ position: 'absolute', width: 10, height: 10, borderStyle: passThrough ? 'dashed' : 'solid', borderColor: FRAME, pointerEvents: 'none', willChange: alarm ? 'opacity' : undefined, ...noDrag, ...pos }} />
         ))}
 
         <style>{`
@@ -759,13 +774,16 @@ export default function OverlayApp(): JSX.Element {
           .hudBtn:not([aria-disabled]):not(:disabled):hover { color: ${HUD.text} !important; }
           .hudForm:focus-within { border-color: ${hexA(HUD.cyan, 0.6)} !important; }
           .hudForm input::placeholder, .hudForm textarea::placeholder { color: ${HUD.muted}; }
-          /* Exposed + "flash" pref: a timer sets data-alarm to "peak" and "dim"
-             in turn. Peak tints the panel and frame; dim is the inline exposed
-             panel with the corner marks drawn back to the frame's own colour,
-             so the marks flash with it. The inline colours are what "rest"
-             (timer off) draws; !important lets the two states win over them. */
-          [data-alarm="peak"] { background-color: ${HUD.alarm} !important; border-color: ${HUD.danger} !important; }
-          [data-alarm="dim"] > .hudMark { border-color: ${HUD.borderExposed} !important; }
+          /* Exposed + "flash" pref: the blink clock sets data-alarm to "peak"
+             and "dim" in turn. Peak shows the tint layer: the tinted panel and
+             the frame in the danger colour. Dim hides the corner marks, which
+             leaves the marks in the frame's own colour under them, so the
+             marks flash with it. Both are opacity on layers that are already
+             drawn. "rest" (the clock off) has no rule: the tint stays hidden
+             and the marks stay shown, which is the steady exposed panel. */
+          .hudAlarmTint { opacity: 0; }
+          [data-alarm="peak"] > .hudAlarmTint { opacity: 1; }
+          [data-alarm="dim"] > .hudMark { opacity: 0; }
         `}</style>
       </div>
     </div>
