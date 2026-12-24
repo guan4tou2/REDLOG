@@ -24,7 +24,7 @@ import { LoadingSpinner } from './Feedback'
 import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
 import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
 import { TimelineMoreItems } from './timeline/TimelineMoreItems'
-import { TimelineQueryStrip, type EarlierMatches } from './timeline/TimelineQueryStrip'
+import { TimelineQueryStrip } from './timeline/TimelineQueryStrip'
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
 import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
@@ -33,6 +33,7 @@ import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { useTimelineKeys } from '../hooks/useTimelineKeys'
 import { useTimelineLoadBack } from '../hooks/useTimelineLoadBack'
+import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
@@ -928,23 +929,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { matchStore.sync(queryKey, parsedQuery, rawEvents) }, [queryKey, rawEvents])
 
-  // How many matches lie past the drawn range, counted from the page cursor
-  // with the same predicates, and the nearest of them to load back to.
-  const [earlier, setEarlier] = useState<EarlierMatches>({ state: 'none' })
-  const [earlierRetry, setEarlierRetry] = useState(0)
-  useEffect(() => {
-    if (!parsedQuery || !hasMore || !pageCursor) { setEarlier({ state: 'none' }); return }
-    let stale = false
-    setEarlier({ state: 'pending' })
-    const req = { parsed: parsedQuery, filter: eventFilterRef.current, cursor: pageCursor, excludeHousekeeping: true }
-    Promise.all([window.redlog.events.count(req), window.redlog.events.runQuery({ ...req, limit: 1 })])
-      .then(([count, nearest]) => {
-        if (!stale) setEarlier({ state: 'ok', count, nearestId: nearest.items[0]?.id ?? null })
-      })
-      .catch(() => { if (!stale) setEarlier({ state: 'failed' }) })
-    return () => { stale = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey, hasMore, pageCursor, earlierRetry])
+  // How many matches lie past the drawn range, and the nearest to load back to.
+  const { earlier, retryEarlier } = useEarlierMatches(parsedQuery, queryKey, hasMore, pageCursor, eventFilterRef)
 
   // Kept across flushes only while there is an answer to map; otherwise they
   // follow an empty array and cost nothing.
@@ -1778,7 +1764,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         pageFailed={!!loadError && rawEvents.length > 0} liveFailed={!!liveError} outsideFilter={outsideFilter}
         onRetryQuery={matchStore.retry}
         onLoadEarlier={() => { if (earlier.state === 'ok' && earlier.nearestId) void loadBackTo(earlier.nearestId) }}
-        onRetryEarlier={() => setEarlierRetry((n) => n + 1)}
+        onRetryEarlier={retryEarlier}
         onDismissLoadBack={() => setLoadBack(null)}
         onRetryLoadBack={(id) => { setLoadBack(null); void loadBackTo(id) }}
         onRetryPage={loadMore}
