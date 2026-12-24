@@ -32,6 +32,7 @@ import { ingestEvent } from './ingest'
 import { eventBus } from './event-bus'
 import { LEGACY_HANDOFF } from './ingest/stamp'
 import type { RedLogEvent } from './db/events'
+import { NotRegularSpoolFile, readRegularSpoolFile } from './spool-file'
 
 /** Who wrote a boundary row by inference. Alongside `auto-relay` (the hook) and
  *  the built-in terminal's own recording. */
@@ -105,7 +106,9 @@ function spoolNames(directory: string, commandId: string): boolean {
   try { names = fs.readdirSync(directory) } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT' }
   for (const name of names) {
     if (!name.endsWith('.json')) continue
-    try { if (fs.readFileSync(path.join(directory, name), 'utf8').includes(commandId)) return true } catch { return true }
+    // Only a regular file is read (spool-file.ts); anything else is no
+    // hook's spool and names nothing. The replay sets it aside.
+    try { if (readRegularSpoolFile(path.join(directory, name)).includes(commandId)) return true } catch (e) { if (!(e instanceof NotRegularSpoolFile)) return true }
   }
   return false
 }
