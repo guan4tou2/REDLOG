@@ -1369,3 +1369,8 @@ Phase 1 全部合併之後的預期，還不是結果。切換（T014–T017、T
 - `test/bundle-v5-writer.test.ts` 用 denylist、指令密碼、跳脫鍵 `a/b~c`、文字 body、logged 列與手動替代各一列，涵蓋計畫路徑、直接路徑、沒有替代與縮小選取（v4）四種情況。
 - macOS 實際資料：三個真實專案的複本（463、86、46,172 列）逐列標成交付後匯出 v5，兩個 verifier 都判為 verified（exit 0）。分別有 6、1、383 列被遮蔽，報告行相同。新列以臨時金鑰簽章，所以用 `--hash-only`。未標交付的複本（多數列待回答）沒有遮蔽列，同樣通過。
 - 本機的 e2e：`export-delivery-counts`、`export-do-not-export`、`export-preview` 共 12 項通過。
+
+## 突變檢查（T056，2026-12-24）
+
+- `test/delivery/mutations.test.ts`：14 項突變，每項在隔離副本上先確認基線通過、再確認突變後同一個具名斷言失敗，全部通過。其中 5 項由 FR-091、FR-092 的性質殺死。
+- 同檔的正式產物 gate 2 項通過：建置後的 `out/main`、`out/preload` 與 `src/` 不含突變，也沒有突變開關。
