@@ -23,6 +23,7 @@ import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
 import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
 import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
+import { TimelineMoreItems } from './timeline/TimelineMoreItems'
 import { TimelineQueryStrip, type EarlierMatches, type LoadBack } from './timeline/TimelineQueryStrip'
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
@@ -1755,46 +1756,18 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         />
       }
       moreItems={
-        <>
-          <button
-            role="menuitemcheckbox"
-            aria-checked={collapseAgentTurns}
-            onClick={() => setCollapseAgentTurns((v) => !v)}
-            title={collapseAgentTurns
-              ? t('timeline.collapseAgent.hidden', { count: hiddenAgentTurnCount })
-              : t('timeline.collapseAgent.hint')}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-          >
-            <span>{t('timeline.collapseAgent.label')}</span>
-            <span className={collapseAgentTurns ? 'text-lime-300' : 'text-redlog-text-faint'}>{collapseAgentTurns ? '✓' : ''}</span>
-          </button>
-          {(timeMap.gaps.length > 0 || compressGaps) && (
-            <button
-              role="menuitemcheckbox"
-              aria-checked={compressGaps}
-              onClick={() => {
-                const el = scrollRef.current
-                if (el) pendingCenterTs.current = fromX(el.scrollLeft + el.clientWidth / 2)
-                setCompressGaps((v) => !v)
-              }}
-              title={t('timeline.compressGaps.hint')}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-            >
-              <span>{t('timeline.compressGaps.label')}{compressGaps && timeMap.gaps.length > 0 ? ` (${timeMap.gaps.length})` : ''}</span>
-              <span className={compressGaps ? 'text-cyan-300' : 'text-redlog-text-faint'}>{compressGaps ? '✓' : ''}</span>
-            </button>
-          )}
-          <div className="border-t border-redlog-border/50 my-0.5" />
-          <button
-            role="menuitemcheckbox"
-            aria-checked={sessionDividers}
-            onClick={() => setSessionDividers((v) => !v)}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-          >
-            <span>⋮ {t('timeline.boundaries.toggle')}</span>
-            <span className={sessionDividers ? 'text-redlog-cyan' : 'text-redlog-text-faint'}>{sessionDividers ? '✓' : ''}</span>
-          </button>
-        </>
+        <TimelineMoreItems
+          collapseAgentTurns={collapseAgentTurns} onToggleAgentTurns={() => setCollapseAgentTurns((v) => !v)}
+          hiddenAgentTurnCount={hiddenAgentTurnCount}
+          gapCount={timeMap.gaps.length} compressGaps={compressGaps}
+          onToggleCompressGaps={() => {
+            const el = scrollRef.current
+            if (el) pendingCenterTs.current = fromX(el.scrollLeft + el.clientWidth / 2)
+            setCompressGaps((v) => !v)
+          }}
+          sessionDividers={sessionDividers} onToggleSessionDividers={() => setSessionDividers((v) => !v)}
+          t={t}
+        />
       }
     />
   )
