@@ -2,7 +2,7 @@
 
 > **Status:** current  
 > **Scope:** test layers, commands and who owns which coverage  
-> **Last verified:** not re-verified in this pass
+> **Last verified:** 2026-12-23 at `main@35b2c01e`: the commands against `package.json`, and the CI description against `.github/workflows/ci.yml`. The skip counts and the coverage table were not re-verified
 
 Use the smallest test layer that proves the behavior. The current suites are
 `test/` (Vitest) and `e2e/` (Playwright/Electron); installed-package journeys
@@ -139,14 +139,16 @@ UI events prove rendering and interaction, not producer coverage.
 
 ### What each unit leg does not run
 
-A skipped test reports green, so the skips are counted. Each unit leg in
-`ci.yml` builds, runs Vitest, then runs `scripts/verify-skip-baseline.mjs`
-against the leg's JUnit report, even when Vitest failed.
+A skipped test reports green, so the skips are counted. Each unit shard in
+`ci.yml` (`unit (<os>, n/m)`) builds, runs its part of Vitest and uploads its
+JUnit report. Then `unit skips (<os>)` runs `scripts/verify-skip-baseline.mjs`
+against all of that OS's shard reports, even when Vitest failed, and fails
+when a shard's report is missing.
 
 - `test/skip-baseline.json` records, per OS, the skipped-case total, which
   files may skip and how many, and `mustRun` files that may not skip at all.
-  More skips, a new skipping file, a skipped or missing `mustRun` file: the leg
-  fails. Fewer skips print a notice; lower the baseline in the same change.
+  More skips, a new skipping file, a skipped or missing `mustRun` file: the
+  check fails. Fewer skips print a notice; lower the baseline in the same change.
 - `test/capabilities.json` says what each OS has. CI sets
   `REDLOG_CI_CAPABILITIES=1`; then a file asking `requires('<capability>')`
   (`test/helpers/requires.ts`) for a `required` capability that is missing
@@ -167,6 +169,31 @@ From the 2026-11-12 run (after this accounting moved the build before Vitest):
 All three legs run the SQLite-backed tests (`better-sqlite3` required) and the
 built-renderer CSP and bundle checks. `test/capabilities.json` marks Windows
 `bash` unknown: the leg reports what `bash` resolves to there.
+
+### Why the gates run this way
+
+`CLAUDE.md` §"Reading a gate's result" has the rules. These are the failures
+they come from.
+
+- **A comparison with `main` that was free on `main`.** `verify:i18n` compares
+  HEAD with its merge base with `origin/main`. On `main` that base is HEAD. When
+  the gate shipped, `actions/checkout` used its default `fetch-depth: 1`, so a
+  branch had one commit and no base to find: green on `main`, red on every PR.
+  `git fetch --depth=N` on a complete clone brings the same fault back.
+- **A red gate that hid a red spec.** `e2e` used to need every unit leg and was
+  skipped when one failed. While the i18n gate failed on every PR,
+  `e2e/screenshot-capture.spec.ts` was red on `main` and no completed e2e run
+  showed it. The two jobs now run side by side.
+- **Skips that read as passes.** `test/csp-production.test.ts` checked the built
+  renderer and skipped on every leg while the build ran after Vitest. 78 files
+  caught any import error and skipped, so a `ReferenceError` in a `src` module
+  turned a whole file grey. Each leg now builds first and counts its skips.
+- **Cancelled runs on `main`.** On a PR a new push cancels the run in progress.
+  On `main` each merge gets its own run, so every commit there is checked whole.
+
+Skip accounting is a CI step, not one of the five gates: the counts are per
+runner image. To see what it will say, run Vitest with `CI=1`, then
+`node scripts/verify-skip-baseline.mjs --platform <linux|darwin|win32>`.
 
 ### Export workload at project scale
 

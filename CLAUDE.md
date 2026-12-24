@@ -5,15 +5,27 @@ every agent, including Claude Code.
 The single global UI/UX standard is `docs/UIUX-STANDARD.md`; `AGENTS.md`
 §"Which document is authoritative" says which documents may be relied on.
 
+## Before you start
+
+`git fetch origin main`, then read the rules, the status page and the code from
+`origin/main` or from a worktree cut from it. Merges happen on GitHub and do not
+move the primary checkout, so its files, this one included, can be far behind.
+
+What is true now is in `docs/CURRENT-STATUS.md`, what comes next is in
+`docs/WORK-PLAN.md`, and every other document is found from `docs/README.md`.
+
 ## Before you push
 
-Run all five, in this order: `npm run verify` is this one line and nothing
-else. `npm test` passing is not the bar — CI runs three gates that Vitest does
-not, and each has caught a real problem that a green suite did not.
-
 ```bash
+git fetch origin main
+npm run build
 npm run verify   # typecheck && verify:specs && verify:architecture && verify:i18n && npm test
 ```
+
+`npm run verify` is the five gates in that order. `npm test` passing is not the
+bar — CI runs three gates that Vitest does not, and each has caught a real
+problem that a green suite did not. The build comes first because the CSP and
+bundle checks read its output; locally they skip without it.
 
 The order is CI's, and it is deliberate:
 
@@ -37,69 +49,27 @@ The order is CI's, and it is deliberate:
 A green `npm test` with a red gate is the normal shape of this mistake, because
 the gates check things tests structurally cannot.
 
-### A gate green on main may never have run
+### Reading a gate's result
 
-`verify:i18n` compares HEAD against its merge base with `origin/main`. On `main`
-that base **is** HEAD, so it resolves trivially and passes on any checkout, however
-shallow. On a branch it needs real history on **both** sides — and when it
-shipped, `actions/checkout` was at its default `fetch-depth: 1`, so the branch
-had one commit for that base to be found against. Green on main, red on every
-PR, which is the only place it does any work.
+`docs/TESTING.md` §"Why the gates run this way" has the failures behind these.
 
-Two things follow for any gate that compares against another ref:
-
-- Judge it by a run on a **branch**. A green tick on `main` can mean the
-  comparison was free.
-- `--depth` on a fetch is not a cheaper `fetch-depth`. On a complete clone
-  `git fetch --depth=N` makes that ref **shallow again** and takes the merge
-  base back out. Deepen at the checkout, and leave `--depth` off the fetch.
-
-### A skipped gate hides what is behind it
-
-`e2e` used to need every unit leg, and was skipped, not queued, when one failed
-— so a red gate was also a blindfold. While the i18n gate was failing on every
-PR, `e2e/screenshot-capture.spec.ts` was red on `main` and nobody saw it: there
-had not been a completed e2e run to look at. Both halves of that were found in
-one afternoon, and they were the same fault seen from two ends.
-
-So `e2e` no longer waits for `unit`: the two run side by side and each reports
-on its own. The steps *inside* a unit leg are still ordered — a typecheck
-failure stops that leg before Vitest — so within a leg the rule still holds:
-when a step has been red for a while, assume the ones after it have been
-reporting nothing, and read the first full run after the fix as new information
-rather than a regression.
-
-On a PR a new push cancels the run in progress. On `main` it does not: each
-merge gets its own run, so every commit on `main` has been checked whole.
-
-### A skipped test is counted, per OS
-
-A skip reports green. `test/csp-production.test.ts` checked the built renderer
-and skipped on every leg for as long as the build ran after Vitest; 78 files
-caught *any* import error and skipped, so a `ReferenceError` in a src module
-turned a whole file grey. Both were green runs that had checked less than they
-said.
-
-So each unit leg now builds first. Vitest on each OS is split into shards
-(`unit (<os>, n/m)`), and a sixth gate, `scripts/verify-skip-baseline.mjs`,
-runs in `unit skips (<os>)` against all of that OS's shard reports together —
-also when Vitest failed, and it fails when a shard's report is missing. It
-fails when that OS skips more than `test/skip-baseline.json`
-records, when a new file starts skipping, or when a `mustRun` file skips. Fewer
-skips print a notice: lower the baseline in the same change.
-
-Unlike `verify:i18n` it compares against a file in the repository, not another
-ref, so it means the same on `main` as on a branch. It is a CI step, not one of
-the five above: the counts are per runner image, and a laptop skips a
-different set. To see what it will say, run Vitest with `CI=1` and then
-`node scripts/verify-skip-baseline.mjs --platform <linux|darwin|win32>`.
-
-A new test that needs something from the machine asks
-`requires('<capability>')` (`test/helpers/requires.ts`) instead of wrapping its
-imports in a `try`. Locally a missing capability skips and says why; in CI
-(`REDLOG_CI_CAPABILITIES=1`) one that `test/capabilities.json` marks
-`required` fails the file. Keep the import of the code under test outside any
-`try` — an import that throws is a failure, not a skip.
+- **Judge a gate that compares against another ref by a run on a branch.** On
+  `main`, `verify:i18n` compares HEAD with itself and always passes.
+- **Do not put `--depth` on a fetch in CI.** On a complete clone it makes that
+  ref shallow and removes the merge base. Deepen at the checkout instead.
+- **When a step has been red for a while, assume the ones after it reported
+  nothing.** Read the first full run after the fix as new information, not as a
+  regression. `e2e` does not wait for `unit`; the steps inside a unit leg do
+  wait for each other.
+- **A skip reports green, so skips are counted per OS.** Vitest runs in
+  shards (`unit (<os>, n/m)`), and `unit skips (<os>)` reads all of that OS's
+  shard reports together. It fails when a report is missing, or when the OS
+  skips more than `test/skip-baseline.json` records. Fewer skips print a
+  notice: lower the baseline in the same change.
+- **A test that needs something from the machine asks
+  `requires('<capability>')`** (`test/helpers/requires.ts`). Keep the import of
+  the code under test outside any `try` — an import that throws is a failure,
+  not a skip.
 
 ### The known flake
 
@@ -189,16 +159,10 @@ HMR).
 
 ## Branches
 
-**A branch that has been merged once stops being watched.** `refactor/
-onboarding-controls` went to `main` through #261 and was then kept as the
-integration branch for the causal-graph work. Four commits landed on it over
-the following week, through two more PRs that targeted *it* rather than `main`,
-and nobody opened a PR for the result — so that work sat finished, green and
-unreachable until someone went looking for open PRs and found none.
-
-Nothing was wrong with any single step. Reusing the branch was reasonable, and
-each PR into it was correctly targeted. What went missing is that a merged
-branch no longer appears in anyone's list of things with somewhere to go.
+**A branch that has been merged once stops being watched.** It no longer appears
+in anyone's list of things with somewhere to go, so work that lands on it
+afterwards, even through a green and correctly targeted PR, can sit finished and
+never reach `main`.
 
 - Before merging a PR, read its **base**. `gh pr view <n> --json baseRefName`.
   A PR into a feature branch is a normal thing to want; it is also the thing
@@ -221,7 +185,8 @@ is where the app is run from. Every change is made in a linked worktree
 (`git worktree add <dir> -b <branch> origin/main`), which has its own index, its
 own working tree and its own `HEAD`: nothing a session stages or switches there
 reaches another session. Several sessions once shared the primary checkout, and
-commits carried content their authors never staged.
+commits carried content their authors never staged. If a sandbox refuses the
+command, see `AGENTS.md` §"Creating a worktree from an agent sandbox".
 
 `.githooks/pre-commit` refuses a commit in the primary checkout. It takes effect
 in a clone where it is switched on:
@@ -269,9 +234,9 @@ before concluding anything.
 
 ## Staging
 
-Do not `git add -A` or `git add .`. Parallel sessions write to this checkout,
-and both of this session's accidental commits of other people's work came from
-staging everything. Name the paths.
+Do not `git add -A` or `git add .`. Name the paths. A worktree can hold files the
+commit is not about: build output, reports, another session's unfinished work when
+a worktree is handed over.
 
 ## Commit authorship
 

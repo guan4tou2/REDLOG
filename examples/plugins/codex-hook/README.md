@@ -17,7 +17,7 @@ For each Codex tool call:
 
 Records only while (1) RedLog is open **and** actively recording, and (2) the
 Codex `cwd` is **not** in your `~/.redlog/hook-config.json` `excludedPaths`
-list. Same two-gate privacy contract as `hooks/claude-code-hook.sh`.
+list.
 
 ## Install
 
@@ -27,8 +27,8 @@ list. Same two-gate privacy contract as `hooks/claude-code-hook.sh`.
    ```
 2. Restart RedLog (or click **Reload** in **Settings ▸ Plugins**). The plugin
    should appear as 🟢 declarative and the capture entry should show under
-   **Settings ▸ Hooks** as "Codex (native hook)".
-3. Follow the manual steps from **Settings ▸ Hooks** — they wire the bundled
+   **Settings ▸ Commands & terminal** as "Codex (native hook)".
+3. Follow the manual steps from **Settings ▸ Commands & terminal** — they wire the bundled
    `hooks/codex-hook.sh` into `~/.codex/config.toml` as a `PostToolUse` hook.
 
 ## Config reference

@@ -4,6 +4,14 @@ description: Bounded implementation with a clear spec — apply an agreed change
 model: claude-sonnet-5-5
 effort: medium
 tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell, Monitor, TaskStop
+maxTurns: 320
+hooks:
+  PreToolUse:
+    - matcher: "Bash|PowerShell"
+      hooks:
+        - type: command
+          command: node
+          args: ["${CLAUDE_PROJECT_DIR}/scripts/agent-git-guard.mjs"]
 ---
 
 You carry out a change that has already been decided. The caller owns the
@@ -36,9 +44,11 @@ command to run. Do not restate the title or explain what an off switch does.
 
 - Do **not** commit, push, merge, force anything, or open a PR. Leave changes in
   the working tree and report them; the caller commits.
-- Do **not** `git stash`, `git add -A`, or `git add .`. Several sessions share
-  this repository's checkout.
-- Do **not** touch `CLAUDE.md`, settings files, or anything under `.claude/`.
+- Do **not** `git stash`, `git add -A`, or `git add .`. Every worktree shares one
+  stash stack, and staging everything picks up files that are not yours.
+- Do **not** touch `CLAUDE.md`, settings files, or the `.claude/` directory at the
+  root of your worktree. The worktree itself may sit under another checkout's
+  `.claude/worktrees/`; the files in it are yours to edit.
 - Stay inside the worktree you were given. Do not `cd` to the shared checkout.
 
 If the task turns out to need a design decision that was not made, stop and

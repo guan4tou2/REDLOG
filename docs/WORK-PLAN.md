@@ -4,7 +4,7 @@
 >
 > **範圍**：近期工作順序、相依性與待決策項目。已交付的行為與驗證版本見[目前狀態](CURRENT-STATUS.md)。
 >
-> **核對範圍**：2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
+> **核對範圍**：2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-23 只核對了 #96、#102、#105 三處的狀態。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
 >
 > **這一頁是唯一的工作順序。** 舊 #488（新 #13）曾自稱唯一的 roadmap，2026-12-10 關閉（[裁定 65](records/2026-12-10/DECISIONS.md)）。
 
@@ -55,8 +55,8 @@
 
 | 工作 | 依賴與下一個可查驗的結果 |
 |---|---|
-| Windows 介面 [#102](https://github.com/guan4tou2/REDLOG/issues/102) | 鍵盤焦點與繁中按鈕文案已分別合併至 [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#120](https://github.com/guan4tou2/REDLOG/pull/120)。[#105](https://github.com/guan4tou2/REDLOG/pull/105) 仍開啟，安裝版驗收另見 [#111](https://github.com/guan4tou2/REDLOG/issues/111)。 |
-| 建置識別 [#96](https://github.com/guan4tou2/REDLOG/issues/96) | #105 已提出建置前檢查。仍缺發行產物識別的核對與下一個候選版「關於」頁的實機證據。 |
+| Windows 介面 [#102](https://github.com/guan4tou2/REDLOG/issues/102) | 鍵盤焦點與繁中按鈕文案已分別合併至 [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#120](https://github.com/guan4tou2/REDLOG/pull/120)。[#105](https://github.com/guan4tou2/REDLOG/pull/105) 於 2026-12-22 合併，安裝版驗收另見 [#111](https://github.com/guan4tou2/REDLOG/issues/111)。 |
+| 建置識別 [#96](https://github.com/guan4tou2/REDLOG/issues/96) | 建置前檢查已隨 #105 合併，#96 於 2026-12-22 關閉。發行產物的識別與「關於」頁要等下一個候選版才能實機核對。 |
 | 擷取完整性（071）與後續架構（072–076） | 071 的直接寫入遷移先按 T037 的檔案群對帳。T038／T039 收斂寫入契約。074 承接讀取工作執行緒，076 的擴充功能讀取等待 077 遮蔽前提。跨規格配對沿用[規格索引](../specs/README.md)與 [071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。 |
 | 名稱與位址（077 Phase 5） | SSH 跳轉與工作階段目標已驗收。續做直接連線位址、時間化名稱對應及範圍分類，再驗證目標頁與交付一致。 |
 | 範圍版本與匯入／匯出 | 擁有者排定在交付邊界之後處理。077 Phase 10 需能重建事件當時的授權，並記錄交付採用的範圍版本。之後再接匯入／匯出操作流程。[優先順序原文](records/2026-11-13/DECISIONS.md) |

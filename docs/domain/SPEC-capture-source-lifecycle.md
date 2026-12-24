@@ -163,7 +163,7 @@ Any change that adds or alters a capture source answers all of these.
       file (FR-026). Both are the right call and both are invisible from the
       timeline, because what they produce is an *absence*.
 
-      So the class lists are shown in Settings ▸ Hooks and readable with
+      So the class lists are shown in Settings ▸ Commands & terminal and readable with
       `redlog class list`, and each such command is recorded
       `completeness: metadata-only`, `output_disposition: interactive` — the
       row says the body is missing and why, instead of an empty `stdout` that

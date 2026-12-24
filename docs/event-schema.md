@@ -114,7 +114,7 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
     see [audit-trail.md](audit-trail.md)
   - `config_changed` — security-relevant setting saved (scope targets, warn-on-violation, IP blacklist…) with a from→to diff
   - `browser_launched` — proxied browser opened. `cdpTransport` is how the browser answered: `pipe` (it replied to `Browser.getVersion` on the debugging pipe; `cdpProduct` holds its product string) or `none` (`cdpReason`: `no_answer` after 10 s of silence, so RedLog is not recording it, or `disabled` when `cdpPort` is `0`). A browser whose process ended before answering writes no event. See [agent-integration.md](agent-integration.md)
-  - `secret_revealed` — reviewer clicked "Reveal" on an event whose data has redaction spans; records `source_event`, `fields`, and the viewing operator (four-layer redaction, layer 3 — see [redaction-design.md](redaction-design.md))
+  - `secret_revealed` — no longer written (the write path was removed); older projects may still hold it. It recorded `source_event`, `fields` and the operator who revealed a masked value (see [redaction-design.md](redaction-design.md))
   - `sanitized` — `redlog-cli sanitize --confirm` (or the REST equivalent) wrote sanitized bytes to the `sanitized_events` table for pre-delivery scrub; records `source_events`, `fields`, per-field `replacement_sha256`, and an optional `reason`. Source events are never mutated (four-layer redaction, layer 4)
   - `proxy_bypass_suspected` — no longer written (removed 2026-09-23); older projects may still hold it (see [DESIGN-traffic-capture.md](design/DESIGN-traffic-capture.md))
   - `api_started`, `session_start`, `deconfliction_test` — housekeeping, hidden from Timeline by default

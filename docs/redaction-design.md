@@ -1,111 +1,101 @@
 # Redaction: capture full, sanitize on export
 
-> **Status:** current — the layering below is implemented; the opening "currently capture-time destructive" paragraph predates it  
+> **Status:** current. [Spec 077](../specs/077-personal-content-and-delivery/spec.md) (Draft) plans to replace layer 4 with a delivery decision; until it lands, this page describes the code  
 > **Scope:** redaction from capture to export  
-> **Last verified:** spot-checked 2026-11-11 at `9f60882d`: `src/core/ingest.ts` step 4 detects redaction spans without rewriting the captured text; the rest not re-verified in this pass
+> **Last verified:** 2026-12-24 at `5477a3fa`, by reading `src/core/redaction.ts`, `src/core/ingest.ts`, `src/core/sanitize.ts`, `src/core/delivery/file-mask.ts` and `src/core/bundle-export.ts`
 
-RedLog's redaction is currently **capture-time destructive**: high-entropy tokens in the raw text get replaced with `[REDACTED_ENTROPY_x.x]` placeholders before the event lands in the DB ([src/core/redaction.ts](../src/core/redaction.ts)). The span offsets are kept in a sibling `redactions` field, but the original bytes are gone.
+RedLog stores the full text it captured, records where the sensitive parts are,
+and changes bytes only in a copy that leaves the machine.
 
-For an evidence tool this is the wrong default. Redaction at capture is a lossy edit of the record before the hash chain closes over it — the exact thing the chain exists to prevent. False positives can't be un-redacted; investigators can't answer "what actually came out of that command"; and a sanitized entry looks identical to a genuinely empty one.
+Redacting at capture would be a lossy edit made before the hash chain closes over
+the record. A false positive could not be undone, nobody could answer "what did
+that command actually print", and a redacted entry would look like an empty one.
+RedLog did work that way once; rows written then still hold
+`[REDACTED_ENTROPY_x.x]` placeholders, and their original bytes are gone.
 
-This note describes the intended layering: capture the full text, mark sensitive spans as metadata, hide them in the UI, and only rewrite bytes at export time — with the sanitization itself recorded as a chained event.
+## The layers
 
-## The four layers
+| Layer | What it does | Changes stored bytes |
+|---|---|---|
+| 1. Capture | the raw text goes into the event and the SHA-256 chain | no |
+| 2. Detect | a scan records spans in `data.redactions` | no |
+| 3. Display | not built: the app does not mask these spans on screen | no |
+| 4. Export | what leaves is masked in the outgoing copy | no; the source row stays |
 
-```
-┌────────────────────────────────────────────────────────────┐
-│ Layer 1: capture — full raw text, into SHA-256 chain       │  never mutated
-├────────────────────────────────────────────────────────────┤
-│ Layer 2: detect — loot / entropy scan produces spans       │  metadata only
-│   event.redactions: [{start, end, field, type, reason}]    │
-├────────────────────────────────────────────────────────────┤
-│ Layer 3: display — UI masks spans; explicit reveal action  │  no byte change
-│   reveal → append system.secret_revealed event             │
-├────────────────────────────────────────────────────────────┤
-│ Layer 4: export — cli sanitizes bytes for delivery bundle  │  new bytes, source untouched
-│   append system.sanitized event; ship replacement copy     │
-└────────────────────────────────────────────────────────────┘
-```
-
-Every layer above 1 is additive: it never edits an existing event's fields, only appends new events.
-
-## Layer 1 — capture
-
-No change to intent, one change to `redact()`: return the original text and the span list, drop the placeholder substitution. Callers that want the masked view compose it themselves from `text + redactions`.
-
-Effect on the on-disk record: raw command output lands in `events.data.output` byte-for-byte. The hash chain closes over the true text.
+Each layer above 1 only adds. None edits an existing event.
 
 ## Layer 2 — detect
 
-Detection already runs. The only change is that its output is metadata, not a rewrite:
+`scanWrite()` returns spans from the operator's denylist, plugin denylists and an
+entropy test. `ingest()` stores them on the event with the field they came from:
 
 ```ts
-event.redactions = [
-  { field: 'output', start: 120, end: 160, type: 'entropy', reason: '5.1 bits/char, 40 chars' },
-  { field: 'output', start: 300, end: 340, type: 'denylist', reason: 'aws_access_key_id' },
+data.redactions = [
+  { field: 'output', start: 120, end: 160, pattern: 'entropy', hint: '…' },
+  { field: 'output', start: 300, end: 340, pattern: 'denylist', hint: '…' }
 ]
 ```
 
-The Loot detector keeps its current path — the extracted value goes to the Loot Panel as before, with a pointer back to the source event.
+A producer that does not go through `ingest()` calls `redactFields()`. Detecting
+is part of writing: `sanitize` skips a field with no span, so an event stored
+without spans can never be masked by `sanitize`.
+
+The settings are `redaction.allowlist`, `denylist`, `entropyThreshold` and
+`minLength`. A plugin can add denylist entries and cannot add allowlist entries.
 
 ## Layer 3 — display
 
-Timeline card and detail view mask spans by default (`••••••••` sized to the span). A per-event "Reveal" action shows the underlying bytes; using it appends:
+An earlier version masked spans in the Timeline and appended a
+`system.secret_revealed` event when the operator revealed one. That path was
+removed. Older projects can still hold the event.
+
+## Layer 4 — export
+
+Two mechanisms work here, and they cover different outputs:
+
+| Output | Masked by |
+|---|---|
+| File exports other than the evidence bundle, and API reads of events | the delivery engine (`src/core/delivery/redact.ts`), automatically, from the raw values |
+| Evidence bundle | `sanitize` only |
+
+**The evidence bundle is not masked automatically.** `fileDeliveryMask()` returns
+no mask for it, so a secret nobody sanitized ships in the bundle as captured.
+
+### `sanitize`
 
 ```
-event_type: system.secret_revealed
-data: { source_event: "...", field: "output", spans: [...], viewer: "<operator>" }
+redlog-cli sanitize <event-id> [<event-id> …] --fields output,command --dry-run
+redlog-cli sanitize <event-id> [<event-id> …] --fields output,command --confirm --reason "pre-delivery scrub"
 ```
 
-This event is chained like any other. A reviewer can tell that raw values were viewed, by whom, and when — without preventing legitimate viewing.
+`POST /api/sanitize` does the same. For each event and field with spans, it:
 
-## Layer 4 — export sanitization
+1. writes the masked text to `sanitized_events`, a separate table;
+2. appends a chained `system.sanitized` event with the source events, the fields,
+   the sha256 of each replacement and the reason.
 
-The delivery bundle is the point where actual byte replacement happens.
+The bundle export then writes the replacement where one exists. The exported
+row's `hash` still refers to the original bytes, so checking that row against
+the chain needs the source database or the paired `system.sanitized` event.
 
-```
-redlog-cli sanitize <oplog> --fields output,command --dry-run
-redlog-cli sanitize <oplog> --fields output,command --confirm
-redlog-cli export bundle <oplog> --sanitized
-```
-
-For each sanitized event the CLI writes a **replacement record** to a separate `sanitized_events` table (not an UPDATE on `events`), and appends a chained event:
-
-```
-event_type: system.sanitized
-data: {
-  source_events: ["..."],
-  fields: ["output", "command"],
-  operator: "<who ran the CLI>",
-  reason: "pre-delivery scrub",
-  replacement_hash: "<sha256 of the sanitized bytes>",
-}
-```
-
-The exported bundle serves the sanitized copies; the source DB and hash chain are unchanged. `ots verify` on the bundle still passes because the underlying events weren't touched — the bundle just carries a redirect layer plus the `system.sanitized` events proving the redirection happened intentionally.
-
-## What this catches vs doesn't
+## What this catches, and what it does not
 
 **Catches**
-- Silent redaction after the fact — sanitization always produces a chained `system.sanitized` event; a bundle without matching events is detectable.
-- False-positive entropy hits — the raw bytes are still on the source machine; the operator can un-hide them without losing chain integrity.
-- Reveal-by-stealth during a review — every reveal appends a `system.secret_revealed` event.
 
-**Doesn't catch**
-- An attacker with local FS access still reads the raw DB. Mitigate with disk-level encryption (FileVault / BitLocker); DB-level envelope encryption for span contents is possible later but out of scope here.
-- An operator who both sanitizes AND rewrites the chain from scratch (Layer 1 problem, not Layer 4). OpenTimestamps anchoring covers this — see [audit-trail.md](audit-trail.md).
+- Silent redaction after the fact: a sanitize pass always leaves a chained
+  `system.sanitized` event.
+- False positives: the raw bytes are still on the source machine.
 
-## Migration
+**Does not catch**
 
-- `redact()` in [src/core/redaction.ts](../src/core/redaction.ts): stop substituting placeholders, keep returning span list.
-- [src/core/api-server.ts:362](../src/core/api-server.ts) already writes `data.redactions`; it just needs to also stop overwriting the source field.
-- Config key `redaction.storePreview` becomes a display-layer setting (default: mask on).
-- Add event types `system.secret_revealed`, `system.sanitized` to [docs/event-schema.md](event-schema.md).
-- New table `sanitized_events(source_event_id PRIMARY KEY, field, sanitized_value, replacement_hash, created_at, oplog_sanitized_event_id)`.
-- New CLI subcommand `redlog-cli sanitize`.
-
-**Backward compatibility:** rows already written with placeholder text stay as-is; there's no way to recover the original bytes. Only new events benefit. The config change is silent — behaviour differs from the release forward.
+- Someone with access to the local files. They read the raw database. Use disk
+  encryption (FileVault, BitLocker).
+- An operator who sanitizes and then rewrites the whole chain. OpenTimestamps
+  anchoring covers that; see [audit-trail.md](audit-trail.md).
 
 ## Prior art
 
-Ghostwriter's [`OplogSanitization`](https://github.com/GhostManager/Ghostwriter/blob/master/ghostwriter/oplog/models.py) records `sanitized_at`, `sanitized_by`, and `fields` per sanitization pass — same idea, applied to a shared-server model. RedLog's variant adds the append-only chained-event property so the record of sanitization survives DB-level rewrites.
+Ghostwriter's [`OplogSanitization`](https://github.com/GhostManager/Ghostwriter/blob/master/ghostwriter/oplog/models.py)
+records `sanitized_at`, `sanitized_by` and `fields` for each pass on a shared
+server. RedLog adds the chained event, so the record of a sanitize pass survives
+an edit of the database.

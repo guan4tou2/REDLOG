@@ -8,17 +8,17 @@
 
 ## Verification
 
-- [ ] `npm run build`
-- [ ] `npm test`
-- [ ] `npm run e2e` if the change is visible in the app
+- [ ] `npm run build`, then `npm run verify` (all five gates, after `git fetch origin main`)
+- [ ] The affected `e2e/<spec>.spec.ts` if the change is visible in the app
+
+What the tests ran against, and on which OS:
+
+<!-- The real shell, PTY, proxy or installed build; or synthetic data and a
+     mocked bridge. Say what was not run. See CLAUDE.md, "What a green test has
+     and has not run". -->
 
 ---
 
-**UI/UX work?** Use the phase template that matches the change — GitHub has no
-picker for these, so append the query string to the compare URL:
-
-- `?template=phase1-tokens.md` — tokens, type scale, spacing, colour
-- `?template=phase2-behaviour.md` — interaction, keyboard, states, copy
-- `?template=phase3-structure.md` — layout, responsiveness, virtualisation
-
-The rules they check are in [`docs/UIUX-STANDARD.md`](../docs/UIUX-STANDARD.md).
+**UI/UX work?** Check the change against
+[`docs/UIUX-STANDARD.md`](../docs/UIUX-STANDARD.md); [`DESIGN.md`](../DESIGN.md)
+is its summary.

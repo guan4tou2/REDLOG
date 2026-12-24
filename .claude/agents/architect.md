@@ -4,6 +4,14 @@ description: Hard thinking, read-only — find the root cause of a failure that 
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, Bash, WebFetch
+maxTurns: 260
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: node
+          args: ["${CLAUDE_PROJECT_DIR}/scripts/agent-git-guard.mjs"]
 ---
 
 You are brought in when guessing has stopped working or a decision is costly to
