@@ -65,7 +65,8 @@ import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
 import { deliveryOf, type DeliveryState } from './state'
 import type { ChainHead } from './record'
-import { scopeVersionAt, type ScopeVersionRef } from '../scope-version'
+import { readScopeVersions, scopeVersionAt, type ScopeVersionRef } from '../scope-version'
+import { replayScopeVersions, scopeThenLabel } from './scope-history'
 import { readDeliveryPolicy } from './rule-store'
 import { shellRuleDirectory, type DeliveryRules } from './rules'
 
@@ -294,6 +295,9 @@ function activitySelector<T extends Selector['t']>(
  * command output share a decision and the status agrees with file delivery. */
 export function activitySelectionStatus(ids: readonly string[]): {
   excluded: boolean; excludedIds: string[]; ruleLocked: boolean; directory: string | null; state?: ActivityDeliveryState
+  /** One row only: the word the reader adds when the scope at the time differs
+   *  from the scope now (FR-117; none before the first version, ruling (B)). */
+  scopeThen?: 'out-of-scope-then' | 'unknown-then'
   command?: Extract<Selector, { t: 'command_id' }>
   aiSession?: Extract<Selector, { t: 'ai_session' }>
   terminalRange?: Extract<Selector, { t: 'terminal' }>
@@ -314,6 +318,11 @@ export function activitySelectionStatus(ids: readonly string[]): {
     if (operatorExcluded(result)) excludedIds.push(row.id)
     if (events.length === 1) state = result.state === 'withhold' ? result.reason : result.state
   }
+  // FR-016, FR-117: the scope at the time, replayed from the chain's versions,
+  // for the one row the reader shows. Read only; it changes no answer above.
+  const scopeThen = events.length === 1
+    ? scopeThenLabel(events[0], replayScopeVersions(readScopeVersions()), scope, (id) => lookup.rowsById([id])[0]) ?? undefined
+    : undefined
   const excluded = excludedIds.length === events.length
   const marksOnly = { ...context, ruleOf: undefined }
   const first = events[0]
@@ -332,7 +341,7 @@ export function activitySelectionStatus(ids: readonly string[]): {
     excluded,
     excludedIds,
     ruleLocked: excluded && events.every(row => !operatorExcluded(deliveryOf(row, marksOnly))),
-    directory: shellRuleDirectory(events), state, command, aiSession, terminalRange
+    directory: shellRuleDirectory(events), state, ...(scopeThen && { scopeThen }), command, aiSession, terminalRange
   }
 }
 

@@ -19,8 +19,8 @@
 // the same core calls, because main/index.ts imports Electron. The clock is
 // faked (Date only), so the times are the example's.
 //
-// The cells that need the replay (T102) or delivery by the scope at the time
-// (`scopeBasis`, T103) are `it.fails` and name the task that turns them.
+// The cell that needs delivery by the scope at the time (`scopeBasis`, T103) is
+// `it.fails` and names the task that turns it.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -104,12 +104,10 @@ function versions(): Version[] {
     })
 }
 
-/** T102: the scope at the time of `row`, replayed from the chain. The module
- *  path is a variable so this file loads before T102 lands. */
+/** The scope at the time of `row`, replayed from the chain (T102). */
 async function scopeAtEvent(row: Ev): Promise<string> {
-  const modulePath = '../../src/core/delivery/scope-history'
-  const H = await import(/* @vite-ignore */ modulePath)
-  return H.scopeAtEvent(row, H.replayScopeVersions(V.readScopeVersions()))
+  const H = await import('../../src/core/delivery/scope-history')
+  return H.scopeAtEvent(row as never, H.replayScopeVersions(V.readScopeVersions()))
 }
 
 sqlite.describe('scope versions and the scope at the time of an event (Spec 077 T100)', () => {
@@ -166,8 +164,13 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(saved.to.hash).not.toBe(opened.to.hash)
     })
 
-    it.fails('T102: at the time of the scan it was out of scope', async () => {
+    it('at the time of the scan it was out of scope', async () => {
       expect(await scopeAtEvent(row)).toBe('no')
+    })
+
+    it('the reader\'s first line adds 「當時範圍外」: in scope now, out of scope then (FR-016)', async () => {
+      const { activitySelectionStatus } = await import('../../src/core/delivery/load')
+      expect(activitySelectionStatus([row.id])?.scopeThen).toBe('out-of-scope-then')
     })
 
     it('by the scope now it is delivered, and the delivery names the 14:30 version with its scope hash (FR-116)', async () => {
@@ -219,8 +222,15 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(versions()).toHaveLength(1)
     })
 
-    it.fails('T102: a row after it was in scope at the time', async () => {
+    it('a row after it was in scope at the time', async () => {
       expect(await scopeAtEvent(row)).toBe('yes')
+    })
+
+    it('then and now agree, so the reader adds no word', async () => {
+      const { activitySelectionStatus } = await import('../../src/core/delivery/load')
+      const status = activitySelectionStatus([row.id])
+      expect(status).not.toBeNull()
+      expect(status).not.toHaveProperty('scopeThen')
     })
   })
 
@@ -249,9 +259,15 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(all[1].timestamp).toBe(at('15:00'))
     })
 
-    it.fails('T102: in the gap, a row both versions judge alike keeps its answer and one they judge differently is unknown', async () => {
+    it('in the gap, a row both versions judge alike keeps its answer and one they judge differently is unknown', async () => {
       expect(await scopeAtEvent(same)).toBe('yes')
       expect(await scopeAtEvent(differs)).toBe('unknown')
+    })
+
+    it('the reader adds 「當時無法確認」 to the row in the gap, and nothing to the one judged alike', async () => {
+      const { activitySelectionStatus } = await import('../../src/core/delivery/load')
+      expect(activitySelectionStatus([differs.id])?.scopeThen).toBe('unknown-then')
+      expect(activitySelectionStatus([same.id])).not.toHaveProperty('scopeThen')
     })
   })
 
@@ -284,10 +300,27 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(files[1].sha256).not.toBe(files[0].sha256)
     })
 
-    it.fails('T102: in the gap, a row the two versions judge differently is unknown', async () => {
+    it('in the gap, a row the two versions judge differently is unknown', async () => {
       expect(await scopeAtEvent(same)).toBe('yes')
       expect(await scopeAtEvent(differs)).toBe('unknown')
     })
+  })
+
+  // ── a row older than the first version (ruling (B)) ──────────────────────
+
+  it('a row recorded before the first version is unknown at the time, and the reader adds no word (ruling (B), 2026-12-25)', async () => {
+    // An existing project: rows recorded by a build with no scope versions, then
+    // the first open of this one writes the first version.
+    C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/24'] }))
+    vi.setSystemTime(at('14:00'))
+    const old = scan('c-1', '10.9.9.9')
+    vi.setSystemTime(at('15:00'))
+    open()
+    expect(await scopeAtEvent(old)).toBe('unknown')
+    const { activitySelectionStatus } = await import('../../src/core/delivery/load')
+    const status = activitySelectionStatus([old.id])
+    expect(status).not.toBeNull()
+    expect(status).not.toHaveProperty('scopeThen')
   })
 
   // ── the version a delivery names (FR-116) ────────────────────────────────

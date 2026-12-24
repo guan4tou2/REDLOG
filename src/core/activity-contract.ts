@@ -26,6 +26,11 @@ export type ActivityDeliveryAction = 'toggle' | 'withhold' | 'clear' | 'project'
 export type ActivityDeliveryState = 'deliver' | 'ask' | 'operator-excluded' | 'out-of-scope' | 'cleared'
 export interface ActivityDeliverySelection {
   state?: ActivityDeliveryState
+  /** The word the reader's first line adds when the row's scope at the time
+   *  differs from its scope now (Spec 077 FR-016, FR-117): 「當時範圍外」 or
+   *  「當時無法確認」. Absent when they agree, and for a row recorded before the
+   *  project's first scope version (ruling (B), 2026-12-25). */
+  scopeThen?: 'out-of-scope-then' | 'unknown-then'
   excluded: boolean
   excludedIds: string[]
   ruleLocked: boolean
