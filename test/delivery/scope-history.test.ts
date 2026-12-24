@@ -19,8 +19,8 @@
 // the same core calls, because main/index.ts imports Electron. The clock is
 // faked (Date only), so the times are the example's.
 //
-// The cells that need the replay (T102) or the delivery basis (T103) are
-// `it.fails` and name the task that turns them.
+// The cells that need the replay (T102) or delivery by the scope at the time
+// (`scopeBasis`, T103) are `it.fails` and name the task that turns them.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -47,6 +47,7 @@ let W: typeof import('../../src/core/db/event-write')
 let S: typeof import('../../src/main/config-store')
 let A: typeof import('../../src/main/config-audit')
 let closeDB: () => void = () => {}
+let getDB: typeof import('../../src/core/db/index').getDB
 let closeBodyIndex: () => void = () => {}
 
 function config(mut: (c: RedLogConfig) => void): RedLogConfig {
@@ -118,6 +119,7 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-scope-history-'))
     const dbMod = await import('../../src/core/db/index')
     closeDB = dbMod.closeDB
+    getDB = dbMod.getDB
     closeBodyIndex = (await import('../../src/core/http-body-index')).closeHttpBodyIndex
     dbMod.initDB(dir)
     dbMod.bindDBEngagement(OP.engagementId)
@@ -168,10 +170,28 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(await scopeAtEvent(row)).toBe('no')
     })
 
-    it.fails('T103: delivered by the scope at the time, it is withheld as out of scope; the record names the 14:30 version', async () => {
-      const modulePath = '../../src/core/delivery/scope-history'
-      const H = await import(/* @vite-ignore */ modulePath)
-      expect(H.scopeVersionOf).toBeTypeOf('function')
+    it('by the scope now it is delivered, and the delivery names the 14:30 version with its scope hash (FR-116)', async () => {
+      const { deliverWholeProject } = await import('../../src/core/export-planning')
+      const { takeExportSnapshot } = await import('../../src/core/export-plan')
+      const { exportScopePolicy } = await import('../../src/core/export-config')
+      const direct = deliverWholeProject(takeExportSnapshot(), exportScopePolicy(C.snapshotScope(C.loadConfig(dir))))
+      expect(direct.ids.has(row.id)).toBe(true)
+      const saved = versions().at(-1)!
+      expect(saved.timestamp).toBe(at('14:30'))
+      expect(direct.scopeVersion).toEqual({ id: saved.id, scopeHash: saved.to.hash })
+    })
+
+    it.fails('T103: delivered by the scope at the time (scopeBasis at-event), it is withheld as out of scope', async () => {
+      const { deliver } = await import('../../src/core/delivery/deliver')
+      const { loadDeliveryRequest } = await import('../../src/core/delivery/load')
+      const { takeExportSnapshot } = await import('../../src/core/export-plan')
+      const { exportScopePolicy } = await import('../../src/core/export-config')
+      const loaded = loadDeliveryRequest({
+        rows: [row], basis: takeExportSnapshot(), scope: exportScopePolicy(C.snapshotScope(C.loadConfig(dir))),
+        includeOutOfScope: false, scopeBasis: 'at-event'
+      } as never)
+      const stub = [...deliver(loaded)].find((item) => item.kind === 'stub' && item.id === row.id)
+      expect(stub).toMatchObject({ withheld: 'out-of-scope' })
     })
   })
 
@@ -267,6 +287,43 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
     it.fails('T102: in the gap, a row the two versions judge differently is unknown', async () => {
       expect(await scopeAtEvent(same)).toBe('yes')
       expect(await scopeAtEvent(differs)).toBe('unknown')
+    })
+  })
+
+  // ── the version a delivery names (FR-116) ────────────────────────────────
+
+  describe('the version a delivery names (FR-116)', () => {
+    const scopeOf = () => C.snapshotScope(C.loadConfig(dir))
+    const maxRowId = (): number => (getDB().prepare('SELECT coalesce(max(rowid),0) AS m FROM events').get() as { m: number }).m
+
+    it('is null with no version on the chain, and a file delivery is refused', () => {
+      C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/24'] }))
+      expect(V.scopeVersionAt(maxRowId(), scopeOf())).toBeNull()
+      expect(() => V.requireScopeVersion(null)).toThrow('scope-not-on-chain')
+    })
+
+    it('is the last version with its scope hash, and null once the scope on disk moves', () => {
+      C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/24'] }))
+      open()
+      const [first] = versions()
+      expect(V.scopeVersionAt(maxRowId(), scopeOf())).toEqual({ id: first.id, scopeHash: first.to.hash })
+      // Edited by hand, not yet observed: the lookup does not write a version.
+      C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/16'] }))
+      expect(V.scopeVersionAt(maxRowId(), scopeOf())).toBeNull()
+      expect(versions()).toHaveLength(1)
+    })
+
+    it('is the version in force at the basis: a later version is not used', () => {
+      C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/24'] }))
+      open()
+      const basis = maxRowId()
+      const before = scopeOf()
+      C.saveConfig(dir, config((c) => { c.scope.targets = ['10.0.0.0/16'] }))
+      open()
+      const [first, second] = versions()
+      expect(V.scopeVersionAt(basis, before)).toEqual({ id: first.id, scopeHash: first.to.hash })
+      expect(V.scopeVersionAt(basis, scopeOf())).toBeNull()
+      expect(V.scopeVersionAt(maxRowId(), scopeOf())).toEqual({ id: second.id, scopeHash: second.to.hash })
     })
   })
 

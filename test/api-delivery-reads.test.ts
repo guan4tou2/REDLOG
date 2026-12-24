@@ -73,6 +73,9 @@ function call(method: string, url: string, body?: unknown): Promise<{ status: nu
 
 const answer = (...ids: string[]): void => { marks.writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids } }, OP) }
 const withhold = (...ids: string[]): void => { marks.writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids } }, OP) }
+const configChanged = (): Array<{ id: string; data: Record<string, any> }> =>
+  (getDB().prepare("SELECT id, data FROM events WHERE agent_type = 'system' AND subtype = 'config_changed' ORDER BY rowid").all() as Array<{ id: string; data: string }>)
+    .map((row) => ({ id: row.id, data: JSON.parse(row.data) }))
 const seals = (): Array<Record<string, any>> =>
   (getDB().prepare("SELECT data FROM events WHERE agent_type = 'system' AND subtype = 'export_sealed' ORDER BY rowid").all() as Array<{ data: string }>)
     .map((row) => JSON.parse(row.data))
@@ -111,7 +114,10 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(delivered.chained + delivered.logged).toBe(1)
     const counts = (tier: Record<string, number>): number => Object.values(tier).reduce((a, b) => a + b, 0)
     expect(counts(withheld.chained) + counts(withheld.logged)).toBe(1)
+    // No scope version on the chain yet: a read says null, and it writes none
+    // (FR-116, lookup only).
     expect(listed.delivery.basis).toMatchObject({ scopeVersion: null, includeOutOfScope: false })
+    expect(configChanged()).toHaveLength(0)
     expect(listed.delivery.basis.chainHead).not.toBeNull()
 
     const found = (await call('GET', `/api/events/search?q=${encodeURIComponent('kept by the delivery read')}`)).json()
@@ -407,5 +413,16 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(reply.json()).toEqual({ scope: { targets: ['kept.example'] } })
     expect(reply.raw.toString()).not.toContain('withheld-bank')
     expect(reply.raw.toString()).not.toContain(saltValue)
+  })
+
+  it('a read names the scope version the HAR export put on the chain, and writes none itself (FR-116)', async () => {
+    await call('GET', '/api/export/har')
+    const versions = configChanged().filter((row) => row.data.changed?.['scope.effective'])
+    expect(versions.length).toBeGreaterThan(0)
+    const last = versions.at(-1)!
+    const before = configChanged().length
+    const listed = (await call('GET', '/api/events?limit=1')).json()
+    expect(listed.delivery.basis.scopeVersion).toEqual({ id: last.id, scopeHash: last.data.changed['scope.effective'].to.hash })
+    expect(configChanged()).toHaveLength(before)
   })
 })

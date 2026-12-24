@@ -22,7 +22,7 @@ import type { DeliveryRule } from '../../core/delivery/rules'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
 import { sealExportedFile } from '../../core/export-file-seal'
-import { observeEffectiveScope } from '../../core/scope-version'
+import { observeEffectiveScope, requireScopeVersion } from '../../core/scope-version'
 import { getPrimaryOperator } from '../../core/db/operators'
 
 /** The export dialog's one read of the project file: the policy fingerprint
@@ -54,6 +54,9 @@ async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, spl
   if (!('plan' in result)) throw new Error('Invalid export plan result')
   const plan = result.plan
   if (ctx.getActiveProject()?.id !== project.id) throw new Error('project-changed')
+  // FR-116: no plan from a scope the chain does not hold. The row written above
+  // makes this fail only when the scope on disk moved before the worker read it.
+  requireScopeVersion(plan.scopeVersion)
   if (sanitizationRevision() !== revision) throw new Error('source-unavailable')
   if (currentDeliveryFingerprint(project) !== plan.policyFingerprint) throw new Error('policy-changed')
   if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
@@ -339,7 +342,7 @@ export function registerDataExportIpc(
       const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(
         engagementId,
         { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
-        { chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope },
+        { chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope },
         plan.delivery
       )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
@@ -361,7 +364,7 @@ export function registerDataExportIpc(
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
-          delivery: { summary: plan.delivery, chainHead: plan.chainHead },
+          delivery: { summary: plan.delivery, chainHead: plan.chainHead, scopeVersion: plan.scopeVersion },
           excludeAttachments: new Set(plan.request.excludeAttachments),
           attachments: plan.attachments,
           outRoot: destination.dir

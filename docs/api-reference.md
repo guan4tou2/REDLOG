@@ -74,9 +74,21 @@ A read answers with two more fields:
 - `delivery`: `{ basis, result }` — the chain head the answer was judged at, and
   the counts and the SHA-256 digests of the ids delivered and withheld.
 
+`basis.scopeVersion` is `{ id, scopeHash }`: the `id` of the
+`system:config_changed` row whose `scope.effective` version was in force at
+`basis.chainHead`, and `scopeHash`, the hash of that scope (the row's
+`scope.effective.to.hash`, not the row's chain `hash`). A read only looks the
+version up. It is `null` when the project's scope on disk is not the last
+version on the chain (no version yet, or `config.yaml` or the scope file was
+edited since); the read still answers.
+
 A read writes nothing to the chain. Each of the two exports writes one chained
 `system:export_sealed` row whose `delivery` is the same record with an export
-id, the format and `destination: "api"` (see `docs/audit-trail.md`).
+id, the format and `destination: "api"` (see `docs/audit-trail.md`). Before it
+reads, an export writes a `scope.effective` version (`basis: "observed"`) when
+the scope on disk is not the last one on the chain. Its `basis.scopeVersion`
+is never `null`: when the version cannot be written or does not match, the
+export answers `500` and writes no file.
 
 ### Events
 

@@ -78,7 +78,9 @@ async function exportDirectBundle(run: ExportTaskRunnerLike, activeProject: () =
 
   const built = await run({
     kind: 'direct-bundle', project, engagementId,
-    options: { scope: opts.scope, outRoot: path.join(project.path, 'exports'), snapshot, loggedDigest }
+    // The route wrote the scope version first (FR-115 item 2); a bundle whose
+    // scope is not on the chain is refused (FR-116).
+    options: { scope: opts.scope, outRoot: path.join(project.path, 'exports'), snapshot, loggedDigest, requireScopeVersion: true }
   }, same)
   if (!('artifactPath' in built)) throw new Error('Invalid bundle result')
   const manifest = JSON.parse(fs.readFileSync(path.join(built.artifactPath, 'manifest.json'), 'utf8')) as EvidenceBundle['manifest']

@@ -1,6 +1,6 @@
 import { writeExportSeal } from './bundle-export'
 import type { DeliverySummary } from './delivery/deliver'
-import { deliveryRecord, type ChainHead, type DeliveryDestination } from './delivery/record'
+import { deliveryRecord, type DeliveryDestination, type DeliveryLoaded } from './delivery/record'
 import { SEAL_SUBTYPE, SEAL_VERSION } from './evidence-rules'
 
 /** What a file export's record says about the file, besides the delivery's own
@@ -29,7 +29,7 @@ export interface SealedFile {
 export function sealExportedFile(
   engagementId: string,
   file: SealedFile,
-  loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean },
+  loaded: DeliveryLoaded,
   summary: DeliverySummary
 ): void {
   const withheld = summary.withheld.operatorExcluded + summary.withheld.outOfScope + summary.withheld.unanswered + summary.withheld.cleared

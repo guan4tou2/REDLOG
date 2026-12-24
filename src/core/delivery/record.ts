@@ -66,14 +66,22 @@
 // The fields nothing can compute yet: `policyVersion`, `rulesDigest`,
 // `mappingsDigest`, `scopeBasis`, `unredactable` and `reclassified`. They are
 // left out, not set to `0`, `''` or `null`: a field that is always zero reads
-// as a measurement (spec revision S23 item 5). `scopeVersion` is the one
-// exception, because S19 says what it is before Phase 10: `null`.
+// as a measurement (spec revision S23 item 5).
+//
+// `scopeVersion` is the scope version the delivery's frozen scope belongs to
+// (FR-116, `scope-version.ts`): `{ id, scopeHash }`, the id of the
+// `config_changed` row whose `scope.effective.to` was in force at the basis and
+// that scope's hash — the hash of the scope, not the row's chain hash. A file
+// delivery never has `null` here: making the plan (or the direct API file) fails
+// first. An API read carries `null` when the scope on disk is not the chain's
+// last version; it does not write one (plan D24).
 //
 // Pure: no database, no file, no clock, no module state, no `JSON.stringify`.
 // The caller reads the clock and gives `at`.
 
 import { createHash } from 'node:crypto'
 import type { DeliverySummary, WithheldCounts } from './deliver'
+import type { ScopeVersionRef } from '../scope-version'
 
 /** FR-114: the file declares filtering even if only logged rows were withheld. */
 export function fileDeliverySummary(delivery: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }) {
@@ -103,23 +111,29 @@ export interface ChainHead {
   hash: string
 }
 
-/** The state a delivery was worked out from (FR-113 `basis`).
- *
- *  `scopeVersion` is `null` until Phase 10 puts the scope version on the chain
- *  (FR-115, S19). The other `basis` fields FR-113 lists are not here yet: see
- *  "Not in this slice" above. */
+/** The state a delivery was worked out from (FR-113 `basis`). The other
+ *  `basis` fields FR-113 lists are not here yet: see "Not in the record" above. */
 export interface DeliveryBasis {
   chainHead: ChainHead | null
-  scopeVersion: null
+  scopeVersion: ScopeVersionRef | null
+  includeOutOfScope: boolean
+}
+
+/** What the basis is read from: the chain head and the scope version the
+ *  delivery was loaded at, and the request's "include out of scope this time". */
+export interface DeliveryLoaded {
+  chainHead: ChainHead | null
+  scopeVersion: ScopeVersionRef | null
   includeOutOfScope: boolean
 }
 
 /** The basis alone, for a caller that has no summary to put beside it. Copies
  *  the head, so it shares nothing mutable with `loaded`. */
-export function deliveryBasis(loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean }): DeliveryBasis {
+export function deliveryBasis(loaded: DeliveryLoaded): DeliveryBasis {
   return {
     chainHead: loaded.chainHead === null ? null : { id: loaded.chainHead.id, hash: loaded.chainHead.hash },
-    scopeVersion: null,
+    // `== null`: a caller in a test may build `loaded` without the field.
+    scopeVersion: loaded.scopeVersion == null ? null : { id: loaded.scopeVersion.id, scopeHash: loaded.scopeVersion.scopeHash },
     includeOutOfScope: loaded.includeOutOfScope
   }
 }
@@ -136,12 +150,13 @@ export interface DeliveryResult {
 /** The record's two computable halves, from the request that was loaded and the
  *  summary the delivery ended with.
  *
- *  `loaded` is anything carrying the two things the basis needs from the
- *  project: the chain head `loadDeliveryRequest` found, and the request's
+ *  `loaded` is anything carrying the three things the basis needs: the chain
+ *  head and the scope version `loadDeliveryRequest` found, and the request's
  *  "include out of scope this time". The returned objects share nothing mutable
- *  with `summary` or with `loaded`: the counts and the head are copied. */
+ *  with `summary` or with `loaded`: the counts, the head and the version are
+ *  copied. */
 export function recordDelivery(
-  loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean },
+  loaded: DeliveryLoaded,
   summary: DeliverySummary
 ): { basis: DeliveryBasis; result: DeliveryResult } {
   const { chained, logged } = summary.tiers
@@ -188,7 +203,7 @@ export function deliveryRecord(
     destination: DeliveryDestination
     artifactSha256?: string
   },
-  loaded: { chainHead: ChainHead | null; includeOutOfScope: boolean },
+  loaded: DeliveryLoaded,
   summary: DeliverySummary
 ): DeliveryRecord {
   const { basis, result } = recordDelivery(loaded, summary)

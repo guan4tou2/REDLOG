@@ -286,6 +286,7 @@
   > **完成（2026-12-25）**：`src/core/scope-version.ts`：`effectiveScopeOf`（`{hash, targets, excludeTargets, scopeFile:{path, sha256, entries}|null}`，`hash` 是 `scopeHash`，`entries` 是筆數，與 `scope_recomputed.scope_file` 同形）、`scopeEffectiveChange`、`observeEffectiveScope`。`saved`：`logConfigDiff` 在有效範圍的 `hash` 改變時，在同一列的 `changed` 加 `scope.effective`、另帶 `basis: 'saved'`。`observed`：`startProject`（失敗只記 `noteDbError`，不讓開專案失敗）、`config-store` 的 `patch` 與目前目標切換的 `commit`（寫檔之前，失敗同上）、`data:resolveExportPlan` 交給 worker 之前、`GET /api/export/har` 與 `POST /api/export/bundle` 之前（後三者寫不進去時匯出失敗，FR-116）。比對只看 `hash`：只改 `scopeFile` 路徑而合併後的項目相同時，不是新版本。寫入走 `ingestEvent`；列的種類不變，雜湊方式不變。072 的登記：登記表（`src/core/kinds/registry.ts`）不帶欄位形狀，欄位寫在 `docs/event-schema.md` 的 `system.config_changed` 一節，`docs/audit-trail.md` 的表同步。對既有專案的影響：升級後第一次開啟多一列 `observed`（`from: null`，沒設範圍的專案也寫，清單是空的），之後每個整個專案的匯出多交付這一列（`system` 列一律交付）；改了數字的測試在同一個 PR。實機（Electron）沒有跑。
 - [ ] T102 FR-117：`src/core/delivery/scope-history.ts` 的版本重放與 `scopeAtEvent`；閱讀器第一行「當時範圍外」「當時無法確認」（FR-016）；查詢鍵 `scope-then:`（074 的查詢契約；074 未落地前不做這一半）。
 - [ ] T103 FR-116、FR-118：`DeliveryRecord.basis.scopeVersion`；建立計畫時快照 `hash` 不在鏈上即失敗；`deliver` 的 `scopeBasis`（API 與 CLI 參數；匯出面依 Q8）。
+  > **進度（2026-12-25）**：FR-116 的一半完成：`basis.scopeVersion` 是 `{id, scopeHash}`（`scopeVersionAt`，`src/core/scope-version.ts`），計畫建立與兩個 API 匯出在範圍不在鏈上時以 `scope-not-on-chain` 失敗，API 讀取只查不寫（spec FR-116 的 2026-12-25 修訂）。`scopeBasis`（FR-118）未做，T100 的對應格仍是 `it.fails`；本項不勾。
 - **Gate**：T100 綠；SC-012。
 
 ## Phase 9 — 文件與驗收

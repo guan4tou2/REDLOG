@@ -58,10 +58,10 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
   }
   const artifactPath = path.join(task.outDir, `redlog-${randomUUID()}.har`)
   if (!task.approvedPlan) throw new Error('HAR requires an approved plan')
-  const { delivery: { kind: _kind, ...delivery }, chainHead, request } = task.approvedPlan
+  const { delivery: { kind: _kind, ...delivery }, chainHead, scopeVersion, request } = task.approvedPlan
   const prepared = approvedDeliverySelection(task.project, task.approvedPlan, task.pluginLiterals)
   const validation = validateExportSources(task.project, task.approvedPlan, task.pluginLiterals, prepared)
   if (!validation.ok) throw new Error(validation.error)
-  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead, includeOutOfScope: request.includeOutOfScope }) }, prepared.redact, task.approvedPlan.redactionPreview?.fields)
+  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead, scopeVersion, includeOutOfScope: request.includeOutOfScope }) }, prepared.redact, task.approvedPlan.redactionPreview?.fields)
   return { artifactPath }
 }

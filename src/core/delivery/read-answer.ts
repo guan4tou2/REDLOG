@@ -28,10 +28,11 @@ import { takeExportSnapshot, type ExportScopeSnapshot, type ExportSnapshot } fro
 import type { DeliverableRow, DeliveryItem, DeliveryRequest, DeliverySummary } from './deliver'
 import { loadClosureRequest, loadDeliveryRequest } from './load'
 import { recordDelivery, type ChainHead, type DeliveryBasis, type DeliveryResult } from './record'
+import type { ScopeVersionRef } from '../scope-version'
 
 /** The request, the chain head it was loaded at, and the snapshot it was worked
  *  out at (an export that writes the rows itself is bounded by the same one). */
-export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { chainHead: ChainHead | null; basis: ExportSnapshot }
+export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; basis: ExportSnapshot }
 
 /** `deliver`'s request for rows that were already read. Takes the snapshot now,
  *  after the read, and never asks for rows the caller did not choose: a read

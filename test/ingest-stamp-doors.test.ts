@@ -213,7 +213,8 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
     // rows are (test/ingest-depth-doors.test.ts checks its door).
     noteNestingRefusal: 'writes RedLog\'s own gap row, in-process',
     flushNestingRefusals: 'writes RedLog\'s own gap row, in-process, before the project closes',
-    CEILING_TEXT: 'a constant'
+    CEILING_TEXT: 'a constant',
+    requireScopeVersion: 'a check: throws when the scope is not on the chain, writes nothing'
   }
   const INJECTED = ['lootDetectorRef.scan', 'screenshotAgentRef.captureNow', 'bundleExporterRef']
 
