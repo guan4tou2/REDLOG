@@ -293,6 +293,27 @@ $script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
+# The far end took the connection and then closed it: something holds the
+# port, so it is not the stale port above, however long the attempt took. The
+# first request of a shell also loads the web stack, which on a busy Windows
+# machine took 0.7-1.3 s by itself, past the threshold (#196). Windows and macOS
+# report the close as a reset or an abort; Linux, and macOS at times, as a
+# response that ended early. A POST that ran out its timeout ends in
+# OperationAborted, which is neither.
+function _RedLogPeerDropped {
+    param($Exception)
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.Net.Sockets.SocketException] -and
+            ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionReset -or
+             $e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionAborted)) { return $true }
+        $kind = $e.PSObject.Properties['HttpRequestError']
+        if ($null -ne $kind -and "$($kind.Value)" -eq 'ResponseEnded') { return $true }
+        $e = $e.InnerException
+    }
+    $false
+}
+
 function _RedLogPortStamp {
     try {
         $f = Get-Item -LiteralPath $script:_RedLogPortFile -ErrorAction Stop
@@ -438,7 +459,8 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
-        if ($answered -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
+        $dropped = _RedLogPeerDropped $_.Exception
+        if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
             $script:_RedLogDeadPort  = $stamp
