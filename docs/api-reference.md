@@ -101,7 +101,7 @@ stamp to pin the engagement.
 | `data` | object | `{}` | Event payload. Shell events expect `command`, `subtype` (`command_start`/`command_end`), etc. |
 | `target_id` | string | — | Target host/IP |
 
-**Auto-processing for `shell` events:** target extraction, scope violation checks, pivot detection (ssh -D/-L/-R, chisel, ligolo, proxychains, socat), cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction.
+**Auto-processing for `shell` events:** target extraction, scope violation checks, cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction. Pivot rows are no longer written once the ingest change for the [2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1 lands; tunnels are read from the command rows for display.
 
 **Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
 
