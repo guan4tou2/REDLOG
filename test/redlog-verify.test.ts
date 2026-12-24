@@ -159,7 +159,9 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
           { operatorId: 'projection-op', targetId: personal ? '127.0.0.1' : '192.0.2.1' })
       }
       // 127.0.0.1 is outside the project's scope, so those rows are not delivered.
-      const bundle = bundleExport.exportBundle('default', directScope('client.example', '192.0.2.1'))
+      // A v4 projection, which both verifiers keep reading (Spec 077 FR-042
+      // revision note); the v5 form is in test/evidence-vectors.test.ts.
+      const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), bundleVersion: 4 })
       expect(bundle.manifest.personalDropped).toBe(0)
       expect(fs.readFileSync(path.join(bundle.outDir, 'events.jsonl'), 'utf8')).not.toContain('private-secret')
       const r = spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' })

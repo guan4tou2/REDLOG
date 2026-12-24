@@ -91,16 +91,17 @@ describe('a bundle of a project with an out-of-scope host', () => {
       expect(all, `${k} left the machine`).not.toContain(secret(k, 'out.test'))
       expect(all, `${k} in scope is untouched`).toContain(secret(k, 'in.test'))
     }
-    const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')].map((r) => r.id)
+    // A v5 stub keeps a withheld row's position, not its content (Spec 077 FR-042).
+    const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')].filter((r) => !('withheld' in r)).map((r) => r.id)
     for (const key of ['out-req', 'out-resp', 'out-nav', 'out-console']) expect(delivered, key).not.toContain(ids[key])
     for (const key of ['in-req', 'in-resp', 'in-nav', 'in-console']) expect(delivered, key).toContain(ids[key])
   })
 
-  it('declares itself a projection with no transformed row, and leaves the in-scope rows as stored', () => {
+  it('declares itself a filtered complete chain with no redacted row, and leaves the in-scope rows as stored', () => {
     const m = JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8'))
-    expect(m.evidence.kind).toBe('projection')
-    expect(m.evidence.transformedEventIds).toEqual([])
-    expect(m.sanitizedOutOfScope).toBe(0)
+    expect(m.evidence).toMatchObject({ kind: 'complete-chain', selection: 'filtered' })
+    expect(m.redacted).toEqual({ rows: 0 })
+    expect(m).not.toHaveProperty('sanitizedOutOfScope')
     const db = getDB()
     const storedData = (id: string): string => ((db.prepare('SELECT data FROM events WHERE id = ?').get(id) ?? db.prepare('SELECT data FROM events_logged WHERE id = ?').get(id)) as { data: string }).data
     const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')]

@@ -375,8 +375,11 @@ test.describe('packaged app', () => {
         const v = spawnSync(py, [join(dir, 'redlog-verify.py'), dir], { encoding: 'utf8' })
         expect(v.status, v.stdout + v.stderr).toBe(0)
         const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
-        expect(manifest.evidence.kind).toBe(hasMitmdump ? 'projection' : 'complete-chain')
-        const delivered = readFileSync(join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map(line => { const row = JSON.parse(line); return { ...row, data: JSON.parse(row.data) } })
+        // A v5 bundle keeps every chain position; a withheld row is a stub
+        // with no `data` (Spec 077 FR-042).
+        expect(manifest).toMatchObject({ bundleVersion: 5, evidence: { kind: 'complete-chain' } })
+        const delivered = readFileSync(join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+          .filter(row => !('withheld' in row)).map(row => ({ ...row, data: JSON.parse(row.data) }))
         const command = delivered.find(e => e.agent_type === 'shell' && e.data.subtype === 'command_end' && e.data.command === 'echo redlog-ok-builtin')
         expect(command, 'the exported package must carry the recorded canary').toBeTruthy()
         expect(command.data.exit_code).toBe(0)
@@ -392,11 +395,12 @@ test.describe('packaged app', () => {
         // Zsh's prompt redraw leaves a CR and padding after the output; ConPTY
         // uses CRLF. Neither is the command echo, which starts with `echo`.
         expect(recorded?.text).toMatch(/(?:^|[\r\n])redlog-ok-builtin[ \t]*(?:[\r\n]|$)/)
+        // The loopback rows are withheld as stubs, so the bundle says it is a
+        // filtered delivery (FR-114); the links of every position still hold.
+        expect(v.stdout).toMatch(/Chain\s*:\s*INTACT/)
         if (hasMitmdump) {
-          expect(v.stdout).toMatch(/Projection/)
-          expect(v.stdout).not.toMatch(/Chain\s*:\s*INTACT/)
-        } else {
-          expect(v.stdout).toMatch(/Chain\s*:\s*INTACT/)
+          expect(manifest.evidence.selection).toBe('filtered')
+          expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
         }
       })
 

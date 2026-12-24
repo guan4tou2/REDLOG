@@ -9,6 +9,7 @@ import type { ActivityRequest, ActivityMembersRequest } from '../../core/activit
 import { writeAnswerMarks } from '../../core/delivery/marks'
 import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
+import { handle, projectGate } from './handle'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
   executeEventQuery, fetchToolCounterparts, type EventQueryRequest, type ToolPairKey,
@@ -81,28 +82,24 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:bodyIndexStatus', () =>
     ctx.getActiveProject() ? httpBodyIndexProgress() : { rows: 0, total: 0 })
 
-  // A delayed renderer request must not run against a newly opened database.
-  const activityRequest = <T extends ActivityRequest>(req: T): T => {
-    const project = ctx.getActiveProject()
-    const owner = ctx.getCurrentEngagementId()
-    if (!project || !owner || req?.projectId !== owner) throw new Error('Activity project changed; reopen the query')
-    return { ...req, filter: withActiveScope(req.filter ?? {}) }
-  }
+  // A delayed renderer request must not run against a newly opened database:
+  // each of these names its project, and `handle` answers PROJECT_CHANGED
+  // when that is not the open one (#179).
+  const gate = projectGate(ctx)
+  const claimed = (args: unknown[]): unknown => (args[0] as { projectId?: unknown } | undefined)?.projectId
+  const owned = { needsProject: true, gate, claimedProject: claimed } as const
+  const activityRequest = <T extends ActivityRequest>(req: T): T => ({ ...req, filter: withActiveScope(req.filter ?? {}) })
   const contentAllowed = (projectId: unknown): boolean => Boolean(ctx.getActiveProject() && typeof projectId === 'string' && projectId === ctx.getCurrentEngagementId())
-  ipcMain.handle('events:sourceSessions', (_e, req: SourceSessionRequest) => {
-    if (!contentAllowed(req?.projectId)) throw new Error('Source Session project changed; reopen the query')
-    return querySourceSessions(req)
-  })
-  ipcMain.handle('events:activityPage', (_e, req: ActivityRequest) => queryActivityPage(activityRequest(req)))
-  ipcMain.handle('events:activityMembers', (_e, req: ActivityMembersRequest) => queryActivityMembers(activityRequest(req)))
+  handle(ipcMain, 'events:sourceSessions', owned, (_call, req: SourceSessionRequest) => querySourceSessions(req))
+  handle(ipcMain, 'events:activityPage', owned, (_call, req: ActivityRequest) => queryActivityPage(activityRequest(req)))
+  handle(ipcMain, 'events:activityMembers', owned, (_call, req: ActivityMembersRequest) => queryActivityMembers(activityRequest(req)))
 
-  ipcMain.handle('events:excludeActivityMatches', (_e, req: ActivityRequest, matchKey: unknown) => {
-    const engagementId = ctx.getCurrentEngagementId()
+  handle(ipcMain, 'events:excludeActivityMatches', owned, (call, req: ActivityRequest, matchKey: unknown) => {
     const operatorId = ctx.getCurrentOperatorId()
-    if (!engagementId || !operatorId || typeof matchKey !== 'string') return false
+    if (!operatorId || typeof matchKey !== 'string') return false
     try {
       const ids = queryActivityMatchingIds(activityRequest(req), matchKey)
-      return writeAnswerMarks(ids, 'withhold', { engagementId, operatorId }, 'operator-excluded') !== null
+      return writeAnswerMarks(ids, 'withhold', { engagementId: call.projectId, operatorId }, 'operator-excluded') !== null
     } catch { return false }
   })
 

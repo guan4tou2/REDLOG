@@ -217,8 +217,9 @@ describeDB('api-server', () => {
       expect(logged).not.toContain(eventIds[0])
       expect(logged).toContain(eventIds[1])
       // The personal flow is outside the scope, so it is not delivered; the
-      // bundle counts no personal drop any more.
-      expect(manifest).toMatchObject({ personalDropped: 0 })
+      // bundle counts it as withheld, not as a personal drop (Spec 077 FR-042).
+      expect(manifest).not.toHaveProperty('personalDropped')
+      expect(manifest).toMatchObject({ bundleVersion: 5, evidence: { selection: 'filtered' } })
     } finally { fs.rmSync(path.join(tmpDir, 'config.yaml'), { force: true }) }
   })
 

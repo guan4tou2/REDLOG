@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronUp } from 'lucide-react'
 import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { readSelectedEventId, writeSelectedEventId } from '../lib/selectedEvent'
@@ -33,7 +34,7 @@ export function sourceLabel(event: RedLogEvent, t: T): string {
 }
 
 export function readActivitySources(request: ActivityRequest, ref: ActivitySummary, snapshot: ActivityPage['snapshot'], limit: number, cursor?: string): Promise<ActivityMembersPage> {
-  return window.redlog.events.activityMembers({ ...request, ref, snapshot, limit, matchesFirst: true, ...(cursor ? { cursor } : {}) })
+  return window.redlog.events.activityMembers({ ...request, ref, snapshot, limit, matchesFirst: true, ...(cursor ? { cursor } : {}) }).then(unlessProjectChanged)
 }
 
 function Tile({ label, value, mono = false, testid }: { label: string; value: string; mono?: boolean; testid?: string }): JSX.Element {

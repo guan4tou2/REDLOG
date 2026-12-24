@@ -174,8 +174,10 @@
   > **修訂註記（2026-12-03，DECISIONS §1 裁定 1、3 與 §7 裁定 8）**：「附件跟著列」這一半已經先做，記在規格 040 的修訂（FR-006）：`withheldAttachments` 對今天被扣下的列回答，預覽、計數、驗證與 bundle writer 都問它。錄影只跟「不匯出」標記走；個人網域的列不讓錄影被扣下（裁定 8），截圖則兩種列都跟。T043 剩下的是完整列或 stub，以及把同一個函式接到本規格的交付狀態。先做的版本以整份錄影為單位，不是 FR-046 寫的分段；要不要細到分段，T043 決定。接到交付狀態之前要先有 Q11 的答覆：四種扣下的理由裡哪幾種讓錄影整份不附。
   > **修訂註記（2026-12-03 晚，修訂 S16；R30）**：Q11 已裁定 (B)：只有 `operator-excluded` 的列讓錄影整份不附，單位照 FR-008。manifest 與匯出面不把附上的錄影寫成依範圍篩選過（FR-046）；加一個案例：錄影裡有 `out-of-scope` 與 `unanswered` 的指令、沒有 `operator-excluded` 的列時，錄影照附。
   > **2026-12-24 進度（PR 1／3）**：`exportBundle(…, { bundleVersion: 5 })` 寫第 5 版：快照內每個鏈位置寫完整列或四個欄位的 stub（理由取自 `deliver`：直接匯出用它自己的走訪，核可的計畫用 `withheldReasonOf` 對判斷快照，再與計畫摘要的 `stubIdsSha256` 與各理由計數比對，不符即 `source-unavailable`）；`kinds.json` 與 `intervals.jsonl` 由交付的完整列依事件順序重建（`rebuildBundleCompanions`，不讀 `derived.db`）；`tiers.loggedDigest` 只涵蓋交付的 logged 列。預設仍是第 4 版，PR 3 改預設。`v5Blockers` 拒絕的三種：縮小範圍的選取、帶手動替代值的交付列、原始 AI transcript（FR-054，第 5 版永遠不含）。**待擁有者**：縮小範圍的選取（時間範圍、查詢、活動、工作階段）留下的列不是被 `deliver` 扣下的，FR-042 的四個理由碼都不適用，`window` 也只定義連續的一段；這類 bundle 要用第五個理由碼、改成 `window`，還是維持第 4 版，需要裁定。附件跟列走的部分沿用已經先做的版本。
-- [ ] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
+  > **2026-12-24 進度（PR 3／3，`feat/bundle-v5-077-default`）**：預設改寫第 5 版；`v5Blockers` 有理由時（縮小的選取、交付列帶手動替換、原始 AI 逐字稿）改寫第 4 版，明確要求第 5 版時仍拒絕。釘住的 v4 向量（depth、provenance）的產生器明確要求第 4 版。斷言舊契約（`personalDropped`、`projection`、`sanitizedOutOfScope`、刪列）的測試同一變更改成第 5 版的形狀；T002 的 `it.fails`（T041 的 stub 數）翻綠。縮小的選取寫第 5 版仍待擁有者裁定，所以本任務不打勾。
+- [x] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
   > **2026-12-07 進度**：四種無鏈格式皆輸出 `selection: all | filtered`，依實際扣下的數量決定。測試覆蓋零扣下，以及只扣下 logged 列的 HAR。第 5 版證據包與雙驗證器的向量仍待 T041–T043。
+  > **完成（2026-12-24，PR 2／3）**：`test/evidence-vectors.test.ts` 的第 5 版向量：`filtered` 時兩個 verifier 都印 FR-114 的說明行（逐字相同），`all` 時都不印，把 `selection` 由 `filtered` 改成 `all` 兩邊都失敗。無鏈格式的部分見上一則進度。
 - [ ] T044 app 內驗證（`chain-anchor.ts` 的 `verifyChainFullAsync`、證據頁）認得清除過的列（FR-044；與 Phase 7 一起生效）。
 - **Gate**：T040、T045 綠；SC-004。
 

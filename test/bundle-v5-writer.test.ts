@@ -97,8 +97,16 @@ describe('a v5 bundle of an approved whole-project plan', () => {
     for (const id of withheldIds) expect(text).not.toContain(id)
   })
 
-  it('writes v4 unless v5 is asked for', () => {
-    expect(exportBundle('default', planned().options).manifest.bundleVersion).toBe(4)
+  it('writes v5 by default, and v4 when asked for it', () => {
+    expect(exportBundle('default', planned().options).manifest.bundleVersion).toBe(5)
+    expect(exportBundle('default', { ...planned().options, bundleVersion: 4 }).manifest.bundleVersion).toBe(4)
+  })
+
+  it('falls back to v4 by default where v5 cannot be written yet, and says nothing it cannot show', () => {
+    const { options } = planned({ format: 'bundle', subset: { kind: 'time-range', since: 0, before: Date.now() + 1000 } })
+    const { outDir, manifest } = exportBundle('default', options)
+    expect(manifest.bundleVersion).toBe(4)
+    expect(verifyBundleDir(outDir).category).toBe('notAuthenticated')
   })
 })
 

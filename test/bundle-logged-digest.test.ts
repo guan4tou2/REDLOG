@@ -43,7 +43,8 @@ const HEX64 = /^[0-9a-f]{64}$/
 const readJsonl = (file: string): Array<Record<string, any>> =>
   fs.readFileSync(file, 'utf-8').trim().split('\n').filter(Boolean)
     .map((l) => JSON.parse(l))
-    .map((r) => ({ ...r, data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data }))
+    // A v5 stub has no `data` (Spec 077 FR-042): read as an empty object.
+    .map((r) => ({ ...r, data: typeof r.data === 'string' ? JSON.parse(r.data) : r.data ?? {} }))
 
 const lastDigest = (bundleDir: string) =>
   readJsonl(path.join(bundleDir, 'events.jsonl'))
@@ -74,7 +75,13 @@ describeDB('bundle export — logged-tier digest (§7.5)', () => {
     events.insertEvent('dns', { subtype: 'dns_query', query_name: 'b.test' }, { operatorId })
     events.insertEvent('scanner', { subtype: 'http_request_start', host: 'x', method: 'GET' }, { operatorId })
 
-    const { outDir: bundleDir, manifest } = exportBundle('eng-1', { outRoot: outDir })
+    // v4 mirrors the whole-tier digest into the manifest; v5 (the default)
+    // digests the delivered logged rows only, and none of these three has a
+    // target, so none is delivered (Spec 077 FR-042 item 5).
+    const { outDir: bundleDir, manifest } = exportBundle('eng-1', { outRoot: outDir, bundleVersion: 4 })
+    const v5 = exportBundle('eng-1', { outRoot: outDir })
+    expect(v5.manifest).toMatchObject({ bundleVersion: 5, withheld: { logged: { unanswered: 3 } } })
+    expect(v5.manifest.tiers?.loggedDigest).toBeUndefined()
 
     const chained = readJsonl(path.join(bundleDir, 'events.jsonl'))
     const digests = chained.filter((r) => r.agent_type === 'system' && r.data.subtype === 'logged_tier_digest')
