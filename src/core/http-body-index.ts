@@ -5,6 +5,7 @@ import fs, { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { getDB, getProjectDir } from './db/index'
+import { rowsThrough } from './db/dataset-snapshot'
 import type { RedLogEvent } from './db/events'
 import type { ExportSnapshot } from './export-plan'
 import type { EventFilter } from './db/event-queries'
@@ -1163,8 +1164,10 @@ export function bodySearchCoverage(snapshot?: ExportSnapshot, projectId?: string
   }
   const eventGroup=groups.get('events')!,eventHash=hashes.get('events')!
   for(const [table,max] of [['events',snapshot?.chainedMaxRowId],['events_logged',snapshot?.loggedMaxRowId]] as const){
-    const row=getDB().prepare(`SELECT count(*) AS n,coalesce(max(rowid),0) AS tail FROM ${table}
-      WHERE rowid<=? ${projectId?'AND engagement_id=?':''}`).get(max??Number.MAX_SAFE_INTEGER,...(projectId?[projectId]:[])) as {n:number;tail:number}
+    // Without a project to narrow to, the count is the tier's own (rowsThrough).
+    const through=projectId?null:rowsThrough(getDB(),table,max)
+    const row=through?{n:through.count,tail:through.max}:getDB().prepare(`SELECT count(*) AS n,coalesce(max(rowid),0) AS tail FROM ${table}
+      WHERE rowid<=? AND engagement_id=?`).get(max??Number.MAX_SAFE_INTEGER,projectId) as {n:number;tail:number}
     eventGroup.indexed+=row.n;eventHash.update(JSON.stringify([table,row.n,row.tail]))
   }
   const confirmed = new Set<string>()

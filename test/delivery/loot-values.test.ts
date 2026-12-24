@@ -267,7 +267,14 @@ sqlite.describe('lootValuesAt (Spec 077 T052, slice R2a)', () => {
       ['named_secret_value', eq(NAME, canary('eq'))],
       ['database_url', nm('postgres', '://', 'svc', ':', canary('db'), '@', 'db.internal/app')],
       ['shadow_entry', `\nsvc:${nm('$6', '$', 'salt', '$', 'hashhashhash')}:19000:0:99999:7:::`],
-      ['basic_auth_header', nm('Authorization', ': ', 'Basic ', b64('cnry7-alpha:0001-canary'))]
+      ['basic_auth_header', nm('Authorization', ': ', 'Basic ', b64('cnry7-alpha:0001-canary'))],
+      // #176
+      ['ntlmv2_response', nm('alice', '::', 'CORP:', hex('1', 16), ':', hex('a', 32), ':', hex('0', 64))],
+      ['kerberos_tgs_hash', nm('$krb5', 'tgs$23$*svc$CORP.LOCAL$http/web*$', hex('b', 32), '$', hex('c', 80))],
+      ['kerberos_asrep_hash', nm('$krb5', 'asrep$23$bob@CORP.LOCAL:', hex('d', 32), '$', hex('e', 80))],
+      ['sam_ntds_line', nm('Administrator', ':500:', hex('a3', 16), ':', hex('f4', 16), ':::')],
+      ['openssh_private_key_block', [nm('-----BEGIN OPENSSH', ' PRIVATE', ' KEY-----'), 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ', 'cnry7cnry7cnry7cnry7', nm('-----END OPENSSH', ' PRIVATE', ' KEY-----')].join('\n')],
+      ['putty_private_key', [nm('PuTTY-User-Key', '-File-3: ssh-ed25519'), 'Encryption: none', 'Private-Lines: 1', 'cnry7cnry7cnry7cnry7cnry7'].join('\n')]
     ]
     const byShape = new Map(texts)
     expect([...byShape.keys()].sort(), 'one text per DETECT_AS_LOOT entry').toEqual(DETECT_AS_LOOT.map((e) => e.shape).sort())

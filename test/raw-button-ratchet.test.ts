@@ -36,7 +36,8 @@ const ROOT = path.join(__dirname, '..')
 // 2026-12-23, issue #154: the HTTP history's method and status buttons, the loot and screenshot chips and the
 // filter bar's toggles became FilterChip, and the three page tab rows one TabBar; both files own their raw
 // <button> as Button.tsx does. 181 -> 168.
-const RAW_BUTTON_BASELINE = 168
+// 2026-12-24, #15: the transcript turn header is one whole-row toggle (§4.1). 168 -> 169.
+const RAW_BUTTON_BASELINE = 169
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx',

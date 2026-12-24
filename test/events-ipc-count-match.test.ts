@@ -114,10 +114,11 @@ describe('events:count and events:matchIds', () => {
     const detail = { ...req, ref: page.items[0], snapshot: page.snapshot }
     expect(handlers.get('events:activityMembers')?.({}, detail)).toMatchObject({ sourceCount: 1 })
     active = { ...active!, id: 'other-project' }
-    expect(() => handlers.get('events:activityPage')?.({}, req)).toThrow(/project/i)
-    expect(() => handlers.get('events:activityMembers')?.({}, detail)).toThrow(/project/i)
+    // #179: one answer for a stale request, not a thrown message.
+    expect(handlers.get('events:activityPage')?.({}, req)).toEqual({ ok: false, error: 'project-changed' })
+    expect(handlers.get('events:activityMembers')?.({}, detail)).toEqual({ ok: false, error: 'project-changed' })
     active = null
-    expect(() => handlers.get('events:activityPage')?.({}, req)).toThrow(/project/i)
+    expect(handlers.get('events:activityPage')?.({}, req)).toEqual({ ok: false, error: 'project-changed' })
   })
 
   it('uses the active scope for Activity matches and totals', () => {

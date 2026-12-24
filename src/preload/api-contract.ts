@@ -311,10 +311,10 @@ export interface RedLogAPI {
     runQuery: (
       req: import('../core/db/events').EventQueryRequest
     ) => Promise<import('../core/db/events').EventQueryResult>
-    sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => Promise<import('../core/source-sessions').SourceSessionPage>
-    activityPage: (req: import('../core/activity-contract').ActivityRequest) => Promise<import('../core/activity-contract').ActivityPage>
-    excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) => Promise<boolean>
-    activityMembers: (req: import('../core/activity-contract').ActivityMembersRequest) => Promise<import('../core/activity-contract').ActivityMembersPage>
+    sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>
+    activityPage: (req: import('../core/activity-contract').ActivityRequest) => Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>
+    excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
+    activityMembers: (req: import('../core/activity-contract').ActivityMembersRequest) => Promise<import('../core/activity-contract').ActivityMembersPage | import('../core/ipc-outcome').ProjectChanged>
     /** Spec 038: how many rows a page or a query walks past `cursor`. */
     count: (req: import('../core/db/events').EventCountRequest) => Promise<number>
     span: (req: import('../core/db/events').EventCountRequest) => Promise<{ first: number; last: number } | null>
@@ -409,7 +409,7 @@ export interface RedLogAPI {
     isConfigured: () => Promise<boolean>
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean>
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
     fileInForce: () => Promise<{ path: string } & ({ ok: true; entries: string[] } | { ok: false; reason: 'unreadable' | 'invalid' }) | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */

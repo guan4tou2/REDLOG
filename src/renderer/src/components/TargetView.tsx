@@ -262,7 +262,8 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
         }
         window.redlog.scope.addTarget(tgt.target, { expectProjectId: projectId })
           .then((ok) => {
-            if (ok) window.dispatchEvent(new CustomEvent('redlog:config-saved'))
+            // `{ ok: false, error: 'project-changed' }` is a refusal too.
+            if (ok === true) window.dispatchEvent(new CustomEvent('redlog:config-saved'))
             else failed(t('targets.addToScopeFailedWhy'))
           })
           .catch((err) => failed(err instanceof Error ? err.message : String(err)))

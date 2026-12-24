@@ -24,3 +24,6 @@
 /.specify/**       text eol=lf
 /.agents/**        text eol=lf
 /.claude/skills/** text eol=lf
+
+# Byte-compared by test/claude-subagent-capture.test.ts: keep LF everywhere.
+test/fixtures/claude-code-subagent/** -text

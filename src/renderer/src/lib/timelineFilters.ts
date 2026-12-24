@@ -180,7 +180,9 @@ function scanWindow(
   laneVisible: (e: RedLogEvent) => boolean,
   matched: ReadonlySet<string> | null,
   vp: ViewportWindow,
-  cap: number
+  cap: number,
+  /** True when `laneVisible` admits every row (no lane hidden). */
+  everyLane = false
 ): WindowSlice {
   const all: Tally = { passes: () => true, total: 0, open: true }
   const query: Tally = matched ? { passes: (e) => matched.has(e.id), total: 0, open: true } : all
@@ -226,7 +228,22 @@ function scanWindow(
     }
   }
   // Inside it by `timestamp`; a marker among them may be drawn elsewhere.
+  // With every lane shown and no query, once the rail has its `cap` rows the
+  // rest are only counted: every row in [lo, i] is inside the window by its own
+  // time, so the count is the length of that range less the displaced rows in
+  // it that are drawn outside. That is a few markers, not every row in view,
+  // which is what the walk cost on each scroll frame of a large project (#19).
+  const countOnly = everyLane && !matched && ordered
   for (let i = hi - 1; i >= lo; i--) {
+    if (countOnly && items.length >= cap) {
+      const displaced = displacedIndices(events, vp.displayTs)
+      let inside = i - lo + 1
+      for (let j = firstAtLeast(displaced, lo); j < displaced.length && displaced[j] <= i; j++) {
+        if (!inWindow(vp.displayTs(events[displaced[j]]))) inside--
+      }
+      all.total += inside
+      break
+    }
     const e = events[i]
     if (laneVisible(e) && inWindow(vp.displayTs(e))) take(e, false)
   }
@@ -292,11 +309,12 @@ export function computeWindowSlice(
   if (wholeTrackVisible && !matched && hiddenLanes.size === 0) {
     return { recent: events.slice(Math.max(0, events.length - cap)), totalAll: events.length, total: events.length }
   }
-  return scanWindow(
-    events,
-    (e) => !hiddenLanes.has(toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)),
-    matched, vp, cap
-  )
+  // With no lane hidden every row passes: the walk runs on every scroll frame
+  // over every row in the window, and the lane of each is not worth asking.
+  const laneVisible = hiddenLanes.size === 0
+    ? (): boolean => true
+    : (e: RedLogEvent): boolean => !hiddenLanes.has(toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes))
+  return scanWindow(events, laneVisible, matched, vp, cap, hiddenLanes.size === 0)
 }
 
 // ── Lane distribution ───────────────────────────────────────────────

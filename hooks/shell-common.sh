@@ -38,6 +38,45 @@ _REDLOG_TERMINAL_APP="${_redlog_adapter_dir:-}/terminal_app.py"
 # environment is neither trusted nor exported to children.
 unset _REDLOG_TERMINAL_ALLOWS _REDLOG_TERMINAL_ATTESTED
 _REDLOG_TERMINAL_ALLOWS="" _REDLOG_TERMINAL_ATTESTED=""
+# Which tmux pane this shell is in (#176), for every event it sends:
+# `tmux_pane` is tmux's own id for the pane (`%3`), fixed for as long as the
+# pane exists, and `tmux_target` is `session:window.pane` as tmux names it when
+# the shell starts. Set by `_redlog_tmux_pin`, once per shell; unset first so a
+# value inherited from a parent shell is never sent as this one's.
+unset _REDLOG_TMUX_PANE _REDLOG_TMUX_TARGET
+_REDLOG_TMUX_PANE="" _REDLOG_TMUX_TARGET=""
+
+# Asks tmux once, at load, and never on the per-command path: issue #25 took
+# the processes out of each command, and this adds none back. Outside tmux
+# (`$TMUX` unset, or no `%<n>` pane id) it is two tests and nothing is sent.
+# `-t "$TMUX_PANE"` names THIS pane: without it tmux answers for the pane that
+# is active in the client, which is another pane whenever this shell starts in
+# a split that does not have focus.
+#
+# The target is what tmux said at the shell's start. Moving the pane or
+# renaming the session later does not change what this shell sends; the pane
+# id does not change, so it is the one a reader joins on.
+_redlog_tmux_pin() {
+  _REDLOG_TMUX_PANE="" _REDLOG_TMUX_TARGET=""
+  [[ -n "${TMUX:-}" ]] || return 0
+  case "${TMUX_PANE:-}" in
+    %[0-9]*) ;;
+    *) return 0 ;;
+  esac
+  [[ "${TMUX_PANE#%}" == *[!0-9]* ]] && return 0
+  _REDLOG_TMUX_PANE=$TMUX_PANE
+  local target
+  target=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null) || target=""
+  # One line, and the shape asked for: a tmux too old for the format, or a
+  # server that is gone, leaves the pane id on its own.
+  case "$target" in
+    *[[:cntrl:]]*) target="" ;;
+    ?*:[0-9]*.[0-9]*) ;;
+    *) target="" ;;
+  esac
+  _REDLOG_TMUX_TARGET=$target
+  return 0
+}
 
 redlog-session() {
   python3 "$_REDLOG_SESSION_HELPER" "$@"
@@ -555,8 +594,9 @@ _redlog_build_payload_fast() {
   # Which WSL distro this shell is in. The renderer's connection check matches
   # on it, so two distros that both run bash cannot verify each other.
   local wsl="${WSL_DISTRO_NAME:-}"
+  local pane="${_REDLOG_TMUX_PANE:-}" ttarget="${_REDLOG_TMUX_TARGET:-}"
 
-  [[ "$subtype$command$shell_name$tid$wsl" == *[^\ -~]* ]] && return 1
+  [[ "$subtype$command$shell_name$tid$wsl$ttarget" == *[^\ -~]* ]] && return 1
   (( ${#command} + ${#extra} > 32768 )) && return 1
   [[ "$extra" == *[[:cntrl:]]* ]] && return 1
   # Bytes that are not UTF-8 (a directory named in another encoding) go to
@@ -628,6 +668,11 @@ _redlog_build_payload_fast() {
   fi
   if [[ -n "$wsl" ]]; then
     _redlog_json_quote "$wsl"; body+=',"wsl_distro":"'"$_redlog_json"'"'
+  fi
+  # `_redlog_tmux_pin` has checked both: `%<digits>`, and one printable line.
+  [[ -n "$pane" ]] && body+=',"tmux_pane":"'"$pane"'"'
+  if [[ -n "$ttarget" ]]; then
+    _redlog_json_quote "$ttarget"; body+=',"tmux_target":"'"$_redlog_json"'"'
   fi
   if [[ -n "$inner" ]]; then body+=",$inner"; else body+='}'; fi
   [[ -n "$ident" ]] && body+=',"_identity":'"$ident"
@@ -929,6 +974,12 @@ if tid:
 wsl = os.environ.get('WSL_DISTRO_NAME')
 if wsl:
     d['data']['wsl_distro'] = text(wsl)
+# This shell's tmux pane, as _redlog_tmux_pin found it at load: arguments,
+# because the shell keeps them unexported.
+if sys.argv[5]:
+    d['data']['tmux_pane'] = text(sys.argv[5])
+if sys.argv[6]:
+    d['data']['tmux_target'] = text(sys.argv[6])
 extra = pathlib.Path(sys.argv[3]).read_text(encoding='utf-8', errors='replace')
 if extra.strip():
     d['data'].update(json.loads(extra))
@@ -941,7 +992,7 @@ try:
 except Exception:
     pass
 sys.stdout.write(json.dumps(d))
-" "$subtype" "$command" "$work/extra.json" "$shell_name" > "$work/payload.json" 2>/dev/null \
+" "$subtype" "$command" "$work/extra.json" "$shell_name" "${_REDLOG_TMUX_PANE:-}" "${_REDLOG_TMUX_TARGET:-}" > "$work/payload.json" 2>/dev/null \
     || { _redlog_transport_exec rm -rf "$work"; return 0; }
   fi
 

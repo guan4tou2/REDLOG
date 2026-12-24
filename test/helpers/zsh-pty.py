@@ -138,6 +138,11 @@ class Session:
 
     def start(self):
         env = dict(os.environ)
+        # A suite run from inside tmux would otherwise hand every shell under
+        # test the runner's own pane, and every event would carry it (#176).
+        # A job that is about tmux sets these itself.
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
         env.update(self.job.get("env", {}))
         home = self.home = self.make_home()
         env["HOME"] = home
