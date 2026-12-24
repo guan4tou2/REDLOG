@@ -8,13 +8,29 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { initDB, closeDB, getDB } from '../src/core/db/index'
 import { closeHttpBodyIndex } from '../src/core/http-body-index'
-import { commandsNamingArtifact, namedScanOutputs } from '../src/core/scan-output-flags'
+import { commandsNamingArtifact, cwdFlavour, namedScanOutputs, sameFile } from '../src/core/scan-output-flags'
 import { previewSavedScan } from '../src/core/evidence-content'
 
+// Both flavours run on every OS: the recorded shell and cwd decide how a
+// command is read, never the machine the test (or RedLog) runs on.
 const cwd = '/work/acme'
-const named = (command: string): Array<[string, string]> => namedScanOutputs(command, cwd).map((n) => [n.flag, n.path])
+const named = (command: string): Array<[string, string]> => namedScanOutputs(command, cwd, 'zsh').map((n) => [n.flag, n.path])
+const winCwd = 'C:\\Users\\op\\acme'
+const ps = (command: string, at = winCwd): Array<[string, string]> => namedScanOutputs(command, at, 'powershell').map((n) => [n.flag, n.path])
 
-describe('namedScanOutputs', () => {
+describe('cwdFlavour', () => {
+  it('reads the flavour from the recorded cwd, not from the host', () => {
+    expect(cwdFlavour('/work/acme')).toBe('posix')
+    expect(cwdFlavour('C:\\scans')).toBe('win32')
+    expect(cwdFlavour('c:/scans')).toBe('win32')
+    expect(cwdFlavour('\\\\fileserver\\share\\scans')).toBe('win32')
+    expect(cwdFlavour('C:')).toBeNull()
+    expect(cwdFlavour('relative/cwd')).toBeNull()
+    expect(cwdFlavour(undefined)).toBeNull()
+  })
+})
+
+describe('namedScanOutputs, POSIX shell', () => {
   it('reads Nmap -oX and -oA, separate or attached', () => {
     expect(named('nmap -sV -oX scan.xml 192.0.2.1')).toEqual([['-oX', '/work/acme/scan.xml']])
     expect(named('sudo nmap -sS -oA scans/web 192.0.2.1')).toEqual([['-oA', '/work/acme/scans/web.xml']])
@@ -42,7 +58,7 @@ describe('namedScanOutputs', () => {
     expect(named('nmap -oX ~/scan.xml 192.0.2.1')).toEqual([])
     expect(named('echo nmap -oX scan.xml')).toEqual([])
     expect(named('cat scan.xml | grep open')).toEqual([])
-    expect(namedScanOutputs('nmap -oX a.xml 192.0.2.1', 'relative/cwd')).toEqual([])
+    expect(namedScanOutputs('nmap -oX a.xml 192.0.2.1', 'relative/cwd', 'zsh')).toEqual([])
   })
 
   it('reads each command of a compound line, unless the line changes directory', () => {
@@ -50,6 +66,62 @@ describe('namedScanOutputs', () => {
       ['-oX', '/work/acme/a.xml'], ['-o', '/work/acme/b.json']
     ])
     expect(named('cd /x && nmap -oX a.xml 192.0.2.1')).toEqual([])
+  })
+
+  it('places a WSL or Git Bash command in POSIX paths, which never match a Windows file', () => {
+    const [out] = namedScanOutputs('nmap -oX scan.xml 192.0.2.1', '/mnt/c/scans', 'bash')
+    expect(out).toEqual({ path: '/mnt/c/scans/scan.xml', flavour: 'posix', flag: '-oX' })
+    expect(sameFile(out, 'C:\\scans\\scan.xml')).toBe(false)
+    expect(sameFile(out, '/mnt/c/scans/scan.xml')).toBe(true)
+    expect(sameFile(out, '/mnt/c/scans/Scan.xml')).toBe(false)
+  })
+})
+
+describe('namedScanOutputs, PowerShell', () => {
+  it('reads Windows paths: absolute, dot-relative, bare and forward-slashed', () => {
+    expect(ps('nmap -sV -oX C:\\scans\\web.xml 192.0.2.1')).toEqual([['-oX', 'C:\\scans\\web.xml']])
+    expect(ps('nmap -sV -oX .\\scans\\web.xml 192.0.2.1')).toEqual([['-oX', 'C:\\Users\\op\\acme\\scans\\web.xml']])
+    expect(ps('nmap.exe -oA scans\\web 192.0.2.1')).toEqual([['-oA', 'C:\\Users\\op\\acme\\scans\\web.xml']])
+    expect(ps('nmap -oX ..\\out/web.xml 192.0.2.1')).toEqual([['-oX', 'C:\\Users\\op\\out\\web.xml']])
+    expect(ps('nmap -oXC:\\scans\\a.xml 192.0.2.1')).toEqual([['-oX', 'C:\\scans\\a.xml']])
+    expect(ps('nmap -oX \\\\fileserver\\share\\a.xml 192.0.2.1')).toEqual([['-oX', '\\\\fileserver\\share\\a.xml']])
+  })
+
+  it('reads quoted paths and the call operator', () => {
+    expect(ps("& 'C:\\Program Files (x86)\\Nmap\\nmap.exe' -oX 'C:\\My Scans\\web.xml' 192.0.2.1"))
+      .toEqual([['-oX', 'C:\\My Scans\\web.xml']])
+    expect(ps('nmap -oX "C:\\My Scans\\web.xml" 192.0.2.1')).toEqual([['-oX', 'C:\\My Scans\\web.xml']])
+    expect(ps("nmap -oX 'it''s.xml' 192.0.2.1")).toEqual([['-oX', "C:\\Users\\op\\acme\\it's.xml"]])
+  })
+
+  it('reads ffuf and nuclei the same way', () => {
+    expect(ps('ffuf.exe -u https://app.example.test/FUZZ -w w.txt -o .\\out.json')).toEqual([['-o', 'C:\\Users\\op\\acme\\out.json']])
+    expect(ps('nuclei -u https://app.example.test -jsonl -o D:\\n.jsonl; nuclei -l h.txt -je n.json'))
+      .toEqual([['-o', 'D:\\n.jsonl'], ['-je', 'C:\\Users\\op\\acme\\n.json']])
+  })
+
+  it('claims nothing for what PowerShell would expand, or a directory change', () => {
+    expect(ps('nmap -oX $env:TEMP\\a.xml 192.0.2.1')).toEqual([])
+    expect(ps('nmap -oX "$out.xml" 192.0.2.1')).toEqual([])
+    expect(ps('nmap -oX (Get-Date).xml 192.0.2.1')).toEqual([])
+    expect(ps('nmap -oX ~\\a.xml 192.0.2.1')).toEqual([])
+    expect(ps('nmap -oX D:a.xml 192.0.2.1')).toEqual([])
+    expect(ps('Set-Location C:\\x; nmap -oX a.xml 192.0.2.1')).toEqual([])
+    expect(ps('cd C:\\x; nmap -oX a.xml 192.0.2.1')).toEqual([])
+    expect(ps("nmap -oX 'a.xml 192.0.2.1")).toEqual([])
+  })
+
+  it('reads pwsh on Linux as PowerShell syntax with POSIX paths', () => {
+    expect(namedScanOutputs("nmap -oX './scans/web.xml' 192.0.2.1", '/home/op', 'pwsh'))
+      .toEqual([{ path: '/home/op/scans/web.xml', flavour: 'posix', flag: '-oX' }])
+  })
+
+  it('compares Windows paths without regard to case or separator', () => {
+    const [out] = namedScanOutputs('nmap -oX .\\Scans\\Web.xml 192.0.2.1', winCwd, 'powershell')
+    expect(sameFile(out, 'c:\\users\\OP\\acme\\scans\\web.xml')).toBe(true)
+    expect(sameFile(out, 'C:/Users/op/acme/Scans/Web.xml')).toBe(true)
+    expect(sameFile(out, 'C:\\Users\\op\\acme\\scans\\web2.xml')).toBe(false)
+    expect(sameFile(out, '/Users/op/acme/Scans/Web.xml')).toBe(false)
   })
 })
 
@@ -106,5 +178,12 @@ describe('saved scan preview and the commands naming the file', () => {
     expect(commandsNamingArtifact('a4')).toEqual([{ eventId: 'c1', flag: '-oA', command: 'nmap -sV -oA scans/web 192.0.2.10' }])
     // c4 names the file but is not in the row's list, so it is not offered.
     expect(commandsNamingArtifact('c1')).toEqual([])
+  })
+
+  it('names a PowerShell command for a file recorded with a Windows path', () => {
+    insert('w1', 'shell', 'command_end', { command: 'nmap -sV -oX .\\scans\\web.xml 192.0.2.10', cwd: 'C:\\Users\\op\\acme', shell: 'powershell' })
+    insert('w2', 'shell', 'command_end', { command: 'nmap -sV -oX scans/web.xml 192.0.2.10', cwd: '/mnt/c/Users/op/acme', shell: 'bash' })
+    attach('a5', nmap, 'C:\\Users\\op\\acme\\scans\\web.xml', ['w1', 'w2'])
+    expect(commandsNamingArtifact('a5')).toEqual([{ eventId: 'w1', flag: '-oX', command: 'nmap -sV -oX .\\scans\\web.xml 192.0.2.10' }])
   })
 })
