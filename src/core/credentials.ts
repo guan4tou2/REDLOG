@@ -108,7 +108,11 @@ function classOf(producer: string): SourceClass | null {
   if (colon < 0) return null
   const cls = producer.slice(0, colon)
   if (!(NAMED_CLASSES as readonly string[]).includes(cls)) return null
-  return NAME_RE.test(producer.slice(colon + 1)) ? cls as SourceClass : null
+  // A plugin or remote name may not be a single class's name or look like a
+  // remote's heartbeat name: heartbeats are told apart by name alone.
+  const name = producer.slice(colon + 1)
+  if (!NAME_RE.test(name) || (SINGLE_CLASSES as readonly string[]).includes(name) || name.startsWith('remote-')) return null
+  return cls as SourceClass
 }
 
 /** Where a source finds its credential. `plugin:x` is `plugin.x.cred`: a colon

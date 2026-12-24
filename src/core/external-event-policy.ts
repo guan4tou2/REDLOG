@@ -3,7 +3,7 @@
 
 import type { SourceClass } from './credentials'
 import { RESERVED_DATA_KEYS } from './ingest/stamp'
-import { exactKind } from './kinds/registry'
+import { exactKind, KINDS } from './kinds/registry'
 import { kindTagOf } from './kinds/tag'
 import type { KindTag } from './kinds/types'
 
@@ -91,16 +91,23 @@ export function appendRefusal(
   if (!isExternalEventAllowed(agentType, data)) return 'type'
   if (agentType === 'marker' && data.subtype === 'amended') return 'amendment'
   if (writer.class === 'operator' || writer.class === 'legacy') return null
-  // The heartbeat, the only `system` row the check above lets through: a source
-  // beats for itself only (`shell`, or `c2` for `plugin:c2`).
-  if (agentType === 'system') return data.producer === heartbeatName(writer.producer) ? null : 'scope'
+  // Past the check above, a type outside the list is the heartbeat, the one
+  // `system` row an outside producer may post: a source
+  // beats for itself only (heartbeatName).
+  if (!EXTERNAL_ALLOWED_AGENT_TYPES.has(agentType)) return data.producer === heartbeatName(writer.producer) ? null : 'scope'
   return mayWriteKind(writer, kindTagOf(agentType, data), agentType) ? null : 'scope'
 }
 
+/** The name a source's heartbeat carries: its class (`shell`), a plugin's id
+ *  (`c2` for `plugin:c2`, what pcap-capture already sends), or `remote-<name>`
+ *  for a remote host, so a remote name cannot pass for a plugin. */
 function heartbeatName(producer: string): string {
   const colon = producer.indexOf(':')
-  return colon < 0 ? producer : producer.slice(colon + 1)
+  if (colon < 0) return producer
+  return producer.startsWith('remote:') ? `remote-${producer.slice(colon + 1)}` : producer.slice(colon + 1)
 }
+
+const CORE_AGENT_TYPES: ReadonlySet<string> = new Set(KINDS.map((k) => k.id.slice(0, k.id.indexOf(':'))))
 
 /** May this source class write a row of this kind? The kind registry's
  *  `writers` decide; a plugin's credential carries its own list. */
@@ -111,8 +118,12 @@ export function mayWriteKind(writer: { class: SourceClass; kinds: readonly strin
     // Its manifest's `emits`, and of the core kinds only those the registry
     // lets a plugin write: `emits` cannot claim a shell command, a derived
     // row or an artifact copy.
+    // A subtype the registry does not list is the plugin's own only under an
+    // agent type the core does not use: `shell:x` is still a shell row.
     const emitted = !!writer.kinds && (writer.kinds.includes(tag) || writer.kinds.includes(`${agentType}:*`))
-    return emitted && (!def || (def.writers as readonly string[]).includes('plugin'))
+    if (!emitted) return false
+    if (def) return (def.writers as readonly string[]).includes('plugin')
+    return !CORE_AGENT_TYPES.has(agentType)
   }
   return !!def && (def.writers as readonly string[]).includes(writer.class)
 }

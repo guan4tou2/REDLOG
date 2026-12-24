@@ -75,7 +75,7 @@ describe('source credentials', () => {
     expect(() => creds.issueCredential({ producer: 'remote:jump1' })).toThrow(/project/)
     expect(() => creds.issueCredential({ producer: 'shell', kinds: ['shell:command_start'] })).toThrow()
     expect(() => creds.issueCredential({ producer: 'shell', project: 'p' })).toThrow()
-    for (const bad of ['plugin:', 'plugin:../x', 'remote:A', 'operator', 'shell:x', 'plugin:c2:x', 'Shell']) {
+    for (const bad of ['plugin:', 'plugin:../x', 'remote:A', 'operator', 'shell:x', 'plugin:c2:x', 'Shell', 'remote:shell', 'plugin:http-proxy', 'plugin:remote-x']) {
       expect(() => creds.issueCredential({ producer: bad, kinds: ['k:x'], project: 'p' }), bad).toThrow(/not a source name/)
     }
     const plugin = creds.issueCredential({ producer: 'plugin:c2', kinds: ['scanner:c2_checkin', 'scanner:c2_checkin'] })

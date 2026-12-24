@@ -146,8 +146,16 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     // test/api-entry-contract.test.ts reads them: a path literal after
     // `route ===`, or a `route.match(/…/)` whose regex is the row's pattern.
     const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8').replace(/\r\n/g, '\n')
-    const literal = [...source.matchAll(/\broute === '([^']+)'[^\n]*?req\.method === '([A-Z]+)'/g)].map((m) => `${m[2]} ${m[1]}`)
-    const regex = [...source.matchAll(/\broute\.match\(\/(.+?)\/\)\n\s*if \(\w+ && req\.method === '([A-Z]+)'\)/g)].map((m) => `${m[2]} ${m[1]}`)
+    // Each arm is exactly `route === P && req.method === M`, so no arm can take
+    // a request another row authorized; the event route and its seed door are
+    // the two spelled otherwise, and are pinned as they are.
+    const literal = [...source.matchAll(/if \(route === '([^']+)' && req\.method === '([A-Z]+)'\) \{/g)].map((m) => `${m[2]} ${m[1]}`)
+    const SEED = "const e2eSeed = testHooksEnabled && route === '/api/events/seed' && req.method === 'POST'"
+    const EVENTS = "if ((route === '/api/events' || e2eSeed) && req.method === 'POST') {"
+    expect(source.split(SEED).length - 1).toBe(1)
+    expect(source.split(EVENTS).length - 1).toBe(1)
+    literal.push('POST /api/events', 'POST /api/events/seed')
+    const regex = [...source.matchAll(/const (\w+) = route\.match\(\/(.+?)\/\)\n\s*if \(\1 && req\.method === '([A-Z]+)'\) \{/g)].map((m) => `${m[3]} ${m[2]}`)
     expect(literal.length).toBe((source.match(/\broute === /g) ?? []).length)
     expect(regex.length).toBe((source.match(/\broute\.match\(/g) ?? []).length)
     expect(source).not.toMatch(/\b(route|pathname)\.(startsWith|endsWith|includes|indexOf)\(|switch \(route\)|case '\/api/)
@@ -255,7 +263,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
       const row = await res.json()
       expect(Object.keys(row).sort(), s.producer).toEqual(['id', 'timestamp'])
       expect(events.queryEventById(row.id)?.operatorId, s.producer).toBe('op-primary')
-      const name = s.producer.split(':').pop()
+      const name = s.producer.startsWith('remote:') ? `remote-${s.producer.slice(7)}` : s.producer.split(':').pop()
       const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: name } })
       expect(beat.status, `${s.producer} heartbeat`).toBe(201)
       // It beats for itself only. `legacy` is today's token, copied into
@@ -309,6 +317,13 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect((await call('POST', '/api/events', value, { agent_type: 'file_transfer', data: { subtype: 'download', path: '/tmp/x' } })).status).toBe(403)
     expect((await call('POST', '/api/artifact', value, { path: '/etc/hosts' })).status).toBe(403)
     expect((await call('POST', '/api/events', value, { agent_type: 'scanner', data: { subtype: 'pcap_segment', path: '/tmp/seg.pcap' } })).status).toBe(201)
+    // A subtype the registry does not list is still a row of its agent type.
+    creds.issueCredential({ producer: 'plugin:sly', kinds: ['shell:', 'shell:*', 'marker:note', 'scanner:anything'] })
+    const sly = fs.readFileSync(creds.credentialFilePath('plugin:sly'), 'utf8').trim()
+    for (const body of [{ agent_type: 'shell', data: { command: 'sly' } }, { agent_type: 'shell', data: { subtype: 'whatever' } },
+      { agent_type: 'marker', data: { subtype: 'note', title: 'sly' } }, { agent_type: 'scanner', data: { subtype: 'anything' } }]) {
+      expect((await call('POST', '/api/events', sly, body)).status, JSON.stringify(body)).toBe(403)
+    }
   })
 
   it('the operator token passes authorize on every declared route, and seed only with test hooks on', () => {
@@ -330,7 +345,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     const other = fs.readFileSync(creds.credentialFilePath('remote:elsewhere'), 'utf8').trim()
     const res = await call('POST', '/api/events', other, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } })
     expect(res.status).toBe(403)
-    const beat = await call('POST', '/api/events', other, { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'elsewhere' } })
+    const beat = await call('POST', '/api/events', other, { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'remote-elsewhere' } })
     expect(beat.status).toBe(403)
     expect((await call('GET', '/api/whoami', other)).status).toBe(200)
   })

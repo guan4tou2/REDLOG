@@ -340,8 +340,10 @@ function authenticate(req: http.IncomingMessage): Principal | null {
   if (!token) return null
   if (looksLikeSourceBearer(token)) {
     const verdict = verifyBearer(token)
-    return verdict.ok ? { kind: 'source', credential: verdict.credential } : null
+    if (verdict.ok) return { kind: 'source', credential: verdict.credential }
   }
+  // Also for a value of a source's shape that did not verify: an operator token
+  // is whatever its file holds, and one that happens to start `rlc1.` still works.
   const operator = resolveOperatorByToken(token)
   return operator ? { kind: 'operator', operator } : null
 }
@@ -697,7 +699,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // A command that hit a target the scope explicitly excludes: the shell
       // hook says so at the next prompt. The key comes first (the hook matches
       // that prefix) and only a host-like value is offered; it is not stored.
-      if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)) {
+      // Not to a remote host: it would learn the scope's exclusions host by host.
+      if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)
+        && !(principal.kind === 'source' && principal.credential.class === 'remote')) {
         json(res, 201, { scope_excluded: result.scopeExcluded, ...writtenRow(principal, result.event) })
         return
       }

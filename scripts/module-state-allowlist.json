@@ -46,6 +46,10 @@
       "class": "app",
       "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
     },
+    "src/core/external-event-policy.ts#CORE_AGENT_TYPES": {
+      "class": "constant",
+      "reason": "Derived from the kind registry at load; nothing mutates it afterwards."
+    },
     "src/core/kinds/intervals.ts#INTERVALS": {
       "class": "constant",
       "reason": "Read-only Spec 072 interval declarations, shared across projects."
