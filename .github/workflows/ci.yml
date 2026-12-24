@@ -16,6 +16,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    # A PR that changes only prose (*.md, docs/, changelog.d/) runs the unit
+    # suite on ubuntu alone and no e2e. The suite still runs because about 20
+    # tests read Markdown (the spec index, the changelog fold, DESIGN.md, the
+    # agent rules); no OS-specific path and no e2e spec reads a document.
+    # Anything else, and every push to main, runs the whole matrix.
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      unit: ${{ steps.diff.outputs.unit }}
+      skips: ${{ steps.diff.outputs.skips }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR's merge commit and its first parent, the base it merged into.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ] && ! git diff --name-only HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^changelog\.d/)'; then
+            code=false
+          fi
+          ubuntu='{ "os": "ubuntu-latest", "shard": 1, "shards": 2 }, { "os": "ubuntu-latest", "shard": 2, "shards": 2 }'
+          others='{ "os": "windows-latest", "shard": 1, "shards": 2 }, { "os": "windows-latest", "shard": 2, "shards": 2 }, { "os": "macos-latest", "shard": 1, "shards": 3 }, { "os": "macos-latest", "shard": 2, "shards": 3 }, { "os": "macos-latest", "shard": 3, "shards": 3 }'
+          ubuntuSkips='{ "os": "ubuntu-latest", "platform": "linux" }'
+          otherSkips='{ "os": "windows-latest", "platform": "win32" }, { "os": "macos-latest", "platform": "darwin" }'
+          if [ "$code" = true ]; then
+            unit="{ \"include\": [ $ubuntu, $others ] }"; skips="{ \"include\": [ $ubuntuSkips, $otherSkips ] }"
+          else
+            unit="{ \"include\": [ $ubuntu ] }"; skips="{ \"include\": [ $ubuntuSkips ] }"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "unit=$unit" >> "$GITHUB_OUTPUT"
+          echo "skips=$skips" >> "$GITHUB_OUTPUT"
+          echo "code=$code"; echo "$unit"
+
   unit:
     # Test every supported desktop OS before tagging. macOS PTYs flush queued
     # output at the final slave close while Linux retains it; a Linux-only
@@ -27,17 +68,12 @@ jobs:
     # slowest leg set the time every PR waited. The skip accounting needs the
     # whole run, so it moved to unit-skips below, which reads every shard.
     name: unit (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    needs: changes
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, shards: 2 }
-          - { os: ubuntu-latest, shard: 2, shards: 2 }
-          - { os: windows-latest, shard: 1, shards: 2 }
-          - { os: windows-latest, shard: 2, shards: 2 }
-          - { os: macos-latest, shard: 1, shards: 3 }
-          - { os: macos-latest, shard: 2, shards: 3 }
-          - { os: macos-latest, shard: 3, shards: 3 }
+      # The legs are listed in the changes job: ubuntu 2 shards, windows 2,
+      # macos 3; a prose-only PR gets the ubuntu ones.
+      matrix: ${{ fromJSON(needs.changes.outputs.unit) }}
     runs-on: ${{ matrix.os }}
     env:
       # test/helpers/requires.ts: a capability test/capabilities.json marks
@@ -196,15 +232,11 @@ jobs:
     # test/capabilities.json. It runs when Vitest failed too, since a failing
     # test must not hide a test that stopped running. A shard whose report is
     # missing (it was cancelled, or Vitest never ran) fails this job.
-    needs: unit
-    if: ${{ !cancelled() }}
+    needs: [changes, unit]
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, platform: linux }
-          - { os: windows-latest, platform: win32 }
-          - { os: macos-latest, platform: darwin }
+      matrix: ${{ fromJSON(needs.changes.outputs.skips) }}
     name: unit skips (${{ matrix.os }})
     runs-on: ubuntu-latest
     env:
@@ -237,6 +269,8 @@ jobs:
     # worker (`workers: 1` — one Electron at a time), so ~7 minutes of specs
     # ran end to end; separate runners need no change to that.
     name: e2e (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

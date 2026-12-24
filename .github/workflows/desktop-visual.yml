@@ -1,6 +1,17 @@
 name: Desktop control review
 
-on: pull_request
+# Renders the shared controls (visual/preview.tsx) from the renderer and core
+# sources, so a PR that touches neither has nothing new to show.
+on:
+  pull_request:
+    paths:
+      - 'src/renderer/**'
+      - 'src/core/**'
+      - 'visual/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.nvmrc'
+      - '.github/workflows/desktop-visual.yml'
 
 permissions:
   contents: read
