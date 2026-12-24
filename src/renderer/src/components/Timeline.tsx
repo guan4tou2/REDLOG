@@ -1,6 +1,5 @@
 import { useTimelineLive } from '../hooks/useTimelineLive'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
-import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
 import { useTimelinePages } from '../hooks/useTimelinePages'
@@ -47,6 +46,7 @@ import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
 import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
+import { TimelineMarker } from './timeline/TimelineMarker'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
@@ -70,8 +70,8 @@ import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
-  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS, COUNT_BADGE,
-  type PluginEventType, type DotShape, IO_MARK_COLOR,
+  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS,
+  type PluginEventType, type DotShape,
   displayTs, toLane,
   ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
   subagentIndentPx
@@ -2289,7 +2289,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                   // Two lone dots may still overlap: the later (or the
                   // selected, z 10) wins, as before.
                   const hit = Math.max(MARK_HIT_PX, dot + 8)
-                  const hitW = c.hitW
                   // v0.6.89.5: filter dimming. Focus-chain and filter query
                   // are mutually exclusive (enforced by the effects above), so
                   // at most one branch fires. A cluster is "active" (not
@@ -2346,132 +2345,20 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                   // holds.
                   const typeName = [...new Set(c.events.map((e) => laneLabels[toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)]))].join('、')
                   return (
-                    <button
-                      key={c.key}
-                      type="button"
-                      data-timeline-event
-                      tabIndex={isTabStop ? 0 : -1}
-                      aria-label={`${single
+                    <TimelineMarker
+                      key={c.key} c={c} single={single} selected={sel} tabStop={isTabStop} dimmed={dimmed}
+                      label={`${single
                         ? `${formatTime(evt.timestamp, { seconds: true })} ${typeName} · ${titleOf(evt)}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}`
                         : `${t('timeline.events', { count: c.events.length })} · ${typeName}`}${single && deliveryExcludedIds.has(evt.id) ? ` · ${t('timeline.doNotExportActive')}` : ''}${notMatching ? ` · ${t('timeline.notMatching')}` : ''}`}
-                      aria-disabled={dimmed || undefined}
-                      aria-pressed={sel || undefined}
-                      className="absolute cursor-pointer flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 rounded"
-                      style={{
-                        left: c.x - hitW / 2 + indent,
-                        top: c.y - hit / 2,
-                        width: hitW,
-                        height: hit,
-                        // A dot may sit over a badge's padding (never its
-                        // number) and is drawn above it, shape intact.
-                        zIndex: sel ? 10 : single ? 3 : 2,
-                        opacity: dimmed ? 0.15 : 1,
-                        // v0.11.4 (AUDIT V10): a filtered-out dot was still
-                        // clickable — it only lost opacity, keeping its full
-                        // hit box. Clicking "nothing" and getting a detail
-                        // panel for an event the filter had just excluded read
-                        // as the filter being broken.
-                        pointerEvents: dimmed ? 'none' : undefined,
-                        transition: 'opacity 120ms ease'
-                      }}
                       title={single
                         ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
                         : `${c.events.length} ${t('timeline.title')} · ${formatTime(c.events[0].timestamp, { seconds: true })} · ${typeName}`}
-                      onMouseEnter={() => { if (single) hoveredEventRef.current = evt }}
-                      onMouseLeave={() => { if (single && hoveredEventRef.current === evt) hoveredEventRef.current = null }}
-                      onClick={(e) => {
-                        // The tail of a pan, not a click on this dot. A
-                        // keyboard Enter/Space activation never pans, so it
-                        // never hits this.
-                        if (didPan.current) return
-                        if (!single) { setCluster({ x: c.x, y: c.y, events: c.events }); return }
-                        pickEvent(evt, e.detail)
-                      }}
-                      onDoubleClick={() => { if (single && !didPan.current) openEventBody(evt, 'dblclick') }}
-                      onKeyDown={(e) => {
-                        // Enter opens (or closes) the body on this dot; the
-                        // native click it would also fire is not wanted.
-                        if (e.key !== 'Enter' || !single || e.metaKey || e.ctrlKey || e.altKey) return
-                        e.preventDefault()
-                        e.stopPropagation()
-                        openEventBody(evt, 'key')
-                      }}
-                    >
-                      <div
-                        data-timeline-mark
-                        className={dimmed ? 'shrink-0 flex items-center justify-center' : 'shrink-0 flex items-center justify-center transition-transform hover:scale-125'}
-                        style={{
-                          width: c.w, height: dot,
-                          // diamond = a square turned 45°; ring = hollow.
-                          borderRadius: !single ? 5 : marks.shape === 'diamond' ? 2 : '50%',
-                          backgroundColor: marks.shape === 'ring' ? 'transparent' : single ? LANE_COLORS[c.lane] : COUNT_BADGE.fill,
-                          border: marks.shape === 'ring'
-                            ? `2.5px solid ${LANE_COLORS[c.lane]}`
-                            : single ? undefined : '1px solid rgba(0,0,0,0.45)',
-                          // §6: 2px brand-red outer ring, dot at 1.3×. The ring
-                          // used to take the lane's colour, which since the
-                          // lanes went neutral would have made a keyboard move
-                          // almost invisible — the one thing it must not be.
-                          transform: sel
-                            ? `${marks.shape === 'diamond' ? 'rotate(45deg) ' : ''}scale(1.3)`
-                            : marks.shape === 'diamond' ? 'rotate(45deg)' : undefined,
-                          boxShadow: sel
-                            ? `0 0 0 2px #121214, 0 0 0 4px #d75f63, 0 0 12px #d75f6360`
-                            : inChain
-                              ? `0 0 0 1.5px ${chainRingColor}, 0 0 8px ${chainRingColor}80`
-                              : `0 0 6px ${LANE_COLORS[c.lane]}40`
-                        }}
-                      >
-                        {!single && <span data-testid="timeline-count" style={{ fontSize: COUNT_BADGE.fontPx, fontWeight: 800, color: COUNT_BADGE.text, lineHeight: 1, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.events.length}</span>}
-                      </div>
-                      {/* v0.9.6 (T3): I/O texture on single shell command_end
-                          dots. A 3px notch = output exists on disk; amber =
-                          nothing was captured (distinct from "printed
-                          nothing", which gets no notch at all). Clusters are
-                          skipped — the popup lists members individually. */}
-                      {single && (() => {
-                        const m = ioMark(evt)
-                        if (!m.io && !m.fail) return null
-                        return (
-                          <>
-                            {m.fail && (
-                              <span
-                                style={{
-                                  position: 'absolute', width: dot + 5, height: dot + 5,
-                                  borderRadius: '50%', border: '1.5px solid var(--color-redlog-warn)',
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                            )}
-                            {m.io && (
-                              <span
-                                style={{
-                                  position: 'absolute',
-                                  left: hitW / 2 + dot / 2 - 3, top: hit / 2 + dot / 2 - 3,
-                                  width: 3, height: 3, borderRadius: '50%',
-                                  background: IO_MARK_COLOR[m.io],
-                                  pointerEvents: 'none'
-                                }}
-                              />
-                            )}
-                          </>
-                        )
-                      })()}
-                      {single && deliveryExcludedIds.has(evt.id) && <span className="absolute -bottom-1 -right-1 pointer-events-none">
-                        <DeliveryExcludedIcon testId="timeline-delivery-excluded" />
-                      </span>}
-                      {/* Feature 3: single-badge bubble at top-right. Only the
-                          first badge shows here to keep the dot readable; the
-                          rest surface in the tooltip and in the detail panel. */}
-                      {single && badges && badges.length > 0 && (
-                        <span
-                          className="absolute -top-0.5 -right-0.5 rounded-full bg-redlog-bg/95 border border-redlog-warn/60 text-xs leading-none flex items-center justify-center pointer-events-none"
-                          style={{ width: 12, height: 12 }}
-                        >
-                          {badges[0].icon}
-                        </span>
-                      )}
-                    </button>
+                      hit={hit} dot={dot} marks={marks} indent={indent} inChain={!!inChain} chainRingColor={chainRingColor}
+                      excluded={single && deliveryExcludedIds.has(evt.id)} badge={single ? badges?.[0]?.icon : undefined}
+                      hoveredRef={hoveredEventRef} didPan={didPan}
+                      onOpenCluster={() => setCluster({ x: c.x, y: c.y, events: c.events })}
+                      onPick={pickEvent} onOpen={openEventBody}
+                    />
                   )
                 })}
                 {/* Spec 078: interactive command intervals on terminal rows. */}

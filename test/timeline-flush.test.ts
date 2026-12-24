@@ -66,8 +66,12 @@ describe('session band labels (V11)', () => {
   })
 
   it('offsets the label by its row and hides it on a band too narrow to hold it', () => {
-    expect(SRC).toMatch(/top: b\.row \* 12/)
-    expect(SRC, 'a 60px label bleeding out of a 4px band is worse than none')
+    // The bands are drawn by TimelineTrackBackdrop (#179).
+    const BACKDROP = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'renderer', 'src', 'components', 'timeline', 'TimelineTrackBackdrop.tsx'), 'utf-8'
+    )
+    expect(BACKDROP).toMatch(/top: b\.row \* 12/)
+    expect(BACKDROP, 'a 60px label bleeding out of a 4px band is worse than none')
       .toMatch(/\{w >= 34 && \(/)
   })
 })
