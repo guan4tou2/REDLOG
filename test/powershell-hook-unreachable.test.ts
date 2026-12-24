@@ -138,11 +138,25 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
   }, 120_000)
 
   // TEMP DEBUG #196: sample the drop timing several times without asserting.
-  it.each([1, 2, 3, 4, 5, 6])('DEBUG-196 drop sample %i', async () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('DEBUG-196 drop sample under CPU load %i', async () => {
     listener = await droppingPort()
     fs.writeFileSync(portFile, String(listener.port))
-    await runShell(ps, home, ['Write-Output one', 'Write-Output two'])
-    console.log(`[DEBUG-196] ${ps} attempts=${listener.attempts()}`)
+    const burners = Array.from({ length: os.cpus().length * 3 }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }))
+    try {
+      await new Promise((r) => setTimeout(r, 300))
+      await runShell(ps, home, ['Write-Output one', 'Write-Output two'])
+    } finally { for (const b of burners) b.kill() }
+    console.log(`[DEBUG-196] ${ps} cpus=${os.cpus().length} attempts=${listener.attempts()}`)
+  }, 120_000)
+  it.each([1, 2, 3])('DEBUG-196 dead port under CPU load %i', async () => {
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const burners = Array.from({ length: os.cpus().length * 3 }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }))
+    try {
+      await new Promise((r) => setTimeout(r, 300))
+      await runShell(ps, home, ['Write-Output one', 'Write-Output two', 'Write-Output three'])
+    } finally { for (const b of burners) b.kill() }
+    console.log(`[DEBUG-196] ${ps} dead attempts=${listener.attempts()}`)
   }, 120_000)
 
   it('keeps asking a RedLog that answers, even with an error', async () => {

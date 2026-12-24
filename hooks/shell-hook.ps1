@@ -293,6 +293,22 @@ $script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
+# The far end took the connection and then reset or aborted it: something is
+# listening on the port, so this is not the stale port above, however long the
+# attempt took. The first request of a shell loads the web stack, and on a busy
+# machine that alone can pass the threshold (#196).
+function _RedLogPeerDropped {
+    param($Exception)
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.Net.Sockets.SocketException] -and
+            ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionReset -or
+             $e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionAborted)) { return $true }
+        $e = $e.InnerException
+    }
+    $false
+}
+
 function _RedLogPortStamp {
     try {
         $f = Get-Item -LiteralPath $script:_RedLogPortFile -ErrorAction Stop
@@ -439,8 +455,9 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
-        if ($env:REDLOG_DEBUG_TIMING) { Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} pre={1} total={2} answered={3} ex={4} inner={5}" -f $Subtype, $script:_RedLogDbgPre, $asked.ElapsedMilliseconds, $answered, $_.Exception.GetType().FullName, $(if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().FullName + ': ' + $_.Exception.InnerException.Message } else { $_.Exception.Message })) }
-        if ($answered -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
+        $dropped = _RedLogPeerDropped $_.Exception
+        if ($env:REDLOG_DEBUG_TIMING) { $chain = @(); $e = $_.Exception; while ($e) { $c = $e.GetType().Name; if ($e -is [System.Net.Sockets.SocketException]) { $c += "($($e.SocketErrorCode))" }; if ($e -is [System.Net.WebException]) { $c += "($($e.Status))" }; $chain += $c; $e = $e.InnerException }; Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} pre={1} total={2} answered={3} dropped={4} oldRuleRemembers={5} chain={6}" -f $Subtype, $script:_RedLogDbgPre, $asked.ElapsedMilliseconds, $answered, $dropped, (-not $answered -and $asked.ElapsedMilliseconds -ge $script:_RedLogSlowFailureMs), ($chain -join ' > ')) }
+        if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
             $script:_RedLogDeadPort  = $stamp
