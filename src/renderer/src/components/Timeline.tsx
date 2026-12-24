@@ -37,6 +37,7 @@ import { useFocusArrival } from '../hooks/useFocusArrival'
 import { useTimelineRows } from '../hooks/useTimelineRows'
 import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { useLaneRows } from '../hooks/useLaneRows'
+import { useParsedQuery } from '../hooks/useParsedQuery'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -64,7 +65,6 @@ import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import { parseQuery } from '../../../core/query/contract'
 import type { AmendableValues } from '../lib/markerFold'
 import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
@@ -639,17 +639,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // which drawn rows match. Nothing typed here removes a row: the rest stay
   // drawn, dimmed, so a match keeps its context (FR-004). Debounced so a held
   // key or a fast typist does not query per character.
-  const [filterQueryDebounced, setFilterQueryDebounced] = useState(filterQuery)
-  useEffect(() => {
-    const id = window.setTimeout(() => setFilterQueryDebounced(filterQuery), 120)
-    return () => window.clearTimeout(id)
-  }, [filterQuery])
-  const parseOutcome = useMemo(
-    () => (filterQueryDebounced.trim() ? parseQuery(filterQueryDebounced) : null),
-    [filterQueryDebounced]
-  )
-  const parsedQuery = parseOutcome?.ok ? parseOutcome.parsed : null
-  const queryKey = parsedQuery ? `${JSON.stringify(parsedQuery)}|${filterKey}` : null
+  const { parseOutcome, parsedQuery, queryKey } = useParsedQuery(filterQuery, filterKey)
 
   // Which loaded rows the query matches, checked by id and cached per query
   // and filter, so each new page or live row is asked about once
