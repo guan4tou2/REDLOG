@@ -27,7 +27,9 @@ export type TargetBasis = 'explicit' | 'operator-selected' | 'extracted' | 'comm
 export type TargetRelation =
   | { relation: 'in-scope'; target: string; basis: TargetBasis; matchedBy: string }
   | { relation: 'out-of-scope'; target: string; basis: TargetBasis; excludedBy?: string }
-  | { relation: 'unconfirmed'; target: string; basis: TargetBasis; why: 'no-scope' | 'name-address-unconfirmed' }
+  // `scope-then-unknown`: delivering by the scope at the time (FR-118), the
+  // scope then cannot be told (`scope-history.ts`).
+  | { relation: 'unconfirmed'; target: string; basis: TargetBasis; why: 'no-scope' | 'name-address-unconfirmed' | 'scope-then-unknown' }
   | { relation: 'conflict'; name: string; address: string; basis: TargetBasis }
   | { relation: 'no-target'; why: 'none' | 'not-understood' }
 

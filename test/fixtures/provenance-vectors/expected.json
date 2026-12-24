@@ -79,18 +79,18 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000037",
-        "hash": "171ff667fa13b042f050a41616537e2681c1ea3509af807b04e910f8b4c5cb02",
-        "sha256": "217f6b6049cb9c8c13a41c54b60b992f5e60d129ccc55fc556acce3a1ee08660"
+        "hash": "047d45ca3b73fb774ea9eefb92d4b2c93bf658151d41dc4434511cae96641962",
+        "sha256": "53e1a38c0b63294bcb46c43575ad5ae197432d2cdbc5cf6d74f4e7ee9a08fa58"
       },
       {
         "id": "00000000-0000-4000-8000-000000000039",
-        "hash": "717ba90e8fd287f0459c24442b05ba1126a4d692479a1d045373ab5ad6b441f1",
-        "sha256": "d66440ad0d24a085316e4423856d45a7e90223a4bb61b5e83d20df0854b4466c"
+        "hash": "d1de11b75be236015281c4c196dad9ba06174e435ec01b7bff924a52542f94a0",
+        "sha256": "2f9626ff62e2ad24acb4d14221d4b6529161958ffe8e503296a09745505d3801"
       },
       {
         "id": "00000000-0000-4000-8000-000000000042",
-        "hash": "f9d208c05dd05f468a6f80178a44fb3f4e70060bc2642a772fb6cc2f595c9719",
-        "sha256": "c5cfa0e06c63b0442e7751c817ff6280f8caf212184784696958afd8d1ca756e"
+        "hash": "261c317181aa700a49ce8c72a93e858f163f9708ae992b80dd586f0bb9cbe19f",
+        "sha256": "9e597b55342ae91ab3541cd220f79fd93cf8ecaa678c722bad55996b356e5fd9"
       }
     ],
     "events_logged": [
@@ -101,7 +101,7 @@
       }
     ]
   },
-  "rowsSha256": "7a8e8fce79af5634e1fa7adacbf03f86b1848649b6cdc6f798a1140c1f94389b",
+  "rowsSha256": "9ca8f6b94433ceb82a0f7f7a39d2e1a1bd595d123320556e6b26cc46194455d1",
   "stamps": {
     "events": [
       {
@@ -356,7 +356,7 @@
     "walked": 18,
     "brokenAtEventId": null,
     "brokenReason": null,
-    "currentHead": "1a6e9cdd992b1be2576975047327cb174770204a79c16ddf09272b5e582467fc",
+    "currentHead": "375c945ab9d19de03bd7e2061bb817fb29a7a9cf2360e752f863f11cbfe72563",
     "anchorMatchesWalkedHead": false,
     "clockAnomalies": [],
     "signedCount": 18,

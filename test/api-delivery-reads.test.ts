@@ -415,6 +415,19 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(reply.raw.toString()).not.toContain(saltValue)
   })
 
+  it('GET /api/export/har?scope_basis=at-event seals a record that says so; current is the default; another value is a 400 (FR-118)', async () => {
+    const lastSeal = (): Record<string, any> => seals().at(-1)!
+    expect((await call('GET', '/api/export/har')).status).toBe(200)
+    expect(lastSeal().delivery.basis.scopeBasis).toBe('current')
+    expect((await call('GET', '/api/export/har?scope_basis=at-event')).status).toBe(200)
+    expect(lastSeal().delivery.basis.scopeBasis).toBe('at-event')
+    const before = seals().length
+    const bad = await call('GET', '/api/export/har?scope_basis=then')
+    expect(bad.status).toBe(400)
+    expect(bad.json()).toEqual({ error: 'scope_basis must be current or at-event' })
+    expect(seals()).toHaveLength(before)
+  })
+
   it('a read names the scope version the HAR export put on the chain, and writes none itself (FR-116)', async () => {
     await call('GET', '/api/export/har')
     const versions = configChanged().filter((row) => row.data.changed?.['scope.effective'])

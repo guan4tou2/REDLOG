@@ -82,6 +82,10 @@ version up. It is `null` when the project's scope on disk is not the last
 version on the chain (no version yet, or `config.yaml` or the scope file was
 edited since); the read still answers.
 
+`basis.scopeBasis` says which scope the rows were judged by: `current` (the
+project's scope now) or `at-event` (each row's scope at the time it happened).
+A read is always `current`. The two exports take `scope_basis` (below).
+
 A read writes nothing to the chain. Each of the two exports writes one chained
 `system:export_sealed` row whose `delivery` is the same record with an export
 id, the format and `destination: "api"` (see `docs/audit-trail.md`). Before it
@@ -354,13 +358,25 @@ Download `.ots` proof file.
 
 #### `POST /api/export/bundle`
 
-Produce a signed project bundle in `<projectDir>/exports/`. Send no body or
-an empty JSON object. Body fields and query parameters return `400`, with the
-unsupported names in the error. This route has no time or target filters.
+Produce a signed project bundle in `<projectDir>/exports/`. Send no body, an
+empty JSON object, or `{ "scope_basis": "current" | "at-event" }`. Other body
+fields and any query parameter return `400`, with the unsupported names in the
+error. This route has no time or target filters.
+
+`scope_basis` (Spec 077 FR-118) chooses the scope each row is judged by.
+`current`, the default, is the project's scope now. `at-event` is the scope in
+force when the row happened, replayed from the chain's scope versions: a row
+that was in scope then is delivered, a row that was out of scope then is
+withheld as out of scope, and a row whose scope then cannot be told is asked
+about (withheld as unanswered). Rows recorded before the project's first scope
+version are in that last group. The seal's `delivery.basis.scopeBasis` says
+which was used. Any other value returns `400 { error: "scope_basis must be
+current or at-event" }`.
 
 The bundle holds the rows the delivery lets leave (see "What the API hands
 out"). Its seal carries `delivery` with `destination: "api"`.
-`redlog-cli export bundle` calls this route.
+`redlog-cli export bundle` calls this route; `--scope-basis at-event` sends
+`scope_basis`.
 
 Appends a chained `system.logged_tier_digest` event (when the logged tier has
 rows and a primary operator exists) and bundles both tiers as they stood at
@@ -373,7 +389,8 @@ Requests are handled one at a time; a second waits for the first.
 
 #### `GET /api/export/har`
 
-**Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000).
+**Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000),
+`scope_basis` (`current`, the default, or `at-event`; as for the bundle above).
 
 Returns a HAR attachment of the scanner rows the delivery lets leave. Before
 the HAR is sent, RedLog writes one chained `system:export_sealed` row whose

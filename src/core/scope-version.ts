@@ -120,10 +120,10 @@ function lastScopeVersion(maxRowId = Number.MAX_SAFE_INTEGER): ScopeVersionRow |
   return null
 }
 
-/** Every scope version on the chain, oldest first (FR-117's replay reads them
- *  in this order). Read only. */
-export function readScopeVersions(): ScopeVersionRow[] {
-  const rows = getDB().prepare(CONFIG_CHANGED_SQL).iterate(Number.MAX_SAFE_INTEGER) as IterableIterator<{ id: string; timestamp: number; data: string }>
+/** Every scope version on the chain at or before `maxRowId` (all of them when
+ *  omitted), oldest first (FR-117's replay reads them in this order). Read only. */
+export function readScopeVersions(maxRowId = Number.MAX_SAFE_INTEGER): ScopeVersionRow[] {
+  const rows = getDB().prepare(CONFIG_CHANGED_SQL).iterate(maxRowId) as IterableIterator<{ id: string; timestamp: number; data: string }>
   const versions: ScopeVersionRow[] = []
   for (const row of rows) {
     const version = versionOf(row)

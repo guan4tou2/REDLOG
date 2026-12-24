@@ -44,7 +44,7 @@ const summary = (over: Partial<DeliverySummary> = {}): DeliverySummary => ({
   ...over
 })
 
-const loaded = (over: Partial<{ chainHead: ChainHead | null; includeOutOfScope: boolean }> = {}) => ({
+const loaded = (over: Partial<{ chainHead: ChainHead | null; includeOutOfScope: boolean; scopeBasis: 'current' | 'at-event' }> = {}) => ({
   chainHead: HEAD,
   includeOutOfScope: false,
   ...over
@@ -110,12 +110,17 @@ describe('`recordDelivery`: the basis is the state the delivery was worked out f
     expect(recordDelivery(loaded({ includeOutOfScope: true }), summary()).basis.includeOutOfScope).toBe(true)
   })
 
-  it('is exactly three keys: the rest of FR-113’s basis is not computable yet', () => {
-    // `policyVersion`, `rulesDigest`, `mappingsDigest` and `scopeBasis` are left
-    // out rather than set to 0 or '': a field that is always zero reads as a
-    // measurement (S23 item 5). This case is what stops one being added early.
+  it('carries the scope basis: current unless the request asks for the scope at the time (FR-118)', () => {
+    expect(recordDelivery(loaded(), summary()).basis.scopeBasis).toBe('current')
+    expect(recordDelivery(loaded({ scopeBasis: 'at-event' }), summary()).basis.scopeBasis).toBe('at-event')
+  })
+
+  it('is exactly four keys: the rest of FR-113’s basis is not computable yet', () => {
+    // `policyVersion`, `rulesDigest` and `mappingsDigest` are left out rather
+    // than set to 0 or '': a field that is always zero reads as a measurement
+    // (S23 item 5). This case is what stops one being added early.
     expect(Object.keys(recordDelivery(loaded(), summary()).basis).sort()).toEqual([
-      'chainHead', 'includeOutOfScope', 'scopeVersion'
+      'chainHead', 'includeOutOfScope', 'scopeBasis', 'scopeVersion'
     ])
   })
 })

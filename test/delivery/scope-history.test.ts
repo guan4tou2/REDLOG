@@ -19,8 +19,7 @@
 // the same core calls, because main/index.ts imports Electron. The clock is
 // faked (Date only), so the times are the example's.
 //
-// The cell that needs delivery by the scope at the time (`scopeBasis`, T103) is
-// `it.fails` and names the task that turns it.
+// Delivery by the scope at the time (`scopeBasis`) is T103's.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -184,7 +183,7 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       expect(direct.scopeVersion).toEqual({ id: saved.id, scopeHash: saved.to.hash })
     })
 
-    it.fails('T103: delivered by the scope at the time (scopeBasis at-event), it is withheld as out of scope', async () => {
+    it('delivered by the scope at the time (scopeBasis at-event), it is withheld as out of scope', async () => {
       const { deliver } = await import('../../src/core/delivery/deliver')
       const { loadDeliveryRequest } = await import('../../src/core/delivery/load')
       const { takeExportSnapshot } = await import('../../src/core/export-plan')
@@ -192,7 +191,7 @@ sqlite.describe('scope versions and the scope at the time of an event (Spec 077 
       const loaded = loadDeliveryRequest({
         rows: [row], basis: takeExportSnapshot(), scope: exportScopePolicy(C.snapshotScope(C.loadConfig(dir))),
         includeOutOfScope: false, scopeBasis: 'at-event'
-      } as never)
+      })
       const stub = [...deliver(loaded)].find((item) => item.kind === 'stub' && item.id === row.id)
       expect(stub).toMatchObject({ withheld: 'out-of-scope' })
     })

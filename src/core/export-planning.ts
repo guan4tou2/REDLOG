@@ -1,7 +1,7 @@
 import type { ProjectMeta } from './project-manager'
 import { loadConfig, snapshotScope, type RedLogConfig } from './config'
 import { exportScopePolicy } from './export-config'
-import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type WithheldReason } from './delivery/deliver'
+import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type ScopeBasis, type WithheldReason } from './delivery/deliver'
 import { previewApprovedHar } from './har-export-stream'
 import { observeFileRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
 import { fileDeliveryMask } from './delivery/file-mask'
@@ -62,10 +62,11 @@ export function deliverySelection(
  *  was loaded at (the seal's `basis`).
  *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
  *  own walk of the rows. */
-export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
-  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']; scopeVersion: Loaded['scopeVersion']
+export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot'], scopeBasis: ScopeBasis = 'current'): {
+  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary
+  chainHead: Loaded['chainHead']; scopeVersion: Loaded['scopeVersion']; scopeBasis: ScopeBasis
 } {
-  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
+  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false, scopeBasis })
   const ids = new Set<string>()
   // The chained rows `deliver` withheld, with why: a v5 bundle writes a stub
   // at each of their chain positions (FR-042). Ids and a reason code only.
@@ -77,7 +78,7 @@ export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: Exp
     else if (item.kind === 'summary') summary = item
   }
   if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
-  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead, scopeVersion: loaded.scopeVersion }
+  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead, scopeVersion: loaded.scopeVersion, scopeBasis }
 }
 
 /** Why `deliver` withholds the row `id` of `loaded`'s snapshot, or null when it
