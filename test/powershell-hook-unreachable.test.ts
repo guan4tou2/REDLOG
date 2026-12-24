@@ -29,9 +29,9 @@ const shells = pwsh.ok
 
 type Spooled = { subtype: string; command: string }
 
-async function runShell(exe: string, home: string, commands: string[]): Promise<Spooled[]> {
-  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `. '${HOOK}'`], {
-    env: { ...process.env, USERPROFILE: home, HOME: home, REDLOG_DEBUG_TIMING: path.join(home, 'timing.log') },
+async function runShell(exe: string, home: string, commands: string[], after = ''): Promise<Spooled[]> {
+  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `. '${HOOK}'${after}`], {
+    env: { ...process.env, USERPROFILE: home, HOME: home },
     stdio: ['pipe', 'pipe', 'pipe']
   })
   child.stdout.on('data', () => undefined)
@@ -40,8 +40,6 @@ async function runShell(exe: string, home: string, commands: string[]): Promise<
   for (const c of commands) child.stdin.write(`${c}\n`)
   child.stdin.end()
   await closed
-  const tlog = path.join(home, 'timing.log')
-  console.log(`[DEBUG-196] ${exe} ${commands.length} cmds:\n` + (fs.existsSync(tlog) ? fs.readFileSync(tlog, 'utf8') : '(no timing)'))
   const pending = path.join(home, '.redlog', 'pending')
   if (!fs.existsSync(pending)) return []
   return fs.readdirSync(pending).filter((f) => f.endsWith('.json')).sort()
@@ -137,26 +135,26 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(commandsOf(events, 'command_end')).toHaveLength(2)
   }, 120_000)
 
-  // TEMP DEBUG #196: sample the drop timing several times without asserting.
-  it.each([1, 2, 3, 4, 5, 6, 7, 8])('DEBUG-196 drop sample under CPU load %i', async () => {
+  it('keeps asking when the failure was a reset, however long it took (#196)', async () => {
+    // On a loaded runner the first request of a shell took up to 1.3 s before
+    // its reset came back, only because the web stack was loading. With no
+    // threshold at all every failure is slow, so this is that case every time.
     listener = await droppingPort()
     fs.writeFileSync(portFile, String(listener.port))
-    const burners = Array.from({ length: os.cpus().length * 3 }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }))
-    try {
-      await new Promise((r) => setTimeout(r, 300))
-      await runShell(ps, home, ['Write-Output one', 'Write-Output two'])
-    } finally { for (const b of burners) b.kill() }
-    console.log(`[DEBUG-196] ${ps} cpus=${os.cpus().length} attempts=${listener.attempts()}`)
+    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'], '; $script:_RedLogSlowFailureMs = 0')
+    expect(listener.attempts()).toBeGreaterThanOrEqual(4)
+    expect(commandsOf(events, 'command_end')).toHaveLength(2)
   }, 120_000)
-  it.each([1, 2, 3])('DEBUG-196 dead port under CPU load %i', async () => {
+
+  it('still asks a port that never answers only once with no threshold', async () => {
+    // The other side of the case above: a reset is not taken for a dead port,
+    // and a wait still is, so the fix does not hide the stale port of #25.
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))
-    const burners = Array.from({ length: os.cpus().length * 3 }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }))
-    try {
-      await new Promise((r) => setTimeout(r, 300))
-      await runShell(ps, home, ['Write-Output one', 'Write-Output two', 'Write-Output three'])
-    } finally { for (const b of burners) b.kill() }
-    console.log(`[DEBUG-196] ${ps} dead attempts=${listener.attempts()}`)
+    const typed = ['Write-Output one', 'Write-Output two']
+    const events = await runShell(ps, home, typed, '; $script:_RedLogSlowFailureMs = 0')
+    expect(listener.attempts()).toBe(1)
+    expect(commandsOf(events, 'command_end')).toEqual(typed)
   }, 120_000)
 
   it('keeps asking a RedLog that answers, even with an error', async () => {

@@ -293,10 +293,11 @@ $script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
-# The far end took the connection and then reset or aborted it: something is
-# listening on the port, so this is not the stale port above, however long the
-# attempt took. The first request of a shell loads the web stack, and on a busy
-# machine that alone can pass the threshold (#196).
+# The far end took the connection and reset it: something holds the port, so
+# it is not the stale port above, however long the attempt took. The first
+# request of a shell also loads the web stack, which on a busy Windows machine
+# took 0.7-1.3 s by itself, past the threshold (#196). A POST that ran out its
+# timeout ends in OperationAborted, not in either of these.
 function _RedLogPeerDropped {
     param($Exception)
     $e = $Exception
@@ -446,7 +447,6 @@ function _RedLogSendEvent {
         # When RedLog IS listening this returns in ~10-50ms; the perceptible
         # cost only shows up when the port is stale, which is exactly the
         # case we want to spool for.
-        $script:_RedLogDbgPre = $asked.ElapsedMilliseconds
         Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -TimeoutSec 2 -ErrorAction Stop | Out-Null
         $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
         $script:_RedLogDeadPort = ''
@@ -456,7 +456,6 @@ function _RedLogSendEvent {
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
         $dropped = _RedLogPeerDropped $_.Exception
-        if ($env:REDLOG_DEBUG_TIMING) { $chain = @(); $e = $_.Exception; while ($e) { $c = $e.GetType().Name; if ($e -is [System.Net.Sockets.SocketException]) { $c += "($($e.SocketErrorCode))" }; if ($e -is [System.Net.WebException]) { $c += "($($e.Status))" }; $chain += $c; $e = $e.InnerException }; Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} pre={1} total={2} answered={3} dropped={4} oldRuleRemembers={5} chain={6}" -f $Subtype, $script:_RedLogDbgPre, $asked.ElapsedMilliseconds, $answered, $dropped, (-not $answered -and $asked.ElapsedMilliseconds -ge $script:_RedLogSlowFailureMs), ($chain -join ' > ')) }
         if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
