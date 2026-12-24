@@ -1,11 +1,8 @@
-import { useTimelineLive } from '../hooks/useTimelineLive'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
-import { useTimelinePages } from '../hooks/useTimelinePages'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { flushSync } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -36,6 +33,9 @@ import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
 import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
+import { useFocusArrival } from '../hooks/useFocusArrival'
+import { useTimelineRows } from '../hooks/useTimelineRows'
+import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -292,12 +292,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // v0.11.6 (V7). Off by default: a compressed axis is not proportional, and
   // for an audit tool that has to be an explicit, visible choice.
   const [compressGaps, setCompressGaps] = useState(false)
-  const [containerH, setContainerH] = useState(0)
-  // v0.11.6 (V8): the track's base width follows the container, so the
-  // observer has to report width as well as height.
-  const [containerW, setContainerW] = useState(0)
-  // The track scroller's visible width, the width zoom 1 fits (see below).
-  const [scrollerW, setScrollerW] = useState(0)
   // v0.6.91 S4: persisted zoom. Clamped to [MIN_ZOOM, 6] so a garbage value in
   // storage — or one saved when zoom could go below the fit — can't produce a
   // broken layout.
@@ -562,7 +556,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // refs are the buffer's; the page and live hooks below update them.
   const [rowBuffer] = useState(createRowBuffer)
   const eventsMapRef = rowBuffer.byId
-  const sortedRef = rowBuffer.sorted
   const { didPan, handleMouseDown } = useTimelinePan(scrollRef, () => setCluster(null))
   const didScrollToNow = useRef(false)
   const placeOnReady = useRef(false)
@@ -576,49 +569,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     [t]
   )
 
-  // The track exists only once there are events: every early return below
-  // (loading, failed, empty, all filtered) is `events.length === 0`. Observing
-  // on mount alone ran while the spinner was up, found no elements, and never
-  // measured anything — so the track sat at UNMEASURED_TRACK_W for good.
-  const trackMounted = events.length > 0
-  useLayoutEffect(() => {
-    const header = detailHeaderRef.current
-    const split = detailPanelRef.current?.parentElement
-    if (!active || !bottomDetailOpen || !header || !split) return
-
-    // The sticky header can wrap. Reserve its actual height so the lanes
-    // start scrolling before the inspector's controls would be clipped.
-    const reserveHeader = (height: number): void => {
-      split.style.setProperty('--timeline-detail-header-height', `${Math.ceil(height)}px`)
-    }
-    reserveHeader(header.offsetHeight)
-    const observer = new ResizeObserver(([entry]) => {
-      reserveHeader(entry.borderBoxSize?.[0]?.blockSize ?? header.offsetHeight)
-    })
-    observer.observe(header, { box: 'border-box' })
-    return () => {
-      observer.disconnect()
-      split.style.removeProperty('--timeline-detail-header-height')
-    }
-  }, [active, bottomDetailOpen, trackMounted])
-
-  useEffect(() => {
-    if (!active || !trackMounted || !containerRef.current) return
-    const ro = new ResizeObserver(([entry]) => {
-      setContainerH(entry.contentRect.height)
-      setContainerW(entry.contentRect.width)
-    })
-    ro.observe(containerRef.current)
-    // The width zoom 1 fits is what the scroller shows, not the wrapper: the
-    // lane column's vertical scrollbar sits between them. Fitting the wrapper
-    // left the track a scrollbar wider than the view, so at 100% the view was
-    // never "whole", follow mode read as scrolled away and the rail fell back
-    // to a viewport slice (#650's e2e: a marker missing from the rail).
-    const scroller = scrollRef.current
-    const so = scroller ? new ResizeObserver(() => setScrollerW(scroller.clientWidth)) : null
-    if (scroller && so) so.observe(scroller)
-    return () => { ro.disconnect(); so?.disconnect() }
-  }, [active, trackMounted])
+  // The lane box, the track scroller and the detail header, measured while shown.
+  const { containerH, containerW, scrollerW } = useTrackMeasure(active, events.length > 0, {
+    containerRef, scrollRef, detailHeaderRef, detailPanelRef, bottomDetailOpen
+  })
 
   // A lane with no events is dead vertical space — most engagements only ever
   // touch three or four of them. Keep the filter chip so the operator can see
@@ -698,65 +652,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return Math.min(MAX_LANE_H, Math.max(MIN_LANE_H, shareOut))
   }, [containerH, visibleRows.length, timelineMode])
 
-  // Spec 038 (research R1): pages come from the shared-filter page query, on
-  // its keyset cursor (timestamp, rowid, tier). The old pager walked
-  // `created_at` so a late row with an older wall-clock could not be skipped;
-  // a keyset never skips a row past its cursor, and a row that lands inside
-  // the drawn range arrives on the live channel below.
-  // The first page after a reset is published at once: the panel would
-  // otherwise show "no events" for the frame between the spinner and the rows.
-  const publishNowRef = useRef(true)
-
-  // A selection the new filter excludes is cleared and said to be excluded,
-  // never left showing as if it matched.
-  const checkSelection = (gen: number): void => {
-    const sel = selectedRef.current
-    if (!sel || eventsMapRef.current.has(sel.id)) return
-    window.redlog.events.matchIds({ ids: [sel.id], filter: eventFilterRef.current, excludeHousekeeping: true })
-      .then((ids) => {
-        if (gen !== generationRef.current || ids.includes(sel.id)) return
-        setSelectedEvent(null)
-        setDetailOpen(false)
-        setOutsideFilter(true)
-      })
-      .catch(() => { if (gen === generationRef.current) setLiveError({ ids: [] }) })
-  }
-
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
-    reset: gen => {
-      rowBuffer.reset()
-      publishNowRef.current = true
-      setEvents([])
-      setLiveError(null)
-      setOutsideFilter(false)
-      requestTotal(gen)
-    },
-    // Later pages share the live pacer: paging a large project in (zoom 1
-    // reaches the left edge on every layout) renders as often as the pacer
-    // allows, not once per page.
-    rows: rows => {
-      rowBuffer.add(rows)
-      if (!publishNowRef.current) { publishLive.schedule(); return }
-      publishNowRef.current = false
-      setEvents(rowBuffer.rows())
-    },
-    ready: gen => {
-      // The new scroller starts at the left edge: place it again, by the usual
-      // rule, once the page has landed (not before: the old scroller is still
-      // mounted while the reload starts).
-      if (placeOnReady.current) { placeOnReady.current = false; didScrollToNow.current = false }
-      checkSelection(gen)
-    },
-    shown: () => { placeOnReady.current = true }
-  }, active)
-
-  // A publish renders synchronously, rows and total together, so the pacer
-  // can time it and it costs one render.
-  const publishLive = useTimelineLive(eventFilterRef, generationRef, eventsMapRef, sortedRef, {
-    publish: setEvents, count: admitCount, commit: (updates) => flushSync(updates),
-    failed: batch => setLiveError(batch ? { ids: batch } : null),
-    overflowed: markStale
-  }, active)
+  // Spec 038 (research R1): the pages and the live channel, into one row buffer.
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
+    eventFilterRef, generationRef, rowBuffer, setEvents, setLiveError, setOutsideFilter, requestTotal, admitCount,
+    placeOnReady, didScrollToNow, selectedRef,
+    clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
+  })
   const admitLiveRef = publishLive.admit
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {
@@ -1197,49 +1098,14 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return () => el.removeEventListener('wheel', onWheel)
   }, [TRACK_W])
 
-  // On open, jump the viewport to the present so the newest activity is in view
-  // rather than the oldest. Runs once, after the first events have loaded and the
-  // track has a real width. Manual pan/zoom afterwards is left untouched.
-  // Reset the "already scrolled" flag whenever the caller changes what we
-  // should scroll to. Prior behaviour set the ref once at first-open and
-  // never cleared it — so a second click on a Loot item (after coming back
-  // to Timeline) would silently short-circuit (audit finding P0 #7).
-  // The lane track is a fresh element each time the swim lanes are shown, so
-  // it starts unscrolled and needs placing again.
-  // Not while hidden: a sidebar move clears the focus on its way out, and the
-  // panel must not take that for a new arrival and centre on "now" on return.
-  useEffect(() => { if (active) didScrollToNow.current = false }, [focusEventId, focusTs, timelineMode])
-
-  // Jumping from Search, Loot or Targets hands over an event to open. Opening
-  // it is not a property of the lane track: the standard mode draws none, so
-  // this must not wait for one to exist.
+  // Jumping from Search, Loot or Targets opens the event handed over and
+  // centres it; an open with nothing handed over lands on the present.
   const wantedFocusId = focusEventId ?? restoreFocusId
-  const focusSelectedRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (loading || !wantedFocusId || focusSelectedRef.current === wantedFocusId) return
-    const focused = (timelineMode === 'standard' && intervalSet.byMemberId.has(wantedFocusId) ? rawEvents : events).find((e) => e.id === wantedFocusId)
-    if (!focused) return
-    focusSelectedRef.current = wantedFocusId
-    setSelectedEvent(focused)
-    setDetailOpen(true)
-  }, [loading, wantedFocusId, rawEvents, events, timelineMode, intervalSet])
-
-  useEffect(() => {
-    if (!active || loading || didScrollToNow.current) return
-    const el = scrollRef.current
-    if (!el || el.clientWidth === 0) return
-    // Centre a focused event; otherwise land on the present, latest activity in view.
-    const focused = focusEventId ? (timelineMode === 'standard' && intervalSet.byMemberId.has(focusEventId) ? rawEvents : events).find((e) => e.id === focusEventId) : null
-    if (focused) {
-      el.scrollLeft = Math.max(0, Math.min(toX(focused.timestamp) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else if (focusTs) {
-      // no matching event (e.g. jumped from a mark) — centre on its time
-      el.scrollLeft = Math.max(0, Math.min(toX(focusTs) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else {
-      el.scrollLeft = Math.max(0, Math.min(toX(Date.now()) - el.clientWidth + 80, TRACK_W - el.clientWidth))
-    }
-    didScrollToNow.current = true
-  }, [active, loading, toX, TRACK_W, focusEventId, focusTs, rawEvents, events, timelineMode, intervalSet])
+  useFocusArrival({
+    active, loading, focusEventId, focusTs, wantedFocusId, standard: timelineMode === 'standard', timelineMode,
+    intervalSet, rawEvents, events, toX, trackW: TRACK_W, scrollRef, didScrollToNow,
+    open: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
 
   // After a cursor-anchored zoom re-renders with the new TRACK_W, restore the
   // scroll so the timestamp that was under the pointer stays under the pointer.
