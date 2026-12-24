@@ -210,7 +210,8 @@ describe('writers refuse an invalid file instead of saving defaults over it', ()
   const store = (applied: unknown[]) => createConfigStore({
     projectDir: () => dir, identity: () => ctx,
     resolveOperator: (_prev, next) => next,
-    apply: (r) => { applied.push(r) }
+    apply: (r) => { applied.push(r) },
+    observeScope: () => {}
   })
 
   it('a Settings patch', () => {

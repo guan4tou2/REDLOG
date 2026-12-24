@@ -32,6 +32,10 @@ export interface ConfigStoreDeps {
    *  identity before anything is written. */
   resolveOperator(prev: RedLogConfig['operator'], next: RedLogConfig['operator'], identity: ProjectContext): RedLogConfig['operator']
   apply(request: ConfigApplyRequest): unknown
+  /** Spec 077 FR-115 item 2: before a save is applied, the scope on disk is
+   *  put on the chain if the chain's last scope version is not it
+   *  (core/scope-version.ts `observeEffectiveScope`). Given the file as read. */
+  observeScope(disk: RedLogConfig, identity: ProjectContext): void
 }
 
 export interface ConfigStore {
@@ -68,6 +72,9 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
     next.engagement.id = disk.engagement.id
     next.engagement.activeTarget = disk.engagement.activeTarget ?? null
     next.operator = { ...next.operator, ...deps.resolveOperator(disk.operator, next.operator, identity) }
+    // Before the write: what this save changes is then the step from the
+    // version on the chain, not from a scope the chain never saw.
+    deps.observeScope(disk, identity)
     // Nothing changed: no write, and the revision stays where it is.
     const revision = sameConfigValue(next, disk) ? readConfigRevision(projectDir) : saveConfig(projectDir, next)
     deps.apply({ reason: 'save', identity, next, diskPrev: disk })
@@ -91,6 +98,7 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
       return result.ok
     },
     commit(projectDir, next, how) {
+      if (how.reason !== 'create') deps.observeScope(how.diskPrev, how.identity)
       const revision = saveConfig(projectDir, next)
       if (how.reason !== 'create') deps.apply({ reason: how.reason, identity: how.identity, next, diskPrev: how.diskPrev })
       return revision

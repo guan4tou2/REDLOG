@@ -341,7 +341,12 @@ engagement id, operator id/name, deconfliction endpoint. Cosmetic changes stay s
 |-----|---------|
 | `subtype` | `config_changed` |
 | `changed` | `{ "scope.warnOnViolation": { "from": true, "to": false }, ... }` |
+| `changed["scope.effective"]` | A scope version (Spec 077 FR-115): `{ from, to }`, each side the whole effective scope `{ hash, targets, excludeTargets, scopeFile }`. `targets` is the config list with the scope file's entries appended; `scopeFile` is `{ path, sha256, entries }` (`entries` a count) or `null`; `hash` is the scope hash the recompute compares. The lists are never cut. `from` is `null` on the first version. |
+| `basis` | Present with `scope.effective` only. `saved`: an in-app save moved the scope, on that save's own row. `observed`: the scope on disk was not the chain's last version when a project was opened, before a save was applied, or before an export plan was built; the row has only this key. An `observed` row is dated when RedLog saw the change, not when the file was edited. |
 | `description` | comma-joined list of changed paths |
+
+The first open of a project after this change writes one `observed` row,
+`from: null`, also for a project with no scope (its lists are empty).
 
 ## Examples
 

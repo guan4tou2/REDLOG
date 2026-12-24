@@ -280,8 +280,10 @@
 
 在 Phase 1–4 之後；T100 與 073 Phase 4 協調（同一個 `config-store`）。
 
-- [ ] T100 [P] RED：`test/delivery/scope-history.test.ts`（FR-119）：擁有者的 14:00／14:30 例子；建立時帶範圍、從未改過；關著時手改 `config.yaml`；只改 `scopeFile` 內容。今天第一案的 `scopeAtEvent` 不存在、後三案鏈上沒有範圍——全紅。
-- [ ] T101 FR-115：`logConfigDiff`（`src/main/index.ts:708-724`）在有效範圍改變時寫 `scope.effective` 與 `basis:'saved'`；`config-store` 在開專案（`startProject`）、套用存檔、建立匯出計畫前比對磁碟的 `snapshotScope` 與鏈上最後的 `scope.effective.to`，不同就先寫 `basis:'observed'`。072 登記 `config_changed` 的新鍵與欄位。
+- [x] T100 [P] RED：`test/delivery/scope-history.test.ts`（FR-119）：擁有者的 14:00／14:30 例子；建立時帶範圍、從未改過；關著時手改 `config.yaml`；只改 `scopeFile` 內容。今天第一案的 `scopeAtEvent` 不存在、後三案鏈上沒有範圍——全紅。
+  > **完成（2026-12-25）**：四案都在檔裡，在 `origin/main@77396fb5` 上全紅：寫入的格因為 `src/core/scope-version.ts` 不存在而失敗，重放與交付的格是 `it.fails`，標 T102、T103（`scopeAtEvent`、`scope-history.ts` 不存在）。T101 讓寫入的格翻綠；另加一格：只改範圍以外的設定不寫版本，手改之後的存檔先寫 `observed`。開專案與存檔在測試裡用同一組 core 呼叫代替（`main/index.ts` 匯入 Electron）。
+- [x] T101 FR-115：`logConfigDiff`（`src/main/index.ts:708-724`）在有效範圍改變時寫 `scope.effective` 與 `basis:'saved'`；`config-store` 在開專案（`startProject`）、套用存檔、建立匯出計畫前比對磁碟的 `snapshotScope` 與鏈上最後的 `scope.effective.to`，不同就先寫 `basis:'observed'`。072 登記 `config_changed` 的新鍵與欄位。
+  > **完成（2026-12-25）**：`src/core/scope-version.ts`：`effectiveScopeOf`（`{hash, targets, excludeTargets, scopeFile:{path, sha256, entries}|null}`，`hash` 是 `scopeHash`，`entries` 是筆數，與 `scope_recomputed.scope_file` 同形）、`scopeEffectiveChange`、`observeEffectiveScope`。`saved`：`logConfigDiff` 在有效範圍的 `hash` 改變時，在同一列的 `changed` 加 `scope.effective`、另帶 `basis: 'saved'`。`observed`：`startProject`（失敗只記 `noteDbError`，不讓開專案失敗）、`config-store` 的 `patch` 與目前目標切換的 `commit`（寫檔之前，失敗同上）、`data:resolveExportPlan` 交給 worker 之前、`GET /api/export/har` 與 `POST /api/export/bundle` 之前（後三者寫不進去時匯出失敗，FR-116）。比對只看 `hash`：只改 `scopeFile` 路徑而合併後的項目相同時，不是新版本。寫入走 `ingestEvent`；列的種類不變，雜湊方式不變。072 的登記：登記表（`src/core/kinds/registry.ts`）不帶欄位形狀，欄位寫在 `docs/event-schema.md` 的 `system.config_changed` 一節，`docs/audit-trail.md` 的表同步。對既有專案的影響：升級後第一次開啟多一列 `observed`（`from: null`，沒設範圍的專案也寫，清單是空的），之後每個整個專案的匯出多交付這一列（`system` 列一律交付）；改了數字的測試在同一個 PR。實機（Electron）沒有跑。
 - [ ] T102 FR-117：`src/core/delivery/scope-history.ts` 的版本重放與 `scopeAtEvent`；閱讀器第一行「當時範圍外」「當時無法確認」（FR-016）；查詢鍵 `scope-then:`（074 的查詢契約；074 未落地前不做這一半）。
 - [ ] T103 FR-116、FR-118：`DeliveryRecord.basis.scopeVersion`；建立計畫時快照 `hash` 不在鏈上即失敗；`deliver` 的 `scopeBasis`（API 與 CLI 參數；匯出面依 Q8）。
 - **Gate**：T100 綠；SC-012。

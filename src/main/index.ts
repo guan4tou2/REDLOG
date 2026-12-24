@@ -42,6 +42,7 @@ import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/cha
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
+import { observeEffectiveScope, scopeEffectiveChange, SCOPE_EFFECTIVE_KEY } from '../core/scope-version'
 import { invalidateObservationCount } from '../core/scope-observation-count'
 import { resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
@@ -629,7 +630,12 @@ const configStore = createConfigStore({
   // source are already the new operator's. The sources hold the open's
   // context and need no identity passed again.
   resolveOperator: (prev, next, open) => applyOperatorChange(projectRuntime, open, prev, next, { writeSpoolIdentity, setPrimaryOperator }),
-  apply: (request) => configApplier.apply(request)
+  apply: (request) => configApplier.apply(request),
+  // A failure is noted and the save goes on: the save's own row still says
+  // what it changed, and the next open, save or export plan looks again.
+  observeScope: (disk, identity) => {
+    try { observeEffectiveScope(disk, identity) } catch (e) { noteDbError('scope-version', e) }
+  }
 })
 
 /** Something the config diff cannot see changed (plugins, hook exclusions):
@@ -728,12 +734,18 @@ function broadcastIPStatus(status: IPStatusShape): void {
 function logConfigDiff(oldCfg: RedLogConfig, newCfg: RedLogConfig): string | null {
   const open = projectRuntime.current()
   if (!open) return null
-  const changed = diffSecurityConfig(oldCfg, newCfg)
+  const changed: Record<string, unknown> = diffSecurityConfig(oldCfg, newCfg)
+  // The effective scope (config lists plus the scope file's contents) rides on
+  // the same row as a scope version, `basis: 'saved'` (Spec 077 FR-115 item 1).
+  let scope: ReturnType<typeof scopeEffectiveChange> = null
+  try { scope = scopeEffectiveChange(oldCfg, newCfg) } catch (e) { noteDbError('scope-version', e) }
+  if (scope) changed[SCOPE_EFFECTIVE_KEY] = scope
   if (Object.keys(changed).length === 0) return null
   try {
     const ev = insertEvent('system', {
       subtype: 'config_changed',
       changed,
+      ...(scope ? { basis: 'saved' } : {}),
       description: `Config changed: ${Object.keys(changed).join(', ')}`
     }, open)
     if (ev) eventBus.publish(ev)
@@ -844,6 +856,12 @@ function startProject(project: ProjectMeta): void {
     }
     try { reconcileDeliveryRules({ engagementId: opening.engagementId, operatorId: opening.operatorId }) }
     catch (error) { noteDbError('delivery-rules-audit', error) }
+    // The scope on disk becomes a scope version on the chain if it is not the
+    // last one there (Spec 077 FR-115 item 2): the scope a project was created
+    // with, and any edit made while it was closed. A failure does not fail the
+    // open; the next save or export plan looks again.
+    try { observeEffectiveScope(config, { engagementId: opening.engagementId, operatorId: opening.operatorId }) }
+    catch (error) { noteDbError('scope-version', error) }
     startProjectResources(project, projectDir, config, opening)
     // The 書籤 table of an older build becomes marks on the chain once (D11,
     // ruling 35): one marker per bookmark, not exported until the operator says

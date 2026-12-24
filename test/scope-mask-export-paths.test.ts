@@ -137,7 +137,8 @@ describe.each(['json', 'ndjson', 'timeline'])('%s export', (format) => {
     for (const s of [...inSecrets, ...outSecrets]) expect(openText).not.toContain(s)
     expect(openText).toContain('out.test')
     expect(recorded(open)).toHaveLength(stored.size)
-    expect(open.filter((e) => !stored.has(e.id)).every((e) => e.data.subtype === 'export_sealed'), 'only seals are added').toBe(true)
+    // ... and the scope version the first plan writes (Spec 077 FR-115).
+    expect(open.filter((e) => !stored.has(e.id)).every((e) => e.data.subtype === 'export_sealed' || e.data.subtype === 'config_changed'), 'only seals and the scope version are added').toBe(true)
     expect(recorded(open).find(e => e.id === 'out-login-req')?.data.url).toContain('api_key=[REDACTED:')
     expect(recorded(open).find(e => e.id === 'in-big-req')?.data).not.toHaveProperty('request_body_ref')
     expect(recorded(closed)).toHaveLength(4)

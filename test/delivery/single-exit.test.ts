@@ -533,6 +533,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'maintenance',
     why: 'the retention sweep: which rows and artifacts are past their window'
   },
+  'src/core/scope-version.ts': {
+    role: 'maintenance',
+    why: 'reads the `system:config_changed` rows back for their `scope.effective` (the scope version) and appends an `observed` one when the scope on disk is not the last; returns no event content'
+  },
   'src/core/scope-recompute-run.ts': {
     role: 'maintenance',
     why: 'recomputes scope verdicts after a boundary change and appends the derived rows'

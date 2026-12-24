@@ -146,13 +146,17 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
   //     results) its `system.redacted` row before the seal: one more proven,
   //     or one more that cannot be determined where the start is excluded.
   //     A time range is still written as v4 and has none.
+  //   the scope version the first plan writes (Spec 077 FR-115), a stamped
+  //     chained row in the exports' session: one more proven, or one more that
+  //     cannot be determined, wherever the whole project or a selection of
+  //     every row travels; the time range ends before it.
   const c = (proven: number, selfDescribed: number, undetermined: number, logged: [number, number, number]): ProvenanceCounts =>
     ({ chained: { proven, selfDescribed, undetermined }, logged: { selfDescribed: logged[0], stamped: logged[1], undetermined: logged[2] } })
   const EXPECTED: Record<ExportPath, ProvenanceCounts> = {
-    'whole project': c(6, 21, 1, [4, 1, 1]),
+    'whole project': c(7, 21, 1, [4, 1, 1]),
     'time range': c(5, 0, 1, [1, 1, 1]),
-    'selection, all rows': c(8, 21, 1, [4, 1, 1]),
-    'selection, current results': c(0, 0, 27, [0, 0, 5]),
+    'selection, all rows': c(9, 21, 1, [4, 1, 1]),
+    'selection, current results': c(0, 0, 28, [0, 0, 5]),
     'selection, a search': c(0, 0, 4, [0, 0, 0]),
     activity: c(0, 0, 2, [0, 0, 0]),
     'source session': c(0, 0, 2, [0, 0, 0])
@@ -173,7 +177,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
   python.it('the block as printed, for a whole bundle and for one without its session starts', () => {
     const block = (name: ExportPath): string[] => pythonProvenanceBlock(judge(bundles.get(name)!).py!.out)
     expect(block('whole project')).toEqual([
-      'Receiver stamp   : events.jsonl: 6 proven, 21 self-described, 1 cannot be determined',
+      'Receiver stamp   : events.jsonl: 7 proven, 21 self-described, 1 cannot be determined',
       '                   events_logged.jsonl: 4 self-described (1 stamped, not protected row by row), 1 cannot be determined',
       '                   proven: the row and its session\'s session_start both carry _ingest, under checked hashes',
       '                   self-described: no stamp, a session_start without one, or a row not hashed one by one',
@@ -181,7 +185,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
       '                   these counts do not change the verdict or the exit code'
     ])
     expect(block('selection, current results')).toEqual([
-      'Receiver stamp   : events.jsonl: 0 proven, 0 self-described, 27 cannot be determined',
+      'Receiver stamp   : events.jsonl: 0 proven, 0 self-described, 28 cannot be determined',
       '                   events_logged.jsonl: 0 self-described, 5 cannot be determined',
       '                   proven: the row and its session\'s session_start both carry _ingest, under checked hashes',
       '                   cannot be determined: the bundle holds no session_start of that session (an export of selected rows can leave it out)',
@@ -225,7 +229,7 @@ sqlite.describe('receiver provenance in both verifiers, from every export path',
     const { ts, py } = judge(dir)
     expect(ts.problems).toContain('logged tier differs from its recorded digest')
     expect({ category: ts.category, exitCode: ts.exitCode }).toEqual({ category: 'failed', exitCode: 1 })
-    expect(ts.provenance).toEqual(c(6, 21, 1, [4, 2, 1]))
+    expect(ts.provenance).toEqual(c(7, 21, 1, [4, 2, 1]))
     if (py) {
       expect(py.status).toBe(1)
       expect(py.out).toContain('FAILED           : logged tier differs from its recorded digest')
