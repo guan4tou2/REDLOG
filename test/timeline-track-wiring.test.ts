@@ -9,6 +9,10 @@ import path from 'path'
 const SRC = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'renderer', 'src', 'components', 'Timeline.tsx'), 'utf-8'
 )
+// #179: the axis and its ruler markers are drawn by their own component.
+const AXIS = fs.readFileSync(
+  path.join(__dirname, '..', 'src', 'renderer', 'src', 'components', 'timeline', 'TimelineAxis.tsx'), 'utf-8'
+)
 describe('track width (V8)', () => {
   it('fits zoom 1 to the window, with no 2000px floor', () => {
     // V8 made the track max(2000, container) so a 4K display was not left with
@@ -42,7 +46,8 @@ describe('track width (V8)', () => {
 
 describe('standard ruler wiring', () => {
   it('draws the lane label column only outside the standard mode', () => {
-    expect(SRC).toMatch(/\{timelineMode !== 'standard' && \(\s*<div className="shrink-0 border-r[^>]*style=\{\{ width: LABEL_W \}\}/)
+    // The column is TimelineLaneLabels (#179), given the label width.
+    expect(SRC).toMatch(/\{timelineMode !== 'standard' && \(\s*<TimelineLaneLabels\s[^>]*width=\{LABEL_W\}/)
   })
 
   it('keeps the standard track testid on the track, not on a label', () => {
@@ -50,7 +55,7 @@ describe('standard ruler wiring', () => {
   })
 
   it('keeps the markers out of pan, double-click and right-click handling', () => {
-    expect(SRC).toMatch(/pointer-events-none">\s*\{rulerMarkers\.focus/)
+    expect(AXIS).toMatch(/pointer-events-none">\s*\{markers\.focus/)
     expect(SRC.match(/closest\('\[data-timeline-marker\]'\)/g)?.length).toBe(2)
   })
 
