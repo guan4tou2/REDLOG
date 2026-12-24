@@ -439,8 +439,12 @@ const SITES: Record<string, SiteEntry> = {
     why: 'Compares configuration patch paths by their JSON text.'
   },
   'src/renderer/src/components/Timeline.tsx': {
-    operator: 1, notEvents: 2,
-    why: 'The copy-JSON action puts the selected event, as JSON, on the operator\'s clipboard; the other sites are query and filter keys. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts (#179).'
+    notEvents: 1,
+    why: 'The filter key: the event filter and the scope policy key, as JSON text. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts, and the query key to hooks/useParsedQuery.ts. The copy-JSON action had no control that called it and was removed (#179).'
+  },
+  'src/renderer/src/hooks/useParsedQuery.ts': {
+    notEvents: 1,
+    why: 'The filter box\'s cache key: the parsed query as JSON text, joined to the event filter key (#179 moved it out of Timeline.tsx).'
   },
   'src/renderer/src/components/settings/AgentsPanel.tsx': {
     notEvents: 1,

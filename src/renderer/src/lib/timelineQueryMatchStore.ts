@@ -29,14 +29,36 @@ interface MatchCache {
   hits: Set<string>
   asked: readonly RedLogEvent[] | null
   inflight: number
+  /** A check of this query is with the persistence layer. */
+  busy: boolean
+  /** The checks behind it, in the order they asked. */
+  waiting: Array<() => void>
 }
-const freshCache = (key: string | null): MatchCache => ({ key, checked: new Map(), hits: new Set(), asked: null, inflight: 0 })
+const freshCache = (key: string | null): MatchCache => ({ key, checked: new Map(), hits: new Set(), asked: null, inflight: 0, busy: false, waiting: [] })
 
 export function createQueryMatchStore(ask: MatchAsk, chunk: number) {
   let state: QueryMatches = { matchedIds: null, boxState: 'idle' }
   let cache = freshCache(null)
   let last: { key: string | null; parsed: ParsedQuery | null; rows: readonly RedLogEvent[] } = { key: null, parsed: null, rows: [] }
   const listeners = new Set<() => void>()
+  // One check of a query at a time. A page of history and a flush of live
+  // rows each start a check, and while history pages in behind a live
+  // recording they overlap; asked together they queue in the main process
+  // ahead of the events it is being sent (#23, docs/records/2026-12-24 §10).
+  // In turn, each answer comes back before the next is asked. A new query
+  // does not wait for the old one's, and a check whose query has been
+  // replaced by its turn asks nothing.
+  const inTurn = async (mine: MatchCache, ids: string[], parsed: ParsedQuery): Promise<string[]> => {
+    // A waiter is handed the turn by the check before it; `busy` stays set.
+    if (mine.busy) await new Promise<void>((resume) => mine.waiting.push(resume))
+    else mine.busy = true
+    try {
+      return cache === mine ? await ask(ids, parsed) : []
+    } finally {
+      const next = mine.waiting.shift()
+      if (next) next(); else mine.busy = false
+    }
+  }
   const set = (next: Partial<QueryMatches>): void => {
     const merged = { ...state, ...next }
     if (merged.matchedIds === state.matchedIds && merged.boxState === state.boxState) return
@@ -79,7 +101,7 @@ export function createQueryMatchStore(ask: MatchAsk, chunk: number) {
     void (async () => {
       for (let i = 0; i < unchecked.length; i += chunk) {
         const ids = unchecked.slice(i, i + chunk)
-        const hit = new Set(await ask(ids, parsed))
+        const hit = new Set(await inTurn(mine, ids, parsed))
         if (cache !== mine) return
         for (const id of ids) {
           mine.checked.set(id, hit.has(id))

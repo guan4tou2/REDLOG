@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { SourceSession, SourceSessionPage } from '../../../core/source-sessions'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { useI18n } from '../i18n'
 import { useReadState } from '../lib/readState'
 import { Button } from './Button'
@@ -40,7 +41,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
   const loaded=useReadState(async()=>{
     const config=await window.redlog.config.get() as {engagement:{id:string}}
     const request={projectId:config.engagement.id,kind,provider,...(applied?{query:applied}:{})}
-    return {request,page:await window.redlog.events.sourceSessions(request)}
+    return {request,page:unlessProjectChanged(await window.redlog.events.sourceSessions(request))}
   },true,[kind,provider,applied])
   const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null)
   const [newEvents,setNewEvents]=useState(false)
@@ -55,7 +56,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
     const mine=generation.current
     setBusy(true);setError(null)
     try {
-      const page:SourceSessionPage=await window.redlog.events.sourceSessions({...current.request,cursor:current.page.nextCursor})
+      const page:SourceSessionPage=unlessProjectChanged(await window.redlog.events.sourceSessions({...current.request,cursor:current.page.nextCursor}))
       if(mine===generation.current)loaded.update(()=>({request:current.request,page:{...page,items:[...current.page.items,...page.items]}}))
     }catch(e){if(mine===generation.current)setError(String(e))}
     finally{if(mine===generation.current)setBusy(false)}

@@ -137,13 +137,13 @@ const api: RedLogAPI = {
     // Spec 017: the renderer parses, so a parse failure never crosses the bridge.
     runQuery: (req: import('../core/db/events').EventQueryRequest) =>
       ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult>,
-    sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => ipcRenderer.invoke('events:sourceSessions', req) as Promise<import('../core/source-sessions').SourceSessionPage>,
+    sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => ipcRenderer.invoke('events:sourceSessions', req) as Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>,
     activityPage: (req: import('../core/activity-contract').ActivityRequest) =>
-      ipcRenderer.invoke('events:activityPage', req) as Promise<import('../core/activity-contract').ActivityPage>,
+      ipcRenderer.invoke('events:activityPage', req) as Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>,
     excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) =>
-      ipcRenderer.invoke('events:excludeActivityMatches', req, matchKey) as Promise<boolean>,
+      ipcRenderer.invoke('events:excludeActivityMatches', req, matchKey) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged>,
     activityMembers: (req: import('../core/activity-contract').ActivityMembersRequest) =>
-      ipcRenderer.invoke('events:activityMembers', req) as Promise<import('../core/activity-contract').ActivityMembersPage>,
+      ipcRenderer.invoke('events:activityMembers', req) as Promise<import('../core/activity-contract').ActivityMembersPage | import('../core/ipc-outcome').ProjectChanged>,
     // Spec 038: the Timeline's total, earlier matches and held-row checks.
     count: (req: import('../core/db/events').EventCountRequest) =>
       ipcRenderer.invoke('events:count', req) as Promise<number>,
@@ -246,7 +246,7 @@ const api: RedLogAPI = {
     getObservations: () => ipcRenderer.invoke('scope:getObservations'),
     getObservationCount: () => ipcRenderer.invoke('scope:getObservationCount'),
     isConfigured: () => ipcRenderer.invoke('scope:isConfigured'),
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean>,
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged>,
     fileInForce: () => ipcRenderer.invoke('scope:fileInForce'),
     getLastRecompute: () => ipcRenderer.invoke('scope:getLastRecompute')
   },

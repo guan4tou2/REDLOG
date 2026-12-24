@@ -1203,15 +1203,23 @@ interface Channel {
  * registration this table could not key, so it fails rather than being skipped:
  * the count of `ipcMain.handle(` calls in the text is compared with the number
  * of channels extracted, and a difference means one was not read. */
+/** #179: `handle(ipcMain, '<channel>', …)` (src/main/ipc/handle.ts) is a
+ *  registration too. The wrapper's own `ipcMain.handle(channel, …)` is the one
+ *  call with a computed name, and it registers nothing by itself. */
+const REGISTRATION = /\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,/g
+const REGISTERED_NAME = /(?:\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,)\s*'([^']+)'/
+const WRAPPER = 'src/main/ipc/handle.ts'
+
 function extractChannels(): { channels: Channel[]; calls: number } {
   const files = glob.sync('src/**/*.ts', { cwd: ROOT, absolute: false, ignore: ['**/*.d.ts'] }).sort()
+    .filter((file) => file !== WRAPPER)
   const channels: Channel[] = []
   let calls = 0
   for (const file of files) {
     const lines = stripComments(read(file)).split('\n')
     const starts: number[] = []
     lines.forEach((line, idx) => {
-      for (const _ of line.matchAll(/\bipcMain\.handle\(/g)) {
+      for (const _ of line.matchAll(REGISTRATION)) {
         calls += 1
         starts.push(idx)
       }
@@ -1219,7 +1227,7 @@ function extractChannels(): { channels: Channel[]; calls: number } {
     starts.forEach((start, i) => {
       const next = starts[i + 1] ?? lines.length
       const text = lines.slice(start, next).join('\n')
-      const name = text.match(/\bipcMain\.handle\(\s*'([^']+)'/)?.[1]
+      const name = text.match(REGISTERED_NAME)?.[1]
       if (!name) {
         throw new Error(
           `${file}:${start + 1}: ipcMain.handle with a channel that is not a string literal. `
@@ -1422,7 +1430,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
   'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
   'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',
-  'scope:addTarget': 'no-event-content:adds a target to the config\'s scope and logs a system:config_changed row; the response is a boolean',
+  'scope:addTarget': 'no-event-content:adds a target to the config\'s scope and logs a system:config_changed row; the response is a boolean or PROJECT_CHANGED',
   'scope:fileInForce': 'no-event-content:the scope file\'s path and entries, no rows',
   'scope:getObservationCount': 'no-event-content:a count of scope observations, no rows',
   'scope:isConfigured': 'no-event-content:a boolean: whether a scope is set',
@@ -1452,7 +1460,7 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
-  'events:excludeActivityMatches': 'queryActivityMatchingIds reads only event IDs for a local delivery mark and the handler replies with a boolean',
+  'events:excludeActivityMatches': 'queryActivityMatchingIds reads only event IDs for a local delivery mark and the handler replies with a boolean or PROJECT_CHANGED',
   // A count, a boolean, an id list or a span taken from the stores.
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
@@ -1497,6 +1505,10 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
     for (const name of ['data:resolveExportPlan', 'data:executeExportPlan', 'content:copySaved', 'content:save']) {
       expect(channels.map((c) => c.name), `${name} was not extracted`).toContain(name)
     }
+    // The wrapper is left out of the scan, so it may hold its one generic
+    // registration and nothing else: a channel written there would be unlisted.
+    expect([...stripComments(read(WRAPPER)).matchAll(/\bipcMain\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
+    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipcMain\.handle\(\s*'/)
     // Every registration is in a file under src/, which is what the scan covers.
     for (const ch of channels) expect(ch.file.startsWith('src/'), `${ch.name} is registered outside src/: ${ch.file}`).toBe(true)
   })
