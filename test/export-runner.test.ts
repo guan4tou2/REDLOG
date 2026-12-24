@@ -223,8 +223,7 @@ it.each(['json', 'ndjson', 'timeline'] as const)(
     add('selected', 20, 'shell', 'command_end', {
       command: 'share ' + manualValue, stdout_ref: saved, nested: { value: lootValue, plugin: pluginValue }
     })
-    getDB().prepare(`INSERT INTO sanitized_events
-      (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+    getDB().prepare(`INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
       VALUES ('selected','command',?,'manual',20,'record')`).run('share [redacted]')
     const pluginLiterals = [pluginValue]
     const planned = await runExportTask({ kind: 'plan', project, pluginLiterals, request: {

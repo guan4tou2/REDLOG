@@ -93,7 +93,7 @@ describeDB('ndjson-export — eventsToNdjson', () => {
     const secret = events.insertEvent('shell', { subtype: 'command_end', command: 'cat k', stdout: 'plain-secret-text' }, { operatorId })!
     const other = events.insertEvent('scanner', { subtype: 'http_request_start', url: 'https://other.test/', request_body: 'payload' }, { operatorId, targetId: 'other.test' })!
     dbIndex.getDB().prepare(
-      `INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+      `INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
        VALUES (?, 'stdout', '[redacted]', 'x', 1, ?)`
     ).run(secret.id, other.id)
     const all = events.queryEvents({ limit: -1 })

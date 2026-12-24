@@ -29,7 +29,7 @@
 // Two things are NOT frozen by `basis`, and they are open points for the
 // delivery record (T022), not decided here:
 //
-//   a. The sanitized values. `getSanitizedFields` reads `sanitized_events`, a
+//   a. The sanitized values. `manualReplacementsOf` reads `delivery_replacements`, a
 //      side table with no chain position, so a value the operator sanitizes
 //      after `basis` changes a re-run at the same `basis`. The rows and the
 //      marks are frozen; the replacements are not.
@@ -57,7 +57,7 @@ import { queryEventById, queryEventsPage } from '../db/event-queries'
 import { rowToEvent } from '../db/event-types'
 import { getProjectDir, getReadonlyDB } from '../db/index'
 import { takeExportSnapshot, type ExportSnapshot } from '../export-plan'
-import { getSanitizedFields } from '../sanitize'
+import { manualReplacementsOf } from './replacements'
 import type { ScopePolicy } from '../scope-evaluator'
 import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closure'
 import { deliveryContext, type DeliverableRow, type DeliveryRequest } from './deliver'
@@ -137,7 +137,7 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
-    replacementsOf: (id) => getSanitizedFields(id),
+    replacementsOf: (id) => manualReplacementsOf(id),
     chainHead
   }
 }
@@ -267,7 +267,7 @@ export function loadClosureRequest<R extends DeliverableRow>(
     rules: input.rules ?? readDeliveryPolicy(getProjectDir()).rules,
     includeOutOfScope: input.includeOutOfScope,
     isCleared: () => false,
-    replacementsOf: (id) => getSanitizedFields(id),
+    replacementsOf: (id) => manualReplacementsOf(id),
     chainHead: readChainHead(input.basis)
   }
 }

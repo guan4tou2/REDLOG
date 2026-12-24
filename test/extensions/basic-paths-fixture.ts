@@ -359,14 +359,14 @@ export async function runBasicPaths(opts: RunOptions = {}): Promise<BasicPathsRu
     // Exports of the rows so far, byte for byte. The bundle writes two rows of its own into the chain.
     const ndjsonMod = await import('../../src/core/ndjson-export')
     const maskMod = await import('../../src/core/delivery/transitional-mask')
-    const sanitizeMod = await import('../../src/core/sanitize')
+    const replacementsMod = await import('../../src/core/delivery/replacements')
     const fileMod = await import('../../src/core/export-events-file')
     const recordMod = await import('../../src/core/delivery/record')
     const bundleMod = await import('../../src/core/bundle-export')
     /** The JSON envelope and NDJSON of `all`, with their digests. */
     const exportRows = (all: ReturnType<typeof events.queryEvents>, alias: (s: string) => string, label: string): { json: ExportRecord; ndjson: ExportRecord } => {
       // The rows as `deliver` yields them: the operator's replacements in, no rowId.
-      const delivered = all.map((e) => maskMod.applyReplacements(e, sanitizeMod.getSanitizedFields(e.id)).row)
+      const delivered = all.map((e) => maskMod.applyReplacements(e, replacementsMod.manualReplacementsOf(e.id)).row)
       const ndjson = ndjsonMod.eventsToNdjson(delivered)
       const jsonPath = path.join(work, `events-${label}.json`)
       const fd = fs.openSync(jsonPath, 'w')

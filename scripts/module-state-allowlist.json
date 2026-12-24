@@ -22,6 +22,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/delivery/replacements.ts#fieldsStmt": {
+      "class": "app",
+      "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
+    },
     "src/core/kinds/intervals.ts#INTERVALS": {
       "class": "constant",
       "reason": "Read-only Spec 072 interval declarations, shared across projects."
@@ -717,10 +721,6 @@
     "src/core/redaction.ts#stoppedPluginRegexes": {
       "class": "project-legacy",
       "reason": "Plugin regexes retired for the open project."
-    },
-    "src/core/sanitize.ts#sanitizedFieldsStmt": {
-      "class": "app",
-      "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
     },
     "src/core/scope-evaluator.ts#TWO_LABEL_ETLDS": {
       "class": "constant",

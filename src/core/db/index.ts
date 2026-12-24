@@ -302,6 +302,21 @@ function applySchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_sanitized_source ON sanitized_events(source_event_id);
 
+    -- Spec 077 T055 (Q32): the operator's manual replacements, as delivery
+    -- reads them. Every export masks a delivered row with these first, then
+    -- with the current policy. The values come from sanitized_events, copied
+    -- by migrateManualReplacements below; audit_event_id is the chained
+    -- system.sanitized row that recorded the replacement.
+    CREATE TABLE IF NOT EXISTS delivery_replacements (
+      event_id TEXT NOT NULL,
+      field TEXT NOT NULL,
+      value TEXT NOT NULL,
+      value_sha256 TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      audit_event_id TEXT NOT NULL,
+      PRIMARY KEY (event_id, field)
+    );
+
     -- Operator commentary on one event: "this 404 is the interesting one",
     -- "ran this twice by mistake". A side table because events rows are
     -- immutable and hashed, and a note written an hour later must not change
@@ -517,10 +532,33 @@ function applySchema(): void {
     })()
   }
 
+  migrateManualReplacements(db)
+
   // v0.6.88 P1-B: install append-only triggers on events table so
   // DELETE / UPDATE-of-immutable-fields raise instead of silently corrupting
   // the chain. Idempotent — safe to call every project open.
   assertEventsAppendOnly()
+}
+
+/** Spec 077 T055 (Q32): copy the replacements `sanitize` wrote into the table
+ *  delivery reads, value, digest and audit row together, in one transaction.
+ *  Every open runs it: sanitized_events is left in place, so a project an
+ *  earlier version opened (and sanitized in) again is brought up to date on
+ *  the next open here. A row already copied changes only when the earlier
+ *  version wrote a newer replacement for the same field. */
+export function migrateManualReplacements(database: Database.Database): number {
+  const old = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sanitized_events'").get()
+  if (!old) return 0
+  return database.transaction(() => database.prepare(`
+    INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
+    SELECT source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id
+    FROM sanitized_events WHERE true
+    ON CONFLICT (event_id, field) DO UPDATE SET
+      value = excluded.value, value_sha256 = excluded.value_sha256,
+      created_at = excluded.created_at, audit_event_id = excluded.audit_event_id
+    WHERE excluded.created_at > delivery_replacements.created_at
+       OR (excluded.created_at = delivery_replacements.created_at AND excluded.value_sha256 <> delivery_replacements.value_sha256)
+  `).run().changes)()
 }
 
 /** v0.11.1: a second, read-only handle on the same file.
