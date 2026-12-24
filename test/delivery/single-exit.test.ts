@@ -551,6 +551,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'operator',
     why: "serves an event's content bytes to the reader panel, the clipboard and content:save, where saved-content-delivery.ts writes the operator's own copy; FR-113 names content:* operator"
   },
+  'src/core/scan-output-flags.ts': {
+    role: 'operator',
+    why: "reads an artifact_added row and the command_end rows it already lists, to say on the operator's screen which of those commands names the file (content:scanPreview)"
+  },
   'src/main/active-pivots.ts': {
     role: 'operator',
     why: 'recent pivot nodes for the floating HUD overlay'
@@ -1285,6 +1289,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'content:list': 'operator',
   'content:read': 'operator',
   'content:resolveAnchor': 'operator',
+  'content:scanPreview': 'operator',
   'content:save': 'operator',
   'events:activityMembers': 'operator',
   'events:activityPage': 'operator',
