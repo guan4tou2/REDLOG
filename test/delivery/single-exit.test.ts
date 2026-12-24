@@ -259,7 +259,7 @@ const BARREL = 'src/core/db/events.ts'
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
     reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir', 'migrateManualReplacements']
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir']
   },
   'src/core/http-body-store.ts': {
     reads: ['readBody', 'readBodyForDelivery'],
@@ -282,7 +282,8 @@ const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = 
 const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/event-types.ts': 'types and pure helpers (rowToEvent, withoutRowId); no query',
   'src/core/db/operators.ts': 'the operator table, not the event log',
-  'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id'
+  'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
+  'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -458,10 +459,6 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'maintenance',
     why: 'builds and catches up the body index from stored rows; the lookups it answers come from its own tables, and the HAR export, the body route and search call them'
   },
-  'src/core/sanitize.ts': {
-    role: 'exit',
-    why: 'the write path behind POST /api/sanitize; the replacements it writes are read through delivery/replacements.ts'
-  },
   'src/main/ipc/data-export.ts': {
     role: 'exit',
     why: 'data:resolveExportPlan and data:executeExportPlan — the export menu preview and run (FR-113 names both as deliver)'
@@ -580,8 +577,9 @@ const READERS: Record<string, ReaderEntry> = {
   }
 }
 
-/** The number of `exit` entries. A ratchet: it may only fall. */
-const EXIT_BASELINE = 11
+/** The number of `exit` entries. A ratchet: it may only fall.
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
+const EXIT_BASELINE = 10
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {
@@ -894,7 +892,6 @@ const ROUTES: Record<string, Label> = {
   'GET /api/chain': 'no-event-content:chain length and the last anchor, no rows',
   'GET /api/anchors': 'no-event-content:anchor records, not event rows',
   'POST /api/anchors': 'no-event-content:creates an anchor; the response is the anchor it created',
-  'POST /api/sanitize': 'no-event-content:ids, field names, span counts and replacement hashes; the masked values stay in sanitized_events (Spec 077 Phase 4 deletes this route)',
   'GET /api/clock': 'no-event-content:clock readings only: NTP offset, last query, host wall time',
   'GET /api/anchors/verify': 'no-event-content:a verification verdict: walked count, head hash, broken id and clock anomalies, no rows',
   'POST /api/anchors/upgrade-all': 'no-event-content:upgrade counts per calendar, no rows',
@@ -1121,7 +1118,6 @@ const CLI_LABELS: Record<string, Label> = {
   token: 'no-event-content:prints the local API token; it calls no route',
   whoami: 'no-event-content:the caller\'s own operator record and engagement id',
   operators: 'no-event-content:the operator table, not event rows',
-  sanitize: 'no-event-content:ids, field names, span counts and replacement hashes',
   chain: 'no-event-content:chain length, anchors, verification verdicts and the .ots receipt'
 }
 

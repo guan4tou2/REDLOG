@@ -1374,3 +1374,8 @@ Phase 1 全部合併之後的預期，還不是結果。切換（T014–T017、T
 
 - `test/delivery/mutations.test.ts`：14 項突變，每項在隔離副本上先確認基線通過、再確認突變後同一個具名斷言失敗，全部通過。其中 5 項由 FR-091、FR-092 的性質殺死。
 - 同檔的正式產物 gate 2 項通過：建置後的 `out/main`、`out/preload` 與 `src/` 不含突變，也沒有突變開關。
+
+## 手動替代的遷移與舊入口刪除（T055，2026-12-24）
+
+- `test/delivery/replacements-migration.test.ts` 4 項：已提交的 pre-071 專案（真實的舊版資料庫）開啟後逐列複製，保留替代雜湊與 `system.sanitized` 稽核列的關聯，舊表不變，第二次開啟不重複複製。另一個專案由舊版遮過、值不符合任何現行規則；開啟後 json、ndjson、timeline、HAR、計畫的 bundle、直接 bundle 與 v4 bundle 都不含被遮的值，對照組（拿掉替代）則含有。舊版在遷移之後寫的替代，下次開啟時補進。
+- 實際資料：本機三個真實專案的 `sanitized_events` 都是 0 列，所以遷移在真實資料上沒有東西可搬；有替代的情況只在上面兩個資料庫上驗過。

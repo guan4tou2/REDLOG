@@ -219,7 +219,7 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
 
   it('names every writer it imports', () => {
     expect(writerImports().filter((n) => !READ_ONLY[n] && n !== 'ingest').sort()).toEqual(
-      ['addArtifactRow', 'anchorNow', 'exportBundle', 'sanitize', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
+      ['addArtifactRow', 'anchorNow', 'exportBundle', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
   })
 
   it('every call of a writer is inside withEntrance(LEGACY_API, …) on the same line', () => {
@@ -338,29 +338,7 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
     expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'export_sealed']])
     expect(rows.map((x) => door(x.stamp))).toEqual([LEGACY_API])
   })
-  it('/api/sanitize: its system.sanitized row is legacy-api', async () => {
-    // sanitize() masks only spans redaction recorded at write time, and
-    // answers a request with nothing to mask as a dry run (200, no row). A
-    // denylisted word in the command gives it one span to apply.
-    const redaction = await import('../src/core/redaction')
-    redaction.configureRedaction({ denylist: ['doors-redact-me'] })
-    try {
-      const ev = ingestMod.ingestEvent('shell', { subtype: 'command_start', command: 'cat doors-redact-me.txt', terminalId: 't-z', pid: 14 }, who)!
-      expect(ev.data.redactions).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'command' })]))
-      let answer: Record<string, unknown> = {}
-      const rows = await newRows(async () => {
-        const res = await send('/api/sanitize', { event_ids: [ev.id], fields: ['command'], reason: 'doors' })
-        answer = await res.clone().json() as Record<string, unknown>
-        return res
-      }, 201)
-      expect(answer).toMatchObject({ dryRun: false, applied: 1 })
-      expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'sanitized']])
-      expect(rows.map((x) => door(x.stamp))).toEqual([LEGACY_API])
-    } finally {
-      redaction.configureRedaction(redaction.DEFAULT_RULES)
-    }
-  })
-  it('a marker written through /api/marker or /api/events carries spans, so /api/sanitize can mask its note', async () => {
+  it('a marker written through /api/marker or /api/events carries spans, so the UI can mask its note', async () => {
     const redaction = await import('../src/core/redaction')
     const word = 'doors-redact-me-0001'
     const notes = `found ${word} on the host`
@@ -373,14 +351,6 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
         expect(row.data.notes).toBe(notes)
         expect(row.data.redactions).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'notes' })]))
       }
-      let answer: Record<string, unknown> = {}
-      const rows = await newRows(async () => {
-        const res = await send('/api/sanitize', { event_ids: [viaMarker.id], fields: ['notes'], reason: 'doors' })
-        answer = await res.clone().json() as Record<string, unknown>
-        return res
-      }, 201)
-      expect(answer).toMatchObject({ dryRun: false, applied: 1 })
-      expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'sanitized']])
     } finally {
       redaction.configureRedaction(redaction.DEFAULT_RULES)
     }

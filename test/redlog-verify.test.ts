@@ -205,7 +205,7 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     const row = insertDelivered('shell', { subtype: 'command_start', command: 'private command', stdout: output,
       redactions: [{ field: 'stdout', start: 0, end: output.length, pattern: 'entropy', hint: '' }] },
     { operatorId: 'masked-op' })!
-    const { sanitize } = await import('../src/core/sanitize')
+    const { sanitize } = await import('./helpers/manual-replacements')
     expect(sanitize({ eventIds: [row.id], fields: ['stdout'], operatorId: 'masked-op', engagementId: 'default' }).applied).toBe(1)
     // v4, as earlier versions wrote it: the row is listed as transformed.
     const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), bundleVersion: 4 })

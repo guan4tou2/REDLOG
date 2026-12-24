@@ -165,7 +165,7 @@
   "system:recording_resumed": null,
   "system:redacted": null,
   "system:retention_pruned_logged": null,
-  "system:sanitized": null,
+  "system:sanitized#legacy": null,
   "system:scope_cleared": null,
   "system:scope_recomputed": null,
   "system:scope_violation": null,

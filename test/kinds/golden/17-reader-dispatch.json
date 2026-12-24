@@ -660,7 +660,7 @@
    "hasContentReader": true,
    "reader": "generic"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },

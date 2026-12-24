@@ -660,7 +660,7 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },

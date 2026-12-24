@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { EventFileWriter, type EventFileFormat, type EventFileMetadata } from '../src/core/export-events-file'
 import { eventsToNdjson } from '../src/core/ndjson-export'
 import { fingerprintValue } from '../src/core/export-plan'
-import { scrubOperatorPii } from '../src/core/operator-pii'
+import { scrubOperatorPii } from '../src/core/delivery/pii'
 import type { RedLogEvent } from '../src/core/db/events'
 const events = Array.from({length: 200}, (_,i) => ({id: String(i),timestamp: i,data: {stdout: 'x'.repeat(1000),home: os.homedir()}})) as RedLogEvent[]
 const metadata = {config: {name: 'project',array: []},exportedAt: '2026-11-09T00:00:00.000Z',exportPlan: {id:'p',fingerprint:'f'}}

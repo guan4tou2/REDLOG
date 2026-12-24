@@ -1,11 +1,12 @@
-# Redaction: capture full, sanitize on export
+# Redaction: detect at write, mask at delivery
 
-> **Status:** current. [Spec 077](../specs/077-personal-content-and-delivery/spec.md) (Draft) plans to replace layer 4 with a delivery decision; until it lands, this page describes the code  
+> **Status:** current  
 > **Scope:** redaction from capture to export  
-> **Last verified:** 2026-12-24 at `5477a3fa`, by reading `src/core/redaction.ts`, `src/core/ingest.ts`, `src/core/sanitize.ts`, `src/core/delivery/file-mask.ts` and `src/core/bundle-export.ts`
+> **Last verified:** 2026-12-24, by reading `src/core/redaction.ts`, `src/core/ingest.ts`, `src/core/delivery/redact.ts`, `src/core/delivery/file-mask.ts`, `src/core/delivery/replacements.ts` and `src/core/bundle-export.ts`
 
-RedLog stores the full text it captured, records where the sensitive parts are,
-and changes bytes only in a copy that leaves the machine.
+RedLog stores the full text it captured and records where the sensitive parts
+are. Bytes change only in what leaves the machine, and they change there by the
+policy in force at the time of delivery.
 
 Redacting at capture would be a lossy edit made before the hash chain closes over
 the record. A false positive could not be undone, nobody could answer "what did
@@ -19,12 +20,12 @@ RedLog did work that way once; rows written then still hold
 |---|---|---|
 | 1. Capture | the raw text goes into the event and the SHA-256 chain | no |
 | 2. Detect | a scan records spans in `data.redactions` | no |
-| 3. Display | not built: the app does not mask these spans on screen | no |
-| 4. Export | what leaves is masked in the outgoing copy | no; the source row stays |
+| 3. Display | the UI masks by those spans | no |
+| 4. Delivery | every exit masks what leaves, by the current policy | no; the source row stays |
 
 Each layer above 1 only adds. None edits an existing event.
 
-## Layer 2 — detect
+## Layer 2 — detect at write
 
 `scanWrite()` returns spans from the operator's denylist, plugin denylists and an
 entropy test. `ingest()` stores them on the event with the field they came from:
@@ -36,66 +37,61 @@ data.redactions = [
 ]
 ```
 
-A producer that does not go through `ingest()` calls `redactFields()`. Detecting
-is part of writing: `sanitize` skips a field with no span, so an event stored
-without spans can never be masked by `sanitize`.
+A producer that does not go through `ingest()` calls `redactFields()`.
 
 The settings are `redaction.allowlist`, `denylist`, `entropyThreshold` and
 `minLength`. A plugin can add denylist entries and cannot add allowlist entries.
 
-## Layer 3 — display
+Delivery does not read these spans (Spec 077 FR-051). They say what the write
+path found; what leaves is decided again at delivery.
 
-An earlier version masked spans in the Timeline and appended a
-`system.secret_revealed` event when the operator revealed one. That path was
-removed. Older projects can still hold the event.
+## Layer 4 — mask at delivery
 
-## Layer 4 — export
+Every exit masks a delivered row the same way (`fileDeliveryMask`,
+`src/core/delivery/file-mask.ts`): JSON, NDJSON, timeline, HAR, the evidence
+bundle, and the API reads of events, bodies and replays.
 
-Two mechanisms work here, and they cover different outputs:
+1. **The operator's manual replacements** (`delivery_replacements`). These are
+   the values the retired `sanitize` action made. A project that has them keeps
+   them: each project open copies them from the table that action wrote, with
+   the digest of each and the chained `system.sanitized` row that recorded it
+   (`src/core/db/retired-manual-replacements.ts`). Nothing makes new ones.
+2. **The current policy** (`src/core/delivery/redact.ts`) over every string leaf
+   of the row's `data`, at any depth: the operator's and plugins' literal
+   denylist, loot values found in the project, credential shapes (headers,
+   cookies, query keys, named fields, hex keys), and operator identifiers when
+   the export asks for it. There is no entropy rule at delivery (ruling 44):
+   a high-entropy secret that matches nothing above is delivered as captured.
+3. **Saved text bodies** are read in and masked too. A replaced body is
+   delivered inline and its reference is dropped, so the stored body is not
+   shipped.
 
-| Output | Masked by |
-|---|---|
-| File exports other than the evidence bundle, and API reads of events | the delivery engine (`src/core/delivery/redact.ts`), automatically, from the raw values |
-| Evidence bundle | `sanitize` only |
+What could not be read (screenshots, recordings, bodies stored as bytes,
+artifacts) is listed, never called redacted. A bundle lists it in
+`manifest.unredactable`.
 
-**The evidence bundle is not masked automatically.** `fileDeliveryMask()` returns
-no mask for it, so a secret nobody sanitized ships in the bundle as captured.
+### What a recipient can check
 
-### `sanitize`
-
-```
-redlog-cli sanitize <event-id> [<event-id> …] --fields output,command --dry-run
-redlog-cli sanitize <event-id> [<event-id> …] --fields output,command --confirm --reason "pre-delivery scrub"
-```
-
-`POST /api/sanitize` does the same. For each event and field with spans, it:
-
-1. writes the masked text to `sanitized_events`, a separate table;
-2. appends a chained `system.sanitized` event with the source events, the fields,
-   the sha256 of each replacement and the reason.
-
-The bundle export then writes the replacement where one exists. The exported
-row's `hash` still refers to the original bytes, so checking that row against
-the chain needs the source database or the paired `system.sanitized` event.
+A masked row's `hash` still refers to the original bytes. A version 5 bundle
+declares each delivered leaf that is not the chain's in a chained, signed
+`system.redacted` row just before the seal: the field and the sha256 of what
+was delivered in its place. Both verifiers check the link of each such row and
+each declared value, and say how many rows they could not check against the
+chain. See [audit-trail.md](audit-trail.md#redacted-rows-bundle-version-5).
 
 ## What this catches, and what it does not
 
 **Catches**
 
-- Silent redaction after the fact: a sanitize pass always leaves a chained
-  `system.sanitized` event.
+- A secret the policy knows, in any field, at any depth, in every exit.
+- Silent substitution in a bundle: a replaced value that is not the one the
+  export declared fails verification.
 - False positives: the raw bytes are still on the source machine.
 
 **Does not catch**
 
+- A secret that matches no rule of the policy.
 - Someone with access to the local files. They read the raw database. Use disk
   encryption (FileVault, BitLocker).
-- An operator who sanitizes and then rewrites the whole chain. OpenTimestamps
-  anchoring covers that; see [audit-trail.md](audit-trail.md).
-
-## Prior art
-
-Ghostwriter's [`OplogSanitization`](https://github.com/GhostManager/Ghostwriter/blob/master/ghostwriter/oplog/models.py)
-records `sanitized_at`, `sanitized_by` and `fields` for each pass on a shared
-server. RedLog adds the chained event, so the record of a sanitize pass survives
-an edit of the database.
+- That the fields of a masked row that were not replaced equal the original:
+  the row's hash cannot be checked once any of it is replaced.

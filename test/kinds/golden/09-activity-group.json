@@ -165,7 +165,7 @@
   "system:recording_resumed": "event",
   "system:redacted": "event",
   "system:retention_pruned_logged": "event",
-  "system:sanitized": "event",
+  "system:sanitized#legacy": "event",
   "system:scope_cleared": "event",
   "system:scope_recomputed": "event",
   "system:scope_violation": "event",

@@ -116,7 +116,7 @@ on `main`:
 | CDP navigation poll | the stopped monitor kept A's identity: the navigation was written into B under A's engagement, and the same poll opened tab sockets that kept writing the console into B | stop clears the identity |
 | screenshot capture | B got a frame taken in A, `_causes` pointing at A's event, or a row pointing into A's `screenshots/` | generation checked after the grab and after the write; file removed |
 | `startManagedHttpCapture` | a start cancelled by the switch was published as B's `http_proxy_failed` | checks its open after each wait, including the port-release wait #464 added |
-| `/api/marker`, `/api/bookmarks`, `/api/sanitize` | wrote into B after reading a slow body, with A's operator | same 409 recheck `/api/events` has |
+| `/api/marker`, `/api/bookmarks` (and `/api/sanitize` until Spec 077 T055 removed it) | wrote into B after reading a slow body, with A's operator | same 409 recheck `/api/events` has |
 | `bookmarks:create` IPC | a bookmark saved in A landed in B after the 2 s browser query | checks its open after the query |
 | cast backfill | see §1 | yields; signal + generation |
 

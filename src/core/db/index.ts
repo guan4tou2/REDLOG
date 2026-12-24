@@ -5,6 +5,7 @@ import path from 'path'
 import fs from 'fs'
 import { mkdirPrivate, ensurePrivateFile, restrictFile } from '../private-fs'
 import { resetSession, assertEventsAppendOnly } from './events'
+import { migrateManualReplacements } from './retired-manual-replacements'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -286,26 +287,11 @@ function applySchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_anchor_ts ON chain_anchors(created_at);
 
-    -- Four-layer redaction, layer 4 (docs/redaction-design.md): the source
-    -- 'events' row is never mutated; instead a sanitized replacement copy is
-    -- written here and the bundle export serves it in place of the raw bytes.
-    -- Every sanitize pass also appends a chained system.sanitized event, so a
-    -- bundle without matching events is detectable as tampering.
-    CREATE TABLE IF NOT EXISTS sanitized_events (
-      source_event_id TEXT NOT NULL,
-      field TEXT NOT NULL,
-      sanitized_value TEXT NOT NULL,
-      replacement_sha256 TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      sanitized_event_id TEXT NOT NULL,   -- the system.sanitized chain event
-      PRIMARY KEY (source_event_id, field)
-    );
-    CREATE INDEX IF NOT EXISTS idx_sanitized_source ON sanitized_events(source_event_id);
-
     -- Spec 077 T055 (Q32): the operator's manual replacements, as delivery
     -- reads them. Every export masks a delivered row with these first, then
-    -- with the current policy. The values come from sanitized_events, copied
-    -- by migrateManualReplacements below; audit_event_id is the chained
+    -- with the current policy. The values were made by the retired sanitize
+    -- action and are copied in by migrateManualReplacements
+    -- (retired-manual-replacements.ts); audit_event_id is the chained
     -- system.sanitized row that recorded the replacement.
     CREATE TABLE IF NOT EXISTS delivery_replacements (
       event_id TEXT NOT NULL,
@@ -540,26 +526,6 @@ function applySchema(): void {
   assertEventsAppendOnly()
 }
 
-/** Spec 077 T055 (Q32): copy the replacements `sanitize` wrote into the table
- *  delivery reads, value, digest and audit row together, in one transaction.
- *  Every open runs it: sanitized_events is left in place, so a project an
- *  earlier version opened (and sanitized in) again is brought up to date on
- *  the next open here. A row already copied changes only when the earlier
- *  version wrote a newer replacement for the same field. */
-export function migrateManualReplacements(database: Database.Database): number {
-  const old = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sanitized_events'").get()
-  if (!old) return 0
-  return database.transaction(() => database.prepare(`
-    INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
-    SELECT source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id
-    FROM sanitized_events WHERE true
-    ON CONFLICT (event_id, field) DO UPDATE SET
-      value = excluded.value, value_sha256 = excluded.value_sha256,
-      created_at = excluded.created_at, audit_event_id = excluded.audit_event_id
-    WHERE excluded.created_at > delivery_replacements.created_at
-       OR (excluded.created_at = delivery_replacements.created_at AND excluded.value_sha256 <> delivery_replacements.value_sha256)
-  `).run().changes)()
-}
 
 /** v0.11.1: a second, read-only handle on the same file.
  *

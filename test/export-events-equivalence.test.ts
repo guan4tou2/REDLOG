@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') } }))
 import { initDB, closeDB, getDB } from '../src/core/db/index'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
-import { scrubOperatorPii } from '../src/core/operator-pii'
+import { scrubOperatorPii } from '../src/core/delivery/pii'
 import { addExportEvent as addRawEvent } from './helpers/export-fixtures'
 import type { IpcContext } from '../src/main/ipc/types'
 

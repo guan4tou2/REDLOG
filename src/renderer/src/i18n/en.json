@@ -1696,7 +1696,7 @@
   "settings.hookStep.mitmproxy.uninstall": "Optional - remove the tool itself",
   "settings.hookStep.mitmproxy.untrustCa": "Stop trusting RedLog's mitmproxy CA, if you added it to the system store",
   "settings.hookTeardown": "How to tear it down",
-  "settings.hookTokenStaysHere": "The API token can export, sanitize and switch recording. Keep it on this machine: do not copy it to a VPS or jump host.",
+  "settings.hookTokenStaysHere": "The API token can export and switch recording. Keep it on this machine: do not copy it to a VPS or jump host.",
   "settings.hookUninstallFailed": "Could not remove the {{name}} hook",
   "settings.hooksBuiltin": "Capture sources RedLog ships",
   "settings.httpCaptureExposedWarning": "Bound to {{host}}: anything that can reach this address can use RedLog as an open proxy, and its traffic lands in your evidence. Only do this on a network you control.",

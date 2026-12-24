@@ -256,9 +256,8 @@ export function redact(text: string, rules?: RedactionRules): RedactionResult {
 }
 
 /** Compose the masked view — replace each span with `char` repeated span-length
- *  times. Used by the UI (mask-by-default) and by `redlog-cli sanitize`
- *  when writing an export bundle. The source text is never mutated in place —
- *  callers get a new string. */
+ *  times. Used by the UI (mask-by-default). The source text is never mutated
+ *  in place — callers get a new string. */
 export function maskText(text: string, spans: RedactionResult['redacted'], char = '•'): string {
   if (!spans.length) return text
   // Assume spans don't overlap (redact() emits non-overlapping matches). Sort
@@ -279,12 +278,10 @@ export function maskText(text: string, spans: RedactionResult['redacted'], char 
 /** Detect secrets across several string fields of one event payload and record
  *  the spans on `data.redactions`, tagged with the field they came from.
  *
- *  This is the shape layer 4 requires: `sanitize()` skips any event whose
- *  `data.redactions` is empty and any field with no span (src/core/sanitize.ts),
- *  so a producer that never attaches spans writes text that can never be masked
- *  at export — the operator watches the sanitize run report success while the
- *  secret ships in the bundle. Detecting is therefore part of writing, not an
- *  optional extra a producer can skip.
+ *  The UI masks by these spans. Delivery does not read them: an export masks
+ *  by the current policy (Spec 077 FR-051), whatever was detected at write
+ *  time. Detecting is still part of writing, not an optional extra a producer
+ *  can skip, so the UI never shows a secret it could have hidden.
  *
  *  Mutates and returns `data` so a producer can wrap its payload inline. The raw
  *  bytes stay in place on purpose: the hash chain closes over the true text and

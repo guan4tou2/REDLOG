@@ -495,12 +495,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   /** The ids of every delivered row this export wrote, both tiers. */
   const writtenIds: string[] = []
   const transformedEventIds: string[] = []
-  // Four-layer redaction, layer 4: when an event has a sanitized replacement
-  // in the sanitized_events table, swap the raw field bytes for the sanitized
-  // copy AS WRITTEN TO THE BUNDLE. The source DB row is untouched — the swap
-  // only affects the exported file. The row's `hash` field still refers to
-  // the original bytes; auditors verifying the chain need the source DB or
-  // the paired system.sanitized event to reconcile.
+  // A delivered row is masked as written to the bundle (Spec 077 FR-051):
+  // the operator's manual replacements (delivery_replacements), then the
+  // current policy. The source DB row is untouched. The row's `hash` still
+  // refers to the original bytes; v5 declares each replaced leaf in the
+  // system.redacted row before the seal (FR-053).
   let sanitizedRowsWritten = 0
   // What leaves is what `deliver` lets leave. An approved plan carries its ids;
   // a direct export asks `deliver` itself, over both tiers at its snapshot (taken
@@ -636,10 +635,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // logged rows). The bundled verifier IGNORES this file with a summary
   // line; only the chained tier is part of the audit-verified chain.
   //
-  // Sanitization: the four-layer swap runs against logged rows too, since
-  // a DNS query URL can carry a token. Because there's no per-row hash to
-  // reconcile against, the in-memory rewrite is enough — no separate
-  // sanitized_events_logged bookkeeping table.
+  // Logged rows are masked the same way, since a DNS query URL can carry a
+  // token. They have no per-row hash, so the in-memory rewrite is enough.
   const eventsLoggedPath = path.join(bundleDir, 'events_logged.jsonl')
   const loggedFd = fs.openSync(eventsLoggedPath, 'w')
   const loggedBound = snap ? ' WHERE rowid <= ?' : ''

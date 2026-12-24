@@ -431,9 +431,8 @@ function toggleRecording(): boolean {
 
 // The marker fields an operator types or pastes, and therefore the ones that can
 // carry a credential — a URL with a session token in its query string is the
-// case this list exists for as much as a password in a note. Layer 4 can only mask a field that carries
-// detection spans (src/core/sanitize.ts skips an event whose `data.redactions`
-// is empty). The ingest door scans these for a marker; the HUD form writes with
+// case this list exists for as much as a password in a note. The UI masks a field
+// by its detection spans. The ingest door scans these for a marker; the HUD form writes with
 // `insertEvent` directly, so it runs `redactFields` itself.
 // MARKER_TEXT_FIELDS imported from ./ipc/markers
 

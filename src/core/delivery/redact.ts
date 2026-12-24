@@ -48,7 +48,7 @@
 //   - `data` is depth 1; a container deeper than MAX_WALK_DEPTH (256) is replaced whole.
 
 import { createHash } from 'crypto'
-import { literalAtAnyEscaping, operatorPiiReplacements } from '../operator-pii'
+import { literalAtAnyEscaping, operatorPiiReplacements } from './pii'
 import { credentialRulesDescription, detectCredentialUse, type CredentialKind } from '../credential-detector'
 import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
 

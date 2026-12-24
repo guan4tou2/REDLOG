@@ -1696,7 +1696,7 @@
   "settings.hookStep.mitmproxy.uninstall": "選用：移除 mitmproxy 本身",
   "settings.hookStep.mitmproxy.untrustCa": "若曾把 RedLog 的 mitmproxy CA 加入系統信任區，取消信任它",
   "settings.hookTeardown": "怎麼收掉",
-  "settings.hookTokenStaysHere": "API token 能匯出、清理與切換紀錄。只留在這台機器，不要複製到 VPS 或跳板機。",
+  "settings.hookTokenStaysHere": "API token 能匯出與切換紀錄。只留在這台機器，不要複製到 VPS 或跳板機。",
   "settings.hookUninstallFailed": "無法移除 {{name}} hook",
   "settings.hooksBuiltin": "RedLog 內建的擷取來源",
   "settings.httpCaptureExposedWarning": "已綁定在 {{host}}：任何連得到這個位址的人都能把 RedLog 當成開放 proxy 使用，而且他們的流量會進到你的證據裡。只在你控制的網段這樣做。",

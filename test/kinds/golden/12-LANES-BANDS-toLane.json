@@ -660,7 +660,7 @@
    "band": "signals",
    "lane": "system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "band": "signals",
    "lane": "system"
   },

@@ -379,25 +379,8 @@ and the error names them.
 
 Returns `{ data, encoding, file, delivery }` while a delivered row still refers
 to the body. A body no delivered row refers to — missing, withheld with its
-rows, or replaced by the operator's sanitize action — returns
+rows, or replaced by one of the operator's manual replacements — returns
 `404 { error: "body not found" }`.
-
-### Sanitize
-
-#### `POST /api/sanitize`
-
-Layer 4 of four-layer redaction.
-
-**Body:**
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `event_ids` | string[] | required | Events to sanitize |
-| `fields` | string[] | `["output", "output_preview", "command"]` | Fields to redact |
-| `reason` | string | — | Audit reason |
-| `dry_run` | boolean | `false` | Preview without applying |
-
-Writes masked bytes to `sanitized_events` table + appends chained `system.sanitized` event.
 
 ---
 
@@ -442,7 +425,6 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/anchors/:id/ots` | yes | Chain |
 | GET | `/api/clock` | yes | Clock |
 | POST | `/api/export/bundle` | yes | Export |
-| POST | `/api/sanitize` | yes | Redaction |
 | GET | `/api/export/har` | yes | Export |
 | GET | `/api/http-body/<sha>` | yes | Events |
 | POST | `/api/http-verify` | yes | Capture |

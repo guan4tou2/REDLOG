@@ -206,7 +206,6 @@ const RED_READER: readonly string[] = [
   'system:recording_paused',
   'system:recording_resumed',
   'system:retention_pruned_logged',
-  'system:sanitized',
   'system:scope_cleared',
   'system:scope_recomputed',
   'system:scope_violation',

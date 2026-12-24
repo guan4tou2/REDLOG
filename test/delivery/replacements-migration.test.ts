@@ -2,6 +2,9 @@
 // copied into the table delivery reads, and nothing they hid becomes visible
 // in any export.
 //
+// The current schema no longer creates sanitized_events; a project an earlier
+// version made still has it, and nothing writes it any more.
+//
 // Two databases as an earlier version left them:
 //   - the committed golden-pre071 project, written by code before Spec 071;
 //   - a project made here, sanitized, and then put back in the earlier shape
@@ -78,7 +81,7 @@ sqlite.describe('manual replacements migrate to delivery (Spec 077 T055, Q32)', 
         }
         expect(db.getDB().prepare('SELECT * FROM sanitized_events ORDER BY source_event_id, field').all()).toEqual(old)
         // A second open copies nothing again.
-        expect(db.migrateManualReplacements(db.getDB())).toBe(0)
+        expect((await import('../../src/core/db/retired-manual-replacements')).migrateManualReplacements(db.getDB())).toBe(0)
       } finally { db.closeDB() }
     })
   })
@@ -94,7 +97,7 @@ sqlite.describe('manual replacements migrate to delivery (Spec 077 T055, Q32)', 
       const db = await import('../../src/core/db/index')
       const events = await import('../../src/core/db/events')
       const ops = await import('../../src/core/db/operators')
-      const { sanitize } = await import('../../src/core/sanitize')
+      const { sanitize } = await import('../helpers/manual-replacements')
       db.initDB(dir)
       db.bindDBEngagement('eng-1')
       ops.createOperator({ id: 'op', name: 'op', token: ops.generateToken(), isPrimary: true })
@@ -107,12 +110,13 @@ sqlite.describe('manual replacements migrate to delivery (Spec 077 T055, Q32)', 
       ids.http = events.insertEvent('browser', { _ingest: { target_via: 'explicit' }, subtype: 'console_error', level: 'error', url: `https://${HOST}/`, host: HOST,
         tab_id: 't', message, redactions: [{ field: 'message', start: 8, end: 8 + MESSAGE_SECRET.length, pattern: 'entropy', hint: '' }] }, who)!.id
       ids.req = events.insertEvent('scanner', { _ingest: { target_via: 'explicit' }, subtype: 'http_request_start', flow_id: 'f-1', method: 'GET', url: `https://${HOST}/`, host: HOST }, who)!.id
-      expect(sanitize({ eventIds: [ids.cmd], fields: ['stdout'], operatorId: 'op', engagementId: 'eng-1' }).applied).toBe(1)
-      expect(sanitize({ eventIds: [ids.http], fields: ['message'], operatorId: 'op', engagementId: 'eng-1' }).applied).toBe(1)
+      expect(sanitize({ eventIds: [ids.cmd], fields: ['stdout'], operatorId: 'op', engagementId: 'eng-1', legacyTable: true }).applied).toBe(1)
+      expect(sanitize({ eventIds: [ids.http], fields: ['message'], operatorId: 'op', engagementId: 'eng-1', legacyTable: true }).applied).toBe(1)
       db.closeDB()
       // The earlier version's shape: the replacements are only in sanitized_events.
       const raw = new Database!(path.join(dir, 'timeline.db'))
       raw.exec('DROP TABLE delivery_replacements')
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM sanitized_events').get()).toEqual({ n: 2 })
       raw.close()
     }, 60_000)
 
