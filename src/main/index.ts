@@ -656,7 +656,7 @@ function reapplyOpenConfig(reason: 'plugins-changed' | 'hook-config'): void {
   configApplier.apply({ reason, identity: open, next })
 }
 
-// Which command_ends need a recompute at all: see pivot-refresh.ts.
+// Which shell rows need a recompute at all: see pivot-refresh.ts.
 let lastPivots: LastPivotAnswer | null = null
 function getActivePivots(): ActivePivot[] {
   try {
@@ -1641,8 +1641,9 @@ app.whenReady().then(() => {
       batchScheduled = true
       setImmediate(flushBatch)
     }
-    // keep the overlay + dashboard pivot views live — on new pivots, and on the
-    // command_end that closes a foreground tunnel so it drops from the HUD at once.
+    // keep the overlay + dashboard relay-node views live — on a command that
+    // opens a tunnel, and on the command_end that closes a foreground tunnel so
+    // it drops from the HUD at once.
     if (pivotsMayChange(event, lastPivots, projectRuntime.project()?.id ?? null)) {
       const p = getActivePivots()
       send(overlayWindow, 'pivots:changed', p)

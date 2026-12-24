@@ -1390,6 +1390,10 @@
       "class": "app",
       "reason": "Per-tray last state."
     },
+    "src/core/tunnel-command.ts#TUNNEL_PROGRAM_WORDS": {
+      "class": "constant",
+      "reason": "The program-name words a tunnel line must contain, fixed at declaration; nothing mutates it afterwards."
+    },
     "src/core/tunnel-command.ts#CHISEL_CLIENT_BOOLS": {
       "class": "constant",
       "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."

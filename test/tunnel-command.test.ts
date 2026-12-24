@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tunnelsInCommand, type TunnelFact } from '../src/core/tunnel-command'
+import { TUNNEL_PROGRAM_WORDS, tunnelsInCommand, type TunnelFact } from '../src/core/tunnel-command'
 
 // #176. Every command line here is made up; the addresses are documentation
 // ranges. Both syntaxes run on every OS: the syntax comes from the row's
@@ -199,5 +199,23 @@ describe('a line with more than one command', () => {
     expect(tunnelsInCommand('ssh -fNL 8080:10.0.0.5:80 jump && chisel client 192.0.2.10:8000 socks', 'zsh').map((f) => f.tool)).toEqual(['ssh', 'chisel'])
     expect(tunnelsInCommand('ssh -fNL 8080:10.0.0.5:80 jump; chisel client --mystery 192.0.2.10:8000 socks', 'zsh')).toEqual([])
     expect(tunnelsInCommand('echo hi; ls -la', 'zsh')).toEqual([])
+  })
+})
+
+describe('TUNNEL_PROGRAM_WORDS', () => {
+  // The HUD's database read keeps only command lines containing one of these
+  // words (src/main/active-pivots.ts): a program this reader knows that
+  // contains none of them would never reach it.
+  it('is contained in every program name the reader recognises', () => {
+    const lines = [
+      'ssh -L 8080:10.0.0.5:80 u@h', '/usr/bin/ssh -D 1080 u@h', 'chisel server -p 8000', 'socat TCP-LISTEN:80 TCP:10.0.0.5:80',
+      'sshuttle -r u@h 10.0.0.0/24', 'agent -connect 10.0.0.1:11601', 'ligolo-agent -connect 10.0.0.1:11601',
+      'ligolo-ng_agent -connect 10.0.0.1:11601', 'proxy -selfcert', 'ligolo-ng-proxy -selfcert', 'ligolo_proxy -selfcert'
+    ]
+    for (const line of lines) {
+      expect(tunnelsInCommand(line, 'zsh').length, line).toBeGreaterThan(0)
+      expect(TUNNEL_PROGRAM_WORDS.some((w) => line.split(' ')[0].toLowerCase().includes(w)), line).toBe(true)
+    }
+    expect(tunnelsInCommand('C:\\Tools\\CHISEL.EXE server -p 8000', 'pwsh').length).toBeGreaterThan(0)
   })
 })

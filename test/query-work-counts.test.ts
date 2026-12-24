@@ -212,7 +212,13 @@ const PINNED: Array<[name: string, small: Tuple, large: Tuple]> = [
   ['events:causalChain', [2, 1, 0, 1, 0, 0, 0], [2, 1, 0, 1, 0, 0, 0]],
   ['events:getCount all', [2, 2, 0, 0, 0, 0, 2], [2, 2, 0, 0, 0, 0, 2]],
   ['chain:length', [1, 1, 0, 0, 0, 0, 1], [1, 1, 0, 0, 0, 0, 1]],
-  ['pivots:getActive', [1, 40, 0, 40, 0, 0, 0], [1, 40, 0, 40, 0, 0, 0]],
+  // #176, decision 2026-12-25 §1: the relay nodes are read from the command
+  // starts of the last 30 minutes that name a tunnel program, one statement
+  // per tier on the (agent_type, subtype, timestamp) index, and no longer from
+  // the last 40 pivot rows. The fixture's rows are older than the window, so
+  // nothing comes back and no command_end is asked for; the walk is bounded by
+  // the window, not by the table.
+  ['pivots:getActive', [2, 0, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0, 0]],
 ]
 
 /** Reads that grow today, in PINNED's order. Only ever shorter. */
