@@ -29,6 +29,7 @@ import { MarkerDetail } from '../MarkerDetail'
 import { EventContentReader, type ReaderControl } from '../EventContentReader'
 import { safeDisplay } from '../../lib/evidenceText'
 import { tmuxDetail, tmuxPaneOf } from '../../lib/tmuxPane'
+import { TunnelFacts } from './TunnelFacts'
 
 // Loaded when the graph is first opened, so @dagrejs/dagre is not part of the
 // first screen's script (#153). The fallback is the line the graph itself
@@ -286,6 +287,7 @@ export function TimelineEventInspector({
           </>
         )}
       </dl>
+      <TunnelFacts event={event} t={t} />
       {/* v0.6.89.5 feature 3: full stacked-row of integrity badges next
           to the title so the operator sees every flag at once (the dot
           overlay only shows the first). Empty when the event has none. */}

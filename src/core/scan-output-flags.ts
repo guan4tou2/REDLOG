@@ -26,7 +26,7 @@
 // anywhere in the line.
 
 import path from 'path'
-import { literalCommandWords, simpleCommands } from './target-extractor'
+import { commandWords, programOf } from './shell-words'
 import { queryEventById } from './db/event-queries'
 import { kindTagOf } from './kinds/tag'
 
@@ -50,69 +50,7 @@ export function cwdFlavour(cwd: unknown): PathFlavour | null {
   return null
 }
 
-const isPowerShell = (shell: unknown): boolean =>
-  typeof shell === 'string' && /^(?:powershell|pwsh)(?:\.exe)?$/i.test(shell)
-
 const DIRECTORY_CHANGE = /^(?:cd|chdir|pushd|popd|sl|set-location|push-location|pop-location)$/
-
-/** PowerShell words of each simple command: literal words only. A command
- *  holding anything PowerShell would expand or evaluate is null. */
-function powershellCommands(line: string): Array<string[] | null> {
-  const out: Array<string[] | null> = []
-  let words: string[] = []
-  let word: string | null = null
-  let bad = false
-  const endWord = (): void => { if (word !== null) words.push(word); word = null }
-  const endCommand = (): void => {
-    endWord()
-    if (words.length || bad) out.push(bad ? null : words)
-    words = []; bad = false
-  }
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]
-    if (c === "'") {
-      // Literal; '' inside is one quote.
-      let j = i + 1, text = ''
-      for (; j < line.length; j++) {
-        if (line[j] === "'") { if (line[j + 1] === "'") { text += "'"; j++; continue } break }
-        text += line[j]
-      }
-      if (j >= line.length) { bad = true; break }
-      word = (word ?? '') + text; i = j; continue
-    }
-    if (c === '"') {
-      const j = line.indexOf('"', i + 1)
-      if (j < 0) { bad = true; break }
-      const text = line.slice(i + 1, j)
-      if (/[$`]/.test(text)) bad = true
-      word = (word ?? '') + text; i = j; continue
-    }
-    if (c === ' ' || c === '\t') { endWord(); continue }
-    if (c === ';' || c === '\n' || c === '|' || (c === '&' && line[i + 1] === '&')) {
-      if (c !== ';' && c !== '\n' && line[i + 1] === c) i++
-      endCommand(); continue
-    }
-    if (c === '#' && word === null) break
-    // The call operator: `& 'C:\Program Files\Nmap\nmap.exe' -oX …`.
-    if (c === '&' && word === null && words.length === 0 && /\s/.test(line[i + 1] ?? '')) continue
-    if ('$`(){}@<>,&'.includes(c)) bad = true
-    if (c === '~' && word === null) bad = true
-    word = (word ?? '') + c
-  }
-  endCommand()
-  return out
-}
-
-/** The literal words of each simple command, in the command's own syntax. */
-function commandWords(command: string, shell: unknown): Array<string[] | null> {
-  const line = command.slice(0, 8192)
-  if (isPowerShell(shell)) return powershellCommands(line)
-  return [...simpleCommands(line)].map((simple) => {
-    const literal = literalCommandWords(simple)
-    if (!literal || literal.some((w) => !w.quoted && w.value.startsWith('~'))) return null
-    return literal.map((w) => w.value)
-  })
-}
 
 /** An option value: `-o x`, or Go's `-o=x` and `--o=x`. */
 function optionValue(words: string[], i: number, names: readonly string[]): string | null {
@@ -130,8 +68,6 @@ function optionValue(words: string[], i: number, names: readonly string[]): stri
 const hasOption = (words: string[], names: readonly string[]): boolean =>
   words.some((w) => names.some((n) => w === '-' + n || w === '--' + n || w.startsWith('-' + n + '=') || w.startsWith('--' + n + '=')))
 
-/** Both separators are read, so a Windows program path names its program. */
-const programOf = (word: string): string => path.win32.basename(word).replace(/\.exe$/i, '').toLowerCase()
 
 function namedIn(words: string[]): Array<{ file: string; flag: string }> {
   const program = programOf(words[0] ?? '')

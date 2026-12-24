@@ -1389,6 +1389,46 @@
     "src/main/tray.ts#lastRecording": {
       "class": "app",
       "reason": "Per-tray last state."
+    },
+    "src/core/tunnel-command.ts#CHISEL_CLIENT_BOOLS": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#CHISEL_CLIENT_VALUES": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#CHISEL_SERVER_BOOLS": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#CHISEL_SERVER_VALUES": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#LIGOLO_AGENT_BOOLS": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#LIGOLO_AGENT_VALUES": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#LIGOLO_PROXY_BOOLS": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#LIGOLO_PROXY_VALUES": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#SSHUTTLE_BOOLS": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/tunnel-command.ts#SSHUTTLE_VALUES": {
+      "class": "constant",
+      "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
     }
   }
 }
