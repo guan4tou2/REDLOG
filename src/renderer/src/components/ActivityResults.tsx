@@ -17,6 +17,7 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/timeRangeInput'
 import { Button } from './Button'
 import { ActivityReader } from './ActivityReader'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
@@ -79,7 +80,7 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
 function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const readPage = (cursor?: string): Promise<ActivityPage> =>
-    window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE })
+    window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE }).then(unlessProjectChanged)
   // A catch-up read replaces the cursor chain and invalidates any pending load-more.
   const pageRead = useRef<{ restore: number | null }>({ restore: null })
   const alive = useRef(true)
@@ -285,7 +286,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       setDeliveryRange({ ids, from, minimum: to, end: toLocalInputValue(end, true) })
     }
     if (selected === 'filter' && page?.matchKey) {
-      await recordDeliveryChange(() => window.redlog.events.excludeActivityMatches({ ...request, snapshot: page.snapshot }, page.matchKey))
+      // A project change refuses like any other failed write.
+      await recordDeliveryChange(async () => await window.redlog.events.excludeActivityMatches({ ...request, snapshot: page.snapshot }, page.matchKey) === true)
     }
   }
   // Back from the Reader: the list shows again, is put back where it was

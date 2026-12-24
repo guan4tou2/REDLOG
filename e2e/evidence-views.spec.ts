@@ -181,14 +181,14 @@ test.describe('transcript-view', () => {
         parsed: { text: 'root', tokens: [], conditions: [{ field: 'tool' as const, value: 'tu1' }, { field: 'session' as const, value: 'ai-session' }] }
       }
       const page = await window.redlog.events.activityPage(request)
+      if (!('items' in page)) throw new Error(page.error)
       const item = page.items[0]
       const members = await window.redlog.events.activityMembers({ ...request, snapshot: page.snapshot, ref: item })
-      let foreignRejected = false
-      try { await window.redlog.events.activityPage({ ...request, projectId: 'foreign-project' }) }
-      catch { foreignRejected = true }
-      return { item, totalGroups: page.totalGroups, totalMatches: page.totalMatches, members, foreignRejected }
+      // #179: a request named for another project is answered, not thrown.
+      const foreign = await window.redlog.events.activityPage({ ...request, projectId: 'foreign-project' })
+      return { item, totalGroups: page.totalGroups, totalMatches: page.totalMatches, members, foreign }
     })
-    expect(activity).toMatchObject({ totalGroups: 1, totalMatches: 1, foreignRejected: true,
+    expect(activity).toMatchObject({ totalGroups: 1, totalMatches: 1, foreign: { ok: false, error: 'project-changed' },
       item: { kind: 'tool', state: 'paired', action: 'command', provider: 'claude-code', sourceCount: 2, contextCount: 1 },
       members: { sourceCount: 2, matchedCount: 1, hasMore: false } })
     expect(activity.item.id).toMatch(/^act1:[a-f0-9]{64}$/)
