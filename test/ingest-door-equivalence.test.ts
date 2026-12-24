@@ -51,7 +51,7 @@ const ITEMS: Item[] = [
   { agent_type: 'shell', data: { subtype: 'command_end', command: 'nmap -sV 10.0.0.5', terminal_id: 't1', pid: 11, command_id: 'c1', exit_code: 0, stdout: '22/tcp open\n' } },
   { agent_type: 'scanner', data: { subtype: 'http_request_start', flow_id: 'f1', method: 'GET', url: 'http://10.0.0.5/', host: '10.0.0.5' } },
   { agent_type: 'scanner', data: { subtype: 'http_response', flow_id: 'f1', status_code: 200, url: 'http://10.0.0.5/', host: '10.0.0.5' } },
-  { agent_type: 'shell', data: { subtype: 'command_start', command: 'sshuttle -r user@10.0.0.6 10.10.0.0/16', terminalId: 't2', pid: 12, command_id: 'c2' } },
+  { agent_type: 'shell', data: { subtype: 'command_start', command: 'shred -u /tmp/d-a', terminalId: 't2', pid: 12, command_id: 'c2' } },
   { agent_type: 'dns', data: { subtype: 'dns_query', qname: 'intranet.example.test' } }
 ].map((item, i) => ({ ...item, data: { ...item.data, source_timestamp: at(i) } }))
 
@@ -121,7 +121,7 @@ sqlite.describe('door equivalence (FR-093)', () => {
   it('the fixture writes what it says: both tiers, a link, a target, a companion', async () => {
     const rows = await through('in-process')
     expect(rows.map((r) => r.kind)).toEqual([
-      'events:shell.command_start', 'events:shell.command_end', 'events:shell.command_start', 'events:pivot.route_add',
+      'events:shell.command_start', 'events:shell.command_end', 'events:shell.command_start', 'events:cleanup.file_shred',
       'events_logged:scanner.http_request_start', 'events_logged:scanner.http_response', 'events_logged:dns.dns_query'
     ])
     expect(rows.filter((r) => (r.data as { _causes?: unknown })._causes).length).toBeGreaterThanOrEqual(3)

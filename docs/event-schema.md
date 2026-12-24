@@ -130,7 +130,7 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 ### `pivot` events
 
 > **No longer written** ([2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1).
-> Once the ingest change lands, RedLog writes no new `pivot` rows. Rows already
+> RedLog writes no new `pivot` rows (last written by 0.20.0-rc.3). Rows already
 > in a project stay valid, verify as before, and are still read as legacy kinds
 > (the Timeline's pivot lane and legend still show them). Tunnels are now read
 > for display only, from the `shell` command rows: the tool, the direction and

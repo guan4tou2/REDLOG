@@ -157,7 +157,9 @@ const AGENT_BASELINE = 290
 // with queryStreamSegments' SQL. subtype +7, 325 -> 332.
 // #128 adds its two on top of that (see above): 332 -> 334.
 // FR-115 adds one (see above): 334 -> 335; #176 removes one: 335 -> 334.
-const SUBTYPE_BASELINE = 334
+// #176, decision 2026-12-25 §1: ingest no longer reads a command_end for a
+// pivot close. 334 -> 333.
+const SUBTYPE_BASELINE = 333
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

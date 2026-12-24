@@ -36,7 +36,9 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // v5 bundle's seal. 138 -> 139.
 // Spec 077 T055: `system:sanitized` lost its only writer (sanitize.ts) and is a
 // LEGACY kind in examples.ts. 139 -> 138.
-const KIND_COUNT = 138
+// Decision 2026-12-25 §1 (#176): ingest no longer derives the eight `pivot:*`
+// kinds; they are LEGACY kinds in examples.ts. 138 -> 130.
+const KIND_COUNT = 130
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

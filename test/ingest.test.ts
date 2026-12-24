@@ -140,22 +140,32 @@ describeDB('ingest', () => {
     expect(redactions.filter((x) => x.pattern === 'credential')).toHaveLength(0)
   })
 
-  it('a shell command_start derives its companion pivot exactly once', () => {
+  it('a shell command_start derives its companion exactly once, and a companion derives nothing', () => {
+    const r = ingestMod.ingest({
+      ...base, agentType: 'shell',
+      data: { subtype: 'command_start', command: 'history -c', terminal_id: 't1', pid: 123 }
+    })
+    expect(r.event).not.toBeNull()
+    // one cleanup companion, and it cites the shell row
+    const cleanups = r.companions.filter((c) => c.agentType === 'cleanup')
+    expect(cleanups).toHaveLength(1)
+    expect((cleanups[0].data._causes as string[])[0]).toBe(r.event!.id)
+    // the companion itself did NOT spawn a cleanup-of-a-cleanup
+    const secondPass = ingestMod.ingest({
+      ...base, agentType: 'cleanup', derived: true,
+      data: { subtype: 'history_clear', tool: 'shell', command: 'history -c' }
+    })
+    expect(secondPass.companions).toHaveLength(0)
+  })
+
+  // Decision 2026-12-25 §1 (#176): a tunnel command derives no pivot row.
+  it('a tunnel command derives no pivot companion', () => {
     const r = ingestMod.ingest({
       ...base, agentType: 'shell',
       data: { subtype: 'command_start', command: 'ssh -D 1080 user@10.0.0.9', terminal_id: 't1', pid: 123 }
     })
     expect(r.event).not.toBeNull()
-    // one pivot companion, and it cites the shell row
-    const pivots = r.companions.filter((c) => c.agentType === 'pivot')
-    expect(pivots).toHaveLength(1)
-    expect((pivots[0].data._causes as string[])[0]).toBe(r.event!.id)
-    // the companion itself did NOT spawn a pivot-of-a-pivot
-    const secondPass = ingestMod.ingest({
-      ...base, agentType: 'pivot', derived: true,
-      data: { subtype: 'socks_up', tool: 'ssh', command: 'ssh -D 1080 user@10.0.0.9' }
-    })
-    expect(secondPass.companions).toHaveLength(0)
+    expect(r.companions.filter((c) => c.agentType === 'pivot')).toEqual([])
   })
 
   it('the migration helper publishes one primary event and keeps canonical enrichment', async () => {

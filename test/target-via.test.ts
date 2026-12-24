@@ -355,8 +355,8 @@ sqlite.describe('target_via', () => {
       const xfer = r.companions.find((c) => c.agentType === 'file_transfer')!
       expect(xfer.targetId).toBe('10.0.0.5')
       expect(last('file_transfer').via).toBe('extracted')
-      start('sshuttle -r user@jump 10.10.0.0/16', { pid: 12 })
-      expect(last('pivot')).toMatchObject({ target: 'jump', via: 'explicit' })
+      start('git clone https://op:pw@jump/r.git', { pid: 12 })
+      expect(last('credential_use')).toMatchObject({ target: 'jump', via: 'explicit' })
       // Given a target by its writer, the file transfer inherits `explicit`.
       start('curl -o /tmp/y http://10.0.0.6/b.sh', { pid: 13 }, 'given.example')
       expect(last('file_transfer')).toMatchObject({ target: 'given.example', via: 'explicit' })

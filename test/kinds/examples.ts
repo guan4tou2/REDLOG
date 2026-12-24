@@ -31,7 +31,11 @@ export interface Example {
 }
 
 /** Kinds old projects hold that no writer writes any more. */
-export const LEGACY: readonly string[] = ['shell:command', 'terminal:session_start', 'system:bookmarks_pruned', 'system:sanitized']
+export const LEGACY: readonly string[] = [
+  'shell:command', 'terminal:session_start', 'system:bookmarks_pruned', 'system:sanitized',
+  'pivot:agent_connect', 'pivot:closed', 'pivot:interactive', 'pivot:port_forward', 'pivot:proxied', 'pivot:route_add',
+  'pivot:socks_up', 'pivot:tunnel_start'
+]
 
 const T0 = 1_700_000_000_000
 const SHA = 'a'.repeat(64)
@@ -114,14 +118,6 @@ const DATA: Record<string, Record<string, unknown>> = {
   'cleanup:file_shred': { tool: 'shred', command: 'shred -u a', target: 'a', mitre_ttp: 'T1070.004' },
   'cleanup:timestomp': { tool: 'touch', command: 'touch -r a b', target: 'b', mitre_ttp: 'T1070.006' },
   'cleanup:attr_hide': { tool: 'chattr', command: 'chattr +i a', target: 'a', mitre_ttp: 'T1564.001' },
-  'pivot:tunnel_start': { tool: 'chisel', command: 'chisel server --reverse', via: '10.0.0.9' },
-  'pivot:agent_connect': { tool: 'ligolo-ng', command: 'agent -connect 10.0.0.9:11601', via: '10.0.0.9' },
-  'pivot:socks_up': { tool: 'ssh', command: 'ssh -D 1080 h', via: 'h', socks_port: 1080 },
-  'pivot:port_forward': { tool: 'ssh', command: 'ssh -L 8080:t:80 h', via: 'h', forward: '8080:t:80' },
-  'pivot:route_add': { tool: 'sshuttle', command: 'sshuttle -r h 10.0.0.0/24', via: 'h', route: '10.0.0.0/24' },
-  'pivot:proxied': { tool: 'proxychains', command: 'proxychains nmap t', via: 't' },
-  'pivot:interactive': { tool: 'ssh', command: 'ssh h', via: 'h' },
-  'pivot:closed': { tool: 'ssh', command: 'ssh -D 1080 h', via: 'h', exit_code: 0, duration_sec: 60 },
   'credential_use:basic_auth': { url: 'https://t.test/', host: 't.test', mitre_ttp: 'T1078' },
   'credential_use:bearer_token': { url: 'https://t.test/', host: 't.test', mitre_ttp: 'T1078' },
   'credential_use:ntlm': { url: 'https://t.test/', host: 't.test', mitre_ttp: 'T1078' },
@@ -253,6 +249,14 @@ const VARIANT_SPECS: Array<[kind: string, variant: string, note: string, data: R
   ['system:api_started', 'legacy', 'api_started: no writer; housekeeping still names it', { port: 8081 }],
   ['system:bookmarks_pruned', 'legacy', 'bookmarks_pruned: no writer since the Bookmarks page was removed; old projects still hold the rows', { count: 2, keep_days: 30 }],
   ['system:sanitized', 'legacy', 'sanitized: no writer since the sanitize action was retired (Spec 077 T055); old projects still hold the rows', { removed: 2 }],
+  ['pivot:tunnel_start', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'chisel', command: 'chisel server --reverse', via: '10.0.0.9' }],
+  ['pivot:agent_connect', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'ligolo-ng', command: 'agent -connect 10.0.0.9:11601', via: '10.0.0.9' }],
+  ['pivot:socks_up', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'ssh', command: 'ssh -D 1080 h', via: 'h', socks_port: 1080 }],
+  ['pivot:port_forward', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'ssh', command: 'ssh -L 8080:t:80 h', via: 'h', forward: '8080:t:80' }],
+  ['pivot:route_add', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'sshuttle', command: 'sshuttle -r h 10.0.0.0/24', via: 'h', route: '10.0.0.0/24' }],
+  ['pivot:proxied', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'proxychains', command: 'proxychains nmap t', via: 't' }],
+  ['pivot:interactive', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'ssh', command: 'ssh h', via: 'h' }],
+  ['pivot:closed', 'legacy', 'pivot row: no writer since tunnels are read from the command rows (decision 2026-12-25 §1); old projects still hold the rows', { tool: 'ssh', command: 'ssh -D 1080 h', via: 'h', exit_code: 0, duration_sec: 60 }],
   // a subtype nobody registered, as the adapter's open branch (`return t.systemSubtype ?? 'system'`) can write
   ['agent:future_subtype', 'unknown-subtype', 'an agent:* subtype no registry names', { agent: 'claude-code', session_id: 's-1' }],
   ['agent:system', 'open-branch', 'the adapter falls back to the subtype "system"', { agent: 'claude-code', session_id: 's-1' }],

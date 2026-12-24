@@ -98,10 +98,10 @@ sqlite.describe('the in-process doors and the spool', () => {
   })
 
   it('a companion the pipeline derives is `derived`; the row it came from is not', () => {
-    const r = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: 'sshuttle -r user@jump 10.10.0.0/16', terminalId: 't-p', pid: 8 }, ...who })
-    expect(r.companions.map((c) => c.agentType)).toContain('pivot')
+    const r = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: 'shred -u /tmp/s-a', terminalId: 't-p', pid: 8 }, ...who })
+    expect(r.companions.map((c) => c.agentType)).toContain('cleanup')
     expect(door(stampsOf(`agent_type = 'shell'`)[0].stamp)).toEqual({ ...IN_PROCESS, terminal: 't-p' })
-    expect(stampsOf(`agent_type = 'pivot'`).map((s) => door(s.stamp))).toEqual([DERIVED])
+    expect(stampsOf(`agent_type = 'cleanup'`).map((s) => door(s.stamp))).toEqual([DERIVED])
   })
 
   it('a spooled file: legacy-handoff, auth none — and a forged `_ingest` in it is stripped and named', () => {
@@ -165,10 +165,10 @@ sqlite.describe('the in-process doors and the spool', () => {
     const loot = new LootDetector()
     loot.configure({ identity: { projectId: 'p', engagementId: ENG, operatorId: who.operatorId } })
     ingestMod.configureIngest({ lootDetector: loot })
-    ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_end', command: 'sshuttle -r user@jump 10.10.0.0/16', terminalId: 't-a', pid: 13,
+    ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_end', command: 'git clone https://op:pw@jump/r.git', terminalId: 't-a', pid: 13,
       exit_code: 0, duration_sec: 5, stdout: fakeCredential('An0ther', 'S3cret', 'Value!') + '\n' }, ...who, entrance: stampMod.LEGACY_API })
     expect(door(stampsOf(`agent_type = 'shell'`)[0].stamp)).toEqual({ ...LEGACY_API_STAMP, terminal: 't-a' })
-    const derived = stampsOf(`agent_type IN ('pivot', 'loot')`)
+    const derived = stampsOf(`agent_type IN ('credential_use', 'loot')`)
     expect(derived.length).toBeGreaterThanOrEqual(2)
     expect(derived.map((r) => door(r.stamp))).toEqual(derived.map(() => DERIVED))
   })
