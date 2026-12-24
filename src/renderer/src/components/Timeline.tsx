@@ -1,11 +1,8 @@
-import { useTimelineLive } from '../hooks/useTimelineLive'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
-import { useTimelinePages } from '../hooks/useTimelinePages'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { flushSync } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -37,6 +34,7 @@ import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
 import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
 import { useFocusArrival } from '../hooks/useFocusArrival'
+import { useTimelineRows } from '../hooks/useTimelineRows'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -563,7 +561,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // refs are the buffer's; the page and live hooks below update them.
   const [rowBuffer] = useState(createRowBuffer)
   const eventsMapRef = rowBuffer.byId
-  const sortedRef = rowBuffer.sorted
   const { didPan, handleMouseDown } = useTimelinePan(scrollRef, () => setCluster(null))
   const didScrollToNow = useRef(false)
   const placeOnReady = useRef(false)
@@ -699,65 +696,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return Math.min(MAX_LANE_H, Math.max(MIN_LANE_H, shareOut))
   }, [containerH, visibleRows.length, timelineMode])
 
-  // Spec 038 (research R1): pages come from the shared-filter page query, on
-  // its keyset cursor (timestamp, rowid, tier). The old pager walked
-  // `created_at` so a late row with an older wall-clock could not be skipped;
-  // a keyset never skips a row past its cursor, and a row that lands inside
-  // the drawn range arrives on the live channel below.
-  // The first page after a reset is published at once: the panel would
-  // otherwise show "no events" for the frame between the spinner and the rows.
-  const publishNowRef = useRef(true)
-
-  // A selection the new filter excludes is cleared and said to be excluded,
-  // never left showing as if it matched.
-  const checkSelection = (gen: number): void => {
-    const sel = selectedRef.current
-    if (!sel || eventsMapRef.current.has(sel.id)) return
-    window.redlog.events.matchIds({ ids: [sel.id], filter: eventFilterRef.current, excludeHousekeeping: true })
-      .then((ids) => {
-        if (gen !== generationRef.current || ids.includes(sel.id)) return
-        setSelectedEvent(null)
-        setDetailOpen(false)
-        setOutsideFilter(true)
-      })
-      .catch(() => { if (gen === generationRef.current) setLiveError({ ids: [] }) })
-  }
-
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
-    reset: gen => {
-      rowBuffer.reset()
-      publishNowRef.current = true
-      setEvents([])
-      setLiveError(null)
-      setOutsideFilter(false)
-      requestTotal(gen)
-    },
-    // Later pages share the live pacer: paging a large project in (zoom 1
-    // reaches the left edge on every layout) renders as often as the pacer
-    // allows, not once per page.
-    rows: rows => {
-      rowBuffer.add(rows)
-      if (!publishNowRef.current) { publishLive.schedule(); return }
-      publishNowRef.current = false
-      setEvents(rowBuffer.rows())
-    },
-    ready: gen => {
-      // The new scroller starts at the left edge: place it again, by the usual
-      // rule, once the page has landed (not before: the old scroller is still
-      // mounted while the reload starts).
-      if (placeOnReady.current) { placeOnReady.current = false; didScrollToNow.current = false }
-      checkSelection(gen)
-    },
-    shown: () => { placeOnReady.current = true }
-  }, active)
-
-  // A publish renders synchronously, rows and total together, so the pacer
-  // can time it and it costs one render.
-  const publishLive = useTimelineLive(eventFilterRef, generationRef, eventsMapRef, sortedRef, {
-    publish: setEvents, count: admitCount, commit: (updates) => flushSync(updates),
-    failed: batch => setLiveError(batch ? { ids: batch } : null),
-    overflowed: markStale
-  }, active)
+  // Spec 038 (research R1): the pages and the live channel, into one row buffer.
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
+    eventFilterRef, generationRef, rowBuffer, setEvents, setLiveError, setOutsideFilter, requestTotal, admitCount,
+    placeOnReady, didScrollToNow, selectedRef,
+    clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
+  })
   const admitLiveRef = publishLive.admit
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {

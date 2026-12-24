@@ -46,7 +46,12 @@ describe('per-batch work (W19)', () => {
   })
 
   it('delegates live batching to the controller covered by timeline-live behavior tests', () => {
-    expect(SRC).toContain('useTimelineLive(eventFilterRef, generationRef, eventsMapRef, sortedRef')
+    // #179: the Timeline's rows (pages and live) are wired in useTimelineRows.
+    const ROWS = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'renderer', 'src', 'hooks', 'useTimelineRows.ts'), 'utf-8'
+    )
+    expect(SRC).toContain('useTimelineRows(active, filterKey')
+    expect(ROWS).toContain('useTimelineLive(eventFilterRef, generationRef, rowBuffer.byId, rowBuffer.sorted')
   })
 })
 
