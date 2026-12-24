@@ -36,6 +36,7 @@ import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
 import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
+import { useFocusArrival } from '../hooks/useFocusArrival'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -1197,49 +1198,14 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return () => el.removeEventListener('wheel', onWheel)
   }, [TRACK_W])
 
-  // On open, jump the viewport to the present so the newest activity is in view
-  // rather than the oldest. Runs once, after the first events have loaded and the
-  // track has a real width. Manual pan/zoom afterwards is left untouched.
-  // Reset the "already scrolled" flag whenever the caller changes what we
-  // should scroll to. Prior behaviour set the ref once at first-open and
-  // never cleared it — so a second click on a Loot item (after coming back
-  // to Timeline) would silently short-circuit (audit finding P0 #7).
-  // The lane track is a fresh element each time the swim lanes are shown, so
-  // it starts unscrolled and needs placing again.
-  // Not while hidden: a sidebar move clears the focus on its way out, and the
-  // panel must not take that for a new arrival and centre on "now" on return.
-  useEffect(() => { if (active) didScrollToNow.current = false }, [focusEventId, focusTs, timelineMode])
-
-  // Jumping from Search, Loot or Targets hands over an event to open. Opening
-  // it is not a property of the lane track: the standard mode draws none, so
-  // this must not wait for one to exist.
+  // Jumping from Search, Loot or Targets opens the event handed over and
+  // centres it; an open with nothing handed over lands on the present.
   const wantedFocusId = focusEventId ?? restoreFocusId
-  const focusSelectedRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (loading || !wantedFocusId || focusSelectedRef.current === wantedFocusId) return
-    const focused = (timelineMode === 'standard' && intervalSet.byMemberId.has(wantedFocusId) ? rawEvents : events).find((e) => e.id === wantedFocusId)
-    if (!focused) return
-    focusSelectedRef.current = wantedFocusId
-    setSelectedEvent(focused)
-    setDetailOpen(true)
-  }, [loading, wantedFocusId, rawEvents, events, timelineMode, intervalSet])
-
-  useEffect(() => {
-    if (!active || loading || didScrollToNow.current) return
-    const el = scrollRef.current
-    if (!el || el.clientWidth === 0) return
-    // Centre a focused event; otherwise land on the present, latest activity in view.
-    const focused = focusEventId ? (timelineMode === 'standard' && intervalSet.byMemberId.has(focusEventId) ? rawEvents : events).find((e) => e.id === focusEventId) : null
-    if (focused) {
-      el.scrollLeft = Math.max(0, Math.min(toX(focused.timestamp) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else if (focusTs) {
-      // no matching event (e.g. jumped from a mark) — centre on its time
-      el.scrollLeft = Math.max(0, Math.min(toX(focusTs) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else {
-      el.scrollLeft = Math.max(0, Math.min(toX(Date.now()) - el.clientWidth + 80, TRACK_W - el.clientWidth))
-    }
-    didScrollToNow.current = true
-  }, [active, loading, toX, TRACK_W, focusEventId, focusTs, rawEvents, events, timelineMode, intervalSet])
+  useFocusArrival({
+    active, loading, focusEventId, focusTs, wantedFocusId, standard: timelineMode === 'standard', timelineMode,
+    intervalSet, rawEvents, events, toX, trackW: TRACK_W, scrollRef, didScrollToNow,
+    open: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
 
   // After a cursor-anchored zoom re-renders with the new TRACK_W, restore the
   // scroll so the timestamp that was under the pointer stays under the pointer.
