@@ -9,7 +9,8 @@
 //   - T014 (the planned path of the five formats): green since slice D2, which
 //     sends the export plan through `deliver()`. The API's direct paths are
 //     `no-withheld-api.property.test.ts`.
-//   - T041: a bundle writes no stub for a withheld chained row yet.
+//   - T041: green since the v5 bundle (Spec 077 FR-042) writes one stub per
+//     withheld chained row.
 //
 // Attachments on the file bundle, three cases:
 //   - a positive control: with every row in scope, every screenshot file and
@@ -37,7 +38,7 @@ import { deliver, type DeliverableRow, type DeliveryItem, type DeliverySummary }
 import type { ParsedMark } from '../../src/core/delivery/selectors'
 import {
   CHOICES, EXCLUDED_HOSTS, IN_HOSTS, StubCountMismatch, WithheldLeak,
-  assertNoLeak, bodyText, buildRows, everyExample, failsOnlyWith, filesUnder, harCarried,
+  assertNoLeak, bodyText, buildRows, everyExample, filesUnder, harCarried,
   asRecorded, assertAttachmentsFollow, attachmentWorldArb, isRecorded, isScreenshot, markEffect, seedAttachments, shotText,
   isWithheld, oracle, secretsOf, seedProject, seedRulePrivacy, teardownProject, worldArb,
   type Own, type World
@@ -297,17 +298,15 @@ sqlite.describe('the five formats, through the app\'s IPC path (Spec 077 T002, T
       }
     }, 120_000)
 
-    it.fails('T041: the bundle has one stub per withheld chained row', async () => {
-      await failsOnlyWith(StubCountMismatch, async () => {
-        await fc.assert(fc.asyncProperty(worldArb(true), async (world) => {
-          const rows = buildRows(world)
-          const own = oracle(world, rows)
-          const withheldChained = rows.filter((r, i) => r.tier === 'chained' && isWithheld(own[i])).length
-          const result = await exportBytes(world, 'bundle')
-          const found = stubCount(result.files)
-          if (found !== withheldChained) throw new StubCountMismatch(found, withheldChained)
-        }), { numRuns: 10, seed: 20261204, endOnFailure: true })
-      })
+    it('T041: the bundle has one stub per withheld chained row', async () => {
+      await fc.assert(fc.asyncProperty(worldArb(true), async (world) => {
+        const rows = buildRows(world)
+        const own = oracle(world, rows)
+        const withheldChained = rows.filter((r, i) => r.tier === 'chained' && isWithheld(own[i])).length
+        const result = await exportBytes(world, 'bundle')
+        const found = stubCount(result.files)
+        if (found !== withheldChained) throw new StubCountMismatch(found, withheldChained)
+      }), { numRuns: 10, seed: 20261204, endOnFailure: true })
     }, 300_000)
 
     it('bundle carries every attachment it should: positive control', async () => {

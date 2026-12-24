@@ -616,15 +616,15 @@
       "stubIdsSha256": "fecede0dc0fbad0ca3177cf118018831b587d4e7ec5a7346697a5b106b678864"
      }
     },
-    "bundleVersion": 4,
-    "manifestSha256": "a2a1580f0ae3312489207b7ce85deebe116689da30fc2d6d077dece7c6e2baf8",
+    "bundleVersion": 5,
+    "manifestSha256": "94b70af495b7440882f4aea359fe350551a42188ac6545911e92bf891e9fff03",
     "events": {
-     "count": 8,
-     "bytes": 8381,
-     "sha256": "08acf8c32a4c5be434d2ceb299730bd2ea506ab6b513f27e7c0392e9fc2269ce",
+     "count": 18,
+     "bytes": 10549,
+     "sha256": "6f5a714e2138889f6f23291947526bb0834a3618bdd90b6b07a71312663e622c",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
-    "description": "export sealed: 8 chained row(s), 7 file(s), 0 omitted attachment(s)"
+    "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
    }
   },
   {
@@ -1010,10 +1010,10 @@
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 10512,
-    "sha256": "5e376562b0a322b54bf20a8e7d5b03c4a8c0bac59ca193c8e3ede24d7b53d8b9",
-    "normalizedSha256": "625956fd9ff70b5aaf059d095637a61e1c2c337199ef33e1f57932c9337114b4",
-    "rows": 9
+    "bytes": 12683,
+    "sha256": "b28f3e3866e3e3d8819740f127a46a107915d942cb480d3c47998c4e31f745f5",
+    "normalizedSha256": "3aed7479aee3c4603947c7914c3496c043722d3fb7bc60d8d933356dbbbea1a0",
+    "rows": 19
    },
    "bundleLogged": {
     "bytes": 2962,
@@ -1026,6 +1026,8 @@
     "chain_anchors.json",
     "events.jsonl",
     "events_logged.jsonl",
+    "intervals.jsonl",
+    "kinds.json",
     "manifest.hmac",
     "manifest.json",
     "manifest.sha256",
@@ -1034,16 +1036,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "dacceca72209384315d2672830c23bf6c6071d480c514ff0fc11376950c7081c"
+   "bundleVerifierSha256": "5e28501fcd4da4a1998c3f4f27ea020c621cfeb04ca0a47210f1f9b4f2e711f6"
   },
   "final": {
    "json": {
     "rows": 28,
-    "normalizedSha256": "b19c58c98615d6f80a8331e4688d67468c11795c3ac9f1bd72d3d3d08e3d0553"
+    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
    },
    "ndjson": {
     "rows": 28,
-    "normalizedSha256": "b19c58c98615d6f80a8331e4688d67468c11795c3ac9f1bd72d3d3d08e3d0553"
+    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
    }
   }
  }

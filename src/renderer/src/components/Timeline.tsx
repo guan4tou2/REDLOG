@@ -1,12 +1,8 @@
-import { useTimelineLive } from '../hooks/useTimelineLive'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
-import { useTimelinePages } from '../hooks/useTimelinePages'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
-import { Button } from './Button'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { flushSync } from 'react-dom'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -36,9 +32,10 @@ import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
-import { Rows3 } from 'lucide-react'
-import { Kbd } from './Kbd'
-import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
+import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
+import { useFocusArrival } from '../hooks/useFocusArrival'
+import { useTimelineRows } from '../hooks/useTimelineRows'
+import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -51,6 +48,7 @@ import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { TimelineDetailPane } from './timeline/TimelineDetailPane'
+import { TimelineAllFolded, TimelineEmptyFiltered, TimelineLoadFailed, TimelineNoEvents } from './timeline/TimelineEmptyStates'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -294,12 +292,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // v0.11.6 (V7). Off by default: a compressed axis is not proportional, and
   // for an audit tool that has to be an explicit, visible choice.
   const [compressGaps, setCompressGaps] = useState(false)
-  const [containerH, setContainerH] = useState(0)
-  // v0.11.6 (V8): the track's base width follows the container, so the
-  // observer has to report width as well as height.
-  const [containerW, setContainerW] = useState(0)
-  // The track scroller's visible width, the width zoom 1 fits (see below).
-  const [scrollerW, setScrollerW] = useState(0)
   // v0.6.91 S4: persisted zoom. Clamped to [MIN_ZOOM, 6] so a garbage value in
   // storage — or one saved when zoom could go below the fit — can't produce a
   // broken layout.
@@ -396,36 +388,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // swim-lane track above it. Selection, zoom and hidden lanes live above this
   // switch, so changing mode never discards them. Remembered per project, in
   // the view store above.
-  // v0.6.91 W1: the `/` box. Persisted per project; empty string means "no
-  // filter". Declared here because the load effect below restores it.
-  const [filterQuery, setFilterQuery] = useState('')
-  // What the operator typed this visit is never overwritten by what is
-  // restored: the project's stored settings arrive asynchronously (one IPC
-  // round trip, seconds late under a capture burst), and applying them after
-  // the operator had started typing replaced the box with the stored query, or
-  // restored a focus anchor whose chain then cleared the box.
-  const queryTouchedRef = useRef(false)
-  const filterQueryRef = useRef(filterQuery)
-  filterQueryRef.current = filterQuery
-  const typeFilterQuery = useCallback((value: string): void => {
-    queryTouchedRef.current = true
-    setFilterQuery(value)
-  }, [])
-  // How this mount was opened, decided once: later prop changes in the same
-  // mount are navigation inside the panel, not a new arrival.
-  const arrivalRef = useRef<{ kind: 'plain' | 'focus-id' | 'focus-ts'; id?: string }>(
-    focusEventId ? { kind: 'focus-id', id: focusEventId } : { kind: focusTs ? 'focus-ts' : 'plain' }
-  )
-  // A stored query held back on a focus arrival (it may dim the event the
-  // operator jumped to). While set, the box is untouched and an empty box does
-  // not erase the stored value; the operator's first non-empty input clears it.
-  const heldQueryRef = useRef<string | null>(null)
-  const aliveRef = useRef(true)
-  useEffect(() => {
-    aliveRef.current = true
-    return () => { aliveRef.current = false }
-  }, [])
-  const settingsLoadedFor = useRef<string | null>(null)
   useEffect(() => {
     // v0.6.100 F5: fall back to `__global__` sentinel when there's no active
     // project (or the call rejects). Anything downstream that reads
@@ -435,38 +397,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       .then((p) => setProjectIdForKeys(p?.id ?? '__global__'))
       .catch(() => setProjectIdForKeys('__global__'))
   }, [])
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    if (settingsLoadedFor.current === projectIdForKeys) return
-    settingsLoadedFor.current = projectIdForKeys
-    const load = <T,>(base: string, decode: (s: string) => T, apply: (v: T) => void): void => {
-      try {
-        const stored = localStorage.getItem(`${base}:${projectIdForKeys}`)
-        if (stored !== null) apply(decode(stored))
-      } catch { /* ignore */ }
-    }
-    load('redlog-timeline-focus-anchor', (s) => s, (anchor) => { if (!filterQueryRef.current) focusStore.setAnchor(anchor) })
-    load('redlog-timeline-filter-query', (s) => s, (stored) => {
-      if (queryTouchedRef.current) return
-      const { kind, id: focusId } = arrivalRef.current
-      if (!stored || kind === 'plain') { setFilterQuery(stored); return }
-      heldQueryRef.current = stored
-      if (kind !== 'focus-id' || !focusId) return
-      // A return visit (goBack) arrives with the id too: keep the query when
-      // the event it focuses is one the query matches. Same parse and request
-      // shape as the box itself; unparsable or a failed check is "no match".
-      const outcome = stored.trim() ? parseQuery(stored) : null
-      if (!outcome?.ok) return
-      window.redlog.events.matchIds({
-        ids: [focusId], parsed: outcome.parsed, filter: eventFilterRef.current, excludeHousekeeping: true
-      }).then((hit) => {
-        if (!aliveRef.current || heldQueryRef.current !== stored || queryTouchedRef.current) return
-        if (!hit.includes(focusId)) return
-        heldQueryRef.current = null
-        setFilterQuery(stored)
-      }).catch(() => { /* stays held: box empty, stored value kept */ })
-    })
-  }, [projectIdForKeys])
+  // v0.6.91 W1: the `/` box, persisted per project with the focus anchor.
+  const { filterQuery, setFilterQuery, typeFilterQuery } = useTimelineQueryBox({
+    focusEventId, focusTs, projectIdForKeys, focusStore, focusAnchorId, eventFilterRef
+  })
   const [verifyResult, setVerifyResult] = useState<FullVerifyResult | null>(() => getOpenVerification()?.result ?? null)
   const [verifyDismissed, setVerifyDismissed] = useState(false)
   useEffect(() => {
@@ -477,34 +411,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     window.addEventListener(VERIFY_UPDATED_EVENT, onUpdate)
     return () => window.removeEventListener(VERIFY_UPDATED_EVENT, onUpdate)
   }, [])
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    try {
-      const scoped = `redlog-timeline-focus-anchor:${projectIdForKeys}`
-      if (focusAnchorId) localStorage.setItem(scoped, focusAnchorId)
-      else localStorage.removeItem(scoped)
-    } catch { /* ignore */ }
-  }, [focusAnchorId, projectIdForKeys])
 
-  // v0.6.91 W1: inline `/` search — dims events whose title / command / URL /
-  // host / operator doesn't substring-match the query. Persisted so the
-  // filter survives a reload; empty string means "no filter".
-  // The target is not a Timeline control (spec 038): it is the shared
-  // filter's target_id, set by the FilterBar or by the Targets page, and the
-  // pages above never return a row outside it.
-
-  useEffect(() => {
-    if (!projectIdForKeys) return
-    if (heldQueryRef.current !== null) {
-      if (!filterQuery) return
-      heldQueryRef.current = null
-    }
-    try {
-      const scoped = `redlog-timeline-filter-query:${projectIdForKeys}`
-      if (filterQuery) localStorage.setItem(scoped, filterQuery)
-      else localStorage.removeItem(scoped)
-    } catch { /* ignore */ }
-  }, [filterQuery, projectIdForKeys])
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // v0.6.91 W2: follow mode — auto-scrolls the track's right edge to keep the
@@ -649,7 +556,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // refs are the buffer's; the page and live hooks below update them.
   const [rowBuffer] = useState(createRowBuffer)
   const eventsMapRef = rowBuffer.byId
-  const sortedRef = rowBuffer.sorted
   const { didPan, handleMouseDown } = useTimelinePan(scrollRef, () => setCluster(null))
   const didScrollToNow = useRef(false)
   const placeOnReady = useRef(false)
@@ -663,49 +569,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     [t]
   )
 
-  // The track exists only once there are events: every early return below
-  // (loading, failed, empty, all filtered) is `events.length === 0`. Observing
-  // on mount alone ran while the spinner was up, found no elements, and never
-  // measured anything — so the track sat at UNMEASURED_TRACK_W for good.
-  const trackMounted = events.length > 0
-  useLayoutEffect(() => {
-    const header = detailHeaderRef.current
-    const split = detailPanelRef.current?.parentElement
-    if (!active || !bottomDetailOpen || !header || !split) return
-
-    // The sticky header can wrap. Reserve its actual height so the lanes
-    // start scrolling before the inspector's controls would be clipped.
-    const reserveHeader = (height: number): void => {
-      split.style.setProperty('--timeline-detail-header-height', `${Math.ceil(height)}px`)
-    }
-    reserveHeader(header.offsetHeight)
-    const observer = new ResizeObserver(([entry]) => {
-      reserveHeader(entry.borderBoxSize?.[0]?.blockSize ?? header.offsetHeight)
-    })
-    observer.observe(header, { box: 'border-box' })
-    return () => {
-      observer.disconnect()
-      split.style.removeProperty('--timeline-detail-header-height')
-    }
-  }, [active, bottomDetailOpen, trackMounted])
-
-  useEffect(() => {
-    if (!active || !trackMounted || !containerRef.current) return
-    const ro = new ResizeObserver(([entry]) => {
-      setContainerH(entry.contentRect.height)
-      setContainerW(entry.contentRect.width)
-    })
-    ro.observe(containerRef.current)
-    // The width zoom 1 fits is what the scroller shows, not the wrapper: the
-    // lane column's vertical scrollbar sits between them. Fitting the wrapper
-    // left the track a scrollbar wider than the view, so at 100% the view was
-    // never "whole", follow mode read as scrolled away and the rail fell back
-    // to a viewport slice (#650's e2e: a marker missing from the rail).
-    const scroller = scrollRef.current
-    const so = scroller ? new ResizeObserver(() => setScrollerW(scroller.clientWidth)) : null
-    if (scroller && so) so.observe(scroller)
-    return () => { ro.disconnect(); so?.disconnect() }
-  }, [active, trackMounted])
+  // The lane box, the track scroller and the detail header, measured while shown.
+  const { containerH, containerW, scrollerW } = useTrackMeasure(active, events.length > 0, {
+    containerRef, scrollRef, detailHeaderRef, detailPanelRef, bottomDetailOpen
+  })
 
   // A lane with no events is dead vertical space — most engagements only ever
   // touch three or four of them. Keep the filter chip so the operator can see
@@ -785,65 +652,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return Math.min(MAX_LANE_H, Math.max(MIN_LANE_H, shareOut))
   }, [containerH, visibleRows.length, timelineMode])
 
-  // Spec 038 (research R1): pages come from the shared-filter page query, on
-  // its keyset cursor (timestamp, rowid, tier). The old pager walked
-  // `created_at` so a late row with an older wall-clock could not be skipped;
-  // a keyset never skips a row past its cursor, and a row that lands inside
-  // the drawn range arrives on the live channel below.
-  // The first page after a reset is published at once: the panel would
-  // otherwise show "no events" for the frame between the spinner and the rows.
-  const publishNowRef = useRef(true)
-
-  // A selection the new filter excludes is cleared and said to be excluded,
-  // never left showing as if it matched.
-  const checkSelection = (gen: number): void => {
-    const sel = selectedRef.current
-    if (!sel || eventsMapRef.current.has(sel.id)) return
-    window.redlog.events.matchIds({ ids: [sel.id], filter: eventFilterRef.current, excludeHousekeeping: true })
-      .then((ids) => {
-        if (gen !== generationRef.current || ids.includes(sel.id)) return
-        setSelectedEvent(null)
-        setDetailOpen(false)
-        setOutsideFilter(true)
-      })
-      .catch(() => { if (gen === generationRef.current) setLiveError({ ids: [] }) })
-  }
-
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
-    reset: gen => {
-      rowBuffer.reset()
-      publishNowRef.current = true
-      setEvents([])
-      setLiveError(null)
-      setOutsideFilter(false)
-      requestTotal(gen)
-    },
-    // Later pages share the live pacer: paging a large project in (zoom 1
-    // reaches the left edge on every layout) renders as often as the pacer
-    // allows, not once per page.
-    rows: rows => {
-      rowBuffer.add(rows)
-      if (!publishNowRef.current) { publishLive.schedule(); return }
-      publishNowRef.current = false
-      setEvents(rowBuffer.rows())
-    },
-    ready: gen => {
-      // The new scroller starts at the left edge: place it again, by the usual
-      // rule, once the page has landed (not before: the old scroller is still
-      // mounted while the reload starts).
-      if (placeOnReady.current) { placeOnReady.current = false; didScrollToNow.current = false }
-      checkSelection(gen)
-    },
-    shown: () => { placeOnReady.current = true }
-  }, active)
-
-  // A publish renders synchronously, rows and total together, so the pacer
-  // can time it and it costs one render.
-  const publishLive = useTimelineLive(eventFilterRef, generationRef, eventsMapRef, sortedRef, {
-    publish: setEvents, count: admitCount, commit: (updates) => flushSync(updates),
-    failed: batch => setLiveError(batch ? { ids: batch } : null),
-    overflowed: markStale
-  }, active)
+  // Spec 038 (research R1): the pages and the live channel, into one row buffer.
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
+    eventFilterRef, generationRef, rowBuffer, setEvents, setLiveError, setOutsideFilter, requestTotal, admitCount,
+    placeOnReady, didScrollToNow, selectedRef,
+    clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
+  })
   const admitLiveRef = publishLive.admit
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {
@@ -1284,49 +1098,14 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     return () => el.removeEventListener('wheel', onWheel)
   }, [TRACK_W])
 
-  // On open, jump the viewport to the present so the newest activity is in view
-  // rather than the oldest. Runs once, after the first events have loaded and the
-  // track has a real width. Manual pan/zoom afterwards is left untouched.
-  // Reset the "already scrolled" flag whenever the caller changes what we
-  // should scroll to. Prior behaviour set the ref once at first-open and
-  // never cleared it — so a second click on a Loot item (after coming back
-  // to Timeline) would silently short-circuit (audit finding P0 #7).
-  // The lane track is a fresh element each time the swim lanes are shown, so
-  // it starts unscrolled and needs placing again.
-  // Not while hidden: a sidebar move clears the focus on its way out, and the
-  // panel must not take that for a new arrival and centre on "now" on return.
-  useEffect(() => { if (active) didScrollToNow.current = false }, [focusEventId, focusTs, timelineMode])
-
-  // Jumping from Search, Loot or Targets hands over an event to open. Opening
-  // it is not a property of the lane track: the standard mode draws none, so
-  // this must not wait for one to exist.
+  // Jumping from Search, Loot or Targets opens the event handed over and
+  // centres it; an open with nothing handed over lands on the present.
   const wantedFocusId = focusEventId ?? restoreFocusId
-  const focusSelectedRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (loading || !wantedFocusId || focusSelectedRef.current === wantedFocusId) return
-    const focused = (timelineMode === 'standard' && intervalSet.byMemberId.has(wantedFocusId) ? rawEvents : events).find((e) => e.id === wantedFocusId)
-    if (!focused) return
-    focusSelectedRef.current = wantedFocusId
-    setSelectedEvent(focused)
-    setDetailOpen(true)
-  }, [loading, wantedFocusId, rawEvents, events, timelineMode, intervalSet])
-
-  useEffect(() => {
-    if (!active || loading || didScrollToNow.current) return
-    const el = scrollRef.current
-    if (!el || el.clientWidth === 0) return
-    // Centre a focused event; otherwise land on the present, latest activity in view.
-    const focused = focusEventId ? (timelineMode === 'standard' && intervalSet.byMemberId.has(focusEventId) ? rawEvents : events).find((e) => e.id === focusEventId) : null
-    if (focused) {
-      el.scrollLeft = Math.max(0, Math.min(toX(focused.timestamp) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else if (focusTs) {
-      // no matching event (e.g. jumped from a mark) — centre on its time
-      el.scrollLeft = Math.max(0, Math.min(toX(focusTs) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-    } else {
-      el.scrollLeft = Math.max(0, Math.min(toX(Date.now()) - el.clientWidth + 80, TRACK_W - el.clientWidth))
-    }
-    didScrollToNow.current = true
-  }, [active, loading, toX, TRACK_W, focusEventId, focusTs, rawEvents, events, timelineMode, intervalSet])
+  useFocusArrival({
+    active, loading, focusEventId, focusTs, wantedFocusId, standard: timelineMode === 'standard', timelineMode,
+    intervalSet, rawEvents, events, toX, trackW: TRACK_W, scrollRef, didScrollToNow,
+    open: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
 
   // After a cursor-anchored zoom re-renders with the new TRACK_W, restore the
   // scroll so the timestamp that was under the pointer stays under the pointer.
@@ -1540,13 +1319,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (loadError && rawEvents.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-load-failed" role="alert" className="flex flex-col items-center gap-2 text-center px-8 max-w-md">
-          <p className="text-sm text-redlog-danger">{t('timeline.loadFailed')}</p>
-          <p className="text-xs text-redlog-text-faint font-mono break-all">{loadError}</p>
-          <button onClick={() => loadFirstPage()} className="text-xs text-redlog-danger underline hover:text-redlog-text">
-            {t('common.retry')}
-          </button>
-        </div>
+        <TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />
       </div>
     )
   }
@@ -1556,12 +1329,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (rawEvents.length > 0 && events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-all-folded" role="status" className="flex flex-col items-center gap-2 text-center px-8">
-          <p className="text-sm text-redlog-text-dim">{t('timeline.allFolded', { count: hiddenAgentTurnCount })}</p>
-          <button onClick={() => setCollapseAgentTurns(false)} className="text-xs text-redlog-text-dim underline hover:text-redlog-text">
-            {t('timeline.showAgentTurns')}
-          </button>
-        </div>
+        <TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />
       </div>
     )
   }
@@ -1634,13 +1402,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
         {toolbar}
         <div className="flex-1 flex items-center justify-center">
-          <div data-testid="timeline-empty-filtered" className="flex flex-col items-center gap-2 text-center px-8">
-            <p className="text-sm text-redlog-text-dim">{t('timeline.emptyFiltered')}</p>
-            <ul className="text-xs text-redlog-text-faint font-mono">
-              {activeConditions.map((label) => <li key={label}>{label}</li>)}
-            </ul>
-            <Button size="compact" level="secondary" type="button" onClick={clearSharedFilter}>{t('filter.clearAll')}</Button>
-          </div>
+          <TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />
         </div>
       </div>
     )
@@ -1649,16 +1411,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="flex flex-col items-center gap-3 text-center px-8">
-          <div className="w-16 h-16 rounded-full bg-redlog-surface border border-redlog-border flex items-center justify-center">
-            <Rows3 size={24} strokeWidth={1.5} aria-hidden className="text-redlog-muted" />
-          </div>
-          <p className="text-sm text-redlog-text-dim">{t('timeline.noEvents')}</p>
-          {/* B9: the one thing an operator can add before anything is captured. */}
-          <p data-testid="timeline-empty-marker-hint" className="flex items-center gap-2 text-xs text-redlog-text-faint">
-            {t('timeline.emptyMarkerHint')}<Kbd accelerator={QUICK_MARK_ACCELERATOR} />
-          </p>
-        </div>
+        <TimelineNoEvents t={t} />
       </div>
     )
   }

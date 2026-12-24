@@ -161,19 +161,23 @@
 
 ## Phase 3 — Stub 與 bundle 的唯一格式
 
-- [ ] T040 [P] RED：`test/evidence-vectors.test.ts` 新案例（US5 的每一個竄改）；兩個 verifier 同結果。
+- [x] T040 [P] RED：`test/evidence-vectors.test.ts` 新案例（US5 的每一個竄改）；兩個 verifier 同結果。
   > **2026-12-24 進度（PR 1／3，`feat/bundle-v5-077`）**：`test/evidence-vectors.test.ts` 加了 US5 的竄改向量（stub 在開頭、中間、最後一個位置、連續 1,000 個；stub 的 `hash` 被改、被刪、多一個欄位、未知理由；stub 換成捏造的完整列；交付的列換成 stub；manifest 的扣下數與 stub 不符；`selection` 由 `filtered` 改成 `all`；seal 的 stub 清單雜湊不符、seal 沒有交付紀錄；缺 `kinds.json`；`window`；第 5 版 manifest 帶第 4 版欄位），以及「這一版寫的第 4 版 bundle 照常驗證」。這一步只有 `bundle-verify.ts` 讀第 5 版：每個第 5 版向量的 `pythonExpect` 是 `malformed`（Python verifier 拒絕不認得的版本），PR 2 改成兩個 verifier 同結果後打勾。
+  > **完成（2026-12-24，PR 2／3，`feat/bundle-v5-077-python`）**：`tools/redlog-verify.py` 讀第 5 版，每個第 5 版向量兩個 verifier 同結果、同 provenance；扣下行與 FR-114 的說明行兩邊逐字相同（Python 印在 `Withheld         :` 之後）。
 - [ ] T041 `evidence-rules.ts`：`BUNDLE_VERSION = 5`、seal 新版、stub 的形狀與規則、`window` 與 `complete-chain`（FR-042）；刪除 `projection`、`transformedEventIds`、`sanitized*`、`personalDropped`、`doNotExportDropped` 欄位與 v4 白名單（`bundle-verify.ts:45-49`）。
   > **2026-12-24 進度（PR 1／3）**：`BUNDLE_VERSION = 5`、`LEGACY_BUNDLE_VERSION = 4`；stub 的形狀與四個理由碼、第 5 版 manifest 欄位白名單（沒有 `sanitized*`、`personalDropped`、`doNotExportDropped`、`transformedEventIds`）、必要檔、扣下摘要行與 FR-114 的說明行都在 `evidence-rules.ts`。第 4 版白名單**不刪**（2026-12-24 擁有者指示：兩個 verifier 繼續驗證既有的第 4 版；spec FR-042 的修訂註記）。`window` 沒有實作：writer 不產生它，verifier 對它回 `UNSUPPORTED`。
-- [ ] T042 `bundle-verify.ts` 與 `tools/redlog-verify.py`：stub 的連結檢查、扣下摘要的輸出行（FR-043）；不再接受第 5 版以外的 bundle。
+- [x] T042 `bundle-verify.ts` 與 `tools/redlog-verify.py`：stub 的連結檢查、扣下摘要的輸出行（FR-043）；不再接受第 5 版以外的 bundle。
   > **修訂註記（2026-11-13，072 修訂 D1）**：第 5 版另含 `kinds.json` 與 `intervals.jsonl`（072 FR-060–FR-065）。T040 的向量、T041 的必要檔清單與 T042 的 verifier 與 072 T063、T065 同一個 PR 或配對 PR；T043 的 writer 呼叫 072 T064 的產生步驟。依 072 Q6 的答覆，不另做一次改版。
   > **2026-12-24 進度（PR 1／3）**：`bundle-verify.ts` 讀第 5 版：stub 只檢查連結、不重算雜湊、不檢查簽章；stub 數與 manifest 不符為 `failed`；seal 的交付紀錄（`result.withheld`、`stubIdsSha256`）與 stub 不符或沒有交付紀錄為 `sealMismatch`；`verdict.withheld.lines` 是 FR-043 的扣下行與 FR-114 的說明行。第 1–4 版照舊驗證。`tools/redlog-verify.py` 在 PR 2；072 FR-065 第 3–5 項（兩個附檔的一致性）在 PR 3。
+  > **完成（2026-12-24，PR 2／3）**：`tools/redlog-verify.py` 是 `bundle-verify.ts` 的同一套第 5 版規則（stub 連結、計數對 manifest 與 seal、`selection`、必要檔、`window` 為 `UNSUPPORTED`），第 1–4 版照舊（依 spec FR-042 的修訂註記，「不再接受第 5 版以外」不做）。兩個附檔的一致性檢查屬 072 T065，不在本任務。實機：以本機兩個真實專案資料庫的副本（43 列與 46,179 個鏈位置）匯出第 5 版，Python verifier `--hash-only` 結束碼 0、鏈頭相符，兩個 verifier 印出相同的扣下行。
 - [ ] T043 bundle writer：交付範圍內每個位置寫完整列或 stub；附件跟著列（FR-046，`contains-withheld`）。
   > **修訂註記（2026-12-03，DECISIONS §1 裁定 1、3 與 §7 裁定 8）**：「附件跟著列」這一半已經先做，記在規格 040 的修訂（FR-006）：`withheldAttachments` 對今天被扣下的列回答，預覽、計數、驗證與 bundle writer 都問它。錄影只跟「不匯出」標記走；個人網域的列不讓錄影被扣下（裁定 8），截圖則兩種列都跟。T043 剩下的是完整列或 stub，以及把同一個函式接到本規格的交付狀態。先做的版本以整份錄影為單位，不是 FR-046 寫的分段；要不要細到分段，T043 決定。接到交付狀態之前要先有 Q11 的答覆：四種扣下的理由裡哪幾種讓錄影整份不附。
   > **修訂註記（2026-12-03 晚，修訂 S16；R30）**：Q11 已裁定 (B)：只有 `operator-excluded` 的列讓錄影整份不附，單位照 FR-008。manifest 與匯出面不把附上的錄影寫成依範圍篩選過（FR-046）；加一個案例：錄影裡有 `out-of-scope` 與 `unanswered` 的指令、沒有 `operator-excluded` 的列時，錄影照附。
   > **2026-12-24 進度（PR 1／3）**：`exportBundle(…, { bundleVersion: 5 })` 寫第 5 版：快照內每個鏈位置寫完整列或四個欄位的 stub（理由取自 `deliver`：直接匯出用它自己的走訪，核可的計畫用 `withheldReasonOf` 對判斷快照，再與計畫摘要的 `stubIdsSha256` 與各理由計數比對，不符即 `source-unavailable`）；`kinds.json` 與 `intervals.jsonl` 由交付的完整列依事件順序重建（`rebuildBundleCompanions`，不讀 `derived.db`）；`tiers.loggedDigest` 只涵蓋交付的 logged 列。預設仍是第 4 版，PR 3 改預設。`v5Blockers` 拒絕的三種：縮小範圍的選取、帶手動替代值的交付列、原始 AI transcript（FR-054，第 5 版永遠不含）。**待擁有者**：縮小範圍的選取（時間範圍、查詢、活動、工作階段）留下的列不是被 `deliver` 扣下的，FR-042 的四個理由碼都不適用，`window` 也只定義連續的一段；這類 bundle 要用第五個理由碼、改成 `window`，還是維持第 4 版，需要裁定。附件跟列走的部分沿用已經先做的版本。
-- [ ] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
+  > **2026-12-24 進度（PR 3／3，`feat/bundle-v5-077-default`）**：預設改寫第 5 版；`v5Blockers` 有理由時（縮小的選取、交付列帶手動替換、原始 AI 逐字稿）改寫第 4 版，明確要求第 5 版時仍拒絕。釘住的 v4 向量（depth、provenance）的產生器明確要求第 4 版。斷言舊契約（`personalDropped`、`projection`、`sanitizedOutOfScope`、刪列）的測試同一變更改成第 5 版的形狀；T002 的 `it.fails`（T041 的 stub 數）翻綠。縮小的選取寫第 5 版仍待擁有者裁定，所以本任務不打勾。
+- [x] T045 [P] RED（I5，FR-114）：T040 的向量加 US5 情境 4（`evidence.selection`：`filtered` 時兩個 verifier 都印說明行、`all` 時不印、竄改 `selection` 失敗）；沒有鏈的四種格式的 adapter 斷言 `DeliverySummary` 一律存在（計數為 0 也帶）。T041–T043 翻綠。
   > **2026-12-07 進度**：四種無鏈格式皆輸出 `selection: all | filtered`，依實際扣下的數量決定。測試覆蓋零扣下，以及只扣下 logged 列的 HAR。第 5 版證據包與雙驗證器的向量仍待 T041–T043。
+  > **完成（2026-12-24，PR 2／3）**：`test/evidence-vectors.test.ts` 的第 5 版向量：`filtered` 時兩個 verifier 都印 FR-114 的說明行（逐字相同），`all` 時都不印，把 `selection` 由 `filtered` 改成 `all` 兩邊都失敗。無鏈格式的部分見上一則進度。
 - [ ] T044 app 內驗證（`chain-anchor.ts` 的 `verifyChainFullAsync`、證據頁）認得清除過的列（FR-044；與 Phase 7 一起生效）。
 - **Gate**：T040、T045 綠；SC-004。
 
