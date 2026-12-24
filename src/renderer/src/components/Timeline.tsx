@@ -194,9 +194,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // condition, so a logged row never reaches rawEvents under it.
   //
   // This and every structure derived from the rows below goes through
-  // `useTimelineDerived`: a live flush appends rows, and each structure folds in
-  // only those (lib/timelineIncremental) instead of walking every loaded row
-  // again. A flush that lands in the middle rebuilds, with the same result.
+  // `useTimelineDerived`: a live flush appends rows and a page of older rows
+  // puts them in front, and each structure folds in only those
+  // (lib/timelineIncremental) instead of walking every loaded row again. Rows
+  // that land in the middle rebuild, with the same result.
   const events = useTimelineDerived(drawnEvents, rawEvents, collapseAgentTurns).out
   // Starts with no end in what is loaded: "running or unknown", not failed.
   const unfinishedIds = useTimelineDerived(unfinishedCommands, rawEvents).out
@@ -216,7 +217,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Spec 078: each terminal's commands as intervals, one row per terminal in
   // the standard mode. From the loaded rows, because the fold above hides the
   // starts. The order changes only when the set of terminals does (FR-012).
-  const intervalSet = useTimelineDerived(commandIntervals, rawEvents)
+  const intervalSet = useTimelineDerived(commandIntervals, rawEvents).set
   const trackOrderRef = useRef<string[]>([])
   const trackOrder = useMemo(() => {
     const next = nextTrackOrder(trackOrderRef.current, intervalSet.tracks)

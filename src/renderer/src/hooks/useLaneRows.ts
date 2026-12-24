@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 import type { RedLogEvent } from '../../../core/db/events'
 import { BANDS, BAND_OF, type BandId, type LaneId, type PluginEventType } from '../lib/timelineDomain'
 import { STANDARD_ROW } from '../lib/timelineFilters'
@@ -59,18 +59,29 @@ export function useLaneRows({ events, pluginTypes, timelineMode, collapsedBands,
   // elsewhere to undo it — two numbers deep in a 92px column, neither legible.
   // Hiding is for the lane's dots, which are the noise; the row is the label
   // that says it is off, and clicking it again is the way back.
+  //
+  // The same rows keep the same array. `populatedLanes` is a new set whenever
+  // a page of older rows changes which lane it saw first, and every row
+  // structure keyed on this array (useTimelineDerived(swimRows)) would
+  // otherwise rebuild over every loaded row for a list that did not change.
+  const visibleRowsRef = useRef<string[]>([])
   const visibleRows = useMemo(() => {
+    const rows: string[] = []
     // Standard mode: one track for everything (Spec 069 FR-008), then one
     // row per terminal that has a command interval (Spec 078 FR-011). With no
     // interval there are no terminal rows and nothing else changes (FR-016).
-    if (timelineMode === 'standard') return populatedLanes.size > 0 ? [STANDARD_ROW, ...trackOrder] : []
-    const rows: string[] = []
-    for (const band of BANDS) {
-      const popLanes = band.lanes.filter((l) => populatedLanes.has(l))
-      if (popLanes.length === 0) continue
-      rows.push(band.id)
-      if (!collapsedBands.has(band.id)) rows.push(...popLanes)
+    if (timelineMode === 'standard') { if (populatedLanes.size > 0) rows.push(STANDARD_ROW, ...trackOrder) }
+    else {
+      for (const band of BANDS) {
+        const popLanes = band.lanes.filter((l) => populatedLanes.has(l))
+        if (popLanes.length === 0) continue
+        rows.push(band.id)
+        if (!collapsedBands.has(band.id)) rows.push(...popLanes)
+      }
     }
+    const prev = visibleRowsRef.current
+    if (prev.length === rows.length && prev.every((r, i) => r === rows[i])) return prev
+    visibleRowsRef.current = rows
     return rows
   }, [populatedLanes, collapsedBands, timelineMode, trackOrder])
 
