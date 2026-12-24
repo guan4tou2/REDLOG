@@ -157,6 +157,29 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(commandsOf(events, 'command_end')).toEqual(typed)
   }, 120_000)
 
+  it('takes a cancelled request for a wait, whatever the socket says under it', () => {
+    // Linux and macOS report our own 2 s deadline as an aborted socket under
+    // the cancellation, which read as a drop: a port that never answers was
+    // asked again on every command. Built here, so every run sees both shapes.
+    if (ps !== 'pwsh') return
+    const probe = [
+      `. '${HOOK}'`,
+      'Add-Type -AssemblyName System.Net.Http',
+      '$aborted = [System.Net.Sockets.SocketException]::new(10053)',
+      '$reset = [System.Net.Sockets.SocketException]::new(10054)',
+      "$deadline = [System.Threading.Tasks.TaskCanceledException]::new('deadline', [System.Net.Http.HttpRequestException]::new('h', $aborted))",
+      "Write-Output \"deadline=$(_RedLogPeerDropped $deadline)\"",
+      "Write-Output \"reset=$(_RedLogPeerDropped ([System.Net.Http.HttpRequestException]::new('h', $reset)))\"",
+      "Write-Output \"aborted=$(_RedLogPeerDropped ([System.Net.Http.HttpRequestException]::new('h', $aborted)))\""
+    ].join('; ')
+    const out = spawnSync(ps, ['-NoLogo', '-NoProfile', '-Command', probe], {
+      env: { ...process.env, USERPROFILE: home, HOME: home }, encoding: 'utf8'
+    }).stdout
+    expect(out).toContain('deadline=False')
+    expect(out).toContain('reset=True')
+    expect(out).toContain('aborted=True')
+  }, 60_000)
+
   it('keeps asking a RedLog that answers, even with an error', async () => {
     listener = await noProject()
     fs.writeFileSync(portFile, String(listener.port))
