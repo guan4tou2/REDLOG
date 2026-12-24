@@ -12,6 +12,7 @@
 |---|---|
 | 安裝、首次使用、日常記錄與交付 | [操作者手冊](USER-GUIDE.md)、[內測說明](INTERNAL-TESTING.md)、[專案 README](../README.md) |
 | Windows／WSL 設定與開發 | [Windows setup](windows-setup.md)、[Windows development](windows-development.md) |
+| 容器內的 shell（Exegol、Kali Docker） | [Container capture](container-capture.md) |
 | 外部終端與顯式 session recording | [External session recording](external-session-recording.md)、[Agent integration](agent-integration.md) |
 | Agent、REST、外掛 | [Agent integration](agent-integration.md)、[API reference](api-reference.md)、[Plugin development](plugin-development.md) |
 | 證據鏈、事件與清洗 | [Audit trail](audit-trail.md)、[Event schema](event-schema.md)、[Redaction design](redaction-design.md)；設計頁的歷史說法需對照現行契約 |

@@ -61,7 +61,7 @@
     }
   },
   "win32": {
-    "skippedCases": 939,
+    "skippedCases": 944,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -159,7 +159,8 @@
       "test/source-status-boundary.test.ts": 4,
       "test/terminal-activation-reload.pty.test.ts": 3,
       "test/local-footprint.test.ts": 3,
-      "test/spool-not-regular.test.ts": 4
+      "test/spool-not-regular.test.ts": 4,
+      "test/container-share.test.ts": 5
     }
   }
 }

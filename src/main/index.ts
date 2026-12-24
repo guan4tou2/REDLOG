@@ -100,7 +100,7 @@ import { applyOperatorChange } from './operator-change'
 import { closeHttpBodyIndex, startHttpBodyIndexCatchUp } from '../core/http-body-index'
 import { startSpoolDrain } from '../core/spool-replay'
 import { drainSpoolOnce, SpoolDrainSession } from '../core/spool-drain'
-import { writeActiveIdentity } from '../core/active-identity'
+import { clearContainerIdentity, writeActiveIdentity, writeContainerIdentity } from '../core/active-identity'
 import { registerContextMenuIpc } from './context-menu'
 import { registerClipboardIpc } from './ipc/clipboard'
 import { registerDataExportIpc } from './ipc/data-export'
@@ -400,10 +400,15 @@ function writeSpoolIdentity({ engagementId, operatorId }: ProjectContext): void 
   try {
     writeActiveIdentity(SPOOL_IDENTITY_PATH, { engagementId, operatorId })
   } catch { /* best-effort */ }
+  // The same identity for a container's hook (docs/container-capture.md).
+  try {
+    writeContainerIdentity(path.dirname(SPOOL_IDENTITY_PATH), { engagementId, operatorId })
+  } catch { /* best-effort */ }
 }
 
 function clearSpoolIdentity(): void {
   try { fs.unlinkSync(SPOOL_IDENTITY_PATH) } catch { /* already gone */ }
+  clearContainerIdentity(path.dirname(SPOOL_IDENTITY_PATH))
 }
 
 function readSpoolIdentity(): { engagementId: string; operatorId: string } | null {
