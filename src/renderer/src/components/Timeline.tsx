@@ -35,6 +35,7 @@ import { useTimelineKeys } from '../hooks/useTimelineKeys'
 import { useTimelineLoadBack } from '../hooks/useTimelineLoadBack'
 import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { useTrackGestures } from '../hooks/useTrackGestures'
+import { useMarkerWords } from '../hooks/useMarkerWords'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
@@ -56,8 +57,8 @@ import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatc
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
   appendedFrom, drawnEvents, unfinishedCommands, toolPairs, laneIndex, singleTrack, swimRows, trackGap, laneGap,
-  timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount, effectsIndex, foldIndex,
-  observationStanding as observationStandingOf, badgeIndex, sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
+  timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
+  sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
 import { nextTrackOrder } from '../lib/timelineIntervals'
 import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN_LINE_PX, type IntervalMark } from '../lib/timelineIntervalLayout'
@@ -65,10 +66,7 @@ import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
 import { parseQuery } from '../../../core/query/contract'
-import {
-  isMarkerAmendment,
-  AMENDMENT_READ_FIELDS, markerHeadline, type AmendableValues
-} from '../lib/markerFold'
+import type { AmendableValues } from '../lib/markerFold'
 import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
@@ -78,7 +76,6 @@ import {
   displayTs, dotShape,
   subagentIndentPx
 } from '../lib/timelineDomain'
-import { eventTitle } from '../lib/eventTitle'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
@@ -948,43 +945,14 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
 
 
 
-  // v0.6.89.5: reverse-effects index (feature 1) — `effectsById[causeId] =
-  // [effectEventId, ...]`. Built once per events change; O(N × avg-causes).
-  // Also the badges index (feature 3) so every dot render is O(1). The
-  // broken-at id from the last full verify (feature 5) participates in the
-  // badge set so the `⛓️‍💥` badge lights up on the offending row. Dismissing
-  // the banner hides the banner only: the break stays marked until a verify
-  // says otherwise.
+  // The broken-at id from the last full verify carries a badge until a verify
+  // says otherwise; dismissing the banner hides only the banner.
   const brokenAtId = verifyResult?.brokenAtEventId ?? null
-  const effectsById = useTimelineDerived(effectsIndex, events)
-  // ── What each marker says now (design turn 8b) ─────────────────────────
-  //
-  // TDZ contract, and it is not theoretical — the e2e has caught this exact
-  // mistake twice in this file (see the `collapsedBands` note above). A hook's
-  // dependency array evaluates during render, so nothing ABOVE this point may
-  // name `foldById` or `titleOf`; every consumer is below.
-  //
-  // One walk of `events`, whose body is a type test — the marker lane is a
-  // rounding error next to a scan's traffic, and this memo runs on every flush.
-  const foldById = useTimelineDerived(foldIndex, events)
-
-  // The one place a marker's displayed text is decided. Every consumer calls
-  // this rather than `eventTitle` so a corrected finding never shows the words
-  // the operator retracted — and so the amendment row itself reads as the
-  // correction it is rather than as a second finding.
-  const titleOf = useCallback((e: RedLogEvent): string => {
-    if (isMarkerAmendment(e)) {
-      const d = e.data as Record<string, unknown>
-      const original = eventsMapRef.current.get(String(d.markerId))
-      const fields = AMENDMENT_READ_FIELDS.filter((f) => d[f] !== undefined)
-        .map((f) => t(`marker.field.${f}`)).join('、')
-      const of = original ? eventTitle(original, t) : String(d.markerId ?? '')
-      return t('marker.amendmentRow', { title: of, fields })
-    }
-    const fold = foldById.get(e.id)
-    if (!fold) return unfinishedIds.has(e.id) ? `${eventTitle(e, t)} · ${t('timeline.command.unfinished')}` : eventTitle(e, t)
-    return markerHeadline(fold.effective.severity, fold.effective.title)
-  }, [foldById, t, unfinishedIds])
+  // What each marker says now (design turn 8b). Nothing above this point may
+  // name foldById or titleOf: a hook's dependency array evaluates in render.
+  const { effectsById, foldById, titleOf, amendSuffix, amendCountOf, badgesById } = useMarkerWords({
+    events, rawEvents, standard: timelineMode === 'standard', eventsMapRef, unfinishedIds, brokenAtId, t
+  })
 
   // The ruler's two markers. [Focus] is the selected event's instant, [Latest]
   // the newest loaded one; both are track x positions from the same `toX` the
@@ -1014,22 +982,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     setFollowMode(true)
   }, [TRACK_W, setFollowMode])
 
-  // The hover suffix that says a finding has been corrected. Empty for
-  // everything else, so it composes into an existing title without a branch.
-  const amendSuffix = useCallback((e: RedLogEvent): string => {
-    const fold = foldById.get(e.id)
-    return fold ? ` · ${t('marker.amendedTimes', { count: fold.amendCount })}` : ''
-  }, [foldById, t])
-  const amendCountOf = useCallback((id: string) => foldById.get(id)?.amendCount, [foldById])
-
-  // Which violations no longer stand. Both are read from the rows themselves —
-  // a `scope_cleared` naming one, or a newer violation covering the same source
-  // event — so a withdrawn violation looks withdrawn on the track without the
-  // original row being touched. Same slot and same TDZ contract as the fold
-  // memos above: nothing higher may name these.
-  const observationStanding = useTimelineDerived(observationStandingOf, events)
-
-  const badgesById = useTimelineDerived(badgeIndex, timelineMode === 'standard' ? rawEvents : events, brokenAtId, observationStanding.cleared, observationStanding.superseded)
 
   // Project-wide causal focus. The old implementation walked only the 200 rows
   // currently loaded in Timeline, so an ordinary unpaged cause looked like a
