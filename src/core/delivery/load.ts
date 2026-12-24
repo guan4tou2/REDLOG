@@ -60,13 +60,13 @@ import { takeExportSnapshot, type ExportSnapshot } from '../export-plan'
 import { manualReplacementsOf } from './replacements'
 import type { ScopePolicy } from '../scope-evaluator'
 import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closure'
-import { deliveryContext, type DeliverableRow, type DeliveryRequest } from './deliver'
+import { deliveryContext, type DeliverableRow, type DeliveryRequest, type ScopeBasis } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
 import { deliveryOf, type DeliveryState } from './state'
 import type { ChainHead } from './record'
 import { readScopeVersions, scopeVersionAt, type ScopeVersionRef } from '../scope-version'
-import { replayScopeVersions, scopeThenLabel } from './scope-history'
+import { replayScopeVersions, scopeThenLabel, type ScopeHistory } from './scope-history'
 import { readDeliveryPolicy } from './rule-store'
 import { shellRuleDirectory, type DeliveryRules } from './rules'
 
@@ -84,6 +84,18 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
   scope: ScopePolicy
   rules?: DeliveryRules
   includeOutOfScope: boolean
+  /** FR-118: judge by the scope now (the default) or by the scope at the time
+   *  of each row, replayed from the versions at `basis`. */
+  scopeBasis?: ScopeBasis
+}
+
+/** What FR-118 adds to a request: the basis, and for `at-event` the scope
+ *  versions on the chain at the delivery's basis (none written after it). */
+function scopeBasisOf(input: { basis: ExportSnapshot; scopeBasis?: ScopeBasis }): { scopeBasis: ScopeBasis; scopeHistory?: ScopeHistory } {
+  const scopeBasis = input.scopeBasis ?? 'current'
+  return scopeBasis === 'at-event'
+    ? { scopeBasis, scopeHistory: replayScopeVersions(readScopeVersions(input.basis.chainedMaxRowId)) }
+    : { scopeBasis }
 }
 
 /** Every row at or before `basis`, both tiers, each cut down to what the
@@ -127,9 +139,10 @@ function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: C
  *  and the last chained row at that basis. */
 export function loadDeliveryRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } {
   const { rows: snapshot, chainHead } = readSnapshot(input.basis)
   return {
+    ...scopeBasisOf(input),
     rows: input.rows,
     snapshot,
     marks: readDeliveryMarks(input.basis),
@@ -257,13 +270,14 @@ function readChainHead(basis: ExportSnapshot): ChainHead | null {
  *  `closure.ts` on `selectorsUnresolvable`. */
 export function loadClosureRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } {
   const rows = [...input.rows]
   const lookup = closureLookup(input.basis)
   // (a) as the project holds them at the basis: a row asked for that is not
   // there leaves as `unanswered`, as it does over the whole read.
   const asked = lookup.rowsById(rows.map((row) => row.id))
   return {
+    ...scopeBasisOf(input),
     rows,
     snapshot: deliveryClosure(asked, lookup),
     marks: readDeliveryMarks(input.basis),

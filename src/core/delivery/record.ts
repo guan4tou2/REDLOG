@@ -64,7 +64,7 @@
 // ── Not in the record ──────────────────────────────────────────────────────
 //
 // The fields nothing can compute yet: `policyVersion`, `rulesDigest`,
-// `mappingsDigest`, `scopeBasis`, `unredactable` and `reclassified`. They are
+// `mappingsDigest`, `unredactable` and `reclassified`. They are
 // left out, not set to `0`, `''` or `null`: a field that is always zero reads
 // as a measurement (spec revision S23 item 5).
 //
@@ -76,11 +76,16 @@
 // first. An API read carries `null` when the scope on disk is not the chain's
 // last version; it does not write one (plan D24).
 //
+// `scopeBasis` is which scope the rows were judged by (FR-118): `current`, the
+// frozen scope, or `at-event`, each row's scope at the time it happened. Every
+// record made from now on carries it; one made before it has none, and read as
+// `current`, which is what it was.
+//
 // Pure: no database, no file, no clock, no module state, no `JSON.stringify`.
 // The caller reads the clock and gives `at`.
 
 import { createHash } from 'node:crypto'
-import type { DeliverySummary, WithheldCounts } from './deliver'
+import type { DeliverySummary, ScopeBasis, WithheldCounts } from './deliver'
 import type { ScopeVersionRef } from '../scope-version'
 
 /** FR-114: the file declares filtering even if only logged rows were withheld. */
@@ -116,6 +121,7 @@ export interface ChainHead {
 export interface DeliveryBasis {
   chainHead: ChainHead | null
   scopeVersion: ScopeVersionRef | null
+  scopeBasis: ScopeBasis
   includeOutOfScope: boolean
 }
 
@@ -124,6 +130,8 @@ export interface DeliveryBasis {
 export interface DeliveryLoaded {
   chainHead: ChainHead | null
   scopeVersion: ScopeVersionRef | null
+  /** Absent: `current`, the only basis the app's Export menu uses (R26). */
+  scopeBasis?: ScopeBasis
   includeOutOfScope: boolean
 }
 
@@ -134,6 +142,7 @@ export function deliveryBasis(loaded: DeliveryLoaded): DeliveryBasis {
     chainHead: loaded.chainHead === null ? null : { id: loaded.chainHead.id, hash: loaded.chainHead.hash },
     // `== null`: a caller in a test may build `loaded` without the field.
     scopeVersion: loaded.scopeVersion == null ? null : { id: loaded.scopeVersion.id, scopeHash: loaded.scopeVersion.scopeHash },
+    scopeBasis: loaded.scopeBasis ?? 'current',
     includeOutOfScope: loaded.includeOutOfScope
   }
 }

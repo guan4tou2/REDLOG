@@ -642,6 +642,7 @@
        "hash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
       },
       "scopeVersion": null,
+      "scopeBasis": "current",
       "includeOutOfScope": false
      },
      "result": {
@@ -1062,9 +1063,9 @@
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 14551,
-    "sha256": "36c07adce4c32a53e9689fd58c3a934f6cfd817b268aac4e7d0cbc105052bd42",
-    "normalizedSha256": "a0a592df0d42005f3e27250553aed3b5761ea4a7a680c2ed9133f18dc462bdfc",
+    "bytes": 14578,
+    "sha256": "4d881ead429c7e0959f2bd6c9e7f2abc2c639a508027f4ac723e11f03ae495d5",
+    "normalizedSha256": "8b8d13b7fc99e525ec5817290d83ba1c8ace372e5d7e3f029a1f5551c61200f4",
     "rows": 20
    },
    "bundleLogged": {
@@ -1093,11 +1094,11 @@
   "final": {
    "json": {
     "rows": 29,
-    "normalizedSha256": "bff4c0427b12347751fbbe535576745055b8a7b034e438b093c90270a138bcab"
+    "normalizedSha256": "411b382c459084f8188ca668581fd90da8a81a19dc5c4892f7ab5d0270930b92"
    },
    "ndjson": {
     "rows": 29,
-    "normalizedSha256": "bff4c0427b12347751fbbe535576745055b8a7b034e438b093c90270a138bcab"
+    "normalizedSha256": "411b382c459084f8188ca668581fd90da8a81a19dc5c4892f7ab5d0270930b92"
    }
   }
  }
