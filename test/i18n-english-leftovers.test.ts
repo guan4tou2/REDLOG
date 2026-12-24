@@ -27,6 +27,9 @@ const SAME_IN_BOTH = new Set([
   'sidebar.httpHistory', 'timeline.detail.setCookies', 'marker.readonly.hash',
   'screenshots.trigger.api', 'activity.reader.field.pid', 'loot.type.jwt',
   'settings.hookName.gitBash',
+  // Tool output formats and a protocol term (#176 scan preview).
+  'scanPreview.format.nmap', 'scanPreview.format.ffuf', 'scanPreview.format.nucleiJsonl', 'scanPreview.format.nucleiJson',
+  'scanPreview.column.url',
   // Awaiting a wording decision: "flag" is a loot type name.
   'loot.type.flag'
 ])
