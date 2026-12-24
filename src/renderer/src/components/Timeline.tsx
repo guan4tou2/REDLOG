@@ -41,14 +41,14 @@ import { formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize, SINGLE_DOT_PX, MARK_HIT_PX, type TimelineCluster } from '../lib/timelineGeometry'
+import { computeMaxZoom, buildClusters, filterVisibleClusters, SINGLE_DOT_PX, type TimelineCluster } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
 import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
-import { TimelineMarker } from './timeline/TimelineMarker'
+import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -72,10 +72,9 @@ import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
-  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS,
-  type PluginEventType, type DotShape,
-  displayTs, toLane,
-  ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
+  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF,
+  type PluginEventType,
+  displayTs, dotShape,
   subagentIndentPx
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
@@ -1927,100 +1926,16 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                 />
                 {/* Event markers — single dot, or a counted cluster when dense.
                     Windowed to the viewport plus a screen either side (v0.11.1). */}
-                {visibleClusters.map((c) => {
-                  const single = c.events.length === 1
-                  const evt = c.events[0]
-                  const sel = single && selectedEvent?.id === evt.id
-                  // v0.11.4: severity / scope raise the base size and change
-                  // the shape. Clusters keep their own sizing — the popup
-                  // lists members individually, so per-event emphasis there
-                  // would fight the count glyph.
-                  const marks = single ? dotShape(evt, foldById.get(evt.id)?.effective.severity) : { shape: 'circle' as DotShape, scale: 1 }
-                  // The mark's size comes from the clustering (c.w), which
-                  // merged whatever a count badge would have covered. A badge
-                  // is as tall as it always was and widens for digits.
-                  const dot = single ? c.w : clusterBadgeSize(c.events.length)
-                  // 27, not 24: the dot is a button, and 24 CSS px renders at
-                  // 21.6 device px under `body { zoom: 0.9 }`. The visual dot
-                  // keeps its own size (`dot`); this is only the transparent
-                  // hit area around it, so a small dot is still easy to click.
-                  // Beside a count badge its width (c.hitW) stops halfway to
-                  // the neighbour, so the two share the space between them.
-                  // Two lone dots may still overlap: the later (or the
-                  // selected, z 10) wins, as before.
-                  const hit = Math.max(MARK_HIT_PX, dot + 8)
-                  // v0.6.89.5: filter dimming. Focus-chain and filter query
-                  // are mutually exclusive (enforced by the effects above), so
-                  // at most one branch fires. A cluster is "active" (not
-                  // dimmed) if ANY event in it is in the active set.
-                  let dimmed = false
-                  if (focusChain) {
-                    dimmed = !c.events.some((e) => focusChain.has(e.id))
-                  } else if (filterMatches) {
-                    // The shared filter never reaches here: rows it excludes
-                    // are not loaded. Only the filter box dims.
-                    dimmed = !c.events.some((e) => filterMatches.has(e.id))
-                  }
-                  // FR-018: a dimmed dot says so to assistive technology too,
-                  // not only by its opacity.
-                  const notMatching = dimmed && !!filterMatches && !focusChain
-                  // In-chain event also gets a slim ring in the anchor's lane
-                  // colour so operators can see the chain trail at a glance.
-                  const anchorEvt = focusAnchorId ? eventsMapRef.current.get(focusAnchorId) : null
-                  const inChain = focusChain && c.events.some((e) => focusChain.has(e.id))
-                  const chainRingColor = anchorEvt
-                    ? LANE_COLORS[toLane(anchorEvt.agentType, anchorEvt.data?.subtype as string | undefined, pluginTypes)]
-                    : LANE_COLORS[c.lane]
-                  // Badge overlay — only for single-event clusters (multi-dot
-                  // clusters are already crowded; the operator can click into
-                  // them and see badges in the popover row).
-                  const badges = single ? badgesById.get(evt.id) : undefined
-                  const badgeTitle = badges && badges.length
-                    ? '\n' + badges.map((b) => `${b.icon} ${b.reasonKey ? t(b.reasonKey) : b.reason ?? ''}`).join('\n')
-                    : ''
-                  // v0.7.7 U2: nudge subagent (Task-tool) events right by a
-                  // few pixels so a burst of parallel subagent turns visibly
-                  // hangs off its parent main-thread turn rather than
-                  // clobbering it. Only applies to single-event dots
-                  // (clusters already visually distinct via count label).
-                  const indent = c.dx
-                  // v0.11.6 (AUDIT V9): a real button, not a div.
-                  //
-                  // These were plain divs with a click handler — no role, no
-                  // label, unreachable by keyboard and invisible to a screen
-                  // reader. The ↑/↓ walk only engaged after a mouse click had
-                  // already selected something, so a keyboard-only operator
-                  // could not reach the track at all.
-                  //
-                  // Roving tabindex: only the selected dot (or the first one,
-                  // when nothing is selected) is a tab stop, so Tab moves past
-                  // the track in one press rather than through every visible
-                  // node, and ↑/↓ walks from there — the same model the
-                  // existing keyboard handler already implements.
-                  const isTabStop = timelineMode === 'standard' ? c.key === tabStopKey
-                    : single && (sel || (!selectedEvent && c === visibleClusters[0]))
-                  // Every dot is the same grey and its shape is severity, so
-                  // its type is said in words: on hover (title) and to the
-                  // keyboard (accessible name). A cluster names each type it
-                  // holds.
-                  const typeName = [...new Set(c.events.map((e) => laneLabels[toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)]))].join('、')
-                  return (
-                    <TimelineMarker
-                      key={c.key} c={c} single={single} selected={sel} tabStop={isTabStop} dimmed={dimmed}
-                      label={`${single
-                        ? `${formatTime(evt.timestamp, { seconds: true })} ${typeName} · ${titleOf(evt)}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}`
-                        : `${t('timeline.events', { count: c.events.length })} · ${typeName}`}${single && deliveryExcludedIds.has(evt.id) ? ` · ${t('timeline.doNotExportActive')}` : ''}${notMatching ? ` · ${t('timeline.notMatching')}` : ''}`}
-                      title={single
-                        ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
-                        : `${c.events.length} ${t('timeline.title')} · ${formatTime(c.events[0].timestamp, { seconds: true })} · ${typeName}`}
-                      hit={hit} dot={dot} marks={marks} indent={indent} inChain={!!inChain} chainRingColor={chainRingColor}
-                      excluded={single && deliveryExcludedIds.has(evt.id)} badge={single ? badges?.[0]?.icon : undefined}
-                      hoveredRef={hoveredEventRef} didPan={didPan}
-                      onOpenCluster={() => setCluster({ x: c.x, y: c.y, events: c.events })}
-                      onPick={pickEvent} onOpen={openEventBody}
-                    />
-                  )
-                })}
+                <TimelineMarkers
+                  clusters={visibleClusters} selectedId={selectedEvent?.id ?? null} standard={timelineMode === 'standard'}
+                  tabStopKey={tabStopKey} foldById={foldById} badgesById={badgesById} focusChain={focusChain ?? null}
+                  filterMatches={filterMatches}
+                  focusAnchor={focusAnchorId ? eventsMapRef.current.get(focusAnchorId) ?? null : null}
+                  pluginTypes={pluginTypes} laneLabels={laneLabels} excludedIds={deliveryExcludedIds}
+                  titleOf={titleOf} amendSuffix={amendSuffix} hoveredRef={hoveredEventRef} didPan={didPan}
+                  onOpenCluster={(c) => setCluster({ x: c.x, y: c.y, events: c.events })}
+                  onPick={pickEvent} onOpen={openEventBody} t={t}
+                />
                 {/* Spec 078: interactive command intervals on terminal rows. */}
                 {timelineMode === 'standard' && (
                   <TimelineCommandTracks
