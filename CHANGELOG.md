@@ -5,12 +5,119 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Screen Recording, said before the first screenshot (#175).** On macOS the
+  first-run page reads the permission without asking for it. When it is
+  denied, a notice says a screenshot would hold only the wallpaper, opens the
+  Screen Recording pane, and says macOS may ask to quit and reopen RedLog. It
+  blocks nothing, and coming back to the window re-checks.
+- **Verify and export count instead of spinning.** While the chain walk runs,
+  the Evidence line says "1,000 of 2,500 events walked" and updates every
+  thousand rows. While an export runs, its button says how many events it is
+  writing.
+- **⌘⇧M gives focus back.** Inside RedLog, the marker line takes focus to its
+  title. When it closes, by saving or with Esc, focus returns to the field
+  it was opened from, such as the terminal, so the next keystroke lands
+  where you were typing.
+- **Copy answers in place.** After a copy, the button shows a check and
+  "Copied" in the safe colour for 1.5 seconds and announces it to screen
+  readers. It keeps its width, so nothing beside it moves.
+- **Dropping files says where they go.** The overlay over the window now names
+  the project ("Drop to add to the evidence chain of Acme-Q3"), the number of
+  files when the drag says it, and that RedLog computes each file's SHA-256
+  and asks you to confirm before anything is copied.
+- **`?` lists the keys on every page.** It used to work only on the Timeline.
+  The panel shows the page's own keys first (the Timeline's, or the
+  Terminal's tabs and font size), then the keys that work everywhere, all
+  from the table the handlers use. In a text field or the terminal, `?` is
+  still just a character. The panel closes from a labelled icon button.
+- **Settings lists what RedLog changed on this machine, and undoes it.**
+  Settings ▸ Commands & terminal ▸ Changes on this machine names each shell
+  profile or settings file that carries a RedLog hook line. Restore takes the
+  lines out after a confirm and leaves your own lines in place. RedLog's
+  mitmproxy CA needs administrator rights to untrust, so the page shows its
+  fingerprint and the command instead of a button. The first-run screen says
+  where this page is. (#175)
+- **A new project can start from the scope you already have.** The import
+  button on the create dialog now also reads a Burp Suite scope (advanced or
+  simple mode) or a Caido scope preset. RedLog scope is by host, so the dialog
+  says how many rules also limited a protocol, port or path, and names any
+  rule whose host it cannot match instead of guessing. From the second
+  project on, the dialog offers the exclusions and personal domains of the
+  project opened last, off until ticked; targets are never copied. A Burp
+  file used as a project's scope file now yields matchable entries. Before,
+  its regexes came through as text that matched nothing. (#175)
+- **Storage used, by store, and a cleanup of large files.** Settings, under
+  data rules and retention, shows how much the project's database, HTTP
+  bodies, terminal recordings and screenshots take. It offers to remove the
+  files of 10 MB or more that no in-scope event uses, after an acknowledged
+  confirmation. Every event stays on the timeline with its hash, so the hash
+  chain does not change; a recording whose session has not ended and anything
+  written in the last minute are left alone. With no scope set, the
+  confirmation says that evidence files count too.
+- **The terminal check works in a tab that was already open.** For zsh, the
+  line to paste now loads the RedLog hook and puts the check on the next
+  prompt, so a tab opened before the install needs one more Enter instead of
+  a 60-second wait. For bash, the timeout offers the one line to run in that
+  tab. Once connected, RedLog says that `redlog status` and `redlog attach`
+  work in that terminal. (#175)
+- **Plain words for the two kinds of event.** The interface no longer says
+  "chained", "logged tier", "cast" or "unattributed": events are in or outside
+  the hash chain, a terminal session has a terminal recording, and an
+  attachment is "not linked to a target". The filter chip is "Hash chain
+  only". The tier badge and its tooltip are translated for the first time.
+- **Paste an image to keep it as a screenshot.** ⌘V (Ctrl+V) on the
+  Screenshots or Evidence page stores the image on the clipboard in the
+  project's screenshots folder, with its SHA-256, as a screenshot event marked
+  "pasted", so it is in the chain like any capture. A paste into a text field
+  is still the field's; no image, an empty one or one over 50 MB stores
+  nothing and says why. Checked on macOS; Windows and Linux are #163.
+- **⌘K keeps the selection where the keys put it.** Scrolling the list under a
+  resting pointer no longer moves the highlight back under the mouse, and a
+  click no longer takes focus out of the search field. A hairline now
+  separates the kinds of result, a row along the bottom names the keys, and
+  the search warnings use the danger and warning colours.
 - **The dashboard says whether you are recording, not how the chain is
   doing.** The record overview shows the total, the three newest markers (one
   click opens it on the timeline) and the way into the activity page. The
   chained / local-only counts and the anchor state are on the Evidence page;
   the dashboard mentions them only when something is wrong. On a wide window
   the network card and the project summary sit side by side. (#136)
+- **The title bar says which project is recording, and when it is not.** The
+  project name is the strip's brightest text. A pause draws a thin warn line
+  along the title bar's top edge, with "Paused" and Resume beside the name.
+  When several out-of-scope targets arrive within two minutes, one quiet line
+  asks "Recording into <project>. Switch project or pause?"; it acts only on
+  your answer, and "Keep recording" quiets it for 30 minutes.
+- **The title bar is the project, export and the capture browser.** The
+  screenshot, add-file and marker buttons moved off it, so it stays one row at
+  the 800px window floor. Each keeps its shortcut and a command palette entry
+  (Add marker is new there), and screenshots and files keep a button on their
+  own page.
+- **The status bar says nothing about a scope that is fine.** With rules set
+  and nothing out of scope, the scope chip is gone; it returns for an
+  observation, a read that failed or a scope that is not set. Its state colours
+  and the IP and recording states use the app's safe, warn and danger tokens.
+- **The Settings home tags only the rows that cross their block.** "Current
+  project" and "Enabled per project" are gone from rows already under Capture
+  sources or Project settings; the command hook keeps "This machine" and data
+  retention keeps "Project and machine".
+- **The content reader can show only matching lines, line numbers and
+  terminal colours.** Three toggles next to Find: "Matching lines only" keeps
+  the lines that contain what you typed, numbered where they were; "Line
+  numbers" numbers the section on screen; "Terminal colours" draws ANSI colour
+  and bold and hides the escape codes. All three apply to the section that is
+  loaded, change nothing that is stored, and copy and save still give the
+  recorded bytes. Marking a selection needs them off.
+- **Undo instead of a dialog for changes that can be taken back.** Deleting a
+  screenshot file, removing a delivery rule and resetting the layout no longer
+  ask first. The change shows at once, with Undo for eight seconds; a file or
+  a rule is removed only when that window closes. Changes that cannot be
+  taken back keep their confirmation.
+- **A still dot on Timeline when events arrive elsewhere.** It has no count and
+  no pulse, and opening the timeline clears it.
+- **Shortcuts beside the actions they do.** The empty Screenshots view draws
+  the capture shortcut in its button, and the empty timeline shows the marker
+  shortcut.
 - **The title bar is the project, export and the capture browser.** The
   screenshot, add-file and marker buttons moved off it, so it stays one row at
   the 800px window floor. Each keeps its shortcut and a command palette entry
@@ -30,6 +137,32 @@ for full commit body + generated notes.
   the first-run card, that screen's "nothing has arrived" check, and the
   search index's catch-up. Capture runs in the main process and is not
   affected. The 30-second capture health read is left running. (#153)
+- **One filter chip, one tab row and one search field across the app.** The
+  HTTP history's method and status buttons now have an edge before they are
+  chosen and say whether they are pressed; its toolbar is two rows, the page
+  heading and a filter strip, instead of one that wrapped. Loot, screenshots
+  and the filter bar draw the same chip, Evidence, Targets & Scope and the
+  activity page the same tabs, and their searches the same field. Status
+  colours are the app's own warn, safe and danger tokens, error text is danger
+  red rather than the brand red, and the terminal and session replay draw on
+  the app background in JetBrains Mono at 13px. Settings group headings and
+  page titles follow the standard's sizes. (#154)
+- **An HTTP request can be copied as raw HTTP.** Beside "Copy as curl", the
+  HTTP detail has "Copy raw request": the request line, the headers in the
+  order recorded, a blank line and the body, with CRLF line ends, which is
+  what `sqlmap -r`, `ffuf -request` and a proxy's repeater read. An HTTP/2
+  capture is written as HTTP/1.1 with its `:authority` as `Host`, and
+  `Content-Length` is the length of the body given. A request whose headers
+  or body the capture cut short, a binary body and one over 1 MiB are refused
+  with the curl copy's reason, not copied in part. (#131)
+- **First run starts on the capture browser, and names its other ways in.**
+  The HTTP(S) step now defaults to the capture browser RedLog launches, which
+  trusts the CA by its key and changes nothing on the machine; your own browser
+  is the second choice. An AI agent link sits on the first screen. When only
+  mitmproxy is missing, the way past it says "Record commands, set up HTTP
+  later". With the built-in terminal open, both verification states stay at
+  the top of the page. The external terminal path says what ssh and tmux
+  sessions record. (#135)
 - **The Timeline of a large project shows its first rows in about a second.**
   Each page the Timeline shows asks which of its rows are held back from
   delivery, and the app answers on its main process. Two of the reads behind

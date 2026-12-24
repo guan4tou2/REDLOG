@@ -40,7 +40,7 @@ test('dashboard warning opens the source row; repairing it brings a new event', 
     await openView(page, 'dashboard')
     // Core capture is not verified yet, so the dashboard is the first-run view,
     // which keeps the capture card behind a toggle.
-    await page.getByRole('button', { name: 'Prepare other capture sources (AI agents)' }).click()
+    await page.getByRole('button', { name: 'Prepare other capture sources' }).click()
     const link = page.getByTestId('capture-open-agent-claude-code')
     await expect(link).toBeVisible()
     await link.click()

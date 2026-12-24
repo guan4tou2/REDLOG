@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { Kbd } from './Kbd'
 import { flushSync } from 'react-dom'
 import { Search } from 'lucide-react'
 import { useI18n } from '../i18n'
@@ -22,6 +23,8 @@ import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import type { TimelineFilterRequest } from './Timeline'
+import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
+import type { RedLogEvent } from '../../../core/db/events'
 
 // ⌘K — the jumper.
 //
@@ -371,6 +374,17 @@ export function CommandPalette({
     document.getElementById(`palette-opt-${cursor}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [cursor, open])
 
+  // The pointer selects a row only when it has moved. Scrolling the list
+  // under a resting pointer (↓ past the fold) fires mousemove at the same
+  // coordinates, and that used to pull the selection back under the mouse.
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const pointTo = (e: React.MouseEvent, i: number): void => {
+    const was = pointer.current
+    pointer.current = { x: e.clientX, y: e.clientY }
+    if (was && was.x === e.clientX && was.y === e.clientY) return
+    setCursor(i)
+  }
+
   const activate = useCallback((item: Item | undefined) => {
     if (!item) return
     onClose()
@@ -422,12 +436,12 @@ export function CommandPalette({
 
         <div id="palette-listbox" role="listbox" aria-label={t('palette.title')} className="max-h-[52vh] overflow-y-auto py-1">
           {shownSearchState === 'failed' && (
-            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-red-300 text-center">
+            <p data-testid="palette-search-failed" role="status" className="px-4 py-3 text-xs text-redlog-danger text-center">
               {t('palette.searchFailed')}
             </p>
           )}
           {shownSearchState === 'unparsable' && (
-            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-amber-300 text-center">
+            <p data-testid="palette-search-unparsable" role="status" className="px-4 py-3 text-xs text-redlog-warn text-center">
               {t('palette.searchUnparsable')}
             </p>
           )}
@@ -447,14 +461,22 @@ export function CommandPalette({
             </p>
           )}
           {items.map((item, i) => (
+            <Fragment key={item.id}>
+            {/* A hairline where one kind of result gives way to the next. */}
+            {i > 0 && items[i - 1].kind !== item.kind && (
+              <div role="presentation" aria-hidden data-testid="palette-separator" className="mx-3 my-1 h-px bg-redlog-border-subtle" />
+            )}
             <button
-              key={item.id}
               id={`palette-opt-${i}`}
               data-command-id={item.id}
               data-kind={item.kind}
               role="option"
               aria-selected={i === cursor}
-              onMouseMove={() => setCursor(i)}
+              // Focus stays in the field: the list is driven from there, and a
+              // click that moved focus left ↑/↓ and typing with nowhere to go.
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseMove={(e) => pointTo(e, i)}
               onClick={() => activate(item)}
               className={`w-full flex items-center gap-3 px-3 py-1.5 text-left ${
                 i === cursor ? 'bg-redlog-elevated' : ''
@@ -468,7 +490,13 @@ export function CommandPalette({
                 <span className="shrink-0 text-xs font-mono text-redlog-text-faint tabular-nums">{item.hint}</span>
               )}
             </button>
+            </Fragment>
           ))}
+        </div>
+        <div data-testid="palette-keys" className="flex items-center gap-4 border-t border-redlog-border px-3 py-1.5 text-xs text-redlog-text-faint">
+          <span className="flex items-center gap-1.5"><Kbd accelerator="↑" /><Kbd accelerator="↓" />{t('palette.keyMove')}</span>
+          <span className="flex items-center gap-1.5"><Kbd accelerator="Enter" />{t('palette.keyOpen')}</span>
+          <span className="flex items-center gap-1.5"><Kbd accelerator="Esc" />{t('palette.keyClose')}</span>
         </div>
       </div>
     </div>

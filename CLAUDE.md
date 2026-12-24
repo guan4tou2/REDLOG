@@ -61,7 +61,9 @@ the gates check things tests structurally cannot.
   nothing.** Read the first full run after the fix as new information, not as a
   regression. `e2e` does not wait for `unit`; the steps inside a unit leg do
   wait for each other.
-- **A skip reports green, so skips are counted per OS.** CI fails when a leg
+- **A skip reports green, so skips are counted per OS.** Vitest runs in
+  shards (`unit (<os>, n/m)`), and `unit skips (<os>)` reads all of that OS's
+  shard reports together. It fails when a report is missing, or when the OS
   skips more than `test/skip-baseline.json` records. Fewer skips print a
   notice: lower the baseline in the same change.
 - **A test that needs something from the machine asks

@@ -30,6 +30,7 @@ import { useI18n } from '../i18n'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
 import {
+  BASH_HOOK_SOURCE,
   activationCommand,
   activationNonce,
   isActivationEvent,
@@ -45,6 +46,7 @@ import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { classifyCanaryEvent, mergeCanary, outputCanary, type CanaryResult } from '../lib/outputCanary'
 import type { RedLogEvent } from '../../../core/db/events'
 import type { HookInstallPreview } from '../../../core/hook-install-preview'
+import type { RuntimePreflight } from '../../../preload/api-contract'
 
 export type RecordTarget =
   | { kind: 'host'; hookId: string; label: string }
@@ -265,7 +267,8 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
   }, [awaitingActivation, nonce, target.kind, expectedShell, wslDistro])
 
   const missing = missingDependencies(preflight, target.kind === 'host' ? selectedHook ?? undefined : undefined)
-  const command = activationCommand(nonce, expectedShell)
+  const command = activationCommand(nonce, expectedShell, { reload: !wslDistro })
+  const reloads = expectedShell === 'zsh' && !wslDistro
 
   // Changing the shell throws away the attempt that was in flight for the old
   // one: its nonce, its install, its waiting state. It is not "retry" — there
@@ -322,7 +325,7 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
         <VerifiedScope shell={expectedShell ?? 'bash'} label={activeLabel} />
       ) : (
         <div className="space-y-2">
-          <p className="text-redlog-text">{t('firstRun.record.paste')}</p>
+          <p className="text-redlog-text">{reloads ? t('firstRun.record.pasteReload') : t('firstRun.record.paste')}</p>
           <div className="flex items-center gap-2">
             <code data-testid="record-terminal-command" className="flex-1 min-w-0 break-all font-mono bg-redlog-surface border border-redlog-border rounded px-2 py-1">{command}</code>
             <CopyButton text={command} />
@@ -334,6 +337,17 @@ export function RecordTerminalFlow({ target, onPrepare, onSelectedLabel, onInsta
               <p className="text-redlog-text">{t('firstRun.record.timeoutTitle')}</p>
               <ul className="list-disc pl-4 space-y-1 text-redlog-text-dim">
                 <li>{t('firstRun.record.reasonNewTab')}</li>
+                {/* Checked on a real bash: after the hook is sourced in an old
+                    tab, the next line is recorded. */}
+                {expectedShell === 'bash' && !wslDistro && (
+                  <li data-testid="record-terminal-reason-reload">
+                    {t('firstRun.record.reasonReloadBash')}
+                    <span className="ml-2 inline-flex items-center gap-2 align-middle">
+                      <code className="font-mono">{BASH_HOOK_SOURCE}</code>
+                      <CopyButton text={BASH_HOOK_SOURCE} />
+                    </span>
+                  </li>
+                )}
                 {/* Re-read at timeout, so this is the policy in force now —
                     the operator may have changed it while waiting. */}
                 {preflight?.powershell?.blocksProfile && (
@@ -433,7 +447,7 @@ function AdapterPicker({ choices, selectedHook, recommended, detected, onSelect 
                 </span>
               )}
               {!c.available && (
-                <span className="text-xs text-amber-400">{t('firstRun.record.adapterUnavailable')}</span>
+                <span className="text-xs text-redlog-warn">{t('firstRun.record.adapterUnavailable')}</span>
               )}
             </button>
           )
@@ -494,13 +508,17 @@ function VerifiedScope({ shell, label }: { shell: ShellName; label: string }): J
   const [detailsOpen, setDetailsOpen] = useState(false)
   return (
     <div className="space-y-2">
-      <p data-testid="record-terminal-verified" className="text-emerald-500 font-medium">
+      <p data-testid="record-terminal-verified" className="text-redlog-safe font-medium">
         {t('firstRun.record.verified', { shell: label })}
       </p>
       <div data-testid="record-terminal-scope" className="space-y-1">
         <p className="text-redlog-text-dim">
           {shell === 'zsh' ? t('firstRun.record.scopeZsh') : shell === 'bash' ? t('firstRun.record.scopeBash') : t('firstRun.record.scope')}
         </p>
+        {/* #175: the hook defines the redlog shell commands, so a verified
+            zsh or bash has them in this very tab. PowerShell's are
+            Redlog-Run and friends, named in its own line. */}
+        {shell !== 'powershell' && <p data-testid="record-terminal-cli-ready" className="text-redlog-text-dim">{t('firstRun.record.cliReady')}</p>}
         {shell === 'powershell' ? (
           <p className="text-redlog-text-dim">{t('firstRun.record.outputPwsh')}</p>
         ) : (
@@ -561,11 +579,11 @@ function OutputCheck(): JSX.Element {
         <CopyButton text={viaRun} />
       </div>
       {result?.kind === 'output' ? (
-        <p data-testid="record-terminal-output-verified" className="text-emerald-500 font-medium">
+        <p data-testid="record-terminal-output-verified" className="text-redlog-safe font-medium">
           {t('firstRun.record.outputVerified', { via: result.capturedBy })}
         </p>
       ) : result?.kind === 'metadata-only' ? (
-        <p data-testid="record-terminal-output-metadata-only" className="text-amber-400">
+        <p data-testid="record-terminal-output-metadata-only" className="text-redlog-warn">
           {t('firstRun.record.outputMetadataOnly')}
         </p>
       ) : null}

@@ -25,9 +25,9 @@ export function formatSpan(ms: number): string {
 // 28 CSS px, the compact Button's floor (UIUX §4): 24 rendered at 21.6 device
 // px under `body { zoom: 0.9 }`.
 const chip = (active: boolean): string =>
-  `px-2 h-7 text-xs whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-red-400 ${active ? 'bg-redlog-elevated text-redlog-text font-medium' : 'text-redlog-text-dim hover:text-redlog-text'}`
+  `px-2 h-7 text-xs whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-redlog-accent ${active ? 'bg-redlog-elevated text-redlog-text font-medium' : 'text-redlog-text-dim hover:text-redlog-text'}`
 
-const ghost = 'px-2 h-7 text-xs whitespace-nowrap rounded border border-redlog-border text-redlog-text-dim hover:text-redlog-text transition-colors focus-visible:outline focus-visible:outline-red-400'
+const ghost = 'px-2 h-7 text-xs whitespace-nowrap rounded border border-redlog-border text-redlog-text-dim hover:text-redlog-text transition-colors focus-visible:outline focus-visible:outline-redlog-accent'
 
 const menuRow = 'w-full flex items-center justify-between gap-3 px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5 disabled:opacity-50 disabled:cursor-default disabled:hover:bg-transparent'
 
@@ -192,7 +192,7 @@ export function TimelineToolbar({
         </div>
         <div className="ml-auto shrink-0 flex items-center gap-2">
           {pausedMs > 0 && (
-            <span data-testid="timeline-paused-total" className="text-xs font-mono tabular-nums whitespace-nowrap text-amber-400">
+            <span data-testid="timeline-paused-total" className="text-xs font-mono tabular-nums whitespace-nowrap text-redlog-warn">
               {t('timeline.pausedTotal', { minutes: pausedMs < 60_000 ? '<1' : Math.round(pausedMs / 60_000) })}
             </span>
           )}

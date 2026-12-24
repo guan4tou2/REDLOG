@@ -163,7 +163,7 @@
   "system:producer_heartbeat": "System event: producer_heartbeat",
   "system:recording_paused": "⏸ Recording paused",
   "system:recording_resumed": "⏺ Recording resumed",
-  "system:retention_pruned_logged": "Retention deleted 5 logged event(s)",
+  "system:retention_pruned_logged": "Retention deleted 5 event(s) kept outside the hash chain",
   "system:sanitized": "Content sanitized in ? event(s)",
   "system:scope_cleared": "✓",
   "system:scope_recomputed": "⟲",

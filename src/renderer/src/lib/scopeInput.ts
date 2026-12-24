@@ -9,23 +9,7 @@
 // `10.0.0.0/33`, `999.1.1.1`, `host:8080`, a URL — would be stored as a rule
 // that never fires, so it is reported instead of saved.
 
-import { matchPattern } from '../../../core/scope-evaluator'
-
-// Hostname characters. matchPattern compares hosts as plain strings, so it
-// accepts `a$b` matching itself; this only keeps such typos out of the list.
-const HOST_RE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?$/i
-
-function isValidEntry(entry: string): boolean {
-  if (entry.startsWith('*.')) {
-    const bare = entry.slice(2)
-    return HOST_RE.test(bare) && matchPattern(bare, entry)
-  }
-  const slash = entry.indexOf('/')
-  if (slash !== -1) return matchPattern(entry.slice(0, slash), entry)
-  if (entry.includes(':')) return matchPattern(entry, `${entry}/128`)
-  if (/^[\d.]+$/.test(entry)) return matchPattern(entry, `${entry}/32`)
-  return HOST_RE.test(entry) && matchPattern(entry, entry)
-}
+import { isScopeEntry as isValidEntry } from '../../../core/scope-entry'
 
 /** A line of pasted text that is a sentence, not a list: three or more tokens
  *  made only of ASCII letters (one trailing `:` `.` `;` `!` `?` allowed). A

@@ -12,13 +12,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 const toastSpy = vi.fn()
 vi.mock('../src/renderer/src/components/Toast', async (orig) => ({
   ...(await orig<typeof import('../src/renderer/src/components/Toast')>()),
-  toast: (...args: unknown[]) => toastSpy(...args)
+  toast: (...args: unknown[]) => toastSpy(...args),
+  // The undo window is the Toast layer's; here the removal goes through at once.
+  toastDeferred: (_m: string, commit: () => void) => commit()
 }))
-vi.mock('../src/renderer/src/components/ConfirmDialog', async (orig) => ({
-  ...(await orig<typeof import('../src/renderer/src/components/ConfirmDialog')>()),
-  confirm: vi.fn(async () => true)
-}))
-
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
 

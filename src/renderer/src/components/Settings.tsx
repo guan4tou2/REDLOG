@@ -1,4 +1,5 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { SectionLabel } from './SectionLabel'
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
 import { registerPendingSave } from '../lib/pendingSaves'
@@ -17,6 +18,7 @@ import CaptureControlPage from './settings/CaptureControlPage'
 import AgentsPanel from './settings/AgentsPanel'
 import { OptionalSourceRow } from './settings/OptionalSourceRow'
 import HooksPanel from './settings/HooksPanel'
+import { LocalFootprintGroup } from './settings/LocalFootprintGroup'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
 import RetentionPage from './settings/RetentionPage'
@@ -35,23 +37,27 @@ export type SettingsPage =
   | 'scope' | 'network' | 'retention'
   | 'general' | 'plugins' | 'about'
 
-type HomeBadge = 'local' | 'project' | 'perProject' | 'mixed'
+type HomeBadge = 'local' | 'mixed'
 interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
 
 /** The settings home: blocks of one-line rows, each the page's own name (the
  *  same string as the page's heading), the page's current value when it is
  *  cheap and certain, and `›`. */
+// A badge marks a row that crosses its block's line, and nothing else (B7):
+// capture sources and project settings belong to the open project, so saying
+// "this project" on each row repeated the block's own heading. The command
+// hook installs on the machine for every project; retention mixes both.
 const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeRow[] }> = [
   // What has to be connected before anything is recorded, in the order it is
   // connected: the shell, then HTTP, then the AI tools, then the sources that
   // are off unless asked for. The AI tools have their own row: they were the
   // first block of "other capture sources", a name that did not say so.
   { key: 'capture', rows: [
-    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser', badge: 'project' }, { id: 'agents', label: 'settings.pageAgents', badge: 'perProject' }, { id: 'captureControl', label: 'settings.pageCaptureControl', badge: 'perProject' }
+    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser' }, { id: 'agents', label: 'settings.pageAgents' }, { id: 'captureControl', label: 'settings.pageCaptureControl' }
   ] },
   // Project settings and adjacent retention and privacy controls.
   { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope', badge: 'project' }, { id: 'network', label: 'settings.pageNetwork', badge: 'project' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
+    { id: 'scope', label: 'settings.pageScope' }, { id: 'network', label: 'settings.pageNetwork' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
   ] },
   // What belongs to this machine whichever project is open, the version last.
   { key: 'machine', rows: [
@@ -140,7 +146,7 @@ function SettingsSkeleton({ home }: { home: boolean }): JSX.Element {
       {(home ? HOME_SECTIONS.map((section) => section.rows.length) : [3]).map((rows, index) => (
         <div key={index} className="space-y-1">
           <div className="h-4 w-24 rounded bg-redlog-elevated" />
-          <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border-subtle bg-redlog-surface">
+          <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
             {Array.from({ length: rows }, (_, i) => <div key={i} className="h-10" />)}
           </div>
         </div>
@@ -699,8 +705,8 @@ export default function Settings({ request = null }: { request?: { page: Setting
                 if (rows.length === 0) return null
                 return (
                   <section key={sec.key} aria-label={t(`settings.home.group.${sec.key}`)}>
-                    <p className="pb-1 text-xs font-semibold text-redlog-muted tracking-[0.18em]">{t(`settings.home.group.${sec.key}`)}</p>
-                    <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border-subtle bg-redlog-surface">
+                    <SectionLabel className="pb-1">{t(`settings.home.group.${sec.key}`)}</SectionLabel>
+                    <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
                       {rows.map((row) => (
                         <SettingsHomeRow key={row.id} row={row} t={t}
                           title={pageLabel.get(row.id) ?? row.id}
@@ -714,8 +720,8 @@ export default function Settings({ request = null }: { request?: { page: Setting
             </nav>}
             {hits.length > 0 && (
               <section data-testid="settings-search-results">
-                <p className="pb-1 text-xs font-semibold text-redlog-muted tracking-[0.18em]">{t('settings.searchResults')}</p>
-                <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border-subtle bg-redlog-surface">
+                <SectionLabel className="pb-1">{t('settings.searchResults')}</SectionLabel>
+                <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
                   {hits.map((h) => (
                     <button
                       key={`${h.page}:${h.key}`}
@@ -736,7 +742,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
             <Button size="compact" level="quiet" data-testid="settings-back" onClick={back}>
               ← {tab === 'plugins' && pluginDetail !== null ? t('plugins.back') : t('nav.backTo', { view: t('sidebar.settings') })}
             </Button>
-            <h2 ref={pageHeading} tabIndex={-1} className="text-sm font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
+            <h2 ref={pageHeading} tabIndex={-1} className="text-base font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
           </div>
         )}
         {tab === 'general' && <><GeneralPage /><HudPage t={t} /></>}
@@ -746,6 +752,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'hooks' && (
           <>
             <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
+            <LocalFootprintGroup t={t} />
             {/* Windows only. Still shown elsewhere while the project has it on,
                 so a project brought from Windows can turn it off. */}
             {(isWindows || config.optionalCapture?.powershellTranscript === true) && (

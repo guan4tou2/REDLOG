@@ -29,7 +29,11 @@ import path from 'path'
 import { managedHttpProxy } from '../../src/main/services/managed-http-proxy'
 import { startCdpMonitor, stopCdpMonitor, configureCdpMonitor } from '../../src/main/services/cdp-connector'
 
-const MAIN_INDEX = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'index.ts'), 'utf8')
+// index.ts and the IPC module the proxy, browser and CDP handlers moved to
+// (#179): one main process, read as one file.
+const MAIN_INDEX = ['index.ts', 'ipc/browser.ts']
+  .map((f) => fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', f), 'utf8'))
+  .join('\n')
 const code = MAIN_INDEX.split(/\r?\n/).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
 
 describe('#23 managed mitmdump: what a new project does', () => {
@@ -45,7 +49,8 @@ describe('#23 managed mitmdump: what a new project does', () => {
   it('index.ts calls startManagedHttpCapture() only where the operator asks', () => {
     // Four matches: the function declaration, the config-apply dependency (it
     // restarts a proxy that is already running), the `httpCapture:start`
-    // handler, and `launchCaptureBrowser`. A fifth is a start nobody asked for.
+    // handler, and `launchCaptureBrowser` (the last two in ipc/browser.ts,
+    // through its deps). A fifth is a start nobody asked for.
     expect(code.match(/startManagedHttpCapture\(\)/g)).toHaveLength(4)
   })
 })
@@ -87,9 +92,9 @@ describe('#19 CDP poll timer: what registers it today', () => {
     expect(at('await settleLaunch(')).toBeGreaterThan(at('const result = launchBrowser('))
     expect(at('if (!settled.ok) return settled')).toBeGreaterThan(at('await settleLaunch('))
     // The wait is seconds long: a project opened meanwhile gets nothing.
-    expect(at('projectRuntime.isCurrent(open)', at('await settleLaunch('))).toBeGreaterThan(-1)
+    expect(at('deps.isCurrent(open)', at('await settleLaunch('))).toBeGreaterThan(-1)
     const monitor = at('configureCdpMonitor(')
-    expect(monitor).toBeGreaterThan(at('projectRuntime.isCurrent(open)', at('await settleLaunch(')))
+    expect(monitor).toBeGreaterThan(at('deps.isCurrent(open)', at('await settleLaunch(')))
     expect(launch.slice(monitor - 40, monitor)).toContain("settled.transport === 'pipe'")
     expect(at("subtype: 'browser_launched'")).toBeGreaterThan(at('if (!settled.ok) return settled'))
     expect(launch).toContain('cdpTransport: settled.transport')

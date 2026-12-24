@@ -18,6 +18,8 @@ import { LootPanel } from './components/LootPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
+import { EvidenceDropOverlay, draggedFileCount } from './components/EvidenceDropOverlay'
+import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
 import { ExportMenu } from './components/ExportMenu'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
@@ -50,6 +52,8 @@ import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
 import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
 import { addDroppedWithFeedback } from './lib/addArtifacts'
+import { toggleRecordingWithFeedback } from './lib/recordingToggle'
+import { ScopeBurstBar } from './components/ScopeBurstBar'
 import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
 import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
@@ -141,10 +145,15 @@ export default function App(): JSX.Element {
   // slice, not all 28,000", and that answer does not move by one.
   const [exportableCount, setExportableCount] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((v) => !v), [])
   const [recordingOn, setRecordingOn] = useState<boolean | null>(null)
   const [markerAtTs, setMarkerAtTs] = useState<number | undefined>(undefined)
   const [markerHeldFrame, setMarkerHeldFrame] = useState<string | undefined>(undefined)
-  const [dropping, setDropping] = useState(false)
+  // Files over the window: how many, when the drag says (Chromium lists the
+  // items during dragover, not their names); 0 when it does not. False when
+  // nothing is being dragged.
+  const [dropping, setDropping] = useState<number | false>(false)
   // The Settings page a link asked for; see lib/navigation.ts.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
   const { t } = useI18n()
@@ -215,6 +224,20 @@ export default function App(): JSX.Element {
   const openInTimelineRef = useRef(openInTimeline)
   useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
   const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
+  // The title bar's project button and the scope question's "switch project".
+  const closeProject = async (): Promise<void> => {
+    if (!project) return
+    // Asked before anything is written or stopped: the dialog has to
+    // be cancellable without having already flushed settings to a
+    // project the operator is staying in. See lib/leaveProject.ts
+    // for what closing actually costs.
+    if (!(await confirmLeaveProject(t, { projectName: project.name }))) return
+    // Pending settings go to THIS project before it closes (#223).
+    // Closing first let the flush arrive with no project open, where
+    // it was refused and nothing said so. A failed save keeps the
+    // project open, with the change still on screen to retry.
+    await leaveProject(t, () => flushSync(() => setProject(null)))
+  }
 
   // A link inside the page on screen to another page (Targets → Activity, a
   // page's link to a Settings page, the status bar): the way back is kept, as
@@ -381,7 +404,7 @@ export default function App(): JSX.Element {
   // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
-  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump)
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump, toggleShortcuts)
 
   if (restoring) {
     return (
@@ -429,7 +452,8 @@ export default function App(): JSX.Element {
         if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'copy'
-        if (!dropping) setDropping(true)
+        const count = draggedFileCount(e.dataTransfer)
+        if (dropping !== count) setDropping(count)
       }}
       onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDropping(false) }}
       onDrop={(e) => {
@@ -439,18 +463,19 @@ export default function App(): JSX.Element {
         void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimelineNow)
       }}
     >
-      {dropping && (
-        <div data-testid="evidence-drop-overlay" className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-redlog-accent/60 bg-redlog-bg/80 text-sm text-redlog-text">
-          {t('artifacts.dropHere')}
-        </div>
-      )}
+      {dropping !== false && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
       {/* One row at every width (B5): the project name truncates first, and
           the two controls on the right keep their size. Leave overlays
           unclipped and OS caption controls free. */}
       <div
-        className="flex h-10 items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap"
+        data-testid="titlebar"
+        data-recording={recordingOn === null ? 'unknown' : recordingOn ? 'on' : 'paused'}
+        className="relative flex h-10 items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
+        {/* A1: a pause is on the strip the eye returns to, not only in the
+            status bar: a 2px warn line along its top edge. */}
+        {recordingOn === false && <span aria-hidden="true" data-testid="titlebar-paused-line" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-redlog-warn" />}
         <div className="flex items-center gap-2 shrink-0 pl-caption">
           {/* Title-bar size is small, so the ring collapses to a solid dot
               (§4). Single wordmark — the old image + plain-text pair is gone. */}
@@ -462,21 +487,10 @@ export default function App(): JSX.Element {
             and this one closes a project. */}
         <ControlBoundary name={t('app.closeProject')}>
           <button
-            className={`${TITLEBAR_CONTROL} min-w-0 font-mono bg-redlog-elevated/50 border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ml-2`}
+            className={`${TITLEBAR_CONTROL} min-w-0 ml-2 bg-redlog-elevated/50 border-redlog-border font-semibold text-redlog-text hover:bg-redlog-elevated`}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             data-testid="titlebar-leave-project"
-            onClick={async () => {
-              // Asked before anything is written or stopped: the dialog has to
-              // be cancellable without having already flushed settings to a
-              // project the operator is staying in. See lib/leaveProject.ts
-              // for what closing actually costs.
-              if (!(await confirmLeaveProject(t, { projectName: project.name }))) return
-              // Pending settings go to THIS project before it closes (#223).
-              // Closing first let the flush arrive with no project open, where
-              // it was refused and nothing said so. A failed save keeps the
-              // project open, with the change still on screen to retry.
-              await leaveProject(t, () => flushSync(() => setProject(null)))
-            }}
+            onClick={() => { void closeProject() }}
             title={t('app.closeProject')}
           >
             <span className="text-xs shrink-0">&#9664;</span>
@@ -485,6 +499,12 @@ export default function App(): JSX.Element {
             <span className="truncate" title={project.name}>{project.name}</span>
           </button>
         </ControlBoundary>
+        {recordingOn === false && (
+          <div data-testid="titlebar-paused" className="flex shrink-0 items-center gap-2 text-xs text-redlog-warn" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+            <span>{t('statusBar.paused')}</span>
+            <Button level="secondary" size="compact" data-testid="titlebar-resume" onClick={() => { void toggleRecordingWithFeedback(t) }}>{t('titlebar.resume')}</Button>
+          </div>
+        )}
         {/* The outer net. Anything unforeseen in this strip costs the strip,
             not the window: the title bar sits outside the view's ErrorBoundary
             (below), so until now a throw here unmounted the app root and left
@@ -510,6 +530,8 @@ export default function App(): JSX.Element {
           </ControlBoundary>
         </div>
       </div>
+
+      <ScopeBurstBar key={project.id} projectName={project.name} recording={recordingOn} onSwitchProject={() => { void closeProject() }} />
 
       {/* Spec 036: re-checked each time a project opens (key), since an
           operator may have edited their profile while the picker was up. */}
@@ -567,6 +589,7 @@ export default function App(): JSX.Element {
         recording={recordingOn}
         onProjectClosed={() => setProject(null)}
       />
+      <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />
       <ToastContainer />
       <ConfirmDialogContainer />
     </div>
@@ -581,7 +604,7 @@ function PickerTerminals(): JSX.Element | null {
   useEffect(() => { void window.redlog.terminal.list().then(panes => setHasPanes(panes.length > 0)).catch(() => {}) }, [])
   if (!hasPanes) return null
   // Each pane says it is not recorded in its own line; no second heading here.
-  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-amber-500/30 flex flex-col">
+  return <section data-testid="picker-terminals" className="shrink-0 h-[40vh] min-h-[200px] border-t border-redlog-warn/30 flex flex-col">
     <div className="flex-1 min-h-0"><Suspense fallback={<PaneLoading />}><TerminalView allowNew={false} /></Suspense></div>
   </section>
 }

@@ -7,6 +7,7 @@ import { SectionLabel } from './SectionLabel'
 import { Button } from './Button'
 import { toast } from './Toast'
 import { IconButton } from './IconButton'
+import type { WslDiagnosticResult } from '../../../preload/api-contract'
 
 interface WslPanelProps {
   t: (key: string, vars?: Record<string, string | number>) => string
@@ -109,7 +110,7 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
 
   const hookStatusColor = (status: 'installed' | 'not-installed' | 'no-shell'): string => {
     switch (status) {
-      case 'installed': return 'bg-green-900/50 text-green-400'
+      case 'installed': return 'bg-redlog-safe/12 text-redlog-safe'
       case 'not-installed': return 'bg-redlog-elevated text-redlog-text-dim'
       case 'no-shell': return 'bg-redlog-elevated/50 text-redlog-text-faint'
     }
@@ -129,20 +130,20 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
       </div>}
       {/* Network mode banner */}
       {networkMode === 'mirrored' && (
-        <div className="px-3 py-2 rounded border border-green-900/50 bg-green-950/30 text-xs text-green-400">
+        <div className="px-3 py-2 rounded border border-redlog-safe/50 bg-redlog-safe/12 text-xs text-redlog-safe">
           {t('settings.wsl.networkMirrored')}
         </div>
       )}
       {networkMode === 'nat' && (
-        <div className="px-3 py-2 rounded border border-amber-900/50 bg-amber-950/30 space-y-1">
-          <p className="text-xs text-amber-400">{t('settings.wsl.networkNat')}</p>
-          <p className="text-xs text-amber-500/80">{t('settings.wsl.natFix')}</p>
+        <div className="px-3 py-2 rounded border border-redlog-warn/50 bg-redlog-warn/12 space-y-1">
+          <p className="text-xs text-redlog-warn">{t('settings.wsl.networkNat')}</p>
+          <p className="text-xs text-redlog-warn/80">{t('settings.wsl.natFix')}</p>
         </div>
       )}
       {networkMode === 'not-configured' && (
-        <div className="px-3 py-2 rounded border border-amber-900/50 bg-amber-950/20 space-y-1">
-          <p className="text-xs text-amber-400/80">{t('settings.wsl.networkNotConfigured')}</p>
-          <p className="text-xs text-amber-500/70">{t('settings.wsl.natFix')}</p>
+        <div className="px-3 py-2 rounded border border-redlog-warn/50 bg-redlog-warn/12 space-y-1">
+          <p className="text-xs text-redlog-warn/80">{t('settings.wsl.networkNotConfigured')}</p>
+          <p className="text-xs text-redlog-warn/70">{t('settings.wsl.natFix')}</p>
         </div>
       )}
 
@@ -165,7 +166,7 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
                   <span className="text-xs font-medium text-redlog-text">{distro.name}</span>
                   <span className={`text-xs px-1.5 py-0.5 rounded ${
                     distro.state === 'Running'
-                      ? 'bg-green-900/50 text-green-400'
+                      ? 'bg-redlog-safe/12 text-redlog-safe'
                       : 'bg-redlog-elevated text-redlog-text-dim'
                   }`}>
                     {distro.state === 'Running' ? t('settings.wsl.running') : t('settings.wsl.stoppedBadge')}
@@ -215,7 +216,7 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
                             <button
                               disabled={actionBusy === uninstallKey}
                               onClick={() => handleUninstall(distro.name, shell)}
-                              className="px-2.5 py-0.5 text-xs rounded bg-redlog-elevated text-redlog-text-dim hover:bg-red-900/30 hover:text-red-400 disabled:opacity-50"
+                              className="px-2.5 py-0.5 text-xs rounded bg-redlog-elevated text-redlog-text-dim hover:bg-redlog-danger/12 hover:text-redlog-danger disabled:opacity-50"
                             >
                               {actionBusy === uninstallKey ? '...' : t('settings.wsl.uninstall')}
                             </button>
@@ -266,9 +267,9 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
                 <span
                   aria-hidden
                   className={`shrink-0 w-4 text-center ${
-                    check.status === 'pass' ? 'text-green-400'
-                      : check.status === 'fail' ? 'text-red-400'
-                      : 'text-amber-400'
+                    check.status === 'pass' ? 'text-redlog-safe'
+                      : check.status === 'fail' ? 'text-redlog-danger'
+                      : 'text-redlog-warn'
                   }`}
                 >
                   {check.status === 'pass' ? '✓' : check.status === 'fail' ? '✗' : '!'}

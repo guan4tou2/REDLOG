@@ -72,7 +72,7 @@ it('a recording pane with its hook connected is a dot on its tab, with no word a
   await mount()
   await waitFor(() => expect(tabState().dataset.state).toBe('recording'))
   expect(tabState().textContent).toBe('')
-  expect(tabState().getAttribute('title')).toBe('Terminal session is being recorded (.cast)')
+  expect(tabState().getAttribute('title')).toBe('Terminal session is being recorded')
   expect(line()).toBeNull()
   expect(screen.queryByTestId('terminal-no-hook')).toBeNull()
   expect(screen.queryByTestId('terminal-tab-hook')).toBeNull()
@@ -201,9 +201,9 @@ it('says "not recording" as a word on the tab, no fainter than "recording" was, 
   await mount()
   cast('t1', { recording: false })
   expect(tabState().textContent).toBe('no rec')
-  expect(tabState().className).toContain('text-amber-300')
+  expect(tabState().className).toContain('text-redlog-warn')
   expect(tabState().className).not.toContain('text-redlog-text-faint')
-  expect(line()).toBe('No cast recording for this session')
+  expect(line()).toBe('This session has no terminal recording')
 })
 
 it('says a pause and a truncation where they apply, with what they leave out', async () => {

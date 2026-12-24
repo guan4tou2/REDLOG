@@ -21,7 +21,10 @@
 // was deleted or one that passes without asserting anything; it counts what
 // the run said it did not do.
 //
-// Usage: node scripts/verify-skip-baseline.mjs [junit.xml] [--platform linux|darwin|win32] [--baseline file]
+// Usage: node scripts/verify-skip-baseline.mjs [junit.xml ...] [--platform linux|darwin|win32] [--baseline file]
+//
+// Several reports are one run split into shards (CI's `vitest --shard`): their
+// files are counted together, as if one Vitest had run them all.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,7 +34,7 @@ const args = process.argv.slice(2)
 const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : fallback }
 const platform = opt('--platform', process.platform)
 const baselineFile = opt('--baseline', path.join(root, 'test/skip-baseline.json'))
-const junitFile = args[0] ?? path.join(root, 'test-results/unit-junit.xml')
+const junitFiles = args.length ? args : [path.join(root, 'test-results/unit-junit.xml')]
 const gha = !!process.env.GITHUB_ACTIONS
 
 const errors = []
@@ -60,13 +63,22 @@ if (!baseline) {
   console.error(`verify-skip-baseline: no "${platform}" entry in ${path.relative(root, baselineFile)}`)
   process.exit(1)
 }
-if (!fs.existsSync(junitFile)) {
-  console.error(`verify-skip-baseline: ${path.relative(root, junitFile)} does not exist — Vitest did not finish, or ran without CI set, so nothing was counted`)
-  process.exit(1)
+for (const junitFile of junitFiles) {
+  if (!fs.existsSync(junitFile)) {
+    console.error(`verify-skip-baseline: ${path.relative(root, junitFile)} does not exist — Vitest did not finish, or ran without CI set, so nothing was counted`)
+    process.exit(1)
+  }
 }
 
-const report = readJunit(fs.readFileSync(junitFile, 'utf8'))
-if (report.size === 0) error(`${path.relative(root, junitFile)} lists no test files`)
+const report = new Map()
+for (const junitFile of junitFiles) {
+  const one = readJunit(fs.readFileSync(junitFile, 'utf8'))
+  if (one.size === 0) error(`${path.relative(root, junitFile)} lists no test files`)
+  for (const [file, r] of one) {
+    const seen = report.get(file)
+    report.set(file, seen ? { tests: seen.tests + r.tests, skipped: seen.skipped + r.skipped } : r)
+  }
+}
 
 const listed = baseline.skippedFiles ?? {}
 let total = 0
@@ -89,7 +101,9 @@ for (const file of baseline.mustRun ?? []) {
   else if (r.tests === 0 || r.skipped > 0) error(`${file} must run on ${platform}: ${r.tests} cases, ${r.skipped} skipped`)
 }
 
-const capsFile = path.join(path.dirname(junitFile), `capabilities-${platform}.json`)
+// Every shard writes the same machine's capabilities; the first one found speaks.
+const capsFile = junitFiles.map((f) => path.join(path.dirname(f), `capabilities-${platform}.json`)).find((f) => fs.existsSync(f))
+  ?? path.join(path.dirname(junitFiles[0]), `capabilities-${platform}.json`)
 if (fs.existsSync(capsFile)) {
   const { capabilities } = JSON.parse(fs.readFileSync(capsFile, 'utf8'))
   for (const [cap, s] of Object.entries(capabilities)) {

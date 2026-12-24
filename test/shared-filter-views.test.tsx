@@ -164,7 +164,7 @@ describe('views empty by construction say so (FR-012)', () => {
     state.filter = { ...base(), tier: 'chained' }
     await mountView('http')
     const notice = await screen.findByTestId('empty-by-construction-notice')
-    expect(notice.textContent).toContain('logged tier')
+    expect(notice.textContent).toContain('outside the hash chain')
     expect(screen.queryByTestId('unapplied-filter-notice')).toBeNull()
     // The notice is why the list is empty. "No HTTP traffic captured yet"
     // beside it would claim what this view cannot know.

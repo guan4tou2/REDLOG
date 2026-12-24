@@ -109,7 +109,7 @@ export default function HudPage({ t }: {
                       key={s.v}
                       aria-pressed={index === i}
                       style={{ left: `${i / (stops.length - 1) * 100}%` }}
-                      className={`absolute -translate-x-1/2 whitespace-nowrap min-h-8 min-w-8 text-xs ${index === i ? 'text-red-400' : 'text-redlog-text-faint hover:text-redlog-text-dim'}`}
+                      className={`absolute -translate-x-1/2 whitespace-nowrap min-h-8 min-w-8 text-xs ${index === i ? 'text-redlog-danger' : 'text-redlog-text-faint hover:text-redlog-text-dim'}`}
                       onClick={() => set({ scale: s.v })}
                     >{t(s.k)}</button>
                   ))}

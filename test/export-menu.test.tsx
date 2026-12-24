@@ -117,6 +117,20 @@ describe('ExportMenu as a dialog', () => {
     expect(err.textContent).toContain(code)
   })
 
+  it('says how many events it is writing while it runs', async () => {
+    install(async () => ({ ok: true as const, plan: plan(1234) }))
+    let done: (v: unknown) => void = () => {}
+    ;(window as unknown as { redlog: { data: Record<string, unknown> } }).redlog.data.executeExportPlan =
+      vi.fn(() => new Promise((resolve) => { done = resolve }))
+    render(<I18nProvider><ExportMenu totalCount={1234} /></I18nProvider>)
+    openJson()
+    const confirm = await screen.findByTestId('export-confirm')
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.getByTestId('export-confirm').textContent).toBe('Exporting 1,234 events…'))
+    done({ ok: false, error: 'disk full' })
+    await screen.findByTestId('export-run-error')
+  })
+
   it('does not invent a meaning for an unknown failure', async () => {
     install(async () => ({ ok: true as const, plan: plan(2) }))
     ;(window as unknown as { redlog: { data: Record<string, unknown> } }).redlog.data.executeExportPlan =

@@ -96,7 +96,19 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
   }, [moreOpen])
 
   const titleRef = useRef<HTMLInputElement | null>(null)
+  // ⌘⇧M from the terminal or a filter field: the row takes focus to its
+  // title, and when it closes — saved or Escape — focus goes back to where it
+  // was, so the next keystroke lands where the operator was typing. Read at
+  // the first render, before the effect below moves focus.
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
   useEffect(() => { titleRef.current?.focus() }, [])
+  useEffect(() => () => {
+    // Only when focus went down with the row: if the operator clicked
+    // somewhere else first, that is where they are now.
+    const now = document.activeElement
+    if (now && now !== document.body) return
+    if (opener && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true })
+  }, [opener])
 
   // Escape closes the row and hands what was typed to the owner, so opening it
   // again shows it. The page behind stays usable, so only an Escape pressed in

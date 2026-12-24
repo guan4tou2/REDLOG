@@ -23,17 +23,17 @@ function ContributionResults({ p, t }: { p: PluginView; t: T }): JSX.Element | n
   if (p.apiAhead !== true && groups.length === 0) return null
   return (
     <div data-testid={`plugin-results-${p.id}`} className="mt-1 text-xs space-y-0.5">
-      {p.apiAhead === true && <p className="text-amber-500">{t('plugins.apiAhead')}</p>}
+      {p.apiAhead === true && <p className="text-redlog-warn">{t('plugins.apiAhead')}</p>}
       {rest.map((g) => {
         const rejected = g.rejected
         const waitingKey = g.waiting ? GROUP_WAITING_KEY[g.key] : undefined
         return (
           <div key={g.key} data-testid={`plugin-results-${g.key}-${p.id}`}>
-            <p className={rejected.length ? 'text-amber-500' : 'text-redlog-text-dim'}>
+            <p className={rejected.length ? 'text-redlog-warn' : 'text-redlog-text-dim'}>
               {waitingKey ? t(waitingKey) : t(g.labelKey, { accepted: g.accepted, rejected: rejected.length })}
             </p>
             {rejected.map((r) => (
-              <p key={`${g.key}-${r.title || r.reason}`} className="text-red-400 pl-3">{r.title ? `${r.title}: ` : ''}{r.reason}</p>
+              <p key={`${g.key}-${r.title || r.reason}`} className="text-redlog-danger pl-3">{r.title ? `${r.title}: ` : ''}{r.reason}</p>
             ))}
           </div>
         )
@@ -41,7 +41,7 @@ function ContributionResults({ p, t }: { p: PluginView; t: T }): JSX.Element | n
       {tailers && (
         <div data-testid={`plugin-results-tailers-${p.id}`}>
           {tailers.rejected.length > 0
-            ? <p className="text-red-400">{t(tailers.labelKey, { reason: tailers.rejected[0]?.reason ?? '' })}</p>
+            ? <p className="text-redlog-danger">{t(tailers.labelKey, { reason: tailers.rejected[0]?.reason ?? '' })}</p>
             : <p className="text-redlog-text-dim">{t(tailers.labelKey)}</p>}
         </div>
       )}
@@ -54,7 +54,7 @@ function ContributionResults({ p, t }: { p: PluginView; t: T }): JSX.Element | n
 function HealthLine({ health, t, id }: { health: OfficialHealth; t: T; id: string }): JSX.Element {
   const testId = `plugin-health-${id}`
   switch (health.kind) {
-    case 'error': return <p role="alert" data-testid={testId} className="text-red-400 break-words">{t('plugins.healthAxis.error')}: {health.message}</p>
+    case 'error': return <p role="alert" data-testid={testId} className="text-redlog-danger break-words">{t('plugins.healthAxis.error')}: {health.message}</p>
     case 'received': return <p data-testid={testId}>{t('settings.source.lastReceived', { when: formatDateTime(health.at) })}</p>
     case 'waiting': return <p data-testid={testId} className="text-redlog-text-dim">{t('settings.source.neverReceived')}</p>
     case 'inactive': return <p data-testid={testId} className="text-redlog-text-dim">{t('plugins.healthAxis.inactive')}</p>
@@ -106,7 +106,7 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
             <h2 className="text-sm font-semibold text-redlog-text">{p.name}</h2>
             {p.version && <span className="text-xs font-mono text-redlog-text-dim">v{p.version}</span>}
             <span className="text-xs px-1.5 py-0.5 rounded bg-redlog-elevated text-redlog-text-dim">{t(KIND_LABEL[kind])}</span>
-            {p.tier === 'privileged' && <span className="text-xs px-1.5 py-0.5 rounded bg-red-950/60 text-red-300">{t('plugins.tier.privileged')}</span>}
+            {p.tier === 'privileged' && <span className="text-xs px-1.5 py-0.5 rounded bg-redlog-danger/12 text-redlog-danger">{t('plugins.tier.privileged')}</span>}
           </div>
           <p className="flex items-center gap-1.5 text-xs">
             <span aria-hidden className={`w-2 h-2 rounded-full ${TONE_DOT[tone]}`} />
@@ -118,14 +118,14 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
         </div>
 
         {vm.issues.length > 0 && (
-          <ul className="text-xs text-amber-400 space-y-1" data-testid={`plugin-issues-${p.id}`}>
+          <ul className="text-xs text-redlog-warn space-y-1" data-testid={`plugin-issues-${p.id}`}>
             {vm.issues.map((issue) => <li key={issue.kind}>{t(issue.labelKey)}</li>)}
           </ul>
         )}
 
         {official && (official.state === 'conflict' || official.state === 'error') && (
           <div className="space-y-1 text-xs">
-            <p role="alert" data-testid={`plugin-install-error-${p.id}`} className="text-red-400 break-words">{official.error}</p>
+            <p role="alert" data-testid={`plugin-install-error-${p.id}`} className="text-redlog-danger break-words">{official.error}</p>
             <p className="text-redlog-text-dim">{t('plugins.integration.conflictHint')}</p>
           </div>
         )}
@@ -175,8 +175,8 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
             <dt className="text-redlog-text-dim">{t('plugins.axis.trust')}</dt>
             <dd className="mt-0.5 space-y-1">
               <p>{trust.applicable ? t(`plugins.status.${trust.status}`) : t('plugins.trustAxis.notLoaded')}</p>
-              {trust.applicable && p.status === 'error' && p.error && <p role="alert" className="text-red-400 break-words">{p.error}</p>}
-              {p.profilesError && <p role="alert" className="text-red-400 break-words">{t('plugins.issue.profilesStale')}: {p.profilesError}</p>}
+              {trust.applicable && p.status === 'error' && p.error && <p role="alert" className="text-redlog-danger break-words">{p.error}</p>}
+              {p.profilesError && <p role="alert" className="text-redlog-danger break-words">{t('plugins.issue.profilesStale')}: {p.profilesError}</p>}
               {trust.applicable && <div className="flex flex-wrap gap-2 pt-1">
                 {trust.canToggle && p.status !== 'error' && !needsConsent && (
                   <Button level="secondary" type="button" data-testid={`plugin-detail-toggle-${p.id}`} disabled={busy} onClick={trust.status === 'disabled' ? onEnable : onDisable}>
@@ -198,7 +198,7 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
             <dd data-testid={`plugin-capabilities-${p.id}`} className="mt-0.5 space-y-0.5">
               {p.capabilities.length === 0
                 ? <p className="text-redlog-text-dim">{t('plugins.noCapabilities')}</p>
-                : <ul className="space-y-0.5">{p.capabilities.map((c) => <li key={c} className="text-amber-500/90">&bull; {c}</li>)}</ul>}
+                : <ul className="space-y-0.5">{p.capabilities.map((c) => <li key={c} className="text-redlog-warn/90">&bull; {c}</li>)}</ul>}
               {p.capabilities.length > 0 && <p className="text-redlog-text-faint">{t('plugins.capabilitiesNote')}</p>}
             </dd>
           </div>

@@ -1,12 +1,13 @@
-/// <reference path="../renderer/src/env.d.ts" />
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RedLogEvent } from '../core/db/events'
 import type { ArtifactAddResponse } from '../core/artifacts'
 import type { EventNote } from '../core/db/event-notes'
 import type { HudPrefs } from '../core/hud-prefs'
+import type { ExportRequest } from '../core/export-plan'
+import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 
 // Single source of truth: the bridge is typed against the RedLogAPI contract
-// declared in the renderer's env.d.ts. Before this, env.d.ts was a hand-copied
+// in ./api-contract. Before this, the renderer's env.d.ts was a hand-copied
 // mirror of this object and drifted (a method added here but not there, or a
 // signature that disagreed, went unnoticed — the renderer just saw `any`).
 // Now `tsc` checks this literal against the contract, so the two cannot
@@ -58,6 +59,7 @@ const api: RedLogAPI = {
   project: {
     list: () => ipcRenderer.invoke('project:list'),
     scopeSummaries: () => ipcRenderer.invoke('project:scopeSummaries'),
+    inheritableScope: () => ipcRenderer.invoke('project:inheritableScope'),
     root: () => ipcRenderer.invoke('project:root'),
     availableBytes: () => ipcRenderer.invoke('project:availableBytes'),
     canRestoreIndex: () => ipcRenderer.invoke('project:canRestoreIndex'),
@@ -229,7 +231,9 @@ const api: RedLogAPI = {
       ipcRenderer.on('screenshot:shortcutResult', handler)
       return () => ipcRenderer.removeListener('screenshot:shortcutResult', handler)
     },
-    deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath)
+    deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath),
+    /** A2: store the system clipboard's image as a screenshot of this project. */
+    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>
     // v0.6.98 B: `read` IPC dropped. v0.6.97 B moved every renderer call site
     // onto the `redlog-screenshot://` custom protocol (streamed direct from
     // disk, no base64 round-trip). Nothing in-tree references screenshot.read
@@ -251,6 +255,11 @@ const api: RedLogAPI = {
     anchors: () => ipcRenderer.invoke('chain:anchors'),
     anchorNow: () => ipcRenderer.invoke('chain:anchorNow'),
     verify: () => ipcRenderer.invoke('chain:verify'),
+    onVerifyProgress: (cb: (p: { walked: number; total: number }) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, p: { walked: number; total: number }): void => cb(p)
+      ipcRenderer.on('chain:verifyProgress', handler)
+      return () => ipcRenderer.removeListener('chain:verifyProgress', handler)
+    },
     upgrade: (id?: string) => ipcRenderer.invoke('chain:upgrade', id)
   },
   loot: {
@@ -300,6 +309,8 @@ const api: RedLogAPI = {
     install: (hookId: string) => ipcRenderer.invoke('hooks:install', hookId),
     installPreview: (hookId: string) => ipcRenderer.invoke('hooks:installPreview', hookId),
     uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
+    footprint: () => ipcRenderer.invoke('local:footprint'),
+    restoreFootprint: () => ipcRenderer.invoke('local:restore'),
     removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
   tools: {
@@ -323,6 +334,10 @@ const api: RedLogAPI = {
     setEnabled: (id: string, enabled: boolean) => ipcRenderer.invoke('plugins:setEnabled', id, enabled),
     grant: (id: string) => ipcRenderer.invoke('plugins:grant', id),
     revoke: (id: string) => ipcRenderer.invoke('plugins:revoke', id)
+  },
+  storage: {
+    breakdown: () => ipcRenderer.invoke('storage:breakdown') as Promise<import('../core/retention').StorageBreakdown | null>,
+    cleanLarge: (upTo: number) => ipcRenderer.invoke('storage:cleanLarge', upTo) as Promise<{ removed: number; freedBytes: number; failed: number }>
   },
   capture: {
     health: () => ipcRenderer.invoke('capture:health'),

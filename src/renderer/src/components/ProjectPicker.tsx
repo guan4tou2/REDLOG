@@ -19,6 +19,7 @@ import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
 import { configInvalidDetail } from '../../../core/config-invalid'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
+import type { ProjectMeta, ProjectScopeSummary } from '../../../preload/api-contract'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -113,6 +114,15 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  // #175: read when the dialog opens, so it is the project opened last as of
+  // now. Optional on the bridge: an older preload simply offers nothing.
+  const [inheritable, setInheritable] = useState<Awaited<ReturnType<typeof window.redlog.project.inheritableScope>>>(null)
+  useEffect(() => {
+    if (!createOpen) return
+    let live = true
+    void window.redlog.project.inheritableScope?.().then((v) => { if (live) setInheritable(v ?? null) }, () => { if (live) setInheritable(null) })
+    return () => { live = false }
+  }, [createOpen])
   const [restoringIndex, setRestoringIndex] = useState(false)
   const restorePending = useRef(false)
   const [search, setSearch] = useState('')
@@ -434,7 +444,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
           list scrolls inside it, so it shows as many rows as fit. */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-[clamp(0.5rem,2vh,2.5rem)] flex flex-col" style={{ justifyContent: 'safe center' }}>
       <div className="w-full max-w-[740px] mx-auto @container min-h-0 overflow-y-auto bg-redlog-surface border border-redlog-border rounded-xl px-6 py-4 shadow-2xl flex flex-col">
-        {bridgeMissing && <p role="alert" className="mb-3 text-red-300 text-xs">{t('project.bridgeMissing')}</p>}
+        {bridgeMissing && <p role="alert" className="mb-3 text-redlog-danger text-xs">{t('project.bridgeMissing')}</p>}
         <div className={listStatus === 'empty' ? 'flex flex-col items-center gap-3 py-4' : 'flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-redlog-border-subtle'}>
           {listStatus === 'empty' ? (
             <p data-testid="project-list-status" data-state="empty" className="text-sm text-redlog-text-dim">{t('project.listEmpty')}</p>
@@ -572,7 +582,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       </div>
       </div>
       </div>
-      <CreateProjectModal open={createOpen} root={root} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
+      <CreateProjectModal open={createOpen} root={root} inherit={inheritable} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
     </div>
   )
 }

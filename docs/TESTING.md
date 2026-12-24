@@ -139,14 +139,16 @@ UI events prove rendering and interaction, not producer coverage.
 
 ### What each unit leg does not run
 
-A skipped test reports green, so the skips are counted. Each unit leg in
-`ci.yml` builds, runs Vitest, then runs `scripts/verify-skip-baseline.mjs`
-against the leg's JUnit report, even when Vitest failed.
+A skipped test reports green, so the skips are counted. Each unit shard in
+`ci.yml` (`unit (<os>, n/m)`) builds, runs its part of Vitest and uploads its
+JUnit report. Then `unit skips (<os>)` runs `scripts/verify-skip-baseline.mjs`
+against all of that OS's shard reports, even when Vitest failed, and fails
+when a shard's report is missing.
 
 - `test/skip-baseline.json` records, per OS, the skipped-case total, which
   files may skip and how many, and `mustRun` files that may not skip at all.
-  More skips, a new skipping file, a skipped or missing `mustRun` file: the leg
-  fails. Fewer skips print a notice; lower the baseline in the same change.
+  More skips, a new skipping file, a skipped or missing `mustRun` file: the
+  check fails. Fewer skips print a notice; lower the baseline in the same change.
 - `test/capabilities.json` says what each OS has. CI sets
   `REDLOG_CI_CAPABILITIES=1`; then a file asking `requires('<capability>')`
   (`test/helpers/requires.ts`) for a `required` capability that is missing

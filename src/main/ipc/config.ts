@@ -1,0 +1,79 @@
+import path from 'path'
+import { homedir } from 'os'
+import { dialog, type BrowserWindow, type IpcMain } from 'electron'
+import type { ConfigStore } from '../config-store'
+import { loadConfig } from '../../core/config'
+import { getProjectDir, type ProjectMeta } from '../../core/project-manager'
+import { createOfficialAgentPluginManager } from '../../core/plugins/official-agents'
+import { exportableProfile, writeProfileFile } from '../../core/profile-export'
+import { readProfileFile } from '../../core/profile-file'
+import type { ProfileImportResult } from '../../core/profile-import'
+import { describeAgentSources } from '../services/agent-tailer'
+import { listAgentSessions } from '../services/tailer-host'
+
+export interface ConfigIpcDeps {
+  getMainWindow: () => BrowserWindow | null
+  openProject: () => Readonly<ProjectMeta> | null
+  /** The open project's directory, or null when none is open. */
+  openProjectDir: () => string | null
+  configStore: Pick<ConfigStore, 'patch' | 'saveWhole'>
+}
+
+// #179: moved out of src/main/index.ts unchanged: the config read, patch and
+// whole save, the AI source metadata, and the profile export and import.
+export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
+  ipcMain.handle('config:get', () => {
+    const dir = deps.openProjectDir()
+    return dir ? loadConfig(dir) : null
+  })
+
+  // AI source metadata and shared hook exclusions. The folder picker itself
+  // does not grant capture permission.
+  ipcMain.handle('agents:sessions', () => listAgentSessions())
+  ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
+    const dir = deps.openProjectDir()
+    const config = dir ? loadConfig(dir) : {}
+    if (roots === undefined) return describeAgentSources(config)
+    // Metadata-only preview of the unsaved form: directory existence is not permission.
+    if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
+    return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
+  })
+  // Settings and the capture card: the fields the page changed, each with the
+  // value it last saw (core/config-patch.ts). Validated here — the renderer is
+  // not trusted to send a well-formed patch.
+  ipcMain.handle('config:patch', (_e, patch: unknown) => deps.configStore.patch(patch))
+  // The whole-object save. No renderer page uses it any more; the e2e suite
+  // sets its fixtures through it. Same validation, write and apply as a patch.
+  ipcMain.handle('config:save', (_e, newConfig: unknown, opts?: { expectProjectId?: string }) =>
+    deps.configStore.saveWhole(newConfig, opts))
+  // --- Config Profile Export/Import ---
+  ipcMain.handle('config:exportProfile', async () => {
+    const project = deps.openProject()
+    if (!project) return null
+    const projectDir = getProjectDir(project)
+    const profile = exportableProfile(loadConfig(projectDir))
+    const result = await dialog.showSaveDialog(deps.getMainWindow()!, {
+      defaultPath: `redlog-profile-${project.name.replace(/[^a-z0-9]/gi, '-')}.yaml`,
+      filters: [
+        { name: 'REDLOG Profile', extensions: ['yaml', 'yml'] },
+        { name: 'JSON', extensions: ['json'] }
+      ]
+    })
+    if (result.canceled || !result.filePath) return null
+    writeProfileFile(result.filePath, profile)
+    return result.filePath
+  })
+
+  ipcMain.handle('config:importProfile', async () => {
+    const result = await dialog.showOpenDialog(deps.getMainWindow()!, {
+      filters: [
+        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
+      ],
+      properties: ['openFile']
+    })
+    // Cancelling is its own answer. It used to share `null` with a file that
+    // could not be read, so the operator got no reason for either (#297).
+    if (result.canceled || !result.filePaths[0]) return { status: 'cancelled' } satisfies ProfileImportResult
+    return readProfileFile(result.filePaths[0])
+  })
+}

@@ -1,4 +1,5 @@
 import { FieldGroup, NumberField, type ConfigState } from './SettingsShared'
+import StorageUsageGroup from './StorageUsageGroup'
 import UnattributedSpoolRow from './UnattributedSpoolRow'
 
 // Spec 049: retention is a deletion policy, so it is filed under Scope and
@@ -24,6 +25,7 @@ export default function RetentionPage({
 }): JSX.Element {
   return (
     <>
+      <StorageUsageGroup t={t} />
       <FieldGroup title={
         <span className="flex items-baseline gap-2">
           <span>{t('settings.retentionGroup')}</span>
