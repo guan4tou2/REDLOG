@@ -28,7 +28,7 @@ import { BrokenChainBanner, FocusChainBadge, StripAlert } from './timeline/Timel
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
 import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
-import { FollowBadge, NowLine } from './timeline/TimelineClock'
+import { FollowBadge } from './timeline/TimelineClock'
 import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { KEY_OWNING_CONTROLS, resolveTimelineKey } from '../lib/timelineKeys'
@@ -46,6 +46,7 @@ import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
 import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
+import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
@@ -61,7 +62,6 @@ import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
 import { QueryReadout } from './QueryReadout'
 import { parseQuery } from '../../../core/query/contract'
-import { formatGap } from '../lib/timelineEvents'
 import {
   isMarkerAmendment,
   AMENDMENT_READ_FIELDS, markerHeadline, type AmendableValues
@@ -74,7 +74,7 @@ import {
   type PluginEventType, type DotShape, IO_MARK_COLOR,
   displayTs, toLane,
   ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
-  subagentIndentPx, SESSION_BAND_LABEL_COLOR
+  subagentIndentPx
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
 import type { MarkEventAnchor } from '../lib/markAnchor'
@@ -115,6 +115,7 @@ const UNMEASURED_TRACK_W = 2000
 // legible break marker in.
 const GAP_MIN_MS = 10 * 60_000
 const GAP_PX = 48
+const NO_GAPS: TimeMap['gaps'] = []
 // Browsers cap element width well above this; the ceiling exists so a
 // pathological zoom can't allocate a track nothing can scroll.
 const MAX_TRACK_W = 400_000
@@ -2258,105 +2259,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                 data-testid={timelineMode === 'standard' ? 'timeline-standard-track' : undefined}
                 style={{ height: totalH, position: 'relative' }}
               >
-                {visibleRows.map((_, i) => (
-                  <div
-                    key={i}
-                    className="absolute w-full border-b border-redlog-border/30"
-                    style={{
-                      top: i * laneH,
-                      height: laneH,
-                      backgroundColor: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.008)'
-                    }}
-                  />
-                ))}
-                {ticks.map((ts) => (
-                  <div
-                    key={ts}
-                    className="absolute top-0 border-l border-redlog-border/25"
-                    style={{ left: toX(ts), height: totalH }}
-                  />
-                ))}
-                {/* v0.6.91 S3: session boundary bands. Rendered before the
-                    current-time line and the broken-chain band so those
-                    stronger overlays win. A pause is drawn in the warning
-                    colour with a hatch (shape, not colour alone), always
-                    names its start and end in its `title`, and on its label
-                    when there is room; terminal bands are a flat tint. */}
-                {sessionBands.map((b) => {
-                  const w = Math.max(0, b.x1 - b.x0)
-                  if (w <= 0) return null
-                  const paused = b.kind === 'paused'
-                  const range = !paused ? b.label : b.open
-                    ? t('timeline.boundaries.pausedSince', { from: formatTime(b.from, { seconds: true }) })
-                    : t('timeline.boundaries.pausedRange', { from: formatTime(b.from, { seconds: true }), to: formatTime(b.to, { seconds: true }) })
-                  const label = paused && w >= 150 ? range : b.label
-                  const bg = paused
-                    ? `repeating-linear-gradient(45deg, ${SESSION_BAND_LABEL_COLOR.paused}2e 0 6px, transparent 6px 12px)`
-                    : 'rgba(99, 102, 241, 0.02)'
-                  const border = paused ? `${SESSION_BAND_LABEL_COLOR.paused}8c` : 'rgba(99,102,241,0.30)'
-                  return (
-                    <div
-                      key={b.id}
-                      data-testid={paused ? 'timeline-paused-band' : undefined}
-                      title={paused ? range : undefined}
-                      // A pause's `title` needs the pointer; a press on it
-                      // still pans the track (the pan reads `closest`).
-                      className={`absolute top-0 ${paused ? '' : 'pointer-events-none'}`}
-                      style={{ left: b.x0, width: w, height: totalH }}
-                    >
-                      <div className="absolute inset-0" style={{ background: bg }} />
-                      <div className="absolute inset-y-0 left-0 border-l border-dashed" style={{ borderColor: border }} />
-                      <div className="absolute inset-y-0 right-0 border-l border-dashed" style={{ borderColor: border }} />
-                      {/* v0.11.7 (V11): stagger by row so concurrent sessions
-                          don't stack their labels, and drop the label entirely
-                          when the band is too narrow to hold it — a 60px label
-                          bleeding out of a 4px band is worse than none. */}
-                      {w >= 34 && (
-                        <span
-                          className="absolute text-xs font-mono px-1 rounded-b bg-redlog-surface/80 whitespace-nowrap"
-                          style={{ left: 2, top: b.row * 12, color: paused ? SESSION_BAND_LABEL_COLOR.paused : SESSION_BAND_LABEL_COLOR.session }}
-                        >{label}</span>
-                      )}
-                    </div>
-                  )
-                })}
-                  {/* v0.11.6 (V7): compressed stretches get a visible break —
-                      a hatched band and a duration label. A discontinuity the
-                      operator can't see is worse than the wasted space it
-                      replaced, because every later reading of the axis would
-                      be silently wrong. */}
-                  {(compressGaps ? timeMap.gaps : []).map((g) => (
-                    <div
-                      key={g.from}
-                      className="absolute top-0 border-x border-dashed border-redlog-border/50"
-                      style={{
-                        left: g.x, width: GAP_PX, height: totalH,
-                        background: 'repeating-linear-gradient(45deg, rgba(120,120,130,0.10) 0 4px, transparent 4px 8px)'
-                      }}
-                      title={t('timeline.gapSkipped', { d: formatGap(g.to - g.from) })}
-                    >
-                      <span className="absolute -top-0.5 left-1/2 -translate-x-1/2 text-xs text-redlog-text-dim font-mono whitespace-nowrap">
-                        ⋯{formatGap(g.to - g.from)}
-                      </span>
-                    </div>
-                  ))}
-                {/* Current time line */}
-                <NowLine timeStart={timeStart} timeEnd={timeEnd} toX={toX} height={totalH} running={active} />
-                {/* v0.6.89.5 feature 5: red-tinted band behind every event
-                    that landed AFTER the broken-chain event. Rendered before
-                    the dots so it sits underneath but above the lane
-                    background. */}
-                {brokenAtId && (() => {
-                  const brokenEvt = eventsMapRef.current.get(brokenAtId)
-                  if (!brokenEvt) return null
-                  const x0 = toX(displayTs(brokenEvt))
-                  return (
-                    <div
-                      className="absolute top-0 bg-redlog-danger/5 border-l border-redlog-danger/30 pointer-events-none"
-                      style={{ left: x0, width: Math.max(0, TRACK_W - x0), height: totalH }}
-                    />
-                  )
-                })()}
+                <TimelineTrackBackdrop
+                  rowCount={visibleRows.length} laneH={laneH} height={totalH} trackW={TRACK_W} ticks={ticks} toX={toX}
+                  sessionBands={sessionBands} gaps={compressGaps ? timeMap.gaps : NO_GAPS} gapPx={GAP_PX}
+                  timeStart={timeStart} timeEnd={timeEnd} running={active}
+                  brokenAt={brokenAtId ? eventsMapRef.current.get(brokenAtId) ?? null : null} t={t}
+                />
                 {/* Event markers — single dot, or a counted cluster when dense.
                     Windowed to the viewport plus a screen either side (v0.11.1). */}
                 {visibleClusters.map((c) => {
