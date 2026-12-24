@@ -167,12 +167,12 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The one `json()` response helper of the local API: every route answers through it, so event rows leave in the response body on the routes that return events and nothing but status fields on the others.'
   },
   'src/core/bundle-export.ts': {
-    exit: 4, notEvents: 3,
-    why: 'Four sites write event rows (and their `data`) into events.jsonl and events_logged.jsonl of a bundle; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content.'
+    exit: 3, internal: 1, notEvents: 3,
+    why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content.'
   },
   'src/core/bundle-verify.ts': {
-    internal: 1,
-    why: 'Re-serializes each logged-tier row of a bundle under test to compare its digest with the one the manifest declares; the text is hashed and dropped.'
+    internal: 1, notEvents: 1,
+    why: 'Re-serializes each logged-tier row of a bundle under test to compare its digest with the one the manifest declares; the text is hashed and dropped. The `notEvents` site quotes an unknown v5 `evidence.kind` value in the verdict line.'
   },
   'src/core/cast-content-source.ts': {
     notEvents: 1,
@@ -481,7 +481,7 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 8
+const EXIT_SERIALIZER_BASELINE = 7
 
 // ─────────────────────────────────────────────────────────────────────────────
 
