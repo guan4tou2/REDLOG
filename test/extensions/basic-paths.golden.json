@@ -616,15 +616,15 @@
       "stubIdsSha256": "fecede0dc0fbad0ca3177cf118018831b587d4e7ec5a7346697a5b106b678864"
      }
     },
-    "bundleVersion": 4,
-    "manifestSha256": "0557e9de6a809694e87a91bb2d5d19ea673bb8f67df662431a01ad8bc9706e3d",
+    "bundleVersion": 5,
+    "manifestSha256": "94b70af495b7440882f4aea359fe350551a42188ac6545911e92bf891e9fff03",
     "events": {
-     "count": 8,
-     "bytes": 8381,
-     "sha256": "08acf8c32a4c5be434d2ceb299730bd2ea506ab6b513f27e7c0392e9fc2269ce",
+     "count": 18,
+     "bytes": 10549,
+     "sha256": "6f5a714e2138889f6f23291947526bb0834a3618bdd90b6b07a71312663e622c",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
-    "description": "export sealed: 8 chained row(s), 7 file(s), 0 omitted attachment(s)"
+    "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
    }
   },
   {
@@ -1010,10 +1010,10 @@
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 10512,
-    "sha256": "93c63cfe65416e209bca8d00021a9ba0ad29f6427444678a2d4280202970089d",
-    "normalizedSha256": "396112e39802593c54a888ffa46abe22a10fc6328f712ce28acff47970027d53",
-    "rows": 9
+    "bytes": 12683,
+    "sha256": "b28f3e3866e3e3d8819740f127a46a107915d942cb480d3c47998c4e31f745f5",
+    "normalizedSha256": "3aed7479aee3c4603947c7914c3496c043722d3fb7bc60d8d933356dbbbea1a0",
+    "rows": 19
    },
    "bundleLogged": {
     "bytes": 2962,
@@ -1026,6 +1026,8 @@
     "chain_anchors.json",
     "events.jsonl",
     "events_logged.jsonl",
+    "intervals.jsonl",
+    "kinds.json",
     "manifest.hmac",
     "manifest.json",
     "manifest.sha256",
@@ -1039,11 +1041,11 @@
   "final": {
    "json": {
     "rows": 28,
-    "normalizedSha256": "98d4ccc7cdbf6d38a816a413de0dc6933ca05813f73170c9504c25f3032d081f"
+    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
    },
    "ndjson": {
     "rows": 28,
-    "normalizedSha256": "98d4ccc7cdbf6d38a816a413de0dc6933ca05813f73170c9504c25f3032d081f"
+    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
    }
   }
  }

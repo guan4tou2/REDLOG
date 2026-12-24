@@ -186,7 +186,7 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
     // Raw transcripts are never part of a v5 bundle (FR-054).
     includeAgentTranscripts: !opts.exclude && !opts.v5,
     excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined,
-    ...(opts.v5 ? { bundleVersion: 5 as const } : {})
+    bundleVersion: opts.v5 ? 5 : 4
   })
   return { dir, bundle: outDir }
 }

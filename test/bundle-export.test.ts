@@ -421,7 +421,9 @@ describeDB('what the bundle leaves out', () => {
     expect(JSON.parse(inRow.data).output).toBe('IN-SCOPE-BODY')
     expect(lines.some((r) => r.target_id === 'out.evil.com')).toBe(false)
     expect(text).not.toContain('OUT-OF-SCOPE-SECRET')
-    expect(manifest.sanitizedOutOfScope).toBe(0)
+    // Its chain position is a stub, counted as withheld (Spec 077 FR-042).
+    expect(lines.filter((r) => r.withheld === 'out-of-scope')).toHaveLength(1)
+    expect(manifest).toMatchObject({ withheld: { chained: { outOfScope: 1 } }, redacted: { rows: 0 } })
   })
 
   it('carries no body of an out-of-scope event, and its ref is not in the bundle (#489)', () => {
@@ -442,7 +444,7 @@ describeDB('what the bundle leaves out', () => {
     const lines = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l))
     const row = lines.find((r) => r.target_id === 'out.evil.com')
     expect(JSON.parse(row.data).output).toBe('STILL-HERE')
-    expect(manifest.sanitizedOutOfScope).toBe(0)
+    expect(manifest).toMatchObject({ redacted: { rows: 0 } })
   })
 
   // The offline verifier (tools/redlog-verify.py) is what a recipient runs.

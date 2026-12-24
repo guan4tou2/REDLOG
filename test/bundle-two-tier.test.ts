@@ -77,7 +77,7 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
     expect(logged).toHaveLength(2)   // dns + scanner
   })
 
-  it('manifest bundleVersion === 4 and tiers has correct counts', () => {
+  it('manifest bundleVersion === 5 and tiers has correct counts', () => {
     ins('shell', { subtype: 'command_start', command: 'a' })
     ins('shell', { subtype: 'command_end', command: 'a', duration_sec: 1 })
     ins('dns', { subtype: 'dns_query', query_name: 'x.test' })
@@ -86,9 +86,9 @@ describeDB('bundle export — two tiers (v0.13.0)', () => {
 
     const { outDir: bundleDir } = exportBundle('test-engagement', { ...directScope('example.test'), outRoot: outDir })
     const manifest = JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf-8'))
-    // v3 dropped quickmarks.json; v4 added the export seal. The tier split
-    // is unchanged.
-    expect(manifest.bundleVersion).toBe(4)
+    // v3 dropped quickmarks.json; v4 added the export seal; v5 stubs and
+    // withheld counts (Spec 077 FR-042). The tier split is unchanged.
+    expect(manifest.bundleVersion).toBe(5)
     expect(manifest.tiers).toBeDefined()
     // +1 chained: an export over a non-empty logged tier appends one
     // system.logged_tier_digest snapshot into the chain (§7.5). +1 more: the

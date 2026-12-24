@@ -202,13 +202,13 @@ export async function generateProvenanceVectors(out: string): Promise<Provenance
     step()
     writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: answered } }, who)
     step()
-    const bundle = exportBundle(ENG, { outRoot: path.join(work, 'export') })
+    const bundle = exportBundle(ENG, { outRoot: path.join(work, 'export'), bundleVersion: 4 }) // pinned v4 vectors
 
     // The clock is off by more than the threshold while exporting: the seal
     // row (and the logged digest row) are stamped with `_clock_anomaly`.
     step()
     clockControl.ntpOffsetMs = 45_000
-    const clockBundle = exportBundle(ENG, { outRoot: path.join(work, 'export-clock') })
+    const clockBundle = exportBundle(ENG, { outRoot: path.join(work, 'export-clock'), bundleVersion: 4 })
     clockControl.ntpOffsetMs = null
 
     const appVerify = appVerifyView(await verifyChainFullAsync() as unknown as Record<string, unknown>)

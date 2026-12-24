@@ -188,6 +188,8 @@ Ed25519 verifier when the optional `cryptography` package is unavailable.
 | Part | Checked against | Strength |
 |---|---|---|
 | `events.jsonl` rows | their own hash, the previous row's hash, and the operator's Ed25519 signature | authenticated when signed |
+| `events.jsonl` stubs (v5) | the previous position's hash, and the next row's `prev_hash` (or the chain head and the seal) | the link only: a stub has no content to rehash and no signature |
+| `kinds.json`, `intervals.jsonl` (v5) | their `sha256` in the manifest, under the seal | interpretation rebuilt from the delivered rows, not evidence |
 | screenshots | `data.sha256` of the `screenshot` event that captured it | authenticated (the event is signed) |
 | casts, each segment | `castSegments[].sha256` of the terminal's `session_end` (older recordings: `castSha256`) | authenticated |
 | HTTP / output bodies | the `*_ref.sha256` of the row that references it (the name is that digest) | authenticated from a chained row; from a logged row only as strong as the logged tier (below) |
@@ -277,7 +279,33 @@ included.
 is reported `NOT SEALED`; that is a statement, not a failure, unless the
 recipient passes `--require-seal`. The app's own reading follows the same rule.
 
-**Fails closed.** A version 4 verifier reports an unavailable check for a newer bundle version,
+### Withheld rows (bundle version 5)
+
+From version 5 a bundle keeps every chain position from the first row to the
+export boundary (Spec 077 FR-042). A row the export does not deliver is
+replaced by a stub with exactly four fields, `{id, withheld, hash, prev_hash}`;
+`withheld` is `operator-excluded`, `out-of-scope`, `unanswered` or `cleared`.
+A stub says that a row was there and why it was left out; it does not say what
+the row held.
+
+The manifest counts the stubs per reason in `withheld.chained` and the
+withheld logged rows in `withheld.logged`. `evidence.selection` is `filtered`
+when anything was withheld and `all` otherwise. The seal's delivery record
+commits to both counts and to `stubIdsSha256`, the sha256 of the stub ids
+sorted by their UTF-8 bytes, each followed by a line feed. `kinds.json` and
+`intervals.jsonl` are rebuilt from the delivered rows only.
+
+Both verifiers check each stub's link, compare the stubs with the manifest
+(exit 1) and with the seal (exit 5), and print:
+
+    N rows withheld by the operator (operator-excluded a, out-of-scope b, unanswered c, content cleared d)
+
+and, for a filtered bundle, the line that says it is not the complete original
+chain. Both keep verifying versions 1 to 4. The app writes version 5 unless
+the export is a narrowed selection or a delivered row carries a manual
+replacement; those are still written as version 4.
+
+**Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown
 `sealVersion` or unknown fields. It still checks any supported evidence.
 
