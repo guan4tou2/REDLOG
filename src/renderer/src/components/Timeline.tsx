@@ -18,7 +18,6 @@ import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
 import { toast } from './Toast'
 import { writeClipboard } from '../lib/clipboard'
-import { escapeBelongsAbove } from '../lib/escapeLayer'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
@@ -30,7 +29,7 @@ import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
 import { FollowBadge } from './timeline/TimelineClock'
 import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
-import { KEY_OWNING_CONTROLS, resolveTimelineKey } from '../lib/timelineKeys'
+import { useTimelineKeys } from '../hooks/useTimelineKeys'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
@@ -38,7 +37,6 @@ import { formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { nextSelection } from '../lib/timelineSelection'
 import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize, SINGLE_DOT_PX, MARK_HIT_PX, type TimelineCluster } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
@@ -1515,143 +1513,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // then the detail panel; a second Escape peels the next layer.
   // Anchor priority for `f`: the selected event, else the last-hovered dot.
   const hoveredEventRef = useRef<RedLogEvent | null>(null)
-  useEffect(() => {
-    if (!active) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && escapeBelongsAbove(e)) return
-      const el = e.target as HTMLElement | null
-      const tag = el?.tagName?.toLowerCase()
-      const inField = tag === 'input' || tag === 'textarea' || !!el?.isContentEditable
-      const action = resolveTimelineKey(e, {
-        inField,
-        ownsKeys: !!el?.matches?.(KEY_OWNING_CONTROLS),
-        hasDetail: detailOpen && !!selectedEvent,
-        helpOpen: showHelp,
-        focusActive: focusAnchorId !== null,
-        hasSelection: !!selectedEvent
-      })
-      if (action === 'none') return
-      switch (action) {
-        case 'focus-filter':
-          e.preventDefault()
-          searchInputRef.current?.focus()
-          searchInputRef.current?.select()
-          break
-        case 'toggle-help':
-          e.preventDefault()
-          setShowHelp((s) => !s)
-          break
-        case 'close-help':
-          e.preventDefault()
-          setShowHelp(false)
-          break
-        case 'exit-focus':
-          focusStore.setAnchor(null)
-          break
-        case 'close-detail':
-          setDetailOpen(false)
-          setShowJson(false)
-          break
-        case 'clear-selection':
-          setSelectedEvent(null)
-          break
-        case 'toggle-detail':
-          // Enter on a focused control belongs to that control: the dots and
-          // cards open the body themselves, the bar's buttons just act.
-          if (el?.closest('button, a, select, summary, [role="button"]')) return
-          e.preventDefault()
-          setDetailOpen((v) => !v)
-          break
-        case 'open-activity':
-          // The bar's 在活動紀錄開啟, from the keyboard.
-          if (!selectedEvent || !onOpenInActivity) return
-          e.preventDefault()
-          onOpenInActivity(selectedEvent.id, selectedEvent.timestamp)
-          break
-        case 'nav-prev':
-        case 'nav-next':
-        case 'nav-lane-prev':
-        case 'nav-lane-next':
-        case 'nav-lane-up':
-        case 'nav-lane-down':
-        case 'nav-state-prev':
-        case 'nav-state-next':
-        case 'nav-first':
-        case 'nav-last': {
-          e.preventDefault()
-          const anchorId = timelineMode === 'standard' && selectedEvent ? intervalSet.byMemberId.get(selectedEvent.id)?.anchorId : undefined
-          const current = anchorId ? eventsMapRef.current.get(anchorId) ?? selectedEvent : selectedEvent
-          const next = nextSelection<string>(action, current, {
-            events: timelineMode === 'standard'
-              ? standardTrack.filter((ev) => { const iv = intervalSet.byMemberId.get(ev.id); return !iv || iv.anchorId === ev.id }) : events,
-            hiddenLanes: listHiddenLanes,
-            pluginTypes,
-            laneOrder: visibleRows,
-            laneOf: (ev) => timelineMode === 'standard'
-              ? intervalSet.byMemberId.get(ev.id)?.trackKey ?? STANDARD_ROW
-              : rowKeyOf(toLane(ev.agentType, ev.data?.subtype as string | undefined, pluginTypes)),
-            tsOf: displayTs
-          })
-          if (next) {
-            restoreTrackFocus.current = timelineMode === 'standard' && !!scrollRef.current?.contains(document.activeElement)
-            setSelectedEvent(next)
-            // Walking off the visible window follows the selection.
-            const scroller = scrollRef.current
-            if (scroller) {
-              const x = toX(displayTs(next))
-              if (x < scroller.scrollLeft + 8 || x > scroller.scrollLeft + scroller.clientWidth - 8) {
-                scroller.scrollLeft = Math.max(0, Math.min(x - scroller.clientWidth / 2, TRACK_W - scroller.clientWidth))
-              }
-            }
-            if (timelineMode === 'standard') {
-              const outer = laneScrollRef.current
-              const key = intervalSet.byMemberId.get(next.id)?.trackKey ?? STANDARD_ROW
-              const row = rowOf.get(key) ?? 0
-              const top = axisH + row * laneH
-              if (outer && (top < outer.scrollTop || top + laneH > outer.scrollTop + outer.clientHeight)) {
-                outer.scrollTop = Math.max(0, top + laneH - outer.clientHeight)
-                if (top < outer.scrollTop) outer.scrollTop = top
-              }
-            }
-            updateView()
-          }
-          break
-        }
-        case 'zoom-in':
-        case 'zoom-out':
-        case 'zoom-reset': {
-          e.preventDefault()
-          // Anchored on the selected event, not the viewport centre (§6): the
-          // thing the operator is looking at is the thing that should hold
-          // still. With nothing selected, fall back to the centre.
-          const el = scrollRef.current
-          if (el) {
-            const anchorX = selectedEvent
-              ? toX(displayTs(selectedEvent)) - el.scrollLeft
-              : el.clientWidth / 2
-            pendingZoomAnchor.current = {
-              frac: (el.scrollLeft + anchorX) / TRACK_W,
-              cursorX: anchorX
-            }
-          }
-          setZoom((prev) => action === 'zoom-reset'
-            ? 1
-            : Math.min(maxZoomRef.current, Math.max(MIN_ZOOM, prev * (action === 'zoom-in' ? 1.4 : 1 / 1.4))))
-          break
-        }
-        case 'toggle-focus': {
-          // toggle off if `f` is pressed again on the same anchor.
-          const anchor = selectedEvent ?? hoveredEventRef.current
-          if (!anchor) return
-          e.preventDefault()
-          focusStore.toggle(anchor.id)
-          break
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [selectedEvent, detailOpen, showHelp, focusAnchorId, events, listHiddenLanes, pluginTypes, toX, TRACK_W, visibleRows, rowKeyOf, onOpenInActivity, timelineMode, standardTrack, intervalSet, rowOf, axisH, laneH, updateView, active])
+  useTimelineKeys(active, {
+    selectedEvent, detailOpen, showHelp, focusAnchorId, searchInputRef, setShowHelp, focusStore, setDetailOpen,
+    setShowJson, setSelectedEvent, onOpenInActivity, timelineMode, intervalSet, eventsMapRef, standardTrack, events,
+    listHiddenLanes, pluginTypes, visibleRows, rowKeyOf, restoreTrackFocus, scrollRef, toX, TRACK_W, laneScrollRef,
+    rowOf, axisH, laneH, updateView, pendingZoomAnchor, setZoom, maxZoomRef, MIN_ZOOM, hoveredEventRef
+  })
 
   // Helper: scroll the track so the given event is centred in the viewport.
   // Used by the cause/effect chips (feature 1) and any other jump-to-event
