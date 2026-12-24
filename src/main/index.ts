@@ -856,13 +856,17 @@ function startProject(project: ProjectMeta): void {
     }
     try { reconcileDeliveryRules({ engagementId: opening.engagementId, operatorId: opening.operatorId }) }
     catch (error) { noteDbError('delivery-rules-audit', error) }
+    startProjectResources(project, projectDir, config, opening)
     // The scope on disk becomes a scope version on the chain if it is not the
     // last one there (Spec 077 FR-115 item 2): the scope a project was created
-    // with, and any edit made while it was closed. A failure does not fail the
-    // open; the next save or export plan looks again.
+    // with, and any edit made while it was closed. After startProjectResources,
+    // because the operator's signing key is made there (`onApiProjectOpen`
+    // registers the primary operator): written before it, a new project's first
+    // version is the one unsigned row in a signed chain, and its bundle fails
+    // authentication. A failure does not fail the open; the next save or export
+    // plan looks again.
     try { observeEffectiveScope(config, { engagementId: opening.engagementId, operatorId: opening.operatorId }) }
     catch (error) { noteDbError('scope-version', error) }
-    startProjectResources(project, projectDir, config, opening)
     // The 書籤 table of an older build becomes marks on the chain once (D11,
     // ruling 35): one marker per bookmark, not exported until the operator says
     // so. It sits after startProjectResources because it detects secrets with this
