@@ -140,10 +140,12 @@ describeTmux('the tmux pane a command ran in', () => {
     fs.writeFileSync(path.join(dir, '.redlog', 'api-port'), String(collector.port))
     fs.writeFileSync(path.join(dir, '.redlog', 'api-token'), TOKEN)
     fs.writeFileSync(path.join(dir, '.redlog', 'active-identity.json'), JSON.stringify({ engagementId: 'tmux-pty', operatorId: 'op' }))
-    const profile = path.join(dir, 'profile.ps1')
-    fs.writeFileSync(profile, `. ${shq(path.join(HOOKS, 'shell-hook.ps1'))}\nfunction global:prompt { 'READY> ' }\n`)
+    // The prompt first: the hook keeps the prompt it finds and chains to it,
+    // and a prompt defined after it would replace the hook's. In the global
+    // scope (`-Command`), as a profile is.
+    const startup = `function global:prompt { 'READY> ' }; . '${path.join(HOOKS, 'shell-hook.ps1').replace(/'/g, "''")}'`
     const session = `${SESSION}-pwsh`
-    tm('new-session', '-d', '-s', session, '-x', '120', '-y', '40', `env HOME=${shq(dir)} pwsh -NoLogo -NoProfile -NoExit -File ${shq(profile)}`)
+    tm('new-session', '-d', '-s', session, '-x', '120', '-y', '40', `env HOME=${shq(dir)} USERPROFILE=${shq(dir)} pwsh -NoLogo -NoProfile -NoExit -Command ${shq(startup)}`)
     const pane = tm('display-message', '-p', '-t', `${session}:0.0`, '#{pane_id}')
     await until('a pwsh prompt', () => (tm('capture-pane', '-p', '-t', pane).includes('READY>') ? true : undefined))
     tm('send-keys', '-t', pane, '-l', 'Write-Output tmux-pwsh')

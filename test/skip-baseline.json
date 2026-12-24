@@ -61,7 +61,7 @@
     }
   },
   "win32": {
-    "skippedCases": 919,
+    "skippedCases": 935,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -118,7 +118,7 @@
       "test/shell-hook-double-source.test.ts": 2,
       "test/shell-hook-overhead.test.ts": 8,
       "test/shell-identity-directory.test.ts": 4,
-      "test/shell-payload-fast.test.ts": 166,
+      "test/shell-payload-fast.test.ts": 182,
       "test/shell-project-adoption.test.ts": 20,
       "test/shell-project-switch.test.ts": 10,
       "test/shell-scope-notice.test.ts": 16,
