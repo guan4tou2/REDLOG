@@ -5,6 +5,19 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The HUD costs less while the address is exposed (#37).** The recording
+  bar, the exposed bar and the alarm frame now blink on one clock, so an
+  exposed HUD draws no more frames than a recording one. On Windows 11 the
+  GPU process went from 1.3–2.5% of a core to 0.6% while exposed, and the
+  HUD's own process from 1.0–1.8% to 0.4–0.5%. The alarm's cycle is 1.1 s,
+  where it was 0.9 s.
+- **Filtering the Timeline no longer holds up recording (#23).** With text in
+  the Timeline's filter box while events arrived, RedLog stopped responding
+  for seconds at a time and events sent by shell hooks timed out. Measured on
+  Windows 11 with 210,000 events and 50 arriving a second, the longest stall
+  went from 6.7 s to 0.5 s, and events refused in 30 seconds from 533 of
+  1,604 to none. While history is still loading, the count of earlier
+  matches stays pending instead of being asked again for every page.
 - **Screen Recording, said before the first screenshot (#175).** On macOS the
   first-run page reads the permission without asking for it. When it is
   denied, a notice says a screenshot would hold only the wallpaper, opens the

@@ -11,6 +11,32 @@ import { TimelineMarker } from './TimelineMarker'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 
+// A cluster's words and its dimming walk every event it holds, and a cluster at
+// a high zoom on a large project holds thousands. The track re-renders on
+// every scroll frame while the clusters themselves stay the same objects until
+// the rows, the zoom or the width change, so each answer is kept per cluster
+// object and asked again only when what it reads changes (#19).
+interface TypeNameEntry { labels: Record<LaneId, string>; pluginTypes: PluginEventType[]; name: string }
+const typeNames = new WeakMap<TimelineCluster, TypeNameEntry>()
+function clusterTypeName(c: TimelineCluster, labels: Record<LaneId, string>, pluginTypes: PluginEventType[]): string {
+  const hit = typeNames.get(c)
+  if (hit && hit.labels === labels && hit.pluginTypes === pluginTypes) return hit.name
+  const name = [...new Set(c.events.map((e) => labels[toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)]))].join('、')
+  typeNames.set(c, { labels, pluginTypes, name })
+  return name
+}
+// Whether any event of the cluster is in the set, per set and cluster.
+const touches = new WeakMap<ReadonlySet<string>, WeakMap<TimelineCluster, boolean>>()
+function clusterTouches(c: TimelineCluster, set: ReadonlySet<string>): boolean {
+  let bySet = touches.get(set)
+  if (!bySet) { bySet = new WeakMap(); touches.set(set, bySet) }
+  const hit = bySet.get(c)
+  if (hit !== undefined) return hit
+  const any = c.events.some((e) => set.has(e.id))
+  bySet.set(c, any)
+  return any
+}
+
 /** #179: the track's marks, windowed to the viewport plus a screen either
  *  side (v0.11.1). Works out each mark's size, its dimming under the focus
  *  chain or the filter box, and the words it is read out with. */
@@ -71,11 +97,11 @@ export function TimelineMarkers({
       // dimmed) if ANY event in it is in the active set.
       let dimmed = false
       if (focusChain) {
-        dimmed = !c.events.some((e) => focusChain.has(e.id))
+        dimmed = !clusterTouches(c, focusChain)
       } else if (filterMatches) {
         // The shared filter never reaches here: rows it excludes
         // are not loaded. Only the filter box dims.
-        dimmed = !c.events.some((e) => filterMatches.has(e.id))
+        dimmed = !clusterTouches(c, filterMatches)
       }
       // FR-018: a dimmed dot says so to assistive technology too,
       // not only by its opacity.
@@ -83,7 +109,7 @@ export function TimelineMarkers({
       // In-chain event also gets a slim ring in the anchor's lane
       // colour so operators can see the chain trail at a glance.
       const anchorEvt = focusAnchor
-      const inChain = focusChain && c.events.some((e) => focusChain.has(e.id))
+      const inChain = focusChain && clusterTouches(c, focusChain)
       const chainRingColor = anchorEvt
         ? LANE_COLORS[toLane(anchorEvt.agentType, anchorEvt.data?.subtype as string | undefined, pluginTypes)]
         : LANE_COLORS[c.lane]
@@ -119,7 +145,7 @@ export function TimelineMarkers({
       // its type is said in words: on hover (title) and to the
       // keyboard (accessible name). A cluster names each type it
       // holds.
-      const typeName = [...new Set(c.events.map((e) => laneLabels[toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)]))].join('、')
+      const typeName = clusterTypeName(c, laneLabels, pluginTypes)
       return (
         <TimelineMarker
           key={c.key} c={c} single={single} selected={sel} tabStop={isTabStop} dimmed={dimmed}

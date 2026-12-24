@@ -96,7 +96,14 @@ function run(file: string, name: string, status: 'passed' | 'failed'): void {
   const assertions = report.testResults.flatMap(entry => entry.assertionResults)
   const matching = assertions.filter(assertion => assertion.fullName.includes(name) && assertion.status !== 'pending')
   expect(matching.map(assertion => assertion.status)).toEqual([status])
-  if (status === 'failed') expect(matching[0].failureMessages.join('\n')).toContain('AssertionError')
+  if (status === 'failed') {
+    // Killed means the named test's own assertion failed, so the failure is
+    // an AssertionError, never a TypeError or a fast-check wrapper. A property
+    // must also report the counterexample it failed on.
+    const failure = matching[0].failureMessages.join('\n')
+    expect(failure.split('\n')[0]).toMatch(/^AssertionError\b/)
+    if (file === property) expect(failure).toContain('Counterexample: ')
+  }
 }
 
 it.each(mutations)('detects an unsafe delivery change: %s', (_name, file, before, after, test, testName) => {

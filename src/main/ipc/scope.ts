@@ -3,6 +3,7 @@ import type { ConfigStore } from '../config-store'
 import { loadConfig, snapshotScope, readScopeFile } from '../../core/config'
 import { queryScopeObservationRows, queryLastScopeRecompute } from '../../core/scope-recompute-run'
 import { activeObservationCount } from '../../core/scope-observation-count'
+import { handle, type ProjectGate } from './handle'
 
 export interface ScopeIpcDeps {
   /** The open project's directory, or null when none is open. */
@@ -11,6 +12,8 @@ export interface ScopeIpcDeps {
   hasProject: () => boolean
   scopeIsConfigured: () => boolean
   configStore: Pick<ConfigStore, 'patch'>
+  /** Which project is open, for the calls that name one (#179). */
+  gate: ProjectGate
 }
 
 // #179: moved out of src/main/index.ts unchanged.
@@ -21,8 +24,10 @@ export function registerScopeIpc(ipcMain: IpcMain, deps: ScopeIpcDeps): void {
   // undo window closed, seconds later: a project switch in between wrote A's
   // settings into B, and two targets added inside the window overwrote each
   // other. The merge belongs here, against the config as it is NOW, and the
-  // caller says which project it meant.
-  ipcMain.handle('scope:addTarget', (_e, target: unknown, opts?: { expectProjectId?: string }) => {
+  // caller says which project it meant: another one open by then answers
+  // PROJECT_CHANGED, before anything is read or written.
+  const claimed = (args: unknown[]): unknown => (args[1] as { expectProjectId?: unknown } | undefined)?.expectProjectId
+  handle(ipcMain, 'scope:addTarget', { needsProject: true, gate: deps.gate, claimedProject: claimed }, (_call, target: unknown, opts?: { expectProjectId?: string }) => {
     const projectDir = openProjectDir()
     if (!projectDir || typeof target !== 'string' || !target.trim()) return false
     const targets = loadConfig(projectDir).scope?.targets ?? []

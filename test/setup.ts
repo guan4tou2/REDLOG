@@ -24,6 +24,12 @@ process.env.REDLOG_KEYS_DIR = keysDir
 // nothing of the operator's. A test about ZDOTDIR itself deletes this first.
 process.env.ZDOTDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-vitest-zdotdir-'))
 
+// A suite run from a tmux pane must not hand that pane to every shell it
+// starts: the hooks would ask the developer's tmux server about it and every
+// event would carry it (#176). A test about tmux passes its own.
+delete process.env.TMUX
+delete process.env.TMUX_PANE
+
 // The project writer sets `synchronous = FULL` (spec 071), which flushes the
 // disk on every commit; a derived index in WAL flushes at every checkpoint.
 // On a Windows runner one flush costs about 100 ms: read against the flush

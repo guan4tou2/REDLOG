@@ -137,7 +137,7 @@ jobs:
           git fetch --no-tags origin main
           npm run verify:i18n
 
-      - name: Install zsh (Linux)
+      - name: Install zsh and tmux (Linux)
         # The terminal auto-capture specs (spec 052) drive a REAL interactive zsh
         # through a pty, and skip when none is installed. ubuntu-latest does not
         # ship zsh, so for as long as this step was missing every one of them
@@ -152,13 +152,17 @@ jobs:
         # when a runner image change moves zsh (ubuntu-latest becomes Ubuntu 26
         # on 2026-10-19) the log says which zsh a failure ran against.
         #
+        # tmux for test/tmux-pane.pty.test.ts (#176), which runs the adapters
+        # inside a real tmux pane; test/capabilities.json requires it here.
+        #
         # Bounded and retried (scripts/ci-apt-install.sh): a stalled mirror is
         # the runner's fault, not the branch's.
         if: runner.os == 'Linux'
         timeout-minutes: 10
         run: |
-          bash scripts/ci-apt-install.sh zsh
+          bash scripts/ci-apt-install.sh zsh tmux
           zsh --version
+          tmux -V
 
       - name: Install cryptography (verifier signature checks)
         # Exercise both Ed25519 backends. The tests explicitly block the import for the built-in path.

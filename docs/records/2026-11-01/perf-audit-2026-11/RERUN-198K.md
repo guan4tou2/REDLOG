@@ -75,6 +75,8 @@ node $D\measure-app.mjs project $H perf198k $OUT\project-3
 
 每輪產生 `project.json` 與 `main-project-open.cpuprofile`。`project.json` 裡如果有 `searchError`，表示搜尋那一段還是沒量到，請照樣傳回。
 
+`project.json` 的 `scroll` 在新的 home（縮放 100%）下軌道不會移動，量到的是載入中的 frame（[PERF-19-TIMELINE-SCROLL](../../2026-12-24/PERF-19-TIMELINE-SCROLL.md) §2）。捲動本身另用 `measure-scroll.mjs` 量，指令在該紀錄 §7。
+
 ## 3. 匯出
 
 每種格式一次全新啟動。成品寫在專案資料夾的 `exports\` 底下，四種加起來約 1.1 GB；要跑第二輪之前先刪掉 `exports\` 裡的東西。
@@ -101,9 +103,12 @@ node $D\run.mjs bench-export-plan.ts -- C:\perf\copy bundle
 node $D\run.mjs bench-snapshot-pages.ts -- C:\perf\copy
 node $D\run.mjs bench-first-page.ts -- C:\perf\copy
 node $D\run.mjs bench-delivery-status.ts -- C:\perf\copy
+node $D\run.mjs bench-search-queries.ts -- C:\perf\copy qqnomatchqq
 ```
 
 前三道各印一行 JSON。後兩道是 2026-12-23 加的：`bench-first-page.ts` 印一行（Timeline 最先發出的幾個查詢，各跑三次），`bench-delivery-status.ts` 先印整個交付狀態查詢的三次耗時，再每道 SQL 一行（耗時、列數、查詢計畫）。請把輸出都傳回。
+
+最後一道是 2026-12-24 加的：時間軸搜尋框有字時問主程序的幾個查詢（這幾筆裡哪些符合、已載入範圍之外還有幾筆、最近的一筆），各跑三次，再印最慢的 14 道 SQL 與查詢計畫。第二個參數是搜尋字；`ONLY=<查詢名稱的一部分>` 改成依序印那個查詢的每一道 SQL。
 
 ## 5. 傳回什麼
 

@@ -116,6 +116,7 @@ import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
 import { registerScopeIpc } from './ipc/scope'
+import { projectGate } from './ipc/handle'
 import { registerHooksIpc } from './ipc/hooks'
 import { registerRuntimeIpc } from './ipc/runtime'
 import { registerBrowserIpc } from './ipc/browser'
@@ -1594,7 +1595,7 @@ app.whenReady().then(() => {
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
   registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
-  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore })
+  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.

@@ -51,12 +51,13 @@ export type Capability =
   | 'python'
   | 'python-cryptography'
   | 'pty'
+  | 'tmux'
   | 'listen'
   | 'electron-runtime'
 
 export const CAPABILITIES: readonly Capability[] = [
   'better-sqlite3', 'built-renderer', 'built-main', 'posix-shell', 'bash', 'zsh', 'pwsh',
-  'python', 'python-cryptography', 'pty', 'listen', 'electron-runtime'
+  'python', 'python-cryptography', 'pty', 'tmux', 'listen', 'electron-runtime'
 ]
 
 export type Expectation = 'required' | 'absent' | 'unknown'
@@ -153,6 +154,13 @@ const PROBES: Record<Capability, () => Probe> = {
   pty: () => {
     const r = run('python3', ['-c', 'import os; m, s = os.openpty(); os.close(m); os.close(s)'])
     return { ok: r.ok, detail: r.ok ? 'python3 os.openpty()' : r.out }
+  },
+  // A tmux binary that runs. The test that asks starts its own server on its
+  // own socket, so nothing here touches a server the developer has running.
+  tmux: () => {
+    if (process.platform === 'win32') return { ok: false, detail: 'win32' }
+    const r = run('tmux', ['-V'])
+    return { ok: r.ok, detail: r.out }
   },
   listen: () => {
     const r = nodeChild(

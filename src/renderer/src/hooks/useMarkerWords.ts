@@ -41,7 +41,7 @@ export function useMarkerWords({ events, rawEvents, standard, eventsMapRef, unfi
   //
   // One walk of `events`, whose body is a type test — the marker lane is a
   // rounding error next to a scan's traffic, and this memo runs on every flush.
-  const foldById = useTimelineDerived(foldIndex, events)
+  const foldById = useTimelineDerived(foldIndex, events).folds
 
   // The one place a marker's displayed text is decided. Every consumer calls
   // this rather than `eventTitle` so a corrected finding never shows the words

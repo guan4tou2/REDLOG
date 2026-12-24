@@ -28,6 +28,8 @@ import { commandStreamText, readCommandStream, type LateOutputSummary } from '..
 import { exitSignalHint } from '../lib/commandStatus'
 import { toolInputText, toolInputView, type ToolInputField } from '../lib/toolInputView'
 import { EventContentReader } from './EventContentReader'
+import { agentSourceName } from '../lib/agentSourceName'
+import { filterForMode, groupTranscript, orderEntries, TRANSCRIPT_MODES, useTranscriptMode, type BlockSession, type TranscriptEntry } from '../lib/transcriptTurns'
 import type { ExportRequest } from '../../../core/export-plan'
 
 /**
@@ -132,8 +134,30 @@ interface Block {
   exitCode?: number | null
   /** the shell the command ran in, as recorded; absent when the row has none */
   shell?: string
+  /** the agent session an agent row belongs to (#15 grouping) */
+  session?: BlockSession
+  /** a tool call's id, and the subagent it started (#15 nesting) */
+  toolUseId?: string
+  spawnedAgentId?: string
   events: Ev[]
 }
+
+/** An agent row's session, as the row records it. A row without a
+ *  `session_id` is not grouped. A subagent row can also name its agent, its
+ *  parent session and the tool call that started it. */
+function sessionOf(d: Record<string, unknown>): BlockSession | undefined {
+  if (typeof d.session_id !== 'string' || !d.session_id) return undefined
+  const str = (v: unknown): string | undefined => typeof v === 'string' && v ? v : undefined
+  const agentId = str(d.agent_id)
+  const parentSessionId = str(d.parent_session_id)
+  const parentToolUseId = str(d.parent_tool_use_id)
+  return {
+    agent: String(d.agent ?? 'agent'), id: d.session_id, subagent: d.is_sidechain === true,
+    ...(agentId ? { agentId } : {}), ...(parentSessionId ? { parentSessionId } : {}), ...(parentToolUseId ? { parentToolUseId } : {})
+  }
+}
+const spawnedOf = (d: Record<string, unknown> | undefined): string | undefined =>
+  typeof d?.spawned_agent_id === 'string' && d.spawned_agent_id ? d.spawned_agent_id : undefined
 
 const MAX_INLINE = 4096
 /** How close to the live end still counts as being at it. */
@@ -285,6 +309,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           actor: String(d.agent ?? 'agent'), label: t(TURN_LABEL[turn]), turn,
           input: body,
           meta: turn === 'thinking' ? t('transcript.chars', { n: chars.toLocaleString() }) : d.model ? String(d.model) : undefined,
+          session: sessionOf(d),
           events: [e]
         })
         continue
@@ -297,6 +322,8 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           actor: String(d.agent ?? 'agent'), label: tool,
           input: view.summary, fields: view.fields,
           outputNote: 'unpaired',
+          session: sessionOf(d),
+          toolUseId: typeof d.tool_use_id === 'string' ? d.tool_use_id : undefined,
           events: [e]
         }
         const tk = safeToolKey(e)
@@ -305,6 +332,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.output = typeof result.data.output === 'string' ? result.data.output : ''
           b.outputBytes = typeof result.data.output_length === 'number' ? result.data.output_length : b.output.length
           b.outputNote = undefined
+          b.spawnedAgentId = spawnedOf(result.data)
           b.events.push(result)
         } else if (tk) pendingTool.set(tk, b)
         out.push(b)
@@ -320,7 +348,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
         } else {
           out.push({
             id: e.id, ts: e.timestamp, kind: 'agent-tool', actor: String(d.agent ?? 'agent'),
-            input: t('transcript.toolInterrupted'), outputNote: 'interrupted', events: [e]
+            input: t('transcript.toolInterrupted'), outputNote: 'interrupted', session: sessionOf(d), events: [e]
           })
         }
         continue
@@ -334,12 +362,13 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.output = body
           b.outputBytes = typeof d.output_length === 'number' ? (d.output_length as number) : body.length
           b.outputNote = undefined
+          b.spawnedAgentId = spawnedOf(d)
           b.events.push(e)
           pendingTool.delete(tk!)
         } else {
           out.push({
             id: e.id, ts: e.timestamp, kind: 'agent-tool', actor: String(d.agent ?? 'agent'),
-            input: t('transcript.toolResultUnpaired'), output: body, events: [e]
+            input: t('transcript.toolResultUnpaired'), output: body, session: sessionOf(d), events: [e]
           })
         }
         continue
@@ -357,6 +386,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           input: view.summary, fields: view.fields,
           output: preview, outputBytes: preview?.length,
           outputNote: preview === undefined ? 'uncaptured' : undefined,
+          session: sessionOf(d),
           events: [e]
         })
       }
@@ -656,14 +686,21 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const blocks = useMemo(() => buildBlocks(events, names, t, lateOutput), [events, names, t, lateOutput])
   const hasMore = Object.values(bucketPages).some((page) => page.hasMore)
 
+  // #15: the AI reading's view switch and its grouping. The io reading has no
+  // agent rows, so it has neither.
+  const agentReading = reading !== 'io'
+  const [storedMode, setMode] = useTranscriptMode()
+  const mode = agentReading ? storedMode : 'full'
+  const ofKind = useMemo(() => blocks.filter((b) => !kinds.size || kinds.has(b.kind)), [blocks, kinds])
   const shown = useMemo(
     // Text is matched by the store now. Filtering again over the rendered
     // block would drop a row whose match lies in a field the block does not
-    // show, making the answer depend on the presentation. Kind stays local and
-    // is labelled as such.
-    () => blocks.filter((b) => !kinds.size || kinds.has(b.kind)),
-    [blocks, kinds]
+    // show, making the answer depend on the presentation. Kind and mode stay
+    // local; kind is labelled as such, and the mode is the pressed switch.
+    () => filterForMode(ofKind, mode),
+    [ofKind, mode]
   )
+  const [collapsedTurns, setCollapsedTurns] = useState<Set<string>>(new Set())
 
   // Blocks are built oldest first (a tool result pairs with the call before it).
   // The list shows newest first by default — what just happened is what is
@@ -683,8 +720,12 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const narrowedHere = clearable || activeQuery.trim() !== ''
   const clearConditions = (): void => { clearSharedConditions(); setKinds(new Set()); setQuery('') }
 
-  // Render order only: everything else stays oldest first.
-  const displayed = useMemo(() => (newestFirst ? [...shown].reverse() : shown), [shown, newestFirst])
+  // Render order only: everything else stays oldest first. A turn reads top
+  // down in either order.
+  const displayed = useMemo(
+    () => orderEntries(groupTranscript(shown, { turns: mode !== 'commands' }), newestFirst),
+    [shown, newestFirst, mode]
+  )
 
   const recordPosition = useCallback((): void => {
     const body = bodyRef.current
@@ -814,6 +855,14 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             </button>
           ))}
         </div>}
+        {agentReading && (
+          <div role="group" data-testid="transcript-mode" aria-label={t('transcript.mode.label')} className="flex flex-wrap gap-1">
+            {TRANSCRIPT_MODES.map((m) => (
+              <Button key={m} size="compact" level="quiet" type="button" data-testid={`transcript-mode-${m}`}
+                aria-pressed={mode === m} onClick={() => setMode(m)}>{t(`transcript.mode.${m}`)}</Button>
+            ))}
+          </div>
+        )}
         <Button size="compact" level="quiet"
           type="button"
           data-testid="transcript-order"
@@ -865,6 +914,14 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                 })}
               />
             )
+            : ofKind.length > 0
+            // Rows exist; this view leaves them out. Not "no transcript yet".
+            ? (
+              <p data-testid="transcript-empty-mode" role="status" className="text-sm text-redlog-text-faint">
+                {t('transcript.mode.empty')}
+                <Button size="compact" level="quiet" className="ml-2" onClick={() => setMode('full')}>{t('transcript.mode.full')}</Button>
+              </p>
+            )
             : narrowedHere
             ? (
               <p data-testid="transcript-empty-filtered" role="status" className="text-sm text-redlog-text-faint">
@@ -882,7 +939,76 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         )}
         {!newestFirst && olderBlock}
         {newestFirst && unseenButton}
-        {displayed.map((b) => {
+        {displayed.map((entry) => renderEntry(entry))}
+        {!newestFirst && unseenButton}
+        {newestFirst && olderBlock}
+      </div>
+    </div>
+  )
+
+  /** A block, then the subagents its tool call started, indented under it. */
+  function renderWithSpawned(b: Block, spawned: Record<string, Array<TranscriptEntry<Block> & { type: 'session' }>> | undefined, parent?: BlockSession): JSX.Element {
+    const children = spawned?.[b.id]
+    if (!children?.length) return renderBlock(b)
+    return (
+      <div key={b.id} className="space-y-2">
+        {renderBlock(b)}
+        <div data-testid="transcript-spawned" data-tool-use-id={b.toolUseId} className="space-y-2 border-l border-redlog-border-subtle pl-3">
+          {children.map((child) => renderEntry(child, parent, b.label ?? ''))}
+        </div>
+      </div>
+    )
+  }
+
+  function renderEntry(entry: TranscriptEntry<Block>, parent?: BlockSession, spawnedBy?: string): JSX.Element {
+    if (entry.type === 'block') return renderWithSpawned(entry.block, entry.spawned, parent)
+    if (entry.type === 'session') {
+      const { session } = entry
+      // A subagent inside its parent session shares the parent's agent and id.
+      // Under a tool call it shares the agent and keeps its own id.
+      const nested = parent !== undefined && parent.agent === session.agent && parent.id === session.id
+      const sameAgent = parent !== undefined && parent.agent === session.agent
+      const label = `${session.subagent ? `${t('transcript.subagent')} ` : ''}${agentSourceName(session.agent)} ${session.id}`
+      return (
+        <section key={entry.key} data-testid="transcript-session" data-session-id={session.id} data-subagent={session.subagent ? 'true' : undefined}
+          aria-label={spawnedBy !== undefined ? `${label}, ${t('transcript.spawnedBy', { tool: spawnedBy })}` : label} className="space-y-2">
+          <h2 className="flex items-center gap-2 min-w-0 text-xs font-normal">
+            {session.subagent && <span className="text-redlog-text shrink-0">{t('transcript.subagent')}</span>}
+            {!sameAgent && <span className="text-redlog-text-dim shrink-0">{agentSourceName(session.agent)}</span>}
+            {!nested && <span title={session.id} className="text-redlog-text-faint font-mono truncate">{session.id}</span>}
+          </h2>
+          <div className="space-y-2 border-l border-redlog-border-subtle pl-3">
+            {entry.entries.map((child) => renderEntry(child, session))}
+          </div>
+        </section>
+      )
+    }
+    const [prompt] = entry.blocks
+    const open = !collapsedTurns.has(entry.id)
+    const steps = entry.blocks.length - 1
+    return (
+      <div key={entry.id} data-testid="transcript-turn" data-turn-id={entry.id} className="space-y-2">
+        <button type="button" data-testid="transcript-turn-toggle" aria-expanded={open}
+          aria-label={[formatTime(prompt.ts, { seconds: true }), prompt.input.split('\n')[0].slice(0, 200), steps > 0 ? t('transcript.turnSteps', { n: steps }) : ''].filter(Boolean).join(' ')}
+          onClick={() => setCollapsedTurns((prev) => {
+            const next = new Set(prev)
+            if (next.has(entry.id)) next.delete(entry.id); else next.add(entry.id)
+            return next
+          })}
+          className={`flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-xs text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}>
+          {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />}
+          {/* Open, the prompt row below carries the time and the text; folded,
+              its time and first line stand in. The label keeps the toggle named. */}
+          <span className="font-mono tabular-nums shrink-0">{open ? '' : formatTime(prompt.ts, { seconds: true })}</span>
+          <span className="min-w-0 flex-1 truncate text-redlog-text">{open ? '' : prompt.input.split('\n')[0].slice(0, 200)}</span>
+          {steps > 0 && <span className="font-mono tabular-nums shrink-0">{t('transcript.turnSteps', { n: steps })}</span>}
+        </button>
+        {open && <div className="space-y-2">{entry.blocks.map((b) => renderWithSpawned(b, entry.spawned, parent))}</div>}
+      </div>
+    )
+  }
+
+  function renderBlock(b: Block): JSX.Element {
           // Thinking opens under its own key, so the AI reading's open-all
           // leaves it folded and the conversation reads first.
           const thinking = b.turn === 'thinking'
@@ -1072,10 +1198,5 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
               </div>}
             </div>
           )
-        })}
-        {!newestFirst && unseenButton}
-        {newestFirst && olderBlock}
-      </div>
-    </div>
-  )
+  }
 }
