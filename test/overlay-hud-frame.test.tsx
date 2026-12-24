@@ -127,23 +127,31 @@ it('draws solid corners when click-through is off', async () => {
   for (const c of corners()) expect(c.style.borderStyle).toBe('solid')
 })
 
-it('steps the recording and exposed ticks at their own cadence', async () => {
+// #37: one clock for everything that blinks. With a timer apiece an exposed
+// HUD drew about three times the frames of a recording one; on one clock the
+// two bars and the alarm change in the same task, which is one frame.
+it('steps the recording bar, the exposed bar and the alarm together, on one clock', async () => {
   vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
   install({ safety: 'exposed' }); await mount()
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550]) // HUD freshness, the blink clock
   const rec = tick('hud-rec')
   const ip = tick('hud-ip-state')
-  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  const now = (): string[] => [rec.style.opacity, ip.style.opacity, String(frame().getAttribute('data-alarm'))]
+  expect(now()).toEqual(['1', '1', 'rest'])
   vi.advanceTimersByTime(549)
-  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  expect(now()).toEqual(['1', '1', 'rest'])
   vi.advanceTimersByTime(1)
-  expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '1'])
-  vi.advanceTimersByTime(150)
-  expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '0.35'])
-  act(() => vi.advanceTimersByTime(700))
-  expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
+  expect(now()).toEqual(['0.15', '0.35', 'peak'])
+  act(() => vi.advanceTimersByTime(550))
+  expect(now()).toEqual(['1', '1', 'dim'])
+  vi.advanceTimersByTime(550)
+  expect(now()).toEqual(['0.15', '0.35', 'peak'])
   for (const el of [rec, ip]) {
     expect(el.style.animation).toBe('')
     expect(el.style.transition).toBe('')
+    // A layer of its own while it blinks, so a step repaints nothing.
+    expect(el.style.willChange).toBe('opacity')
   }
 })
 
@@ -161,8 +169,8 @@ it('keeps ticks solid under reduced motion and follows preference changes', asyn
   expect([rec.style.opacity, ip.style.opacity]).toEqual(['1', '1'])
 
   setReducedMotion(false)
-  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550, 700, 450])
-  act(() => vi.advanceTimersByTime(700))
+  expect(setInterval.mock.calls.slice(1).map(([, ms]) => ms)).toEqual([550])
+  act(() => vi.advanceTimersByTime(550))
   expect([rec.style.opacity, ip.style.opacity]).toEqual(['0.15', '0.35'])
   setReducedMotion(true)
   for (const { value } of setInterval.mock.results.slice(1)) {
@@ -177,6 +185,8 @@ it('does not schedule an interval for paused recording or a safe IP', async () =
   install({ recording: false }); await mount()
   expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000])
   expect([tick('hud-rec').style.opacity, tick('hud-ip-state').style.opacity]).toEqual(['1', '1'])
+  // A bar that is not blinking keeps no layer.
+  expect([tick('hud-rec').style.willChange, tick('hud-ip-state').style.willChange]).toEqual(['', ''])
 })
 
 it('pauses the tick intervals while hidden, restarts them on show and clears them on unmount', async () => {
@@ -189,8 +199,8 @@ it('pauses the tick intervals while hidden, restarts them on show and clears the
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
-  vi.advanceTimersByTime(700)
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550])
+  vi.advanceTimersByTime(550)
   expect(tick('hud-rec').style.opacity).toBe('0.15')
 
   hidden.mockReturnValue(true)
@@ -202,13 +212,13 @@ it('pauses the tick intervals while hidden, restarts them on show and clears the
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval.mock.calls.slice(4).map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
+  expect(setInterval.mock.calls.slice(2).map(([, ms]) => ms)).toEqual([1000, 550])
   cleanup()
-  for (const { value } of setInterval.mock.results.slice(4)) {
+  for (const { value } of setInterval.mock.results.slice(2)) {
     expect(clearInterval).toHaveBeenCalledWith(value)
   }
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(setInterval).toHaveBeenCalledTimes(8)
+  expect(setInterval).toHaveBeenCalledTimes(4)
 })
 
 it('keeps every infinite animation out of the overlay source', () => {
@@ -249,20 +259,20 @@ it('declares the peak colours for the frame and the dim colour for the corner ma
   for (const c of corners()) expect(c.style.animation).toBe('')
 })
 
-it('steps the alarm between peak and dim every 450 ms without a React render', async () => {
+it('steps the alarm between peak and dim every 550 ms without a React render', async () => {
   vi.useFakeTimers()
   const setInterval = vi.spyOn(window, 'setInterval')
   install({ safety: 'exposed' }); await mount()
-  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700, 450])
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550])
   const el = frame()
   expect(alarmOf()).toBe('rest')
-  vi.advanceTimersByTime(449)
+  vi.advanceTimersByTime(549)
   expect(alarmOf()).toBe('rest')
   vi.advanceTimersByTime(1)
   expect(alarmOf()).toBe('peak')
-  vi.advanceTimersByTime(450)
+  vi.advanceTimersByTime(550)
   expect(alarmOf()).toBe('dim')
-  vi.advanceTimersByTime(450)
+  vi.advanceTimersByTime(550)
   expect(alarmOf()).toBe('peak')
   expect(frame()).toBe(el)
 })
@@ -275,7 +285,7 @@ it('keeps the alarm at rest under reduced motion and follows preference changes'
   vi.advanceTimersByTime(2000)
   expect(alarmOf()).toBe('rest')
   setReducedMotion(false)
-  vi.advanceTimersByTime(450)
+  vi.advanceTimersByTime(550)
   expect(alarmOf()).toBe('peak')
   setReducedMotion(true)
   expect(alarmOf()).toBe('rest')
@@ -293,8 +303,8 @@ it('stops the alarm timer while hidden and on unmount', async () => {
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(vi.getTimerCount()).toBe(base + 4)
-  vi.advanceTimersByTime(450)
+  expect(vi.getTimerCount()).toBe(base + 2) // HUD freshness and the blink clock
+  vi.advanceTimersByTime(550)
   expect(alarmOf()).toBe('peak')
 
   hidden.mockReturnValue(true)
@@ -304,7 +314,7 @@ it('stops the alarm timer while hidden and on unmount', async () => {
 
   hidden.mockReturnValue(false)
   document.dispatchEvent(new Event('visibilitychange'))
-  expect(vi.getTimerCount()).toBe(base + 4)
+  expect(vi.getTimerCount()).toBe(base + 2)
   cleanup()
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -314,14 +324,33 @@ it('leaves no alarm timer when the flash pref is off', async () => {
   const setInterval = vi.spyOn(window, 'setInterval')
   install({ safety: 'exposed', prefs: { flashOnExposed: false } }); await mount()
   expect(alarmOf()).toBeNull()
-  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550, 700]) // freshness, recording, exposed ticks
+  expect(setInterval.mock.calls.map(([, ms]) => ms)).toEqual([1000, 550]) // freshness, and the clock the two bars still blink on
   vi.advanceTimersByTime(2000)
   expect(alarmOf()).toBeNull()
   expect(frame().style.animation).toBe('')
   for (const c of corners()) expect(c.style.animation).toBe('')
 })
 
-it('returns to rest and clears the timer when the address stops being exposed', async () => {
+it('stops the clock once nothing on the HUD blinks', async () => {
+  vi.useFakeTimers()
+  const setInterval = vi.spyOn(window, 'setInterval')
+  const clearInterval = vi.spyOn(window, 'clearInterval')
+  let push: ((s: unknown) => void) | undefined
+  install({ recording: false, safety: 'exposed' })
+  const w = window as unknown as { redlog: { ip: { onStatus: (cb: (s: unknown) => void) => () => void } } }
+  w.redlog.ip.onStatus = (cb) => { push = cb; return unsub }
+  await mount()
+  const clock = setInterval.mock.results[setInterval.mock.calls.findIndex(([, ms]) => ms === 550)]?.value
+  expect(clock).toBeDefined()
+  expect(clearInterval).not.toHaveBeenCalledWith(clock)
+  await act(async () => { push!({ externalIP: '198.51.100.1', internalIP: '10.8.0.3', ipSafety: 'safe', lastCheck: Date.now(), error: null }) })
+  expect(alarmOf()).toBeNull()
+  expect(clearInterval).toHaveBeenCalledWith(clock)
+  // And no other is started in its place.
+  expect(setInterval.mock.calls.filter(([, ms]) => ms === 550)).toHaveLength(1)
+})
+
+it('returns to rest when the address stops being exposed, while the recording bar blinks on', async () => {
   vi.useFakeTimers()
   let push: ((s: unknown) => void) | undefined
   install({ safety: 'exposed' })
@@ -329,10 +358,16 @@ it('returns to rest and clears the timer when the address stops being exposed', 
   w.redlog.ip.onStatus = (cb) => { push = cb; return unsub }
   await mount()
   const before = vi.getTimerCount()
-  vi.advanceTimersByTime(450)
+  vi.advanceTimersByTime(550)
   expect(alarmOf()).toBe('peak')
   await act(async () => { push!({ externalIP: '198.51.100.1', internalIP: '10.8.0.3', ipSafety: 'safe', lastCheck: Date.now(), error: null }) })
   expect(alarmOf()).toBeNull()
-  // the exposed tick and the alarm timer both go: two fewer
-  expect(vi.getTimerCount()).toBe(before - 2)
+  // The clock runs on for the recording bar, which is still blinking; the
+  // exposed bar is solid again.
+  expect(vi.getTimerCount()).toBe(before)
+  expect(tick('hud-ip-state').style.opacity).toBe('1')
+  vi.advanceTimersByTime(550)
+  expect(tick('hud-rec').style.opacity).toBe('1')
+  vi.advanceTimersByTime(550)
+  expect([tick('hud-rec').style.opacity, tick('hud-ip-state').style.opacity]).toEqual(['0.15', '1'])
 })

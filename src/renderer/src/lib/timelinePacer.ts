@@ -10,6 +10,13 @@
 // of the time rendering, whatever the row count. A frame also never runs while
 // the window is hidden, so a hidden window renders nothing and catches up in
 // one publish.
+//
+// Paged history asks with a floor as well (#19): a publish of older rows may
+// not start until `minGapMs` after the last one started. Folding a page in
+// became cheap, so `factor` alone let pages publish about twice as often while
+// the panel's own per-publish cost (clusters, layout) stayed: more frames over
+// 50 ms, not fewer. The floor only delays a publish. A publish always sends
+// every stored row, so nothing waiting is lost or reordered.
 
 export interface PacerClock {
   now: () => number
@@ -20,8 +27,9 @@ export interface PacerClock {
 }
 
 export interface PublishPacer {
-  /** Ask for a publish; several asks before it runs are one publish. */
-  request: () => void
+  /** Ask for a publish; several asks before it runs are one publish. With
+   *  `minGapMs`, not before that long after the last publish started. */
+  request: (minGapMs?: number) => void
   /** Publish now, synchronously, and cancel the pending one. */
   flush: () => void
   /** Drop a pending publish (unmount). */
@@ -48,6 +56,7 @@ export function createPublishPacer(
   let frame: unknown = null
   let timer: unknown = null
   let notBefore = -Infinity
+  let lastStart = -Infinity
 
   const clear = (): void => {
     if (frame !== null) clock.cancelFrame(frame)
@@ -59,14 +68,15 @@ export function createPublishPacer(
     frame = null
     timer = null
     const start = clock.now()
+    lastStart = start
     publish()
     const cost = clock.now() - start
     notBefore = clock.now() + Math.min(maxGapMs, cost * factor)
   }
   return {
-    request() {
+    request(minGapMs = 0) {
       if (frame !== null || timer !== null) return
-      const wait = notBefore - clock.now()
+      const wait = Math.max(notBefore, lastStart + minGapMs) - clock.now()
       if (wait <= 0) frame = clock.frame(run)
       else timer = clock.timeout(() => { timer = null; frame = clock.frame(run) }, wait)
     },

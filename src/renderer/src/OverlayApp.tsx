@@ -39,12 +39,72 @@ const SR_ONLY: React.CSSProperties = {
  *  these keys the same way (zh-TW strings already say "Esc"). */
 const KEYCAP = { enter: '⏎', esc: 'Esc' } as const
 
-/** One full alarm cycle is 0.9 s: rest for 450 ms, peak for 450 ms. */
-const ALARM_HALF_CYCLE_MS = 450
+/** Everything on the HUD that blinks changes on one clock, every 550 ms.
+ *
+ *  Each change is a frame the window has to draw. With a clock apiece (the
+ *  recording bar at 550 ms, the exposed bar at 700, the alarm at 450) an
+ *  exposed HUD drew about three times the frames of a recording one, and its
+ *  GPU cost was three times as high for as long as the address stayed exposed
+ *  (#37, docs/records/2026-12-24/WINDOWS-NATIVE-CHECKS.md §8). On one clock
+ *  the three change in the same frame, so an exposed HUD draws no more frames
+ *  than a recording one.
+ *
+ *  `lit` is the phase: the bars are solid while it is true and the alarm is
+ *  at its peak while it is false. `null` is rest: nothing is blinking, because
+ *  the window is hidden or the system asks for reduced motion. The timer runs
+ *  only while something is subscribed and the HUD can be seen. */
+const HUD_BLINK_MS = 550
+type BlinkStep = (lit: boolean | null) => void
+interface BlinkClock { subscribe: (step: BlinkStep) => () => void }
 
-function HudTick({ active, intervalMs, dimOpacity, style }: {
+function createBlinkClock(): BlinkClock {
+  const steps = new Set<BlinkStep>()
+  const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+  let interval: number | undefined
+  let lit = true
+
+  const rest = (): void => {
+    if (interval !== undefined) window.clearInterval(interval)
+    interval = undefined
+    lit = true
+    for (const step of steps) step(null)
+  }
+  const sync = (): void => {
+    if (steps.size === 0 || document.hidden || motion?.matches) {
+      rest()
+    } else if (interval === undefined) {
+      // Discrete DOM updates: no continuous animation and no React render.
+      interval = window.setInterval(() => {
+        lit = !lit
+        for (const step of steps) step(lit)
+      }, HUD_BLINK_MS)
+    }
+  }
+  return {
+    subscribe(step) {
+      if (steps.size === 0) {
+        document.addEventListener('visibilitychange', sync)
+        motion?.addEventListener('change', sync)
+      }
+      steps.add(step)
+      step(null)
+      sync()
+      return () => {
+        steps.delete(step)
+        step(null)
+        sync()
+        if (steps.size === 0) {
+          document.removeEventListener('visibilitychange', sync)
+          motion?.removeEventListener('change', sync)
+        }
+      }
+    }
+  }
+}
+
+function HudTick({ clock, active, dimOpacity, style }: {
+  clock: BlinkClock
   active: boolean
-  intervalMs: number
   dimOpacity: number
   style: React.CSSProperties
 }): JSX.Element {
@@ -53,76 +113,30 @@ function HudTick({ active, intervalMs, dimOpacity, style }: {
   useEffect(() => {
     const tick = ref.current
     if (!active || !tick) return
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    let interval: number | undefined
+    return clock.subscribe((lit) => { tick.style.opacity = lit === false ? String(dimOpacity) : '1' })
+  }, [clock, active, dimOpacity])
 
-    const stop = (): void => {
-      if (interval !== undefined) window.clearInterval(interval)
-      interval = undefined
-      tick.style.opacity = '1'
-    }
-    const sync = (): void => {
-      if (document.hidden || motion?.matches) {
-        stop()
-      } else if (interval === undefined) {
-        // A discrete DOM update avoids both a continuous animation and a React render.
-        interval = window.setInterval(() => {
-          tick.style.opacity = tick.style.opacity === '1' ? String(dimOpacity) : '1'
-        }, intervalMs)
-      }
-    }
-
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    motion?.addEventListener('change', sync)
-    return () => {
-      document.removeEventListener('visibilitychange', sync)
-      motion?.removeEventListener('change', sync)
-      stop()
-    }
-  }, [active, intervalMs, dimOpacity])
-
-  return <span ref={ref} aria-hidden="true" style={{ ...style, opacity: 1 }} />
+  // A layer of its own while it blinks: the change of opacity is then put
+  // together from what is already drawn, with nothing painted again. Measured
+  // on Windows 11, the HUD's renderer used a quarter less with it (#37).
+  return <span ref={ref} aria-hidden="true" style={{ ...style, opacity: 1, willChange: active ? 'opacity' : undefined }} />
 }
 
-/** The exposed alarm: while `active`, flips `data-alarm` on the frame between
- *  "peak" and "dim" every half cycle. The inline <style> turns the two into
- *  colours. A discrete DOM update — no CSS animation, no React render. While
- *  hidden or under reduced motion the timer is off and the frame is at "rest",
+/** The exposed alarm: while `active`, `data-alarm` on the frame is "peak" and
+ *  "dim" in turn, on the HUD's blink clock. The inline <style> turns the two
+ *  into colours. While hidden or under reduced motion the frame is at "rest",
  *  which draws the inline colours: the steady exposed panel. */
-function useAlarmStep(ref: React.RefObject<HTMLElement | null>, active: boolean): void {
+function useAlarmStep(clock: BlinkClock, ref: React.RefObject<HTMLElement | null>, active: boolean): void {
   useEffect(() => {
     const frame = ref.current
     if (!active || !frame) return
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    let interval: number | undefined
-
-    const stop = (): void => {
-      if (interval !== undefined) window.clearInterval(interval)
-      interval = undefined
-      frame.setAttribute('data-alarm', 'rest')
-    }
-    const sync = (): void => {
-      if (document.hidden || motion?.matches) {
-        stop()
-      } else if (interval === undefined) {
-        interval = window.setInterval(() => {
-          frame.setAttribute('data-alarm', frame.getAttribute('data-alarm') === 'peak' ? 'dim' : 'peak')
-        }, ALARM_HALF_CYCLE_MS)
-      }
-    }
-
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    motion?.addEventListener('change', sync)
+    const stop = clock.subscribe((lit) => { frame.setAttribute('data-alarm', lit === null ? 'rest' : lit ? 'dim' : 'peak') })
     return () => {
-      document.removeEventListener('visibilitychange', sync)
-      motion?.removeEventListener('change', sync)
       stop()
       // No alarm: the frame carries no state, which draws as rest.
       frame.removeAttribute('data-alarm')
     }
-  }, [ref, active])
+  }, [clock, ref, active])
 }
 
 export default function OverlayApp(): JSX.Element {
@@ -355,7 +369,8 @@ export default function OverlayApp(): JSX.Element {
   // When EXPOSED, flash the frame as an unmissable alarm (opt-out in Settings).
   const alarm = exposed && flashExposed
   const frameRef = useRef<HTMLDivElement>(null)
-  useAlarmStep(frameRef, alarm)
+  const [blink] = useState(createBlinkClock)
+  useAlarmStep(blink, frameRef, alarm)
   const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties
   const isMac = navigator.platform?.includes('Mac')
   const ptChord = isMac ? '⌘⇧P' : 'Ctrl+Shift+P'
@@ -450,12 +465,12 @@ export default function OverlayApp(): JSX.Element {
               padding (see the cluster at the end of the panel). */}
           <div data-testid="hud-bar" style={{ display: 'flex', alignItems: 'center', gap: px(10), padding: `${px(8)}px ${px(58)}px ${px(8)}px ${px(12)}px`, minHeight: px(BAR_MIN_H), fontSize: fs(13), lineHeight: 1.2, overflow: 'hidden' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: px(6), flexShrink: 0, ...dimStyle }}>
-              <HudTick active={recording === true} intervalMs={550} dimOpacity={0.15} style={tick(recording ? HUD.red : HUD.rule)} />
+              <HudTick clock={blink} active={recording === true} dimOpacity={0.15} style={tick(recording ? HUD.red : HUD.rule)} />
               <span data-testid="hud-rec" style={{ fontWeight: 600, color: recording ? HUD.recText : HUD.muted }}>{recording === null ? t('overlay.recUnknown') : recording ? t('overlay.rec') : t('overlay.paused')}</span>
             </span>
             <span aria-hidden="true" style={{ width: 1, height: px(20), background: HUD.rule, flexShrink: 0, ...dimStyle }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: px(6), flexShrink: 0, ...dimStyle }}>
-              <HudTick active={exposed} intervalMs={700} dimOpacity={0.35} style={tick(STATE)} />
+              <HudTick clock={blink} active={exposed} dimOpacity={0.35} style={tick(STATE)} />
               <span data-testid="hud-ip-state" style={{ color: STATE, fontWeight: 600 }}>{status ? LABEL : '···'}</span>
             </span>
             {/* external IP + relay capsule (left column). The two columns split

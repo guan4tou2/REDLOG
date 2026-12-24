@@ -48,6 +48,11 @@ const personalActive = (filter: EventFilter): boolean =>
  *  rows is too. Spec 038: a check of 100 live rows scanned every target of
  *  the project, once per tier arm, which a busy second of batches could not
  *  afford (research R10). */
+/** The candidates of one read, found for its first tier arm and reused by
+ *  the second: they do not depend on the arm, and both arms are built before
+ *  anything else runs. One object per read, never kept. */
+type TargetMemo = { candidates?: string[] }
+
 function candidateTargets(ids?: string[], agentType?: string): string[] {
   const db = getReadonlyDB()
   const named = ids ? ' AND id IN (SELECT value FROM json_each(?))' : ''
@@ -77,12 +82,12 @@ function personalTargetIds(filter: EventFilter, candidates: string[]): string[] 
 /** Scope and personal traffic over a target column: untargeted rows always
  *  pass. The tier arms apply it to rows, the HTTP flow page to flow heads. */
 function appendTargetPolicy(
-  filter: EventFilter, column: string, conditions: string[], params: unknown[], ids?: string[]
+  filter: EventFilter, column: string, conditions: string[], params: unknown[], ids?: string[], memo?: TargetMemo
 ): void {
   const byScope = scopeActive(filter)
   const byPersonal = personalActive(filter)
   if (!byScope && !byPersonal) return
-  const candidates = candidateTargets(ids, filter.agentType)
+  const candidates = memo ? (memo.candidates ??= candidateTargets(ids, filter.agentType)) : candidateTargets(ids, filter.agentType)
   if (byScope) {
     conditions.push(`(${column} IS NULL OR ${column} = '' OR ${column} IN (SELECT value FROM json_each(?)))`)
     params.push(JSON.stringify(inScopeTargetIds(filter, candidates)))
@@ -113,7 +118,8 @@ function appendEventFilter(
   params: unknown[],
   arm: 'chained' | 'logged',
   alias = '',
-  ids?: string[]
+  ids?: string[],
+  memo?: TargetMemo
 ): void {
   const col = (name: string): string => alias ? `${alias}.${name}` : name
   // "Chained only" leaves the logged arm nothing. It is a predicate like the
@@ -123,7 +129,7 @@ function appendEventFilter(
   if (filter.since != null) { conditions.push(`${col('timestamp')} >= ?`); params.push(filter.since) }
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
-  appendTargetPolicy(filter, col('target_id'), conditions, params, ids)
+  appendTargetPolicy(filter, col('target_id'), conditions, params, ids, memo)
 }
 
 // HOUSEKEEPING_SQL (below) hides RedLog's plumbing rows, which still land in
@@ -382,8 +388,9 @@ export function queryEvents(opts: EventQueryOptions): RedLogEvent[] {
   const loggedConds: string[] = []
   const loggedParams: unknown[] = []
   const { tier: _arms, ...filterOpts } = opts
-  appendEventFilter(filterOpts, chainedConds, chainedParams, 'chained')
-  appendEventFilter(filterOpts, loggedConds, loggedParams, 'logged')
+  const targets: TargetMemo = {}
+  appendEventFilter(filterOpts, chainedConds, chainedParams, 'chained', '', undefined, targets)
+  appendEventFilter(filterOpts, loggedConds, loggedParams, 'logged', '', undefined, targets)
   chainedConds.push(...conditions)
   chainedParams.push(...params)
   loggedConds.push(...conditions)
@@ -486,6 +493,8 @@ interface TierWhereInput {
   excludeHousekeeping?: boolean
   /** Restrict evaluation to these event ids. */
   ids?: string[]
+  /** Filled by the first arm built from this input (TargetMemo). */
+  targets?: TargetMemo
 }
 
 /** One tier's WHERE over the alias `e`, for every read that pages, counts or
@@ -549,13 +558,31 @@ function buildTierWhere(tier: 'chained' | 'logged', input: TierWhereInput): { wh
           ${maxRowId === undefined ? '' : 'AND x.rowid <= ?'}`
       const cuts = [input.snapshot?.chainedMaxRowId, input.snapshot?.loggedMaxRowId]
       const table = tier === 'chained' ? 'events' : 'events_logged'
-      parts.push(`((${textParts.join(' AND ')}) OR e.rowid IN (
-        SELECT cmd.rowid FROM ${table} cmd
-        WHERE cmd.agent_type = 'shell' AND cmd.subtype = 'command_end'
-          AND (json_extract(cmd.data, '$.late_output') = 1 OR json_extract(cmd.data, '$.output_streamed') = 1)
-          AND json_extract(cmd.data, '$.command_id') IN (
+      /** The row `a` is a command whose output arrived in rows of its own. */
+      const ownsChunks = (a: string): string => `${a}.agent_type = 'shell' AND ${a}.subtype = 'command_end'
+          AND json_extract(${a}.data, '$.command_id') IS NOT NULL
+          AND (json_extract(${a}.data, '$.late_output') = 1 OR json_extract(${a}.data, '$.output_streamed') = 1)
+          AND json_extract(${a}.data, '$.command_id') IN (
             ${chunkMatches('events', cuts[0])} UNION ALL ${chunkMatches('events_logged', cuts[1])}
-          )))`)
+          )`
+      // Asked about named rows, the test is put to those rows. The list of
+      // every such command in the tier is the same answer, and building it
+      // reads each command_end row of the tier before the first id is looked
+      // at: about 150 ms at 25k commands, whatever the number of ids, on the
+      // main process, once for every batch of rows the Timeline admits while
+      // its filter box holds text (docs/records/2026-12-24, §10). A page or a
+      // count has no rows to start from and keeps the list, which an index
+      // can drive: the commands are found from the matching chunks' command
+      // ids, through the index kept for that. The planner would rather read
+      // every command_end row and look each one up in the chunks, so the
+      // chained tier names the index (as db/stored-links.ts does). The logged
+      // tier holds no command rows and has no such index.
+      const byCommand = tier === 'chained' ? ' INDEXED BY idx_events_shell_command' : ''
+      parts.push(input.ids
+        ? `((${textParts.join(' AND ')}) OR (${ownsChunks('e')}))`
+        : `((${textParts.join(' AND ')}) OR e.rowid IN (
+        SELECT cmd.rowid FROM ${table} cmd${byCommand}
+        WHERE ${ownsChunks('cmd')}))`)
       params.push(...textParams, ...cuts.flatMap(cut => cut === undefined ? [q.match] : [q.match, cut]))
     } else {
       parts.push(...textParts)
@@ -563,7 +590,7 @@ function buildTierWhere(tier: 'chained' | 'logged', input: TierWhereInput): { wh
     }
   }
   if (q) appendConditions(q.conditions, parts, params, tier)
-  appendEventFilter(input.filter ?? {}, parts, params, tier, 'e', input.ids)
+  appendEventFilter(input.filter ?? {}, parts, params, tier, 'e', input.ids, input.targets ??= {})
   if (input.excludeHousekeeping) parts.push(HOUSEKEEPING_SQL)
   if (input.ids) {
     parts.push('e.id IN (SELECT value FROM json_each(?))')

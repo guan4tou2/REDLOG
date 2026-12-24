@@ -161,6 +161,29 @@ describe('computeWindowSlice equals the newest-first walk it replaced', () => {
     expect(fallback).toBeGreaterThan(100)
   })
 
+  // With every lane shown and no query the rows past the rail's cap are counted
+  // from the range's length rather than walked (#19): the arrays here are long
+  // enough that most of every window is counted that way.
+  it('counts the rows past the cap the same way on long arrays with markers', () => {
+    let counted = 0
+    for (let seed = 1; seed <= 40; seed++) {
+      const rand = rng(1000 + seed)
+      const span = 5000
+      const events = makeEvents(rand, 3000 + Math.floor(rand() * 2000), span)
+      for (let w = 0; w < 10; w++) {
+        const vp = makeVp(rand, 1000, span)
+        const want = referenceSlice(events, new Set<LaneId>(), vp, 50, null)
+        const got = computeWindowSlice(events, new Set<LaneId>(), undefined, vp, 50, null)
+        const where = `seed ${seed}, window ${w}`
+        expect(got.recent.map((e) => e.id), where).toEqual(want.recent.map((e) => e.id))
+        expect(got.totalAll, where).toBe(want.totalAll)
+        expect(got.total, where).toBe(want.total)
+        if (want.totalAll > 50) counted++
+      }
+    }
+    expect(counted).toBeGreaterThan(100)
+  })
+
   it('with no query, total is totalAll and recent is the same rows as before', () => {
     const rand = rng(7)
     const events = makeEvents(rand, 80, 400)

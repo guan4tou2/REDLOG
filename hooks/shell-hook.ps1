@@ -30,6 +30,22 @@ $script:_RedLogSpoolCap  = 5000     # protects against a runaway loop while RedL
 # app could not pair a command's start with its end and listed every
 # PowerShell command twice. A built-in pane keeps the id the app gave it.
 $script:_RedLogSessionId = if ($env:REDLOG_TERMINAL_ID) { $env:REDLOG_TERMINAL_ID } else { "ps-$PID-$([guid]::NewGuid().ToString('N'))" }
+# Which tmux pane this shell is in (#176): pwsh on Linux or macOS can run
+# inside tmux. Asked once, here, and never per command, as the POSIX adapters
+# do (shell-common.sh, `_redlog_tmux_pin`): `tmux_pane` is tmux's own pane id,
+# `tmux_target` the pane's `session:window.pane` when the shell started.
+$script:_RedLogTmuxPane = ''
+$script:_RedLogTmuxTarget = ''
+if ($env:TMUX -and $env:TMUX_PANE -match '^%[0-9]+$') {
+    $script:_RedLogTmuxPane = $env:TMUX_PANE
+    # The shell's own exit code is the operator's; asking tmux must not change it.
+    $savedExit = $global:LASTEXITCODE
+    try {
+        $t = & tmux display-message -p -t $env:TMUX_PANE '#{session_name}:#{window_index}.#{pane_index}' 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$t" -match '^[^\x00-\x1f]+:[0-9]+\.[0-9]+$') { $script:_RedLogTmuxTarget = "$t" }
+    } catch { }
+    $global:LASTEXITCODE = $savedExit
+}
 
 # Set once the rest of this file has loaded. `redlog status` is defined before
 # the early return below, so it can tell a terminal whose hook never loaded.
@@ -293,6 +309,38 @@ $script:_RedLogSlowFailureMs = 1000
 $script:_RedLogDeadPort  = ''
 $script:_RedLogDeadUntil = [DateTime]::MinValue
 
+# The far end took the connection and then closed it: something holds the
+# port, so it is not the stale port above, however long the attempt took. The
+# first request of a shell also loads the web stack, which on a busy Windows
+# machine took 0.7-1.3 s by itself, past the threshold (#196). Windows and macOS
+# report the close as a reset or an abort; Linux, and macOS at times, as a
+# response that ended early. A POST that ran out its timeout ends in
+# OperationAborted, which is neither.
+#
+# Linux and macOS can report our own deadline the same way: cancelling the
+# request aborts the socket, and the chain then holds a ConnectionAborted or a
+# ResponseEnded under the cancellation. A chain that holds the cancellation is
+# the deadline, so it is a wait and never a drop; without this a port that
+# never answers was asked again on every command, the stale port of #25.
+function _RedLogPeerDropped {
+    param($Exception)
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.OperationCanceledException] -or $e -is [System.TimeoutException]) { return $false }
+        $e = $e.InnerException
+    }
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.Net.Sockets.SocketException] -and
+            ($e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionReset -or
+             $e.SocketErrorCode -eq [System.Net.Sockets.SocketError]::ConnectionAborted)) { return $true }
+        $kind = $e.PSObject.Properties['HttpRequestError']
+        if ($null -ne $kind -and "$($kind.Value)" -eq 'ResponseEnded') { return $true }
+        $e = $e.InnerException
+    }
+    $false
+}
+
 function _RedLogPortStamp {
     try {
         $f = Get-Item -LiteralPath $script:_RedLogPortFile -ErrorAction Stop
@@ -378,6 +426,8 @@ function _RedLogBuildPayload {
     }
     if ($env:REDLOG_TERMINAL -eq '1') { $data['source'] = 'builtin-terminal' }
     $data['terminalId'] = $script:_RedLogSessionId
+    if ($script:_RedLogTmuxPane) { $data['tmux_pane'] = $script:_RedLogTmuxPane }
+    if ($script:_RedLogTmuxTarget) { $data['tmux_target'] = $script:_RedLogTmuxTarget }
     foreach ($k in $Extra.Keys) { $data[$k] = $Extra[$k] }
     $payload = @{ agent_type = 'shell'; data = $data }
     # Embed active project identity for spool attribution.
@@ -438,7 +488,9 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
-        if ($answered -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
+        # A drop is seen before the 2 s deadline; at the deadline it is the wait.
+        $dropped = ($asked.ElapsedMilliseconds -lt 1900) -and (_RedLogPeerDropped $_.Exception)
+        if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
             $script:_RedLogDeadPort  = $stamp

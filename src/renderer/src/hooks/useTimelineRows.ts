@@ -5,6 +5,11 @@ import type { RowBuffer } from '../lib/timelineRowBuffer'
 import { useTimelineLive } from './useTimelineLive'
 import { useTimelinePages } from './useTimelinePages'
 
+/** The least time between two publishes of paged history (lib/timelinePacer).
+ *  Chosen on the 198k project (PERF-19-TIMELINE-SCROLL §9): no more publishes
+ *  while it loads than before pages were folded in. */
+const PAGE_PUBLISH_GAP_MS = 500
+
 export interface TimelineRowsContext {
   eventFilterRef: MutableRefObject<EventFilter>
   generationRef: MutableRefObject<number>
@@ -68,7 +73,7 @@ export function useTimelineRows(active: boolean, filterKey: string, context: Tim
     rows: rows => {
       const { setEvents } = c.current
       rowBuffer.add(rows)
-      if (!publishNowRef.current) { publishLive.schedule(); return }
+      if (!publishNowRef.current) { publishLive.schedule(PAGE_PUBLISH_GAP_MS); return }
       publishNowRef.current = false
       setEvents(rowBuffer.rows())
     },

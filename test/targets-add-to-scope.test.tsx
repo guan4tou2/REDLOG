@@ -18,7 +18,7 @@ const T0 = 1_700_000_000_000
 
 interface Bridge { addTarget: ReturnType<typeof vi.fn>; save: ReturnType<typeof vi.fn> }
 
-function install(addTarget: (t: string, o?: { expectProjectId?: string }) => Promise<boolean>): Bridge {
+function install(addTarget: (t: string, o?: { expectProjectId?: string }) => Promise<boolean | { ok: false; error: 'project-changed' }>): Bridge {
   installTimelineBridge()
   const r = (window as unknown as { redlog: Record<string, Record<string, unknown>> }).redlog
   r.events.aggregateTargets = async () => [
@@ -75,8 +75,15 @@ describe('adding a target to the scope from the Targets page', () => {
     expect(b.save).not.toHaveBeenCalled()
   })
 
-  it('takes the chip back and says so when the project changed or the write failed', async () => {
-    const b = install(async () => false)
+  it.each([
+    ['the write failed', false],
+    // #179: the main process's one answer for a project change. An object is
+    // truthy; it must not read as a save.
+    ['the project changed', { ok: false, error: 'project-changed' } as const]
+  ])('takes the chip back and says so when %s', async (_why, answer) => {
+    const b = install(async () => answer)
+    const saved = vi.fn()
+    window.addEventListener('redlog:config-saved', saved)
     mountPage()
     await expandTarget('a.example')
     await act(async () => { fireEvent.click(screen.getByTestId('target-add-to-scope')) })
@@ -86,5 +93,7 @@ describe('adding a target to the scope from the Targets page', () => {
     expect(await screen.findByText(/無法將 a\.example 加入範圍|Could not add a\.example to scope/)).not.toBeNull()
     // The row is out of scope again, so its action is offered again.
     expect(screen.getByTestId('target-add-to-scope')).not.toBeNull()
+    expect(saved).not.toHaveBeenCalled()
+    window.removeEventListener('redlog:config-saved', saved)
   })
 })
