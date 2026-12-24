@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { useReadState } from '../lib/readState'
 import { RecordTerminalFlow, type RecordTarget } from './RecordTerminalFlow'
+import { WslNetworkNotice } from './WslNetworkNotice'
 import { RuntimePreparation } from './CapturePreparation'
 import { SectionLabel } from './SectionLabel'
 import { Button } from './Button'
@@ -134,18 +135,7 @@ export default function WslPanel({ t }: WslPanelProps): JSX.Element {
           {t('settings.wsl.networkMirrored')}
         </div>
       )}
-      {networkMode === 'nat' && (
-        <div className="px-3 py-2 rounded border border-redlog-warn/50 bg-redlog-warn/12 space-y-1">
-          <p className="text-xs text-redlog-warn">{t('settings.wsl.networkNat')}</p>
-          <p className="text-xs text-redlog-warn/80">{t('settings.wsl.natFix')}</p>
-        </div>
-      )}
-      {networkMode === 'not-configured' && (
-        <div className="px-3 py-2 rounded border border-redlog-warn/50 bg-redlog-warn/12 space-y-1">
-          <p className="text-xs text-redlog-warn/80">{t('settings.wsl.networkNotConfigured')}</p>
-          <p className="text-xs text-redlog-warn/70">{t('settings.wsl.natFix')}</p>
-        </div>
-      )}
+      <WslNetworkNotice mode={networkMode} />
 
       {/* Distro cards */}
       <div className="space-y-2">
