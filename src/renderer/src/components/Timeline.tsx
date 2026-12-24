@@ -41,9 +41,10 @@ import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewSto
 import { pairedToolHalf } from '../lib/toolPairing'
 import { nextSelection } from '../lib/timelineSelection'
 import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize, SINGLE_DOT_PX, MARK_HIT_PX, type TimelineCluster } from '../lib/timelineGeometry'
-import { buildTimeMap, computeDomainBounds, placeRulerMarkers, tickLabelAlign, type TimeMap } from '../lib/timelineTimeMap'
+import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
+import { TimelineAxis } from './timeline/TimelineAxis'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
@@ -71,7 +72,7 @@ import {
   LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS, COUNT_BADGE,
   type PluginEventType, type DotShape, IO_MARK_COLOR,
   displayTs, toLane,
-  axisLabel, ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
+  ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
   subagentIndentPx, SESSION_BAND_LABEL_COLOR
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
@@ -2291,69 +2292,11 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             }}
           >
             <div style={{ width: TRACK_W, position: 'relative' }}>
-              {/* Time axis */}
-              {/* Clipped: nothing on the axis may widen the track past TRACK_W,
-                  or 100% scrolls. The end labels align inward (tickLabelAlign). */}
-              <div className="border-b border-redlog-border/60 relative bg-redlog-bg/30 overflow-hidden" style={{ height: axisH }}>
-                {ticks.map((ts, i) => {
-                  const align = tickLabelAlign(toX(ts), TRACK_W)
-                  return (
-                  <span
-                    key={ts}
-                    data-testid="timeline-axis-label"
-                    data-align={align}
-                    // The end labels hang inward from their tick (tickLabelAlign)
-                    // and keep 4px off the pane's edge, where the axis clips.
-                    className={`absolute whitespace-nowrap text-xs text-redlog-text-faint font-mono tabular-nums ${
-                      align === 'center' ? '-translate-x-1/2' : align === 'end' ? '-translate-x-full pr-1' : 'pl-1'
-                    }`}
-                    style={{ left: toX(ts), top: timelineMode === 'standard' ? 2 : 6 }}
-                  >
-                    {/* v0.11.4 (AUDIT V6): a multi-day engagement showed several
-                        identical "09:11" ticks with nothing to separate them. Once
-                        the span crosses a day, the first tick and every tick that
-                        lands on a new date carry the date too. */}
-                    {axisLabel(ts, i, ticks, timeSpan)}
-                  </span>
-                  )
-                })}
-                {/* The ruler's markers. The wrapper ignores the pointer so a
-                    pan or a double-click starting here reaches the track; only
-                    the [Latest] chip is a target. */}
-                {timelineMode === 'standard' && (
-                  <div className="absolute inset-0 pointer-events-none">
-                    {rulerMarkers.focus && rulerFocusTs !== null && (
-                      <span
-                        data-testid="timeline-marker-focus"
-                        data-timeline-marker
-                        className={`absolute h-3.5 px-1 flex items-center whitespace-nowrap font-mono tabular-nums text-xs leading-none text-redlog-text border-redlog-accent ${
-                          rulerMarkers.focus.align === 'start' ? 'border-l-2' : 'border-r-2 -translate-x-full'
-                        }`}
-                        style={{ left: rulerMarkers.focus.x, top: 20 }}
-                      >
-                        {formatTime(rulerFocusTs, { seconds: true })} {t('timeline.marker.focus')}
-                      </span>
-                    )}
-                    {rulerMarkers.latest && rulerLatestTs !== null && (
-                      <button
-                        type="button"
-                        data-testid="timeline-marker-latest"
-                        data-timeline-marker
-                        onClick={() => { if (!didPan.current) resumeFollow() }}
-                        // The chip draws 14px tall; the ::after reaches 13px up
-                        // (never down, where the axis clips and the dots sit),
-                        // for a 27 CSS px target.
-                        className={`absolute h-3.5 px-1 flex items-center whitespace-nowrap font-mono tabular-nums text-xs leading-none text-redlog-text-dim hover:text-redlog-text pointer-events-auto cursor-pointer border-redlog-border focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-text-dim after:absolute after:inset-x-0 after:bottom-0 after:-top-[13px] ${
-                          rulerMarkers.latest.align === 'start' ? 'border-l' : 'border-r -translate-x-full'
-                        }`}
-                        style={{ left: rulerMarkers.latest.x, top: 20 + rulerMarkers.latest.row * 14 }}
-                      >
-                        {formatTime(rulerLatestTs, { seconds: true })} {t('timeline.marker.latest')}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              <TimelineAxis
+                ticks={ticks} toX={toX} trackW={TRACK_W} height={axisH} standard={timelineMode === 'standard'} timeSpan={timeSpan}
+                markers={rulerMarkers} focusTs={rulerFocusTs} latestTs={rulerLatestTs}
+                onLatest={() => { if (!didPan.current) resumeFollow() }} t={t}
+              />
 
               {/* Lanes area */}
               <div
