@@ -12,6 +12,8 @@ import type { ProjectMeta } from '../src/core/project-manager'
 import { ExportPlanRegistry } from '../src/core/export-plan'
 import { addExportEvent, addExportAttachment } from './helpers/export-fixtures'
 import { idListSha256 } from '../src/core/delivery/record'
+import { loadConfig } from '../src/core/config'
+import { observeEffectiveScope } from '../src/core/scope-version'
 
 // `deliver` reads a row's target from the stamp ingest leaves on it, and asks
 // about a row of a project with no scope. These rows carry the stamp, and the
@@ -28,6 +30,9 @@ describe('export plan IPC contract', () => {
   let active: ProjectMeta | null
   let handlers: Map<string, Handler>
   let now: number
+  /** The scope version the open wrote (Spec 077 FR-115): a chained system row,
+   *  so every export below carries it. */
+  let version: string
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-plan-ipc-'))
@@ -49,6 +54,8 @@ describe('export plan IPC contract', () => {
       addHudMarker: () => ({ ok: false })
     } as unknown as IpcContext
     registerDataExportIpc(ipcMain as never, ctx, { planRegistry: new ExportPlanRegistry({ now: () => now }) })
+    // What opening the project does first (main/index.ts startProject).
+    version = observeEffectiveScope(loadConfig(dir), { engagementId: 'eng-1', operatorId: 'op-1' }).id
   })
 
   afterEach(() => {
@@ -221,7 +228,7 @@ describe('export plan IPC contract', () => {
       plan: { id: string; fingerprint: string; counts: { included: number } }
     }
     expect(resolved.ok).toBe(true)
-    expect(resolved.plan.counts.included).toBe(2)
+    expect(resolved.plan.counts.included).toBe(3)
 
     addEvent('events', 'after-preview', 2000)
     const executed = await handlers.get('data:executeExportPlan')?.({}, { planId: resolved.plan.id } as never) as {
@@ -235,17 +242,17 @@ describe('export plan IPC contract', () => {
       ok: true,
       planId: resolved.plan.id,
       fingerprint: resolved.plan.fingerprint,
-      counts: { included: 2 }
+      counts: { included: 3 }
     })
     const artifact = JSON.parse(fs.readFileSync(executed.artifactPath, 'utf8')) as { events: Array<{ id: string }> }
-    expect(artifact.events.map((event) => event.id).sort()).toEqual(['before-a', 'before-b'])
+    expect(artifact.events.map((event) => event.id).sort()).toEqual(['before-a', 'before-b', version].sort())
     const manifest = JSON.parse(fs.readFileSync(`${executed.artifactPath}.manifest.json`, 'utf8')) as {
       exportPlan: { id: string; fingerprint: string; snapshot: unknown }
       actualCounts: { included: number }
     }
     expect(manifest).toMatchObject({
       exportPlan: { id: resolved.plan.id, fingerprint: resolved.plan.fingerprint },
-      actualCounts: { included: 2 }
+      actualCounts: { included: 3 }
     })
     expect(await handlers.get('data:executeExportPlan')?.({}, { planId: resolved.plan.id } as never)).toMatchObject({
       ok: false,
@@ -282,15 +289,15 @@ describe('export plan IPC contract', () => {
     addEvent('events', 'row-out', 1001, { targetId: 'out.test' })
     addEvent('events', 'row-none', 1002, { targetId: null, data: { _ingest: { target_via: 'none' } } })
     const { delivery, events } = await exportedDelivery(format)
-    expect(events.map(e => e.id)).toEqual(['row-in'])
+    expect(events.map(e => e.id).sort()).toEqual(['row-in', version].sort())
     expect(delivery).not.toHaveProperty('kind')
     expect(delivery.selection).toBe('filtered')
-    expect(delivery).toMatchObject({ delivered: 1, withheld: { operatorExcluded: 0, outOfScope: 1, unanswered: 1, cleared: 0 }, selectedIdsSha256: idListSha256(['row-in']) })
+    expect(delivery).toMatchObject({ delivered: 2, withheld: { operatorExcluded: 0, outOfScope: 1, unanswered: 1, cleared: 0 }, selectedIdsSha256: idListSha256(['row-in', version]) })
   })
   it.each(['json', 'ndjson', 'timeline'])('%s carries the summary with zero counts when nothing is withheld', async format => {
     addEvent('events', 'only', 1000, { targetId: 'example.test' })
     const { delivery } = await exportedDelivery(format)
-    expect(delivery).toMatchObject({ selection: 'all', delivered: 1, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }, redacted: 0 })
+    expect(delivery).toMatchObject({ selection: 'all', delivered: 2, withheld: { operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 }, redacted: 0 })
   })
 
   it.each([
@@ -404,7 +411,8 @@ describe('export plan IPC contract', () => {
     }
     expect(executed).toMatchObject({
       ok: true,
-      counts: { included: includeOutOfScope ? 1 : 0, outOfScope: 1, includedOutOfScope: includeOutOfScope ? 1 : 0, unanswered: 0 }
+      // The scope version row is delivered either way.
+      counts: { included: includeOutOfScope ? 2 : 1, outOfScope: 1, includedOutOfScope: includeOutOfScope ? 1 : 0, unanswered: 0 }
     })
     expect(resolved.plan.counts).toEqual(executed.counts)
     // By row id, not by substring: the seal's delivery record names the chain
@@ -561,8 +569,11 @@ describe('export plan IPC contract', () => {
     const executed = await handlers.get('data:executeExportPlan')?.({}, {
       planId: resolved.plan.id
     } as never) as { ok: true; artifactPath: string }
-    // The approved row, then the export's seal (bundle version 4).
+    // The approved row, then the export's seal (bundle version 4). The config
+    // rewritten above is a new scope version, written before the plan; the
+    // scope version rows are left aside here.
     const [row, seal] = fs.readFileSync(path.join(executed.artifactPath, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { data: string })
+      .filter((l) => JSON.parse(l.data).subtype !== 'config_changed')
     expect(JSON.parse(row.data).command).toBe('curl https://outside.test/private')
     expect(JSON.parse(seal.data).subtype).toBe('export_sealed')
   })

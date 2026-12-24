@@ -32,6 +32,7 @@ import { redact, getRules } from './redaction'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
+import { observeEffectiveScope } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
 import { writeApprovedHar } from './har-export-stream'
@@ -621,6 +622,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // then sent. A seal that cannot be written sends nothing.
       const requestEngagement = engagementId
       const config = activeExportConfig()
+      // The scope this file is judged by is put on the chain first, if it is
+      // not the chain's last scope version (Spec 077 FR-115 item 2).
+      try { withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId })) }
+      catch (e) { console.error('[export/har] scope version not recorded:', (e as Error).message); json(res, 500, { error: 'export failed' }); return }
       const scope = activeExportScope(config)
       const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
       // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
@@ -983,7 +988,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
       if (!await readJsonObject(req, res, 'export', [], undefined, true)) return
       try {
-        const scope = activeExportScope()
+        const config = activeExportConfig()
+        // Spec 077 FR-115 item 2, as for the HAR above.
+        withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId }))
+        const scope = activeExportScope(config)
         const exporter = bundleExporterRef
         const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope }))
         json(res, 201, { outDir: bundle.outDir, manifest: bundle.manifest })

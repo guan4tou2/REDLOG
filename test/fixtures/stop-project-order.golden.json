@@ -156,6 +156,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "observeEffectiveScope({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,optionalCapture,agentTailer,loot,retention}, {engagementId,operatorId})",
    "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
@@ -253,6 +254,7 @@
    "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
    "backfillCastIndex().catch(ƒ)",
    "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+   "observeEffectiveScope({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,optionalCapture,agentTailer,loot,retention}, {engagementId,operatorId})",
    "migrateBookmarksToMarks({engagementId,operatorId})",
    "writeSpoolIdentity(<projectRuntime.begin()>)",
    "projectRuntime.activate(<projectRuntime.begin()>)"
@@ -374,6 +376,7 @@
   "backfillCastIndex(\"PROJECT_DIR\", undefined, <projectRuntime.begin().signal>)",
   "backfillCastIndex().catch(ƒ)",
   "startHttpBodyIndexCatchUp(\"PROJECT_DIR\", {isCurrent,onError})",
+  "observeEffectiveScope({engagement,operator,network,scope,screenshot,terminal,browser,httpCapture,redaction,fileWatcher,processMonitor,connectionMonitor,optionalCapture,agentTailer,loot,retention}, {engagementId,operatorId})",
   "migrateBookmarksToMarks({engagementId,operatorId})",
   "writeSpoolIdentity(<projectRuntime.begin()>)",
   "projectRuntime.activate(<projectRuntime.begin()>)"

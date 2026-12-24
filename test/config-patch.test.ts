@@ -160,7 +160,8 @@ describe('config store', () => {
     const store = createConfigStore({
       projectDir: () => dir, identity: () => ctx,
       resolveOperator: (_prev, next) => next,
-      apply: (r) => { applied.push(r) }
+      apply: (r) => { applied.push(r) },
+      observeScope: () => {}
     })
     return { dir, store, applied, bytes: () => fs.readFileSync(path.join(dir, 'config.yaml'), 'utf-8') }
   }
@@ -254,7 +255,7 @@ describe('config store', () => {
   })
 
   it('no project open: refused', () => {
-    const store = createConfigStore({ projectDir: () => null, identity: () => null, resolveOperator: (_p, n) => n, apply: () => {} })
+    const store = createConfigStore({ projectDir: () => null, identity: () => null, resolveOperator: (_p, n) => n, apply: () => {}, observeScope: () => {} })
     expect(store.patch({ ops: [] })).toEqual({ ok: false, reason: 'no-project' })
   })
 })

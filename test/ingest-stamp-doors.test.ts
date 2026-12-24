@@ -219,7 +219,7 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
 
   it('names every writer it imports', () => {
     expect(writerImports().filter((n) => !READ_ONLY[n] && n !== 'ingest').sort()).toEqual(
-      ['addArtifactRow', 'anchorNow', 'exportBundle', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
+      ['addArtifactRow', 'anchorNow', 'exportBundle', 'observeEffectiveScope', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
   })
 
   it('every call of a writer is inside withEntrance(LEGACY_API, …) on the same line', () => {
@@ -313,14 +313,16 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
   //   /api/loot/scan     LootDetector.scan -> emit: one `loot` row when the
   //                      text has a match (this text: generic_api_key);
   //   /api/screenshot    the agent's own row (the stand-in above writes one);
-  //   /api/export/bundle exportBundle (no exporter configured here): a
-  //                      `logged_tier_digest` row, only when the logged tier
-  //                      has rows, then the `export_sealed` seal. `setup`
-  //                      writes one logged row first so both are driven.
+  //   /api/export/bundle first the project's scope version, a `config_changed`
+  //                      row, when the chain does not hold it yet (Spec 077
+  //                      FR-115); then exportBundle (no exporter configured
+  //                      here): a `logged_tier_digest` row, only when the
+  //                      logged tier has rows, then the `export_sealed` seal.
+  //                      `setup` writes one logged row first so both are driven.
   const ROUTES: Array<{ route: string; body: Record<string, unknown>; status: number; rows: Array<[string, string | null]>; setup?: () => void }> = [
     { route: '/api/loot/scan', body: { text: fakeCredential('Th1rd', 'S3cret', 'Value!') }, status: 200, rows: [['loot', 'credential_detected']] },
     { route: '/api/screenshot', body: {}, status: 200, rows: [['screenshot', null]] },
-    { route: '/api/export/bundle', body: {}, status: 201, rows: [['system', 'logged_tier_digest'], ['system', 'export_sealed']],
+    { route: '/api/export/bundle', body: {}, status: 201, rows: [['system', 'config_changed'], ['system', 'logged_tier_digest'], ['system', 'export_sealed']],
       setup: () => { expect(ingestMod.ingestEvent('dns', { subtype: 'dns_query', qname: 'export-doors.test' }, who)?.tier).toBe('logged') } }
   ]
   for (const r of ROUTES) {
@@ -332,7 +334,8 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
     })
   }
   // GET /api/export/har seals the HAR it answers with: one `export_sealed` row,
-  // caused by the request (Spec 077 ruling 29).
+  // caused by the request (Spec 077 ruling 29). The scope version is already on
+  // the chain: the bundle route above wrote it, and the scope has not moved.
   it('/api/export/har: its seal row is legacy-api', async () => {
     const rows = await newRows(() => fetch(`${base}/api/export/har`, { headers: { Authorization: `Bearer ${token}` } }), 200)
     expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'export_sealed']])

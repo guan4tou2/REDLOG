@@ -22,9 +22,17 @@ import type { DeliveryRule } from '../../core/delivery/rules'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
 import { sealExportedFile } from '../../core/export-file-seal'
+import { observeEffectiveScope } from '../../core/scope-version'
+import { getPrimaryOperator } from '../../core/db/operators'
+
+/** The export dialog's one read of the project file: the policy fingerprint
+ *  checks and the scope version before a plan both take it from here. */
+function projectConfig(project: Parameters<typeof getProjectPath>[0]) {
+  return loadConfig(getProjectPath(project))
+}
 
 function currentDeliveryFingerprint(project: Parameters<typeof getProjectPath>[0]): string {
-  return deliveryPolicyFingerprint(loadConfig(getProjectPath(project)))
+  return deliveryPolicyFingerprint(projectConfig(project))
 }
 
 function sanitizationRevision(): string {
@@ -34,6 +42,12 @@ function sanitizationRevision(): string {
 async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, splitGroups: string[], plans: ExportPlanRegistry, runTask: ExportTaskRunner): Promise<ExportPlan> {
   const project = ctx.getActiveProject()
   if (!project) throw new Error('no-active-project')
+  // Before the plan: the scope the worker will freeze is put on the chain if it
+  // is not the chain's last scope version (Spec 077 FR-115 item 2). A row that
+  // cannot be written fails the plan rather than plan against a scope the chain
+  // does not hold (FR-116).
+  const config = projectConfig(project)
+  observeEffectiveScope(config, { engagementId: config.engagement.id, operatorId: getPrimaryOperator()?.id ?? config.operator.id })
   const revision = sanitizationRevision()
   const pluginLiterals = pluginDeliveryLiterals()
   const result = await runTask({ kind: 'plan', project, request: rawRequest, splitGroups, pluginLiterals }, () => ctx.getActiveProject()?.id === project.id)

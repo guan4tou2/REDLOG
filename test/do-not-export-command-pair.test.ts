@@ -212,7 +212,8 @@ sqlite.describe('a do-not-export mark covers the command', () => {
       { ok: boolean; plan?: { counts: { operatorExcluded: number; included: number } } }
     expect(resolved.ok).toBe(true)
     expect(resolved.plan!.counts.operatorExcluded).toBe(2)
-    // The command that was not marked, and the mark itself (a system row always leaves).
-    expect(resolved.plan!.counts.included).toBe(3)
+    // The command that was not marked, the mark itself and the scope version the
+    // plan wrote first (system rows always leave; Spec 077 FR-115).
+    expect(resolved.plan!.counts.included).toBe(4)
   })
 })

@@ -89,6 +89,10 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
     expect(at('  apply.step agentTailer')).toBeLessThan(at('configureApi('))
     expect(at('configureApi(')).toBeLessThan(at('onApiProjectOpen('))
     expect(at('writeSpoolIdentity(')).toBeGreaterThan(at('onApiProjectOpen('))
+    // The open's scope version is signed: it is written once the API has
+    // registered the primary operator and made its key (Spec 077 FR-115; #244's
+    // install-smoke found it unsigned when it ran before).
+    expect(at('observeEffectiveScope(')).toBeGreaterThan(at('onApiProjectOpen('))
     expect(calls.at(-1)).toBe('projectRuntime.activate(<projectRuntime.begin()>)')
   })
 

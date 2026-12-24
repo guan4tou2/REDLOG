@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import { getDB } from '../../src/core/db/index'
+import { loadConfig, snapshotScope } from '../../src/core/config'
+import { effectiveScopeOf } from '../../src/core/scope-version'
 
 export function addExportEvent(
   table: 'events' | 'events_logged',
@@ -25,4 +27,16 @@ export function addExportAttachment(projectDir: string, relativePath: string, co
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   fs.writeFileSync(filePath, content)
   return filePath
+}
+
+/** The scope version an open writes first (Spec 077 FR-115), as a fixed row:
+ *  the effective scope of the project's config.yaml as it is now, so the plan
+ *  finds it on the chain and writes none of its own. A golden that hashes a
+ *  whole export stays deterministic: the id and the time are given. */
+export function addScopeVersion(projectDir: string, id = 'scope-version', timestamp = 999): void {
+  const to = effectiveScopeOf(snapshotScope(loadConfig(projectDir)))
+  addExportEvent('events', id, timestamp, {
+    agentType: 'system', subtype: 'config_changed', targetId: null,
+    data: { changed: { 'scope.effective': { from: null, to } }, basis: 'observed', description: 'Config changed: scope.effective (observed)' }
+  })
 }
