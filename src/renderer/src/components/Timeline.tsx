@@ -40,11 +40,14 @@ import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/
 import { useTrackWheel } from '../hooks/useTrackWheel'
 import { useTrackJumps } from '../hooks/useTrackJumps'
 import { useEventActions } from '../hooks/useEventActions'
+import { useCommandMarks, MAX_VISIBLE_TERMINAL_ROWS } from '../hooks/useCommandMarks'
+import { useRulerMarkers } from '../hooks/useRulerMarkers'
+import { useVerticalOffsets } from '../hooks/useVerticalOffsets'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
 import { filterVisibleClusters } from '../lib/timelineGeometry'
-import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
+import { buildTimeMap, computeDomainBounds, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
@@ -59,11 +62,11 @@ import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatc
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
   drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
-  timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
+  timestampExtent, displayStamps, collapsibleTurnCount,
   sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
 import { nextTrackOrder } from '../lib/timelineIntervals'
-import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN_LINE_PX, type IntervalMark } from '../lib/timelineIntervalLayout'
+import type { IntervalMark } from '../lib/timelineIntervalLayout'
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
@@ -77,9 +80,6 @@ import type { MarkEventAnchor } from '../lib/markAnchor'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
 
-// Spec 078 Q1: the standard mode shows the event row and at most this many
-// terminal rows; the rest are reached by scrolling vertically.
-const MAX_VISIBLE_TERMINAL_ROWS = 3
 // Wide enough for an indented lane label: the column carries a caret, a band
 // name, and under it a dot plus a lane name at a 24px indent. At 92px that
 // left ~60px for the name and every label past six characters rendered as an
@@ -603,25 +603,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     events, rawEvents, standard: timelineMode === 'standard', eventsMapRef, unfinishedIds, brokenAtId, t
   })
 
-  // The ruler's two markers. [Focus] is the selected event's instant, [Latest]
-  // the newest loaded one; both are track x positions from the same `toX` the
-  // dots use, so zoom and pan move them with the dots. A selection outside the
-  // loaded domain gets no marker rather than one pinned to an edge.
-  const latestShown = useTimelineDerived(latestDisplay, events)
-  const rulerLatestTs = Number.isFinite(latestShown) ? latestShown : null
-  const rulerFocusTs = selectedEvent ? displayTs(selectedEvent) : null
-  // The mark row cites the selected event and is placed at its time.
-  const selectedMarkId = selectedEvent?.id
-  const selectedMarkTitle = selectedEvent ? titleOf(selectedEvent) : ''
-  useEffect(() => {
-    onSelectEvent?.(selectedMarkId && rulerFocusTs !== null ? { id: selectedMarkId, ts: rulerFocusTs, title: selectedMarkTitle } : null)
-  }, [onSelectEvent, selectedMarkId, rulerFocusTs, selectedMarkTitle])
-  useEffect(() => () => onSelectEvent?.(null), [onSelectEvent])
-  const rulerMarkers = useMemo(() => placeRulerMarkers({
-    focusX: rulerFocusTs !== null && rulerFocusTs >= timeStart && rulerFocusTs <= timeEnd ? toX(rulerFocusTs) : null,
-    latestX: rulerLatestTs !== null ? toX(rulerLatestTs) : null,
-    trackW: TRACK_W
-  }), [rulerFocusTs, rulerLatestTs, timeStart, timeEnd, toX, TRACK_W])
+  // The ruler's [Focus] and [Latest] markers, and the mark row's citation.
+  const { rulerMarkers, rulerFocusTs, rulerLatestTs } = useRulerMarkers({
+    events, selectedEvent, titleOf, onSelectEvent, timeStart, timeEnd, toX, trackW: TRACK_W
+  })
 
   // The follow badge and the [Latest] marker do the same thing: scroll to the
   // newest edge and take follow mode back.
@@ -650,21 +635,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     selectedEvent, loading, events, focusEventId, focusTs, active, eventsMapRef, selectedRef,
     reopen: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }, setRestoreFocusId
   })
-  // The vertical offsets of the lane stack and the card rail. A hidden box
-  // reads 0 and drops what is written, so they are taken from scroll events
-  // while it is on screen and written back on return (same place as the
-  // horizontal restore; the track's own scroller is that one's).
-  const verticalOffsets = useRef(new Map<HTMLElement, number>())
-  const verticalWasActive = useRef(active)
-  useLayoutEffect(() => {
-    const returning = active && !verticalWasActive.current
-    verticalWasActive.current = active
-    if (!returning) return
-    for (const [el, top] of verticalOffsets.current) {
-      if (el.isConnected) el.scrollTop = top
-      else verticalOffsets.current.delete(el)
-    }
-  }, [active])
+  // The lane stack's and the card rail's vertical offsets, kept across a hide.
+  const keepVerticalOffset = useVerticalOffsets(active, scrollRef)
 
   // The marks to draw, clustered where dense, and the zoom that splits the
   // tightest burst apart (v0.11.6 AUDIT V13).
@@ -673,21 +645,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     maxTrackW: MAX_TRACK_W, foldById, visibleRows, rowEvents, toX, laneH
   })
 
-  const rowOf = useMemo(() => new Map(visibleRows.map((key, i) => [key, i])), [visibleRows])
-  const endsMayBeMissing = false // S4 derives this from read completeness.
-  const intervalMarks = useMemo(() => layoutIntervalMarks({
-    set: intervalSet, rowOf, toX, trackW: TRACK_W, laneH,
-    clusterPx: INTERVAL_MIN_LINE_PX, endsMayBeMissing
-  }), [intervalSet, rowOf, toX, TRACK_W, laneH, endsMayBeMissing])
-  const [rowView, setRowView] = useState({ first: 0, last: MAX_VISIBLE_TERMINAL_ROWS })
-  const readRowView = useCallback((el: HTMLDivElement) => {
-    const height = el.clientHeight || Math.min(visibleRows.length, 1 + MAX_VISIBLE_TERMINAL_ROWS) * laneH + axisH
-    const next = visibleTrackRows(el.scrollTop, height, axisH, laneH, visibleRows.length)
-    setRowView(prev => prev.first === next.first && prev.last === next.last ? prev : next)
-  }, [axisH, laneH, visibleRows.length])
-  // Invariant: rowView describes the actually mounted scroller, never its
-  // predecessor. Read after every layout, including spinner remounts and row changes.
-  useLayoutEffect(() => { if (active && laneScrollRef.current) readRowView(laneScrollRef.current) })
 
   // Only terminal ends and recording pauses make a band; the domain moves on
   // every flush, so the bands are re-placed from those few rows.
@@ -727,18 +684,11 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     [clusters, view.left, view.width, TRACK_W]
   )
 
-  const visibleIntervalMarks = useMemo(() => filterVisibleMarks(
-    intervalMarks, TRACK_W, view.left / 100 * TRACK_W, view.width / 100 * TRACK_W, rowView
-  ), [intervalMarks, TRACK_W, view.left, view.width, rowView])
-
-  const markByIntervalId = useMemo(() => {
-    const byId = new Map<string, IntervalMark>()
-    for (const mark of intervalMarks) for (const iv of mark.intervals) byId.set(iv.id, mark)
-    return byId
-  }, [intervalMarks])
-  const selectedInterval = selectedEvent ? intervalSet.byMemberId.get(selectedEvent.id) : undefined
-  const selectedMark = selectedInterval ? markByIntervalId.get(selectedInterval.id) : undefined
-  const selectedIntervalMark = selectedMark && visibleIntervalMarks.includes(selectedMark) ? selectedMark : undefined
+  // Spec 078: the command intervals laid out on their rows, the rows the lane
+  // scroller shows, and the mark that holds the selected event.
+  const { rowOf, rowView, readRowView, visibleIntervalMarks, selectedIntervalMark } = useCommandMarks({
+    intervalSet, visibleRows, toX, trackW: TRACK_W, laneH, axisH, view, selectedId: selectedEvent?.id, active, laneScrollRef
+  })
   const selectedCluster = selectedEvent ? visibleClusters.find((c) => c.events.some((e) => e.id === selectedEvent.id)) : undefined
   const tabStopKey = selectedCluster?.key ?? selectedIntervalMark?.key ?? visibleClusters[0]?.key ?? visibleIntervalMarks[0]?.key
   const restoreTrackFocus = useRef(false)
@@ -1092,11 +1042,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   return (
     <div
       className="flex flex-col h-full relative"
-      onScrollCapture={(e) => {
-        const el = e.target as HTMLElement
-        if (active && el !== scrollRef.current && el.scrollTop > 0) verticalOffsets.current.set(el, el.scrollTop)
-        else if (active && el !== scrollRef.current) verticalOffsets.current.delete(el)
-      }}
+      onScrollCapture={keepVerticalOffset}
     >
       {/* v0.6.89.5 feature 5: broken-chain top banner. Sticks above the header
           so it can't be missed. Dismiss hides for the current mount only —
