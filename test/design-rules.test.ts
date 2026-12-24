@@ -33,7 +33,7 @@ const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
   'ReturnTrail.tsx': [60],
   'Sidebar.tsx': [40],
   'StatusBar.tsx': [50],
-  'Timeline.tsx': [25, 30, 30, 30, 50, 50, 50, 60, 60, 60, 80, 80],
+  'Timeline.tsx': [25, 30, 30, 30, 50, 50, 50, 60, 60, 60, 80],
   'TimelineEventDetails.tsx': [60],
   'TranscriptView.tsx': [50, 60, 70],
   'timeline/CausalGraph.tsx': [60, 60],
@@ -41,6 +41,7 @@ const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
   'timeline/TimelineEventInspector.tsx': [60, 60],
   'timeline/TimelineEventLog.tsx': [40, 60, 60],
   'timeline/TimelineLanesHeader.tsx': [60],
+  'timeline/TimelineMinimap.tsx': [80],
   'timeline/TimelineToolbar.tsx': [50, 50, 50, 80]
 }
 
