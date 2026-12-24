@@ -17,7 +17,7 @@
 // `insertEvent` stays the DB write; ingest is the policy around it.
 
 import { insertEvent, lastRecordingResumeTime, PAUSE_EXEMPT_AGENT_TYPES, type RedLogEvent, type EnvelopeInput } from './db/events'
-import { dbEngagement, dbGeneration } from './db/index'
+import { dbEngagement, dbGeneration, dbReadOnly } from './db/index'
 import { eventBus } from './event-bus'
 import { isCapturePlumbing } from './capture-plumbing'
 import { commandIdOf, relatedCommandCandidates, resolveIncomingCauses, noteStartEvent, resetCausesResolver, type StoredLinks } from './causes-resolver'
@@ -155,7 +155,7 @@ export interface IngestResult {
   /** Why nothing was written. `paused` = recording is paused and this type is
    *  not exempt; `dedup` = insertEvent's 2 s duplicate window; `plumbing` =
    *  RedLog's own shell wiring, which never becomes evidence. */
-  skipped?: 'paused' | 'dedup' | 'plumbing' | 'unrecorded'
+  skipped?: 'paused' | 'dedup' | 'plumbing' | 'unrecorded' | 'project-archived'
   /** Companion rows written because of this one (cleanup, file transfer, credential use, loot…). */
   companions: RedLogEvent[]
   /** A shell `command_start` whose judged target the live scope explicitly
@@ -194,6 +194,9 @@ export function ingest(input: IngestInput): IngestResult {
     console.error(`[ingest] refused a ${agentType} row for engagement ${input.engagementId}: the open database belongs to ${bound}`)
     return { event: null, skipped: 'dedup', companions: [] }
   }
+  // Spec 073 FR-032: an archived project's session takes nothing in, and
+  // nothing is enriched on the way (bodies, raw sidecars, command pairs).
+  if (dbReadOnly()) return { event: null, skipped: 'project-archived', companions: [] }
   dropStateOfClosedProject()
 
   // The stamp's half that must happen first (FR-090: stamp before dedup,

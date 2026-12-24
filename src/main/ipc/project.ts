@@ -4,9 +4,13 @@ import type { ConfigStore } from '../config-store'
 import { loadConfig, mergeInitialConfig, type RedLogConfig } from '../../core/config'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
+  archiveProject, unarchiveProject,
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, type ProjectMeta
 } from '../../core/project-manager'
 import { availableProjectBytes } from '../project-storage'
+import { dbReadOnly } from '../../core/db/index'
+
+const appVersion = (): string => typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
 
 /** What the project handlers need from index.ts: the runtime that holds the
  *  open project, the config store, and the open/close sequence. */
@@ -46,12 +50,16 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
     const project = openProject(id)
     if (!project) return null
     startProject(project)
-    return project
+    return { ...project, readOnly: dbReadOnly() }
   })
   // Never the open project: its database, casts and API token are in use, and
   // the API answered 401 once the folder went. The picker deletes from the
   // closed state; `false` is the refusal it already reports.
   ipcMain.handle('project:delete', (_e, id: string) => deleteProject(id, runtime.project()?.id))
+  // Spec 073 FR-031: only a project that is not open, and only from the picker,
+  // which is on screen only while none is. Null is the refusal.
+  ipcMain.handle('project:archive', (_e, id: string) => runtime.current() ? null : archiveProject(id, runtime.project()?.id, appVersion()))
+  ipcMain.handle('project:unarchive', (_e, id: string) => runtime.current() ? null : unarchiveProject(id, runtime.project()?.id, appVersion()))
   ipcMain.handle('project:rename', (_e, id: string, name: string) => {
     const updated = renameProject(id, name)
     // Keep the open project's name in sync if it is the one renamed — the
@@ -65,7 +73,7 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
   })
   ipcMain.handle('project:active', () => {
     const project = runtime.project()
-    return project ? { id: project.id, name: project.name, createdAt: project.createdAt } : null
+    return project ? { id: project.id, name: project.name, createdAt: project.createdAt, readOnly: dbReadOnly() } : null
   })
   ipcMain.handle('project:close', () => {
     if (runtime.current()) stopProject()

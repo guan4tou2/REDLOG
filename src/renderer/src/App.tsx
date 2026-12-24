@@ -78,7 +78,7 @@ function PaneLoading(): JSX.Element {
 }
 
 export default function App(): JSX.Element {
-  const [project, setProject] = useState<{ id: string; name: string } | null>(null)
+  const [project, setProject] = useState<{ id: string; name: string; readOnly?: boolean } | null>(null)
   const pickerPosition = useRef<PickerPosition | null>(null)
   // `project.active()` is an IPC round trip. Until it answers, `project` is
   // null, which used to render the picker and then replace it with the restored
@@ -524,9 +524,10 @@ export default function App(): JSX.Element {
             <ControlBoundary name={t('export.title')}>
               <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={() => jump(settingsTarget('scope'))} />
             </ControlBoundary>
-            <ControlBoundary name={t('browser.launch')}>
+            {/* Spec 073 FR-032: nothing captures in an archived project's session. */}
+            {!project.readOnly && <ControlBoundary name={t('browser.launch')}>
               <LaunchBrowserButton onNavigate={link} />
-            </ControlBoundary>
+            </ControlBoundary>}
           </ControlBoundary>
         </div>
       </div>

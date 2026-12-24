@@ -37,7 +37,7 @@ import { isKindAllowed } from './external-event-policy'
 import { ingest, committedEventOf } from './ingest'
 import { isPauseJudgedGap, queueGapAgainstPauses } from './queue-gap'
 import { sourceTimeRejection } from './db/events'
-import { getDB } from './db/index'
+import { getDB, dbReadOnly } from './db/index'
 import { recordedPauses, stateAt, spanBeganIn, pausedIntervals, reachesUnknown, type RecordedPauses } from './recording-state'
 import { eventBus } from './event-bus'
 import { noteDbError } from './capture-health'
@@ -215,7 +215,9 @@ export function drainSpoolOnce(
   options: SpoolReplayOptions = {},
   session?: SpoolDrainSession
 ): SpoolReplayResult | null {
-  if (eventBus.paused) return null
+  // Spec 073 FR-032: an archived project's session leaves the handoff
+  // directory as it is; its files wait for the project they belong to.
+  if (eventBus.paused || dbReadOnly()) return null
   const clock = options.now ?? Date.now
   const own = session ?? new SpoolDrainSession(opening)
   const sliceOptions = own.options(options)

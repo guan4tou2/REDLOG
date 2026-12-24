@@ -8,7 +8,7 @@ import {
   type UnattributedSpoolSummary, type ClearUnattributedResult
 } from './spool-replay'
 import { listPlugins } from './plugins'
-import { getDB, getProjectDir } from './db/index'
+import { getDB, getProjectDir, dbReadOnly } from './db/index'
 import { createActivityProbe, type ActivityProbe, type ProbeFs } from './agent-activity-probe'
 import { detectHooks, invalidateCommandCache } from './hooks-manager'
 import { listTerminalEnrollments } from './terminal-enrollment'
@@ -495,6 +495,8 @@ export function pendingSpoolDirectory(home = os.homedir()): string {
  *  cached health with it: the card asks again straight away, and an answer
  *  cached a moment ago would still list what was just deleted. */
 export function clearUnattributedCommands(upTo: number): ClearUnattributedResult {
+  // Spec 073 FR-032: the handoff directory is left alone in a read-only session.
+  if (dbReadOnly()) return { removed: 0, failed: 0 }
   const result = clearUnattributedSpool(pendingSpoolDirectory(), upTo)
   healthCache = null
   return result
