@@ -34,10 +34,10 @@ import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { useTimelineKeys } from '../hooks/useTimelineKeys'
 import { useTimelineLoadBack } from '../hooks/useTimelineLoadBack'
 import { useEarlierMatches } from '../hooks/useEarlierMatches'
+import { useTrackGestures } from '../hooks/useTrackGestures'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
-import { formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -1613,6 +1613,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
   }
 
+  const trackGestures = useTrackGestures(scrollRef, {
+    timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, t
+  })
+
   if (loading && events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -1874,51 +1878,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             className={`flex-1 overflow-x-auto overflow-y-hidden cursor-grab${terminalRows ? ' self-start' : ''}`}
             onMouseDown={handleMouseDown}
             onScroll={updateView}
-            onDoubleClick={(e) => {
-              // §6: double-clicking empty track frames the five minutes either
-              // side of that instant — the question "what happened around
-              // here" asked with the bluntest possible gesture.
-              const target = e.target as HTMLElement | null
-              if (target?.closest('[data-timeline-popup]')) return
-              if (target?.closest('[data-timeline-event]')) return
-              if (target?.closest('[data-timeline-marker]')) return
-              const el = scrollRef.current
-              if (!el || timeSpan <= 0) return
-              const rect = el.getBoundingClientRect()
-              const cursorX = e.clientX - rect.left
-              const ts = fromX(el.scrollLeft + cursorX)
-              const targetSpan = 10 * 60_000
-              const next = Math.min(maxZoomRef.current, Math.max(MIN_ZOOM, (timeSpan / targetSpan)))
-              pendingZoomAnchor.current = { frac: (el.scrollLeft + cursorX) / TRACK_W, cursorX }
-              setZoom(next)
-              void ts
-            }}
-            onContextMenu={(e) => {
-              // v0.6.87 C1 dropped a marker on the bare right-click. Two
-              // problems, both from §10. The renderer's `preventDefault` does
-              // not reach the main process's own `context-menu` event, so a
-              // right-click over selected text both dropped a marker and
-              // opened the copy menu — and that marker was already hashed into
-              // the chain by the time the menu appeared. And a chained event
-              // is not something a stray right-click should be able to write.
-              // It is a menu item now: right-click offers it, a click takes it.
-              if (!onDropMarker) return
-              const target = e.target as HTMLElement | null
-              if (target?.closest('[data-timeline-popup]')) return
-              if (target?.closest('[data-timeline-event]')) return
-              if (target?.closest('[data-timeline-marker]')) return
-              e.preventDefault()
-              const el = scrollRef.current
-              if (!el || timeSpan <= 0) return
-              const rect = el.getBoundingClientRect()
-              const trackX = (e.clientX - rect.left) + el.scrollLeft
-              const ts = Math.round(fromX(trackX))
-              void window.redlog.ui.contextMenu([
-                { id: 'drop-marker', label: t('timeline.dropMarkerHere', { time: formatTime(ts, { seconds: true }) }) }
-              ]).then((picked) => {
-                if (picked === 'drop-marker') onDropMarker(ts)
-              })
-            }}
+            onDoubleClick={trackGestures.onDoubleClick}
+            onContextMenu={trackGestures.onContextMenu}
           >
             <div style={{ width: TRACK_W, position: 'relative' }}>
               <TimelineAxis
