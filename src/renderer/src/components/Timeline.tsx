@@ -38,10 +38,11 @@ import { useTimelineRows } from '../hooks/useTimelineRows'
 import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { useLaneRows } from '../hooks/useLaneRows'
 import { useParsedQuery } from '../hooks/useParsedQuery'
+import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { computeMaxZoom, buildClusters, filterVisibleClusters, SINGLE_DOT_PX, type TimelineCluster } from '../lib/timelineGeometry'
+import { filterVisibleClusters, type TimelineCluster } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
@@ -56,7 +57,7 @@ import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainS
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
-  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows, trackGap, laneGap,
+  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
   timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
   sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
@@ -72,8 +73,7 @@ import { useContributeExport } from '../lib/exportScope'
 import {
   LANES, LANE_LABEL_KEYS, type LaneId,
   type PluginEventType,
-  displayTs, dotShape,
-  subagentIndentPx
+  displayTs
 } from '../lib/timelineDomain'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import type { ExportRequest } from '../../../core/export-plan'
@@ -743,50 +743,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     }
   }, [active])
 
-  // Collapse events that fall within ~14px of each other on the same lane into a
-  // single clickable marker (with a count) so dense bursts stay legible. Zooming
-  // in widens the track, so clusters naturally split apart into individual dots.
-  const CLUSTER_PX = 14
-
-  // v0.11.6 (AUDIT V13): the zoom ceiling follows event density.
-  //
-  // It was a flat 6. A burst of thousands of events inside one second — a
-  // scanner run, an agent tool loop — collapses into a single cluster, and no
-  // amount of zooming could pull it apart: the popup lists 50 and the rest
-  // were unreachable through the UI entirely. The events were in the chain and
-  // in the export, just not viewable.
-  //
-  // The ceiling now comes from the tightest gap between two events in the same
-  // lane: enough zoom to put CLUSTER_PX between them. Sparse projects keep a
-  // ceiling near 6 (nothing to gain); a dense burst raises it as far as that
-  // burst needs. Virtualisation (v0.11.1) means a wider track costs no extra
-  // DOM, which is what makes this affordable.
-  // The gap is kept per flush (lib/timelineIncremental): between consecutive
-  // display times on the one standard track, or within each lane, in order.
-  const standardGap = useTimelineDerived(trackGap, standardTrack).min
-  const swimGap = useTimelineDerived(laneGap, events, pluginTypes).min
-  const maxZoom = useMemo(() => computeMaxZoom({
-    // One track in standard mode, so the tightest gap is between ANY two events.
-    tightestGap: timelineMode === 'standard' ? standardGap : swimGap,
-    timeSpan,
-    clusterPx: CLUSTER_PX,
-    maxTrackW: MAX_TRACK_W,
-    baseTrackW
-  }), [standardGap, swimGap, timeSpan, timelineMode, baseTrackW])
-  // The wheel handler is bound once and reads this through a ref rather than
-  // re-binding on every density change.
-  const maxZoomRef = useRef(maxZoom)
-  useEffect(() => { maxZoomRef.current = maxZoom }, [maxZoom])
-  // A lone event's dot as the track draws it, so clustering knows when a count
-  // badge would cover it (severity enlarges a dot, a subagent turn indents it).
-  const singleMark = useCallback((e: RedLogEvent) => ({
-    w: Math.round(SINGLE_DOT_PX * dotShape(e, foldById.get(e.id)?.effective.severity).scale),
-    dx: subagentIndentPx(e)
-  }), [foldById])
-  const clusters = useMemo(
-    () => buildClusters(visibleRows, rowEvents, toX, laneH, CLUSTER_PX, pluginTypes, singleMark),
-    [visibleRows, rowEvents, toX, laneH, pluginTypes, singleMark]
-  )
+  // The marks to draw, clustered where dense, and the zoom that splits the
+  // tightest burst apart (v0.11.6 AUDIT V13).
+  const { clusters, maxZoom, maxZoomRef } = useTrackClusters({
+    standard: timelineMode === 'standard', standardTrack, events, pluginTypes, timeSpan, baseTrackW,
+    maxTrackW: MAX_TRACK_W, foldById, visibleRows, rowEvents, toX, laneH
+  })
 
   const rowOf = useMemo(() => new Map(visibleRows.map((key, i) => [key, i])), [visibleRows])
   const endsMayBeMissing = false // S4 derives this from read completeness.
