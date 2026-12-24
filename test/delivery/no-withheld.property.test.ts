@@ -216,6 +216,26 @@ function compare(world: World): void {
   expect(got.summary.withheld.unanswered).toBe(oracle(world, rows).filter((o) => o.s === 'ask').length)
 }
 
+// fast-check reports a failed property as an Error of its own and keeps the
+// error the property threw only as its `cause`, which a test report does not
+// print. 4.x could put it in the message with `includeErrorInReport`; 5.x took
+// that option off `fc.assert`. Re-throw the property's own error with the
+// counterexample report under it, so the report names the assertion that
+// failed: test/delivery/mutations.test.ts tells a killed mutation from a crash
+// by that name.
+async function assertProperty(run: () => unknown): Promise<void> {
+  try {
+    await run()
+  } catch (e) {
+    const cause = e instanceof Error ? e.cause : undefined
+    if (!(cause instanceof Error)) throw e
+    const frames = (cause.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line))
+    cause.message = `${cause.message}\n\n${(e as Error).message}`
+    cause.stack = [`${cause.name}: ${cause.message}`, ...frames].join('\n')
+    throw cause
+  }
+}
+
 describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
   it('deliver() yields exactly what the oracle says, row by row', async () => {
     await fc.assert(fc.property(worldArb(false), (world) => { compare(world) }), { numRuns: 300 })
@@ -234,7 +254,7 @@ describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
   })
 
   it('deliver(): no withheld secret is in the stream, and every delivered row\'s secrets are', async () => {
-    await fc.assert(fc.property(worldArb(false), (world) => {
+    await assertProperty(() => fc.assert(fc.property(worldArb(false), (world) => {
       const rows = buildRows(world)
       const own = oracle(world, rows)
       const bytes = streamBytes(runDeliver(world, rows))
@@ -243,7 +263,7 @@ describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
           expect(bytes.includes(secret), `${row.id}: ${secret} ${isWithheld(own[i]) ? 'leaked' : 'is missing'}`).toBe(!isWithheld(own[i]))
         }
       })
-    }), { numRuns: 300, includeErrorInReport: true })
+    }), { numRuns: 300 }))
   })
 })
 
@@ -266,7 +286,7 @@ function denylistMask(rows: DeliverableRow[]): DeliveryMask {
 
 describe('deliver() with the delivery mask (Spec 077 FR-092, at the exit)', () => {
   it('deliver(): no planted denylist value is in the stream, and the redacted count is the rows that carried one', async () => {
-    await fc.assert(fc.property(worldArb(false), (world) => {
+    await assertProperty(() => fc.assert(fc.property(worldArb(false), (world) => {
       const rows = plant(buildRows(world))
       const own = oracle(world, rows)
       const items = runDeliver(world, rows, denylistMask(rows))
@@ -279,7 +299,7 @@ describe('deliver() with the delivery mask (Spec 077 FR-092, at the exit)', () =
       // Positive control: without the mask the same stream carries each delivered plant.
       const raw = streamBytes(runDeliver(world, rows))
       rows.forEach((row, i) => expect(raw.includes(planted(i))).toBe(!isWithheld(own[i])))
-    }), { numRuns: 200, includeErrorInReport: true })
+    }), { numRuns: 200 }))
   })
 })
 
