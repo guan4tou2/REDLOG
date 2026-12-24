@@ -290,6 +290,41 @@ describe('T023: out-of-scope DNS rows are asked about, not withheld', () => {
     expect(stateOf(r)).toEqual(ask())
     expect(stateOf(r, { includeOutOfScope: true })).toEqual(ask())
   })
+
+  // The setup is read by the tunnel reader (`tunnelsInCommand`), in the row's
+  // own shell. A line it refuses, or reads as no such tunnel, is not a setup:
+  // its out-of-scope target is withheld like any other row's.
+  const outside = (command: string, shell = 'zsh'): DeliveryState => stateOf(shellRow('e1', OUTSIDE, { command, shell }))
+
+  it.each([
+    'ligolo-ng -connect 10.9.9.9:11601',
+    'agent -connect 10.9.9.9:11601 -ignore-cert',
+    'ssh -oDynamicForward=1080 me@10.9.9.9',
+    'cd /tmp && ssh -D 1080 me@10.9.9.9'
+  ])('T061: the tunnel reader reads a setup in: %s', (command) => {
+    expect(outside(command)).toEqual(ask())
+  })
+
+  it.each([
+    'chisel client 10.9.9.9:8080',
+    'chisel client --mystery 10.9.9.9:8080 socks',
+    'sshuttle --mystery -r me@10.9.9.9 10.10.0.0/16',
+    'ssh -D $PORT me@10.9.9.9',
+    'ligolo -connect',
+    'ssh -L 8080:10.0.0.5:80 me@10.9.9.9',
+    'autossh -M 0 -D 1080 -N me@10.9.9.9'
+  ])('T061: no setup the tunnel reader can claim: %s', (command) => {
+    expect(outside(command)).toEqual(withhold('out-of-scope'))
+  })
+
+  it('T061: the line is read in the row\'s recorded shell', () => {
+    expect(outside("ssh -D 1080 'me@10.9.9.9'", 'powershell')).toEqual(ask())
+    expect(outside('ligolo -connect 10.9.9.9:11601', 'pwsh')).toEqual(ask())
+    expect(outside('chisel client 10.9.9.9:8080 R:socks &', 'bash')).toEqual(ask())
+    // PowerShell's `&` and `$` are refused, so the line claims no setup.
+    expect(outside('chisel client 10.9.9.9:8080 R:socks &', 'powershell')).toEqual(withhold('out-of-scope'))
+    expect(outside('ssh -D 1080 me@$env:JUMP', 'powershell')).toEqual(withhold('out-of-scope'))
+  })
 })
 
 // ── Derived rows ───────────────────────────────────────────────────────────

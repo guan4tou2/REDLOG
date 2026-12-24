@@ -4,8 +4,8 @@ import { registerTargetExtractors, unregisterTargetExtractors } from '../../src/
 
 // E1 Option B: the built-in tool→target table no longer lives in core — it is
 // the bundled `builtin-tools` pack, loaded through the plugin runtime at
-// startup. Unit tests that assert built-in extraction (target-extractor,
-// pivot-detector) don't boot the plugin host, so they register the pack's rows
+// startup. Unit tests that assert built-in extraction (target-extractor)
+// don't boot the plugin host, so they register the pack's rows
 // directly here, with source 'bundled' (so a test's own 'user' extractor still
 // overrides them, exactly as in production).
 
