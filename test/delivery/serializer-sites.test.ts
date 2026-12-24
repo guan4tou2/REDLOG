@@ -442,10 +442,6 @@ const SITES: Record<string, SiteEntry> = {
     operator: 1, notEvents: 2,
     why: 'The copy-JSON action puts the selected event, as JSON, on the operator\'s clipboard; the other sites are query and filter keys. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts (#179).'
   },
-  'src/renderer/src/components/TranscriptView.tsx': {
-    operator: 1,
-    why: '`safeJson` formats an agent tool input as indented JSON for the transcript on screen.'
-  },
   'src/renderer/src/components/settings/AgentsPanel.tsx': {
     notEvents: 1,
     why: 'A signature of the agent tailer configuration, to detect a change.'
@@ -469,6 +465,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/renderer/src/lib/eventContent.ts': {
     internal: 2,
     why: 'Serializes two rows\' source content to test whether they recorded the same thing; the text is compared and dropped.'
+  },
+  'src/renderer/src/lib/toolInputView.ts': {
+    operator: 1,
+    why: 'Formats a non-string field of an agent tool input as indented JSON for the transcript on screen and for a copied step; it moved here from TranscriptView.tsx (#15).'
   },
   'src/renderer/src/lib/timelineViewStore.ts': {
     notEvents: 2,
