@@ -12,8 +12,17 @@
 import crypto from 'crypto'
 import { canonicalStringify } from './db/event-write'
 
-/** v4: the export seal (system.export_sealed) and declared omissions. */
-export const BUNDLE_VERSION = 4
+/** The newest bundle version both verifiers understand. v5 (Spec 077 FR-042):
+ *  every chain position from the first row to the head is a full row or a
+ *  stub, the manifest counts what was withheld, and two derived files
+ *  (`kinds.json`, `intervals.jsonl`; Spec 072 FR-060) travel in it. Both
+ *  verifiers keep verifying v1–v4 bundles as before: those are bundles that
+ *  already exist (owner instruction, 2026-12-24). */
+export const BUNDLE_VERSION = 5
+/** v4: the export seal (system.export_sealed) and declared omissions. Still
+ *  what the writer produces when a bundle cannot be written as v5 yet
+ *  (`bundle-export.ts` `v5Blockers`). */
+export const LEGACY_BUNDLE_VERSION = 4
 export const SEAL_SUBTYPE = 'export_sealed'
 export const SEAL_VERSION = 1
 
@@ -232,4 +241,88 @@ export function authenticationVerdict(c: {
   if (c.uncheckable) reasons.push(`${c.uncheckable} signed event(s) cannot be checked: the signature library is unavailable`)
   if (reasons.length === 0) return { state: 'verified', reasons }
   return { state: c.hashOnly ? 'none' : 'failed', reasons }
+}
+
+// ── Bundle v5: stubs and what was withheld (Spec 077 FR-042, FR-043, FR-114) ──
+
+/** Why a chain position holds a stub instead of its row. */
+export const WITHHELD_REASONS = ['operator-excluded', 'out-of-scope', 'unanswered', 'cleared'] as const
+export type StubReason = typeof WITHHELD_REASONS[number]
+/** The same four, as the manifest and the delivery record count them. */
+export const WITHHELD_COUNT_KEYS = ['operatorExcluded', 'outOfScope', 'unanswered', 'cleared'] as const
+export type WithheldTally = Record<typeof WITHHELD_COUNT_KEYS[number], number>
+export const countKeyOf = (reason: StubReason): typeof WITHHELD_COUNT_KEYS[number] =>
+  WITHHELD_COUNT_KEYS[WITHHELD_REASONS.indexOf(reason)]
+
+/** A stub has exactly these four keys (plan D8): enough to hold the link and
+ *  say whose decision it was, nothing about the row itself. */
+export const STUB_KEYS = ['hash', 'id', 'prev_hash', 'withheld'] as const
+
+/** A line of events.jsonl is read as a stub when it names a `withheld`
+ *  reason; whether it is a well-formed one is `stubProblem`. */
+export const looksLikeStub = (row: Record<string, unknown>): boolean => Object.prototype.hasOwnProperty.call(row, 'withheld')
+
+/** Why a line that looks like a stub is not one, or null. */
+export function stubProblem(row: Record<string, unknown>): string | null {
+  const keys = Object.keys(row).sort()
+  if (keys.length !== STUB_KEYS.length || keys.some((k, i) => k !== STUB_KEYS[i])) return `stub ${String(row.id)} has fields other than ${STUB_KEYS.join(', ')}`
+  if (typeof row.id !== 'string' || !row.id) return 'stub has no identity'
+  if (!(WITHHELD_REASONS as readonly unknown[]).includes(row.withheld)) return `stub ${row.id} names an unknown withheld reason`
+  if (!hex(row.hash)) return `stub ${row.id} has no valid hash`
+  if (!(row.prev_hash === null || hex(row.prev_hash))) return `stub ${row.id} has no valid prev_hash`
+  return null
+}
+
+export const emptyTally = (): WithheldTally => ({ operatorExcluded: 0, outOfScope: 0, unanswered: 0, cleared: 0 })
+const tallyTotal = (t: WithheldTally): number => WITHHELD_COUNT_KEYS.reduce((n, k) => n + t[k], 0)
+
+/** A manifest's or a record's count block, when it is one: the four counts,
+ *  each a non-negative integer, and nothing else. */
+export function readTally(v: unknown): WithheldTally | null {
+  if (!isObject(v)) return null
+  const keys = Object.keys(v).sort()
+  const want = [...WITHHELD_COUNT_KEYS].sort()
+  if (keys.length !== want.length || keys.some((k, i) => k !== want[i])) return null
+  for (const k of WITHHELD_COUNT_KEYS) if (size(v[k]) === null) return null
+  return v as WithheldTally
+}
+export const sameTally = (a: WithheldTally, b: WithheldTally): boolean => WITHHELD_COUNT_KEYS.every((k) => a[k] === b[k])
+
+/** v5 manifest fields. Anything else is a field this verifier would be
+ *  ignoring, so it refuses rather than passes. `unredactable` is Phase 4's
+ *  (FR-054) and may be absent. */
+export const V5_MANIFEST_KEYS = new Set([
+  'evidence', 'bundleVersion', 'createdAt', 'hostname', 'engagementId', 'signedBy', 'chainHead', 'lastAnchor',
+  'withheld', 'includedOutOfScope', 'redacted', 'unredactable', 'exportPlan', 'tiers', 'attachments',
+  'attachmentScopePolicy', 'eventSourceBreakdown', 'files', 'seal', 'omittedAttachments'
+])
+/** `evidence` in a v5 manifest. `window` (FR-042 item 2) is not written yet,
+ *  so a v5 verifier does not claim to understand it. */
+export const V5_EVIDENCE_KEYS = new Set(['kind', 'selection', 'sourceChain'])
+/** Files every v5 bundle carries and lists (Spec 072 FR-060, FR-065 item 1). */
+export const V5_REQUIRED_FILES = ['events.jsonl', 'events_logged.jsonl', 'kinds.json', 'intervals.jsonl'] as const
+
+/** FR-043: the line both verifiers print for a v5 bundle. */
+export function withheldLine(chained: WithheldTally, logged: WithheldTally): string {
+  const t = (k: typeof WITHHELD_COUNT_KEYS[number]): number => chained[k] + logged[k]
+  return `${tallyTotal(chained) + tallyTotal(logged)} rows withheld by the operator (operator-excluded ${t('operatorExcluded')}, out-of-scope ${t('outOfScope')}, unanswered ${t('unanswered')}, content cleared ${t('cleared')})`
+}
+
+/** FR-114 (b): printed after `withheldLine` when `evidence.selection` is
+ *  `filtered`. The policy and scope version are named when the seal's
+ *  delivery record carries them; neither is recorded yet (FR-113 S23). */
+export function filteredLine(stubs: number, positions: number, policyVersion: unknown, scopeVersion: unknown): string {
+  const policy = typeof policyVersion === 'string' && policyVersion ? policyVersion : 'not recorded'
+  const scope = isObject(scopeVersion) && typeof scopeVersion.id === 'string' ? scopeVersion.id : 'not recorded'
+  return `This is a filtered delivery, not the complete original chain: ${stubs} of ${positions} chain positions are withheld placeholders (policy ${policy}, scope version ${scope})`
+}
+
+/** FR-113 `stubIdsSha256` and `selectedIdsSha256`: the ids sorted by their
+ *  UTF-8 bytes, each followed by one LF. delivery/record.ts `idListSha256`
+ *  is the writer's copy; test/evidence-vectors.test.ts keeps them equal. */
+export function idListDigest(ids: readonly string[]): string {
+  const ordered = ids.map((id) => Buffer.from(id, 'utf8')).sort(Buffer.compare)
+  const h = crypto.createHash('sha256')
+  for (const id of ordered) { h.update(id); h.update('\n') }
+  return h.digest('hex')
 }

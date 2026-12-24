@@ -22,7 +22,9 @@ import * as ops from '../src/core/db/operators'
 import { exportBundle } from '../src/core/bundle-export'
 import { verifyBundleDir } from '../src/core/bundle-verify'
 import { verifyChainFullAsync } from '../src/core/chain-anchor'
-import { BODY_REF_KEYS, VERIFY_EXIT, chainedRowCanonical, type VerifyCategory } from '../src/core/evidence-rules'
+import { BODY_REF_KEYS, VERIFY_EXIT, chainedRowCanonical, idListDigest, type VerifyCategory } from '../src/core/evidence-rules'
+import { idListSha256 } from '../src/core/delivery/record'
+import { excludeRow } from './helpers/operator-exclusion'
 import { BODY_REF_FIELDS } from '../src/core/content-contract'
 import { pythonProvenance } from './helpers/provenance-report'
 import { deliverableInsert, directScope } from './helpers/delivered-fixtures'
@@ -121,21 +123,37 @@ function rawPubKey(): string {
 
 // ── Projects ────────────────────────────────────────────────────────────────
 interface Project { dir: string; bundle: string }
-function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; exclude?: string[] }): Project {
+/** v5 (Spec 077 FR-042): rows `deliver` withholds, at the first chain
+ *  position, in the middle and at the last one, and one logged row. `run`
+ *  puts that many unanswered rows in a row. */
+type Withhold = { run?: number }
+function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; exclude?: string[]; v5?: boolean; withhold?: Withhold }): Project {
   const dir = path.join(root, name)
   fs.mkdirSync(dir, { recursive: true })
   initDB(dir); bindDBEngagement('default')
   const op = opts.signed ? 'vec-op' : 'plain-op'
   if (opts.signed) ops.createOperator({ id: op, name: op, token: ops.generateToken(), isPrimary: true })
   const insertDelivered = deliverableInsert(events.insertEvent)
-  const ins = (type: string, data: Record<string, unknown>, operatorId = op) => insertDelivered(type, data, { operatorId })!
+  const ins = (type: string, data: Record<string, unknown>, operatorId = op, targetId?: string) =>
+    insertDelivered(type, data, { operatorId, ...(targetId ? { targetId } : {}) })!
   const put = (rel: string, bytes: Buffer): string => {
     const p = path.join(dir, rel)
     fs.mkdirSync(path.dirname(p), { recursive: true })
     fs.writeFileSync(p, bytes)
     return p
   }
+  // The first chain position: a command on a host outside the scope.
+  if (opts.withhold) ins('shell', { subtype: 'command_start', command: 'nmap other.example' }, op, 'other.example')
   ins('shell', { subtype: 'command_start', command: 'id' })
+  if (opts.withhold) {
+    // In the middle: one the operator excludes, and one with no target.
+    const mine = ins('shell', { subtype: 'command_start', command: 'curl personal.example' })
+    excludeRow(mine.id, 'withhold', { engagementId: 'default', operatorId: op })
+    events.insertEvent('shell', { subtype: 'command_start', command: 'cat notes.txt' }, { operatorId: op })
+    for (let i = 0; i < (opts.withhold.run ?? 0); i++) events.insertEvent('shell', { subtype: 'command_start', command: `echo ${i}` }, { operatorId: op })
+    // A logged row outside the scope: counted, no stub.
+    ins('dns', { subtype: 'dns_query', query_name: 'other.example' }, op, 'other.example')
+  }
   const jpg = crypto.randomBytes(48)
   ins('screenshot', { trigger: 'manual', filePath: put('screenshots/shot.jpg', jpg), filename: 'shot.jpg', size: jpg.length, sha256: sha(jpg) })
   // A recording split in two parts: each part is bound to its own digest.
@@ -161,10 +179,14 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
   ins('dns', { subtype: 'dns_query', query_name: 'example.test' })
   if (opts.unsignedRow) ins('shell', { subtype: 'command_start', command: 'no key for this operator' }, 'vec-nokey')
   ins('shell', { subtype: 'command_end', command: 'id', exit_code: 0 })
+  // The last chain position before the seal.
+  if (opts.withhold) ins('shell', { subtype: 'command_end', command: 'nmap other.example', exit_code: 0 }, op, 'other.example')
   const { outDir } = exportBundle('default', { ...directScope(),
     outRoot: path.join(root, 'out', name),
-    includeAgentTranscripts: !opts.exclude,
-    excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined
+    // Raw transcripts are never part of a v5 bundle (FR-054).
+    includeAgentTranscripts: !opts.exclude && !opts.v5,
+    excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined,
+    ...(opts.v5 ? { bundleVersion: 5 as const } : {})
   })
   return { dir, bundle: outDir }
 }
@@ -181,6 +203,21 @@ function judge(dir: string, opts: { requireSeal?: boolean } = {}) {
 }
 
 let A: Project, B: Project, C: Project, D: Project
+/** v5: E signed with rows withheld, F unsigned with nothing withheld, G
+ *  unsigned with a run of 1,000 stubs. */
+let E: Project, F: Project, G: Project, H: Project
+/** v5, unsigned, chained rows only: the last position before the seal is a
+ *  stub (a direct export with logged rows chains its digest event last). */
+function tailProject(name: string): Project {
+  const dir = path.join(root, name)
+  fs.mkdirSync(dir, { recursive: true })
+  initDB(dir); bindDBEngagement('default')
+  const ins = deliverableInsert(events.insertEvent)
+  ins('shell', { subtype: 'command_start', command: 'id' }, { operatorId: 'plain-op' })
+  ins('shell', { subtype: 'command_start', command: 'nmap other.example' }, { operatorId: 'plain-op', targetId: 'other.example' })
+  const { outDir } = exportBundle('default', { ...directScope(), outRoot: path.join(root, 'out', name), bundleVersion: 5 })
+  return { dir, bundle: outDir }
+}
 let walkA: Awaited<ReturnType<typeof verifyChainFullAsync>>
 let walkB: typeof walkA, walkC: typeof walkA, walkWrongKey: typeof walkA
 
@@ -202,14 +239,147 @@ beforeAll(async () => {
   closeDB()
   D = project('omitted', { signed: true, exclude: ['screenshots/shot.jpg'] })
   closeDB()
-}, 60_000)
+  E = project('v5-withheld', { signed: true, v5: true, withhold: {} })
+  closeDB()
+  F = project('v5-all', { signed: false, v5: true })
+  closeDB()
+  G = project('v5-run', { signed: false, v5: true, withhold: { run: 1000 } })
+  closeDB()
+  H = tailProject('v5-tail')
+  closeDB()
+}, 120_000)
 afterAll(() => {
   if (keysEnv === undefined) delete process.env.REDLOG_KEYS_DIR
   else process.env.REDLOG_KEYS_DIR = keysEnv
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
+// ── v5 (Spec 077 FR-042, FR-043, FR-114; US5) ────────────────────────────────
+// Until tools/redlog-verify.py reads v5 it refuses every v5 bundle as a
+// version it does not understand (exit 2); `pythonExpect` says so per vector.
+const PY_V5: VerifyCategory = 'malformed'
+const stubAt = (list: Array<Record<string, any>>, reason?: string): number =>
+  list.findIndex((r, i) => 'withheld' in r && (reason === undefined || r.withheld === reason) && i < list.length - 1)
+const lastStub = (list: Array<Record<string, any>>): number => {
+  for (let i = list.length - 2; i >= 0; i--) if ('withheld' in list[i]) return i
+  return -1
+}
+/** Edit events.jsonl and re-list it, as anyone holding the bundle can. */
+function editRows(src: string, name: string, edit: (list: Array<Record<string, any>>) => void): string {
+  const d = copy(src, name)
+  const list = rows(d)
+  edit(list)
+  writeRows(d, list)
+  relist(d, 'events.jsonl')
+  return d
+}
+function v5Vectors(): Vector[] {
+  return [
+    { name: 'v5: rows withheld at the first, middle and last chain positions', expect: 'verified', pythonExpect: PY_V5, build: () => E.bundle,
+      check: (ts) => {
+        const m = readManifest(E.bundle)
+        expect(m.bundleVersion).toBe(5)
+        expect(m.evidence).toEqual({ kind: 'complete-chain', selection: 'filtered', sourceChain: m.chainHead })
+        for (const k of ['sanitized', 'sanitizedOutOfScope', 'personalDropped', 'doNotExportDropped', 'rawAgentTranscripts']) expect(m).not.toHaveProperty(k)
+        expect(m.evidence).not.toHaveProperty('transformedEventIds')
+        const list = rows(E.bundle)
+        expect(list[0]).toEqual({ id: list[0].id, withheld: 'out-of-scope', hash: expect.any(String), prev_hash: null })
+        expect(list.filter((r) => r.withheld === 'out-of-scope')).toHaveLength(2)
+        expect(m.withheld).toEqual({
+          chained: { operatorExcluded: 1, outOfScope: 2, unanswered: 1, cleared: 0 },
+          // A DNS lookup of a host outside the scope is asked about, not withheld as out of scope (R23).
+          logged: { operatorExcluded: 0, outOfScope: 0, unanswered: 1, cleared: 0 }
+        })
+        expect(ts.withheld?.lines).toEqual([
+          '5 rows withheld by the operator (operator-excluded 1, out-of-scope 2, unanswered 2, content cleared 0)',
+          `This is a filtered delivery, not the complete original chain: 4 of ${m.chainHead.eventCount} chain positions are withheld placeholders (policy not recorded, scope version not recorded)`
+        ])
+        // Every stub is exactly four fields and says nothing about its row.
+        for (const r of list.filter((x) => 'withheld' in x)) expect(Object.keys(r).sort()).toEqual(['hash', 'id', 'prev_hash', 'withheld'])
+        const text = fs.readFileSync(path.join(E.bundle, 'events.jsonl'), 'utf8') + fs.readFileSync(path.join(E.bundle, 'events_logged.jsonl'), 'utf8')
+          + fs.readFileSync(path.join(E.bundle, 'kinds.json'), 'utf8') + fs.readFileSync(path.join(E.bundle, 'intervals.jsonl'), 'utf8')
+        for (const secret of ['other.example', 'personal.example', 'notes.txt']) expect(text).not.toContain(secret)
+        expect(ts.seal).toBe('sealed')
+        expect(fs.existsSync(path.join(E.bundle, 'agent-transcripts'))).toBe(false)
+      } },
+    { name: 'v5: nothing withheld', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => F.bundle,
+      check: (ts) => {
+        expect(readManifest(F.bundle).evidence.selection).toBe('all')
+        expect(ts.withheld?.lines).toEqual(['0 rows withheld by the operator (operator-excluded 0, out-of-scope 0, unanswered 0, content cleared 0)'])
+      } },
+    { name: 'v5: a run of 1,000 stubs', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => G.bundle,
+      check: (ts) => expect(ts.withheld?.chained.unanswered).toBe(1001) },
+    { name: 'v5: a stub\'s hash changed', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-stub-hash', (list) => { list[stubAt(list, 'operator-excluded')].hash = sha('forged') }) },
+    // The last position is proven by the chain head and the seal's headHash.
+    { name: 'v5: the last chain position is a stub', expect: 'notAuthenticated', pythonExpect: PY_V5, build: () => H.bundle,
+      check: () => { const list = rows(H.bundle); expect(lastStub(list)).toBe(list.length - 2) } },
+    { name: 'v5: the last stub\'s hash changed', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(H.bundle, 'v5-last-stub-hash', (list) => { list[lastStub(list)].hash = sha('forged') }) },
+    { name: 'v5: a stub deleted', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-stub-deleted', (list) => { list.splice(stubAt(list, 'operator-excluded'), 1) }) },
+    { name: 'v5: a stub with an extra field', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-stub-extra', (list) => { list[stubAt(list)].timestamp = 1 }) },
+    { name: 'v5: a stub with an unknown reason', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-stub-reason', (list) => { list[stubAt(list)].withheld = 'personal' }) },
+    { name: 'v5: a stub replaced by a fabricated full row (US5 scenario 2)', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-stub-fabricated', (list) => {
+        const i = stubAt(list, 'unanswered'), stub = list[i]
+        const like = list.find((r) => !('withheld' in r))!
+        list[i] = { ...like, id: stub.id, hash: stub.hash, prev_hash: stub.prev_hash, data: JSON.stringify({ subtype: 'command_start', command: 'ls' }) }
+      }) },
+    { name: 'v5: a delivered row replaced by a stub (US5 scenario 3)', expect: 'failed', pythonExpect: PY_V5,
+      build: () => editRows(E.bundle, 'v5-row-stubbed', (list) => {
+        const i = list.findIndex((r) => !('withheld' in r))
+        list[i] = { id: list[i].id, withheld: 'out-of-scope', hash: list[i].hash, prev_hash: list[i].prev_hash }
+      }) },
+    { name: 'v5: the manifest\'s withheld count differs from the stubs', expect: 'failed', pythonExpect: PY_V5, build: () => {
+      const d = copy(E.bundle, 'v5-count')
+      const m = readManifest(d); m.withheld.chained.unanswered = 0; writeManifest(d, m)
+      return d
+    } },
+    { name: 'v5: selection edited from filtered to all (US5 scenario 4)', expect: 'failed', pythonExpect: PY_V5, build: () => {
+      const d = copy(E.bundle, 'v5-selection')
+      const m = readManifest(d); m.evidence.selection = 'all'; writeManifest(d, m)
+      return d
+    } },
+    { name: 'v5: the seal\'s stub digest differs (unsigned, re-hashed)', expect: 'sealMismatch', pythonExpect: PY_V5,
+      build: () => editRows(G.bundle, 'v5-seal-stubs', (list) => {
+        const seal = list.at(-1)!, data = JSON.parse(seal.data)
+        data.delivery.result.stubIdsSha256 = sha('other ids')
+        seal.data = JSON.stringify(data); rehash(seal)
+      }),
+      check: (ts) => expect(ts.problems.join('\n')).toContain('the stubs differ from the ones the export sealed') },
+    { name: 'v5: the seal carries no delivery record (unsigned, re-hashed)', expect: 'sealMismatch', pythonExpect: PY_V5,
+      build: () => editRows(G.bundle, 'v5-seal-no-delivery', (list) => {
+        const seal = list.at(-1)!, data = JSON.parse(seal.data)
+        delete data.delivery
+        seal.data = JSON.stringify(data); rehash(seal)
+      }) },
+    { name: 'v5: kinds.json not listed', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+      const d = copy(F.bundle, 'v5-kinds-unlisted'); unlist(d, 'kinds.json'); return d
+    }, check: (ts) => expect(ts.problems[0]).toContain('kinds.json') },
+    // A listed file that is gone fails before either verifier reads the format.
+    { name: 'v5: intervals.jsonl listed and absent', expect: 'failed', pythonV5Pending: true, build: () => {
+      const d = copy(F.bundle, 'v5-intervals-gone'); fs.rmSync(path.join(d, 'intervals.jsonl')); return d
+    } },
+    { name: 'v5: an evidence kind this verifier does not know (window)', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+      const d = copy(F.bundle, 'v5-window')
+      const m = readManifest(d); m.evidence.kind = 'window'; writeManifest(d, m)
+      return d
+    } },
+    { name: 'v5: a v4 field in a v5 manifest', expect: 'malformed', pythonExpect: PY_V5, build: () => {
+      const d = copy(F.bundle, 'v5-v4-field')
+      const m = readManifest(d); m.doNotExportDropped = 0; writeManifest(d, m)
+      return d
+    } }
+  ]
+}
+
+type Vector = { name: string; expect: VerifyCategory; pythonExpect?: VerifyCategory;
+  /** The Python verifier does not read v5 yet: it reaches the same category
+   *  without reading the rows, so it reports no provenance. */
+  pythonV5Pending?: true; build: () => string; requireSeal?: boolean; check?: (ts: ReturnType<typeof verifyBundleDir>, py: string) => void }
 const vectors: Vector[] = [
   { name: 'clean signed', expect: 'verified', build: () => A.bundle,
     check: (ts, py) => {
@@ -441,11 +611,19 @@ const vectors: Vector[] = [
     const m = readManifest(d); m.attachmentPolicy = { trustManifest: true }; writeManifest(d, m)
     return d
   } },
-  { name: 'newer bundle version', expect: 'malformed', build: () => {
+  { name: 'v4 manifest relabelled as v5', expect: 'malformed', build: () => {
     const d = copy(A.bundle, 'v5')
     const m = readManifest(d); m.bundleVersion = 5; writeManifest(d, m)
     return d
   } },
+  { name: 'newer bundle version', expect: 'malformed', build: () => {
+    const d = copy(F.bundle, 'v6')
+    const m = readManifest(d); m.bundleVersion = 6; writeManifest(d, m)
+    return d
+  } },
+  { name: 'a v4 bundle this version writes still verifies', expect: 'verified', build: () => A.bundle,
+    check: (ts) => { expect(readManifest(A.bundle).bundleVersion).toBe(4); expect(ts.withheld).toBeUndefined() } },
+  ...v5Vectors(),
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
   // another export or another format is a seal mismatch.
@@ -483,7 +661,7 @@ describe('golden evidence vectors: tools/redlog-verify.py and the app agree', ()
       if (py) expect(py.category, py.out).toBe(v.pythonExpect ?? ts.category)
       // Receiver provenance (FR-023): the same counts, or none from either
       // when the verdict came before every row was read.
-      if (py && py.category === ts.category) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
+      if (py && py.category === ts.category && !v.pythonV5Pending) expect(pythonProvenance(py.out), py.out).toEqual(ts.provenance)
       v.check?.(ts, py?.out ?? '')
     })
   }
@@ -519,6 +697,11 @@ describe('the Integrity walk over the project database agrees', () => {
 })
 
 describe('the rule tables stay one table', () => {
+  it('the verifier\'s stub-id digest is the writer\'s (FR-113 stubIdsSha256)', () => {
+    const ids = ['b', 'a', 'é', 'Z', '00000000-0000-4000-8000-000000000000']
+    expect(idListDigest(ids)).toBe(idListSha256(ids))
+    expect(idListDigest([])).toBe(idListSha256([]))
+  })
   it('body-reference keys cover every body pointer the app writes, in both verifiers', () => {
     expect([...BODY_REF_KEYS].sort()).toEqual([...new Set([...BODY_REF_FIELDS, ...Object.values(BODY_REF_FOR)])].sort())
     const py = fs.readFileSync(VERIFIER, 'utf8')

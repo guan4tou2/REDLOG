@@ -9,8 +9,10 @@ import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
 import {
-  ATTACHMENT_DIRS, BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, attachmentRefs, authenticationVerdict,
-  chainedRowCanonical, receiverProvenance, sealedManifestDigest, sha256Hex, type AttachmentRef, type ProvenanceCounts, type VerifyCategory
+  ATTACHMENT_DIRS, BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
+  attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
+  readTally, receiverProvenance, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
+  type AttachmentRef, type ProvenanceCounts, type StubReason, type VerifyCategory, type WithheldTally
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
 import { compareCodeUnits } from './code-unit-order'
@@ -44,6 +46,12 @@ export interface BundleVerdict {
    *  reached before every row was read, where tools/redlog-verify.py prints
    *  no report. */
   provenance: ProvenanceCounts | null
+  /** v5 (Spec 077 FR-043, FR-114): what was withheld, as the stubs and the
+   *  manifest say, and the lines both verifiers print for it. Withholding
+   *  never changes `category` or `exitCode`. Absent for earlier versions
+   *  (their verdicts are pinned as they were) and null when the verdict came
+   *  before the counts were checked. */
+  withheld?: { chained: WithheldTally; logged: WithheldTally; selection: 'all' | 'filtered'; stubs: number; positions: number; lines: string[] } | null
 }
 
 /** v4 manifest fields. Anything else in a v4 manifest is a field this
@@ -123,8 +131,9 @@ function parsedData(row: Row): unknown {
 
 export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): BundleVerdict {
   const attachments: BundleVerdict['attachments'] = { bound: [], boundUnverifiedRow: [], unbound: [], mismatched: [], omittedDeclared: [], missingUndeclared: [], unlisted: [] }
-  const verdict = (category: VerifyCategory, problems: string[], seal: BundleVerdict['seal'] = 'not-sealed', provenance: ProvenanceCounts | null = null): BundleVerdict =>
-    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments, provenance })
+  const verdict = (category: VerifyCategory, problems: string[], seal: BundleVerdict['seal'] = 'not-sealed', provenance: ProvenanceCounts | null = null,
+    withheld?: BundleVerdict['withheld']): BundleVerdict =>
+    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments, provenance, ...(withheld === undefined ? {} : { withheld }) })
   try { return verify(dir, opts, attachments, verdict) }
   catch (e) {
     // Python's malformed events.jsonl line exits 1 with its message.
@@ -134,7 +143,7 @@ export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): Bu
 }
 
 function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdict['attachments'],
-  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts) => BundleVerdict): BundleVerdict {
+  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts, w?: BundleVerdict['withheld']) => BundleVerdict): BundleVerdict {
   const manifestPath = path.join(dir, 'manifest.json'), eventsPath = path.join(dir, 'events.jsonl')
   if (!fs.existsSync(manifestPath)) return verdict('malformed', ['manifest.json missing'])
   if (!fs.existsSync(eventsPath)) return verdict('malformed', ['events.jsonl missing'])
@@ -151,16 +160,46 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const version = manifest.bundleVersion
   if (!isInt(version)) return verdict('malformed', ['bundleVersion missing or not an integer'])
   if (version > BUNDLE_VERSION) return verdict('malformed', [`UNSUPPORTED: bundle version ${version} is newer than this verifier understands (up to ${BUNDLE_VERSION}); nothing was verified`])
+  // v4 and v5 are both sealed and declare their omissions; v5 adds stubs.
   const v4 = version >= 4
+  const v5 = version >= 5
   let sealId: string | null = null
   if (v4) {
-    const unknown = Object.keys(manifest).filter((k) => !V4_MANIFEST_KEYS.has(k)).sort()
+    const known = v5 ? V5_MANIFEST_KEYS : V4_MANIFEST_KEYS
+    const unknown = Object.keys(manifest).filter((k) => !known.has(k)).sort()
     if (unknown.length) return verdict('malformed', [`UNSUPPORTED: manifest field(s) this verifier does not understand: ${unknown.join(', ')}; nothing was verified`])
     const seal = manifest.seal as Record<string, unknown> | undefined
     if (!seal || typeof seal !== 'object' || !(typeof seal.exportId === 'string' || seal.exportId === null)) return verdict('malformed', ['v4 manifest has no valid seal block'])
     sealId = seal.exportId as string | null
     const om = manifest.omittedAttachments
     if (!Array.isArray(om) || om.some((o) => !o || typeof o.path !== 'string' || typeof o.reason !== 'string')) return verdict('malformed', ['v4 manifest has no valid omittedAttachments list'])
+  }
+
+  // ── v5: the withheld counts and the selection (FR-042 items 3 and 6) ──────
+  let declaredWithheld: { chained: WithheldTally; logged: WithheldTally } | null = null
+  let selection: 'all' | 'filtered' = 'all'
+  if (v5) {
+    const ev = manifest.evidence
+    if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return verdict('malformed', ['v5 manifest has no valid evidence declaration'])
+    const evUnknown = Object.keys(ev).filter((k) => !V5_EVIDENCE_KEYS.has(k)).sort()
+    const kindV5 = (ev as Record<string, unknown>).kind
+    if (evUnknown.length || kindV5 !== 'complete-chain') {
+      return verdict('malformed', [`UNSUPPORTED: v5 evidence ${kindV5 === 'complete-chain' ? `field(s) ${evUnknown.join(', ')}` : `kind ${JSON.stringify(kindV5)}`} is not one this verifier understands; nothing was verified`])
+    }
+    const sel = (ev as Record<string, unknown>).selection
+    if (sel !== 'all' && sel !== 'filtered') return verdict('malformed', ['v5 manifest evidence.selection is neither all nor filtered'])
+    selection = sel
+    const w = manifest.withheld as Record<string, unknown> | undefined
+    const chained = readTally(w?.chained), logged = readTally(w?.logged)
+    if (!w || typeof w !== 'object' || Array.isArray(w) || Object.keys(w).sort().join() !== 'chained,logged' || !chained || !logged) {
+      return verdict('malformed', ['v5 manifest has no valid withheld counts'])
+    }
+    declaredWithheld = { chained, logged }
+    const tiersV5 = (manifest.tiers ?? {}) as Record<string, unknown>
+    if (!isInt(tiersV5.chained) || !isInt(tiersV5.logged)) return verdict('malformed', ['v5 manifest has no valid per-tier counts'])
+    const listedFiles = new Set(Array.isArray(manifest.files) ? (manifest.files as Array<Record<string, unknown>>).map((f) => f?.path) : [])
+    const unlistedRequired = V5_REQUIRED_FILES.filter((f) => !listedFiles.has(f))
+    if (unlistedRequired.length) return verdict('malformed', [`v5 bundle does not list ${unlistedRequired.join(', ')} in its manifest files`])
   }
 
   // ── Evidence kind and boundary declarations (unchanged since v3) ──────────
@@ -203,6 +242,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let unsigned = 0, noPubKey = 0, anySignature = false, firstUnsigned: string | null = null
   const verifiedRows: Array<{ row: Row; data: unknown }> = []
   const unverifiedRows: Array<{ row: Row; data: unknown }> = []
+  const stubTally = emptyTally()
+  const stubIds: string[] = []
   let lineNo = 0
   for (const l of lines(eventsPath)) {
     lineNo++
@@ -213,6 +254,18 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     seen.add(rid)
     const isSeal = sealLine !== null && l.offset === sealLine.offset
     if (isSeal) hashBeforeSeal = lastHash
+    // FR-043: a stub's link is checked; its hash is not recomputed and it has
+    // no signature. The next row's prev_hash (or the seal's headHash and the
+    // chain head, for the last position) is what proves it.
+    if (v5 && !isSeal && looksLikeStub(row)) {
+      const problem = stubProblem(row)
+      if (problem) return verdict('failed', [`STUB MALFORMED at line ${lineNo}: ${problem}`])
+      if (row.prev_hash !== expectedPrev) return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
+      stubTally[countKeyOf(row.withheld as StubReason)]++
+      stubIds.push(rid)
+      expectedPrev = row.hash as string; lastHash = row.hash as string
+      continue
+    }
     // The seal is exempt from linking to the row before it: rows recorded
     // between the export boundary and the seal are not in the bundle. What it
     // follows is checked against its own `events` commitment instead.
@@ -280,7 +333,17 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       }
     } catch (e) { return verdict('failed', [`logged evidence unreadable: ${(e as Error).message}`]) }
   }
-  if (projection && (loggedRows ?? 0) !== tiers.logged) return verdict('failed', ['logged row count differs from manifest'])
+  if ((projection || v5) && (loggedRows ?? 0) !== tiers.logged) return verdict('failed', ['logged row count differs from manifest'])
+
+  // ── v5: the stubs against the manifest's counts and its selection ─────────
+  let withheld: BundleVerdict['withheld'] = v5 ? null : undefined
+  if (v5 && declaredWithheld) {
+    if (!sameTally(stubTally, declaredWithheld.chained)) return verdict('failed', ['withheld counts in the manifest differ from the stubs in events.jsonl'])
+    const anyWithheld = stubIds.length > 0 || Object.values(declaredWithheld.logged).some((n) => n > 0)
+    if ((selection === 'filtered') !== anyWithheld) return verdict('failed', [`evidence.selection is ${selection}, but ${anyWithheld ? 'rows were' : 'no row was'} withheld`])
+    const lines = [withheldLine(stubTally, declaredWithheld.logged)]
+    withheld = { chained: stubTally, logged: declaredWithheld.logged, selection, stubs: stubIds.length, positions: beforeSeal, lines }
+  }
   for (const id of transformed) if (!seen.has(id)) return verdict('failed', ['transformed event identity is not delivered'])
 
   // ── Manifest file digests ─────────────────────────────────────────────────
@@ -333,6 +396,20 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       if (transformed.has(String(sealLine.row.id))) sealFail('the seal row is declared transformed')
       if (d.bundleVersion !== version) sealFail('bundle version differs from the sealed one')
       if (deliveryObject && (deliveryObject.exportId !== d.exportId || deliveryObject.format !== 'bundle')) sealFail('the delivery record names another export')
+      // FR-042 item 4: a v5 seal commits to what was withheld, through its
+      // delivery record: the counts of both tiers and the stub ids' digest.
+      if (v5 && declaredWithheld) {
+        const result = deliveryObject?.result as Record<string, unknown> | undefined
+        const sealedWithheld = result && typeof result === 'object' ? result.withheld as Record<string, unknown> | undefined : undefined
+        const sealedChained = readTally(sealedWithheld?.chained), sealedLogged = readTally(sealedWithheld?.logged)
+        if (!deliveryObject) sealFail('a v5 seal carries no delivery record, so it does not commit to what was withheld')
+        else if (!sealedChained || !sealedLogged || !sameTally(sealedChained, stubTally) || !sameTally(sealedLogged, declaredWithheld.logged)) sealFail('the withheld counts differ from the ones the export sealed')
+        else if (result?.stubIdsSha256 !== idListDigest(stubIds)) sealFail('the stubs differ from the ones the export sealed')
+        if (withheld && selection === 'filtered') {
+          const basis = deliveryObject?.basis as Record<string, unknown> | undefined
+          withheld.lines.push(filteredLine(stubIds.length, beforeSeal, basis?.policyVersion, basis?.scopeVersion))
+        }
+      }
       if (d.manifestSha256 !== sealedManifestDigest(manifest)) sealFail('manifest differs from the one the export sealed')
       const prefix = hashFile(eventsPath, sealLine.offset)
       if (ev.count !== beforeSeal || ev.bytes !== sealLine.offset || ev.sha256 !== prefix.sha256 || (ev.headHash ?? null) !== (headLast ?? null)) {
@@ -356,6 +433,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
 
   // ── Logged-tier digest ────────────────────────────────────────────────────
   const declaredDigest = tiers.loggedDigest as { count?: unknown; sha256?: unknown } | undefined
+  // v5: the digest covers exactly the delivered logged rows (FR-042 item 5),
+  // so a count that differs is a failure, not a narrower export.
+  if (v5 && declaredDigest && declaredDigest.count !== (loggedRows ?? 0)) fail('logged tier differs from its recorded digest')
   if (declaredDigest && isInt(declaredDigest.count) && typeof declaredDigest.sha256 === 'string' && loggedRows !== null && !opts.selfCheck
     && loggedRows === declaredDigest.count && !loggedList.some(({ row }) => transformed.has(String(row.id)))) {
     const h = crypto.createHash('sha256')
@@ -437,7 +517,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const provenance = receiverProvenance([
     ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
   ])
-  return verdict(category, problems, sealState, provenance)
+  return verdict(category, problems, sealState, provenance, withheld)
 }
 
 function loadOperators(dir: string): Map<string, string | null> {
