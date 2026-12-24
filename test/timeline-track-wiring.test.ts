@@ -44,7 +44,11 @@ describe('track width (V8)', () => {
   it('measures container width, not just height', () => {
     // The ResizeObserver only reported height before, which is why the width
     // had to be a constant in the first place.
-    expect(SRC).toMatch(/setContainerW\(entry\.contentRect\.width\)/)
+    // #179: the boxes are measured in useTrackMeasure.
+    const MEASURE = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'renderer', 'src', 'hooks', 'useTrackMeasure.ts'), 'utf-8'
+    )
+    expect(MEASURE).toMatch(/setContainerW\(entry\.contentRect\.width\)/)
   })
 })
 
