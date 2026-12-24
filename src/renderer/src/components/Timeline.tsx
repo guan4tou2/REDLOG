@@ -41,6 +41,7 @@ import { useTrackWheel } from '../hooks/useTrackWheel'
 import { useTrackJumps } from '../hooks/useTrackJumps'
 import { useEventActions } from '../hooks/useEventActions'
 import { useCommandMarks, MAX_VISIBLE_TERMINAL_ROWS } from '../hooks/useCommandMarks'
+import { useTunnelIntervals } from '../hooks/useTunnelIntervals'
 import { useRulerMarkers } from '../hooks/useRulerMarkers'
 import { useVerticalOffsets } from '../hooks/useVerticalOffsets'
 import { usePersistentState } from '../lib/usePersistentState'
@@ -68,6 +69,7 @@ import {
 import { nextTrackOrder } from '../lib/timelineIntervals'
 import type { IntervalMark } from '../lib/timelineIntervalLayout'
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
+import { TimelineTunnelBands } from './timeline/TimelineTunnelBands'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
 import { isMac } from '../lib/platform'
@@ -690,6 +692,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const { rowOf, rowView, readRowView, visibleIntervalMarks, selectedIntervalMark } = useCommandMarks({
     intervalSet, visibleRows, toX, trackW: TRACK_W, laneH, axisH, view, selectedId: selectedEvent?.id, active, laneScrollRef
   })
+  // #176: the tunnels those commands opened, read from their command lines.
+  const tunnelIntervals = useTunnelIntervals(intervalSet, eventsMapRef)
   const selectedCluster = selectedEvent ? visibleClusters.find((c) => c.events.some((e) => e.id === selectedEvent.id)) : undefined
   const tabStopKey = selectedCluster?.key ?? selectedIntervalMark?.key ?? visibleClusters[0]?.key ?? visibleIntervalMarks[0]?.key
   const restoreTrackFocus = useRef(false)
@@ -1217,6 +1221,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                     trackW={TRACK_W}
                     scrollLeft={(view.left / 100) * TRACK_W}
                     builtinLabel={termLabel}
+                    tunnelByInterval={tunnelIntervals.byInterval}
+                  />
+                )}
+                {timelineMode === 'standard' && (
+                  <TimelineTunnelBands
+                    tunnels={tunnelIntervals.tunnels} rowOf={rowOf} rows={rowView} laneH={laneH} trackW={TRACK_W} toX={toX}
+                    viewLeft={(view.left / 100) * TRACK_W} viewWidth={(view.width / 100) * TRACK_W}
                   />
                 )}
               </div>

@@ -9,6 +9,8 @@ import { tmuxName } from '../../lib/tmuxPane'
 import { formatDateTime, formatElapsedMs, useDisplayZone } from '../../lib/time'
 import { useI18n } from '../../i18n'
 import { DeliveryExcludedIcon } from '../DeliveryExcludedIcon'
+import type { TunnelInterval } from '../../lib/timelineTunnels'
+import { tunnelTitleLines } from '../../lib/tunnelText'
 
 /** The one place a terminal row is named: the lane header and the tooltips of
  *  its marks both read it. `full` is the label with the whole working
@@ -43,6 +45,8 @@ export interface TimelineCommandTracksProps {
   scrollLeft: number
   rows: { first: number; last: number }
   builtinLabel: (name: string) => string
+  /** #176: the tunnel a command interval opened, by interval id, for its title. */
+  tunnelByInterval?: ReadonlyMap<string, TunnelInterval>
 }
 
 type Translate = ReturnType<typeof useI18n>['t']
@@ -94,7 +98,7 @@ function freeAfter(positions: readonly number[], x: number, trackW: number): num
 }
 
 export const TimelineCommandTracks = memo(function TimelineCommandTracks({
-  set, marks, order, laneH, trackW, scrollLeft, rows, builtinLabel, selectedId, tabStopKey, didPan, onPick, onOpen, activeIds, filtering, deliveryExcludedIds, badgesById, eventsById
+  set, marks, order, laneH, trackW, scrollLeft, rows, builtinLabel, selectedId, tabStopKey, didPan, onPick, onOpen, activeIds, filtering, deliveryExcludedIds, badgesById, eventsById, tunnelByInterval
 }: TimelineCommandTracksProps): JSX.Element | null {
   const { t } = useI18n()
   useDisplayZone()
@@ -144,7 +148,11 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
               // was recovered. Preserve original order within each severity.
               const badge = badges.find(b => b.key === 'verify-broken') ?? badges.find(b => b.key === 'clock') ?? badges[0]
               const io = !cluster && endRows[0] ? ioMark(endRows[0]) : null
-              const lines = mark.intervals.slice(0, 10).map(member => intervalTitle(member, full, t, member.endId ? eventsById?.get(member.endId)?.data?.shell : undefined))
+              const lines = mark.intervals.slice(0, 10).map(member => {
+                const line = intervalTitle(member, full, t, member.endId ? eventsById?.get(member.endId)?.data?.shell : undefined)
+                const tunnel = tunnelByInterval?.get(member.id)
+                return tunnel ? [line, ...tunnelTitleLines(tunnel, t)].join('\n') : line
+              })
               if (mark.intervals.length > 10) lines.push(t('timeline.clusterMoreItems', { count: mark.intervals.length - 10 }))
               const title = lines.join('\n')
                 + (badgeTitle ? '\n' + badgeTitle : '')
