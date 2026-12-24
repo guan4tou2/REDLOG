@@ -31,7 +31,7 @@ type Spooled = { subtype: string; command: string }
 
 async function runShell(exe: string, home: string, commands: string[]): Promise<Spooled[]> {
   const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NoExit', '-Command', `. '${HOOK}'`], {
-    env: { ...process.env, USERPROFILE: home, HOME: home },
+    env: { ...process.env, USERPROFILE: home, HOME: home, REDLOG_DEBUG_TIMING: path.join(home, 'timing.log') },
     stdio: ['pipe', 'pipe', 'pipe']
   })
   child.stdout.on('data', () => undefined)
@@ -40,6 +40,8 @@ async function runShell(exe: string, home: string, commands: string[]): Promise<
   for (const c of commands) child.stdin.write(`${c}\n`)
   child.stdin.end()
   await closed
+  const tlog = path.join(home, 'timing.log')
+  console.log(`[DEBUG-196] ${exe} ${commands.length} cmds:\n` + (fs.existsSync(tlog) ? fs.readFileSync(tlog, 'utf8') : '(no timing)'))
   const pending = path.join(home, '.redlog', 'pending')
   if (!fs.existsSync(pending)) return []
   return fs.readdirSync(pending).filter((f) => f.endsWith('.json')).sort()
@@ -133,6 +135,14 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     // count is the four rows or twice that.
     expect(listener.attempts()).toBeGreaterThanOrEqual(4)
     expect(commandsOf(events, 'command_end')).toHaveLength(2)
+  }, 120_000)
+
+  // TEMP DEBUG #196: sample the drop timing several times without asserting.
+  it.each([1, 2, 3, 4, 5, 6])('DEBUG-196 drop sample %i', async () => {
+    listener = await droppingPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    await runShell(ps, home, ['Write-Output one', 'Write-Output two'])
+    console.log(`[DEBUG-196] ${ps} attempts=${listener.attempts()}`)
   }, 120_000)
 
   it('keeps asking a RedLog that answers, even with an error', async () => {

@@ -430,6 +430,7 @@ function _RedLogSendEvent {
         # When RedLog IS listening this returns in ~10-50ms; the perceptible
         # cost only shows up when the port is stale, which is exactly the
         # case we want to spool for.
+        $script:_RedLogDbgPre = $asked.ElapsedMilliseconds
         Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -TimeoutSec 2 -ErrorAction Stop | Out-Null
         $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
         $script:_RedLogDeadPort = ''
@@ -438,6 +439,7 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
+        if ($env:REDLOG_DEBUG_TIMING) { Add-Content -LiteralPath $env:REDLOG_DEBUG_TIMING -Value ("TIMING {0} pre={1} total={2} answered={3} ex={4} inner={5}" -f $Subtype, $script:_RedLogDbgPre, $asked.ElapsedMilliseconds, $answered, $_.Exception.GetType().FullName, $(if ($_.Exception.InnerException) { $_.Exception.InnerException.GetType().FullName + ': ' + $_.Exception.InnerException.Message } else { $_.Exception.Message })) }
         if ($answered -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
