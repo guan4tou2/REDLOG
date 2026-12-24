@@ -48,7 +48,7 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 - `agent` — Claude Code / Codex tool calls (via the transcript tailer)
 - `http_navigation` — page loads inside the built-in CDP-connected browser
 - `dns` — DNS resolutions and probes (`subtype: dns_query` / `dns_response`)
-- `pivot` — tunnel/pivot lifecycle — RedLog auto-detects from shell (see below)
+- `pivot` — legacy: no longer written from 2026-12-25; older projects may still hold it (see below)
 - `screenshot` — desktop captures, SHA-256 hashed, taken on demand (`trigger: manual` or `api`). `periodic` and `command` triggers appear only in data recorded before ruling 7 (decided 2026-11-12, carried out 2026-11-18) removed them
 - `file_transfer` — ingress/exfil — RedLog auto-detects from shell (see below)
 - `credential_use` — every attempted / successful credential use
@@ -129,10 +129,18 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 
 ### `pivot` events
 
-RedLog **auto-detects** pivots from shell commands (ligolo-ng, chisel, `ssh -D/-L/-R`,
-sshuttle, proxychains, socat) and emits a `pivot` event alongside the command, so
-the timeline shows the intermediate node and route — not just the raw command.
-Agents can also log them explicitly. Keys:
+> **No longer written** ([2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1).
+> Once the ingest change lands, RedLog writes no new `pivot` rows. Rows already
+> in a project stay valid, verify as before, and are still read as legacy kinds
+> (the Timeline's pivot lane and legend still show them). Tunnels are now read
+> for display only, from the `shell` command rows: the tool, the direction and
+> the endpoints as written, and the command's own start and end. A tool sent to
+> the background (`ssh -f`, `sshuttle -D`, a POSIX `&`) has no recorded end.
+> Nothing is stored for them. The rest of this section describes the legacy rows.
+
+Before that, RedLog detected pivots from shell commands (ligolo-ng, chisel, `ssh -D/-L/-R`,
+sshuttle, proxychains, socat) and wrote a derived `pivot` row alongside the command.
+External sources could not write them (`kind-not-allowed`). Keys:
 
 | Key | Meaning |
 |-----|---------|
@@ -153,7 +161,7 @@ Stored derived row (not an external POST body):
 }
 ```
 
-A `pivot` also fires with `subtype: "closed"` when the foreground tunnel's
+A legacy `pivot` also has `subtype: "closed"`, written when the foreground tunnel's
 `command_end` lands (durations ≥ 2s only; backgrounded `-fN`/`&` variants can't
 be reliably closed and drop off the HUD via the 30-min recency window instead).
 

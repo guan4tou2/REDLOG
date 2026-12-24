@@ -219,6 +219,12 @@
 | [Windows 11 上只有實機能做的檢查](2026-12-24/WINDOWS-NATIVE-CHECKS.md) | `main@540c7d7d` 開發版 build 在 Windows 11 上的實測：內建 PowerShell／Git Bash／WSL 分頁的輸出、Kali bash 5.3.9、WSL `exit`、Wi-Fi 名稱、HUD 的 CPU／GPU（#37）、整個專案 bundle 匯出的主程序停頓（#23，通過）、即時寫入加搜尋時的主程序停頓（#23，不通過）；以及沒有做的項目各缺什麼。腳本在 `2026-12-24/windows-native-checks/` |
 | [#19 Timeline 捲動：量測方法與基準](2026-12-24/PERF-19-TIMELINE-SCROLL.md) | macOS M2 Pro、198.6k 列：舊腳本的捲動段在 100% 縮放下軌道不動、量到的是載入中的 frame；新腳本 `measure-scroll.mjs` 在全部載入後量 scroll／drag／wheel；600% 與 200% 的基準、原因（每個 frame 走過畫面內所有列）、修正後的數字（§8）與 Windows 重跑指令；載入中每頁讓衍生結構整個重建的修正與前後數字（§9） |
 
+## 2026-12-25
+
+| 紀錄 | 用途 |
+|---|---|
+| [決定](2026-12-25/DECISIONS.md) | §1 通道區間取代 pivot 偵測器（#176）：停寫新的 `pivot:*` 列；舊列保留為 legacy 種類；通道區間只在讀取時由指令列推導 |
+
 ## 放置與維護
 
 新紀錄先標日期、測試對象／commit、平台與結果。相同實驗的截圖或大產物放既有測試輸出／artifact，文件只連結必要證據；不把暫存 HOME、私密資料或產物副本塞進 docs。

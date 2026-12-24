@@ -8,7 +8,7 @@ RedLog's timeline is designed to be **tamper-evident**, not tamper-proof. Anyone
 
 1. **Per-event SHA-256 hash chain** — every event's hash covers the previous event's hash. Any single-row edit invalidates every event after it.
 2. **Hourly OpenTimestamps anchoring** — the chain head is submitted to public Bitcoin-backed timestamp servers, so an auditor can prove the chain existed at that time from evidence that is not on the operator's machine.
-3. **Drift-detection events** — RedLog logs every observable state change of its own configuration and network posture (config edits, recording pauses, IP flips, VPN/DNS changes, scope violations, cleanup commands, pivot closures) as chained events, so a reviewer can distinguish "nothing happened" from "the rules were quietly changed".
+3. **Drift-detection events** — RedLog logs every observable state change of its own configuration and network posture (config edits, recording pauses, IP flips, VPN/DNS changes, scope violations, cleanup commands; pivot closures in projects recorded before 2026-12-25) as chained events, so a reviewer can distinguish "nothing happened" from "the rules were quietly changed".
 
 ## Layer 1: the SHA-256 hash chain
 
@@ -81,7 +81,7 @@ chain (layer 1 → layer 2 detection).
 | `system.scope_violation` (own `scope` lane) | Command target falls outside allowed scope | Chained record of every action that RedLog itself flagged as out-of-scope |
 | `system.ip_transition` | External IP or safety state (safe/exposed/unknown) changes | VPN dropped mid-op, egress switched pool, IP flipped to EXPOSED — the moment is dated, not only shown in the HUD |
 | `system.opsec_state_changed` | VPN interfaces up/down, DNS resolvers, primary MAC, or hostname change (30 s poll) | Proves the tunnel was actually up during a given command, and catches DNS leaks / MAC randomization events |
-| `pivot` `subtype: closed` | A foreground pivot's `command_end` lands (duration ≥ 2 s) | Both ends of a tunnel appear in the audit trail, not only when it opened |
+| `pivot` `subtype: closed` | Legacy: no longer written from 2026-12-25 ([decision](records/2026-12-25/DECISIONS.md) §1). It was written when a foreground pivot's `command_end` landed (duration ≥ 2 s) | Older projects keep these rows and they verify as before. A tunnel's start and end are now read from its command's own rows, which are already in the chain |
 | `cleanup` events (own `cleanup` lane) | `history -c`, `journalctl --vacuum`, `wevtutil cl`, `shred`, `touch -t`, `chattr +i` detected in a shell command | NIST SP 800-86 mandates anti-forensics actions be tracked distinctly — buried in a shell row they can hide, on their own lane they can't |
 | `system.secret_revealed` | Reviewer clicked "Reveal" on an event with redaction spans (four-layer redaction, layer 3) | Raw secret bytes stay in the chain; a viewer who unmasks them leaves a chained record of *when*, *by whom*, and *which fields* — impossible to peek "silently" during review |
 | `system.sanitized` | No longer written: the `sanitize` action was retired (Spec 077 T055). It recorded a manual replacement, which every export still applies | The replacement keeps a chained record of when it was made; a v5 bundle declares the delivered value in `system.redacted` |
