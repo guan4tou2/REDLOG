@@ -1430,7 +1430,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
   'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
   'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',
-  'scope:addTarget': 'no-event-content:adds a target to the config\'s scope and logs a system:config_changed row; the response is a boolean',
+  'scope:addTarget': 'no-event-content:adds a target to the config\'s scope and logs a system:config_changed row; the response is a boolean or PROJECT_CHANGED',
   'scope:fileInForce': 'no-event-content:the scope file\'s path and entries, no rows',
   'scope:getObservationCount': 'no-event-content:a count of scope observations, no rows',
   'scope:isConfigured': 'no-event-content:a boolean: whether a scope is set',
