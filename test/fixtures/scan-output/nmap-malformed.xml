@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" args="nmap -p 80 192.0.2.20" version="7.993" xmloutputversion="1.05">
+<host><status state="up" reason="syn-ack"/>
+<address addr="192.0.2.20" addrtype="ipv4"/>
+<ports>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack"/><service name="http" method="table" conf="3"/></port>
+<<<>>> not xml at all &&& </ports
+<port protocol="tcp" portid="8080"><state state="open"/><service name="http-proxy"/></port>
+<port portid=><state/></port>
+</ports>
+</host>
+</nmaprun>

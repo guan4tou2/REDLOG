@@ -52,6 +52,7 @@ describe('events:count and events:matchIds', () => {
     expect(await handlers.get('content:read')?.({}, {ref:reply.value[0]?.ref})).toMatchObject({ok:false,status:'denied'})
     active = null
     expect(await handlers.get('content:find')?.({}, {ref:reply.value[0]?.ref,needle:'test'})).toMatchObject({ok:false,status:'denied'})
+    expect(await handlers.get('content:scanPreview')?.({}, {projectId:'eng-1',eventId})).toMatchObject({ok:false,status:'denied'})
   })
 
   it('returns its empty shape without an active project', () => {
