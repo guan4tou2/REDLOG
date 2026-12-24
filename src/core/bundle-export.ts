@@ -1,4 +1,4 @@
-import { deliverWholeProject, deliverySelection, attachmentVerdict } from './export-planning'
+import { deliverWholeProject, deliverySelection, attachmentVerdict, withheldReasonOf } from './export-planning'
 import { loadDeliveryRequest } from './delivery/load'
 import type { RedLogEvent } from './db/event-types'
 import { applyReplacements } from './delivery/transitional-mask'
@@ -13,7 +13,9 @@ import { ingestEvent } from './ingest'
 import type { ExportCounts, ExportSnapshot, NormalizedExportRequest } from './export-plan'
 import { takeExportSnapshot } from './export-plan'
 import { deliveryRecord, idListSha256, type ChainHead } from './delivery/record'
-import type { DeliverySummary } from './delivery/deliver'
+import type { DeliverySummary, WithheldReason } from './delivery/deliver'
+import { canonicalStringify } from './db/event-write'
+import { rebuildBundleCompanions } from './bundle-companions'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
 import { getSanitizedFields, countSanitizedEvents } from './sanitize'
@@ -21,10 +23,11 @@ import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, sealedManifestDigest, sha256Hex } from './evidence-rules'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, countKeyOf, emptyTally, sealedManifestDigest, sha256Hex, type WithheldTally } from './evidence-rules'
 import { verifyBundleDir } from './bundle-verify'
 import { findBundleVerifier } from './bundle-verifier-path'
 import { compareCodeUnits } from './code-unit-order'
+import { compareEventOrder } from './event-order'
 import { ROW_ADDITIONS_README } from './bundle-readme-rows'
 
 interface ManifestFile {
@@ -35,7 +38,38 @@ interface ManifestFile {
 
 export interface EvidenceBundle {
   outDir: string
-  manifest: ManifestPayload
+  manifest: ManifestPayload | ManifestV5
+}
+
+/** Spec 077 FR-042: the v5 manifest. No `sanitized*`, `personalDropped`,
+ *  `doNotExportDropped` or `transformedEventIds`: every chain position is in
+ *  events.jsonl, as its row or as a stub, and `withheld` counts the stubs and
+ *  the logged rows left out. */
+interface ManifestV5 {
+  evidence: { kind: 'complete-chain'; selection: 'all' | 'filtered'; sourceChain: { hash: string; eventCount: number } | null }
+  bundleVersion: 5
+  createdAt: string
+  hostname: string
+  engagementId: string
+  signedBy: ManifestPayload['signedBy']
+  chainHead: ManifestPayload['chainHead']
+  lastAnchor: ManifestPayload['lastAnchor']
+  withheld: { chained: WithheldTally; logged: WithheldTally }
+  includedOutOfScope: number
+  /** Rows delivered with replaced values. Always 0 in this version: a bundle
+   *  with such rows is still written as v4 (`v5Blockers`). Phase 4 (FR-053)
+   *  adds the policy version. */
+  redacted: { rows: number }
+  exportPlan?: ManifestPayload['exportPlan']
+  /** `chained` counts every line of events.jsonl, stubs and the seal included.
+   *  `loggedDigest` covers the delivered logged rows only (FR-042 item 5). */
+  tiers: { chained: number; logged: number; loggedDigest?: { count: number; sha256: string } }
+  attachments?: ManifestPayload['attachments']
+  attachmentScopePolicy?: ManifestPayload['attachmentScopePolicy']
+  eventSourceBreakdown?: Record<string, number>
+  files: ManifestFile[]
+  seal: { exportId: string }
+  omittedAttachments: Array<{ path: string; reason: string }>
 }
 
 interface ManifestPayload {
@@ -142,6 +176,10 @@ function sha256File(p: string): { bytes: number; sha256: string } {
   return { bytes, sha256: hash.digest('hex') }
 }
 
+/** One line of a bundle's JSON Lines file: events.jsonl, events_logged.jsonl
+ *  and (v5) intervals.jsonl are all written through it. */
+const jsonLine = (value: unknown): Buffer => Buffer.from(JSON.stringify(value) + '\n')
+
 function writeAndHash(dest: string, contents: string | Buffer): ManifestFile {
   fs.writeFileSync(dest, contents)
   const info = sha256File(dest)
@@ -196,6 +234,10 @@ export interface ExportBundleOpts {
   loggedDigest?: LoggedTierDigest
   /** Where the seal is written. Defaults to `writeExportSeal` on this thread. */
   sealWriter?: SealWriter
+  /** The format to write. 4 (the default for now) or 5 (Spec 077 FR-042).
+   *  Asking for 5 when `v5Blockers` names a reason throws before anything is
+   *  written. */
+  bundleVersion?: 4 | 5
 }
 export type LoggedTierDigest = ReturnType<typeof loggedTierDigest>
 
@@ -225,7 +267,78 @@ function deliveryScope(scope: ScopeForSanitize | undefined): { targets: string[]
   return { targets: scope?.targets ?? [], excludeTargets: scope?.excludeTargets ?? [], personalDomains: scope?.personalDomains ?? [] }
 }
 
+/** Why this export cannot be written as a v5 bundle yet, one reason each.
+ *  Empty when it can. What v5 needs that is not there yet:
+ *   - a narrowed selection (time range, query, activity, session) leaves rows
+ *     out that `deliver` did not withhold, and FR-042 gives such a position no
+ *     stub reason; `window` is defined only for one contiguous segment;
+ *   - a delivered row with a manual replacement (`sanitized_events`) has bytes
+ *     its hash does not cover, and v5 has no list of transformed rows: the
+ *     replacement's own commitment is Phase 4's `system:redacted` (FR-053);
+ *   - raw AI transcripts never go into any export (FR-054). */
+export function v5Blockers(opts: ExportBundleOpts, deliveredIds?: ReadonlySet<string>): string[] {
+  const out: string[] = []
+  if (opts.includeAgentTranscripts) out.push('raw agent transcripts are never part of a v5 bundle (FR-054)')
+  if (opts.includeEventIds) {
+    const kind = opts.exportPlan?.request?.subset.kind
+    if (kind !== 'all') out.push(`a ${kind ?? 'planless'} selection is not the whole chain, and v5 has no stub reason for a row the selection left out`)
+    if (!opts.delivery) out.push('an approved selection without its delivery summary cannot be checked against its stubs')
+  }
+  if (deliveredIds && deliveredIdsWithReplacements(deliveredIds) > 0) out.push('a delivered row carries a manual replacement, which v5 cannot declare before Phase 4 (FR-053)')
+  return out
+}
+
+function deliveredIdsWithReplacements(ids: ReadonlySet<string>): number {
+  let n = 0
+  for (const r of getDB().prepare('SELECT DISTINCT source_event_id AS id FROM sanitized_events').all() as Array<{ id: string }>) {
+    if (ids.has(r.id)) n++
+  }
+  return n
+}
+
+/** The delivered rows of both tiers at `snap`, in event order (event-order.ts),
+ *  as the companion rebuild reads them. Each tier is read in pages along its
+ *  (timestamp, rowid) order and the two are merged here: better-sqlite3 runs
+ *  one statement at a time per connection, so two open iterators would not. */
+function* deliveredInEventOrder(snap: ExportSnapshot, delivered: ReadonlySet<string>) {
+  const db = getDB()
+  const PAGE = 512
+  type Raw = { _row: number; id: string; timestamp: number; engagement_id: string; session_id: string; agent_type: string; data: string }
+  function* tier(table: 'events' | 'events_logged', name: 'chained' | 'logged', max: number) {
+    const cols = `rowid AS _row, id, timestamp, engagement_id, session_id, agent_type, data FROM ${table} WHERE rowid <= ?`
+    const first = db.prepare(`SELECT ${cols} ORDER BY timestamp, rowid LIMIT ${PAGE}`)
+    const next = db.prepare(`SELECT ${cols} AND (timestamp > ? OR (timestamp = ? AND rowid > ?)) ORDER BY timestamp, rowid LIMIT ${PAGE}`)
+    let last: Raw | undefined
+    for (;;) {
+      const page = (last ? next.all(max, last.timestamp, last.timestamp, last._row) : first.all(max)) as Raw[]
+      for (const r of page) {
+        if (!delivered.has(r.id)) continue
+        yield {
+          id: r.id, timestamp: r.timestamp, rowId: r._row, tier: name, engagementId: r.engagement_id, sessionId: r.session_id,
+          agentType: r.agent_type, data: JSON.parse(r.data) as Record<string, unknown>
+        }
+      }
+      if (page.length < PAGE) return
+      last = page[page.length - 1]
+    }
+  }
+  const a = tier('events', 'chained', snap.chainedMaxRowId), b = tier('events_logged', 'logged', snap.loggedMaxRowId)
+  let x = a.next(), y = b.next()
+  while (!x.done || !y.done) {
+    const takeA = y.done || (!x.done && compareEventOrder(x.value, y.value) < 0)
+    const row = takeA ? x.value! : y.value!
+    yield { kind: 'row' as const, row, reason: 'in-scope' as const, redacted: false }
+    if (takeA) x = a.next(); else y = b.next()
+  }
+}
+
 export function exportBundle(engagementId: string, opts: ExportBundleOpts): EvidenceBundle {
+  const version = opts.bundleVersion ?? LEGACY_BUNDLE_VERSION
+  const v5 = version === BUNDLE_VERSION
+  if (v5) {
+    const blockers = v5Blockers(opts)
+    if (blockers.length) throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
+  }
   // Before anything is written. A sidecar is the whole conversation, so it
   // cannot ride along with a selection that approved exact events.
   if (opts.includeAgentTranscripts && opts.includeEventIds) {
@@ -324,7 +437,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let eventsBytes = 0
   let lastDeliveredHash: string | null = null
   const writeEventLine = (row: Record<string, unknown>): void => {
-    const line = Buffer.from(JSON.stringify(row) + '\n')
+    const line = jsonLine(row)
     fs.writeSync(fd, line)
     eventsHash.update(line)
     eventsBytes += line.length
@@ -334,16 +447,15 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   const noteRefs = (agentType: string, d: Record<string, unknown>): void => {
     for (const ref of attachmentRefs(agentType, d)) referencedAttachments.add(ref.path)
   }
-  const snap = opts.snapshot
+  // A v5 bundle is bounded on both tiers: every chained row up to the boundary
+  // is a full row or a stub, so a row recorded during the export must not be
+  // read as one `deliver` did not see. Taken after the digest event above.
+  const snap = opts.snapshot ?? (v5 ? takeExportSnapshot() : undefined)
   const chainedBound = snap ? ' WHERE rowid <= ?' : ''
   let chainedRowCount = 0
   /** The ids of every delivered row this export wrote, both tiers. */
   const writtenIds: string[] = []
   const transformedEventIds: string[] = []
-  const rowIter = db.prepare(
-    `SELECT ${EXPORTED_EVENT_COLUMNS}
-     FROM events${chainedBound} ORDER BY created_at ASC, rowid ASC`
-  ).iterate(...(snap ? [snap.chainedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   // Four-layer redaction, layer 4: when an event has a sanitized replacement
   // in the sanitized_events table, swap the raw field bytes for the sanitized
   // copy AS WRITTEN TO THE BUNDLE. The source DB row is untouched — the swap
@@ -362,27 +474,62 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // What the seal's `delivery` is worked out from when no plan gave it: the
   // direct path's own summary and the chain head it was loaded at.
   let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null } | null = null
+  /** v5: why each chained row that is not delivered is withheld. */
+  let stubReasonOf: (id: string) => WithheldReason | null = () => null
   if (opts.includeEventIds) {
     deliveredIds = opts.includeEventIds
     doNotExportDropped = opts.exportPlan?.counts.operatorExcluded ?? 0
     const shot = snap ?? takeExportSnapshot()
     const planScope = { ...deliveryScope(opts.scope) }
-    verdict = attachmentVerdict(opts.exportPlan?.request
+    const loaded = opts.exportPlan?.request
       ? deliverySelection(opts.exportPlan.request, shot, planScope)
-      : loadDeliveryRequest({ rows: [] as RedLogEvent[], basis: shot, scope: planScope, includeOutOfScope: false }))
+      : loadDeliveryRequest({ rows: [] as RedLogEvent[], basis: shot, scope: planScope, includeOutOfScope: false })
+    verdict = attachmentVerdict(loaded)
+    if (v5) stubReasonOf = withheldReasonOf(loaded)
   } else {
     const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope))
     deliveredIds = direct.ids
     verdict = direct.attachmentVerdict
     doNotExportDropped = direct.summary.withheld.operatorExcluded
     directDelivery = { summary: direct.summary, chainHead: direct.chainHead }
+    stubReasonOf = (id) => direct.stubs.get(id) ?? null
   }
+  if (v5) {
+    const blockers = v5Blockers(opts, deliveredIds)
+    if (blockers.length) {
+      // Nothing has been written to it yet: leave no partial directory behind.
+      fs.closeSync(fd)
+      fs.rmSync(bundleDir, { recursive: true, force: true })
+      throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
+    }
+  }
+  /** v5: the stubs written, by reason, and their ids for the seal's check. */
+  const stubTally = emptyTally()
+  const stubIds: string[] = []
+  // Opened after the delivery is worked out: an open iterator holds the
+  // connection, and the v5 check above reads it.
+  const rowIter = db.prepare(
+    `SELECT ${EXPORTED_EVENT_COLUMNS}
+     FROM events${chainedBound} ORDER BY created_at ASC, rowid ASC`
+  ).iterate(...(snap ? [snap.chainedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   const survivingBodyRefs = new Set<string>()
   // Operator-added artifacts (#221) travel only with an exported event.
   const survivingArtifacts = new Set<string>()
   const sourceBreakdown: Record<string, number> = {}
   for (const row of rowIter) {
-    if (!deliveredIds.has(row.id as string)) continue
+    if (!deliveredIds.has(row.id as string)) {
+      if (!v5) continue
+      // FR-042 item 1: the position stays, as exactly four fields. A chained
+      // row that is neither delivered nor withheld is one `deliver` never saw.
+      const reason = stubReasonOf(row.id as string)
+      if (!reason) throw new Error('source-unavailable')
+      writeEventLine({ id: row.id, withheld: reason, hash: row.hash, prev_hash: row.prev_hash })
+      stubTally[countKeyOf(reason)]++
+      stubIds.push(row.id as string)
+      lastDeliveredHash = (row.hash as string | null) ?? null
+      chainedRowCount++
+      continue
+    }
     const eventId = row.id as string
     const agentType = (row.agent_type as string) ?? 'unknown'
     sourceBreakdown[agentType] = (sourceBreakdown[agentType] ?? 0) + 1
@@ -442,6 +589,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
      FROM events_logged${loggedBound} ORDER BY created_at ASC, rowid ASC`
   ).iterate(...(snap ? [snap.loggedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   let loggedRowCount = 0
+  // v5: `tiers.loggedDigest` covers the delivered logged rows only, folded the
+  // way both verifiers fold the file (FR-042 item 5).
+  const deliveredLoggedHash = crypto.createHash('sha256')
   for (const row of loggedIter) {
     if (!deliveredIds.has(row.id as string)) continue
     const eventId = row.id as string
@@ -472,12 +622,29 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       // Same as the chained tier: an unreadable logged row contributes no refs,
       // and the body rule fails closed regardless.
     }
-    fs.writeSync(loggedFd, JSON.stringify(row) + '\n')
+    fs.writeSync(loggedFd, jsonLine(row))
+    if (v5) { deliveredLoggedHash.update(canonicalStringify(row)); deliveredLoggedHash.update('\n') }
     writtenIds.push(eventId)
     loggedRowCount++
   }
   fs.closeSync(loggedFd)
   files.push({ path: 'events_logged.jsonl', ...sha256File(eventsLoggedPath) })
+
+  // 1c. v5: kinds.json and intervals.jsonl (Spec 072 FR-060–FR-064, plan D12),
+  // rebuilt from the delivered full rows of both tiers in event order and
+  // nothing else: no stub, no withheld logged row, not the seal. Not read from
+  // derived.db, which holds the whole project.
+  if (v5) {
+    const intervalsPath = path.join(bundleDir, 'intervals.jsonl')
+    const intervalsFd = fs.openSync(intervalsPath, 'w')
+    let kindsJson: string
+    try {
+      kindsJson = rebuildBundleCompanions(deliveredInEventOrder(snap!, deliveredIds),
+        (span) => { fs.writeSync(intervalsFd, jsonLine(span)) })
+    } finally { fs.closeSync(intervalsFd) }
+    files.push({ path: 'intervals.jsonl', ...sha256File(intervalsPath) })
+    files.push(writeAndHash(path.join(bundleDir, 'kinds.json'), kindsJson))
+  }
 
   // 3. chain_anchors.json — includes calendar receipts (verifiable off-machine)
   files.push(writeAndHash(
@@ -729,6 +896,31 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'for completeness but is not part of the audit-verified chain.',
       '',
       ...ROW_ADDITIONS_README,
+      ...(v5 ? [
+        'Every chain position from the first row to the export boundary is in',
+        '`events.jsonl`: the row itself, or a stub of exactly four fields',
+        '(`id`, `withheld`, `hash`, `prev_hash`) where the row was withheld. A',
+        'stub says why (`operator-excluded`, `out-of-scope`, `unanswered`,',
+        '`cleared`) and nothing about the row. The verifier checks every link,',
+        'stubs included; a stub\'s hash is proven by the next row\'s `prev_hash`,',
+        'and the last position by the seal. It cannot show that a reason was',
+        'right: that needs the withheld content.',
+        '',
+        '`manifest.withheld` counts the stubs and the logged rows left out (a',
+        'logged row has no chain position, so it leaves no stub).',
+        '`manifest.evidence.selection` is `filtered` when anything was withheld;',
+        'the verifier then says this is a filtered delivery, not the complete',
+        'original chain.',
+        '',
+        '`kinds.json` and `intervals.jsonl` are an interpretation of the delivered',
+        'rows (what each kind of row is, and the spans they open and close),',
+        'rebuilt from those rows alone. They are covered by the manifest and the',
+        'seal, but they are not evidence: the rows are.',
+        '',
+        'A whole-session cast is not trimmed by an event filter and may span',
+        'other targets.',
+        ''
+      ] : [
       '`manifest.evidence` declares complete-chain versus projection, and lists',
       'the transformed IDs. A projection omits records or transforms delivery',
       'fields; its original hashes are retained, not recomputed into an invented',
@@ -743,7 +935,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       'approved selection and policies. Its successful verification means',
       'the delivered files and eligible unchanged rows verified; it never',
       'establishes the completeness of the original source chain.',
-      '',
+      ''
+      ]),
       '## Verify (macOS / Linux)',
       '',
       '```',
@@ -839,26 +1032,78 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   }))
   const exportId = crypto.randomUUID()
 
-  const manifest: ManifestPayload = {
-    evidence: { kind: projection ? 'projection' : 'complete-chain', transformedEventIds, sourceChain: head ? { hash: head.hash, eventCount: head.eventCount } : null },
-    // Current evidence-bundle schema identifier.
-    bundleVersion: BUNDLE_VERSION,
+  const sealed = opts.delivery ?? directDelivery
+  if (v5) {
+    // Every position from the first chained row to the boundary is in
+    // events.jsonl, and the stubs are the ones `deliver` withheld.
+    if (chainedRowCount !== (head?.eventCount ?? 0)) throw new Error('source-unavailable')
+    if (!sealed || idListSha256(stubIds) !== sealed.summary.stubIdsSha256) throw new Error('source-unavailable')
+    const want = sealed.summary.tiers.chained.withheld
+    if (Object.entries(stubTally).some(([k, n]) => want[k as keyof typeof want] !== n)) throw new Error('source-unavailable')
+  }
+  const attachmentsBlock: ManifestPayload['attachments'] = {
+    excludedByOperator: [...excluded].sort(),
+    casts: (opts.attachments ?? [])
+      .filter((a) => a.kind === 'cast' && a.status === 'included')
+      .map((a) => ({ path: a.id, targets: a.targets, attribution: a.attribution })),
+    artifacts: artifactsIncluded
+  }
+  const attachmentScopePolicy: ManifestPayload['attachmentScopePolicy'] = {
+    screenshots: { included: screenshotsIncluded, excludedOutOfScope: screenshotsExcluded, unattributed: screenshotsUnattributed },
+    casts: { included: castsIncluded, scopeFiltered: false as const, reason: 'casts span multiple targets; automatic trimming unsafe' },
+    httpBodies: { included: httpBodiesIncluded, excludedOutOfScope: 0 }
+  }
+  const signedBy = primary && primaryTokenHash ? {
+    operatorId: primary.id,
+    operatorName: primary.name,
+    tokenHashPrefix: primaryTokenHash.slice(0, 16)
+  } : null
+  const lastAnchorBlock = lastAnchor ? {
+    id: lastAnchor.id,
+    headHash: lastAnchor.headHash,
+    eventCount: lastAnchor.eventCount,
+    status: lastAnchor.status,
+    createdAt: lastAnchor.createdAt
+  } : null
+  const loggedWithheld = sealed?.summary.tiers.logged.withheld
+  const manifest: ManifestPayload | ManifestV5 = v5 ? {
+    evidence: {
+      kind: 'complete-chain',
+      // FR-114: any chained or logged row withheld makes this a filtered delivery.
+      selection: stubIds.length > 0 || Object.values(loggedWithheld ?? {}).some((n) => n > 0) ? 'filtered' : 'all',
+      sourceChain: head ? { hash: head.hash, eventCount: head.eventCount } : null
+    },
+    bundleVersion: 5,
     createdAt: new Date().toISOString(),
     hostname: os.hostname(),
     engagementId,
-    signedBy: primary && primaryTokenHash ? {
-      operatorId: primary.id,
-      operatorName: primary.name,
-      tokenHashPrefix: primaryTokenHash.slice(0, 16)
-    } : null,
+    signedBy,
     chainHead: head ? { hash: head.hash, eventCount: head.eventCount } : null,
-    lastAnchor: lastAnchor ? {
-      id: lastAnchor.id,
-      headHash: lastAnchor.headHash,
-      eventCount: lastAnchor.eventCount,
-      status: lastAnchor.status,
-      createdAt: lastAnchor.createdAt
-    } : null,
+    lastAnchor: lastAnchorBlock,
+    withheld: { chained: stubTally, logged: { ...emptyTally(), ...loggedWithheld } },
+    includedOutOfScope: sealed?.summary.includedOutOfScope ?? 0,
+    redacted: { rows: 0 },
+    exportPlan: opts.exportPlan,
+    tiers: {
+      chained: chainedRowCount + 1,
+      logged: loggedRowCount,
+      loggedDigest: loggedRowCount > 0 ? { count: loggedRowCount, sha256: deliveredLoggedHash.digest('hex') } : undefined
+    },
+    attachments: attachmentsBlock,
+    attachmentScopePolicy,
+    eventSourceBreakdown: sourceBreakdown,
+    files,
+    seal: { exportId },
+    omittedAttachments
+  } : {
+    evidence: { kind: projection ? 'projection' : 'complete-chain', transformedEventIds, sourceChain: head ? { hash: head.hash, eventCount: head.eventCount } : null },
+    bundleVersion: LEGACY_BUNDLE_VERSION,
+    createdAt: new Date().toISOString(),
+    hostname: os.hostname(),
+    engagementId,
+    signedBy,
+    chainHead: head ? { hash: head.hash, eventCount: head.eventCount } : null,
+    lastAnchor: lastAnchorBlock,
     sanitized: { events: sanitizedRowsWritten, totalInDb: countSanitizedEvents() },
     sanitizedOutOfScope: 0,
     // Planned policy counts describe the approved candidate population, not
@@ -866,18 +1111,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     personalDropped: 0,
     doNotExportDropped,
     exportPlan: opts.exportPlan,
-    attachments: {
-      excludedByOperator: [...excluded].sort(),
-      casts: (opts.attachments ?? [])
-        .filter((a) => a.kind === 'cast' && a.status === 'included')
-        .map((a) => ({ path: a.id, targets: a.targets, attribution: a.attribution })),
-      artifacts: artifactsIncluded
-    },
-    attachmentScopePolicy: {
-      screenshots: { included: screenshotsIncluded, excludedOutOfScope: screenshotsExcluded, unattributed: screenshotsUnattributed },
-      casts: { included: castsIncluded, scopeFiltered: false as const, reason: 'casts span multiple targets; automatic trimming unsafe' },
-      httpBodies: { included: httpBodiesIncluded, excludedOutOfScope: 0 }
-    },
+    attachments: attachmentsBlock,
+    attachmentScopePolicy,
     eventSourceBreakdown: sourceBreakdown,
     rawAgentTranscripts,
     tiers: {
@@ -920,7 +1155,6 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // when `main/index.ts` supplies it), and the server cannot tell the CLI from any
   // other caller of the route (ruling 29).
   let delivery: ReturnType<typeof deliveryRecord> | undefined
-  const sealed = opts.delivery ?? directDelivery
   if (sealed) {
     if (idListSha256(writtenIds) !== sealed.summary.selectedIdsSha256) throw new Error('source-unavailable')
     delivery = deliveryRecord(
@@ -934,7 +1168,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     sealVersion: SEAL_VERSION,
     exportId,
     ...(delivery ? { delivery } : {}),
-    bundleVersion: BUNDLE_VERSION,
+    bundleVersion: version,
     manifestSha256: sealedManifestDigest(manifest as unknown as Record<string, unknown>),
     events: { count: chainedRowCount, bytes: eventsBytes, sha256: eventsHash.copy().digest('hex'), headHash: lastDeliveredHash },
     description: `export sealed: ${chainedRowCount} chained row(s), ${files.length} file(s), ${omittedAttachments.length} omitted attachment(s)`

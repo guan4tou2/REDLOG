@@ -1,7 +1,7 @@
 import type { ProjectMeta } from './project-manager'
 import { loadConfig, snapshotScope, type RedLogConfig } from './config'
 import { exportScopePolicy } from './export-config'
-import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
+import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type WithheldReason } from './delivery/deliver'
 import { previewApprovedHar } from './har-export-stream'
 import { observeFileRedaction, previewsRedactedFields, type FileRedactionPreview } from './delivery/redaction-preview'
 import { fileDeliveryMask } from './delivery/file-mask'
@@ -61,17 +61,38 @@ export function deliverySelection(
  *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
  *  own walk of the rows. */
 export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
-  ids: Set<string>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
+  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
 } {
   const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
   const ids = new Set<string>()
+  // The chained rows `deliver` withheld, with why: a v5 bundle writes a stub
+  // at each of their chain positions (FR-042). Ids and a reason code only.
+  const stubs = new Map<string, WithheldReason>()
   let summary: DeliverySummary | null = null
   for (const item of deliver(loaded)) {
     if (item.kind === 'row') ids.add(item.row.id)
+    else if (item.kind === 'stub') stubs.set(item.id, item.withheld)
     else if (item.kind === 'summary') summary = item
   }
   if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
-  return { ids, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
+  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
+}
+
+/** Why `deliver` withholds the row `id` of `loaded`'s snapshot, or null when it
+ *  delivers it or the snapshot does not hold it. A v5 bundle of an approved
+ *  whole-project plan asks this for each chained row the plan did not select,
+ *  to write its stub (FR-042); the writer checks the stubs against the plan's
+ *  `stubIdsSha256`. No read: the judging snapshot is already in memory, and
+ *  the context indexes it by id. */
+export function withheldReasonOf(loaded: Loaded): (id: string) => WithheldReason | null {
+  const context = deliveryContext(loaded)
+  return (id) => {
+    const row = context.sourceOf(id)
+    if (!row) return null
+    const state = deliveryOf(row, context)
+    if (state.state === 'deliver') return null
+    return state.state === 'withhold' ? state.reason : 'unanswered'
+  }
 }
 
 /** Includes the machine rules held by this process when resolving the view. */

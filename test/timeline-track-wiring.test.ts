@@ -13,6 +13,10 @@ const SRC = fs.readFileSync(
 const AXIS = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'renderer', 'src', 'components', 'timeline', 'TimelineAxis.tsx'), 'utf-8'
 )
+// #179: double-click and right-click on the track live in useTrackGestures.
+const GESTURES = fs.readFileSync(
+  path.join(__dirname, '..', 'src', 'renderer', 'src', 'hooks', 'useTrackGestures.ts'), 'utf-8'
+)
 describe('track width (V8)', () => {
   it('fits zoom 1 to the window, with no 2000px floor', () => {
     // V8 made the track max(2000, container) so a 4K display was not left with
@@ -56,7 +60,7 @@ describe('standard ruler wiring', () => {
 
   it('keeps the markers out of pan, double-click and right-click handling', () => {
     expect(AXIS).toMatch(/pointer-events-none">\s*\{markers\.focus/)
-    expect(SRC.match(/closest\('\[data-timeline-marker\]'\)/g)?.length).toBe(2)
+    expect(GESTURES.match(/closest\('\[data-timeline-marker\]'\)/g)?.length).toBe(2)
   })
 
   it('shares one resume-follow action between the badge and the [Latest] marker', () => {

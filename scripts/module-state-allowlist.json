@@ -458,6 +458,30 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/evidence-rules.ts#STUB_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#V5_EVIDENCE_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#V5_MANIFEST_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#V5_REQUIRED_FILES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#WITHHELD_COUNT_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#WITHHELD_REASONS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/external-event-policy.ts#EXTERNAL_ALLOWED_AGENT_TYPES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
