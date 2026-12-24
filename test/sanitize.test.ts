@@ -10,7 +10,7 @@ let getDB: typeof import('../src/core/db/index').getDB
 let insertEvent: typeof import('../src/core/db/events').insertEvent
 let queryEvents: typeof import('../src/core/db/events').queryEvents
 let sanitize: typeof import('../src/core/sanitize').sanitize
-let getSanitizedFields: typeof import('../src/core/sanitize').getSanitizedFields
+let getSanitizedFields: typeof import('../src/core/delivery/replacements').manualReplacementsOf
 
 let dbAvailable = false
 if (requires('better-sqlite3').ok) {
@@ -23,7 +23,7 @@ if (requires('better-sqlite3').ok) {
   insertEvent = eventsMod.insertEvent
   queryEvents = eventsMod.queryEvents
   sanitize = sanMod.sanitize
-  getSanitizedFields = sanMod.getSanitizedFields
+  getSanitizedFields = (await import('../src/core/delivery/replacements')).manualReplacementsOf
   dbAvailable = true
 }
 
@@ -123,9 +123,9 @@ describeDB('sanitize (four-layer redaction, layer 4)', () => {
 
   // Export looks the fields up up to three times per event; preparing per call
   // was the largest share of export time (docs/records/2026-11-01/PERF-AUDIT-2026-11.md §4).
-  describe('getSanitizedFields statement reuse', () => {
+  describe('manualReplacementsOf statement reuse', () => {
     const lookupPrepares = (spy: { mock: { calls: unknown[][] } }): number =>
-      spy.mock.calls.filter((c) => String(c[0]).includes('FROM sanitized_events WHERE source_event_id')).length
+      spy.mock.calls.filter((c) => String(c[0]).includes('FROM delivery_replacements WHERE event_id')).length
 
     it('prepares once per connection however many lookups are made', () => {
       const ev = insertEvent('shell', {

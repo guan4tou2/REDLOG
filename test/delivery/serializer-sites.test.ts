@@ -214,6 +214,10 @@ const SITES: Record<string, SiteEntry> = {
     delivery: 1,
     why: 'A description of the engine\'s built-in rules, hashed into policyVersion: rule ids and pattern sources, nothing from a row and nothing from the operator\'s lists.'
   },
+  'src/core/delivery/replacements.ts': {
+    delivery: 1,
+    why: 'A revision hash over the manual replacements\' event ids, field names and value digests (Spec 077 T055); the replaced values are not in it.'
+  },
   'src/core/delivery/rule-store.ts': {
     delivery: 1,
     why: 'Private, owner-only machine policy storage.'
@@ -355,8 +359,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'A routing signature made of proxy settings, and the saved window bounds.'
   },
   'src/main/ipc/data-export.ts': {
-    notEvents: 2,
-    why: 'A revision hash over sanitized_events source ids, field names and replacement hashes, and the manifest written beside an export artifact (plan id, request, snapshot, scope lists, counts); neither holds event rows.'
+    notEvents: 1,
+    why: 'The manifest written beside an export artifact (plan id, request, snapshot, scope lists, counts); it holds no event rows.'
   },
   'src/main/ipc/overlay.ts': {
     notEvents: 2,

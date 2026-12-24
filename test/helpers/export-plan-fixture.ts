@@ -87,7 +87,7 @@ export function createPlanFixture(): PlanFixture {
       v: 1, decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: ['shell-004', 'shell-011', 'req-6', 'res-8'] }
     })
     for (const id of ['shell-001', 'shell-002', 'res-1', 'shot-1']) {
-      db.prepare("INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id) VALUES (?, 'stdout', '[redacted]', 'x', 1, 'san')").run(id)
+      db.prepare("INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id) VALUES (?, 'stdout', '[redacted]', 'x', 1, 'san')").run(id)
     }
   })()
   addExportAttachment(dir, 'screenshots/s0.png', 'png0')
