@@ -163,6 +163,7 @@
   "system:producer_heartbeat": null,
   "system:recording_paused": null,
   "system:recording_resumed": null,
+  "system:redacted": null,
   "system:retention_pruned_logged": null,
   "system:sanitized": null,
   "system:scope_cleared": null,

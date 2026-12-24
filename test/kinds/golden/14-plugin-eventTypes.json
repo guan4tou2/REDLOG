@@ -163,6 +163,7 @@
   "system:producer_heartbeat": "system",
   "system:recording_paused": "system",
   "system:recording_resumed": "system",
+  "system:redacted": "system",
   "system:retention_pruned_logged": "system",
   "system:sanitized": "system",
   "system:scope_cleared": "scope",

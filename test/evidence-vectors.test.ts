@@ -218,6 +218,28 @@ function tailProject(name: string): Project {
   const { outDir } = exportBundle('default', { ...directScope(), outRoot: path.join(root, 'out', name), bundleVersion: 5 })
   return { dir, bundle: outDir }
 }
+/** v5 with redacted rows (FR-053): a denylist value in a nested leaf whose key
+ *  needs escaping, a password flag in a command, and the same value in a
+ *  logged row. I is signed, J unsigned (so its rows can be re-hashed). */
+let I: Project, J: Project
+const CANARY = 'zebra-canary-1234'
+function redactProject(name: string, signed: boolean): Project {
+  const dir = path.join(root, name)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'config.yaml'), ['redaction:', '  denylist:', `    - ${CANARY}`, ''].join('\n'))
+  initDB(dir); bindDBEngagement('default')
+  const op = signed ? 'red-op' : 'plain-op'
+  if (signed) ops.createOperator({ id: op, name: op, token: ops.generateToken(), isPrimary: true })
+  const ins = deliverableInsert(events.insertEvent)
+  ins('shell', { subtype: 'command_start', command: 'id' }, { operatorId: op })
+  ins('shell', { subtype: 'command_start', command: 'nmap other.example' }, { operatorId: op, targetId: 'other.example' })
+  ins('shell', { subtype: 'command_start', command: 'echo', 'a/b~c': ['plain', { deep: `token ${CANARY} here` }] }, { operatorId: op })
+  ins('shell', { subtype: 'command_start', command: 'mysql -uroot -pS3cretPassw0rd db' }, { operatorId: op })
+  ins('dns', { subtype: 'dns_query', query_name: `${CANARY}.client.example` }, { operatorId: op })
+  ins('shell', { subtype: 'command_end', command: 'id', exit_code: 0 }, { operatorId: op })
+  const { outDir } = exportBundle('default', { ...directScope(), outRoot: path.join(root, 'out', name), bundleVersion: 5 })
+  return { dir, bundle: outDir }
+}
 let walkA: Awaited<ReturnType<typeof verifyChainFullAsync>>
 let walkB: typeof walkA, walkC: typeof walkA, walkWrongKey: typeof walkA
 
@@ -247,6 +269,10 @@ beforeAll(async () => {
   closeDB()
   H = tailProject('v5-tail')
   closeDB()
+  I = redactProject('v5-redacted', true)
+  closeDB()
+  J = redactProject('v5-redacted-unsigned', false)
+  closeDB()
 }, 120_000)
 afterAll(() => {
   if (keysEnv === undefined) delete process.env.REDLOG_KEYS_DIR
@@ -270,6 +296,79 @@ function editRows(src: string, name: string, edit: (list: Array<Record<string, a
   relist(d, 'events.jsonl')
   return d
 }
+/** The redaction row of a v5 bundle: the line before the seal. */
+const redactionAt = (list: Array<Record<string, any>>): number => list.length - 2
+function editRedaction(src: string, name: string, edit: (data: Record<string, any>, list: Array<Record<string, any>>) => void): string {
+  return editRows(src, name, (list) => {
+    const row = list[redactionAt(list)], data = JSON.parse(row.data)
+    edit(data, list)
+    row.data = JSON.stringify(data); rehash(row)
+  })
+}
+function redactionVectors(): Vector[] {
+  return [
+    { name: 'v5: redacted rows declared by the redaction row (FR-053)', expect: 'verified', build: () => I.bundle,
+      check: (ts, py) => {
+        const list = rows(I.bundle), red = JSON.parse(list[redactionAt(list)].data)
+        expect(red.subtype).toBe('redacted')
+        expect(readManifest(I.bundle).redacted).toEqual({ rows: 3 })
+        // A nested leaf under a key with `/` and `~`, below an array element.
+        expect(red.replacements.map((e: { field: string }) => e.field)).toContain('/a~1b~0c/1/deep')
+        expect(ts.redacted).toEqual({ rows: 3, policyVersion: red.policyVersion, line: `3 rows redacted by policy ${red.policyVersion}; their content cannot be checked against the chain` })
+        if (python) expect(py).toContain(`Redacted         : ${ts.redacted!.line}`)
+        const text = fs.readFileSync(path.join(I.bundle, 'events.jsonl'), 'utf8') + fs.readFileSync(path.join(I.bundle, 'events_logged.jsonl'), 'utf8')
+          + fs.readFileSync(path.join(I.bundle, 'intervals.jsonl'), 'utf8')
+        for (const secret of [CANARY, 'S3cretPassw0rd']) expect(text).not.toContain(secret)
+        expect(ts.seal).toBe('sealed')
+      } },
+    { name: 'v5: redacted rows, unsigned', expect: 'notAuthenticated', build: () => J.bundle },
+    { name: 'v5: a redacted leaf edited after export', expect: 'failed',
+      build: () => editRows(I.bundle, 'v5-red-leaf', (list) => {
+        const i = list.findIndex((r) => typeof r.data === 'string' && r.data.includes('password-flag'))
+        list[i].data = list[i].data.replace('[REDACTED:password-flag]', 'forged')
+      }),
+      check: (ts, py) => {
+        expect(ts.problems[0]).toMatch(/^REDACTION MISMATCH: .* \/command differs from the value the export declared$/)
+        if (python) expect(py).toContain('REDACTION MISMATCH')
+      } },
+    { name: 'v5: a redacted logged leaf edited after export', expect: 'failed', build: () => {
+      const d = copy(J.bundle, 'v5-red-logged')
+      const list = rows(d, 'events_logged.jsonl')
+      for (const r of list) r.data = r.data.replace('[REDACTED:denylist]', 'forged')
+      writeRows(d, list, 'events_logged.jsonl'); relist(d, 'events_logged.jsonl')
+      return d
+    } },
+    { name: 'v5: the redaction row deleted', expect: 'failed',
+      build: () => editRows(I.bundle, 'v5-red-deleted', (list) => { list.splice(redactionAt(list), 1) }) },
+    { name: 'v5: the manifest\'s redacted count edited', expect: 'failed', build: () => {
+      const d = copy(I.bundle, 'v5-red-count')
+      const m = readManifest(d); m.redacted.rows = 2; writeManifest(d, m)
+      return d
+    } },
+    { name: 'v5: a manifest redacted block that is not a count', expect: 'malformed', build: () => {
+      const d = copy(F.bundle, 'v5-red-shape')
+      const m = readManifest(d); m.redacted = { rows: 0, policyVersion: 'x' }; writeManifest(d, m)
+      return d
+    } },
+    { name: 'v5: a declared digest changed (unsigned, re-hashed)', expect: 'failed',
+      build: () => editRedaction(J.bundle, 'v5-red-sha', (data) => { data.replacements[0].sha256 = sha('other') }) },
+    { name: 'v5: the redaction row names a withheld row (unsigned, re-hashed)', expect: 'failed',
+      build: () => {
+        const d = editRedaction(J.bundle, 'v5-red-stub', (data, list) => {
+          data.replacements.push({ event: list.find((r) => 'withheld' in r)!.id, field: '/command', sha256: sha('x') })
+        })
+        const m = readManifest(d); m.redacted.rows += 1; writeManifest(d, m)
+        return d
+      },
+      check: (ts) => expect(ts.problems[0]).toContain('is declared redacted but is not a delivered row') },
+    { name: 'v5: a removed member that is delivered (unsigned, re-hashed)', expect: 'failed',
+      build: () => editRedaction(J.bundle, 'v5-red-removed', (data) => { data.replacements.push({ event: data.replacements[0].event, field: '/subtype', sha256: null }) }) },
+    { name: 'v5: a redaction row field this verifier does not know (unsigned, re-hashed)', expect: 'malformed',
+      build: () => editRedaction(J.bundle, 'v5-red-unknown', (data) => { data.rules = ['denylist'] }) },
+    { name: 'v5: a redaction entry with an extra field (unsigned, re-hashed)', expect: 'failed',
+      build: () => editRedaction(J.bundle, 'v5-red-entry', (data) => { data.replacements[0].rule = 'denylist' }) }
+  ]
+}
 function v5Vectors(): Vector[] {
   return [
     { name: 'v5: rows withheld at the first, middle and last chain positions', expect: 'verified', build: () => E.bundle,
@@ -281,6 +380,8 @@ function v5Vectors(): Vector[] {
         expect(m.evidence).toEqual({ kind: 'complete-chain', selection: 'filtered', sourceChain: m.chainHead })
         for (const k of ['sanitized', 'sanitizedOutOfScope', 'personalDropped', 'doNotExportDropped', 'rawAgentTranscripts']) expect(m).not.toHaveProperty(k)
         expect(m.evidence).not.toHaveProperty('transformedEventIds')
+        // FR-054: carried as captured, never called redacted.
+        expect(m.unredactable).toEqual(expect.arrayContaining(['screenshots/shot.jpg', 'artifacts/loot.txt', 'casts/rec.cast']))
         const list = rows(E.bundle)
         expect(list[0]).toEqual({ id: list[0].id, withheld: 'out-of-scope', hash: expect.any(String), prev_hash: null })
         expect(list.filter((r) => r.withheld === 'out-of-scope')).toHaveLength(2)
@@ -627,6 +728,7 @@ const vectors: Vector[] = [
   { name: 'a v4 bundle this version writes still verifies', expect: 'verified', build: () => A.bundle,
     check: (ts) => { expect(readManifest(A.bundle).bundleVersion).toBe(4); expect(ts.withheld).toBeUndefined() } },
   ...v5Vectors(),
+  ...redactionVectors(),
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
   // another export or another format is a seal mismatch.

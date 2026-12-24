@@ -336,6 +336,14 @@ R2 把遮蔽引擎接到出口。動工前對照程式定了範圍與切片；R2
 |---|---|---|
 | S57 | (1) **一條指令開啟的互動工作階段，它的列屬於那條指令的操作。** `session_start`、`session_output`、`session_end` 帶 `command_id` 時，與同一個 `command_id` 的指令列是同一筆操作（R10、FR-022 第 3 項已經稱這段互動是那條指令的輸出）。扣下其中任一列，整筆扣下；`clear` 也以整筆為單位。 (2) **不帶 `command_id` 的工作階段列照舊各自一列**：內建終端機的錄製列，以及 `redlog-session` 沒有拿到 `command_id` 時寫的列。 (3) **排除規則與提問分組用同一個單位**，與 R31、R32 的處理相同；Activity 的分組（`activityKey`）不變。 (4) **既有的註記照新的單位解析，不搬資料**：只扣一段輸出的註記現在扣下整筆；之後在這筆操作上 `clear`，整筆交付，含原本單獨扣下的那一段（S18 (b)）。 (5) **詳情面板的排除狀態一律從該列的 closure 讀**，與匯出的答案相同；原本沒有規則時走的較短讀法已刪除 | FR-008；`operationKey`；`exclusionStatus`；`test/delivery/session-operation.test.ts` |
 
+### 修訂（2026-12-24，T052 的 bundle 部分與 T053、T054；不是裁定）
+
+Bundle v5 接上遮蔽引擎時，對照 FR-053 的條文與 Phase 3 的格式定了下面幾點。都是實作者的決定。
+
+| # | 修訂 | 落點 |
+|---|---|---|
+| S58 | (1) **遮蔽後的 body 放在列裡，不另附 `http-bodies/<原 sha>.redacted`。** 以文字儲存的 body 有替代時，遮蔽後的文字寫進列的同名欄位，`*_ref` 移除，原 body 不隨 bundle 出去；這與四種檔案格式的做法相同（`file-mask.ts`）。`system:redacted` 對那個葉宣告雜湊，verifier 用同一條規則檢查，不需要新的附件種類。 (2) **`system:redacted` 是 `events.jsonl` 的倒數第二行，在 seal 之前。** 它和 seal 一樣寫在匯出邊界之後，所以不與前一列連結；seal 的 `events.sha256` 涵蓋它的那一行；`events.count`、`events.headHash` 與 `manifest.chainHead` 仍是邊界的；`tiers.chained` 計入它。 (3) **`replacements[]` 是 `{event, field, sha256}`。** `field` 是從 `data` 起算的 JSON Pointer（S46 第 4 點）；`sha256` 是交付的字串葉的 UTF-8 位元組的 SHA-256；被移除的成員（替代後移除的 `*_ref`、寫入時的 `redactions`）是 `null`。數字與布林不列：沒有東西能拿它們對鏈核對。手動替代（`sanitized_events`）與新引擎的替代都在同一張表。 (4) **兩層都列。** `manifest.redacted.rows` 是表上不同列的數目；兩個 verifier 都要求兩者相等，並要求每個宣告的葉存在且雜湊相符。seal 的 `delivery.result.redacted` 是同一個數字。 (5) **v4 也套用同一個遮蔽。** 縮小的選取仍寫成 v4（Phase 3 的待裁定）；被遮蔽的列列入 `evidence.transformedEventIds`。在此之前 v4 bundle 不套用新引擎，同一列從 json 出去被遮蔽、從 bundle 出去沒有。只有明確指定 `bundleVersion: 4` 的呼叫照舊只套用手動替代：那是釘住的 v4 向量用的，正式程式沒有這種呼叫。 (6) **`manifest.unredactable`**（FR-054）：隨 bundle 出去、遮蔽讀不到的檔案路徑：截圖、錄影、以位元組儲存的 body、artifact。 (7) **bundle 不提供操作者個資遮蔽。** 主機名稱是列雜湊涵蓋的欄，不在 `data` 裡；匯出面的遮蔽區段對 bundle 不顯示那個開關，計數照樣顯示。 | FR-051、FR-053、FR-054；tasks T052–T054 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **交付狀態是投影，決定是註記**：操作者的每一個決定是一列上鏈的 `system:delivery_mark`，從不修改被指到的列；撤回是另一列（plan D1）。

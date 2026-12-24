@@ -1037,6 +1037,12 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:redacted": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:retention_pruned_logged": {
    "detail": null,
    "lane": "system",

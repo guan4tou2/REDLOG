@@ -3,7 +3,7 @@ import { loadConfig, snapshotScope, type RedLogConfig } from './config'
 import { exportScopePolicy } from './export-config'
 import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type WithheldReason } from './delivery/deliver'
 import { previewApprovedHar } from './har-export-stream'
-import { observeFileRedaction, previewsRedactedFields, type FileRedactionPreview } from './delivery/redaction-preview'
+import { observeFileRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { loadDeliveryRequest } from './delivery/load'
 import { loadDeliveryRules } from './delivery/rule-store'
@@ -129,8 +129,8 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   // refuses only a mark written after the plan.
   const snapshot = takeExportSnapshot()
   const loaded = deliverySelection(request, snapshot, scope, rules)
-  let redactionPreview: FileRedactionPreview | undefined = request.format !== 'har' && previewsRedactedFields(request.format) ? { fields: 0, entries: [] } : undefined
-  loaded.redact = fileDeliveryMask(request.format, cfg, snapshot, request.scrubPii, options.pluginLiterals,
+  let redactionPreview: FileRedactionPreview | undefined = request.format !== 'har' ? { fields: 0, entries: [] } : undefined
+  loaded.redact = fileDeliveryMask(cfg, snapshot, request.scrubPii, options.pluginLiterals,
     redactionPreview && observeFileRedaction(redactionPreview))
   let delivery: DeliverySummary | null = null
   const selectedEventIds: string[] = []
@@ -282,7 +282,7 @@ export function approvedDeliverySelection(project: ProjectMeta, plan: ExportPlan
   const rules = loadDeliveryRules(config)
   if (deliveryPolicyFingerprint(config, rules) !== plan.policyFingerprint) throw new Error('policy-changed')
   const loaded = deliverySelection(plan.request, plan.snapshot, plan.scopeSnapshot, rules)
-  loaded.redact = fileDeliveryMask(plan.request.format, config, plan.snapshot, plan.request.scrubPii, pluginLiterals)
+  loaded.redact = fileDeliveryMask(config, plan.snapshot, plan.request.scrubPii, pluginLiterals)
   return loaded
 }
 

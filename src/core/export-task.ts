@@ -39,7 +39,7 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     // Bounded on both tiers, with the digest main already chained: this
     // (read-only) side inserts nothing itself; the seal goes through main.
     if (!task.options.snapshot || !task.options.loggedDigest) throw new Error('Direct bundle task requires a snapshot and its logged-tier digest')
-    return { artifactPath: exportBundle(task.engagementId, { ...task.options, sealWriter: env.sealWriter }).outDir }
+    return { artifactPath: exportBundle(task.engagementId, { ...task.options, pluginLiterals: task.pluginLiterals, sealWriter: env.sealWriter }).outDir }
   }
   if (task.kind === 'events') {
     if (task.file === undefined || task.fd === undefined) throw new Error('Export task requires a staged file')
@@ -49,10 +49,10 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
   if (!task.options.snapshot || !task.options.includeEventIds) throw new Error('Export task requires an approved snapshot')
   if (task.kind === 'bundle') {
     if (task.approvedPlan) {
-      const validation = validateExportSources(task.project, task.approvedPlan)
+      const validation = validateExportSources(task.project, task.approvedPlan, task.pluginLiterals)
       if (!validation.ok) throw new Error(validation.error)
     }
-    const artifactPath = exportBundle(task.engagementId, { ...task.options, sealWriter: env.sealWriter }).outDir
+    const artifactPath = exportBundle(task.engagementId, { ...task.options, pluginLiterals: task.pluginLiterals, sealWriter: env.sealWriter }).outDir
     if (exportAttachmentDigest(artifactPath, task.options.attachments ?? []) !== task.attachmentDigest) throw new Error('source-unavailable')
     return { artifactPath }
   }

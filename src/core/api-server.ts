@@ -308,7 +308,7 @@ function activeExportScope(config = activeExportConfig()) {
 function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) {
   const config = activeExportConfig()
   const loaded = requestForRows(rows, activeExportScope(config))
-  loaded.redact = fileDeliveryMask('json', config, loaded.basis, false)
+  loaded.redact = fileDeliveryMask(config, loaded.basis, false)
   return loaded
 }
 
@@ -629,7 +629,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
-        const redact = fileDeliveryMask('har', config, loaded.basis, false)
+        const redact = fileDeliveryMask(config, loaded.basis, false)
         const includeEventIds = new Set<string>()
         let summary: DeliverySummary | undefined
         for (const item of deliver({ ...loaded, redact })) {

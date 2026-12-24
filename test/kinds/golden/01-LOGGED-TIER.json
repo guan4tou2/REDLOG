@@ -163,6 +163,7 @@
   "system:producer_heartbeat": "chained",
   "system:recording_paused": "chained",
   "system:recording_resumed": "chained",
+  "system:redacted": "chained",
   "system:retention_pruned_logged": "chained",
   "system:sanitized": "chained",
   "system:scope_cleared": "chained",
