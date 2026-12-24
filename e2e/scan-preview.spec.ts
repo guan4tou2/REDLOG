@@ -66,12 +66,37 @@ test.describe('scan output preview', () => {
       await expect(table.locator('tbody tr')).toHaveCount(6)
       await expect(table).toContainText('OpenSSH 9.6p1 Ubuntu 3ubuntu13.5')
       await expect(page.getByTestId('scan-preview-named-by')).toContainText('-oA')
-      await preview.evaluate((el) => el.scrollIntoView({ block: 'start' }))
-      await page.screenshot({ path: testInfo.outputPath(`scan-preview-${locale}-desktop.png`) })
-      await resizeMainWindow(app, 800, 700)
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-      await preview.evaluate((el) => el.scrollIntoView({ block: 'start' }))
-      await page.screenshot({ path: testInfo.outputPath(`scan-preview-${locale}-narrow.png`) })
+      for (const [size, width, height] of [['desktop', 1600, 1000], ['narrow', 800, 700]] as const) {
+        await resizeMainWindow(app, width, height)
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+        // Scrolled to the top of the inspector.
+        await page.getByTestId('timeline-detail-body').evaluate((el) => { el.scrollTop = 0 })
+        await page.screenshot({ path: testInfo.outputPath(`scan-preview-${locale}-${size}-top.png`) })
+        // Scrolled into the table: the box brought into view, and its own rows scrolled.
+        await page.getByTestId('scan-preview-box').evaluate((el) => { el.scrollIntoView({ block: 'start' }); el.scrollTop = 40 })
+        const geometry = await page.evaluate(() => {
+          // CSS pixels throughout (offset*, scrollTop), per CLAUDE.md's geometry note.
+          const top = (el: HTMLElement): number => {
+            let y = 0
+            for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) y += n.offsetTop
+            for (let p = el.parentElement; p; p = p.parentElement) y -= p.scrollTop
+            return y
+          }
+          const q = (id: string): HTMLElement => document.querySelector(`[data-testid="${id}"]`) as HTMLElement
+          const head = q('scan-preview-head'), bar = q('timeline-detail-header'), body = q('timeline-detail-body')
+          const row = q('scan-preview-table').querySelector('tbody tr') as HTMLElement
+          return {
+            headTop: top(head), headBottom: top(head) + head.offsetHeight,
+            barBottom: top(bar) + bar.offsetHeight, bodyBottom: top(body) + body.clientHeight,
+            headHeight: head.offsetHeight, rowHeight: row.offsetHeight
+          }
+        })
+        expect(geometry.headTop, `header below the action bar at ${width}px: ${JSON.stringify(geometry)}`).toBeGreaterThanOrEqual(geometry.barBottom - 1)
+        expect(geometry.headBottom, `header inside the pane at ${width}px: ${JSON.stringify(geometry)}`).toBeLessThanOrEqual(geometry.bodyBottom + 1)
+        // One line per row: no cell wraps.
+        expect(geometry.rowHeight, JSON.stringify(geometry)).toBeLessThan(geometry.headHeight * 1.5)
+        await page.screenshot({ path: testInfo.outputPath(`scan-preview-${locale}-${size}.png`) })
+      }
     }
     await shoot('zh-TW')
     await shoot('en')

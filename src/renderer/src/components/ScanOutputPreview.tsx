@@ -18,6 +18,11 @@ const FORMAT_KEY: Record<ScanFormat, string> = {
   'nuclei-json': 'scanPreview.format.nucleiJson'
 }
 
+// One line per row. A cell wider than this is shown with an ellipsis; its full
+// text stays in the DOM (read by assistive tech) and in its title. This caps a
+// table cell, not a page, so it is a style rather than a max-w class.
+const CELL_STYLE = { maxWidth: '32ch' } as const
+
 const STATUS_KEYS = new Set(['changed', 'denied', 'failed', 'missing', 'not-captured', 'unsupported'])
 
 /** Says "reading" only once a read has taken longer than 300 ms (§4). */
@@ -65,7 +70,7 @@ export function ScanOutputPreview({ projectId, eventId, onOpenEvent }: {
   const unread = preview.fileBytes - preview.readBytes
 
   return (
-    <section className="space-y-1.5" data-testid="scan-preview" data-format={preview.format} aria-label={t(FORMAT_KEY[preview.format])}>
+    <section className="space-y-1.5 scroll-mt-[calc(var(--timeline-detail-header-height,0px)+0.5rem)]" data-testid="scan-preview" data-format={preview.format} aria-label={t(FORMAT_KEY[preview.format])}>
       <h4 className="text-xs font-normal text-redlog-text-dim">{t(FORMAT_KEY[preview.format])}</h4>
       {namedBy.map((n) => (
         <p key={n.eventId} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-redlog-text-dim" data-testid="scan-preview-named-by">
@@ -80,10 +85,10 @@ export function ScanOutputPreview({ projectId, eventId, onOpenEvent }: {
       {preview.total === 0
         ? <p className="text-xs text-redlog-text-dim" data-testid="scan-preview-empty">{t('scanPreview.empty')}</p>
         : (
-          <div className="max-h-80 overflow-auto rounded border border-redlog-border-subtle bg-redlog-bg" tabIndex={0}
+          <div className="max-h-80 overflow-auto rounded border border-redlog-border-subtle bg-redlog-bg scroll-mt-[calc(var(--timeline-detail-header-height,0px)+0.5rem)]" data-testid="scan-preview-box" tabIndex={0}
             aria-label={t('scanPreview.tableLabel', { format: t(FORMAT_KEY[preview.format]) })}>
             <table className="w-full border-collapse text-xs font-mono tabular-nums" data-testid="scan-preview-table">
-              <thead className="sticky top-0 bg-redlog-surface">
+              <thead className="sticky top-0 z-[1] bg-redlog-surface" data-testid="scan-preview-head">
                 <tr>
                   {preview.columns.map((c) => (
                     <th key={c} scope="col" className="whitespace-nowrap px-2 py-1 text-left font-normal text-redlog-text-dim">{t(`scanPreview.column.${c}`)}</th>
@@ -94,7 +99,9 @@ export function ScanOutputPreview({ projectId, eventId, onOpenEvent }: {
                 {preview.rows.map((row, i) => (
                   <tr key={i} className="border-t border-redlog-border-subtle">
                     {row.map((cell, j) => (
-                      <td key={j} className="px-2 py-0.5 align-top text-redlog-text break-words">{cell}</td>
+                      <td key={j} className="whitespace-nowrap px-2 py-0.5 text-redlog-text">
+                        <span className="block truncate" style={CELL_STYLE} title={cell}>{cell}</span>
+                      </td>
                     ))}
                   </tr>
                 ))}

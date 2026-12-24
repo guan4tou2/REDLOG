@@ -43,6 +43,11 @@ describe('scan output preview', () => {
     expect([...table.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['Host', 'Port', 'Protocol', 'State', 'Service', 'Version'])
     expect(table.querySelectorAll('tbody tr')).toHaveLength(6)
     expect(table.textContent).toContain('OpenSSH 9.6p1')
+    // A long cell is cut on screen only: the whole value is its text and its title.
+    const version = [...table.querySelectorAll('td span')].find((el) => el.textContent?.startsWith('OpenSSH'))!
+    expect(version.textContent).toBe('OpenSSH 9.6p1 Ubuntu 3ubuntu13.5 Ubuntu Linux; protocol 2.0')
+    expect(version.getAttribute('title')).toBe(version.textContent)
+    expect(version.className).toContain('truncate')
     expect(screen.getByTestId('scan-preview-status').textContent).toBe('6 rows')
     expect(screen.getByTestId('scan-preview-named-by').textContent).toContain('Named as output with -oA by')
     fireEvent.click(screen.getByRole('button', { name: 'nmap -sV -oA scans/web 192.0.2.10' }))
