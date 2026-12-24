@@ -106,6 +106,14 @@ jobs:
         # See release.yml — npm install (not npm ci) to tolerate lockfile drift.
         run: npm install --no-audit --no-fund
 
+      - name: Download the Electron binary
+        # electron's index.js fetches its binary on the first require, with no
+        # postinstall. Left to Vitest, every worker that imports it races for
+        # the same cache zip: on windows one lost with EBUSY and its file
+        # failed with "Electron failed to install correctly" (run 51503530917).
+        # One require here downloads it once, before any worker starts.
+        run: node -e "require('electron')"
+
       - name: Typecheck
         # The guard vitest cannot be: a name used but never imported typechecks
         # as an error and runs as a ReferenceError. One such import went missing
