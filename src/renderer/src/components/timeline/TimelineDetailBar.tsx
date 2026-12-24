@@ -15,6 +15,8 @@ import { LANE_LABEL_KEYS, toLane, type PluginEventType } from '../../lib/timelin
 import { exitSignalHint } from '../../lib/commandStatus'
 import { hasContentReader } from '../../lib/timelineEvents'
 import { titleWithoutExit } from '../../lib/timelineCard'
+import { safeDisplay } from '../../lib/evidenceText'
+import { tmuxDetail, tmuxPaneOf } from '../../lib/tmuxPane'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 type ScopePolicy = { targets: string[]; excludeTargets: string[] }
@@ -81,6 +83,8 @@ export function TimelineDetailBar({
   }
   if (typeof duration === 'number') facts.push(<span key="dur">{t('timeline.detail.duration')} {duration} s</span>)
   if (typeof pid === 'number') facts.push(<span key="pid">PID: {pid}</span>)
+  const tmux = tmuxPaneOf(event.data)
+  if (tmux) facts.push(<span key="tmux" data-testid="detail-tmux">{t('timeline.detail.tmux')}: {safeDisplay(tmuxDetail(tmux))}</span>)
   if (event.targetId) {
     facts.push(
       <span key="target" title={event.targetId} className="min-w-0 truncate">

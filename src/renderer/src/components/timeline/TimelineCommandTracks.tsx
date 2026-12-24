@@ -5,6 +5,7 @@ import type { RedLogEvent } from '../../../../core/db/event-types'
 import { ioMark, ioTitle, IO_MARK_COLOR, type EventBadge } from '../../lib/timelineDomain'
 import { exitSignalHint } from '../../lib/commandStatus'
 import { safeDisplay } from '../../lib/evidenceText'
+import { tmuxName } from '../../lib/tmuxPane'
 import { formatDateTime, formatElapsedMs, useDisplayZone } from '../../lib/time'
 import { useI18n } from '../../i18n'
 import { DeliveryExcludedIcon } from '../DeliveryExcludedIcon'
@@ -15,8 +16,9 @@ import { DeliveryExcludedIcon } from '../DeliveryExcludedIcon'
 function trackLabel(track: TimelineTrack, builtinLabel: (name: string) => string): { label: string; full: string } {
   // A built-in terminal's id starts `term-<epoch>-`, so its head never tells two
   // panes apart; the shell and pid the track carries do, and the end of the id
-  // stands in for a pid the events did not carry.
-  const named = safeDisplay(`${track.shell ?? ''} ${track.pid ?? track.terminalId.slice(-6)}`.trim())
+  // stands in for a pid the events did not carry. A shell in tmux is named by
+  // its pane instead (#176), which is what the operator sees in tmux itself.
+  const named = safeDisplay(`${track.shell ?? ''} ${track.tmux ? tmuxName(track.tmux) : track.pid ?? track.terminalId.slice(-6)}`.trim())
   const who = track.builtin ? builtinLabel(named) : named
   if (!track.cwd) return { label: who, full: who }
   return { label: `${who} · ${safeDisplay(shortCwd(track.cwd))}`, full: `${who} · ${safeDisplay(track.cwd)}` }

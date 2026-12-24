@@ -27,6 +27,8 @@ import { scopeStateKey, useScopePolicy } from './TimelineDetailBar'
 import { HttpDetail } from '../HttpDetail'
 import { MarkerDetail } from '../MarkerDetail'
 import { EventContentReader, type ReaderControl } from '../EventContentReader'
+import { safeDisplay } from '../../lib/evidenceText'
+import { tmuxDetail, tmuxPaneOf } from '../../lib/tmuxPane'
 
 // Loaded when the graph is first opened, so @dagrejs/dagre is not part of the
 // first screen's script (#153). The fallback is the line the graph itself
@@ -101,6 +103,7 @@ export function TimelineEventInspector({
   const exit = event.data?.exit_code
   const duration = event.data?.duration_sec
   const pid = event.data?.pid
+  const tmux = tmuxPaneOf(event.data)
   const lane = toLane(event.agentType, event.data?.subtype as string | undefined, pluginTypes)
   return (
     <>
@@ -265,6 +268,12 @@ export function TimelineEventInspector({
           <>
             <dt className="text-redlog-text-faint">PID</dt>
             <dd className="font-mono text-redlog-text-dim text-right">{pid}</dd>
+          </>
+        )}
+        {tmux && (
+          <>
+            <dt className="text-redlog-text-faint">{t('timeline.detail.tmux')}</dt>
+            <dd data-testid="detail-tmux" className="font-mono text-redlog-text-dim text-right truncate" title={safeDisplay(tmuxDetail(tmux))}>{safeDisplay(tmuxDetail(tmux))}</dd>
           </>
         )}
         {event.targetId && (
