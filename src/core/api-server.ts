@@ -21,7 +21,6 @@ import {
 import { eventBus } from './event-bus'
 import { detectCredentialUse } from './credential-detector'
 import { extractTargetWithProvenance } from './target-extractor'
-import { detectPivot } from './pivot-detector'
 import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { anchorNow, listAnchors, verifyLatestAnchor, verifyChainFullAsync, getAnchorById, buildOtsBundle, upgradeAnchor, upgradeAllPending } from './chain-anchor'

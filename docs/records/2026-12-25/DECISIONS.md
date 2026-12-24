@@ -22,7 +22,7 @@
 
 ### 尚未處理
 
-- `src/core/delivery/state.ts` 的 `isRecordedPivotSetup` 仍直接呼叫 `detectPivot`（判定範圍外的 pivot 設定為 `ask`）。delivery 由另一個變更負責；在它改用新的讀法之前，`pivot-detector.ts` 保留。
+- `src/core/delivery/state.ts` 的 `isRecordedPivotSetup`（判定範圍外的 pivot 設定為 `ask`）原直接呼叫 `detectPivot`；後續的 delivery 變更已改用新的讀法 `tunnelsInCommand`（依列的 `data.shell`），`pivot-detector.ts` 已刪除（Spec 077 FR-022 第 4 項的修訂）。
 - `proxychains` 不是通道，新的讀法不認它；舊偵測器的 `pivot:proxied` 停寫後，`proxychains` 包裝的指令只剩它本身的指令列與目標。
 - 純互動式 `ssh host`（舊的 `pivot:interactive`）不再單獨標記。
 

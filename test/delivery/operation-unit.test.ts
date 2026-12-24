@@ -85,7 +85,8 @@ const toolRow = (id: string, subtype: string, toolUseId: string | undefined, tar
   row({ id, agentType: 'agent', targetId, sessionId, data: { subtype, ...(toolUseId === undefined ? {} : { tool_use_id: toolUseId }), session_id: conversation, agent: 'claude-code' }, timestamp })
 
 /** A derived row: a companion the pipeline made from another row. `socks_up` is
- *  the subtype `ssh -D` really produces (`pivot-detector.ts`). */
+ *  the subtype an earlier ingest wrote for `ssh -D`, a legacy `pivot` row; the
+ *  tunnel reader now used (`tunnel-command.ts`, `tunnelsInCommand`) writes none. */
 const derivedRow = (id: string, causeId: string, targetId: string | null = IN, timestamp = T0 + 200): DeliveryRow =>
   row({ id, agentType: 'pivot', targetId, producer: 'derived', via: targetId ? 'command' : 'none', data: { subtype: 'socks_up', _causes: [causeId] }, timestamp })
 

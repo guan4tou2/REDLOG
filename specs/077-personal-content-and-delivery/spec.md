@@ -652,7 +652,8 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - （修訂 S13）一列帶確定的範圍內目標、又在 `path` 規則的資料夾下（在私人資料夾裡對目標下 `curl`）：專案層規則 → `withhold`／`operator-excluded`；機器層規則 → `ask`／`rule-scope-conflict`。與其他種類的規則相同（FR-004 (3a)、(3b)）。
 - 範圍在行動中改變：範圍關係以匯出計畫凍結的範圍快照計算（`export-plan.ts:323-337`）。（修訂 S2）快照所屬的範圍版本記入 `DeliveryRecord`（FR-113、FR-116）；事件當時的範圍另外可查（FR-117）。
 - 推導列（`loot`、`credential_use`、`pivot`、`scope_violation`）的狀態等於它第一個 `_causes` 來源列的狀態；沒有來源者依自己的目標。
-  > **修訂（2026-12-25，[2026-12-25 的決定](../../docs/records/2026-12-25/DECISIONS.md) §1；Spec 072 修訂 P1）**：新的 `pivot` 列不再寫入；這一條對 `pivot` 只適用於舊專案裡已寫入的 legacy 列，規則不變。通道區間不是列，不交付、不匯出。`isRecordedPivotSetup` 仍以 `detectPivot` 判讀指令列，改用新的讀法另由 delivery 的變更處理。
+  > **修訂（2026-12-25，[2026-12-25 的決定](../../docs/records/2026-12-25/DECISIONS.md) §1；Spec 072 修訂 P1）**：新的 `pivot` 列不再寫入；這一條對 `pivot` 只適用於舊專案裡已寫入的 legacy 列，規則不變。通道區間不是列，不交付、不匯出。`isRecordedPivotSetup` 原以 `detectPivot` 判讀指令列。
+  > **修訂（2026-12-25，T061）**：`isRecordedPivotSetup` 改用通道讀法 `tunnelsInCommand`（`src/core/tunnel-command.ts`），依該列記錄的 shell（`data.shell`）讀 POSIX 或 PowerShell 語法；`src/core/pivot-detector.ts` 已刪除。算作樞紐建立的是：`ssh` 的 `-D`（含 `-o DynamicForward`）、ligolo-ng agent 的 `-connect`（程式名 `agent`、`ligolo-agent` 等，以及 `ligolo`、`ligolo-ng`）、`sshuttle -r`、`chisel client`。讀法拒讀的整行（變數、替換、未知選項、PowerShell 的 `&` 等）不算；一行裡任一條簡單指令建立樞紐就算，不再只看第一條。
   > **裁定 22（2026-12-04，Q18 (A)；修訂 S31）**：推導列自己被註記扣下時，只有它不交付，來源照常。其餘照修訂 S22 第 5 項的順序；來源被扣下時推導列跟著扣下，照這一句。
 - 系統列與標記：預設交付；只有 id 型選擇器能扣下它們；時間區間型選擇器只涵蓋 `commands`、`traffic`、`ai`、`artifacts` 四個家族（072 `KindFamily`）。
 - `system:delivery_mark`、`system:delivery_rule`、`system:name_resolved` 一律交付；它們不複製被扣下的內容，機器層規則只記雜湊。（修訂 S14，R28）排除規則不分層，鏈上只有加鹽的雜湊；`decision:'withhold'` 的 `delivery_mark` 不寫 `selector.query`（FR-003、FR-024）。
