@@ -16,7 +16,6 @@ import { writeClipboard } from '../lib/clipboard'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
-import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
 import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
 import { TimelineMoreItems } from './timeline/TimelineMoreItems'
 import { TimelineQueryStrip } from './timeline/TimelineQueryStrip'
@@ -39,6 +38,7 @@ import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { useLaneRows } from '../hooks/useLaneRows'
 import { useParsedQuery } from '../hooks/useParsedQuery'
 import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
+import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/useTimelineSources'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -349,7 +349,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // (with JSON expanded the title easily scrolls off screen).
   const detailPanelRef = useRef<HTMLDivElement | null>(null)
   const detailHeaderRef = useRef<HTMLDivElement>(null)
-  const [operatorNames, setOperatorNames] = useState<Record<string, string>>({})
+  const operatorNames = useOperatorNames()
   // v0.6.89.5: focus chain / broken-chain state.
   //
   // `focusChain` (feature 2) is a set of every event id in the causal
@@ -396,16 +396,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const { filterQuery, setFilterQuery, typeFilterQuery } = useTimelineQueryBox({
     focusEventId, focusTs, projectIdForKeys, focusStore, focusAnchorId, eventFilterRef
   })
-  const [verifyResult, setVerifyResult] = useState<FullVerifyResult | null>(() => getOpenVerification()?.result ?? null)
-  const [verifyDismissed, setVerifyDismissed] = useState(false)
-  useEffect(() => {
-    const onUpdate = (): void => {
-      setVerifyResult(getOpenVerification()?.result ?? null)
-      setVerifyDismissed(false)
-    }
-    window.addEventListener(VERIFY_UPDATED_EVENT, onUpdate)
-    return () => window.removeEventListener(VERIFY_UPDATED_EVENT, onUpdate)
-  }, [])
+  const { verifyResult, verifyDismissed, setVerifyDismissed } = useOpenVerification()
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -466,22 +457,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterQuery])
 
-  // Plugin-registered event types (agent_type → lane/color/label mapping).
-  // Previously event-registry.ts was a dead facade — plugin events were all
-  // bucketed into `system`. Timeline now queries `plugins.eventTypes()` on
-  // mount so a plugin advertising `{ agentType: 'burp', lane: 'scanner' }`
-  // will render its rows in the scanner lane with the plugin's colour.
-  const [pluginTypes, setPluginTypes] = useState<PluginEventType[]>([])
-  useEffect(() => {
-    void window.redlog.plugins.eventTypes()
-      .then((types) => setPluginTypes(types.map((type) => ({
-        agentType: type.agentType,
-        label: type.label ?? type.agentType,
-        lane: type.lane,
-        pluginId: type.pluginId ?? 'unknown'
-      }))))
-      .catch(() => {})
-  }, [])
+  const pluginTypes = usePluginTypes()
 
   // On new selection: snap the detail panel back to the top, collapse the JSON
   // dump, and read the selected event's do-not-export flag. (This effect also
@@ -502,43 +478,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [selectedEvent?.id])
 
 
-  // Known operator ids, held in a ref so the event guard below reads the
-  // CURRENT set. It used to read the `operatorNames` state, which the []-dep
-  // effect captured empty on first render — so `!operatorNames[id]` was always
-  // true and every incoming event fired an operators.list() IPC + a full
-  // TimelinePanel re-render, bypassing the events:new-batch throttle during a
-  // 200 evt/s capture.
-  const knownOperatorsRef = useRef<Set<string>>(new Set())
-  useEffect(() => {
-    // An id the list did not have when it was last read is asked about again
-    // at most every few seconds, not on every batch: a row stamped with an
-    // operator the list does not carry re-read it, and re-rendered the panel,
-    // once per batch of a burst.
-    const asked = new Map<string, number>()
-    const load = (): void => {
-      window.redlog.operators.list().then((ops) => {
-        const map: Record<string, string> = {}
-        ops.forEach((op) => { map[op.id] = op.name })
-        knownOperatorsRef.current = new Set(Object.keys(map))
-        setOperatorNames((prev) => {
-          const keys = Object.keys(map)
-          return keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === map[k]) ? prev : map
-        })
-      }).catch(() => {})
-    }
-    load()
-    const unsub = window.redlog.events.onNewBatch((events) => {
-      let unknown = false
-      const now = Date.now()
-      for (const e of events) {
-        if (!e.operatorId || knownOperatorsRef.current.has(e.operatorId) || now - (asked.get(e.operatorId) ?? -Infinity) < 5000) continue
-        asked.set(e.operatorId, now)
-        unknown = true
-      }
-      if (unknown) load()
-    })
-    return unsub
-  }, [])
 
   const operatorLabel = useCallback((id: string): string => operatorNames[id] || id, [operatorNames])
   // With a single operator the column is the same string on every row — only
