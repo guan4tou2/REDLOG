@@ -1,4 +1,10 @@
 {
+  "src/core/credentials.ts#issueCredential": "Spec 071 T041: the source credential registry. T042 calls looksLikeSourceBearer and verifyBearer from api-server.ts; issue, rotate and revoke get their production callers in T044 (app start), T045 (plugin Sources) and T047/T107 (CLI, remote hosts); handoffMacKey in the handoff drain (FR-064). Remove each entry with its caller.",
+  "src/core/credentials.ts#rotateCredential": "Spec 071 T041 (see issueCredential).",
+  "src/core/credentials.ts#revokeCredential": "Spec 071 T041 (see issueCredential).",
+  "src/core/credentials.ts#looksLikeSourceBearer": "Spec 071 T041 (see issueCredential).",
+  "src/core/credentials.ts#verifyBearer": "Spec 071 T041 (see issueCredential).",
+  "src/core/credentials.ts#handoffMacKey": "Spec 071 T041 (see issueCredential).",
   "src/core/db/operators.ts#slugifyOperatorId": "Kept by decision in #143: the operator IPC channels were removed (renderer code could mint API tokens with nothing on screen); the core functions and their tests stay for a future operator UI.",
   "src/core/db/operators.ts#getOperatorSignerPubKey": "Kept by decision in #143 (see slugifyOperatorId).",
   "src/core/db/operators.ts#revokeOperator": "Kept by decision in #143 (see slugifyOperatorId).",

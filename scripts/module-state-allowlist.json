@@ -22,6 +22,18 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/credentials.ts#SINGLE_CLASSES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/credentials.ts#NAMED_CLASSES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/credentials.ts#cache": {
+      "class": "machine",
+      "reason": "Parsed copy of ~/.redlog/credentials/registry.json, the machine-level credential registry (Spec 071 plan D7). Keyed by the file's stat, so a change on disk is read on the next lookup; holds no project id."
+    },
     "src/core/delivery/replacements.ts#fieldsStmt": {
       "class": "app",
       "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
