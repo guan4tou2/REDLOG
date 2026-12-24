@@ -1,0 +1,277 @@
+// Spec 071 T040 (US4, FR-070, SC-006): every API route declares the one
+// capability it needs, and a source credential of any class is refused (403)
+// on every route that is not a write, before the route does anything.
+//
+// The operator's token keeps every capability: the hooks, the CLI, the
+// built-in terminal and everything else that holds `~/.redlog/api-token` today
+// must see no change until T043/T044 move them.
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { requires } from './helpers/requires'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-routecap-'))
+process.env.HOME = FAKE_HOME
+process.env.USERPROFILE = FAKE_HOME
+
+const ROOT = path.join(__dirname, '..')
+const CAPABILITIES = ['append', 'read', 'control', 'export', 'sanitize', 'admin', 'seed']
+
+let api: typeof import('../src/core/api-server')
+let db: typeof import('../src/core/db/index')
+let operators: typeof import('../src/core/db/operators')
+let events: typeof import('../src/core/db/events')
+let creds: typeof import('../src/core/credentials')
+let eventBus: typeof import('../src/core/event-bus').eventBus
+let dbAvailable = false
+if (requires('better-sqlite3').ok) {
+  db = await import('../src/core/db/index')
+  api = await import('../src/core/api-server')
+  operators = await import('../src/core/db/operators')
+  events = await import('../src/core/db/events')
+  creds = await import('../src/core/credentials')
+  eventBus = (await import('../src/core/event-bus')).eventBus
+  dbAvailable = true
+}
+const listen = requires('listen')
+const describeDB = dbAvailable ? listen.describe : describe.skip
+
+interface Rule { method: string; path: string; capability: string; sources?: readonly string[] }
+// Read through an index so this file typechecks before the table exists.
+const routes = (): readonly Rule[] => (api as unknown as { ROUTES?: readonly Rule[] }).ROUTES ?? []
+
+/** One producer per FR-071 class. */
+const SOURCES: ReadonlyArray<{ producer: string; kinds?: string[]; project?: string; writes: { agent_type: string; data: Record<string, unknown> } }> = [
+  { producer: 'shell', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-shell' } } },
+  { producer: 'builtin-terminal', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-bt' } } },
+  { producer: 'http-proxy', writes: { agent_type: 'dns', data: { subtype: 'dns_query', query: 'example.test' } } },
+  { producer: 'pcap-agent', writes: { agent_type: 'pcap', data: { subtype: 'udp_flow', dst: '192.0.2.1' } } },
+  { producer: 'plugin:fixture', kinds: ['scanner:packet_flow'], writes: { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.2' } } },
+  { producer: 'remote:fixture', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-remote' } } },
+  { producer: 'agent-tools', writes: { agent_type: 'agent', data: { subtype: 'tool_call', tool: 'fixture' } } },
+  { producer: 'legacy', writes: { agent_type: 'external', data: { subtype: 'fixture' } } }
+]
+
+describeDB('route capabilities (Spec 071 T040)', () => {
+  let tmpDir: string
+  let base: string
+  let operatorToken: string
+  const secondaryToken = 'f'.repeat(64)  // obviously fake
+  const bearer: Record<string, string> = {}
+
+  const call = (method: string, route: string, token: string | null, body?: unknown) => fetch(`${base}${route}`, {
+    method,
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  })
+  const concrete = (p: string): string => p.replace(':sha', 'a'.repeat(64)).replace(':id', 'fixture-anchor')
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-routecap-proj-'))
+    db.initDB(tmpDir)
+    api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', operatorName: 'Primary', testHooks: false })
+    const port = await api.startApiServer(0)
+    api.onApiProjectOpen()
+    base = `http://127.0.0.1:${port}`
+    operatorToken = api.getApiToken()
+    operators.createOperator({ id: 'op-second', name: 'Second', token: secondaryToken })
+    for (const s of SOURCES) {
+      creds.issueCredential({ producer: s.producer, kinds: s.kinds, project: s.project })
+      bearer[s.producer] = fs.readFileSync(creds.credentialFilePath(s.producer), 'utf8').trim()
+    }
+  })
+
+  afterAll(async () => {
+    api.stopApiServer()
+    ;(await import('../src/core/http-body-index')).closeHttpBodyIndex()
+    db.closeDB()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    fs.rmSync(FAKE_HOME, { recursive: true, force: true })
+  })
+
+  // --- What holds today and must keep holding -----------------------------
+
+  it('without a bearer, every route but health and OPTIONS is 401', async () => {
+    for (const [m, r] of [['GET', '/api/events'], ['POST', '/api/events'], ['GET', '/api/whoami'], ['POST', '/api/recording'], ['POST', '/api/export/bundle'], ['GET', '/api/nope']]) {
+      expect((await call(m, r, null)).status, `${m} ${r}`).toBe(401)
+      expect((await call(m, r, 'rlc1.not-a-credential')).status, `${m} ${r} malformed`).toBe(401)
+    }
+    const lower = await fetch(`${base}/api/events`, { headers: { Authorization: `bearer ${operatorToken}` } })
+    expect(lower.status).toBe(401)
+    expect((await call('GET', '/api/health', null)).status).toBe(200)
+    const pre = await call('OPTIONS', '/api/export/bundle', null)
+    expect(pre.status).toBe(204)
+    expect(await pre.text()).toBe('')
+  })
+
+  it('the operator token and a secondary operator token still read, control and write', async () => {
+    for (const token of [operatorToken, secondaryToken]) {
+      expect((await call('GET', '/api/events', token)).status).toBe(200)
+      expect((await call('GET', '/api/recording', token)).status).toBe(200)
+      expect((await call('GET', '/api/whoami', token)).status).toBe(200)
+      expect((await call('POST', '/api/events', token, { agent_type: 'external', data: { subtype: 'op-compat', n: token.length } })).status).toBe(201)
+      // The two refusals the event route already had keep their text.
+      const sys = await call('POST', '/api/events', token, { agent_type: 'system', data: { subtype: 'forged' } })
+      expect(sys.status).toBe(403)
+      expect((await sys.json()).error).toBe('agent_type "system" is not allowed via external API')
+      const amend = await call('POST', '/api/events', token, { agent_type: 'marker', data: { subtype: 'amended' } })
+      expect(amend.status).toBe(403)
+      expect((await amend.json()).error).toBe('marker amendments are written only from the app')
+    }
+    const who = await (await call('GET', '/api/whoami', operatorToken)).json()
+    expect(who).toMatchObject({ operator: { id: 'op-primary' }, engagementId: 'eng-1' })
+  })
+
+  const NOT_ROUTES: ReadonlyArray<[string, string]> = [['GET', '/api/events/'], ['GET', '/API/events'], ['GET', '/api//events'], ['GET', '/api/%65vents'],
+    ['HEAD', '/api/events'], ['PUT', '/api/events'], ['DELETE', '/api/recording'], ['GET', '/api/export/bundle'],
+    ['POST', '/api/events/seed'], ['GET', '/api/anchors/x/y/ots'], ['GET', '/api/http-body/ABC']]
+
+  it('a path that only resembles a route, or another method on it, is not a route', async () => {
+    for (const [m, r] of NOT_ROUTES) expect((await call(m, r, operatorToken)).status, `${m} ${r}`).toBe(404)
+  })
+
+  // --- What T042 adds -------------------------------------------------------
+
+  it.fails('every route declares exactly one capability from the closed set', () => {
+    const rules = routes()
+    expect(rules.length).toBeGreaterThan(25)
+    const seen = new Set<string>()
+    for (const rule of rules) {
+      const id = `${rule.method} ${rule.path}`
+      expect(seen.has(id), id).toBe(false)
+      seen.add(id)
+      expect(rule.capability === 'public' || CAPABILITIES.includes(rule.capability), id).toBe(true)
+    }
+    // The dispatcher handles exactly the declared routes: it switches on the
+    // matched rule, so a handler cannot exist without a row in the table.
+    const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8')
+    expect(source).not.toMatch(/route === '\/api/)
+    expect(source).not.toMatch(/route\.match\(/)
+    const dispatched = new Set([...source.matchAll(/rule\.id === '([A-Z]+ \/api[^']*)'/g)].map((m) => m[1]))
+    expect([...dispatched].sort()).toEqual([...seen].sort())
+    // The reference's summary lists the same routes with the same capability.
+    const doc = fs.readFileSync(path.join(ROOT, 'docs/api-reference.md'), 'utf8')
+    const summary = doc.slice(doc.indexOf('## Endpoint Summary'))
+    const rows = [...summary.matchAll(/^\| (GET|POST) \| `([^`]+)` \| ([a-z]+) \|/gm)]
+      .map((m) => `${m[1]} ${m[2].replace('<sha>', ':sha')} ${m[3]}`)
+    expect(rows.sort()).toEqual(rules.map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
+  })
+
+  it.fails('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {
+    api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
+    try {
+      const rules = routes().filter((r) => r.capability !== 'append' && r.capability !== 'public')
+      expect(rules.length).toBeGreaterThan(20)
+      expect(rules.some((r) => r.path === '/api/events/seed')).toBe(true)
+      const paused = eventBus.paused
+      const count = events.getEventCount()
+      for (const s of SOURCES) {
+        for (const rule of rules) {
+          const res = await call(rule.method, concrete(rule.path), bearer[s.producer], rule.method === 'POST' ? {} : undefined)
+          expect(res.status, `${s.producer} ${rule.method} ${rule.path}`).toBe(403)
+          expect((await res.json()).capability, `${s.producer} ${rule.method} ${rule.path}`).toBe(rule.capability)
+        }
+        // The pause toggle in particular: the body would have paused.
+        expect((await call('POST', '/api/recording', bearer[s.producer], { action: 'pause' })).status).toBe(403)
+      }
+      expect(eventBus.paused).toBe(paused)
+      expect(events.getEventCount()).toBe(count)
+    } finally {
+      api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: false })
+    }
+  })
+
+  it.fails('each source class writes its own kinds and asks who it is', async () => {
+    for (const s of SOURCES) {
+      const res = await call('POST', '/api/events', bearer[s.producer], s.writes)
+      expect(res.status, `${s.producer} ${await res.clone().text()}`).toBe(201)
+      const row = await res.json()
+      expect(row.operatorId ?? row.operator_id, s.producer).toBe('op-primary')
+      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'fixture' } })
+      expect(beat.status, `${s.producer} heartbeat`).toBe(201)
+      const who = await call('GET', '/api/whoami', bearer[s.producer])
+      expect(who.status).toBe(200)
+      const body = await who.json()
+      expect(body.credential).toMatchObject({ class: s.producer.split(':')[0], generation: 1 })
+      expect(body.status).toBe('unknown')
+      expect(body).not.toHaveProperty('engagementId')
+      expect(body).not.toHaveProperty('operator')
+    }
+  })
+
+  it.fails('a source credential may not write a kind outside its scope', async () => {
+    const refused: Array<[string, { agent_type: string; data: Record<string, unknown> }]> = [
+      ['shell', { agent_type: 'pcap', data: { subtype: 'udp_flow' } }],
+      ['shell', { agent_type: 'marker', data: { title: 'x' } }],
+      ['shell', { agent_type: 'system', data: { subtype: 'forged' } }],
+      ['agent-tools', { agent_type: 'marker', data: { subtype: 'amended' } }],
+      ['http-proxy', { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } }],
+      ['plugin:fixture', { agent_type: 'scanner', data: { subtype: 'c2_checkin' } }],
+      ['legacy', { agent_type: 'loot', data: {} }]
+    ]
+    const count = events.getEventCount()
+    for (const [producer, body] of refused) {
+      expect((await call('POST', '/api/events', bearer[producer], body)).status, `${producer} ${body.agent_type}`).toBe(403)
+    }
+    expect(events.getEventCount()).toBe(count)
+  })
+
+  it.fails('the write routes with a fixed kind follow the same scope', async () => {
+    expect((await call('POST', '/api/marker', bearer['agent-tools'], { title: 'from a tool' })).status).toBe(201)
+    for (const s of SOURCES) {
+      if (s.producer !== 'agent-tools') expect((await call('POST', '/api/marker', bearer[s.producer], { title: 'x' })).status, s.producer).toBe(403)
+      expect((await call('POST', '/api/artifact', bearer[s.producer], { path: '/etc/hosts' })).status, s.producer).toBe(403)
+      const verify = await call('POST', '/api/http-verify', bearer[s.producer], {})
+      expect(verify.status, s.producer).toBe(s.producer === 'http-proxy' ? 400 : 403)
+    }
+  })
+
+  it.fails('a remote credential writes only to the project it is bound to', async () => {
+    creds.issueCredential({ producer: 'remote:elsewhere', project: 'eng-other' })
+    const other = fs.readFileSync(creds.credentialFilePath('remote:elsewhere'), 'utf8').trim()
+    const res = await call('POST', '/api/events', other, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } })
+    expect(res.status).toBe(403)
+    expect((await call('GET', '/api/whoami', other)).status).toBe(200)
+  })
+
+  it.fails('a revoked or rotated-out credential is refused on the next request', async () => {
+    creds.issueCredential({ producer: 'plugin:revoked', kinds: ['scanner:packet_flow'] })
+    const value = fs.readFileSync(creds.credentialFilePath('plugin:revoked'), 'utf8').trim()
+    const body = { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.9' } }
+    expect((await call('POST', '/api/events', value, body)).status).toBe(201)
+    creds.revokeCredential('plugin:revoked')
+    expect((await call('POST', '/api/events', value, body)).status).toBe(401)
+    expect((await call('GET', '/api/whoami', value)).status).toBe(401)
+  })
+
+  it.fails('the seed route needs the seed capability, which only the operator holds and only with test hooks on', async () => {
+    const seedBody = { agent_type: 'system', data: { subtype: 'seeded-fixture' } }
+    expect((await call('POST', '/api/events/seed', operatorToken, seedBody)).status).toBe(404)
+    api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
+    try {
+      expect((await call('POST', '/api/events/seed', operatorToken, seedBody)).status).toBe(201)
+      expect((await call('POST', '/api/events/seed', bearer.legacy, seedBody)).status).toBe(403)
+    } finally {
+      api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: false })
+    }
+  })
+
+  it.fails('a source credential is answered 404, not 403, on what is not a route', async () => {
+    for (const [m, r] of NOT_ROUTES) expect((await call(m, r, bearer.shell)).status, `${m} ${r}`).toBe(404)
+  })
+
+  it('no credential secret reaches the log', async () => {
+    const spies = (['log', 'warn', 'error', 'info'] as const).map((k) => vi.spyOn(console, k))
+    try {
+      const forged = bearer.shell.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))
+      await call('GET', '/api/events', bearer.shell)
+      await call('GET', '/api/events', forged)
+      await call('POST', '/api/events', bearer.shell, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', operator_id: 'x' } })
+      const logged = spies.flatMap((s) => s.mock.calls.flat().map(String)).join('\n')
+      for (const value of [bearer.shell, forged]) expect(logged).not.toContain(value.split('.')[3])
+    } finally {
+      for (const s of spies) s.mockRestore()
+    }
+  })
+})

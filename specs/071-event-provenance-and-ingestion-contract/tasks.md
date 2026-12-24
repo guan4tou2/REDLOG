@@ -95,8 +95,10 @@
 
 ## Phase 4 — 憑證與能力（O1、O6、O9）
 
-- [ ] T040 [US4] 先 RED：`test/route-capabilities.test.ts`。每條路由都要宣告能力；每一類來源憑證對非寫入路由都得到 403（SC-006）。
-- [ ] T041 [US4] 實作 `src/core/credentials.ts`：登記檔、發放、輪替（寬限期）、撤銷、bearer 驗證、MAC 金鑰導出。登記檔以 0600 原子寫入。憑證檔的寫入與收回經 Spec 073 的 `install-ledger`（`credential-file`）；073 T071 落地前直接寫，接上帳本是 073 T076。
+- [x] T040 [US4] 先 RED：`test/route-capabilities.test.ts`。每條路由都要宣告能力；每一類來源憑證對非寫入路由都得到 403（SC-006）。
+  - 2026-12-25：T042 之前的九個案例以 `it.fails` 標示（失敗原因：沒有路由能力表；來源憑證在每條路由都得到 401）；另四個案例鎖住今天的行為（無 bearer 的 401、操作者與次要操作者 token 的全部能力、相似路徑的 404、secret 不進日誌），T042 前後都必須通過。
+- [x] T041 [US4] 實作 `src/core/credentials.ts`：登記檔、發放、輪替（寬限期）、撤銷、bearer 驗證、MAC 金鑰導出。登記檔以 0600 原子寫入。憑證檔的寫入與收回經 Spec 073 的 `install-ledger`（`credential-file`）；073 T071 落地前直接寫，接上帳本是 073 T076。
+  - 2026-12-25：073 T071（`install-ledger`）尚未落地，憑證檔由本模組直接以 0600 原子寫入。發放、輪替、撤銷在 T044、T045、T047 有正式呼叫者之前只由測試呼叫（`scripts/architecture-allowlist.json`）。輪替與撤銷的 chained 紀錄（FR-075、FR-076）不在本任務內。
 - [ ] T042 [US4] 在 `api-server.ts` 加入中央的 `authorize(route, credential)`；把 seed、amend、heartbeat 等現有特例改寫成能力規則。
 - [ ] T043 [US5] 升級遷移（FR-078）：
   - 每個專案在第一次開啟時換新操作者憑證，舊值降為 `legacy`；
