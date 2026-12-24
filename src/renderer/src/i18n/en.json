@@ -2230,6 +2230,7 @@
   "timeline.detail.tcpPayload": "TCP stream data",
   "timeline.detail.timing": "Timing breakdown",
   "timeline.detail.tlsInfo": "TLS handshake",
+  "timeline.detail.tmux": "tmux pane",
   "timeline.detail.toolNoResult": "no result received for this tool call",
   "timeline.detail.truncated": "(truncated at 100 KB)",
   "timeline.detail.truncatedHint": "Stream exceeded the 100 KB cap — remainder discarded by the hook.",

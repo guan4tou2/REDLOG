@@ -74,6 +74,14 @@ describeDB('POST /api/events ingest contract', () => {
     expect(count()).toBe(before)
   })
 
+  it('keeps the tmux pane a shell hook sent, as sent (#176)', async () => {
+    const response = await post('shell', { subtype: 'command_start', command: 'hostname', terminalId: 'http-tmux-t1', pid: 4003, shell: 'zsh', tmux_pane: '%12', tmux_target: 'op:2.1' })
+    expect(response.status).toBe(201)
+    const { id } = await response.json() as { id: string }
+    const row = getDB().prepare('SELECT data FROM events WHERE id = ?').get(id) as { data: string }
+    expect(JSON.parse(row.data)).toMatchObject({ tmux_pane: '%12', tmux_target: 'op:2.1' })
+  })
+
   it('has the row readable through a second read-only connection when the 201 arrives', async () => {
     // The backend acknowledges only after the effect (CT-16). Two observers:
     //  - the server side, at the moment the 201 is written. This one cannot be

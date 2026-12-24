@@ -30,6 +30,22 @@ $script:_RedLogSpoolCap  = 5000     # protects against a runaway loop while RedL
 # app could not pair a command's start with its end and listed every
 # PowerShell command twice. A built-in pane keeps the id the app gave it.
 $script:_RedLogSessionId = if ($env:REDLOG_TERMINAL_ID) { $env:REDLOG_TERMINAL_ID } else { "ps-$PID-$([guid]::NewGuid().ToString('N'))" }
+# Which tmux pane this shell is in (#176): pwsh on Linux or macOS can run
+# inside tmux. Asked once, here, and never per command, as the POSIX adapters
+# do (shell-common.sh, `_redlog_tmux_pin`): `tmux_pane` is tmux's own pane id,
+# `tmux_target` the pane's `session:window.pane` when the shell started.
+$script:_RedLogTmuxPane = ''
+$script:_RedLogTmuxTarget = ''
+if ($env:TMUX -and $env:TMUX_PANE -match '^%[0-9]+$') {
+    $script:_RedLogTmuxPane = $env:TMUX_PANE
+    # The shell's own exit code is the operator's; asking tmux must not change it.
+    $savedExit = $global:LASTEXITCODE
+    try {
+        $t = & tmux display-message -p -t $env:TMUX_PANE '#{session_name}:#{window_index}.#{pane_index}' 2>$null
+        if ($LASTEXITCODE -eq 0 -and "$t" -match '^[^\x00-\x1f]+:[0-9]+\.[0-9]+$') { $script:_RedLogTmuxTarget = "$t" }
+    } catch { }
+    $global:LASTEXITCODE = $savedExit
+}
 
 # Set once the rest of this file has loaded. `redlog status` is defined before
 # the early return below, so it can tell a terminal whose hook never loaded.
@@ -410,6 +426,8 @@ function _RedLogBuildPayload {
     }
     if ($env:REDLOG_TERMINAL -eq '1') { $data['source'] = 'builtin-terminal' }
     $data['terminalId'] = $script:_RedLogSessionId
+    if ($script:_RedLogTmuxPane) { $data['tmux_pane'] = $script:_RedLogTmuxPane }
+    if ($script:_RedLogTmuxTarget) { $data['tmux_target'] = $script:_RedLogTmuxTarget }
     foreach ($k in $Extra.Keys) { $data[$k] = $Extra[$k] }
     $payload = @{ agent_type = 'shell'; data = $data }
     # Embed active project identity for spool attribution.
