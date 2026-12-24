@@ -4,8 +4,10 @@ import path from 'path'
 import os from 'os'
 import { createHash, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
-import { isExternalEventAllowed } from './external-event-policy'
+import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { mkdirPrivate } from './private-fs'
+import { looksLikeSourceBearer, verifyBearer, type SourceClass, type SourceCredential } from './credentials'
+import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
@@ -202,10 +204,138 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
   return parts[1]
 }
 
-function authenticate(req: http.IncomingMessage): Operator | null {
+// ---------------------------------------------------------------------------
+// Capabilities (Spec 071 FR-070). Every route names the one capability it
+// needs; the dispatcher below handles a request only through the row it
+// matched here, so a handler cannot exist without one.
+
+/** FR-070's closed set. */
+export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
+
+interface RouteRule {
+  readonly method: 'GET' | 'POST'
+  /** `:sha` is 64 lowercase hex; `:id` is one path segment. */
+  readonly path: string
+  readonly capability: Capability | 'public'
+  /** An `append` route only these source classes may call (the operator always may). */
+  readonly sources?: readonly SourceClass[]
+  /** What an `append` route writes: `body` when the kind comes from the request,
+   *  or the one kind the route writes. Absent on a route that writes nothing
+   *  (whoami, the proxy's capture check). */
+  readonly writes?: 'body' | KindTag
+  /** Declared only while main has test hooks on (never in a release build). */
+  readonly testOnly?: true
+}
+
+/** The table. `docs/api-reference.md` §"Endpoint Summary" lists the same rows
+ *  (test/route-capabilities.test.ts holds the two together).
+ *
+ *  `whoami` and the proxy's capture check are `append`: FR-070 lets every
+ *  source ask who it is, and the HTTP proxy report its capture checks, and a
+ *  source holds `append` only. */
+export const ROUTES = [
+  { method: 'GET', path: '/api/health', capability: 'public' },
+  { method: 'GET', path: '/api/whoami', capability: 'append' },
+  { method: 'POST', path: '/api/events', capability: 'append', writes: 'body' },
+  { method: 'POST', path: '/api/events/seed', capability: 'seed', testOnly: true },
+  { method: 'GET', path: '/api/events', capability: 'read' },
+  { method: 'GET', path: '/api/events/search', capability: 'read' },
+  { method: 'GET', path: '/api/events/count', capability: 'read' },
+  { method: 'GET', path: '/api/export/har', capability: 'export' },
+  { method: 'GET', path: '/api/http-body/:sha', capability: 'read' },
+  { method: 'POST', path: '/api/marker', capability: 'append', writes: 'marker:' },
+  { method: 'POST', path: '/api/artifact', capability: 'append', writes: 'file_transfer:artifact_added' },
+  { method: 'POST', path: '/api/loot/scan', capability: 'control' },
+  { method: 'POST', path: '/api/http-verify', capability: 'append', sources: ['http-proxy'] },
+  { method: 'POST', path: '/api/screenshot', capability: 'control' },
+  { method: 'GET', path: '/api/status', capability: 'read' },
+  { method: 'GET', path: '/api/capture', capability: 'read' },
+  { method: 'GET', path: '/api/config', capability: 'read' },
+  { method: 'GET', path: '/api/scope', capability: 'read' },
+  { method: 'GET', path: '/api/recording', capability: 'read' },
+  { method: 'POST', path: '/api/recording', capability: 'control' },
+  { method: 'GET', path: '/api/operators', capability: 'admin' },
+  { method: 'POST', path: '/api/terminal/replay', capability: 'read' },
+  { method: 'GET', path: '/api/chain', capability: 'read' },
+  { method: 'GET', path: '/api/anchors', capability: 'read' },
+  { method: 'POST', path: '/api/anchors', capability: 'control' },
+  { method: 'POST', path: '/api/export/bundle', capability: 'export' },
+  { method: 'GET', path: '/api/clock', capability: 'read' },
+  { method: 'GET', path: '/api/anchors/verify', capability: 'read' },
+  { method: 'POST', path: '/api/anchors/upgrade-all', capability: 'control' },
+  { method: 'POST', path: '/api/anchors/:id/upgrade', capability: 'control' },
+  { method: 'GET', path: '/api/anchors/:id/ots', capability: 'read' }
+] as const satisfies readonly RouteRule[]
+
+type RouteId = `${(typeof ROUTES)[number]['method']} ${(typeof ROUTES)[number]['path']}`
+interface MatchedRoute { rule: RouteRule & { id: RouteId }; params: string[] }
+
+const ROUTE_MATCHERS: ReadonlyArray<{ rule: RouteRule & { id: RouteId }; pattern: RegExp }> = ROUTES.map((r) => ({
+  rule: { ...r, id: `${r.method} ${r.path}` as RouteId },
+  pattern: new RegExp(`^${r.path.split('/').map((seg) =>
+    seg === ':sha' ? '([a-f0-9]{64})' : seg === ':id' ? '([^/]+)' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`)
+}))
+
+/** The declared route for this method and path, or null: a path is matched
+ *  exactly as the URL parser normalised it, case and trailing slash included,
+ *  and HEAD, PUT or any other method is no route. */
+function matchRoute(method: string | undefined, pathname: string): MatchedRoute | null {
+  for (const { rule, pattern } of ROUTE_MATCHERS) {
+    if (rule.method !== method || (rule.testOnly && !testHooksEnabled)) continue
+    const m = pattern.exec(pathname)
+    if (m) return { rule, params: m.slice(1) }
+  }
+  return null
+}
+
+/** Who sent a request: the operator's token (the project's, or a secondary
+ *  operator's), or a source credential (credentials.ts). */
+type Principal =
+  | { kind: 'operator'; operator: Operator }
+  | { kind: 'source'; credential: SourceCredential }
+
+const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'sanitize', 'admin']
+
+/** FR-070. The operator holds every capability but `seed`, and `seed` too
+ *  while test hooks are on, which is how e2e plants fixture rows. A source
+ *  holds `append` only. */
+function capabilitiesOf(principal: Principal): readonly Capability[] {
+  if (principal.kind === 'source') return ['append']
+  return testHooksEnabled ? [...OPERATOR_CAPABILITIES, 'seed'] : OPERATOR_CAPABILITIES
+}
+
+/** The one check every request passes before its handler runs. Null lets it
+ *  through; otherwise the 403 body. */
+export function authorize(rule: RouteRule, principal: Principal): { error: string; capability: Capability } | null {
+  if (rule.capability === 'public') return null
+  const capability = rule.capability
+  const refused = { error: `this credential may not call ${rule.method} ${rule.path}`, capability }
+  if (!capabilitiesOf(principal).includes(capability)) return refused
+  if (principal.kind === 'operator') return null
+  const { credential } = principal
+  if (rule.sources && !rule.sources.includes(credential.class)) return refused
+  if (rule.writes) {
+    // A remote host's credential writes to the one project it was issued for.
+    if (credential.project !== null && credential.project !== engagementId) {
+      return { error: 'this credential is bound to another project', capability }
+    }
+    if (rule.writes !== 'body') {
+      const agentType = rule.writes.slice(0, rule.writes.indexOf(':'))
+      if (!mayWriteKind(credential, rule.writes, agentType)) return refused
+    }
+  }
+  return null
+}
+
+function authenticate(req: http.IncomingMessage): Principal | null {
   const token = extractBearerToken(req)
   if (!token) return null
-  return resolveOperatorByToken(token)
+  if (looksLikeSourceBearer(token)) {
+    const verdict = verifyBearer(token)
+    return verdict.ok ? { kind: 'source', credential: verdict.credential } : null
+  }
+  const operator = resolveOperatorByToken(token)
+  return operator ? { kind: 'operator', operator } : null
 }
 
 function json(res: http.ServerResponse, status: number, data: unknown): void {
@@ -358,7 +488,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return
   }
 
-  if (route === '/api/health' && req.method === 'GET') {
+  const matched = matchRoute(req.method, route)
+  if (matched?.rule.id === 'GET /api/health') {
     json(res, 200, { ok: true, version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev', projectOpen })
     return
   }
@@ -368,16 +499,36 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return
   }
 
-  const operator = authenticate(req)
-  if (!operator) {
+  const principal = authenticate(req)
+  if (!principal) {
     json(res, 401, { error: 'Unauthorized. Set Authorization: Bearer <token>' })
     return
   }
+  // Rows a source writes are the primary operator's, as they were when every
+  // source held the operator's token.
+  const actorId = principal.kind === 'operator' ? principal.operator.id : primaryOperatorId
 
   try {
+    if (!matched) {
+      json(res, 404, { error: `Unknown route: ${req.method} ${route}` })
+      return
+    }
+    const { rule } = matched
+    const refusal = authorize(rule, principal)
+    if (refusal) {
+      json(res, 403, refusal)
+      return
+    }
 
-    if (route === '/api/whoami' && req.method === 'GET') {
-      json(res, 200, { operator: publicOperator(operator), engagementId })
+    if (rule.id === 'GET /api/whoami') {
+      if (principal.kind === 'operator') {
+        json(res, 200, { operator: publicOperator(principal.operator), engagementId })
+        return
+      }
+      // FR-07B. The source's state comes from Spec 075, which has not landed:
+      // `unknown` until then. No engagement name: a remote host never learns it.
+      const { credential } = principal
+      json(res, 200, { credential: { id: credential.id, class: credential.class, generation: credential.generation }, status: 'unknown' })
       return
     }
 
@@ -393,8 +544,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // (e2e/recording-pause.spec.ts, "a forged system event is refused"), and a
     // bypass reachable on the same route would have made that test pass while
     // the door stood open.
-    const e2eSeed = testHooksEnabled && route === '/api/events/seed' && req.method === 'POST'
-    if ((route === '/api/events' || e2eSeed) && req.method === 'POST') {
+    // The seed route is declared only while test hooks are on, and needs the
+    // `seed` capability, which only the operator's token holds then.
+    const e2eSeed = rule.id === 'POST /api/events/seed'
+    if (rule.id === 'POST /api/events' || e2eSeed) {
       const pinnedEngagement = req.headers['x-redlog-engagement']
       if (pinnedEngagement != null && pinnedEngagement !== engagementId) {
         json(res, 409, { error: 'engagement changed; session capture refused' })
@@ -420,7 +573,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       const parsed = parseJsonObjectBody(raw, { maxDepth: EVENT_NESTING_CEILING })
       if (!parsed.ok && parsed.tooDeep) {
-        noteNestingRefusal({ engagementId, operatorId: operator.id, paused: eventBus.paused }, Buffer.byteLength(raw))
+        noteNestingRefusal({ engagementId, operatorId: actorId, paused: eventBus.paused }, Buffer.byteLength(raw))
         json(res, 413, { error: `request nested more than ${CEILING_TEXT} levels deep; not parsed, not recorded`, reason: NESTED_TOO_DEEP })
         return
       }
@@ -442,14 +595,25 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return
       }
       const agentType = rawType
-      // Which types an outside tool may report lives in external-event-policy.ts;
-      // `system` is refused except for the producer heartbeat capture-health reads.
-      if (!e2eSeed && !isExternalEventAllowed(agentType, body.data)) {
+      // What a writer may append is one rule, `appendRefusal` in
+      // external-event-policy.ts: the types an outside tool may report (the
+      // only `system` row is the producer heartbeat), never a marker amendment,
+      // and for a source credential only its own kinds. The seed route holds
+      // `seed` and skips it. The type is judged before the shape of `data`, as
+      // it always was, so a forged type is a 403 whatever its data.
+      const writer = principal.kind === 'operator'
+        ? { class: 'operator' as const }
+        : { class: principal.credential.class, kinds: principal.credential.kinds }
+      const refuseKind = (why: 'type' | 'amendment' | 'scope'): void => {
         // Bound the sender-controlled type named in the error.
         const named = agentType.length > 64 ? `${agentType.slice(0, 64)}…` : agentType
-        json(res, 403, { error: `agent_type "${named}" is not allowed via external API` })
-        return
+        json(res, 403, why === 'type'
+          ? { error: `agent_type "${named}" is not allowed via external API` }
+          : why === 'amendment'
+            ? { error: 'marker amendments are written only from the app' }
+            : { error: `agent_type "${named}" is outside this credential's kinds`, capability: 'append' })
       }
+      if (!e2eSeed && !isExternalEventAllowed(agentType, body.data)) { refuseKind('type'); return }
       // `data` holds everything the readers index on — subtype, command,
       // output, url, tool. An assertion here is not a check: a caller that
       // posts `"data": "str"` used to be stored, and the Activity projection
@@ -468,9 +632,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // finding, and the chain would record it as the operator's own words.
       // Amendments are written from the Inspector or not at all. The E2E seed
       // door stays open so specs can plant amendment history.
-      if (!e2eSeed && agentType === 'marker' && (data as Record<string, unknown>).subtype === 'amended') {
-        json(res, 403, { error: 'marker amendments are written only from the app' })
-        return
+      if (!e2eSeed) {
+        const why = appendRefusal(writer, agentType, data)
+        if (why) { refuseKind(why); return }
       }
       let targetId = bodyTargetId(body)
 
@@ -497,7 +661,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // isolates each one and returns the written row (ingest.ts afterCommit).
       let result: ReturnType<typeof ingest>
       try {
-        result = ingest({ agentType, data, operatorId: operator.id, engagementId, targetId, entrance: LEGACY_API })
+        result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })
       } catch (error) {
         if (!committedEventOf(error)) noteDbError('api-event-write', error)
         throw error
@@ -530,7 +694,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       json(res, 201, withoutRowId(result.event))
       return
     }
-    if (route === '/api/events' && req.method === 'GET') {
+    if (rule.id === 'GET /api/events') {
       const agentType = url.searchParams.get('agent_type') || undefined
       const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.events.fallback, API_LIMITS.events.max)
       const since = parseTimeParam(url.searchParams.get('since'), 'since')
@@ -546,7 +710,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/events/search' && req.method === 'GET') {
+    if (rule.id === 'GET /api/events/search') {
       const q = url.searchParams.get('q') || ''
       const limitParam = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.search.fallback, API_LIMITS.search.max)
       if (!limitParam.ok) { json(res, 400, { error: limitParam.error }); return }
@@ -607,12 +771,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/events/count' && req.method === 'GET') {
+    if (rule.id === 'GET /api/events/count') {
       json(res, 200, { count: getEventCount() })
       return
     }
 
-    if (route === '/api/export/har' && req.method === 'GET') {
+    if (rule.id === 'GET /api/export/har') {
       if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit', 'scope_basis'], { target: 'target_id', scopeBasis: 'scope_basis' })) return
       const scopeBasisP = parseScopeBasis(url.searchParams.get('scope_basis'))
       if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
@@ -679,9 +843,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    const bodyMatch = route.match(/^\/api\/http-body\/([a-f0-9]{64})$/)
-    if (bodyMatch && req.method === 'GET') {
-      const sha256 = bodyMatch[1]
+    if (rule.id === 'GET /api/http-body/:sha') {
+      const sha256 = matched.params[0]
       const file = `${sha256}.body`
       const encoding = url.searchParams.get('encoding') || 'text'
       if (encoding !== 'text' && encoding !== 'base64') { json(res, 400, { error: 'encoding must be text or base64' }); return }
@@ -726,13 +889,13 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/marker' && req.method === 'POST') {
+    if (rule.id === 'POST /api/marker') {
       const body = await readJsonObject(req, res, 'marker', ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
       if (!body) return
       const event = ingest({ agentType: 'marker', data: {
         title: capMarkerText(body.title, MARKER_TITLE_MAX) || 'Untitled',
         notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
-      }, engagementId, operatorId: operator.id,
+      }, engagementId, operatorId: actorId,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
       json(res, 201, event && withoutRowId(event))
       return
@@ -741,7 +904,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // A file the operator named in a `redlog attach` command (ruling 91): typing
     // the command is the pick, so there is no dialog. The row is written under
     // the legacy-api entrance, as every row this door writes is.
-    if (route === '/api/artifact' && req.method === 'POST') {
+    if (rule.id === 'POST /api/artifact') {
       const body = await readJsonObject(req, res, 'artifact', ['path', 'terminal_id'])
       if (!body) return
       const filePath = body.path
@@ -755,7 +918,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return
       }
       const outcome = withEntrance(LEGACY_API, () => addArtifactRow(getProjectDir(), filePath, {
-        source: 'terminal', engagementId, operatorId: operator.id, refuseEmpty: true,
+        source: 'terminal', engagementId, operatorId: actorId, refuseEmpty: true,
         ...(terminalId ? { terminalId } : {})
       }))
       if (!outcome.ok) {
@@ -774,7 +937,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/loot/scan' && req.method === 'POST') {
+    if (rule.id === 'POST /api/loot/scan') {
       const body = await readJsonObject(req, res, 'loot scan', ['text', 'targetId', 'source'], { target: 'targetId', target_id: 'targetId' })
       if (!body) return
       if (!lootDetectorRef) {
@@ -795,7 +958,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // A capture check from the mitmproxy addon. It is a report about the
     // proxy path, not engagement traffic, so it is validated and handed on
     // and never ingested.
-    if (route === '/api/http-verify' && req.method === 'POST') {
+    if (rule.id === 'POST /api/http-verify') {
       const body = await readJsonObject(req, res, 'capture check', ['scheme', 'nonce', 'user_agent', 'rejected'], { userAgent: 'user_agent' })
       if (!body) return
       const report = parseVerifyReport(body)
@@ -809,7 +972,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/screenshot' && req.method === 'POST') {
+    if (rule.id === 'POST /api/screenshot') {
       if (!screenshotAgentRef) {
         json(res, 503, { error: 'Screenshot agent not available' })
         return
@@ -825,7 +988,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/status' && req.method === 'GET') {
+    if (rule.id === 'GET /api/status') {
       json(res, 200, {
         ip: alertRuntimeRef?.ipStatus() || null,
         eventCount: getEventCount(),
@@ -836,12 +999,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/capture' && req.method === 'GET') {
+    if (rule.id === 'GET /api/capture') {
       json(res, 200, getCaptureHealth())
       return
     }
 
-    if (route === '/api/config' && req.method === 'GET') {
+    if (rule.id === 'GET /api/config') {
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
@@ -855,7 +1018,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/scope' && req.method === 'GET') {
+    if (rule.id === 'GET /api/scope') {
       json(res, 200, {
         configured: !!alertRuntimeRef,
         targets: configLoaderRef?.getTargets() || [],
@@ -868,12 +1031,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/recording' && req.method === 'GET') {
+    if (rule.id === 'GET /api/recording') {
       json(res, 200, { recording: !eventBus.paused })
       return
     }
 
-    if (route === '/api/recording' && req.method === 'POST') {
+    if (rule.id === 'POST /api/recording') {
       // An explicit action or nothing changes: any body used to flip recording,
       // so a malformed post from a broken integration paused capture.
       const body = await readJsonObject(req, res, 'recording change', ['action'])
@@ -889,7 +1052,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/operators' && req.method === 'GET') {
+    if (rule.id === 'GET /api/operators') {
       json(res, 200, { operators: listOperators().map(publicOperator) })
       return
     }
@@ -899,7 +1062,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // command_end event id, we find the matching session_start (same
     // terminalId) to get its castPath, then slice the .cast from the
     // preceding command_start to command_end.
-    if (route === '/api/terminal/replay' && req.method === 'POST') {
+    if (rule.id === 'POST /api/terminal/replay') {
       const requestEngagement = engagementId
       const body = await readJsonObject(req, res, 'replay', ['eventId'], { event_id: 'eventId' })
       if (!body) return
@@ -977,27 +1140,27 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/chain' && req.method === 'GET') {
+    if (rule.id === 'GET /api/chain') {
       const last = listAnchors(1)[0] ?? null
       json(res, 200, { length: getChainLength(), lastAnchor: last })
       return
     }
 
-    if (route === '/api/anchors' && req.method === 'GET') {
+    if (rule.id === 'GET /api/anchors') {
       const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.anchors.fallback, API_LIMITS.anchors.max)
       if (!limit.ok) { json(res, 400, { error: limit.error }); return }
       json(res, 200, { anchors: listAnchors(limit.value) })
       return
     }
 
-    if (route === '/api/anchors' && req.method === 'POST') {
+    if (rule.id === 'POST /api/anchors') {
       const anchor = await withEntrance(LEGACY_API, () => anchorNow())
       if (anchor && 'skipped' in anchor) { json(res, 409, { skipped: anchor.skipped }); return }
       json(res, anchor ? 201 : 400, { anchor })
       return
     }
 
-    if (route === '/api/export/bundle' && req.method === 'POST') {
+    if (rule.id === 'POST /api/export/bundle') {
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
       const body = await readJsonObject(req, res, 'export', ['scope_basis'], { scopeBasis: 'scope_basis' }, true)
       if (!body) return
@@ -1028,7 +1191,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/clock' && req.method === 'GET') {
+    if (rule.id === 'GET /api/clock') {
       json(res, 200, {
         ntpOffsetMs: getNtpOffsetMs(),
         lastQueryAt: getLastNtpQuery(),
@@ -1037,7 +1200,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/anchors/verify' && req.method === 'GET') {
+    if (rule.id === 'GET /api/anchors/verify') {
       const full = url.searchParams.get('full') === '1'
       // v0.6.95 P0-4a: full walk goes through the async, chunked variant so
       // the main loop keeps servicing other HTTP requests while it runs.
@@ -1045,23 +1208,22 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (route === '/api/anchors/upgrade-all' && req.method === 'POST') {
+    if (rule.id === 'POST /api/anchors/upgrade-all') {
       const result = await withEntrance(LEGACY_API, () => upgradeAllPending())
       json(res, 200, result)
       return
     }
 
-    const upgradeMatch = route.match(/^\/api\/anchors\/([^/]+)\/upgrade$/)
-    if (upgradeMatch && req.method === 'POST') {
-      const result = await withEntrance(LEGACY_API, () => upgradeAnchor(decodeURIComponent(upgradeMatch[1])))
+    if (rule.id === 'POST /api/anchors/:id/upgrade') {
+      const anchorId = decodeURIComponent(matched.params[0])
+      const result = await withEntrance(LEGACY_API, () => upgradeAnchor(anchorId))
       if (result && 'skipped' in result) { json(res, 200, { skipped: result.skipped }); return }
       json(res, result ? 200 : 404, { anchor: result })
       return
     }
 
-    const otsMatch = route.match(/^\/api\/anchors\/([^/]+)\/ots$/)
-    if (otsMatch && req.method === 'GET') {
-      const anchor = getAnchorById(decodeURIComponent(otsMatch[1]))
+    if (rule.id === 'GET /api/anchors/:id/ots') {
+      const anchor = getAnchorById(decodeURIComponent(matched.params[0]))
       if (!anchor) { json(res, 404, { error: 'Anchor not found' }); return }
       const calendarFilter = url.searchParams.get('calendar')
       const receipt = anchor.calendarReceipts.find((r) =>

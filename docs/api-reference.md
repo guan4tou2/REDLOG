@@ -14,7 +14,27 @@ All endpoints except `GET /api/health` and `OPTIONS` require a Bearer token:
 Authorization: Bearer <token>
 ```
 
-The token is resolved to an `Operator` via `resolveOperatorByToken()`. The former secondary-operator management workflow has been removed; the current handlers do not apply a separate primary-only gate.
+Two kinds of token are accepted:
+
+- **The operator's token** (`~/.redlog/api-token`, the project's, or a secondary
+  operator's) is resolved to an `Operator` via `resolveOperatorByToken()`. It
+  holds every capability below except `seed`, and `seed` too in a build with
+  test hooks on.
+- **A source credential** (`rlc1.<id>.<gen>.<secret>`, Spec 071 FR-071–076;
+  `src/core/credentials.ts`) holds `append` only, limited to the kinds its class
+  may write. Rows it writes are attributed to the primary operator. Nothing
+  issues one yet (Spec 071 T044); until then every client holds the operator's
+  token and nothing has changed for it.
+
+### Capabilities
+
+Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
+`control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
+which. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
+before the route reads its body. An `append` route takes a source credential
+only for the kinds its class may write (the kind registry's `writers`; a
+plugin's own `emits`), and `POST /api/http-verify` only from the HTTP proxy's.
+A path or method that is not in the table is `404` for every valid token.
 
 ## Security
 
@@ -51,6 +71,13 @@ No auth required. Liveness check.
   "operator": { "id": "...", "name": "...", "isPrimary": true, "createdAt": 0, "revokedAt": null },
   "engagementId": "client-pentest-q3"
 }
+```
+
+With a source credential (FR-07B) the answer names the credential, not an
+operator or the engagement. `status` is `unknown` until Spec 075 lands:
+
+```json
+{ "credential": { "id": "...", "class": "shell", "generation": 1 }, "status": "unknown" }
 ```
 
 ---
@@ -425,35 +452,36 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 
 ## Endpoint Summary
 
-| Method | Path | Auth | Category |
+| Method | Path | Capability | Category |
 |--------|------|------|----------|
-| GET | `/api/health` | no | Health |
-| GET | `/api/whoami` | yes | Identity |
-| POST | `/api/events` | yes | Events |
-| GET | `/api/events` | yes | Events |
-| GET | `/api/events/search` | yes | Events |
-| GET | `/api/events/count` | yes | Events |
-| POST | `/api/marker` | yes | Markers |
-| POST | `/api/loot/scan` | yes | Loot |
-| POST | `/api/artifact` | yes | Evidence files |
-| POST | `/api/screenshot` | yes | Screenshot |
-| GET | `/api/status` | yes | Status |
-| GET | `/api/capture` | yes | Status |
-| GET | `/api/config` | yes | Config |
-| GET | `/api/scope` | yes | Scope |
-| GET | `/api/recording` | yes | Recording |
-| POST | `/api/recording` | yes | Recording |
-| GET | `/api/operators` | yes | Operators |
-| POST | `/api/terminal/replay` | yes | Terminal |
-| GET | `/api/chain` | yes | Chain |
-| GET | `/api/anchors` | yes | Chain |
-| POST | `/api/anchors` | yes | Chain |
-| GET | `/api/anchors/verify` | yes | Chain |
-| POST | `/api/anchors/upgrade-all` | yes | Chain |
-| POST | `/api/anchors/:id/upgrade` | yes | Chain |
-| GET | `/api/anchors/:id/ots` | yes | Chain |
-| GET | `/api/clock` | yes | Clock |
-| POST | `/api/export/bundle` | yes | Export |
-| GET | `/api/export/har` | yes | Export |
-| GET | `/api/http-body/<sha>` | yes | Events |
-| POST | `/api/http-verify` | yes | Capture |
+| GET | `/api/health` | none | Health |
+| GET | `/api/whoami` | append | Identity |
+| POST | `/api/events` | append | Events |
+| POST | `/api/events/seed` | seed | Events (test builds only) |
+| GET | `/api/events` | read | Events |
+| GET | `/api/events/search` | read | Events |
+| GET | `/api/events/count` | read | Events |
+| POST | `/api/marker` | append | Markers |
+| POST | `/api/loot/scan` | control | Loot |
+| POST | `/api/artifact` | append | Evidence files |
+| POST | `/api/screenshot` | control | Screenshot |
+| GET | `/api/status` | read | Status |
+| GET | `/api/capture` | read | Status |
+| GET | `/api/config` | read | Config |
+| GET | `/api/scope` | read | Scope |
+| GET | `/api/recording` | read | Recording |
+| POST | `/api/recording` | control | Recording |
+| GET | `/api/operators` | admin | Operators |
+| POST | `/api/terminal/replay` | read | Terminal |
+| GET | `/api/chain` | read | Chain |
+| GET | `/api/anchors` | read | Chain |
+| POST | `/api/anchors` | control | Chain |
+| GET | `/api/anchors/verify` | read | Chain |
+| POST | `/api/anchors/upgrade-all` | control | Chain |
+| POST | `/api/anchors/:id/upgrade` | control | Chain |
+| GET | `/api/anchors/:id/ots` | read | Chain |
+| GET | `/api/clock` | read | Clock |
+| POST | `/api/export/bundle` | export | Export |
+| GET | `/api/export/har` | export | Export |
+| GET | `/api/http-body/<sha>` | read | Events |
+| POST | `/api/http-verify` | append | Capture |

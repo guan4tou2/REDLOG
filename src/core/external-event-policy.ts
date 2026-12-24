@@ -1,7 +1,11 @@
 // Which events an outside tool may post to POST /api/events. Pure, so the rule
 // is testable without binding a port.
 
+import type { SourceClass } from './credentials'
 import { RESERVED_DATA_KEYS } from './ingest/stamp'
+import { exactKind } from './kinds/registry'
+import { kindTagOf } from './kinds/tag'
+import type { KindTag } from './kinds/types'
 
 /** Types an outside tool may report. The ones deliberately absent are
  *  derived — `system`, `pivot`, `cleanup`, `loot`, `scope_violation` are
@@ -68,4 +72,34 @@ const KIND_POLICY: Readonly<Record<ProducerClass, (agentType: string, data: unkn
  *  own asks this; the spool drain is the one that did not (Spec 071 T010). */
 export function isKindAllowed(producer: ProducerClass, agentType: string, data: unknown): boolean {
   return KIND_POLICY[producer](agentType, data)
+}
+
+/** Why a write of this kind is refused on an API route, or null when it may be
+ *  written (Spec 071 FR-070 `append`, limited to kinds; FR-065).
+ *
+ *  - The operator's token writes what `legacy` may: `isExternalEventAllowed`,
+ *    and never a marker amendment. The two refusals keep the two answers the
+ *    event route has always given (`type`, `amendment`).
+ *  - A source credential writes, on top of that, only kinds whose registry
+ *    `writers` name its class (a plugin: the kinds its manifest `emits`), and
+ *    the liveness beat every source may send (`scope` otherwise). */
+export function appendRefusal(
+  writer: { class: 'operator' } | { class: SourceClass; kinds: readonly string[] | null },
+  agentType: string,
+  data: Record<string, unknown>
+): 'type' | 'amendment' | 'scope' | null {
+  if (!isExternalEventAllowed(agentType, data)) return 'type'
+  if (agentType === 'marker' && data.subtype === 'amended') return 'amendment'
+  if (writer.class === 'operator' || writer.class === 'legacy') return null
+  if (agentType === 'system') return null  // the heartbeat: the only `system` row the check above lets through
+  return mayWriteKind(writer, kindTagOf(agentType, data), agentType) ? null : 'scope'
+}
+
+/** May this source class write a row of this kind? The kind registry's
+ *  `writers` decide; a plugin's credential carries its own list. */
+export function mayWriteKind(writer: { class: SourceClass; kinds: readonly string[] | null }, tag: KindTag, agentType: string): boolean {
+  if (writer.class === 'legacy') return true
+  if (writer.class === 'plugin') return !!writer.kinds && (writer.kinds.includes(tag) || writer.kinds.includes(`${agentType}:*`))
+  const def = exactKind(tag) ?? exactKind(`${agentType}:*`)
+  return !!def && (def.writers as readonly string[]).includes(writer.class)
 }

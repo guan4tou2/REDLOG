@@ -22,6 +22,14 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/api-server.ts#ROUTES": {
+      "class": "constant",
+      "reason": "The route capability table (Spec 071 FR-070), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/api-server.ts#OPERATOR_CAPABILITIES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/credentials.ts#SINGLE_CLASSES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

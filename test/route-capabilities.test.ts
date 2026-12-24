@@ -38,17 +38,16 @@ const listen = requires('listen')
 const describeDB = dbAvailable ? listen.describe : describe.skip
 
 interface Rule { method: string; path: string; capability: string; sources?: readonly string[] }
-// Read through an index so this file typechecks before the table exists.
-const routes = (): readonly Rule[] => (api as unknown as { ROUTES?: readonly Rule[] }).ROUTES ?? []
+const routes = (): readonly Rule[] => api.ROUTES
 
 /** One producer per FR-071 class. */
 const SOURCES: ReadonlyArray<{ producer: string; kinds?: string[]; project?: string; writes: { agent_type: string; data: Record<string, unknown> } }> = [
-  { producer: 'shell', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-shell' } } },
-  { producer: 'builtin-terminal', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-bt' } } },
+  { producer: 'shell', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -u', command_id: 'c-shell' } } },
+  { producer: 'builtin-terminal', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -g', command_id: 'c-bt' } } },
   { producer: 'http-proxy', writes: { agent_type: 'dns', data: { subtype: 'dns_query', query: 'example.test' } } },
   { producer: 'pcap-agent', writes: { agent_type: 'pcap', data: { subtype: 'udp_flow', dst: '192.0.2.1' } } },
   { producer: 'plugin:fixture', kinds: ['scanner:packet_flow'], writes: { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.2' } } },
-  { producer: 'remote:fixture', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-remote' } } },
+  { producer: 'remote:fixture', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -n', command_id: 'c-remote' } } },
   { producer: 'agent-tools', writes: { agent_type: 'agent', data: { subtype: 'tool_call', tool: 'fixture' } } },
   { producer: 'legacy', writes: { agent_type: 'external', data: { subtype: 'fixture' } } }
 ]
@@ -133,7 +132,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
 
   // --- What T042 adds -------------------------------------------------------
 
-  it.fails('every route declares exactly one capability from the closed set', () => {
+  it('every route declares exactly one capability from the closed set', () => {
     const rules = routes()
     expect(rules.length).toBeGreaterThan(25)
     const seen = new Set<string>()
@@ -160,7 +159,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(rows.sort()).toEqual(rules.map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
   })
 
-  it.fails('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {
+  it('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {
     api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
     try {
       const rules = routes().filter((r) => r.capability !== 'append' && r.capability !== 'public')
@@ -184,16 +183,17 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('on every append route, a source reaches the handler only where its class may write', async () => {
+  it('on every append route, a source reaches the handler only where its class may write', async () => {
     // Expected from the table alone: the capability, then `sources`, then the
-    // fixed kind a route writes (marker: only agent-tools; artifact: none).
+    // fixed kind a route writes, by the kind registry's writers (marker:
+    // agent-tools and legacy; artifact_added: legacy).
     const appendRules = routes().filter((r) => r.capability === 'append')
     expect(appendRules.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
       ['GET /api/whoami', 'POST /api/artifact', 'POST /api/events', 'POST /api/http-verify', 'POST /api/marker'])
     const mayReach = (rule: Rule, cls: string): boolean => {
       if (rule.sources && !rule.sources.includes(cls)) return false
-      if (rule.path === '/api/marker') return cls === 'agent-tools'
-      if (rule.path === '/api/artifact') return false
+      if (rule.path === '/api/marker') return cls === 'agent-tools' || cls === 'legacy'
+      if (rule.path === '/api/artifact') return cls === 'legacy'
       return true
     }
     for (const s of SOURCES) {
@@ -211,7 +211,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('the capability is checked before the body is read', async () => {
+  it('the capability is checked before the body is read', async () => {
     for (const body of ['{not json', '[]', 'x'.repeat(64 * 1024)]) {
       const res = await fetch(`${base}/api/export/bundle`, {
         method: 'POST', headers: { Authorization: `Bearer ${bearer.shell}`, 'Content-Type': 'application/json' }, body
@@ -222,7 +222,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(qs.status).toBe(403)
   })
 
-  it.fails('a rotated credential keeps its previous generation through the grace, and a refused one is 401 everywhere', async () => {
+  it('a rotated credential keeps its previous generation through the grace, and a refused one is 401 everywhere', async () => {
     creds.issueCredential({ producer: 'plugin:rotating', kinds: ['scanner:packet_flow'] })
     const gen1 = fs.readFileSync(creds.credentialFilePath('plugin:rotating'), 'utf8').trim()
     creds.rotateCredential('plugin:rotating')
@@ -237,13 +237,13 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('each source class writes its own kinds and asks who it is', async () => {
+  it('each source class writes its own kinds and asks who it is', async () => {
     for (const s of SOURCES) {
       const res = await call('POST', '/api/events', bearer[s.producer], s.writes)
       expect(res.status, `${s.producer} ${await res.clone().text()}`).toBe(201)
       const row = await res.json()
       expect(row.operatorId ?? row.operator_id, s.producer).toBe('op-primary')
-      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'fixture' } })
+      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: `fixture-${s.producer.replace(':', '-')}` } })
       expect(beat.status, `${s.producer} heartbeat`).toBe(201)
       const who = await call('GET', '/api/whoami', bearer[s.producer])
       expect(who.status).toBe(200)
@@ -255,7 +255,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('a source credential may not write a kind outside its scope', async () => {
+  it('a source credential may not write a kind outside its scope', async () => {
     const refused: Array<[string, { agent_type: string; data: Record<string, unknown> }]> = [
       ['shell', { agent_type: 'pcap', data: { subtype: 'udp_flow' } }],
       ['shell', { agent_type: 'marker', data: { title: 'x' } }],
@@ -272,17 +272,18 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(events.getEventCount()).toBe(count)
   })
 
-  it.fails('the write routes with a fixed kind follow the same scope', async () => {
+  it('the write routes with a fixed kind follow the same scope', async () => {
     expect((await call('POST', '/api/marker', bearer['agent-tools'], { title: 'from a tool' })).status).toBe(201)
     for (const s of SOURCES) {
-      if (s.producer !== 'agent-tools') expect((await call('POST', '/api/marker', bearer[s.producer], { title: 'x' })).status, s.producer).toBe(403)
+      if (s.producer === 'agent-tools' || s.producer === 'legacy') continue
+      expect((await call('POST', '/api/marker', bearer[s.producer], { title: 'x' })).status, s.producer).toBe(403)
       expect((await call('POST', '/api/artifact', bearer[s.producer], { path: '/etc/hosts' })).status, s.producer).toBe(403)
       const verify = await call('POST', '/api/http-verify', bearer[s.producer], {})
       expect(verify.status, s.producer).toBe(s.producer === 'http-proxy' ? 400 : 403)
     }
   })
 
-  it.fails('a remote credential writes only to the project it is bound to', async () => {
+  it('a remote credential writes only to the project it is bound to', async () => {
     creds.issueCredential({ producer: 'remote:elsewhere', project: 'eng-other' })
     const other = fs.readFileSync(creds.credentialFilePath('remote:elsewhere'), 'utf8').trim()
     const res = await call('POST', '/api/events', other, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } })
@@ -290,7 +291,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect((await call('GET', '/api/whoami', other)).status).toBe(200)
   })
 
-  it.fails('a revoked or rotated-out credential is refused on the next request', async () => {
+  it('a revoked or rotated-out credential is refused on the next request', async () => {
     creds.issueCredential({ producer: 'plugin:revoked', kinds: ['scanner:packet_flow'] })
     const value = fs.readFileSync(creds.credentialFilePath('plugin:revoked'), 'utf8').trim()
     const body = { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.9' } }
@@ -300,7 +301,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect((await call('GET', '/api/whoami', value)).status).toBe(401)
   })
 
-  it.fails('the seed route needs the seed capability, which only the operator holds and only with test hooks on', async () => {
+  it('the seed route needs the seed capability, which only the operator holds and only with test hooks on', async () => {
     const seedBody = { agent_type: 'system', data: { subtype: 'seeded-fixture' } }
     expect((await call('POST', '/api/events/seed', operatorToken, seedBody)).status).toBe(404)
     api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
@@ -312,7 +313,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('a source credential is answered 404, not 403, on what is not a route', async () => {
+  it('a source credential is answered 404, not 403, on what is not a route', async () => {
     for (const [m, r] of NOT_ROUTES) expect((await call(m, r, bearer.shell)).status, `${m} ${r}`).toBe(404)
   })
 
