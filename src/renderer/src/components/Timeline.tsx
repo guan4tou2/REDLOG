@@ -44,6 +44,7 @@ import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize,
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, tickLabelAlign, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
+import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
   appendedFrom, drawnEvents, unfinishedCommands, toolPairs, laneIndex, singleTrack, swimRows, trackGap, laneGap,
@@ -115,6 +116,8 @@ const GAP_PX = 48
 // pathological zoom can't allocate a track nothing can scroll.
 const MAX_TRACK_W = 400_000
 const NO_ROWS: readonly RedLogEvent[] = []
+// Ids per matchIds call, for the query box and the focus chain's links.
+const MATCH_CHUNK = 1000
 const NO_HIDDEN_LANES: ReadonlySet<LaneId> = new Set()
 
 // Read defensively — this runs at module load, before the preload bridge
@@ -364,13 +367,23 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // just the anchor id so a stale set can't leak across mounts.
   // `verifyResult` (feature 5) is the last full-chain-verify outcome; read
   // from the module cache on mount and refreshed via a window event.
-  const [focusChain, setFocusChain] = useState<Set<string> | null>(null)
-  const [focusAnchorId, setFocusAnchorId] = useState<string | null>(null)
-  // `excluded`: chain links the shared filter does not admit. They stay out
-  // of the drawn range, like every other excluded row, and the badge says so.
-  const [focusMeta, setFocusMeta] = useState<{ loading: boolean; truncated: boolean; unavailable: number; failed: boolean; excluded?: number }>({
-    loading: false, truncated: false, unavailable: 0, failed: false
-  })
+  // #179: the anchor, its chain and the badge's state live in a store
+  // (lib/timelineFocusChainStore.ts); setting the anchor walks the chain.
+  // The callbacks read refs declared below; they run after this render.
+  const [focusStore] = useState(() => createFocusChainStore({
+    walk: (anchorId) => window.redlog.events.causalChain(anchorId),
+    admit: (ids) => window.redlog.events.matchIds({ ids, filter: eventFilterRef.current, excludeHousekeeping: true }),
+    has: (id) => eventsMapRef.current.has(id),
+    merge: (rows) => {
+      for (const event of rows) {
+        eventsMapRef.current.set(event.id, event)
+        binarySearchInsert(sortedRef.current, event)
+      }
+      setEvents([...sortedRef.current])
+    },
+    chunk: MATCH_CHUNK
+  }))
+  const { chain: focusChain, anchorId: focusAnchorId, meta: focusMeta } = useFocusChain(focusStore)
   // Project state is keyed by project id. The `__global__` sentinel covers
   // first-run and test screens where no project is active.
   const [projectIdForKeys, setProjectIdForKeys] = useState<string | null>(null)
@@ -435,7 +448,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         if (stored !== null) apply(decode(stored))
       } catch { /* ignore */ }
     }
-    load('redlog-timeline-focus-anchor', (s) => s, (anchor) => { if (!filterQueryRef.current) setFocusAnchorId(anchor) })
+    load('redlog-timeline-focus-anchor', (s) => s, (anchor) => { if (!filterQueryRef.current) focusStore.setAnchor(anchor) })
     load('redlog-timeline-filter-query', (s) => s, (stored) => {
       if (queryTouchedRef.current) return
       const { kind, id: focusId } = arrivalRef.current
@@ -550,7 +563,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // v0.6.91 W1 mutual exclusion: enabling either dim mode clears the other.
   useEffect(() => {
     if (!filterQuery) return
-    if (focusAnchorId) setFocusAnchorId(null)
+    focusStore.setAnchor(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterQuery])
 
@@ -783,8 +796,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // `created_at` so a late row with an older wall-clock could not be skipped;
   // a keyset never skips a row past its cursor, and a row that lands inside
   // the drawn range arrives on the live channel below.
-  const MATCH_CHUNK = 1000
-
   const mergeRows = (rows: RedLogEvent[]): void => {
     sortedRef.current = mergeSortedRows(sortedRef.current, eventsMapRef.current, rows)
   }
@@ -1094,56 +1105,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Project-wide causal focus. The old implementation walked only the 200 rows
   // currently loaded in Timeline, so an ordinary unpaged cause looked like a
   // broken chain. The backend now traverses both tiers; returned rows are
-  // merged into the existing ordered store before the focus set is applied.
-  useEffect(() => {
-    if (!focusAnchorId) {
-      setFocusChain(null)
-      setFocusMeta({ loading: false, truncated: false, unavailable: 0, failed: false })
-      return
-    }
-    let cancelled = false
-    setFocusChain(null)
-    setFocusMeta({ loading: true, truncated: false, unavailable: 0, failed: false })
-    void window.redlog.events.causalChain(focusAnchorId).then(async (result) => {
-      if (cancelled) return
-      if (!result.anchorFound) {
-        setFocusChain(null)
-        setFocusMeta({ loading: false, truncated: false, unavailable: 0, failed: true })
-        return
-      }
-      // The chain spans the project; only the links the shared filter admits
-      // join the drawn range (spec 038 FR-004).
-      const fresh = result.events.filter((event) => !eventsMapRef.current.has(event.id))
-      const admitted = new Set<string>()
-      for (let i = 0; i < fresh.length; i += MATCH_CHUNK) {
-        const ids = fresh.slice(i, i + MATCH_CHUNK).map((event) => event.id)
-        const hit = await window.redlog.events.matchIds({ ids, filter: eventFilterRef.current, excludeHousekeeping: true })
-        for (const id of hit) admitted.add(id)
-      }
-      if (cancelled) return
-      let changed = false
-      for (const event of fresh) {
-        if (!admitted.has(event.id)) continue
-        eventsMapRef.current.set(event.id, event)
-        binarySearchInsert(sortedRef.current, event)
-        changed = true
-      }
-      if (changed) setEvents([...sortedRef.current])
-      setFocusChain(new Set(result.events.map((event) => event.id)))
-      setFocusMeta({
-        loading: false,
-        truncated: result.truncated,
-        unavailable: result.unavailableCauseIds.length,
-        failed: false,
-        excluded: fresh.length - admitted.size
-      })
-    }).catch(() => {
-      if (cancelled) return
-      setFocusChain(null)
-      setFocusMeta({ loading: false, truncated: false, unavailable: 0, failed: true })
-    })
-    return () => { cancelled = true }
-  }, [focusAnchorId])
+  // merged into the existing ordered store before the focus set is applied
+  // (focusStore above).
 
   useEffect(() => {
     if (!focusChain) return
@@ -1571,7 +1534,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           setShowHelp(false)
           break
         case 'exit-focus':
-          setFocusAnchorId(null)
+          focusStore.setAnchor(null)
           break
         case 'close-detail':
           setDetailOpen(false)
@@ -1669,7 +1632,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           const anchor = selectedEvent ?? hoveredEventRef.current
           if (!anchor) return
           e.preventDefault()
-          setFocusAnchorId((cur) => (cur === anchor.id ? null : anchor.id))
+          focusStore.toggle(anchor.id)
           break
         }
       }
@@ -2066,7 +2029,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       {/* v0.6.89.5 feature 2: focus-chain badge (top-right). Only rendered
           while focus mode is active. Anchored on the wrapper so it floats
           above the minimap without shifting layout. */}
-      <FocusChainBadge size={focusChain?.size ?? 0} active={!!focusChain} meta={focusMeta} onExit={() => setFocusAnchorId(null)} t={t} />
+      <FocusChainBadge size={focusChain?.size ?? 0} active={!!focusChain} meta={focusMeta} onExit={() => focusStore.setAnchor(null)} t={t} />
       {toolbar}
 
       {/* Spec 038: what the panel could not do, said where the operator is
