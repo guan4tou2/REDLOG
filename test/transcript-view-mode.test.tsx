@@ -169,4 +169,59 @@ describe('Transcript turn, session and subagent groups (#15)', () => {
     const orphan = sessions.find((s) => s.dataset.sessionId === 'agent-77')!
     expect(orphan.parentElement?.closest('[data-testid="transcript-session"]')).toBeNull()
   })
+
+  // The rows the Claude Code tailer stores for a subagent file and for the
+  // Agent call that started it (#15 capture).
+  const spawnRows = (link: Record<string, unknown>) => [
+    agent('u1', 1, { subtype: 'user_message', full: 'review the login form' }),
+    agent('c1', 2, { subtype: 'tool_call', tool_name: 'Agent', tool_use_id: 'toolu_spawn', tool_input: { description: 'Check login' } }),
+    agent('r1', 3, { subtype: 'tool_result', tool_use_id: 'toolu_spawn', output: 'Async agent launched.', ...('spawned' in link ? { spawned_agent_id: link.spawned } : {}) }),
+    agent('su', 4, { subtype: 'user_message', session_id: 'agent-a1', is_sidechain: true, agent_id: 'a1', full: 'subagent prompt', ...(link.row as object) }),
+    agent('sr', 5, { subtype: 'assistant_message', session_id: 'agent-a1', is_sidechain: true, agent_id: 'a1', full: 'subagent reply', ...(link.row as object) }),
+    agent('a1', 6, { subtype: 'assistant_message', full: 'One issue found.' })
+  ]
+
+  it('nests a subagent under the tool call that started it, by parent_tool_use_id', async () => {
+    install(spawnRows({ row: { parent_session_id: 'S1', parent_tool_use_id: 'toolu_spawn' } }))
+    render(<TranscriptView reading="ai" />)
+    await screen.findByText('subagent reply')
+    const spawned = screen.getByTestId('transcript-spawned')
+    expect(spawned.dataset.toolUseId).toBe('toolu_spawn')
+    // The tool call's row comes first, the subagent right under it.
+    expect(spawned.previousElementSibling?.getAttribute('data-block-id')).toBe('c1')
+    const sub = within(spawned).getByTestId('transcript-session')
+    expect(sub.dataset.subagent).toBe('true')
+    expect(sub.dataset.sessionId).toBe('agent-a1')
+    expect(sub.getAttribute('aria-label')).toContain('transcript.spawnedBy')
+    expect(within(sub).getByText('subagent reply')).not.toBeNull()
+    // It sits inside the parent's turn, before the reply that followed.
+    const turn = spawned.closest('[data-testid="transcript-turn"]')!
+    expect(within(turn as HTMLElement).getByText('One issue found.')).not.toBeNull()
+    expect(spawned.compareDocumentPosition(row('a1')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("nests by the tool result's spawned_agent_id when the rows do not name the tool call", async () => {
+    install(spawnRows({ spawned: 'a1', row: { parent_session_id: 'S1' } }))
+    render(<TranscriptView reading="ai" />)
+    await screen.findByText('subagent reply')
+    expect(within(screen.getByTestId('transcript-spawned')).getByText('subagent reply')).not.toBeNull()
+  })
+
+  it('without a link, falls back to the parent session and nests under no tool call', async () => {
+    install(spawnRows({ row: { parent_session_id: 'S1' } }))
+    render(<TranscriptView reading="ai" />)
+    await screen.findByText('subagent reply')
+    expect(screen.queryByTestId('transcript-spawned')).toBeNull()
+    const main = screen.getAllByTestId('transcript-session').find((s) => s.dataset.sessionId === 'S1')!
+    expect(within(main).getByText('subagent reply')).not.toBeNull()
+  })
+
+  it('with no link at all, the subagent stands on its own as before', async () => {
+    install(spawnRows({ row: {} }))
+    render(<TranscriptView reading="ai" />)
+    await screen.findByText('subagent reply')
+    expect(screen.queryByTestId('transcript-spawned')).toBeNull()
+    const sub = screen.getAllByTestId('transcript-session').find((s) => s.dataset.sessionId === 'agent-a1')!
+    expect(sub.parentElement?.closest('[data-testid="transcript-session"]')).toBeNull()
+  })
 })

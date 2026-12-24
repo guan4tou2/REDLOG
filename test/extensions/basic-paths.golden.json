@@ -422,7 +422,7 @@
     "description": "Session cookie → 10.0.0.5",
     "mitre_ttp": "T1078",
     "_causes": [
-     "<row 26>"
+     "<row 27>"
     ]
    }
   },
@@ -563,6 +563,58 @@
     "engagement_id": "eng-basic-paths",
     "operator_id": "op-basic-paths",
     "agent_type": "system",
+    "subtype": "redacted",
+    "hostname": "basic-paths-host",
+    "source_ip": null,
+    "target_id": null,
+    "raw_ref": null,
+    "mapper": null,
+    "schema_version": 1,
+    "ts_source": null,
+    "source": null,
+    "transcript_uuid": null
+   },
+   "data": {
+    "subtype": "redacted",
+    "exportId": "00000000-0000-4000-8000-000000000043",
+    "policyVersion": "9dd19d43fe36",
+    "replacements": [
+     {
+      "event": "<row 27>",
+      "field": "/cookies/0/value",
+      "sha256": "8fa39160545dedb88e8c8a9a7cd2d5de7d9a8b1ef24cc29b0593794fa7935cd6"
+     },
+     {
+      "event": "<row 27>",
+      "field": "/cookies/1/value",
+      "sha256": "8fa39160545dedb88e8c8a9a7cd2d5de7d9a8b1ef24cc29b0593794fa7935cd6"
+     },
+     {
+      "event": "<row 27>",
+      "field": "/request_headers/2/1",
+      "sha256": "8fa39160545dedb88e8c8a9a7cd2d5de7d9a8b1ef24cc29b0593794fa7935cd6"
+     },
+     {
+      "event": "<row 28>",
+      "field": "/response_headers/2/1",
+      "sha256": "8fa39160545dedb88e8c8a9a7cd2d5de7d9a8b1ef24cc29b0593794fa7935cd6"
+     },
+     {
+      "event": "<row 28>",
+      "field": "/set_cookies/0/value",
+      "sha256": "8fa39160545dedb88e8c8a9a7cd2d5de7d9a8b1ef24cc29b0593794fa7935cd6"
+     }
+    ],
+    "description": "export redacted: 2 delivered row(s), 5 field(s)"
+   }
+  },
+  {
+   "step": "export-early",
+   "tier": "chained",
+   "columns": {
+    "engagement_id": "eng-basic-paths",
+    "operator_id": "op-basic-paths",
+    "agent_type": "system",
     "subtype": "export_sealed",
     "hostname": "basic-paths-host",
     "source_ip": null,
@@ -611,17 +663,17 @@
         "cleared": 0
        }
       },
-      "redacted": 0,
+      "redacted": 2,
       "selectedIdsSha256": "46b715162868c70b0932e43943e8776291a2670b0b452229673f819b31db9a22",
       "stubIdsSha256": "fecede0dc0fbad0ca3177cf118018831b587d4e7ec5a7346697a5b106b678864"
      }
     },
     "bundleVersion": 5,
-    "manifestSha256": "94b70af495b7440882f4aea359fe350551a42188ac6545911e92bf891e9fff03",
+    "manifestSha256": "c2e4ba2942ad5b90e5e79364b9a25cc267bb4c603d9d2a1f1b0a9a95bac296b1",
     "events": {
      "count": 18,
-     "bytes": 10549,
-     "sha256": "6f5a714e2138889f6f23291947526bb0834a3618bdd90b6b07a71312663e622c",
+     "bytes": 12417,
+     "sha256": "cbba96a356433f2205afbe54f1f935af42cb61c70e93305e3b1d4e53efc310e9",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
     "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
@@ -977,7 +1029,7 @@
     },
     "url": "http://10.0.0.5:8080/search?next=%2Fadmin",
     "_causes": [
-     "<row 26>"
+     "<row 27>"
     ]
    }
   }
@@ -990,7 +1042,7 @@
   "marker-ipc": 1,
   "marker-hud": 2,
   "marker-api": 1,
-  "export-early": 2,
+  "export-early": 3,
   "ai-session-end": 4,
   "screenshot-hotkey": 2,
   "artifact-added": 1
@@ -1010,15 +1062,15 @@
     "rows": 19
    },
    "bundleEvents": {
-    "bytes": 12683,
-    "sha256": "b28f3e3866e3e3d8819740f127a46a107915d942cb480d3c47998c4e31f745f5",
-    "normalizedSha256": "3aed7479aee3c4603947c7914c3496c043722d3fb7bc60d8d933356dbbbea1a0",
-    "rows": 19
+    "bytes": 14551,
+    "sha256": "36c07adce4c32a53e9689fd58c3a934f6cfd817b268aac4e7d0cbc105052bd42",
+    "normalizedSha256": "a0a592df0d42005f3e27250553aed3b5761ea4a7a680c2ed9133f18dc462bdfc",
+    "rows": 20
    },
    "bundleLogged": {
-    "bytes": 2962,
-    "sha256": "a328ef46811aff2dbe9ff9f9beb62379c85f11487066315e2325827600712d0a",
-    "normalizedSha256": "576028697affd80efc3d2c302168f2d588111073c5ec7ef83143e7cc3e0c2e83",
+    "bytes": 2959,
+    "sha256": "7491ff67b3ec8f6f1770a1e37191c3b889374f62642365ffd0f6c45d87686455",
+    "normalizedSha256": "0db9e7fae5d8a4de0da8c3e7b20b6ae3e72f9289e52389b8fb8cbda3bbc8cb75",
     "rows": 2
    },
    "bundleFiles": [
@@ -1036,16 +1088,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "5e28501fcd4da4a1998c3f4f27ea020c621cfeb04ca0a47210f1f9b4f2e711f6"
+   "bundleVerifierSha256": "29a80bade13a08df239a90942d6191ba1a9427060839f7294586db51f55d7a6d"
   },
   "final": {
    "json": {
-    "rows": 28,
-    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
+    "rows": 29,
+    "normalizedSha256": "bff4c0427b12347751fbbe535576745055b8a7b034e438b093c90270a138bcab"
    },
    "ndjson": {
-    "rows": 28,
-    "normalizedSha256": "f34ed9e60049ac4520b79bdbc05402595ad56579daeb460f5d576edb56691f67"
+    "rows": 29,
+    "normalizedSha256": "bff4c0427b12347751fbbe535576745055b8a7b034e438b093c90270a138bcab"
    }
   }
  }

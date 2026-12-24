@@ -2506,6 +2506,7 @@
   "transcript.recentSubset": "Recent subset",
   "transcript.sessionChunk": "Session {{terminal}} · #{{seq}}",
   "transcript.showAll": "Show all {{size}}",
+  "transcript.spawnedBy": "started by {{tool}}",
   "transcript.stepCopied": "Step copied",
   "transcript.subagent": "Subagent",
   "transcript.thinkingHide": "Hide thinking",

@@ -207,12 +207,21 @@ describeVerify('tools/redlog-verify.py against real bundle', () => {
     { operatorId: 'masked-op' })!
     const { sanitize } = await import('../src/core/sanitize')
     expect(sanitize({ eventIds: [row.id], fields: ['stdout'], operatorId: 'masked-op', engagementId: 'default' }).applied).toBe(1)
-    const bundle = bundleExport.exportBundle('default', directScope('client.example', '192.0.2.1'))
+    // v4, as earlier versions wrote it: the row is listed as transformed.
+    const bundle = bundleExport.exportBundle('default', { ...directScope('client.example', '192.0.2.1'), bundleVersion: 4 })
     expect(bundle.manifest.evidence.transformedEventIds).toHaveLength(1)
     const r = spawnSync(pythonBin!, [verifierPath, '--hash-only', bundle.outDir], { encoding: 'utf8' })
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0)
     expect(r.stdout).toContain('Transformed rows : 1 (source payload/signature not verified)')
     expect(r.stdout).not.toContain('Chain            : INTACT')
+    // v5 (Spec 077 FR-053): the replacement is declared on the chain instead.
+    const v5 = bundleExport.exportBundle('default', directScope('client.example', '192.0.2.1'))
+    expect(v5.manifest.bundleVersion).toBe(5)
+    expect((v5.manifest as unknown as { redacted: unknown }).redacted).toEqual({ rows: 1 })
+    expect(fs.readFileSync(path.join(v5.outDir, 'events.jsonl'), 'utf8')).not.toContain(output)
+    const r5 = spawnSync(pythonBin!, [verifierPath, '--hash-only', v5.outDir], { encoding: 'utf8' })
+    expect(r5.status, `${r5.stdout}\n${r5.stderr}`).toBe(0)
+    expect(r5.stdout).toMatch(/Redacted\s+: 1 rows redacted by policy [0-9a-f]{12}; their content cannot be checked against the chain/)
   })
 
   it('rejects missing projection files, unknown kinds, uncovered digests and a logged-tier count mismatch', { timeout: 30_000 }, () => {

@@ -26,7 +26,11 @@ import path from 'path'
 const ROOT = path.join(__dirname, '..')
 const ALLOWED = new Set(['src/core/config.ts', 'src/main/config-store.ts'])
 // The export dialog shares one read for policy fingerprint checks (Spec 077).
-const BASELINE = 31
+// 32: the bundle writer reads the denylist for its delivery mask (Spec 077
+// T052), as every other export path already does; the planned path's policy
+// fingerprint check refuses a plan whose config changed under it. It moves to
+// the session's ConfigView with the other export reads.
+const BASELINE = 32
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

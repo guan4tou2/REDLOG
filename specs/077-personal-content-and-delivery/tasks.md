@@ -202,18 +202,21 @@
   > **進度（2026-12-07，切片 R1b-2，修訂 S54）**：`named`、`hex-key`、`pii` 已有規則，FR-052 的 13 個 id 都有實作。同起點的順序再改一次（S54 第 1 點）。獨立審查找到一處平方成本、四個漏失與一處既有的 JSON 損壞，都在提交前修掉；S51 第 7 點的起點清單因此改寫（S54 第 4 點），S50 第 5 點「再跑一次沒有替代」改成「可以多換，不可以少換」（S54 第 10 點）。仍沒有呼叫者。還沒做：`unredactable`、`scanWrite`、R2 的接線與量測。
   > **寫入端進度**：一般寫入與標記的欄位掃描共用 `scanWrite`，沿用高熵、放行清單及 UTF-16 的 span，保留原始文字。測試涵蓋命令列憑證、傳入已有 span 的標記、舊書籤，以及含空項目的外部 span 清單。
 
-- [ ] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
+- [x] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
   > **修訂註記（2026-12-06，修訂 S48 第 4 點）**：提前的四個出口在 T055 之前同時套用既有的 `sanitize` 結果（`replacementsOf`）與新引擎，先前者後後者。Q31 已裁定（裁定 45，修訂 S49）：放行清單在交付時不算，引擎的輸入沒有它。
   > **修訂註記（2026-12-07，裁定 46，修訂 S52）**：R2 在套用引擎之前算出 `lootValues`：讀整個專案的 loot 列，沿 `_causes` 讀回來源列，照寫入時的組法重跑 loot 的形狀。接線之前在 5 萬列以上量這一輪的成本。動工時要定並測試的三個缺口見 S52 第 5 點（分塊輸出的前一塊、沒有 `_causes` 的 loot 列、插件登記的 loot 樣式）。R2 的測試要有一案：值的 loot 列不在交付裡，值寫在一筆交付的列裡，交付後不含那個值。
   > **修訂註記（2026-12-07，裁定 47，修訂 S55）**：R2 的呼叫者把交付當時已登記的插件的字面 denylist 項目併進引擎的 `denylist`；插件的樣式項目略過。
   > **進度（2026-12-07，切片 R2a，修訂 S56）**：`src/core/delivery/loot-values.ts` 的 `lootValuesAt(snapshot)` 已有，沒有呼叫者。它讀整個專案的 loot 列，沿 `_causes` 讀來源列，重建寫入端掃過的文字（含搬進 sidecar 的長輸出，與分塊輸出的前幾塊），重跑內建的 loot 樣式。S52 第 5 點的缺口 (a)、(b) 已定並有測試；缺口 (c) 已由 Q35 裁定，只重跑內建規則。5 萬列以上的量測已做（10 萬列、1,000 列 loot：109 到 284 毫秒）。R2 的範圍定為四種檔案格式，API 的列讀取不在內（S56 第 1 點）。下一片是 R2a-2（引擎的字面值前置篩選，S56 第 13 點），之後才是 R2b 的接線。仍待 R2b：「值的 loot 列不在交付裡，值寫在一筆交付的列裡，交付後不含那個值」的出口層級測試。
   > **進度（2026-12-07，R2a-2／R2b／R2c）**：JSON、NDJSON、時間軸與 HAR（含 API 匯出）已接上引擎。匯出按快照重算內建 loot 值，使用操作者設定與啟用中插件登記的字面 denylist。交付列先套既有手動遮蔽，再以現行規則重掃。保存的文字經原始雜湊核對，替換後只輸出遮蔽內容並移除原始引用。測試涵蓋跨列、巢狀欄位、HAR 標頭、Cookie、編碼查詢值、本文及實際交付計數。其餘 T052 項目沿用 S47／S56。
   > **API 讀取進度**：事件清單與搜尋套用交付遮蔽。本文下載可傳回遮蔽後的文字與 `redacted`，有文字引用的檔案不會經另一筆二進位引用繞回原始位元組。終端回放遮蔽指令與顯示文字，保留原始 cast。證據包仍需 Phase 3 的格式及驗證器。
-- [ ] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
+  > **完成（2026-12-24，bundle 部分，修訂 S58）**：bundle 的兩層交付列套用與檔案格式相同的遮蔽（先手動替代，再引擎；文字 body 讀入）。v5 在 seal 前寫 `system:redacted`，`v5Blockers` 不再因手動替代退回 v4；v4 也套用遮蔽並把列列入 `transformedEventIds`。匯出計畫對 bundle 用同一個遮蔽算計數與證據摘要，worker 從主行程拿到插件的字面 denylist。遮蔽後的 body 放在列裡，不另附 `.redacted` 檔（S58 第 1 點）。
+- [x] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
   > **修訂註記（2026-12-06，修訂 S46 第 4 點）**：`replacements[].field` 是從 `data` 起算的 JSON Pointer；`bundle-verify.ts` 與 `tools/redlog-verify.py` 各自解析，共用向量含巢狀葉、陣列索引與要跳脫的鍵。
-- [ ] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
+  > **完成（2026-12-24）**：兩個 verifier 讀 seal 前一行的 `system:redacted`：被列名的列檢查連結、不重算雜湊、不驗簽章，每個宣告的葉要存在且 SHA-256 相符，`manifest.redacted.rows` 要等於列名的列數，並印出 `N rows redacted by policy <版本>; their content cannot be checked against the chain`。`test/evidence-vectors.test.ts` 多了 12 個共用向量（`/a~1b~0c/1/deep`、logged 列、刪掉遮蔽列、改計數、改雜湊、列名 stub、未知欄位等），兩個 verifier 結果相同。v1–v5 既有向量不變。
+- [x] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
   > **修訂註記（2026-12-06，修訂 S46）**：「遮蔽 N 個欄位」的 N 是葉的數目，等於 `replacements` 的筆數。展開的清單怎麼稱呼一個巢狀葉（例如由書籤轉成的標記的「當時的上一個指令」）還沒有定：S46 只定了檔案裡的寫法，沒有定畫面上的字。動工前依 `docs/UIUX-STANDARD.md` 提案。
   > **R3 進度**：[匯出遮蔽預覽](redaction-preview.md)記錄單欄設計。JSON、NDJSON 和時間軸的欄位總數、預設收合明細及個資選項已接上。HAR 也已在實際投影後計數，預覽與寫檔對照。依 Q35，匯出預覽已標示 loot 規則的涵蓋限制。附件預覽已標出無法遮蔽的截圖、錄影、二進位本文與 artifact，列出已勾選的數量，並可逐項取消。Bundle 的遮蔽欄位計數以及 manifest 的 `unredactable` 欄位仍隨第 5 版交付。
+  > **完成（2026-12-24，修訂 S58 第 6、7 點）**：bundle 的計畫走同一個遮蔽，匯出面顯示「自動遮蔽 N 個欄位」與明細；bundle 不顯示操作者個資開關。v5 manifest 的 `unredactable` 列出截圖、錄影、以位元組儲存的 body 與 artifact。
 - [ ] T055 刪除：`sanitize.ts`、`sanitized_events` 表、`/api/sanitize`、`redlog-cli sanitize`、`system:sanitized` 的寫入、`operator-pii.ts` 的獨立入口；`docs/redaction-design.md` 改寫為「寫入時偵測、交付時遮蔽」。
   > **Q32 裁定**：先遷移既有遮蔽結果，再退役舊入口。新版列與本文出口目前先讀既有的替代值。實測將現有表改名再用同名相容 view 時，舊版的 SQLite schema 更新會因嘗試替 view 建索引而失敗。保留現有表直到第 5 版切換，屆時在同一交易保留替代值、替代雜湊與稽核列關聯。
 - [ ] T056 突變檢查（FR-093），CI 步驟；正式產物不含突變分支的 gate。
