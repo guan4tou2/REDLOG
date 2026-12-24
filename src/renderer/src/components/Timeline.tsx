@@ -7,7 +7,6 @@ import { useTimelineDerived } from '../hooks/useTimelineDerived'
 import { Button } from './Button'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { flushSync } from 'react-dom'
-import { readSelectedEventId, writeSelectedEventId } from '../lib/selectedEvent'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -36,6 +35,7 @@ import { useTimelineLoadBack } from '../hooks/useTimelineLoadBack'
 import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
+import { useRememberedSelection } from '../hooks/useRememberedSelection'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
@@ -995,53 +995,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusChain])
 
-  // v0.6.91 S4: persist zoom, hidden lanes, and selected-event id so a
-  // Timeline reload lands the operator back where they were.
-
-  // v0.6.99 A: mode, hidden lanes and bands are per-project (the view store
-  // saves them). An operator who solo'd "shell" for triage on Project A
-  // shouldn't carry that into Project B's fresh open. Zoom right below stays
-  // global — it's a UI density preference, not project state.
-  // Set once the restore below has had its one attempt. Declared before the
-  // save effect, which reads it.
-  const initialFocusRestoreRef = useRef(false)
-  useEffect(() => {
-    try {
-      if (selectedEvent?.id) writeSelectedEventId(selectedEvent.id)
-      // Nothing is selected on mount, so clearing then erased the id the
-      // restore was about to read: clear only once the restore has run.
-      else if (initialFocusRestoreRef.current) writeSelectedEventId(null)
-    } catch { /* ignore */ }
-  }, [selectedEvent])
-  // On first successful load, if no explicit prop-driven focus is in play,
-  // restore the previously-selected event by id. Bail after one attempt so we
-  // don't fight the operator's later clicks.
-  useEffect(() => {
-    if (initialFocusRestoreRef.current) return
-    if (loading || events.length === 0) return
-    initialFocusRestoreRef.current = true
-    if (focusEventId || focusTs || selectedEvent) return
-    try {
-      const id = readSelectedEventId()
-      if (!id) return
-      const evt = eventsMapRef.current.get(id)
-      if (evt) { setSelectedEvent(evt); setDetailOpen(true) } else setRestoreFocusId(id)
-    } catch { /* ignore */ }
-  }, [loading, events, focusEventId, focusTs, selectedEvent])
-  // Back from another page, which may have changed the selected event: the
-  // Activity Reader writes the same id (Spec 069 FR-006). An explicit focus
-  // still wins, as it does on mount.
-  const wasActiveRef = useRef(active)
-  useEffect(() => {
-    const returning = active && !wasActiveRef.current
-    wasActiveRef.current = active
-    if (!returning || focusEventId || focusTs) return
-    const id = readSelectedEventId()
-    if (!id || id === selectedRef.current?.id) return
-    const evt = eventsMapRef.current.get(id)
-    if (evt) { setSelectedEvent(evt); setDetailOpen(true) } else setRestoreFocusId(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active])
+  // v0.6.91 S4: the selected event is remembered, and restored on the first
+  // load and on return from another page (Spec 069 FR-006).
+  useRememberedSelection({
+    selectedEvent, loading, events, focusEventId, focusTs, active, eventsMapRef, selectedRef,
+    reopen: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }, setRestoreFocusId
+  })
   // The vertical offsets of the lane stack and the card rail. A hidden box
   // reads 0 and drops what is written, so they are taken from scroll events
   // while it is on screen and written back on return (same place as the
