@@ -300,8 +300,19 @@ $script:_RedLogDeadUntil = [DateTime]::MinValue
 # report the close as a reset or an abort; Linux, and macOS at times, as a
 # response that ended early. A POST that ran out its timeout ends in
 # OperationAborted, which is neither.
+#
+# Linux and macOS can report our own deadline the same way: cancelling the
+# request aborts the socket, and the chain then holds a ConnectionAborted or a
+# ResponseEnded under the cancellation. A chain that holds the cancellation is
+# the deadline, so it is a wait and never a drop; without this a port that
+# never answers was asked again on every command, the stale port of #25.
 function _RedLogPeerDropped {
     param($Exception)
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.OperationCanceledException] -or $e -is [System.TimeoutException]) { return $false }
+        $e = $e.InnerException
+    }
     $e = $Exception
     while ($null -ne $e) {
         if ($e -is [System.Net.Sockets.SocketException] -and
@@ -459,7 +470,8 @@ function _RedLogSendEvent {
         # An HTTP status means RedLog answered; no response at all means it did not.
         $answered = $false
         try { $p = $_.Exception.PSObject.Properties['Response']; $answered = ($null -ne $p) -and ($null -ne $p.Value) } catch { }
-        $dropped = _RedLogPeerDropped $_.Exception
+        # A drop is seen before the 2 s deadline; at the deadline it is the wait.
+        $dropped = ($asked.ElapsedMilliseconds -lt 1900) -and (_RedLogPeerDropped $_.Exception)
         if ($answered -or $dropped -or $asked.ElapsedMilliseconds -lt $script:_RedLogSlowFailureMs) {
             $script:_RedLogDeadPort = ''
         } else {
