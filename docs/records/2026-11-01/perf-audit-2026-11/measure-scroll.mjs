@@ -33,6 +33,8 @@
 //             (nothing is driven), with the long tasks in that time. The
 //             audit phase runs inside it. This is the number for the cost of
 //             paging older rows in (#19, after PERF-19-TIMELINE-SCROLL §5.2).
+//             `publishes` counts the different texts the range status shows
+//             in that time: each publish of the rows changes its count.
 //
 // A frame is the time between two animation frames while the phase drives the
 // track once per frame. p95 and the count over 50 ms are what issue #19 reads.
@@ -147,8 +149,15 @@ async function drive(page, mode, frames) {
 
 // Runs in the page: records every frame and long task until stopped.
 const startRecorder = (page) => page.evaluate(() => {
-  const rec = { frames: [], longTasks: [], stop: false, t0: performance.now() }
+  const rec = { frames: [], longTasks: [], stop: false, t0: performance.now(), statuses: 0, lastStatus: '' }
   window.__perfLoading = rec
+  // Each publish of the rows changes the loaded count in the range status, so
+  // the number of different texts it shows is the number of publishes.
+  rec.mo = new MutationObserver(() => {
+    const t = document.querySelector('[data-testid="timeline-range-status"]')?.textContent ?? ''
+    if (/\d/.test(t) && t !== rec.lastStatus) { rec.lastStatus = t; rec.statuses++ }
+  })
+  rec.mo.observe(document.body, { subtree: true, childList: true, characterData: true })
   try {
     rec.po = new PerformanceObserver((l) => { for (const e of l.getEntries()) rec.longTasks.push(e.duration) })
     rec.po.observe({ type: 'longtask', buffered: false })
@@ -165,13 +174,15 @@ const stopRecorder = (page) => page.evaluate(() => {
   const rec = window.__perfLoading
   rec.stop = true
   rec.po?.disconnect()
+  rec.mo.disconnect()
   const s = [...rec.frames].sort((a, b) => a - b)
   const at = (p) => +s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(1)
   return {
     ms: Math.round(performance.now() - rec.t0), frames: s.length, p50: at(0.5), p95: at(0.95), p99: at(0.99), max: +s[s.length - 1].toFixed(1),
     over50ms: rec.frames.filter((f) => f > 50).length, over33ms: rec.frames.filter((f) => f > 33.4).length,
     longTasks: rec.longTasks.length, longTaskMs: Math.round(rec.longTasks.reduce((a, b) => a + b, 0)),
-    longTaskMaxMs: Math.round(Math.max(0, ...rec.longTasks))
+    longTaskMaxMs: Math.round(Math.max(0, ...rec.longTasks)),
+    publishes: rec.statuses
   }
 })
 
@@ -280,7 +291,7 @@ try {
   fs.writeFileSync(path.join(outDir, 'scroll.json'), JSON.stringify(out, null, 2))
   console.log(JSON.stringify({ summary: {
     loaded: out.loaded, zoom: out.zoomShown, clickToAllLoaded: out.clickToAllLoaded,
-    loading: { p50: out.loading.p50, p95: out.loading.p95, max: out.loading.max, over50ms: out.loading.over50ms, longTasks: out.loading.longTasks, longTaskMs: out.loading.longTaskMs },
+    loading: { p50: out.loading.p50, p95: out.loading.p95, max: out.loading.max, over50ms: out.loading.over50ms, longTasks: out.loading.longTasks, longTaskMs: out.loading.longTaskMs, publishes: out.loading.publishes },
     audit: { p95: out.audit.p95, over50ms: out.audit.over50ms },
     ...Object.fromEntries(Object.entries(out.settled).map(([k, v]) => [k, { p50: v.p50, p95: v.p95, max: v.max, over50ms: v.over50ms, dots: v.dots }]))
   } }))

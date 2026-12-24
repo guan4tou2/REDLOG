@@ -132,8 +132,8 @@ export function useTimelineLive(filter: MutableRefObject<EventFilter>, generatio
     }
   }, [filter, generation, rows, sorted])
   useEffect(() => { pause.current(!active) }, [active])
-  /** Publish the stored rows when the pacer allows. */
-  const schedule = useCallback(() => { pacer.current?.request() }, [])
+  /** Publish the stored rows when the pacer allows; `minGapMs` as the pacer's. */
+  const schedule = useCallback((minGapMs?: number) => { pacer.current?.request(minGapMs) }, [])
   /** Publish the stored rows now. */
   const flush = useCallback(() => { pacer.current?.flush() }, [])
   return { admit, schedule, flush }
