@@ -37,9 +37,10 @@ import { useTimelineRows } from '../hooks/useTimelineRows'
 import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { useLaneRows } from '../hooks/useLaneRows'
 import { useParsedQuery } from '../hooks/useParsedQuery'
-import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
+import { useTrackClusters } from '../hooks/useTrackClusters'
 import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/useTimelineSources'
 import { useTrackWheel } from '../hooks/useTrackWheel'
+import { useTrackJumps } from '../hooks/useTrackJumps'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -765,25 +766,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (stop) { stop.focus({ preventScroll: true }); restoreTrackFocus.current = false }
   }, [selectedEvent, tabStopKey, visibleIntervalMarks, selectedCluster, selectedIntervalMark])
 
-  // A cluster item (TimelineClusterPopover): select it, then zoom on the cluster's time span rather
-  // than a hardcoded 8x, so a 500-event burst in 1s and a 5-event burst in
-  // 30min both split into distinct dots. Aim for CLUSTER_PX * count pixels
-  // across the cluster's span at the new zoom.
-  const pickClusterEvent = (evt: RedLogEvent, evs: readonly RedLogEvent[]): void => {
-    setSelectedEvent(evt)
-    setCluster(null)
-    const spanMs = Math.max(1, evs[evs.length - 1].timestamp - evs[0].timestamp)
-    const spanRatio = spanMs / Math.max(1, timeSpan)
-    const neededTrackW = (evs.length + 1) * CLUSTER_PX / Math.max(spanRatio, 0.001)
-    const targetZoom = Math.max(zoom, Math.min(maxZoom, neededTrackW / baseTrackW))
-    if (Math.abs(targetZoom - zoom) > 0.01) {
-      pendingCenterTs.current = evt.timestamp
-      setZoom(targetZoom)
-    } else {
-      const sc = scrollRef.current
-      if (sc) sc.scrollLeft = Math.max(0, Math.min(toX(displayTs(evt)) - sc.clientWidth / 2, TRACK_W - sc.clientWidth))
-    }
-  }
 
 
   // v0.11.4 (AUDIT V5): the list follows the viewport.
@@ -934,19 +916,16 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     rowOf, axisH, laneH, updateView, pendingZoomAnchor, setZoom, maxZoomRef, MIN_ZOOM, hoveredEventRef
   })
 
-  // Helper: scroll the track so the given event is centred in the viewport.
-  // Used by the cause/effect chips (feature 1) and any other jump-to-event
-  // interaction; it uses `displayTs` so a marker with an override timestamp
-  // still lands under its rendered position instead of its wall-clock one.
-  const scrollToTs = useCallback((ts: number) => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollLeft = Math.max(0, Math.min(toX(ts) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-  }, [toX, TRACK_W])
-
-  const scrollToEvent = useCallback((evt: RedLogEvent) => {
-    scrollToTs(displayTs(evt))
-  }, [scrollToTs])
+  // Centre a time or an event on the track; open a cluster's item and zoom
+  // until its burst splits apart.
+  const { scrollToTs, scrollToEvent, zoomOntoCluster } = useTrackJumps(scrollRef, {
+    toX, trackW: TRACK_W, timeSpan, zoom, maxZoom, baseTrackW, pendingCenterTs, setZoom
+  })
+  const pickClusterEvent = (evt: RedLogEvent, evs: readonly RedLogEvent[]): void => {
+    setSelectedEvent(evt)
+    setCluster(null)
+    zoomOntoCluster(evt, evs)
+  }
 
   // A click selects and shows the bar; it never opens the body. A double-click
   // is two clicks, so the second (`detail` 2+) only keeps the selection and
