@@ -54,7 +54,7 @@ import {
 import { nextTrackOrder } from '../lib/timelineIntervals'
 import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN_LINE_PX, type IntervalMark } from '../lib/timelineIntervalLayout'
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
-import { mergeSortedRows } from '../lib/timelineMerge'
+import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
 import { QueryReadout } from './QueryReadout'
 import { parseQuery } from '../../../core/query/contract'
@@ -69,7 +69,7 @@ import { useContributeExport } from '../lib/exportScope'
 import {
   LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS, COUNT_BADGE,
   type PluginEventType, type DotShape, IO_MARK_COLOR,
-  displayTs, toLane, binarySearchInsert,
+  displayTs, toLane,
   axisLabel, ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
   subagentIndentPx, SESSION_BAND_LABEL_COLOR
 } from '../lib/timelineDomain'
@@ -374,13 +374,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     walk: (anchorId) => window.redlog.events.causalChain(anchorId),
     admit: (ids) => window.redlog.events.matchIds({ ids, filter: eventFilterRef.current, excludeHousekeeping: true }),
     has: (id) => eventsMapRef.current.has(id),
-    merge: (rows) => {
-      for (const event of rows) {
-        eventsMapRef.current.set(event.id, event)
-        binarySearchInsert(sortedRef.current, event)
-      }
-      setEvents([...sortedRef.current])
-    },
+    merge: (rows) => { rowBuffer.add(rows); setEvents(rowBuffer.rows()) },
     chunk: MATCH_CHUNK
   }))
   const { chain: focusChain, anchorId: focusAnchorId, meta: focusMeta } = useFocusChain(focusStore)
@@ -648,14 +642,11 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const laneScrollRef = useRef<HTMLDivElement>(null)
-  const eventsMapRef = useRef(new Map<string, RedLogEvent>())
-  // v0.6.95 P1-12: sorted-by-eventCompare array kept in lockstep with the map.
-  // Full re-sort of 100k events per flush was 1.7M comparisons; sorted-insert
-  // makes an in-order arrival O(1) (push-to-end) and a genuine out-of-order
-  // insert O(log n) find + O(n) shift. Kept as a ref (not state) because the
-  // memoized `events` still comes from setEvents — sortedRef is just the
-  // storage backing that setEvents call.
-  const sortedRef = useRef<RedLogEvent[]>([])
+  // The loaded rows, by id and sorted (lib/timelineRowBuffer.ts). The two
+  // refs are the buffer's; the page and live hooks below update them.
+  const [rowBuffer] = useState(createRowBuffer)
+  const eventsMapRef = rowBuffer.byId
+  const sortedRef = rowBuffer.sorted
   const { didPan, handleMouseDown } = useTimelinePan(scrollRef, () => setCluster(null))
   const didScrollToNow = useRef(false)
   const placeOnReady = useRef(false)
@@ -796,9 +787,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // `created_at` so a late row with an older wall-clock could not be skipped;
   // a keyset never skips a row past its cursor, and a row that lands inside
   // the drawn range arrives on the live channel below.
-  const mergeRows = (rows: RedLogEvent[]): void => {
-    sortedRef.current = mergeSortedRows(sortedRef.current, eventsMapRef.current, rows)
-  }
   // The first page after a reset is published at once: the panel would
   // otherwise show "no events" for the frame between the spinner and the rows.
   const publishNowRef = useRef(true)
@@ -820,8 +808,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
 
   const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale } = useTimelinePages(eventFilterRef, filterKey, generationRef, {
     reset: gen => {
-      eventsMapRef.current = new Map()
-      sortedRef.current = []
+      rowBuffer.reset()
       publishNowRef.current = true
       setEvents([])
       setLiveError(null)
@@ -832,10 +819,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     // reaches the left edge on every layout) renders as often as the pacer
     // allows, not once per page.
     rows: rows => {
-      mergeRows(rows)
+      rowBuffer.add(rows)
       if (!publishNowRef.current) { publishLive.schedule(); return }
       publishNowRef.current = false
-      setEvents([...sortedRef.current])
+      setEvents(rowBuffer.rows())
     },
     ready: gen => {
       // The new scroller starts at the left edge: place it again, by the usual
@@ -1748,9 +1735,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       setSelectedEvent(fetched)
       setDetailOpen(true)
       if (!admitted.includes(fetched.id)) { setOutsideFilter(true); return }
-      eventsMapRef.current.set(fetched.id, fetched)
-      binarySearchInsert(sortedRef.current, fetched)
-      setEvents([...sortedRef.current])
+      rowBuffer.add([fetched])
+      setEvents(rowBuffer.rows())
       requestAnimationFrame(() => scrollToEvent(fetched))
     } catch (err) {
       toast(t('timeline.referenceFailed'), {
