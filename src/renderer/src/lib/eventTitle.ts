@@ -10,6 +10,7 @@ import { firstStringArg } from './timelineDomain'
 import { formatBytes } from '../components/HttpDetail'
 import { safeDisplay } from './evidenceText'
 import type { RedLogEvent } from '../../../core/db/events'
+import { tmuxName, tmuxPaneOf } from './tmuxPane'
 
 /** The IP policy's verdict, in the words the IP card already uses. */
 const IP_VERDICT_KEY: Record<string, string> = {
@@ -127,7 +128,8 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'capture_stopped' || d.subtype === 'capture_resumed') {
         // `redlog stop` / `redlog start` in one terminal (shell hooks): name
         // the terminal, since it is not the global pause.
-        const terminal = typeof d.terminalId === 'string' && d.terminalId
+        const tmux = tmuxPaneOf(d)
+        const terminal = tmux ? tmuxName(tmux) : typeof d.terminalId === 'string' && d.terminalId
           ? d.terminalId : [d.shell, d.pid].filter((v) => v != null && v !== '').join(' ')
         return t(d.subtype === 'capture_stopped' ? 'eventTitle.terminalCaptureStopped' : 'eventTitle.terminalCaptureResumed', { terminal: terminal || '?' })
       }
