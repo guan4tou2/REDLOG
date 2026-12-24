@@ -24,7 +24,7 @@ function readStored(storageKey: string, min: number): number | null {
   } catch { return null }
 }
 
-interface PanelSize {
+export interface PanelSize {
   /** Chosen size in px, or null while the CSS default applies. */
   px: number | null
   /** Pass the mousedown from the drag handle, with the panel's current size. */
