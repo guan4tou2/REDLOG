@@ -22,7 +22,9 @@ import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
 import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
-import { BrokenChainBanner, FocusChainBadge, StripAlert } from './timeline/TimelineStatusStrips'
+import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
+import { TimelineMoreItems } from './timeline/TimelineMoreItems'
+import { TimelineQueryStrip } from './timeline/TimelineQueryStrip'
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
 import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
@@ -30,6 +32,8 @@ import { FollowBadge } from './timeline/TimelineClock'
 import { TimelineEventInspector } from './timeline/TimelineEventInspector'
 import { TimelineDetailBar } from './timeline/TimelineDetailBar'
 import { useTimelineKeys } from '../hooks/useTimelineKeys'
+import { useTimelineLoadBack } from '../hooks/useTimelineLoadBack'
+import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { Rows3 } from 'lucide-react'
 import { Kbd } from './Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
@@ -37,14 +41,14 @@ import { formatTime } from '../lib/time'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { computeMaxZoom, buildClusters, filterVisibleClusters, clusterBadgeSize, SINGLE_DOT_PX, MARK_HIT_PX, type TimelineCluster } from '../lib/timelineGeometry'
+import { computeMaxZoom, buildClusters, filterVisibleClusters, SINGLE_DOT_PX, type TimelineCluster } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
 import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
-import { TimelineMarker } from './timeline/TimelineMarker'
+import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -59,7 +63,6 @@ import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import { QueryReadout } from './QueryReadout'
 import { parseQuery } from '../../../core/query/contract'
 import {
   isMarkerAmendment,
@@ -69,10 +72,9 @@ import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
-  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF, LANE_COLORS,
-  type PluginEventType, type DotShape,
-  displayTs, toLane,
-  ioMark, dotShape, shapeTitle, ioTitle, exitHintTitle,
+  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF,
+  type PluginEventType,
+  displayTs, dotShape,
   subagentIndentPx
 } from '../lib/timelineDomain'
 import { eventTitle } from '../lib/eventTitle'
@@ -926,25 +928,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { matchStore.sync(queryKey, parsedQuery, rawEvents) }, [queryKey, rawEvents])
 
-  // How many matches lie past the drawn range, counted from the page cursor
-  // with the same predicates, and the nearest of them to load back to.
-  const [earlier, setEarlier] = useState<
-    { state: 'none' } | { state: 'pending' } | { state: 'ok'; count: number; nearestId: string | null } | { state: 'failed' }
-  >({ state: 'none' })
-  const [earlierRetry, setEarlierRetry] = useState(0)
-  useEffect(() => {
-    if (!parsedQuery || !hasMore || !pageCursor) { setEarlier({ state: 'none' }); return }
-    let stale = false
-    setEarlier({ state: 'pending' })
-    const req = { parsed: parsedQuery, filter: eventFilterRef.current, cursor: pageCursor, excludeHousekeeping: true }
-    Promise.all([window.redlog.events.count(req), window.redlog.events.runQuery({ ...req, limit: 1 })])
-      .then(([count, nearest]) => {
-        if (!stale) setEarlier({ state: 'ok', count, nearestId: nearest.items[0]?.id ?? null })
-      })
-      .catch(() => { if (!stale) setEarlier({ state: 'failed' }) })
-    return () => { stale = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey, hasMore, pageCursor, earlierRetry])
+  // How many matches lie past the drawn range, and the nearest to load back to.
+  const { earlier, retryEarlier } = useEarlierMatches(parsedQuery, queryKey, hasMore, pageCursor, eventFilterRef)
 
   // Kept across flushes only while there is an answer to map; otherwise they
   // follow an empty array and cost nothing.
@@ -1593,79 +1578,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     }
   }, [scrollToEvent, t])
 
-  // Spec 038 (research R6): reach an admitted event older than the drawn
-  // range by paging back to it, 1,000 rows a request, keeping the one
-  // contiguous range the axis and minimap assume. It checks admission first,
-  // so an event the filter excludes is said to be excluded instead of paged
-  // for; it shows how far it has come, and Esc stops it, keeping what loaded.
-  const [loadBack, setLoadBack] = useState<
-    { state: 'loading'; loaded: number } | { state: 'cancelled' } | { state: 'failed'; eventId: string } | null
-  >(null)
-  const loadBackCancelRef = useRef(false)
-  // `quiet`: a remembered selection may be stale (filtered out, deleted); that is
-  // not worth a banner the operator never asked for.
-  const loadBackTo = useCallback(async (eventId: string, quiet = false): Promise<void> => {
-    const select = (evt: RedLogEvent): void => {
-      setSelectedEvent(evt)
-      setDetailOpen(true)
-      requestAnimationFrame(() => scrollToEvent(evt))
-    }
-    const known = eventsMapRef.current.get(eventId)
-    if (known) { select(known); return }
-    const gen = generationRef.current
-    const filter = eventFilterRef.current
-    loadBackCancelRef.current = false
-    setLoadBack({ state: 'loading', loaded: 0 })
-    let loaded = 0
-    // The pages go to the pacer. However this ends — found, stopped, failed —
-    // what loaded is drawn now: the selection is placed on the drawn range,
-    // and a stop or a failure says it kept what it loaded.
-    const drawLoaded = (): void => { if (loaded > 0 && gen === generationRef.current) publishLive.flush() }
-    try {
-      const admitted = await window.redlog.events.matchIds({ ids: [eventId], filter, excludeHousekeeping: true })
-      if (!admitted.includes(eventId)) { setLoadBack(null); if (!quiet) setOutsideFilter(true); return }
-      while (!eventsMapRef.current.has(eventId) && pageCursorRef.current) {
-        if (loadBackCancelRef.current) { drawLoaded(); return }
-        const from = pageCursorRef.current
-        const page = await window.redlog.events.queryPage({ ...filter, excludeHousekeeping: true, limit: 1000, cursor: from })
-        if (loadBackCancelRef.current) { drawLoaded(); return }
-        if (gen !== generationRef.current) { setLoadBack(null); return }
-        // Another page landed first; ask again from where the range now ends.
-        if (!acceptPage(page, gen, from)) continue
-        loaded += page.items.length
-        setLoadBack({ state: 'loading', loaded })
-        if (!page.hasMore) break
-      }
-      setLoadBack(null)
-      drawLoaded()
-      const evt = eventsMapRef.current.get(eventId)
-      if (evt) select(evt)
-    } catch {
-      drawLoaded()
-      if (!loadBackCancelRef.current && gen === generationRef.current) setLoadBack(quiet ? null : { state: 'failed', eventId })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scrollToEvent, acceptPage])
-
-  useEffect(() => {
-    if (loadBack?.state !== 'loading') return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.stopImmediatePropagation()
-      loadBackCancelRef.current = true
-      setLoadBack({ state: 'cancelled' })
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [loadBack?.state])
-  // Going to another page stops a load-back the way Escape does: its pages
-  // would land under a hidden panel and its last step selects an event, which
-  // is the one thing the page now shown may be choosing itself.
-  useEffect(() => {
-    if (active || loadBack?.state !== 'loading') return
-    loadBackCancelRef.current = true
-    setLoadBack({ state: 'cancelled' })
-  }, [active, loadBack?.state])
+  // Spec 038 (research R6): reach an admitted event older than the drawn range.
+  const { loadBack, setLoadBack, loadBackTo } = useTimelineLoadBack(active, {
+    eventsMapRef, generationRef, eventFilterRef, pageCursorRef, acceptPage, publishLive,
+    setOutsideFilter, scrollToEvent,
+    select: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
   // The cluster popover is placed from the lanes' box, which is 0x0 under
   // `hidden`: it is closed rather than kept for a return that would draw it
   // at the wrong place.
@@ -1759,46 +1677,18 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         />
       }
       moreItems={
-        <>
-          <button
-            role="menuitemcheckbox"
-            aria-checked={collapseAgentTurns}
-            onClick={() => setCollapseAgentTurns((v) => !v)}
-            title={collapseAgentTurns
-              ? t('timeline.collapseAgent.hidden', { count: hiddenAgentTurnCount })
-              : t('timeline.collapseAgent.hint')}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-          >
-            <span>{t('timeline.collapseAgent.label')}</span>
-            <span className={collapseAgentTurns ? 'text-lime-300' : 'text-redlog-text-faint'}>{collapseAgentTurns ? '✓' : ''}</span>
-          </button>
-          {(timeMap.gaps.length > 0 || compressGaps) && (
-            <button
-              role="menuitemcheckbox"
-              aria-checked={compressGaps}
-              onClick={() => {
-                const el = scrollRef.current
-                if (el) pendingCenterTs.current = fromX(el.scrollLeft + el.clientWidth / 2)
-                setCompressGaps((v) => !v)
-              }}
-              title={t('timeline.compressGaps.hint')}
-              className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-            >
-              <span>{t('timeline.compressGaps.label')}{compressGaps && timeMap.gaps.length > 0 ? ` (${timeMap.gaps.length})` : ''}</span>
-              <span className={compressGaps ? 'text-cyan-300' : 'text-redlog-text-faint'}>{compressGaps ? '✓' : ''}</span>
-            </button>
-          )}
-          <div className="border-t border-redlog-border/50 my-0.5" />
-          <button
-            role="menuitemcheckbox"
-            aria-checked={sessionDividers}
-            onClick={() => setSessionDividers((v) => !v)}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-xs font-mono text-redlog-text hover:bg-white/5"
-          >
-            <span>⋮ {t('timeline.boundaries.toggle')}</span>
-            <span className={sessionDividers ? 'text-redlog-cyan' : 'text-redlog-text-faint'}>{sessionDividers ? '✓' : ''}</span>
-          </button>
-        </>
+        <TimelineMoreItems
+          collapseAgentTurns={collapseAgentTurns} onToggleAgentTurns={() => setCollapseAgentTurns((v) => !v)}
+          hiddenAgentTurnCount={hiddenAgentTurnCount}
+          gapCount={timeMap.gaps.length} compressGaps={compressGaps}
+          onToggleCompressGaps={() => {
+            const el = scrollRef.current
+            if (el) pendingCenterTs.current = fromX(el.scrollLeft + el.clientWidth / 2)
+            setCompressGaps((v) => !v)
+          }}
+          sessionDividers={sessionDividers} onToggleSessionDividers={() => setSessionDividers((v) => !v)}
+          t={t}
+        />
       }
     />
   )
@@ -1867,77 +1757,25 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       {/* Spec 038: what the panel could not do, said where the operator is
           looking. A failed read is never shown as fewer rows (FR-010), and a
           row the filter excludes is never shown as if it matched (FR-004). */}
-      {((loadError && rawEvents.length > 0) || liveError || outsideFilter || parseOutcome || loadBack) && (
-        <div className="px-4 py-1 border-b border-redlog-border/80 flex flex-col gap-0.5 text-xs shrink-0">
-          {/* The filter box (spec 038 US3): how the input was read, whether it
-              is still being checked, whether the check failed, and how many
-              matches lie past what is drawn. */}
-          <QueryReadout outcome={parseOutcome} testId="timeline-query" unparsableTitle={t('timeline.queryUnparsable')} />
-          {parsedQuery && boxState === 'matching' && (
-            <span data-testid="timeline-query-matching" role="status" className="text-redlog-text-faint">{t('timeline.matching')}</span>
-          )}
-          {parsedQuery && boxState === 'failed' && (
-            <StripAlert testId="timeline-query-failed" message={t('timeline.queryFailed')} t={t}
-              onRetry={matchStore.retry} />
-          )}
-          {parsedQuery && boxState === 'matched' && (
-            <span data-testid="timeline-match-count" className="sr-only" aria-live="polite">
-              {t('timeline.matchCount', { count: matchedIds?.size ?? 0 })}
-            </span>
-          )}
-          {parsedQuery && (boxLit?.hiddenByCollapse ?? 0) > 0 && (
-            <span className="text-redlog-text-faint">{t('timeline.hiddenByCollapse', { count: boxLit?.hiddenByCollapse ?? 0 })}</span>
-          )}
-          {parsedQuery && earlier.state === 'ok' && earlier.count > 0 && earlier.nearestId && !loadBack && (
-            <button
-              data-testid="timeline-earlier-matches"
-              onClick={() => { if (earlier.nearestId) void loadBackTo(earlier.nearestId) }}
-              className="self-start text-cyan-300 underline decoration-dotted hover:text-cyan-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-400/70 rounded"
-            >{t('timeline.earlierMatches', { count: earlier.count })}</button>
-          )}
-          {parsedQuery && earlier.state === 'failed' && (
-            <StripAlert testId="timeline-earlier-failed" message={t('timeline.earlierFailed')} t={t}
-              onRetry={() => setEarlierRetry((n) => n + 1)} />
-          )}
-          {loadBack?.state === 'loading' && (
-            <span data-testid="timeline-loadback-progress" role="status" className="text-redlog-text-dim">
-              {t('timeline.loadingBack', { count: loadBack.loaded })}
-            </span>
-          )}
-          {loadBack?.state === 'cancelled' && (
-            <span data-testid="timeline-loadback-cancelled" role="status" className="text-redlog-text-dim flex items-center gap-2">
-              {t('timeline.loadBackCancelled')}
-              <button onClick={() => setLoadBack(null)} aria-label={t('common.cancel')} className="text-redlog-text-faint hover:text-redlog-text leading-none">×</button>
-            </span>
-          )}
-          {loadBack?.state === 'failed' && (
-            <StripAlert testId="timeline-loadback-failed" message={t('timeline.loadBackFailed')} t={t}
-              onRetry={() => { const id = loadBack.eventId; setLoadBack(null); void loadBackTo(id) }} />
-          )}
-          {loadError && rawEvents.length > 0 && (
-            <StripAlert testId="timeline-page-failed" message={t('timeline.pageFailed')} t={t} onRetry={loadMore} />
-          )}
-          {liveError && (
-            <StripAlert testId="timeline-live-failed" tone="warn" message={t('timeline.liveAdmissionFailed')} t={t}
-              onRetry={() => {
-                const batch = liveError.ids
-                setLiveError(null)
-                if (batch.length > 0) void admitLiveRef.current(batch).catch(() => {})
-                else loadFirstPage()
-              }} />
-          )}
-          {outsideFilter && (
-            <div role="status" data-testid="timeline-outside-filter" className="text-redlog-text-dim flex items-center gap-2">
-              <span>{t('timeline.outsideFilter')}</span>
-              <button
-                onClick={() => setOutsideFilter(false)}
-                aria-label={t('common.cancel')}
-                className="text-redlog-text-faint hover:text-redlog-text leading-none"
-              >×</button>
-            </div>
-          )}
-        </div>
-      )}
+      <TimelineQueryStrip
+        parseOutcome={parseOutcome} queried={!!parsedQuery} boxState={boxState} matchCount={matchedIds?.size ?? 0}
+        hiddenByCollapse={boxLit?.hiddenByCollapse ?? 0} earlier={earlier} loadBack={loadBack}
+        pageFailed={!!loadError && rawEvents.length > 0} liveFailed={!!liveError} outsideFilter={outsideFilter}
+        onRetryQuery={matchStore.retry}
+        onLoadEarlier={() => { if (earlier.state === 'ok' && earlier.nearestId) void loadBackTo(earlier.nearestId) }}
+        onRetryEarlier={retryEarlier}
+        onDismissLoadBack={() => setLoadBack(null)}
+        onRetryLoadBack={(id) => { setLoadBack(null); void loadBackTo(id) }}
+        onRetryPage={loadMore}
+        onRetryLive={() => {
+          const batch = liveError?.ids ?? []
+          setLiveError(null)
+          if (batch.length > 0) void admitLiveRef.current(batch).catch(() => {})
+          else loadFirstPage()
+        }}
+        onDismissOutside={() => setOutsideFilter(false)}
+        t={t}
+      />
 
       <TimelineMinimap
         trackStamps={trackStamps} timeStart={timeStart} timeEnd={timeEnd} hasMore={hasMore} projectEnds={projectEnds}
@@ -2088,100 +1926,16 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                 />
                 {/* Event markers — single dot, or a counted cluster when dense.
                     Windowed to the viewport plus a screen either side (v0.11.1). */}
-                {visibleClusters.map((c) => {
-                  const single = c.events.length === 1
-                  const evt = c.events[0]
-                  const sel = single && selectedEvent?.id === evt.id
-                  // v0.11.4: severity / scope raise the base size and change
-                  // the shape. Clusters keep their own sizing — the popup
-                  // lists members individually, so per-event emphasis there
-                  // would fight the count glyph.
-                  const marks = single ? dotShape(evt, foldById.get(evt.id)?.effective.severity) : { shape: 'circle' as DotShape, scale: 1 }
-                  // The mark's size comes from the clustering (c.w), which
-                  // merged whatever a count badge would have covered. A badge
-                  // is as tall as it always was and widens for digits.
-                  const dot = single ? c.w : clusterBadgeSize(c.events.length)
-                  // 27, not 24: the dot is a button, and 24 CSS px renders at
-                  // 21.6 device px under `body { zoom: 0.9 }`. The visual dot
-                  // keeps its own size (`dot`); this is only the transparent
-                  // hit area around it, so a small dot is still easy to click.
-                  // Beside a count badge its width (c.hitW) stops halfway to
-                  // the neighbour, so the two share the space between them.
-                  // Two lone dots may still overlap: the later (or the
-                  // selected, z 10) wins, as before.
-                  const hit = Math.max(MARK_HIT_PX, dot + 8)
-                  // v0.6.89.5: filter dimming. Focus-chain and filter query
-                  // are mutually exclusive (enforced by the effects above), so
-                  // at most one branch fires. A cluster is "active" (not
-                  // dimmed) if ANY event in it is in the active set.
-                  let dimmed = false
-                  if (focusChain) {
-                    dimmed = !c.events.some((e) => focusChain.has(e.id))
-                  } else if (filterMatches) {
-                    // The shared filter never reaches here: rows it excludes
-                    // are not loaded. Only the filter box dims.
-                    dimmed = !c.events.some((e) => filterMatches.has(e.id))
-                  }
-                  // FR-018: a dimmed dot says so to assistive technology too,
-                  // not only by its opacity.
-                  const notMatching = dimmed && !!filterMatches && !focusChain
-                  // In-chain event also gets a slim ring in the anchor's lane
-                  // colour so operators can see the chain trail at a glance.
-                  const anchorEvt = focusAnchorId ? eventsMapRef.current.get(focusAnchorId) : null
-                  const inChain = focusChain && c.events.some((e) => focusChain.has(e.id))
-                  const chainRingColor = anchorEvt
-                    ? LANE_COLORS[toLane(anchorEvt.agentType, anchorEvt.data?.subtype as string | undefined, pluginTypes)]
-                    : LANE_COLORS[c.lane]
-                  // Badge overlay — only for single-event clusters (multi-dot
-                  // clusters are already crowded; the operator can click into
-                  // them and see badges in the popover row).
-                  const badges = single ? badgesById.get(evt.id) : undefined
-                  const badgeTitle = badges && badges.length
-                    ? '\n' + badges.map((b) => `${b.icon} ${b.reasonKey ? t(b.reasonKey) : b.reason ?? ''}`).join('\n')
-                    : ''
-                  // v0.7.7 U2: nudge subagent (Task-tool) events right by a
-                  // few pixels so a burst of parallel subagent turns visibly
-                  // hangs off its parent main-thread turn rather than
-                  // clobbering it. Only applies to single-event dots
-                  // (clusters already visually distinct via count label).
-                  const indent = c.dx
-                  // v0.11.6 (AUDIT V9): a real button, not a div.
-                  //
-                  // These were plain divs with a click handler — no role, no
-                  // label, unreachable by keyboard and invisible to a screen
-                  // reader. The ↑/↓ walk only engaged after a mouse click had
-                  // already selected something, so a keyboard-only operator
-                  // could not reach the track at all.
-                  //
-                  // Roving tabindex: only the selected dot (or the first one,
-                  // when nothing is selected) is a tab stop, so Tab moves past
-                  // the track in one press rather than through every visible
-                  // node, and ↑/↓ walks from there — the same model the
-                  // existing keyboard handler already implements.
-                  const isTabStop = timelineMode === 'standard' ? c.key === tabStopKey
-                    : single && (sel || (!selectedEvent && c === visibleClusters[0]))
-                  // Every dot is the same grey and its shape is severity, so
-                  // its type is said in words: on hover (title) and to the
-                  // keyboard (accessible name). A cluster names each type it
-                  // holds.
-                  const typeName = [...new Set(c.events.map((e) => laneLabels[toLane(e.agentType, e.data?.subtype as string | undefined, pluginTypes)]))].join('、')
-                  return (
-                    <TimelineMarker
-                      key={c.key} c={c} single={single} selected={sel} tabStop={isTabStop} dimmed={dimmed}
-                      label={`${single
-                        ? `${formatTime(evt.timestamp, { seconds: true })} ${typeName} · ${titleOf(evt)}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}`
-                        : `${t('timeline.events', { count: c.events.length })} · ${typeName}`}${single && deliveryExcludedIds.has(evt.id) ? ` · ${t('timeline.doNotExportActive')}` : ''}${notMatching ? ` · ${t('timeline.notMatching')}` : ''}`}
-                      title={single
-                        ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
-                        : `${c.events.length} ${t('timeline.title')} · ${formatTime(c.events[0].timestamp, { seconds: true })} · ${typeName}`}
-                      hit={hit} dot={dot} marks={marks} indent={indent} inChain={!!inChain} chainRingColor={chainRingColor}
-                      excluded={single && deliveryExcludedIds.has(evt.id)} badge={single ? badges?.[0]?.icon : undefined}
-                      hoveredRef={hoveredEventRef} didPan={didPan}
-                      onOpenCluster={() => setCluster({ x: c.x, y: c.y, events: c.events })}
-                      onPick={pickEvent} onOpen={openEventBody}
-                    />
-                  )
-                })}
+                <TimelineMarkers
+                  clusters={visibleClusters} selectedId={selectedEvent?.id ?? null} standard={timelineMode === 'standard'}
+                  tabStopKey={tabStopKey} foldById={foldById} badgesById={badgesById} focusChain={focusChain ?? null}
+                  filterMatches={filterMatches}
+                  focusAnchor={focusAnchorId ? eventsMapRef.current.get(focusAnchorId) ?? null : null}
+                  pluginTypes={pluginTypes} laneLabels={laneLabels} excludedIds={deliveryExcludedIds}
+                  titleOf={titleOf} amendSuffix={amendSuffix} hoveredRef={hoveredEventRef} didPan={didPan}
+                  onOpenCluster={(c) => setCluster({ x: c.x, y: c.y, events: c.events })}
+                  onPick={pickEvent} onOpen={openEventBody} t={t}
+                />
                 {/* Spec 078: interactive command intervals on terminal rows. */}
                 {timelineMode === 'standard' && (
                   <TimelineCommandTracks

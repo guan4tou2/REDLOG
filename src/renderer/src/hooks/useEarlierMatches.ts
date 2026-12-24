@@ -1,0 +1,35 @@
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react'
+import type { EventFilter } from '../../../core/db/events'
+import type { EarlierMatches } from '../components/timeline/TimelineQueryStrip'
+
+type ParsedQuery = Parameters<Window['redlog']['events']['count']>[0]['parsed']
+
+/** Spec 038 US3: how many matches of the filter box lie past the drawn range,
+ *  counted from the page cursor with the same predicates, and the nearest of
+ *  them to load back to. Nothing is asked while every row is loaded. */
+export function useEarlierMatches(
+  parsedQuery: ParsedQuery | null,
+  queryKey: string | null,
+  hasMore: boolean,
+  pageCursor: string | null,
+  eventFilterRef: MutableRefObject<EventFilter>
+): { earlier: EarlierMatches; retryEarlier: () => void } {
+  const [earlier, setEarlier] = useState<EarlierMatches>({ state: 'none' })
+  const [earlierRetry, setEarlierRetry] = useState(0)
+  useEffect(() => {
+    if (!parsedQuery || !hasMore || !pageCursor) { setEarlier({ state: 'none' }); return }
+    let stale = false
+    setEarlier({ state: 'pending' })
+    const req = { parsed: parsedQuery, filter: eventFilterRef.current, cursor: pageCursor, excludeHousekeeping: true }
+    Promise.all([window.redlog.events.count(req), window.redlog.events.runQuery({ ...req, limit: 1 })])
+      .then(([count, nearest]) => {
+        if (!stale) setEarlier({ state: 'ok', count, nearestId: nearest.items[0]?.id ?? null })
+      })
+      .catch(() => { if (!stale) setEarlier({ state: 'failed' }) })
+    return () => { stale = true }
+    // The parsed query is read for the key it was parsed from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey, hasMore, pageCursor, earlierRetry])
+  const retryEarlier = useCallback(() => setEarlierRetry((n) => n + 1), [])
+  return { earlier, retryEarlier }
+}

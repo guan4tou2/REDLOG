@@ -56,8 +56,17 @@ const NO_OUTPUT_CEILING_MS = 300
  *  Before #856 both cost what a recorded command costs (175 on this Mac,
  *  2026-12-01); without the relay they read 40 and 43, which is the two POSTs
  *  that are still attempted. About twice that, so it catches the relay coming
- *  back and not the run-to-run spread. */
-const NOT_RECORDING_CEILING_MS = 90
+ *  back and not the run-to-run spread.
+ *
+ *  bash has its own line (#25). Its adapter skips the relay on the same
+ *  identity check, but the bash 3.2 that macOS ships has no EPOCHREALTIME, so
+ *  each of the two events also starts a `date` for its timestamp: 117 against
+ *  a recorded command's 360 on this Mac, 2026-12-24, under load. Still well
+ *  below a relayed command, so it catches the relay coming back. */
+type Kind = 'zsh' | 'bash'
+const NOT_RECORDING_CEILING_MS: Record<Kind, number> = { zsh: 90, bash: 180 }
+const KINDS: Kind[] = ['zsh', 'bash']
+const NOT_RECORDING_STATES = ['RedLog not running', 'no project open'] as const
 
 const median = (xs: number[]): number => {
   const s = [...xs].sort((a, b) => a - b)
@@ -76,10 +85,11 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
   const token = 'latency-token'
   const bare = new Map<string, Cell>()
   const adapted = new Map<string, Cell>()
-  const notRecording = new Map([
-    ['RedLog not running', [] as number[]],
-    ['no project open', [] as number[]]
-  ])
+  // Per shell, the no-output command in three states beside its bare shell:
+  // recording, and the two with nothing to record into. zsh's bare and
+  // recording rows are the `no output` shape's own.
+  const noOutput = new Map(KINDS.map((kind) => [kind, new Map<string, number[]>(
+    ['bare', 'recording', ...NOT_RECORDING_STATES].map((state) => [state, [] as number[]]))]))
   const reports: ZshReport[] = []
 
   const timings = (report: ZshReport): { cold: number; steady: number[] } => {
@@ -129,13 +139,29 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
           map.set(shape.name, cell)
         }
         if (shape.name === 'no output') {
-          for (const [state, port] of [['RedLog not running', closed.port], ['no project open', noProject.port]] as const) {
-            const report = await runZsh(target!, {
-              ...common, rc: `source ${hooksDir}/shell-zsh-hook.zsh`,
-              redlog: { port, token, identity: null }
-            })
-            reports.push(report)
-            notRecording.get(state)!.push(...timings(report).steady)
+          const zsh = noOutput.get('zsh')!
+          zsh.get('bare')!.push(...timings(b).steady)
+          zsh.get('recording')!.push(...timings(a).steady)
+          const bash = noOutput.get('bash')!
+          const bashRc = `source ${hooksDir}/shell-bash-hook.sh`
+          const bb = await runZsh(target!, { ...common, shellKind: 'bash', rc: '' })
+          const ba = await runZsh(target!, {
+            ...common, shellKind: 'bash', rc: bashRc,
+            redlog: { port: collector.port, token, identity: { engagementId: 'latency', operatorId: 'operator' } }
+          })
+          reports.push(bb, ba)
+          bash.get('bare')!.push(...timings(bb).steady)
+          bash.get('recording')!.push(...timings(ba).steady)
+          for (const kind of KINDS) {
+            for (const [state, port] of [['RedLog not running', closed.port], ['no project open', noProject.port]] as const) {
+              const report = await runZsh(target!, {
+                ...common,
+                ...(kind === 'bash' ? { shellKind: 'bash' as const, rc: bashRc } : { rc: `source ${hooksDir}/shell-zsh-hook.zsh` }),
+                redlog: { port, token, identity: null }
+              })
+              reports.push(report)
+              noOutput.get(kind)!.get(state)!.push(...timings(report).steady)
+            }
           }
         }
       }
@@ -154,7 +180,9 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
     for (const shape of SHAPES) {
       const ends = collector.events.filter((e) =>
         e.data.subtype === 'command_end' && e.data.command === shape.command).length
-      expect(ends, `${shape.command}: command_end events`).toBe((shape.steady + 1) * ROUNDS)
+      // bash records the no-output command too, in its own recording run.
+      const runs = shape.name === 'no output' ? 2 : 1
+      expect(ends, `${shape.command}: command_end events`).toBe((shape.steady + 1) * ROUNDS * runs)
     }
   })
 
@@ -174,19 +202,24 @@ describeShell(`what the recorder adds to a command (${target?.label ?? 'no zsh r
         `${fmt(median(b.cold))}     ${fmt(median(a.cold))}`
       )
     }
-    const noOutputBare = median(bare.get('no output')!.steady)
-    const notRecordingAdded = [...notRecording].map(([state, steady]) =>
-      [state, steady.length, median(steady), median(steady) - noOutputBare] as const
-    )
     rows.push('', 'no output state                  n    bare med  state med   +med')
-    for (const [state, n, stateMed, added] of notRecordingAdded) {
-      rows.push(`${state.padEnd(30)} ${String(n).padStart(4)} ${fmt(noOutputBare)}  ${fmt(stateMed)}  ${fmt(added)}`)
+    const notRecordingAdded: [string, number, number][] = []
+    for (const kind of KINDS) {
+      const states = noOutput.get(kind)!
+      const bareMed = median(states.get('bare')!)
+      for (const state of ['recording', ...NOT_RECORDING_STATES]) {
+        const steady = states.get(state)!
+        const added = median(steady) - bareMed
+        const label = `${kind}: ${state}`
+        if (state !== 'recording') notRecordingAdded.push([label, added, NOT_RECORDING_CEILING_MS[kind]])
+        rows.push(`${label.padEnd(30)} ${String(steady.length).padStart(4)} ${fmt(bareMed)}  ${fmt(median(steady))}  ${fmt(added)}`)
+      }
     }
     // eslint-disable-next-line no-console
     console.log('\n' + rows.join('\n') + '\n')
     expect(noOutputAdded, 'a command that prints nothing').toBeLessThan(NO_OUTPUT_CEILING_MS)
-    for (const [state, , , added] of notRecordingAdded) {
-      expect(added, state).toBeLessThan(NOT_RECORDING_CEILING_MS)
+    for (const [label, added, ceiling] of notRecordingAdded) {
+      expect(added, label).toBeLessThan(ceiling)
     }
   })
 })

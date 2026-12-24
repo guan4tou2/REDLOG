@@ -43,6 +43,7 @@ import { settingsTarget } from '../lib/navigation'
 import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
 import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
+import { WslNetworkNotice, type WslNetworkMode } from './WslNetworkNotice'
 
 const TerminalView = lazy(() => import('./TerminalView'))
 
@@ -83,6 +84,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   const waitingSince = useRef<number | null>(null)
   const [preflight, setPreflight] = useState<RuntimePreflight | null>(null)
   const [wsl, setWsl] = useState<WslDistro | null>(null)
+  const [wslNetwork, setWslNetwork] = useState<WslNetworkMode | null>(null)
   const [recording, setRecording] = useState<RecordTarget | null>(null)
   // Which shell the host flow last resolved to. Starts null (= the detected
   // shell preflight named) and follows the picker inside the flow; the entry
@@ -152,6 +154,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     window.redlog.wsl.listDistros()
       .then((ds) => setWsl(ds.find((d) => d.isDefault) ?? ds[0] ?? null))
       .catch(() => setWsl(null))
+    // #101: the same network reminder Settings shows, at the moment the
+    // operator connects WSL. A failed read is "unknown" and shows nothing.
+    void Promise.resolve(window.redlog.wsl.getNetworkMode?.())
+      .then((mode) => setWslNetwork(mode ?? null))
+      .catch(() => setWslNetwork(null))
   }, [preflight?.platform])
 
   // A failed read must never be shown as "nothing has been recorded". That is
@@ -392,6 +399,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                         </Button>
                       )}
                     </div>
+                    {recording?.kind === 'wsl' && <WslNetworkNotice mode={wslNetwork} />}
                     {recording && !preparingFor('commands') && <RecordTerminalFlow key={recording.kind === 'host' ? 'host' : recording.label} target={recording} onPrepare={() => openPreparation('commands')}
                       onSelectedLabel={recording.kind === 'host' ? setHostShellLabel : undefined} />}
                   </div>

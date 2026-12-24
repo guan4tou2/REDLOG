@@ -24,13 +24,13 @@ const distro = {
   hookStatus: { bash: 'not-installed', zsh: 'no-shell' }
 }
 
-function install(platform: string): void {
+function install(platform: string, networkMode = 'mirrored'): void {
   const fallback = (): unknown => new Proxy({}, { get: (_t, prop: string) => (prop.startsWith('on') ? () => () => {} : async () => null) })
   const known: Record<string, unknown> = {
     platform,
     config: { get: async () => structuredClone(CONFIG), patch: async () => ({ ok: true, config: structuredClone(CONFIG) }) },
     hooks: { detect: vi.fn(async () => [hook('shell-powershell', 'PowerShell adapter'), hook('shell-wsl', 'WSL Bash adapter')]) },
-    wsl: { listDistros: async () => [distro], getNetworkMode: async () => 'mirrored' },
+    wsl: { listDistros: async () => [distro], getNetworkMode: async () => networkMode },
     events: { onNewBatch: () => () => {} }
   }
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy(known, { get: (t, prop: string) => (prop in t ? t[prop] : fallback()) })
@@ -61,4 +61,13 @@ it('off Windows the WSL adapter row is still listed and there is no distro list'
   await openHooksPage()
   expect(await screen.findByText('WSL Bash adapter')).toBeTruthy()
   expect(screen.queryByText(en['settings.wsl.title'])).toBeNull()
+})
+
+// #101: the distro list and first run draw the same reminder (WslNetworkNotice).
+it('in NAT mode the distro list keeps its network reminder', async () => {
+  install('win32', 'nat')
+  await openHooksPage()
+  const notice = await screen.findByTestId('wsl-network-notice')
+  expect(notice.textContent).toContain(en['settings.wsl.networkNat'])
+  expect(notice.textContent).toContain(en['settings.wsl.natFix'])
 })
