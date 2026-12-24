@@ -5,6 +5,12 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The HUD costs less while the address is exposed (#37).** The recording
+  bar, the exposed bar and the alarm frame now blink on one clock, so an
+  exposed HUD draws no more frames than a recording one. On Windows 11 the
+  GPU process went from 1.3–2.5% of a core to 0.6% while exposed, and the
+  HUD's own process from 1.0–1.8% to 0.4–0.5%. The alarm's cycle is 1.1 s,
+  where it was 0.9 s.
 - **Filtering the Timeline no longer holds up recording (#23).** With text in
   the Timeline's filter box while events arrived, RedLog stopped responding
   for seconds at a time and events sent by shell hooks timed out. Measured on
