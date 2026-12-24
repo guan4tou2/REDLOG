@@ -30,7 +30,8 @@ Two kinds of token are accepted:
 
 Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
 `control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
-which. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
+which. `seed` belongs to the e2e fixture route, which exists only in a build
+with test hooks on and is not listed here. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
 before the route reads its body. An `append` route takes a source credential
 only for the kinds its class may write (the kind registry's `writers`; a
 plugin's own `emits`), and `POST /api/http-verify` only from the HTTP proxy's.
@@ -457,7 +458,6 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/health` | none | Health |
 | GET | `/api/whoami` | append | Identity |
 | POST | `/api/events` | append | Events |
-| POST | `/api/events/seed` | seed | Events (test builds only) |
 | GET | `/api/events` | read | Events |
 | GET | `/api/events/search` | read | Events |
 | GET | `/api/events/count` | read | Events |

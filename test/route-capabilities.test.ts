@@ -142,22 +142,30 @@ describeDB('route capabilities (Spec 071 T040)', () => {
       seen.add(id)
       expect(rule.capability === 'public' || CAPABILITIES.includes(rule.capability), id).toBe(true)
     }
-    // The dispatcher handles exactly the declared routes: it switches on the
-    // matched rule, so a handler cannot exist without a row in the table.
-    const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8')
-    expect(source).not.toMatch(/route === '\/api/)
-    expect(source).not.toMatch(/route\.match\(/)
-    expect(source).not.toMatch(/(route|pathname)\.(startsWith|endsWith|includes)\(/)
-    expect(source).not.toMatch(/case '\/api/)
+    // The dispatch conditions are the same set as the table, spelled the way
+    // test/api-entry-contract.test.ts reads them: a path literal after
+    // `route ===`, or a `route.match(/…/)` whose regex is the row's pattern.
+    const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8').replace(/\r\n/g, '\n')
+    const literal = [...source.matchAll(/\broute === '([^']+)'[^\n]*?req\.method === '([A-Z]+)'/g)].map((m) => `${m[2]} ${m[1]}`)
+    const regex = [...source.matchAll(/\broute\.match\(\/(.+?)\/\)\n\s*if \(\w+ && req\.method === '([A-Z]+)'\)/g)].map((m) => `${m[2]} ${m[1]}`)
+    expect(literal.length).toBe((source.match(/\broute === /g) ?? []).length)
+    expect(regex.length).toBe((source.match(/\broute\.match\(/g) ?? []).length)
+    expect(source).not.toMatch(/\b(route|pathname)\.(startsWith|endsWith|includes|indexOf)\(|switch \(route\)|case '\/api/)
     expect(source).not.toMatch(/(url\.pathname|req\.url) ===/)
-    const dispatched = new Set([...source.matchAll(/rule\.id === '([A-Z]+ \/api[^']*)'/g)].map((m) => m[1]))
-    expect([...dispatched].sort()).toEqual([...seen].sort())
+    const asSource = (p: string): string => p.includes(':')
+      ? `^${p.split('/').map((seg) => (seg === ':sha' ? '([a-f0-9]{64})' : seg === ':id' ? '([^/]+)' : seg)).join('\\/')}$`
+      : p
+    expect([...new Set([...literal, ...regex])].sort()).toEqual([...seen].map((id) => {
+      const [m, p] = id.split(' ')
+      return `${m} ${asSource(p)}`
+    }).sort())
     // The reference's summary lists the same routes with the same capability.
     const doc = fs.readFileSync(path.join(ROOT, 'docs/api-reference.md'), 'utf8')
     const summary = doc.slice(doc.indexOf('## Endpoint Summary'))
     const rows = [...summary.matchAll(/^\| (GET|POST) \| `([^`]+)` \| ([a-z]+) \|/gm)]
       .map((m) => `${m[1]} ${m[2].replace('<sha>', ':sha')} ${m[3]}`)
-    expect(rows.sort()).toEqual(rules.map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
+    // The test-only seed route is not documented.
+    expect(rows.sort()).toEqual(rules.filter((r) => !('testOnly' in r)).map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
   })
 
   it('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {

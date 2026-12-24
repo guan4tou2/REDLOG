@@ -206,8 +206,8 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
 
 // ---------------------------------------------------------------------------
 // Capabilities (Spec 071 FR-070). Every route names the one capability it
-// needs; the dispatcher below handles a request only through the row it
-// matched here, so a handler cannot exist without one.
+// needs. A request that matches no row is a 404 before any handler runs, so a
+// handler reached is one whose row was matched and authorized.
 
 /** FR-070's closed set. */
 export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
@@ -227,8 +227,9 @@ interface RouteRule {
   readonly testOnly?: true
 }
 
-/** The table. `docs/api-reference.md` §"Endpoint Summary" lists the same rows
- *  (test/route-capabilities.test.ts holds the two together).
+/** The table. The dispatch conditions in handleRequest and
+ *  `docs/api-reference.md` §"Endpoint Summary" list the same rows
+ *  (test/route-capabilities.test.ts holds the three together).
  *
  *  `whoami` and the proxy's capture check are `append`: FR-070 lets every
  *  source ask who it is, and the HTTP proxy report its capture checks, and a
@@ -267,11 +268,10 @@ export const ROUTES = [
   { method: 'GET', path: '/api/anchors/:id/ots', capability: 'read' }
 ] as const satisfies readonly RouteRule[]
 
-type RouteId = `${(typeof ROUTES)[number]['method']} ${(typeof ROUTES)[number]['path']}`
-interface MatchedRoute { rule: RouteRule & { id: RouteId }; params: string[] }
+interface MatchedRoute { rule: RouteRule }
 
-const ROUTE_MATCHERS: ReadonlyArray<{ rule: RouteRule & { id: RouteId }; pattern: RegExp }> = ROUTES.map((r) => ({
-  rule: { ...r, id: `${r.method} ${r.path}` as RouteId },
+const ROUTE_MATCHERS: ReadonlyArray<{ rule: RouteRule; pattern: RegExp }> = ROUTES.map((r) => ({
+  rule: r,
   pattern: new RegExp(`^${r.path.split('/').map((seg) =>
     seg === ':sha' ? '([a-f0-9]{64})' : seg === ':id' ? '([^/]+)' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`)
 }))
@@ -282,8 +282,7 @@ const ROUTE_MATCHERS: ReadonlyArray<{ rule: RouteRule & { id: RouteId }; pattern
 function matchRoute(method: string | undefined, pathname: string): MatchedRoute | null {
   for (const { rule, pattern } of ROUTE_MATCHERS) {
     if (rule.method !== method || (rule.testOnly && !testHooksEnabled)) continue
-    const m = pattern.exec(pathname)
-    if (m) return { rule, params: m.slice(1) }
+    if (pattern.test(pathname)) return { rule }
   }
   return null
 }
@@ -497,8 +496,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return
   }
 
-  const matched = matchRoute(req.method, route)
-  if (matched?.rule.id === 'GET /api/health') {
+  if (route === '/api/health' && req.method === 'GET') {
     json(res, 200, { ok: true, version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev', projectOpen })
     return
   }
@@ -508,6 +506,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return
   }
 
+  const matched = matchRoute(req.method, route)
   const principal = authenticate(req)
   if (!principal) {
     json(res, 401, { error: 'Unauthorized. Set Authorization: Bearer <token>' })
@@ -522,14 +521,16 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       json(res, 404, { error: `Unknown route: ${req.method} ${route}` })
       return
     }
-    const { rule } = matched
-    const refusal = authorize(rule, principal)
+    // Every handler below is reached only through the row matched here: the
+    // dispatch conditions and ROUTES are the same set, held together by
+    // test/route-capabilities.test.ts and test/api-entry-contract.test.ts.
+    const refusal = authorize(matched.rule, principal)
     if (refusal) {
       json(res, 403, refusal)
       return
     }
 
-    if (rule.id === 'GET /api/whoami') {
+    if (route === '/api/whoami' && req.method === 'GET') {
       if (principal.kind === 'operator') {
         json(res, 200, { operator: publicOperator(principal.operator), engagementId })
         return
@@ -555,8 +556,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // the door stood open.
     // The seed route is declared only while test hooks are on, and needs the
     // `seed` capability, which only the operator's token holds then.
-    const e2eSeed = rule.id === 'POST /api/events/seed'
-    if (rule.id === 'POST /api/events' || e2eSeed) {
+    const e2eSeed = testHooksEnabled && route === '/api/events/seed' && req.method === 'POST'
+    if ((route === '/api/events' || e2eSeed) && req.method === 'POST') {
       const pinnedEngagement = req.headers['x-redlog-engagement']
       if (pinnedEngagement != null && pinnedEngagement !== engagementId) {
         json(res, 409, { error: 'engagement changed; session capture refused' })
@@ -703,7 +704,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       json(res, 201, writtenRow(principal, result.event))
       return
     }
-    if (rule.id === 'GET /api/events') {
+    if (route === '/api/events' && req.method === 'GET') {
       const agentType = url.searchParams.get('agent_type') || undefined
       const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.events.fallback, API_LIMITS.events.max)
       const since = parseTimeParam(url.searchParams.get('since'), 'since')
@@ -719,7 +720,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/events/search') {
+    if (route === '/api/events/search' && req.method === 'GET') {
       const q = url.searchParams.get('q') || ''
       const limitParam = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.search.fallback, API_LIMITS.search.max)
       if (!limitParam.ok) { json(res, 400, { error: limitParam.error }); return }
@@ -780,12 +781,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/events/count') {
+    if (route === '/api/events/count' && req.method === 'GET') {
       json(res, 200, { count: getEventCount() })
       return
     }
 
-    if (rule.id === 'GET /api/export/har') {
+    if (route === '/api/export/har' && req.method === 'GET') {
       if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit', 'scope_basis'], { target: 'target_id', scopeBasis: 'scope_basis' })) return
       const scopeBasisP = parseScopeBasis(url.searchParams.get('scope_basis'))
       if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
@@ -852,8 +853,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/http-body/:sha') {
-      const sha256 = matched.params[0]
+    const bodyMatch = route.match(/^\/api\/http-body\/([a-f0-9]{64})$/)
+    if (bodyMatch && req.method === 'GET') {
+      const sha256 = bodyMatch[1]
       const file = `${sha256}.body`
       const encoding = url.searchParams.get('encoding') || 'text'
       if (encoding !== 'text' && encoding !== 'base64') { json(res, 400, { error: 'encoding must be text or base64' }); return }
@@ -898,7 +900,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'POST /api/marker') {
+    if (route === '/api/marker' && req.method === 'POST') {
       const body = await readJsonObject(req, res, 'marker', ['title', 'notes', 'target_id', 'targetId'], { target: 'target_id', note: 'notes' })
       if (!body) return
       const event = ingest({ agentType: 'marker', data: {
@@ -913,7 +915,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // A file the operator named in a `redlog attach` command (ruling 91): typing
     // the command is the pick, so there is no dialog. The row is written under
     // the legacy-api entrance, as every row this door writes is.
-    if (rule.id === 'POST /api/artifact') {
+    if (route === '/api/artifact' && req.method === 'POST') {
       const body = await readJsonObject(req, res, 'artifact', ['path', 'terminal_id'])
       if (!body) return
       const filePath = body.path
@@ -946,7 +948,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'POST /api/loot/scan') {
+    if (route === '/api/loot/scan' && req.method === 'POST') {
       const body = await readJsonObject(req, res, 'loot scan', ['text', 'targetId', 'source'], { target: 'targetId', target_id: 'targetId' })
       if (!body) return
       if (!lootDetectorRef) {
@@ -967,7 +969,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // A capture check from the mitmproxy addon. It is a report about the
     // proxy path, not engagement traffic, so it is validated and handed on
     // and never ingested.
-    if (rule.id === 'POST /api/http-verify') {
+    if (route === '/api/http-verify' && req.method === 'POST') {
       const body = await readJsonObject(req, res, 'capture check', ['scheme', 'nonce', 'user_agent', 'rejected'], { userAgent: 'user_agent' })
       if (!body) return
       const report = parseVerifyReport(body)
@@ -981,7 +983,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'POST /api/screenshot') {
+    if (route === '/api/screenshot' && req.method === 'POST') {
       if (!screenshotAgentRef) {
         json(res, 503, { error: 'Screenshot agent not available' })
         return
@@ -997,7 +999,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/status') {
+    if (route === '/api/status' && req.method === 'GET') {
       json(res, 200, {
         ip: alertRuntimeRef?.ipStatus() || null,
         eventCount: getEventCount(),
@@ -1008,12 +1010,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/capture') {
+    if (route === '/api/capture' && req.method === 'GET') {
       json(res, 200, getCaptureHealth())
       return
     }
 
-    if (rule.id === 'GET /api/config') {
+    if (route === '/api/config' && req.method === 'GET') {
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
@@ -1027,7 +1029,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/scope') {
+    if (route === '/api/scope' && req.method === 'GET') {
       json(res, 200, {
         configured: !!alertRuntimeRef,
         targets: configLoaderRef?.getTargets() || [],
@@ -1040,12 +1042,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/recording') {
+    if (route === '/api/recording' && req.method === 'GET') {
       json(res, 200, { recording: !eventBus.paused })
       return
     }
 
-    if (rule.id === 'POST /api/recording') {
+    if (route === '/api/recording' && req.method === 'POST') {
       // An explicit action or nothing changes: any body used to flip recording,
       // so a malformed post from a broken integration paused capture.
       const body = await readJsonObject(req, res, 'recording change', ['action'])
@@ -1061,7 +1063,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/operators') {
+    if (route === '/api/operators' && req.method === 'GET') {
       json(res, 200, { operators: listOperators().map(publicOperator) })
       return
     }
@@ -1071,7 +1073,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // command_end event id, we find the matching session_start (same
     // terminalId) to get its castPath, then slice the .cast from the
     // preceding command_start to command_end.
-    if (rule.id === 'POST /api/terminal/replay') {
+    if (route === '/api/terminal/replay' && req.method === 'POST') {
       const requestEngagement = engagementId
       const body = await readJsonObject(req, res, 'replay', ['eventId'], { event_id: 'eventId' })
       if (!body) return
@@ -1149,27 +1151,27 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/chain') {
+    if (route === '/api/chain' && req.method === 'GET') {
       const last = listAnchors(1)[0] ?? null
       json(res, 200, { length: getChainLength(), lastAnchor: last })
       return
     }
 
-    if (rule.id === 'GET /api/anchors') {
+    if (route === '/api/anchors' && req.method === 'GET') {
       const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.anchors.fallback, API_LIMITS.anchors.max)
       if (!limit.ok) { json(res, 400, { error: limit.error }); return }
       json(res, 200, { anchors: listAnchors(limit.value) })
       return
     }
 
-    if (rule.id === 'POST /api/anchors') {
+    if (route === '/api/anchors' && req.method === 'POST') {
       const anchor = await withEntrance(LEGACY_API, () => anchorNow())
       if (anchor && 'skipped' in anchor) { json(res, 409, { skipped: anchor.skipped }); return }
       json(res, anchor ? 201 : 400, { anchor })
       return
     }
 
-    if (rule.id === 'POST /api/export/bundle') {
+    if (route === '/api/export/bundle' && req.method === 'POST') {
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
       const body = await readJsonObject(req, res, 'export', ['scope_basis'], { scopeBasis: 'scope_basis' }, true)
       if (!body) return
@@ -1200,7 +1202,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/clock') {
+    if (route === '/api/clock' && req.method === 'GET') {
       json(res, 200, {
         ntpOffsetMs: getNtpOffsetMs(),
         lastQueryAt: getLastNtpQuery(),
@@ -1209,7 +1211,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'GET /api/anchors/verify') {
+    if (route === '/api/anchors/verify' && req.method === 'GET') {
       const full = url.searchParams.get('full') === '1'
       // v0.6.95 P0-4a: full walk goes through the async, chunked variant so
       // the main loop keeps servicing other HTTP requests while it runs.
@@ -1217,22 +1219,23 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    if (rule.id === 'POST /api/anchors/upgrade-all') {
+    if (route === '/api/anchors/upgrade-all' && req.method === 'POST') {
       const result = await withEntrance(LEGACY_API, () => upgradeAllPending())
       json(res, 200, result)
       return
     }
 
-    if (rule.id === 'POST /api/anchors/:id/upgrade') {
-      const anchorId = decodeURIComponent(matched.params[0])
-      const result = await withEntrance(LEGACY_API, () => upgradeAnchor(anchorId))
+    const upgradeMatch = route.match(/^\/api\/anchors\/([^/]+)\/upgrade$/)
+    if (upgradeMatch && req.method === 'POST') {
+      const result = await withEntrance(LEGACY_API, () => upgradeAnchor(decodeURIComponent(upgradeMatch[1])))
       if (result && 'skipped' in result) { json(res, 200, { skipped: result.skipped }); return }
       json(res, result ? 200 : 404, { anchor: result })
       return
     }
 
-    if (rule.id === 'GET /api/anchors/:id/ots') {
-      const anchor = getAnchorById(decodeURIComponent(matched.params[0]))
+    const otsMatch = route.match(/^\/api\/anchors\/([^/]+)\/ots$/)
+    if (otsMatch && req.method === 'GET') {
+      const anchor = getAnchorById(decodeURIComponent(otsMatch[1]))
       if (!anchor) { json(res, 404, { error: 'Anchor not found' }); return }
       const calendarFilter = url.searchParams.get('calendar')
       const receipt = anchor.calendarReceipts.find((r) =>
