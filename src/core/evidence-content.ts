@@ -5,6 +5,8 @@ import { getReadonlyDB } from './db/index'
 import { withVerifiedBody, withVerifiedSavedFile, savedFileRefs, withInlineBase64, ContentAccessError, type ByteSource } from './body-source'
 import type { BodyRef } from './http-body-store'
 import { findInSavedText, MAX_RESUME_BACK } from './content-find'
+import { kindTagOf } from './kinds/tag'
+import { parseScanOutput, SCAN_PREVIEW_MAX_READ, type ScanPreview } from './scan-preview'
 import { ESCAPE_DECODED_BODY_FIELDS, mergedOutput } from './content-contract'
 import type { ContentField, ContentDescriptor, ContentRef, ContentReadRequest, ContentFindRequest, ContentWindow, ContentFindResult, ContentResult } from './content-contract'
 const FIELDS: Array<{
@@ -294,4 +296,23 @@ export function resolveContentAnchor(anchor: import('./content-contract').Conten
   if(!verified.ok)return verified
   if(verified.value.sha256!==anchor.sha256)return {ok:false,status:'changed',message:'Evidence fragment digest does not match'}
   return access(anchor.ref,source=>({text:new TextDecoder('utf-8',{fatal:true}).decode(source.read(anchor.start,anchor.end-anchor.start)),offset:anchor.start}))
+}
+
+/** A fact preview of an attached Nmap, ffuf or nuclei output file (#176), read
+ *  from the verified saved copy. Null when the file is not one of those. The
+ *  preview is derived for display and never stored. */
+export function previewSavedScan(projectId: string, eventId: string): ContentResult<ScanPreview | null> {
+  return result(() => {
+    const o = owner(projectId, eventId)
+    if (kindTagOf(o.agent_type, { subtype: o.subtype }) !== 'file_transfer:artifact_added')
+      throw new ContentAccessError('unsupported', 'Only an attached file has a scan preview')
+    return withSource(o, FIELDS.find(field => field.field === 'artifact')!, source => {
+      if (source.format === 'binary') return null
+      const n = Math.min(source.bytes, SCAN_PREVIEW_MAX_READ), decoder = new TextDecoder('utf-8')
+      let text = ''
+      for (let off = 0; off < n; off += SCAN) text += decoder.decode(source.read(off, Math.min(SCAN, n - off)), { stream: true })
+      if (n === source.bytes) text += decoder.decode()
+      return parseScanOutput(text, n, source.bytes)
+    })
+  })
 }

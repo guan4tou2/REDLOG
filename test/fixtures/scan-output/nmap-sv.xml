@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.993 scan initiated Thu Dec 24 10:00:00 2026 as: nmap -sV -oA scans/web 192.0.2.10 192.0.2.11 192.0.2.12 -->
+<nmaprun scanner="nmap" args="nmap -sV -oA scans/web 192.0.2.10 192.0.2.11 192.0.2.12" start="1798106400" startstr="Thu Dec 24 10:00:00 2026" version="7.993" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1,3-4,6-7,9,13"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<hosthint><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<address addr="02:00:5E:10:00:01" addrtype="mac"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<host starttime="1798106401" endtime="1798106430"><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.0.2.10" addrtype="ipv4"/>
+<address addr="02:00:5E:10:00:01" addrtype="mac"/>
+<hostnames>
+<hostname name="web01.example.test" type="PTR"/>
+</hostnames>
+<ports><extraports state="closed" count="997">
+<extrareasons reason="reset" count="997" proto="tcp" ports="1,3-4,6-7,9,13"/>
+</extraports>
+<port protocol="tcp" portid="22"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="ssh" product="OpenSSH" version="9.6p1 Ubuntu 3ubuntu13.5" extrainfo="Ubuntu Linux; protocol 2.0" ostype="Linux" method="probed" conf="10"><cpe>cpe:/a:openbsd:openssh:9.6p1</cpe><cpe>cpe:/o:linux:linux_kernel</cpe></service></port>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" product="nginx" version="1.24.0" extrainfo="Ubuntu" method="probed" conf="10"><cpe>cpe:/a:igor_sysoev:nginx:1.24.0</cpe></service><script id="http-title" output="Example &amp; Co"><elem key="title">Example &amp; Co</elem></script></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" product="nginx" version="1.24.0" tunnel="ssl" method="probed" conf="10"/></port>
+</ports>
+<times srtt="412" rttvar="120" to="100000"/>
+</host>
+<host starttime="1798106401" endtime="1798106430"><status state="up" reason="echo-reply" reason_ttl="63"/>
+<address addr="192.0.2.11" addrtype="ipv4"/>
+<hostnames>
+<hostname name="db.example.test" type="user"/>
+<hostname name="db01.example.test" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="5432"><state state="filtered" reason="no-response" reason_ttl="0"/><service name="postgresql" method="table" conf="3"/></port>
+<port protocol="udp" portid="161"><state state="open|filtered" reason="no-response" reason_ttl="0"/><service name="snmp" method="table" conf="3"/></port>
+</ports>
+</host>
+<host><status state="down" reason="no-response" reason_ttl="0"/>
+<address addr="192.0.2.12" addrtype="ipv4"/>
+<hostnames>
+</hostnames>
+</host>
+<runstats><finished time="1798106430" timestr="Thu Dec 24 10:00:30 2026" summary="Nmap done at Thu Dec 24 10:00:30 2026; 3 IP addresses (2 hosts up) scanned in 30.12 seconds" elapsed="30.12" exit="success"/><hosts up="2" down="1" total="3"/>
+</runstats>
+</nmaprun>

@@ -294,6 +294,8 @@ export interface RedLogAPI {
     list: (req: { projectId: string; eventId: string }) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentDescriptor[]>>
     read: (req: import('../core/content-contract').ContentReadRequest) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentWindow>>
     find: (req: import('../core/content-contract').ContentFindRequest) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentFindResult>>
+    /** #176: fact preview of an attached Nmap, ffuf or nuclei file; null when it is none of those. */
+    scanPreview: (req: { projectId: string; eventId: string }) => Promise<import('../core/content-contract').ContentResult<import('../core/scan-preview').ScanArtifactPreview | null>>
   }
   events: {
     commandEvidence: () => Promise<{ builtin: boolean; external: boolean }>
