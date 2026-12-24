@@ -225,7 +225,7 @@
 #### B. 完整性 gate（US3）
 
 - **FR-010** TypeScript 寫入者：071 的行程內入口與 `insertEvent` 的種類參數型別為 `KindId`（由登記表 `as const` 導出的字串聯集）。以 `string` 傳入種類的呼叫數為 ratchet，基準為 Phase 1 量得的值，只能下降，最終為 0。推導器（pivot、cleanup、憑證、alert）回傳的 subtype 型別必須是登記表中該族 subtype 的子集。
-  > **Superseded（2026-12-25，修訂 P1）**：pivot 不再是寫入 `pivot:*` 的推導器。`detectPivot` 在 delivery 改用新的讀法之前仍被 `delivery/state.ts` 呼叫，但它的回傳值不再寫入任何列，不受這一條約束。
+  > **Superseded（2026-12-25，修訂 P1）**：pivot 不再是寫入 `pivot:*` 的推導器。`detectPivot` 曾在 delivery 改用新的讀法之前被 `delivery/state.ts` 呼叫，但它的回傳值不再寫入任何列，不受這一條約束；之後 `delivery/state.ts` 改用 `tunnelsInCommand`，`pivot-detector.ts` 已刪除（Spec 077 FR-022 第 4 項的修訂）。
 - **FR-011** 非 TypeScript 寫入者：`test/kinds/writers-registered.test.ts` 以各語言的寫入樣式掃描 `hooks/**`、`plugins/**`（樣式清單見 plan D2），並列舉兩個 AI adapter 的 `subtypeFor` 對其型別的全部輸入的輸出。每一個找到的種類都必須已登記，或由該外掛 manifest 的 `emits` 宣告。
 - **FR-012** 反向：每一個 `active` 種類至少有一個寫入者（FR-010 的型別引用或 FR-011 的掃描結果）。找不到時，該項必須改為 `legacy` 並寫明理由；`legacy` 種類若又出現寫入者，測試也失敗（要求改回 `active`）。
 - **FR-013** 每一個 `active` 與 `legacy` 種類都有標題、閱讀器、泳道與 `labelKey`。renderer 的 `TITLES: Record<TitleId, …>` 與 `READERS: Record<ReaderId, …>` 以型別保證完整；`test/kinds/examples.ts` 以 `satisfies Record<KindId, …>` 為每個種類提供範例列，供 US2 的測試使用。

@@ -11,7 +11,9 @@
 //             and `-o LocalForward|RemoteForward|DynamicForward`; `-f` and
 //             `-o ForkAfterAuthentication=yes` put it in the background
 //   chisel    `server` and `client <server> <remote>...` (`R:` is reverse)
-//   ligolo-ng `agent -connect|-bind`, `proxy` with one of its own options
+//   ligolo-ng `agent -connect|-bind`, `proxy` with one of its own options;
+//             `ligolo` and `ligolo-ng` are read as the agent, and need
+//             `-connect` or `-bind`
 //   socat     two TCP addresses, at least one a listener, or two connects
 //   sshuttle  `-r <host> <subnet>...`; `-D` puts it in the background
 // Refused, so nothing is claimed for the line: anything `recordedCommands`
@@ -68,7 +70,7 @@ export function tunnelsInCommand(command: unknown, shell: unknown): TunnelFact[]
  *  (`sshuttle` and the ligolo-ng names included), so a line without any of
  *  them opens no tunnel. A coarse filter for a reader that cannot afford to
  *  parse every command line. */
-export const TUNNEL_PROGRAM_WORDS = ['ssh', 'chisel', 'socat', 'agent', 'proxy'] as const
+export const TUNNEL_PROGRAM_WORDS = ['ssh', 'chisel', 'socat', 'agent', 'proxy', 'ligolo'] as const
 
 /** One simple command's tunnels; null when it is a tunnel tool used in a way
  *  this reader does not know, which refuses the whole line. */
@@ -79,6 +81,9 @@ function readCommand(words: string[]): TunnelFact[] | null {
   if (program === 'socat') return socat(words)
   if (program === 'sshuttle') return sshuttle(words)
   if (/^(?:ligolo(?:-ng)?[-_])?agent$/.test(program)) return ligoloAgent(words, program !== 'agent')
+  // The bare names are ligolo's own, so a use this reader does not know
+  // refuses the line, as `ligolo-agent` does.
+  if (program === 'ligolo' || program === 'ligolo-ng') return ligoloAgent(words, true)
   if (/^(?:ligolo(?:-ng)?[-_])?proxy$/.test(program)) return ligoloProxy(words, program !== 'proxy')
   return []
 }

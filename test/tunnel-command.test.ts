@@ -155,7 +155,36 @@ describe('ligolo-ng', () => {
       expect(tunnelsInCommand('proxy -v', shell)).toEqual([])
       expect(tunnelsInCommand('ligolo-agent -version', shell)).toEqual([])
     })
+
+    it(`reads ligolo and ligolo-ng as the agent, with its own -connect or -bind (${shell})`, () => {
+      expect(pick(tunnelsInCommand('ligolo -connect 10.9.9.9:11601', shell))).toEqual([
+        { tool: 'ligolo-ng', kind: 'agent', listen: null, target: null, via: '10.9.9.9:11601', background: false }
+      ])
+      const program = shell === 'powershell' ? 'C:\\Tools\\ligolo-ng.exe' : './ligolo-ng'
+      expect(pick(tunnelsInCommand(`${program} -connect 192.0.2.10:11601 -ignore-cert`, shell))).toEqual([
+        { tool: 'ligolo-ng', kind: 'agent', listen: null, target: null, via: '192.0.2.10:11601', background: false }
+      ])
+      expect(tunnelsInCommand('ligolo-ng -bind 0.0.0.0:4444', shell)[0]).toMatchObject({ kind: 'agent', listen: '0.0.0.0:4444', via: null })
+    })
+
+    it(`claims nothing for ligolo or ligolo-ng without -connect or -bind, or with an option it does not know (${shell})`, () => {
+      for (const line of [
+        'ligolo', 'ligolo-ng', 'ligolo -version', 'ligolo-ng -selfcert', 'ligolo -connect',
+        'ligolo -mystery -connect 10.9.9.9:11601', 'ligolo -connect 10.9.9.9:11601 extra',
+        // The line is refused whole: the ssh forward beside it is not claimed either.
+        'ligolo-ng -selfcert ; ssh -N -L 8080:10.0.0.5:80 jump'
+      ]) expect(tunnelsInCommand(line, shell), line).toEqual([])
+    })
   }
+
+  it('reads a ligolo line by its recorded shell', () => {
+    expect(tunnelsInCommand('ligolo -connect $HOST:11601', 'zsh')).toEqual([])
+    expect(tunnelsInCommand('ligolo -connect $HOST:11601', 'powershell')).toEqual([])
+    expect(tunnelsInCommand("ligolo -connect '10.9.9.9:11601'", 'powershell')[0]).toMatchObject({ via: '10.9.9.9:11601' })
+    // A POSIX `&` backgrounds it; PowerShell's `&` is refused.
+    expect(tunnelsInCommand('ligolo -connect 10.9.9.9:11601 &', 'bash')[0]).toMatchObject({ via: '10.9.9.9:11601', background: true })
+    expect(tunnelsInCommand('ligolo -connect 10.9.9.9:11601 &', 'powershell')).toEqual([])
+  })
 })
 
 describe('socat', () => {
@@ -210,7 +239,8 @@ describe('TUNNEL_PROGRAM_WORDS', () => {
     const lines = [
       'ssh -L 8080:10.0.0.5:80 u@h', '/usr/bin/ssh -D 1080 u@h', 'chisel server -p 8000', 'socat TCP-LISTEN:80 TCP:10.0.0.5:80',
       'sshuttle -r u@h 10.0.0.0/24', 'agent -connect 10.0.0.1:11601', 'ligolo-agent -connect 10.0.0.1:11601',
-      'ligolo-ng_agent -connect 10.0.0.1:11601', 'proxy -selfcert', 'ligolo-ng-proxy -selfcert', 'ligolo_proxy -selfcert'
+      'ligolo-ng_agent -connect 10.0.0.1:11601', 'proxy -selfcert', 'ligolo-ng-proxy -selfcert', 'ligolo_proxy -selfcert',
+      'ligolo -connect 10.0.0.1:11601', 'ligolo-ng -connect 10.0.0.1:11601'
     ]
     for (const line of lines) {
       expect(tunnelsInCommand(line, 'zsh').length, line).toBeGreaterThan(0)

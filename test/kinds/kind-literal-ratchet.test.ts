@@ -159,7 +159,9 @@ const AGENT_BASELINE = 290
 // FR-115 adds one (see above): 334 -> 335; #176 removes one: 335 -> 334.
 // #176, decision 2026-12-25 §1: ingest no longer reads a command_end for a
 // pivot close. 334 -> 333.
-const SUBTYPE_BASELINE = 333
+// Spec 077 T061: delivery reads pivot setups with tunnelsInCommand, and
+// pivot-detector.ts is deleted with its `socks_up` / `agent_connect`. 333 -> 331.
+const SUBTYPE_BASELINE = 331
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
