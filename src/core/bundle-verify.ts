@@ -9,10 +9,10 @@ import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
 import {
-  ATTACHMENT_DIRS, BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
+  ATTACHMENT_DIRS, BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
-  readTally, receiverProvenance, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
-  type AttachmentRef, type ProvenanceCounts, type StubReason, type VerifyCategory, type WithheldTally
+  readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
+  type AttachmentRef, type ProvenanceCounts, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
 import { compareCodeUnits } from './code-unit-order'
@@ -52,6 +52,9 @@ export interface BundleVerdict {
    *  (their verdicts are pinned as they were) and null when the verdict came
    *  before the counts were checked. */
   withheld?: { chained: WithheldTally; logged: WithheldTally; selection: 'all' | 'filtered'; stubs: number; positions: number; lines: string[] } | null
+  /** v5 (Spec 077 FR-053): the delivered rows the export declared redacted,
+   *  when its `system.redacted` row was read and every declared leaf matched. */
+  redacted?: { rows: number; policyVersion: string; line: string }
 }
 
 /** v4 manifest fields. Anything else in a v4 manifest is a field this
@@ -132,8 +135,8 @@ function parsedData(row: Row): unknown {
 export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): BundleVerdict {
   const attachments: BundleVerdict['attachments'] = { bound: [], boundUnverifiedRow: [], unbound: [], mismatched: [], omittedDeclared: [], missingUndeclared: [], unlisted: [] }
   const verdict = (category: VerifyCategory, problems: string[], seal: BundleVerdict['seal'] = 'not-sealed', provenance: ProvenanceCounts | null = null,
-    withheld?: BundleVerdict['withheld']): BundleVerdict =>
-    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments, provenance, ...(withheld === undefined ? {} : { withheld }) })
+    withheld?: BundleVerdict['withheld'], redacted?: BundleVerdict['redacted']): BundleVerdict =>
+    ({ exitCode: VERIFY_EXIT[category], category, problems, seal, attachments, provenance, ...(withheld === undefined ? {} : { withheld }), ...(redacted ? { redacted } : {}) })
   try { return verify(dir, opts, attachments, verdict) }
   catch (e) {
     // Python's malformed events.jsonl line exits 1 with its message.
@@ -143,7 +146,7 @@ export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): Bu
 }
 
 function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdict['attachments'],
-  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts, w?: BundleVerdict['withheld']) => BundleVerdict): BundleVerdict {
+  verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts, w?: BundleVerdict['withheld'], r?: BundleVerdict['redacted']) => BundleVerdict): BundleVerdict {
   const manifestPath = path.join(dir, 'manifest.json'), eventsPath = path.join(dir, 'events.jsonl')
   if (!fs.existsSync(manifestPath)) return verdict('malformed', ['manifest.json missing'])
   if (!fs.existsSync(eventsPath)) return verdict('malformed', ['events.jsonl missing'])
@@ -177,6 +180,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
 
   // ── v5: the withheld counts and the selection (FR-042 items 3 and 6) ──────
   let declaredWithheld: { chained: WithheldTally; logged: WithheldTally } | null = null
+  let declaredRedacted = 0
   let selection: 'all' | 'filtered' = 'all'
   if (v5) {
     const ev = manifest.evidence
@@ -195,6 +199,11 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       return verdict('malformed', ['v5 manifest has no valid withheld counts'])
     }
     declaredWithheld = { chained, logged }
+    const red = manifest.redacted as Record<string, unknown> | undefined
+    if (!red || typeof red !== 'object' || Array.isArray(red) || Object.keys(red).join() !== 'rows' || !isInt(red.rows) || red.rows < 0) {
+      return verdict('malformed', ['v5 manifest has no valid redacted count'])
+    }
+    declaredRedacted = red.rows
     const tiersV5 = (manifest.tiers ?? {}) as Record<string, unknown>
     if (!isInt(tiersV5.chained) || !isInt(tiersV5.logged)) return verdict('malformed', ['v5 manifest has no valid per-tier counts'])
     const listedFiles = new Set(Array.isArray(manifest.files) ? (manifest.files as Array<Record<string, unknown>>).map((f) => f?.path) : [])
@@ -226,12 +235,37 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   // ── Locate this export's seal: the last row, naming the manifest's id ─────
   let sealLine: { offset: number; row: Row } | null = null
   let lastLine: { offset: number; text: string } | null = null
-  for (const l of lines(eventsPath)) lastLine = l
-  if (v4 && sealId && lastLine) {
-    const row = parseLine('events.jsonl', 0, lastLine.text)
+  let lineBefore: { offset: number; text: string } | null = null
+  for (const l of lines(eventsPath)) { lineBefore = lastLine; lastLine = l }
+  /** The row of `text` and its data, when it is this export's `system` row of `subtype`. */
+  const exportRow = (text: string, subtype: string): { row: Row; data: Record<string, unknown> } | null => {
+    const row = parseLine('events.jsonl', 0, text)
     const d = parsedData(row) as Record<string, unknown> | null
-    if (row.agent_type === 'system' && d && typeof d === 'object' && d.subtype === SEAL_SUBTYPE && d.exportId === sealId) sealLine = { offset: lastLine.offset, row }
+    return row.agent_type === 'system' && d && typeof d === 'object' && !Array.isArray(d) && d.subtype === subtype && d.exportId === sealId ? { row, data: d } : null
   }
+  if (v4 && sealId && lastLine) {
+    const found = exportRow(lastLine.text, SEAL_SUBTYPE)
+    if (found) sealLine = { offset: lastLine.offset, row: found.row }
+  }
+  // v5 (FR-053): the line just before the seal, when it is this export's
+  // redaction row. Like the seal it follows the boundary, so it is exempt from
+  // linking to the row before it; the seal's `events` commitment covers it.
+  let redactionOffset: number | null = null
+  let redaction: RedactionRecord | null = null
+  if (v5 && sealLine && lineBefore) {
+    const found = exportRow(lineBefore.text, REDACTION_SUBTYPE)
+    if (found) {
+      const read = readRedactionRecord(found.data)
+      if (typeof read === 'string') {
+        return read.includes('does not understand') ? verdict('malformed', [`UNSUPPORTED: ${read}; nothing was verified`]) : verdict('failed', [`REDACTION MALFORMED: ${read}`])
+      }
+      redactionOffset = lineBefore.offset
+      redaction = read
+    }
+  }
+  const redactedIds = new Set(redaction?.replacements.map((e) => e.event) ?? [])
+  /** The parsed `data` of each delivered row the redaction row names. */
+  const redactedData = new Map<string, unknown>()
 
   // ── Walk the chained tier ─────────────────────────────────────────────────
   const operators = loadOperators(dir)
@@ -253,11 +287,12 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (typeof rid !== 'string' || seen.has(rid)) return verdict('failed', [`missing or duplicate event identity: ${String(rid)}`])
     seen.add(rid)
     const isSeal = sealLine !== null && l.offset === sealLine.offset
-    if (isSeal) hashBeforeSeal = lastHash
+    const isRedaction = redactionOffset !== null && l.offset === redactionOffset
+    if (isRedaction || (isSeal && redactionOffset === null)) hashBeforeSeal = lastHash
     // FR-043: a stub's link is checked; its hash is not recomputed and it has
     // no signature. The next row's prev_hash (or the seal's headHash and the
     // chain head, for the last position) is what proves it.
-    if (v5 && !isSeal && looksLikeStub(row)) {
+    if (v5 && !isSeal && !isRedaction && looksLikeStub(row)) {
       const problem = stubProblem(row)
       if (problem) return verdict('failed', [`STUB MALFORMED at line ${lineNo}: ${problem}`])
       if (row.prev_hash !== expectedPrev) return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
@@ -269,13 +304,22 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     // The seal is exempt from linking to the row before it: rows recorded
     // between the export boundary and the seal are not in the bundle. What it
     // follows is checked against its own `events` commitment instead.
-    if (!projection && !isSeal && row.prev_hash !== expectedPrev) {
+    if (!projection && !isSeal && !isRedaction && row.prev_hash !== expectedPrev) {
       return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
     }
     const stored = row.hash
     if (!stored) return verdict('failed', [`CHAIN BROKEN at event ${rid}: row has no stored hash`])
     if (row.signature) anySignature = true
     const data = parsedData(row)
+    // FR-053: a redacted row's link is checked; its hash and signature cover
+    // bytes that were not delivered, so neither is checked. What was
+    // delivered in its place is checked against the redaction row below.
+    if (!isSeal && !isRedaction && redactedIds.has(rid)) {
+      redactedData.set(rid, data)
+      unverifiedRows.push({ row, data })
+      expectedPrev = stored as string; lastHash = stored as string
+      continue
+    }
     if (transformed.has(rid)) {
       unverifiedRows.push({ row, data })
       expectedPrev = stored as string; lastHash = stored as string
@@ -298,7 +342,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
   // The delivered chain the manifest's chainHead describes: everything before
   // this export's seal.
-  const beforeSeal = sealLine ? walked - 1 : walked
+  const beforeSeal = walked - (sealLine ? 1 : 0) - (redactionOffset !== null ? 1 : 0)
   const headLast = sealLine ? hashBeforeSeal : lastHash
 
   const problems: string[] = []
@@ -328,7 +372,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
         const rid = row.id
         if (typeof rid !== 'string' || seen.has(rid)) return verdict('failed', [`missing or duplicate event identity: ${String(rid)}`])
         seen.add(rid)
-        loggedList.push({ row, data: parsedData(row) })
+        const data = parsedData(row)
+        if (redactedIds.has(rid)) redactedData.set(rid, data)
+        loggedList.push({ row, data })
         loggedRows++
       }
     } catch (e) { return verdict('failed', [`logged evidence unreadable: ${(e as Error).message}`]) }
@@ -345,6 +391,20 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     withheld = { chained: stubTally, logged: declaredWithheld.logged, selection, stubs: stubIds.length, positions: beforeSeal, lines }
   }
   for (const id of transformed) if (!seen.has(id)) return verdict('failed', ['transformed event identity is not delivered'])
+
+  // ── v5: what the redaction row declares against what was delivered ────────
+  let redacted: BundleVerdict['redacted']
+  if (v5) {
+    if (redactedIds.size !== declaredRedacted) return verdict('failed', ['redacted count in the manifest differs from the redaction row'])
+    if (redaction) {
+      for (const entry of redaction.replacements) {
+        if (!redactedData.has(entry.event)) return verdict('failed', [`REDACTION MISMATCH: ${entry.event} is declared redacted but is not a delivered row`])
+        const problem = redactionEntryProblem(redactedData.get(entry.event), entry)
+        if (problem) return verdict('failed', [`REDACTION MISMATCH: ${problem}`])
+      }
+      redacted = { rows: redactedIds.size, policyVersion: redaction.policyVersion, line: redactedLine(redactedIds.size, redaction.policyVersion) }
+    }
+  }
 
   // ── Manifest file digests ─────────────────────────────────────────────────
   const fileEntries = Array.isArray(manifest.files) ? manifest.files as Array<Record<string, unknown>> : []
@@ -517,7 +577,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const provenance = receiverProvenance([
     ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
   ])
-  return verdict(category, problems, sealState, provenance, withheld)
+  return verdict(category, problems, sealState, provenance, withheld, redacted)
 }
 
 function loadOperators(dir: string): Map<string, string | null> {

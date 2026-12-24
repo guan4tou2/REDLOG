@@ -652,6 +652,10 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:redacted": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:retention_pruned_logged": {
    "hasContentReader": true,
    "reader": "generic"

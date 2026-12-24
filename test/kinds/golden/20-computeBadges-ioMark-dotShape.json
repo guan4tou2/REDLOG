@@ -1966,6 +1966,18 @@
     "io": null
    }
   },
+  "system:redacted": {
+   "badges": [],
+   "commandOutputState": null,
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": null
+   }
+  },
   "system:retention_pruned_logged": {
    "badges": [],
    "commandOutputState": null,

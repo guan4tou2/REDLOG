@@ -189,6 +189,7 @@ Ed25519 verifier when the optional `cryptography` package is unavailable.
 |---|---|---|
 | `events.jsonl` rows | their own hash, the previous row's hash, and the operator's Ed25519 signature | authenticated when signed |
 | `events.jsonl` stubs (v5) | the previous position's hash, and the next row's `prev_hash` (or the chain head and the seal) | the link only: a stub has no content to rehash and no signature |
+| `events.jsonl` redacted rows (v5) | their link, and each replaced leaf against the digest the export's `system.redacted` row declared | the link and the declared values only: the replaced bytes are not the chain's |
 | `kinds.json`, `intervals.jsonl` (v5) | their `sha256` in the manifest, under the seal | interpretation rebuilt from the delivered rows, not evidence |
 | screenshots | `data.sha256` of the `screenshot` event that captured it | authenticated (the event is signed) |
 | casts, each segment | `castSegments[].sha256` of the terminal's `session_end` (older recordings: `castSha256`) | authenticated |
@@ -302,8 +303,45 @@ Both verifiers check each stub's link, compare the stubs with the manifest
 
 and, for a filtered bundle, the line that says it is not the complete original
 chain. Both keep verifying versions 1 to 4. The app writes version 5 unless
-the export is a narrowed selection or a delivered row carries a manual
-replacement; those are still written as version 4.
+the export is a narrowed selection; that is still written as version 4, with
+its masked rows listed in `evidence.transformedEventIds`.
+
+### Redacted rows (bundle version 5)
+
+A delivered row is masked the way every export format masks it (Spec 077
+FR-051): the operator's manual replacements first, then the current policy over
+every string leaf, with bodies saved as text read in. A replaced body is
+delivered inline, masked, and its reference is dropped, so the stored body is
+not shipped.
+
+What a masked row delivers that its hash does not cover is declared on the
+chain (FR-053). After the export boundary and before the seal, the export writes
+a chained, signed `system.redacted` row, the line just before the seal:
+
+| Field | Says |
+|---|---|
+| `exportId` | this export, as the seal |
+| `policyVersion` | the first 12 hex characters of the sha256 of the built-in rules |
+| `replacements[]` | `{event, field, sha256}` for each delivered leaf that is not the chain's: `field` is a JSON Pointer (RFC 6901) from the row's `data`, `sha256` the digest of the delivered string's UTF-8 bytes, or `null` for a member that was removed |
+
+Like the seal it is exempt from linking to the row before it, and the seal's
+`events.sha256` covers its line; `events.count`, `events.headHash` and
+`manifest.chainHead` stay the boundary's. `manifest.redacted.rows` counts the
+rows it names, both tiers.
+
+For a row it names, both verifiers check the link, do not recompute its hash
+or check its signature, and require every declared leaf to be there with that
+digest (exit 1 otherwise). They print:
+
+    N rows redacted by policy <policyVersion>; their content cannot be checked against the chain
+
+What this shows: the row was there, at that position, not swapped for another,
+and what was delivered in place of each value is what the export declared. It
+cannot show that the fields not replaced equal the original (plan D9).
+
+`manifest.unredactable` lists the files carried as captured that the mask could
+not read: screenshots, recordings, bodies stored as bytes, and added artifacts.
+They are never called redacted.
 
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown

@@ -120,7 +120,8 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
 
   it('the bundle lists and counts its files in the walk that selects', () => {
     const bundle = measured({ format: 'bundle' })
-    expect(bundle.loot).toBe(0)
+    // The bundle is masked like the files (Spec 077 T052): one loot read.
+    expect(bundle.loot).toBe(1)
     const ndjson = measured({ format: 'ndjson' })
     // 1 for `deliver()`'s judging snapshot + 1 (selection, every figure, and
     // now the attachment listing and its counts) + 1 read that finds the rows
@@ -131,10 +132,11 @@ describe('the export plan reads the snapshot a fixed number of times for the eve
     // pays instead. The listing used to read the selected events six times and
     // the counts twice, each a walk of the snapshot: 12 here, and 15 before
     // the figures were folded.
-    expect(bundle.starts).toBe(4)
-    // The bundle's extra read is the withheld rows; NDJSON's is the loot the
-    // file mask reads. One each.
-    expect(bundle.starts).toBe(ndjson.starts)
+    // + 1 for the loot the delivery mask reads, as NDJSON's = 5.
+    expect(bundle.starts).toBe(5)
+    // The bundle's extra read is the withheld rows; it reads the loot as
+    // NDJSON does.
+    expect(bundle.starts).toBe(ndjson.starts + 1)
     expect(ndjson.loot).toBe(1)
   })
 

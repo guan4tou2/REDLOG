@@ -1651,6 +1651,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:redacted": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:retention_pruned_logged": {
    "gaps": [],
    "interrupted": {

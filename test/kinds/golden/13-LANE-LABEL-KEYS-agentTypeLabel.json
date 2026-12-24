@@ -652,6 +652,10 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:redacted": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:retention_pruned_logged": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"

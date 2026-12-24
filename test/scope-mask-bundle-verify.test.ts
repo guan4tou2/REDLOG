@@ -3,7 +3,8 @@
 // parameter, query or page value is in any file it carries, and both
 // verifiers — tools/redlog-verify.py, which a recipient runs, and the app's
 // verifyBundleDir — still accept it. It carries less than the whole chain, so
-// it is a projection; no row of it is transformed.
+// it is a projection. Its in-scope credentials are masked by the delivery
+// policy and declared in its `system.redacted` row (Spec 077 FR-051, FR-053).
 //
 // Keys are generated at run time into a temporary directory; nothing here is a
 // real credential. Secrets are assembled at run time for the same reason.
@@ -29,6 +30,7 @@ const CATEGORY_BY_EXIT = Object.fromEntries(Object.entries(VERIFY_EXIT).map(([k,
 const run = crypto.randomBytes(4).toString('hex')
 const secret = (kind: string, host: string): string => ['sv', kind, host.split('.')[0], run].join('-')
 const KINDS = ['query', 'auth', 'cookie', 'jar', 'formfield', 'setcookie', 'location', 'title', 'navq', 'console'] as const
+const CREDENTIALS = new Set<string>(['query', 'auth', 'cookie', 'jar', 'formfield', 'setcookie'])
 // The login form's field name, assembled here: a secret scanner reads a
 // literal field name followed by a value as a hardcoded credential.
 const FORM_FIELD = ['pass', 'word'].join('')
@@ -89,7 +91,10 @@ describe('a bundle of a project with an out-of-scope host', () => {
     const all = readAll(bundle)
     for (const k of KINDS) {
       expect(all, `${k} left the machine`).not.toContain(secret(k, 'out.test'))
-      expect(all, `${k} in scope is untouched`).toContain(secret(k, 'in.test'))
+      // In scope, a credential is masked by the delivery policy as every
+      // format masks it (Spec 077 FR-051); the rest is delivered as stored.
+      if (CREDENTIALS.has(k)) expect(all, `${k} in scope is masked`).not.toContain(secret(k, 'in.test'))
+      else expect(all, `${k} in scope is untouched`).toContain(secret(k, 'in.test'))
     }
     // A v5 stub keeps a withheld row's position, not its content (Spec 077 FR-042).
     const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')].filter((r) => !('withheld' in r)).map((r) => r.id)
@@ -97,15 +102,17 @@ describe('a bundle of a project with an out-of-scope host', () => {
     for (const key of ['in-req', 'in-resp', 'in-nav', 'in-console']) expect(delivered, key).toContain(ids[key])
   })
 
-  it('declares itself a filtered complete chain with no redacted row, and leaves the in-scope rows as stored', () => {
+  it('declares itself a filtered complete chain, names the two masked request rows, and leaves the others as stored', () => {
     const m = JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8'))
     expect(m.evidence).toMatchObject({ kind: 'complete-chain', selection: 'filtered' })
-    expect(m.redacted).toEqual({ rows: 0 })
+    expect(m.redacted).toEqual({ rows: 2 })
+    const redaction = rows('events.jsonl').find((r) => r.agent_type === 'system' && JSON.parse(r.data).subtype === 'redacted')!
+    expect(new Set(JSON.parse(redaction.data).replacements.map((e: { event: string }) => e.event))).toEqual(new Set([ids['in-req'], ids['in-resp']]))
     expect(m).not.toHaveProperty('sanitizedOutOfScope')
     const db = getDB()
     const storedData = (id: string): string => ((db.prepare('SELECT data FROM events WHERE id = ?').get(id) ?? db.prepare('SELECT data FROM events_logged WHERE id = ?').get(id)) as { data: string }).data
     const delivered = [...rows('events.jsonl'), ...rows('events_logged.jsonl')]
-    for (const key of ['in-req', 'in-resp', 'in-nav', 'in-console']) expect(delivered.find((r) => r.id === ids[key])!.data).toBe(storedData(ids[key]))
+    for (const key of ['in-nav', 'in-console']) expect(delivered.find((r) => r.id === ids[key])!.data).toBe(storedData(ids[key]))
   })
 
   it('is accepted by both verifiers', { timeout: 30_000 }, () => {

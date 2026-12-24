@@ -32,7 +32,9 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // 2026-12-06, D11 ruling 41: `system:bookmarks_pruned` lost its only writer
 // (sweepBookmarks) and is a LEGACY kind in examples.ts. 138 -> 137.
 // Spec 077 FR-024 adds the chained audit row for changes to delivery rules.
-const KIND_COUNT = 138
+// Spec 077 FR-053: `system:redacted`, written by bundle-export.ts just before a
+// v5 bundle's seal. 138 -> 139.
+const KIND_COUNT = 139
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

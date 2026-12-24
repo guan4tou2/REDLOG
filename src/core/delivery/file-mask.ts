@@ -1,6 +1,5 @@
 import os from 'node:os'
 import type { RedLogConfig } from '../config'
-import type { ExportFormat } from '../export-capabilities'
 import type { ExportSnapshot } from '../export-plan'
 import { readBodyForDelivery, type BodyRef } from '../http-body-store'
 import { operatorPiiReplacements, scrubOperatorPii } from '../operator-pii'
@@ -27,12 +26,12 @@ const TERMINAL_TEXT: Readonly<Record<string, true>> = { output: true, stdout: tr
 const RAW_TERMINAL_REF = 'output_body_ref'
 
 /** Compile once per snapshot walk. Keep inputs in the process/worker, out of
- * the plan, manifest and evidence records. */
+ * the plan, manifest and evidence records. Every format, the bundle included
+ * (Spec 077 FR-051): the bundle declares what this replaced (FR-053). */
 export function fileDeliveryMask(
-  format: ExportFormat, config: RedLogConfig, snapshot: ExportSnapshot, scrubPii: boolean,
+  config: RedLogConfig, snapshot: ExportSnapshot, scrubPii: boolean,
   pluginLiterals: readonly string[] = pluginDeliveryLiterals(), observe?: ObserveFileRedaction
-): DeliveryMask | undefined {
-  if (format === 'bundle') return undefined
+): DeliveryMask {
   const pii = scrubPii ? { home: os.homedir(), user: os.userInfo().username, host: os.hostname() } : undefined
   const piiReplacements = pii ? operatorPiiReplacements(pii) : []
   const policy = deliveryRedactionPolicy({
