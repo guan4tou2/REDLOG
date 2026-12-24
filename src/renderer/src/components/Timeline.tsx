@@ -4,7 +4,6 @@ import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
 import { useTimelinePages } from '../hooks/useTimelinePages'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
-import { Button } from './Button'
 import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import { useI18n } from '../i18n'
@@ -36,9 +35,6 @@ import { useEarlierMatches } from '../hooks/useEarlierMatches'
 import { useTrackGestures } from '../hooks/useTrackGestures'
 import { useMarkerWords } from '../hooks/useMarkerWords'
 import { useRememberedSelection } from '../hooks/useRememberedSelection'
-import { Rows3 } from 'lucide-react'
-import { Kbd } from './Kbd'
-import { QUICK_MARK_ACCELERATOR } from '../lib/shortcuts'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -51,6 +47,7 @@ import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { TimelineDetailPane } from './timeline/TimelineDetailPane'
+import { TimelineAllFolded, TimelineEmptyFiltered, TimelineLoadFailed, TimelineNoEvents } from './timeline/TimelineEmptyStates'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -1540,13 +1537,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (loadError && rawEvents.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-load-failed" role="alert" className="flex flex-col items-center gap-2 text-center px-8 max-w-md">
-          <p className="text-sm text-redlog-danger">{t('timeline.loadFailed')}</p>
-          <p className="text-xs text-redlog-text-faint font-mono break-all">{loadError}</p>
-          <button onClick={() => loadFirstPage()} className="text-xs text-redlog-danger underline hover:text-redlog-text">
-            {t('common.retry')}
-          </button>
-        </div>
+        <TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />
       </div>
     )
   }
@@ -1556,12 +1547,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (rawEvents.length > 0 && events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div data-testid="timeline-all-folded" role="status" className="flex flex-col items-center gap-2 text-center px-8">
-          <p className="text-sm text-redlog-text-dim">{t('timeline.allFolded', { count: hiddenAgentTurnCount })}</p>
-          <button onClick={() => setCollapseAgentTurns(false)} className="text-xs text-redlog-text-dim underline hover:text-redlog-text">
-            {t('timeline.showAgentTurns')}
-          </button>
-        </div>
+        <TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />
       </div>
     )
   }
@@ -1634,13 +1620,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
         {toolbar}
         <div className="flex-1 flex items-center justify-center">
-          <div data-testid="timeline-empty-filtered" className="flex flex-col items-center gap-2 text-center px-8">
-            <p className="text-sm text-redlog-text-dim">{t('timeline.emptyFiltered')}</p>
-            <ul className="text-xs text-redlog-text-faint font-mono">
-              {activeConditions.map((label) => <li key={label}>{label}</li>)}
-            </ul>
-            <Button size="compact" level="secondary" type="button" onClick={clearSharedFilter}>{t('filter.clearAll')}</Button>
-          </div>
+          <TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />
         </div>
       </div>
     )
@@ -1649,16 +1629,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   if (events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="flex flex-col items-center gap-3 text-center px-8">
-          <div className="w-16 h-16 rounded-full bg-redlog-surface border border-redlog-border flex items-center justify-center">
-            <Rows3 size={24} strokeWidth={1.5} aria-hidden className="text-redlog-muted" />
-          </div>
-          <p className="text-sm text-redlog-text-dim">{t('timeline.noEvents')}</p>
-          {/* B9: the one thing an operator can add before anything is captured. */}
-          <p data-testid="timeline-empty-marker-hint" className="flex items-center gap-2 text-xs text-redlog-text-faint">
-            {t('timeline.emptyMarkerHint')}<Kbd accelerator={QUICK_MARK_ACCELERATOR} />
-          </p>
-        </div>
+        <TimelineNoEvents t={t} />
       </div>
     )
   }
