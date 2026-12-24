@@ -246,13 +246,15 @@ describe('POST /api/export/bundle', () => {
 
       const bundle = await call('POST', '/api/export/bundle')
       expect(bundle.status).toBe(201)
-      const { outDir, manifest } = bundle.json() as { outDir: string; manifest: { personalDropped: number; evidence: { kind: string } } }
+      const { outDir, manifest } = bundle.json() as { outDir: string; manifest: Record<string, unknown> }
       const exported = lines(path.join(outDir, 'events_logged.jsonl')).map(row => row.id)
       expect(exported).not.toContain(ids.get(personal))
       expect(exported).toContain(ids.get(work))
       // The bundle no longer counts personal rows: they are out of scope, and
-      // the delivery leaves out-of-scope rows out.
-      expect(manifest).toMatchObject({ personalDropped: 0, evidence: { kind: 'projection' } })
+      // the delivery leaves out-of-scope rows out. A v5 bundle says it was
+      // filtered and keeps every chain position (Spec 077 FR-042, FR-114).
+      expect(manifest).not.toHaveProperty('personalDropped')
+      expect(manifest).toMatchObject({ bundleVersion: 5, evidence: { kind: 'complete-chain', selection: 'filtered' } })
     } finally { fs.rmSync(path.join(dir, 'config.yaml'), { force: true }) }
   }, 60_000)
 

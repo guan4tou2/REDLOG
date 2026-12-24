@@ -234,7 +234,8 @@ export interface ExportBundleOpts {
   loggedDigest?: LoggedTierDigest
   /** Where the seal is written. Defaults to `writeExportSeal` on this thread. */
   sealWriter?: SealWriter
-  /** The format to write. 4 (the default for now) or 5 (Spec 077 FR-042).
+  /** The format to write. Default: 5 (Spec 077 FR-042), or 4 when `v5Blockers`
+   *  names a reason. 4 writes v4 whatever the export is.
    *  Asking for 5 when `v5Blockers` names a reason throws before anything is
    *  written. */
   bundleVersion?: 4 | 5
@@ -333,11 +334,14 @@ function* deliveredInEventOrder(snap: ExportSnapshot, delivered: ReadonlySet<str
 }
 
 export function exportBundle(engagementId: string, opts: ExportBundleOpts): EvidenceBundle {
-  const version = opts.bundleVersion ?? LEGACY_BUNDLE_VERSION
-  const v5 = version === BUNDLE_VERSION
-  if (v5) {
-    const blockers = v5Blockers(opts)
-    if (blockers.length) throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
+  // v5 unless the caller asked for v4 or `v5Blockers` names a reason (Spec 077
+  // FR-042). Asked for v5 explicitly, a blocker is an error; otherwise the
+  // bundle is written as v4, which both verifiers keep reading.
+  let v5 = opts.bundleVersion !== LEGACY_BUNDLE_VERSION
+  {
+    const blockers = v5 ? v5Blockers(opts) : []
+    if (blockers.length && opts.bundleVersion === BUNDLE_VERSION) throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
+    if (blockers.length) v5 = false
   }
   // Before anything is written. A sidecar is the whole conversation, so it
   // cannot ride along with a selection that approved exact events.
@@ -496,7 +500,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   }
   if (v5) {
     const blockers = v5Blockers(opts, deliveredIds)
-    if (blockers.length) {
+    if (blockers.length && opts.bundleVersion !== BUNDLE_VERSION) v5 = false
+    else if (blockers.length) {
       // Nothing has been written to it yet: leave no partial directory behind.
       fs.closeSync(fd)
       fs.rmSync(bundleDir, { recursive: true, force: true })
@@ -1168,7 +1173,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     sealVersion: SEAL_VERSION,
     exportId,
     ...(delivery ? { delivery } : {}),
-    bundleVersion: version,
+    bundleVersion: v5 ? BUNDLE_VERSION : LEGACY_BUNDLE_VERSION,
     manifestSha256: sealedManifestDigest(manifest as unknown as Record<string, unknown>),
     events: { count: chainedRowCount, bytes: eventsBytes, sha256: eventsHash.copy().digest('hex'), headHash: lastDeliveredHash },
     description: `export sealed: ${chainedRowCount} chained row(s), ${files.length} file(s), ${omittedAttachments.length} omitted attachment(s)`

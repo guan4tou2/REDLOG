@@ -142,7 +142,7 @@ export async function generateDepthVectors(out: string): Promise<DepthExpected> 
     step()
     writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: answered } }, who)
     step()
-    const bundle = exportBundle(ENG, { outRoot: path.join(work, 'export') })
+    const bundle = exportBundle(ENG, { outRoot: path.join(work, 'export'), bundleVersion: 4 }) // pinned v4 vectors
     const appVerify = appVerifyView(await verifyChainFullAsync() as unknown as Record<string, unknown>)
     const rows = dumpRows(db.getDB())
     closeHttpBodyIndex()
