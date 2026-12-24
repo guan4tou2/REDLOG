@@ -199,6 +199,7 @@ export function registerDataExportIpc(
       return status && {
         excluded: status.excluded, excludedIds: status.excludedIds, ruleLocked: status.ruleLocked, pathRule: status.directory !== null,
         ...(status.state && { state: status.state }),
+        ...(status.scopeThen && { scopeThen: status.scopeThen }),
         ...(status.command && { command: true }),
         ...(status.aiSession && { aiSession: true }),
         ...(status.terminalRange && { terminalRange: { from: status.terminalRange.from, to: status.terminalRange.to ?? status.terminalRange.from } })

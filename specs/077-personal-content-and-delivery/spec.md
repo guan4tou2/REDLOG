@@ -92,6 +92,14 @@ R27 的做法是實作者的（plan D29）：不新增第四種，把 `ai-path` 
 - `flow_id` 也出現在 `tcp_message`、`tcp_end`、`dns_query`、`dns_response`、`http_request_dropped`。這些種類不在 Activity 的 HTTP 組裡，維持逐列；沒有問，沒有改。
 - R28 的鹽放在哪裡、`host` 選擇器的鹽怎麼保存，見 plan D30。
 
+### 已決議（擁有者，2026-12-25，經協調者轉達；本規格不重開）
+
+| # | 裁定 | 落點 |
+|---|---|---|
+| R34 | **第一個範圍版本之前的列：閱讀器不加字，但「依當時的範圍交付」時仍算 `unknown`**（選項 (B)）。既有專案的第一次開啟才寫第一個範圍版本（FR-115 第 2 項），在那之前錄下的列沒有當時生效的版本。閱讀器第一行（FR-016）對這些列不加「當時無法確認」；`scopeAtEvent` 仍回答 `unknown`，`scopeBasis: 'at-event'` 時照 FR-118 成為 `ask`，從不當成範圍內。另一個選項 (C)（重放時用第一個版本或其他來源補出更早的版本）不採用：重放不重建第一個版本之前的版本 | FR-016、FR-117、FR-118；tasks T102 |
+
+R34 的問題是實作者在 T102 實作前提出的：舊專案升級後，第一次開啟之前的每一列都會落在「沒有版本」，若照 FR-117 字面加「當時無法確認」，舊專案的閱讀器幾乎每一列都會多這個字。選項是 (A) 照字面加字、(B) 不加字但仍算未知、(C) 補出更早的版本。
+
 ### 五條不變條件
 
 原文依 DECISIONS §12。「完整擷取」指**已啟用**的來源在**沒有暫停**時觀測到的內容，不是監控整台電腦。
@@ -910,6 +918,7 @@ E7、E8 是「範圍無法單獨決定」的典型：它們之所以從不自動
 - **FR-116**（交付記下範圍版本）`DeliveryRecord.basis.scopeVersion` 是計畫凍結的範圍快照所屬的版本；建立計畫前的 FR-115 第 2 項檢查保證快照的 `hash` 等於鏈上某一列的 `to.hash`，不相等時計畫建立失敗（不可能交付一個鏈上沒有的範圍）。
   > **修訂（2026-12-25，協調者答覆 Q2、Q3）**：(a) **欄位形狀是 `{id, scopeHash}`。** `id` 是 `basis.chainedMaxRowId` 當下（含）最後一列帶 `scope.effective` 的 `system:config_changed` 的 id；`scopeHash` 是該範圍的雜湊（`scopeHash`，即該列的 `to.hash`），不是該列的鏈上 `hash`，命名上不和 `chainHead.hash` 混淆。兩個 verifier 只讀 `id`，不受影響。(b) **「鏈上某一列」指 `basis` 當下最後一個版本**，不是任何一個歷史版本：快照的雜湊等於較早某個版本、但不等於最後一個版本時，表示磁碟上的範圍在最後一個版本之後又變了，當成不在鏈上。(c) **產生檔案的交付拒絕 `null`**：計畫建立（`data:resolveExportPlan`，錯誤碼 `scope-not-on-chain`）、`GET /api/export/har`、`POST /api/export/bundle` 都先寫 FR-115 第 2 項的 `observed` 列，再查版本，查不到就失敗、不產生檔案。(d) **API 讀取只查、不寫**：不寫 `observed` 列；磁碟上的範圍不是鏈上最後一個版本時 `scopeVersion` 是 `null`，讀取照常回答（`docs/api-reference.md`）。
 - **FR-117**（每列「當時是否在範圍內」）純函式 `scopeAtEvent(row) → 'yes' | 'no' | 'unknown'`（`src/core/delivery/scope-history.ts`）：以該列發生時間（071 的蓋章時間）當時生效的範圍版本、與早於該時間的對應（FR-103），經同一個 `classifyTarget` 分類。`unknown` 當：該時間之前沒有版本；或該列落在某版本與其後一列 `observed` 之間、而 `observed` 的 `from` 不等於該版本的 `to`（中間有不在鏈上的變更）且兩個版本對它的分類不同；或分類本身是 `ask`。它從不改變「現在的範圍關係」（FR-021），也從不寫進列（R16：重新判定，不重新定義）。操作者看得到：閱讀器第一行（FR-016）在它與現在的關係不同時多一個字「當時範圍外」或「當時無法確認」；查詢鍵 `scope-then:`（值 `yes`、`no`、`unknown`；074 的查詢語言）。
+  > **修訂（2026-12-25，T102 實作；R34 之外的部分不是裁定）**：(a) **第一個版本之前**：見 R34。(b) **「其後一列 `observed` 的 `from` 不等於該版本的 `to`」的實際條件**：`observed` 列的 `from` 是鏈上最後的 `to`（FR-115 第 2 項），所以兩者永遠相等；但 `observed` 本身就表示中間有一次不在鏈上的變更（在 app 外改了 `config.yaml` 或範圍檔，時間不知道）。實作的條件是：下一個版本是 `observed`，或下一個版本的 `from` 的 `hash` 不等於這個版本的 `to.hash`（舊資料或競態下的 `saved`）。T100 的第 3、4 案即依此判定。兩端對該列分類相同時答案不變。(c) **對應（FR-103）還不在鏈上**（T060），所以版本只以它的清單分類，與現在的範圍關係相同。(d) **閱讀器的字只在「當時」與「現在」不同時出現**，兩者都以同一個 `classifyTarget` 對各自的清單判定：當時 `no` 而現在不是 `no` →「當時範圍外」；當時 `unknown`（不含 R34 的情況）而現在不是 `unknown` →「當時無法確認」；當時 `yes` 而現在不同時不加字（第一行的交付字已經說了現在的關係）。只在閱讀器顯示單一列時計算。實作在 `src/core/delivery/scope-history.ts`（純函式）與 `activitySelectionStatus`（`src/core/delivery/load.ts`）。(e) 查詢鍵 `scope-then:` 等 074 的查詢契約落地，這次不做（tasks T102）。
 - **FR-118**（依當時的範圍交付，選用）`deliver` 的請求欄位 `scopeBasis: 'current' | 'at-event'`，預設 `current`（R16：一般交付以目前的範圍重新評估）。`at-event` 時 FR-021 的範圍關係改用 FR-117：`yes` → `in-scope`、`no` → `out-of-scope`、`unknown` → `ask`；記入 `DeliveryRecord.basis.scopeBasis`。API 與 CLI 的參數；**不出現在匯出面**（Q8 已裁定 (A)，R26）。閱讀器照 FR-117 顯示當時的關係，每次交付照 FR-116 記下範圍版本。
 - **FR-119**（四個問題各自可答）當時做了什麼 → 列本身（不變，FR-111）；事件發生時的範圍 → FR-117；現在的範圍 → FR-021；某次交付用了哪個範圍版本與哪些人工決定 → 該次的 `DeliveryRecord`（`basis.scopeVersion`、`basis.chainHead` 之前的註記、回答與規則）。Gate：`test/delivery/scope-history.test.ts`，以擁有者的例子為主案例：14:00 掃描 `10.0.0.5`、14:30 把 `10.0.0.0/24` 加入範圍 → 現在的關係 `deliver`／`in-scope`；`scopeAtEvent` 為 `no`；`scopeBasis: at-event` 時 `withhold`／`out-of-scope`；`DeliveryRecord.basis.scopeVersion` 是 14:30 那一列。另三案：建立時帶範圍、從未改過 → 第一次開啟寫 `observed`，之後的列 `yes`；關著時手改 `config.yaml` 再開 → `observed` 一列，落差期間分類不同的列 `unknown`；只改 `scopeFile` 的內容 → 同上。
 

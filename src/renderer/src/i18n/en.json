@@ -33,6 +33,8 @@
   "activity.delivery.filtered": "Exclude all matching records",
   "activity.delivery.machinePath": "Always exclude this folder · All projects",
   "activity.delivery.projectPath": "Always exclude this folder · This project",
+  "activity.delivery.scopeThenOut": "Out of scope at the time",
+  "activity.delivery.scopeThenUnknown": "Scope at the time unknown",
   "activity.delivery.stateAsk": "Awaiting delivery decision",
   "activity.delivery.stateCleared": "Content cleared",
   "activity.delivery.stateDeliver": "Included in delivery",
