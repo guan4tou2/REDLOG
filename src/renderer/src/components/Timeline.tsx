@@ -49,6 +49,7 @@ import { TimelineAxis } from './timeline/TimelineAxis'
 import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
+import { TimelineDetailPane } from './timeline/TimelineDetailPane'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
@@ -1598,6 +1599,20 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (!eventsMapRef.current.has(wantedFocusId)) void loadBackTo(wantedFocusId, !focusEventId)
   }, [wantedFocusId, loading, loadBackTo])
 
+  // The do-not-export switch moves only on the written value; null is a refusal.
+  const toggleDoNotExport = (id: string, excluded: boolean): void => {
+    const failed = (detail?: string): void => { toast(t('timeline.doNotExportFailed'), { type: 'error', detail }) }
+    window.redlog.delivery.setExcluded(id, excluded)
+      .then((v) => {
+        if (v === null) { failed(); return }
+        setDeliveryRevision(revision => revision + 1)
+        return window.redlog.delivery.exclusionStatus(id).then(status => {
+          if (selectedRef.current?.id === id) setExclusionStatus(status)
+        })
+      })
+      .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
+  }
+
   if (loading && events.length === 0) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -2022,38 +2037,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           top edge sets height in px (persisted to localStorage). Falling back
           to the CSS `max-h-[45vh]` when the operator hasn't dragged. */}
       {selectedEvent && detailOpen && active && (
-        <>
-          {/* 4px hit strip on the edge the pane grows from. */}
-          <div
-            data-testid="timeline-detail-resize"
-            className={`shrink-0 bg-redlog-elevated/50 hover:bg-redlog-accent/40 transition-colors relative ${
-              layout === 'bottom' ? 'h-1 cursor-row-resize' : 'w-1 cursor-col-resize'
-            }`}
-            title={t('timeline.resizeDetailPanel')}
-            onMouseDown={(e) => {
-              const box = detailPanelRef.current?.getBoundingClientRect()
-              detailPanel.beginResize(e, layout === 'bottom' ? box?.height ?? 320 : box?.width ?? 440)
-            }}
-            onDoubleClick={detailPanel.reset}
-          >
-            <div className={`absolute rounded bg-redlog-elevated-hover/50 pointer-events-none ${
-              layout === 'bottom'
-                ? 'left-1/2 top-0 -translate-x-1/2 h-1 w-8'
-                : 'top-1/2 left-0 -translate-y-1/2 w-1 h-8'
-            }`} />
-          </div>
-        <div
-          ref={detailPanelRef}
-          data-testid="timeline-detail-body"
-          className={`border-redlog-border/50 px-4 pb-3 bg-redlog-surface/80 overflow-y-auto ${
-            layout === 'bottom'
-              ? `shrink border-t min-h-[calc(var(--timeline-detail-header-height,0px)+1px)] ${detailPanel.px == null ? 'max-h-[45vh]' : ''}`
-              : 'shrink-0 border-l h-full'
-          }`}
-          style={detailPanel.px == null
-            ? (layout === 'right' ? { width: 440 } : undefined)
-            : (layout === 'bottom' ? { height: detailPanel.px } : { width: detailPanel.px })}
-        >
+        <TimelineDetailPane layout={layout} panel={detailPanel} panelRef={detailPanelRef} t={t}>
           <TimelineEventInspector
             headerRef={detailHeaderRef}
             event={selectedEvent}
@@ -2061,20 +2045,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             tierChip={tierChip}
             doNotExport={dneFlag}
             exportRuleLocked={ruleLocked}
-            onToggleDoNotExport={() => {
-              const id = selectedEvent.id
-              // The switch moves only on the written value; null is a refusal.
-              const failed = (detail?: string): void => { toast(t('timeline.doNotExportFailed'), { type: 'error', detail }) }
-              window.redlog.delivery.setExcluded(id, !dneFlag)
-                .then((v) => {
-                  if (v === null) { failed(); return }
-                  setDeliveryRevision(revision => revision + 1)
-                  return window.redlog.delivery.exclusionStatus(id).then(status => {
-                    if (selectedRef.current?.id === id) setExclusionStatus(status)
-                  })
-                })
-                .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
-            }}
+            onToggleDoNotExport={() => toggleDoNotExport(selectedEvent.id, !dneFlag)}
             onAround={() => setSharedTimeRange(windowAround(selectedEvent.timestamp))}
             operatorLabel={operatorLabel}
             titleOf={titleOf}
@@ -2099,8 +2070,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             onAmend={(id, changes) => void handleAmend(id, changes)}
             t={t}
           />
-        </div>
-        </>
+        </TimelineDetailPane>
       )}
       </div>
     </div>
