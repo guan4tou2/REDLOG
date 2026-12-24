@@ -1,9 +1,11 @@
 """Terminal selection from OS-observed process ancestry, never environment hints."""
 import os
-import plistlib
-import subprocess
 import sys
-from pathlib import Path
+
+# plistlib, subprocess and pathlib are imported where they are used. The relay
+# imports this module every time it starts, twice for each recorded command,
+# and the three cost more to load than everything else it imports (#25); only
+# a terminal that a selection restricts ever observes its origin.
 
 _APPS = {
     'dev.warp.Warp-Stable': 'WarpTerminal',
@@ -16,6 +18,7 @@ _BOUNDARIES = {'tmux', 'screen', 'ssh', 'sshd', 'wsl', 'wsl.exe'}
 
 
 def _process_table():
+    import subprocess
     # comm is the executable, not argv: unrelated process command lines may
     # contain secrets. One bounded observation avoids a subprocess per ancestor.
     result = subprocess.run(
@@ -32,6 +35,8 @@ def _process_table():
 
 
 def _bundle(executable):
+    import plistlib
+    from pathlib import Path
     actual = Path(executable)
     if not actual.is_absolute():
         return None
@@ -50,6 +55,9 @@ def _bundle(executable):
 def terminal_origin():
     if sys.platform != 'darwin':
         return None
+    import plistlib
+    import subprocess
+    from pathlib import Path
     try:
         first = _process_table()
         own_pid = os.getpid()
@@ -95,9 +103,10 @@ def selections_for(origin):
 
 
 def terminal_app_allowed(directory=None):
-    root = Path(directory or os.environ.get('_REDLOG_DIR') or Path.home() / '.redlog')
+    root = directory or os.environ.get('_REDLOG_DIR') or os.path.join(os.path.expanduser('~'), '.redlog')
     try:
-        wanted = (root / 'terminal-app').read_text().strip()
+        with open(os.path.join(root, 'terminal-app')) as file:
+            wanted = file.read().strip()
     except FileNotFoundError:
         return True
     except (OSError, UnicodeError):

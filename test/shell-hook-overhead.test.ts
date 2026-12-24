@@ -43,7 +43,10 @@ type Shell = 'zsh' | 'bash'
 
 const NATIVE = ['echo', 'printf', 'false', 'true', 'redlog', 'rm', 'mv', 'cd']
 const IDENTITY = '{"engagementId":"eng-1","operatorId":"op-1"}'
-type RelayIdentity = 'project' | 'missing' | 'empty'
+// `unreachable` is RedLog closed: it removes the identity as it quits and
+// leaves its port and token behind, so the POST is refused (curl's 7) with no
+// identity to spool under (#25).
+type RelayIdentity = 'project' | 'missing' | 'empty' | 'unreachable'
 
 const SESSION = [
   'echo plain-one',
@@ -125,10 +128,10 @@ export WORKDIR="$work" TABDIR="$work/tab	dir"
 mkdir -p "$HOME/.redlog" "$ZDOTDIR" "$work/bin" "$CAP" "$TABDIR"
 : > "$EXECLOG"
 printf 6660 > "$HOME/.redlog/api-port"; printf tok > "$HOME/.redlog/api-token"
-${relayIdentity === 'missing' ? '' :
+${relayIdentity === 'missing' || relayIdentity === 'unreachable' ? '' :
     `printf '%s' '${relayIdentity === 'empty' ? '{}' : IDENTITY}' > "$HOME/.redlog/active-identity.json"`}
 printf '%s' '{"native":${JSON.stringify(NATIVE)}}' > "$HOME/.redlog/command-class.json"
-printf 0 > "$RCF"
+printf ${relayIdentity === 'unreachable' ? 7 : 0} > "$RCF"
 ${shims}
 ${relayShims}
 cat > "$work/bin/curl" <<'FAKE'
@@ -211,7 +214,7 @@ async function runSession(shell: Shell, lines: string[], counting = false, relay
 }
 
 async function checkRelayStarts(shell: Shell): Promise<void> {
-  for (const identity of ['project', 'missing', 'empty'] as const) {
+  for (const identity of ['project', 'missing', 'empty', 'unreachable'] as const) {
     const label = `${shell}: ${identity} identity`
     // The same marker and probe run twice so neither needs classifying
     // inside the measured interval. Each marker records the probe's status.
