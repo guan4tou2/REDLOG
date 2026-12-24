@@ -29,7 +29,6 @@ import { getChainLength } from './evidence-chain'
 import { readCastSlice, readCastRange } from './cast-slice'
 import { getNtpOffsetMs, getLastNtpQuery } from './clock'
 import { redact, getRules } from './redaction'
-import { sanitize } from './sanitize'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
@@ -999,26 +998,6 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         // console.error for local debugging.
         console.error('[export/bundle] failed:', err.stack || err.message)
         json(res, 500, { error: 'export failed' })
-      }
-      return
-    }
-
-    // Four-layer redaction, layer 4 — sanitize event bytes for pre-delivery.
-    // POST /api/sanitize { event_ids, fields, reason?, dry_run? }
-    if (route === '/api/sanitize' && req.method === 'POST') {
-      const body = await readJsonObject(req, res, 'sanitize', ['event_ids', 'fields', 'reason', 'dry_run'], { eventIds: 'event_ids', dryRun: 'dry_run' })
-      if (!body) return
-      try {
-        const result = withEntrance(LEGACY_API, () => sanitize({
-          eventIds: Array.isArray(body.event_ids) ? body.event_ids : [],
-          fields: Array.isArray(body.fields) && body.fields.length ? body.fields : ['output', 'output_preview', 'command'],
-          engagementId, operatorId: operator.id,
-          reason: typeof body.reason === 'string' ? body.reason : undefined,
-          dryRun: body.dry_run === true
-        }))
-        json(res, result.dryRun ? 200 : 201, result)
-      } catch (e) {
-        internalError(res, 'sanitize', e)
       }
       return
     }

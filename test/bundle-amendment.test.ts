@@ -22,7 +22,7 @@ let events: typeof import('../src/core/db/events') | null = null
 let dbmod: typeof import('../src/core/db/index') | null = null
 let amendMod: typeof import('../src/core/marker-amend') | null = null
 let bundle: typeof import('../src/core/bundle-export') | null = null
-let sanitizeMod: typeof import('../src/core/sanitize') | null = null
+let sanitizeMod: typeof import('./helpers/manual-replacements') | null = null
 let retention: typeof import('../src/core/retention') | null = null
 let chain: typeof import('../src/core/chain-anchor') | null = null
 if (requires('better-sqlite3').ok) {
@@ -30,7 +30,7 @@ if (requires('better-sqlite3').ok) {
   dbmod = await import('../src/core/db/index')
   amendMod = await import('../src/core/marker-amend')
   bundle = await import('../src/core/bundle-export')
-  sanitizeMod = await import('../src/core/sanitize')
+  sanitizeMod = await import('./helpers/manual-replacements')
   retention = await import('../src/core/retention')
   chain = await import('../src/core/chain-anchor')
 }

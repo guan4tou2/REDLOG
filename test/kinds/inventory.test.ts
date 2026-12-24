@@ -34,7 +34,9 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // Spec 077 FR-024 adds the chained audit row for changes to delivery rules.
 // Spec 077 FR-053: `system:redacted`, written by bundle-export.ts just before a
 // v5 bundle's seal. 138 -> 139.
-const KIND_COUNT = 139
+// Spec 077 T055: `system:sanitized` lost its only writer (sanitize.ts) and is a
+// LEGACY kind in examples.ts. 139 -> 138.
+const KIND_COUNT = 138
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

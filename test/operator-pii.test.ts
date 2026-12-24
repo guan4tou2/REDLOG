@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { operatorPiiReplacements, scrubOperatorPii } from '../src/core/operator-pii'
+import { operatorPiiReplacements, scrubOperatorPii } from '../src/core/delivery/pii'
 
 describe('operatorPiiReplacements', () => {
   it('replaces the home path with <home>', () => {
@@ -152,7 +152,7 @@ describe('operator PII at every level of JSON escaping (FR-097)', () => {
 
 // Third review of FR-097: the patterns above are linear on any text, they do
 // not scrub what is not the operator's, and the over-scrubs that remain are
-// the deliberate ones named in src/core/operator-pii.ts.
+// the deliberate ones named in src/core/delivery/pii.ts.
 describe('operator PII: linear time, and nothing scrubbed that is not the operator\'s', () => {
   const HOMES: Array<[string, { home: string; user: string; host: string }]> = [
     ['Windows', { home: 'C:\\Users\\joanne', user: 'joanne', host: 'nope-host' }],

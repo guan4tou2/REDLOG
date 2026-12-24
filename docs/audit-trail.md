@@ -84,7 +84,7 @@ chain (layer 1 → layer 2 detection).
 | `pivot` `subtype: closed` | A foreground pivot's `command_end` lands (duration ≥ 2 s) | Both ends of a tunnel appear in the audit trail, not only when it opened |
 | `cleanup` events (own `cleanup` lane) | `history -c`, `journalctl --vacuum`, `wevtutil cl`, `shred`, `touch -t`, `chattr +i` detected in a shell command | NIST SP 800-86 mandates anti-forensics actions be tracked distinctly — buried in a shell row they can hide, on their own lane they can't |
 | `system.secret_revealed` | Reviewer clicked "Reveal" on an event with redaction spans (four-layer redaction, layer 3) | Raw secret bytes stay in the chain; a viewer who unmasks them leaves a chained record of *when*, *by whom*, and *which fields* — impossible to peek "silently" during review |
-| `system.sanitized` | `redlog-cli sanitize --confirm` wrote a masked copy for pre-delivery scrub (four-layer redaction, layer 4) | Bundle carries sanitized copies of the named fields; a bundle where a field looks masked without a matching `system.sanitized` event is detectably tampered |
+| `system.sanitized` | No longer written: the `sanitize` action was retired (Spec 077 T055). It recorded a manual replacement, which every export still applies | The replacement keeps a chained record of when it was made; a v5 bundle declares the delivered value in `system.redacted` |
 
 The `system.*` and `pivot.closed` events are best-effort — RedLog can't
 observe things it can't see (a tunnel closed on the remote side, a config
@@ -217,11 +217,12 @@ recomputable by anyone holding the bundle. A file is reported as one of:
   reported but cannot fail — that version had no way to declare one.
 - **differs** — the bytes are not what the event recorded. Always a failure.
 
-Layer-4 sanitizing and scope masking change **rows**, never attachment bytes:
-a masked row (its bodies, `params`, header, cookie and query values replaced by
-the marker) is listed in `evidence.transformedEventIds`, its body references
-are dropped (so the body is not referenced and not shipped), and screenshots
-of out-of-scope targets are left out and declared. No attachment is ever
+Delivery masking changes **rows**, never attachment bytes: a masked row (its
+bodies, `params`, header, cookie and query values replaced by the marker) is
+declared in `system.redacted` (v5) or listed in `evidence.transformedEventIds`
+(v4), a replaced body is inlined masked and its reference dropped (so the body
+is not shipped), and screenshots of out-of-scope targets are left out and
+declared. No attachment is ever
 substituted by policy, so there is nothing for the verifier to excuse.
 
 ### Export seal (bundle version 4)

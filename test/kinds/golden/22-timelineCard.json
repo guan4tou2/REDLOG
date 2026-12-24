@@ -1049,7 +1049,7 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "detail": null,
    "lane": "system",
    "meta": [],

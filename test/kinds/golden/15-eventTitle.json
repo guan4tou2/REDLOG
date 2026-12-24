@@ -165,7 +165,7 @@
   "system:recording_resumed": "⏺ Recording resumed",
   "system:redacted": "System event: redacted",
   "system:retention_pruned_logged": "Retention deleted 5 event(s) kept outside the hash chain",
-  "system:sanitized": "Content sanitized in ? event(s)",
+  "system:sanitized#legacy": "Content sanitized in ? event(s)",
   "system:scope_cleared": "✓",
   "system:scope_recomputed": "⟲",
   "system:scope_violation": "⚠ Out of scope: 10.9.9.9",

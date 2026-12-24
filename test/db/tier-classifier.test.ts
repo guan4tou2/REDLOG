@@ -211,7 +211,7 @@ const CHAINED_TODAY: readonly string[] = [
   'system:http_proxy_started', 'system:http_proxy_stopped', 'system:ip_verdict',
   'system:logged_tier_digest', 'system:opsec_airgap', 'system:opsec_state_changed',
   'system:producer_heartbeat', 'system:recording_paused', 'system:recording_resumed',
-  'system:retention_pruned_logged', 'system:sanitized', 'system:scope_cleared',
+  'system:retention_pruned_logged', 'system:scope_cleared',
   'system:scope_recomputed', 'system:scope_violation', 'system:screenshot_deleted',
   'system:screenshot_evicted', 'system:screenshot_pruned', 'system:session_start',
   'system:update_completed', 'system:update_not_applied', 'system:update_pending'

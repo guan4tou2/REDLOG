@@ -104,7 +104,7 @@ describe('POST /api/recording needs an explicit action', () => {
 
 describe('a JSON body must be an object', () => {
   const ROUTES = ['/api/events', '/api/marker', '/api/artifact', '/api/loot/scan', '/api/http-verify',
-    '/api/terminal/replay', '/api/sanitize', '/api/export/bundle', '/api/recording']
+    '/api/terminal/replay', '/api/export/bundle', '/api/recording']
 
   it.each(ROUTES)('null on %s is a 400 with a fixed message, not a 500 with internals', async (route) => {
     const r = await call('POST', route, 'null')
@@ -165,7 +165,6 @@ it.each([
   ['POST', '/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', extra: true }, 'extra'],
   ['POST', '/api/recording', { action: 'pause', extra: true }, 'extra'],
   ['POST', '/api/terminal/replay', { eventId: 'absent', event_id: 'typo' }, 'event_id (use eventId)'],
-  ['POST', '/api/sanitize', { event_ids: [], dry_run: true, extra: true }, 'extra'],
   ['POST', '/api/export/bundle', { since: 1, before: 7_200_001 }, 'since, before'],
   ['POST', '/api/export/bundle?since=1', undefined, 'since'],
   ['GET', '/api/export/har?status=500', undefined, 'status']

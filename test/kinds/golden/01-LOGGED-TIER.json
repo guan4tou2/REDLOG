@@ -165,7 +165,7 @@
   "system:recording_resumed": "chained",
   "system:redacted": "chained",
   "system:retention_pruned_logged": "chained",
-  "system:sanitized": "chained",
+  "system:sanitized#legacy": "chained",
   "system:scope_cleared": "chained",
   "system:scope_recomputed": "chained",
   "system:scope_violation": "chained",

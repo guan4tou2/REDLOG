@@ -13,14 +13,14 @@ import path from 'path'
 let events: typeof import('../src/core/db/events') | null = null
 let dbmod: typeof import('../src/core/db/index') | null = null
 let runner: typeof import('../src/core/scope-recompute-run') | null = null
-let sanitizeMod: typeof import('../src/core/sanitize') | null = null
+let sanitizeMod: typeof import('./helpers/manual-replacements') | null = null
 let chain: typeof import('../src/core/chain-anchor') | null = null
 let policies: typeof import('../src/core/alert/policies') | null = null
 if (requires('better-sqlite3').ok) {
   events = await import('../src/core/db/events')
   dbmod = await import('../src/core/db/index')
   runner = await import('../src/core/scope-recompute-run')
-  sanitizeMod = await import('../src/core/sanitize')
+  sanitizeMod = await import('./helpers/manual-replacements')
   chain = await import('../src/core/chain-anchor')
   policies = await import('../src/core/alert/policies')
 }

@@ -165,7 +165,7 @@
   "system:recording_resumed": true,
   "system:redacted": true,
   "system:retention_pruned_logged": true,
-  "system:sanitized": true,
+  "system:sanitized#legacy": true,
   "system:scope_cleared": true,
   "system:scope_recomputed": true,
   "system:scope_violation": true,

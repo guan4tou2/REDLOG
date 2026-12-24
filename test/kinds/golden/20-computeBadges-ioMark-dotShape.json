@@ -1990,7 +1990,7 @@
     "io": null
    }
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {

@@ -110,13 +110,22 @@ for (const name of Object.keys(KNOWN_GAPS)) {
   if (!verifiedSpecs.has(name)) failures.push(`KNOWN_GAPS lists ${name}, which is not a Verified spec`)
 }
 
-const executableRoots = ['README.md', 'electron-builder.yml', 'package.json', 'src', 'hooks', 'plugins', 'cli', '.github']
-const forbidden = ['shell-preexec-hook.sh', 'redlog-hook.zsh', 'claude-code-hook.sh']
-// One file may name them: it recognises the line an earlier bash install left
-// in a shell rc, so that the line can be reported and removed (#879). It loads
-// nothing and keeps nothing working. Exact path match, no directory or glob.
-// Spec 036's wider detection and migration stay removed.
-const forbiddenExempt = new Set(['src/core/retired-hook-lines.ts'])
+const executableRoots = ['README.md', 'electron-builder.yml', 'package.json', 'src', 'hooks', 'plugins', 'cli', 'tools', '.github']
+// Each removed name, and the one file (exact path, no directory or glob) that
+// may still name it.
+//   The hook files: src/core/retired-hook-lines.ts recognises the line an
+//   earlier bash install left in a shell rc, so that the line can be reported
+//   and removed (#879). It loads nothing and keeps nothing working. Spec 036's
+//   wider detection and migration stay removed.
+//   The sanitize action (Spec 077 T055, FR-097): src/core/db/retired-manual-
+//   replacements.ts reads the table it wrote, to copy its replacements into
+//   delivery_replacements on open. Nothing writes the table.
+const hookExempt = 'src/core/retired-hook-lines.ts'
+const forbidden = new Map([
+  ['shell-preexec-hook.sh', hookExempt], ['redlog-hook.zsh', hookExempt], ['claude-code-hook.sh', hookExempt],
+  ['sanitized_events', 'src/core/db/retired-manual-replacements.ts'],
+  ['/api/sanitize', null]
+])
 const textExtensions = new Set(['.md', '.yml', '.yaml', '.json', '.ts', '.tsx', '.js', '.mjs', '.sh', '.zsh', '.ps1'])
 
 function visit(candidate) {
@@ -127,10 +136,10 @@ function visit(candidate) {
     return
   }
   if (!textExtensions.has(path.extname(candidate))) return
-  if (forbiddenExempt.has(path.relative(root, candidate).split(path.sep).join('/'))) return
+  const relative = path.relative(root, candidate).split(path.sep).join('/')
   const text = fs.readFileSync(candidate, 'utf8')
-  for (const alias of forbidden) {
-    if (text.includes(alias)) failures.push(`${path.relative(root, candidate)}: removed compatibility entry ${alias}`)
+  for (const [alias, exempt] of forbidden) {
+    if (relative !== exempt && text.includes(alias)) failures.push(`${relative}: removed compatibility entry ${alias}`)
   }
 }
 for (const entry of executableRoots) visit(path.join(root, entry))

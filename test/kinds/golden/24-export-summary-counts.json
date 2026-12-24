@@ -1671,7 +1671,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,

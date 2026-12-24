@@ -1,25 +1,28 @@
-import crypto from 'crypto'
-import type Database from 'better-sqlite3'
-import { getDB } from './db/index'
-import type { RedLogEvent } from './db/events'
-import { ingestEvent } from './ingest'
-import { maskText } from './redaction'
+// Test fixture: a project with manual replacements, made the way the retired
+// `sanitize` action made them (Spec 077 T055). Production no longer writes
+// them; projects keep the ones they have (delivery_replacements, migrated from
+// sanitized_events). This writes the same chained system.sanitized row and the
+// same masked value, so a test can stand up such a project.
+//
+// `legacyTable: true` writes the earlier version's table instead, for the
+// migration tests.
+import crypto from 'node:crypto'
+import { getDB } from '../../src/core/db/index'
+import type { RedLogEvent } from '../../src/core/db/events'
+import { ingestEvent } from '../../src/core/ingest'
+import { maskText } from '../../src/core/redaction'
 
-// Layer 4 of the four-layer redaction model (docs/redaction-design.md):
-// producing sanitized bytes for pre-delivery scrub.
-//
-// This module NEVER mutates the source `events` row. Instead it:
-//   1. Reads the source event and its detected spans (event.data.redactions).
-//   2. Composes a masked copy of each requested field.
-//   3. Writes replacement bytes to the sanitized_events table.
-//   4. Appends a chained system.sanitized event that names the source event,
-//      the fields sanitized, and the SHA-256 of the replacement bytes.
-// The bundle export layer looks up sanitized_events on write and serves the
-// masked copy in the exported events.jsonl, keeping the source DB unchanged.
-//
-// Because sanitization only APPENDS to the chain, a bundle without matching
-// system.sanitized events is detectable as tampering (someone stripped bytes
-// without going through the audited path).
+/** The table as earlier versions created it (src/core/db/index.ts before T055). */
+export const LEGACY_TABLE = `CREATE TABLE IF NOT EXISTS sanitized_events (
+  source_event_id TEXT NOT NULL,
+  field TEXT NOT NULL,
+  sanitized_value TEXT NOT NULL,
+  replacement_sha256 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  sanitized_event_id TEXT NOT NULL,
+  PRIMARY KEY (source_event_id, field)
+);
+CREATE INDEX IF NOT EXISTS idx_sanitized_source ON sanitized_events(source_event_id);`
 
 interface RedactionSpan {
   field: string
@@ -48,6 +51,9 @@ export interface SanitizeInput {
   reason?: string
   /** When true, return what WOULD be sanitized without writing anything. */
   dryRun?: boolean
+  /** Write the earlier version's sanitized_events table only, not
+   *  delivery_replacements: a project as that version left it. */
+  legacyTable?: boolean
 }
 
 export interface SanitizeResult {
@@ -131,21 +137,22 @@ export function sanitize(input: SanitizeInput): SanitizeResult {
   if (!chained) throw new Error('Failed to append system.sanitized event')
 
   const db = getDB()
-  const stmt = db.prepare(
+  // An earlier version's table, for a project in the shape it left behind.
+  if (input.legacyTable) db.exec(LEGACY_TABLE)
+  const stmt = input.legacyTable ? db.prepare(
     `INSERT OR REPLACE INTO sanitized_events
      (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
      VALUES (?, ?, ?, ?, ?, ?)`
-  )
-  // Spec 077 T055: the table delivery reads, in the same transaction.
-  const delivered = db.prepare(
+  ) : null
+  const delivered = input.legacyTable ? null : db.prepare(
     `INSERT OR REPLACE INTO delivery_replacements
      (event_id, field, value, value_sha256, created_at, audit_event_id)
      VALUES (?, ?, ?, ?, ?, ?)`
   )
   const tx = db.transaction((rows: SanitizedRow[]) => {
     for (const r of rows) {
-      stmt.run(r.source_event_id, r.field, r.sanitized_value, r.replacement_sha256, r.created_at, chained.id)
-      delivered.run(r.source_event_id, r.field, r.sanitized_value, r.replacement_sha256, r.created_at, chained.id)
+      stmt?.run(r.source_event_id, r.field, r.sanitized_value, r.replacement_sha256, r.created_at, chained.id)
+      delivered?.run(r.source_event_id, r.field, r.sanitized_value, r.replacement_sha256, r.created_at, chained.id)
     }
   })
   tx(toWrite)

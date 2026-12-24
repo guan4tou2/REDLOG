@@ -157,8 +157,7 @@ describeDB('api-server', () => {
     ['/api/loot/scan', { text: 'plain text', target_id: 'host.test' }, 'target_id (use targetId)'],
     ['/api/http-verify', { scheme: 'https', nonce: 'rv-abcdefgh1234', userAgent: 'Example' }, 'userAgent (use user_agent)'],
     ['/api/recording', { action: 'pause', unexpected: true }, 'unexpected'],
-    ['/api/terminal/replay', { eventId: 'absent', event_id: 'typo' }, 'event_id (use eventId)'],
-    ['/api/sanitize', { event_ids: [], dry_run: true, extra: true }, 'extra']
+    ['/api/terminal/replay', { eventId: 'absent', event_id: 'typo' }, 'event_id (use eventId)']
   ] as const)('rejects unknown JSON fields on %s', async (route, body, field) => {
     const before = getEventCount()
     const r = await post(route, body)
@@ -279,8 +278,7 @@ describeDB('api-server', () => {
   // marker one wrote into the next project under the operator its token named
   // in the previous one.
   for (const [route, first, rest] of [
-    ['/api/marker', '{"title":', '"inflight marker"}'],
-    ['/api/sanitize', '{"event_ids":', '[],"dry_run":false}']
+    ['/api/marker', '{"title":', '"inflight marker"}']
   ] as const) {
     it(`refuses ${route} when its body spans a project switch`, async () => {
       const before = getEventCount()

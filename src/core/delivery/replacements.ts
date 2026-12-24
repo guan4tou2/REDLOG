@@ -2,8 +2,9 @@
 // them. A replacement is the whole delivered value of one top-level field of
 // one row; delivery applies it before the current policy (S48 第 4 點).
 //
-// The values were written by `sanitize` into sanitized_events and copied here
-// by `migrateManualReplacements` (db/index.ts) when the project was opened.
+// The values were written by the retired `sanitize` action and copied here by
+// `migrateManualReplacements` (db/retired-manual-replacements.ts) when the
+// project was opened. Nothing writes new ones.
 import crypto from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { getDB } from '../db/index'

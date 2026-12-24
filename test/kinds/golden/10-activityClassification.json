@@ -165,7 +165,7 @@
   "system:recording_resumed": "system",
   "system:redacted": "system",
   "system:retention_pruned_logged": "system",
-  "system:sanitized": "system",
+  "system:sanitized#legacy": "system",
   "system:scope_cleared": "system",
   "system:scope_recomputed": "system",
   "system:scope_violation": "security",

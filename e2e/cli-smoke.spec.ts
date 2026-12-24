@@ -67,7 +67,6 @@ test('redlog-cli smoke against a live app', async () => {
     ['chain verify', ['chain', 'verify']],
     ['chain verify --full', ['chain', 'verify', '--full']],
     ['chain anchors', ['chain', 'anchors']],
-    ['sanitize --dry-run', shellId ? ['sanitize', shellId, '--fields', 'command', '--dry-run', '--reason', 'release-check'] : ['sanitize', '--help']],
     ['export bundle', ['export', 'bundle']]
   ]
 

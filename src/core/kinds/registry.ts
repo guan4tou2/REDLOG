@@ -403,7 +403,10 @@ export const KINDS = [
   kind('system:recording_paused', defaults.system, { role: 'state', shape: 'start', delivery: { summary: 'pause' } }),
   kind('system:recording_resumed', defaults.system, { role: 'state', shape: 'end' }),
   kind('system:retention_pruned_logged', defaults.system, { appliesRange: { from: 'applies_from', to: 'applies_to' } }),
-  kind('system:sanitized', defaults.system, { appliesRange: { from: 'applies_from', to: 'applies_to' } }),
+  kind('system:sanitized', defaults.system, {
+    writers: ['legacy'], appliesRange: { from: 'applies_from', to: 'applies_to' },
+    legacy: { lastWrittenIn: '0.20.0-rc.3', reason: 'The sanitize action was retired (Spec 077 T055); its replacements are applied from delivery_replacements.' },
+  }),
   kind('system:scope_cleared', defaults.system, { family: 'signals', lane: 'scope', invalidates: ['scope'] }),
   kind('system:scope_recomputed', defaults.system, { family: 'signals', lane: 'scope', invalidates: ['scope'] }),
   kind('system:scope_violation', defaults.system, {
