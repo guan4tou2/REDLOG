@@ -9,6 +9,7 @@ export const PAGE_SOURCES = {
     { file: 'settings/ToolProfileCards.tsx' },
     { file: 'settings/ManualStepList.tsx' },
     { file: 'WslPanel.tsx' },
+    { file: 'WslNetworkNotice.tsx' },
     { file: 'RecordTerminalFlow.tsx' },
     { file: 'CapturePreparation.tsx' },
     { file: 'Settings.tsx', after: "{tab === 'hooks'", before: "{tab === 'captureControl'" },
