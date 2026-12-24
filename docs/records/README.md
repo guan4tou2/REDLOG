@@ -216,6 +216,7 @@
 | 紀錄 | 用途 |
 |---|---|
 | [總待辦清單](2026-12-24/MASTER-BACKLOG.md) | Tier 0 到 Tier 4 的執行順序：#179 Phase 1 收尾、P0/P1 效能與誠實擷取（#25、#109、#37、#19/#23、#4、#38）、AI 與資料保護、Phase 2 平台化、Phase 3 單表與 redlogd；無法在 macOS 驗的項目記到 #163。不取代 `docs/WORK-PLAN.md` |
+| [Windows 11 上只有實機能做的檢查](2026-12-24/WINDOWS-NATIVE-CHECKS.md) | `main@540c7d7d` 開發版 build 在 Windows 11 上的實測：內建 PowerShell／Git Bash／WSL 分頁的輸出、Kali bash 5.3.9、WSL `exit`、Wi-Fi 名稱、HUD 的 CPU／GPU（#37）、整個專案 bundle 匯出的主程序停頓（#23，通過）、即時寫入加搜尋時的主程序停頓（#23，不通過）；以及沒有做的項目各缺什麼。腳本在 `2026-12-24/windows-native-checks/` |
 
 ## 放置與維護
 

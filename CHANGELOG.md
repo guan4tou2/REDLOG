@@ -5,6 +5,13 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Filtering the Timeline no longer holds up recording (#23).** With text in
+  the Timeline's filter box while events arrived, RedLog stopped responding
+  for seconds at a time and events sent by shell hooks timed out. Measured on
+  Windows 11 with 210,000 events and 50 arriving a second, the longest stall
+  went from 6.7 s to 0.5 s, and events refused in 30 seconds from 533 of
+  1,604 to none. While history is still loading, the count of earlier
+  matches stays pending instead of being asked again for every page.
 - **Screen Recording, said before the first screenshot (#175).** On macOS the
   first-run page reads the permission without asking for it. When it is
   denied, a notice says a screenshot would hold only the wallpaper, opens the
