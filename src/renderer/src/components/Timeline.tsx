@@ -11,8 +11,6 @@ import { useContainerWidth } from '../hooks/useContainerWidth'
 import { EVENT_NOTE_SAVED } from './timeline/EventNoteField'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
-import { toast } from './Toast'
-import { writeClipboard } from '../lib/clipboard'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
@@ -41,10 +39,11 @@ import { useTrackClusters } from '../hooks/useTrackClusters'
 import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/useTimelineSources'
 import { useTrackWheel } from '../hooks/useTrackWheel'
 import { useTrackJumps } from '../hooks/useTrackJumps'
+import { useEventActions } from '../hooks/useEventActions'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { filterVisibleClusters, type TimelineCluster } from '../lib/timelineGeometry'
+import { filterVisibleClusters } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
@@ -59,7 +58,7 @@ import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainS
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
-  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
+  drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
   timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
   sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
@@ -68,13 +67,10 @@ import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import type { AmendableValues } from '../lib/markerFold'
-import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
   LANES, LANE_LABEL_KEYS, type LaneId,
-  type PluginEventType,
   displayTs
 } from '../lib/timelineDomain'
 import type { MarkEventAnchor } from '../lib/markAnchor'
@@ -121,20 +117,6 @@ const NO_HIDDEN_LANES: ReadonlySet<LaneId> = new Set()
 // Read defensively — this runs at module load, before the preload bridge
 // is guaranteed present (e.g. in tests). Default to mac styling, as App does.
 const isMacPlatform = isMac
-
-// A switch rather than a code→key lookup table, so every key appears inside a
-// literal t() call: test/i18n-keys.test.ts can only see those, and a table of
-// key STRINGS would leave all four unchecked — which is exactly how a key that
-// renders as `marker.amendErr.notFound` to the operator gets shipped.
-function amendErrorWhy(code: string, t: (k: string) => string): string | undefined {
-  switch (code) {
-    case 'not-found': return t('marker.amendErr.notFound')
-    case 'not-a-marker': return t('marker.amendErr.notAMarker')
-    case 'invalid-changes': return t('marker.amendErr.invalidChanges')
-    case 'no-active-project': return t('marker.amendErr.noActiveProject')
-    default: return undefined
-  }
-}
 
 interface TimelinePanelProps {
   focusEventId?: string
@@ -516,7 +498,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   })
 
   // Spec 038 (research R1): the pages and the live channel, into one row buffer.
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, publishLive } = useTimelineRows(active, filterKey, {
     eventFilterRef, generationRef, rowBuffer, setEvents, setLiveError, setOutsideFilter, requestTotal, admitCount,
     placeOnReady, didScrollToNow, selectedRef,
     clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
@@ -967,70 +949,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (evt) openEventBody(evt, how, mark.intervals[0].memberIds.includes(selectedRef.current?.id ?? ''))
   }, [openEventBody])
 
-  const copyEventJson = useCallback(() => {
-    if (!selectedEvent) return
-    // §10: no masked variant. The data is already on the operator's own
-    // machine — masking it here protected nothing and cost a step, and the
-    // "did I remember to hit Reveal?" question meant a copied JSON could be
-    // silently incomplete. The redaction boundary that matters is layer 4, on
-    // the way *out*: bundle export and the blue-team webhook both
-    // redact in src/core, independently of anything the renderer shows.
-    void writeClipboard(JSON.stringify(selectedEvent, null, 2)).then((ok) =>
-      toast(ok ? t('toast.copied') : t('toast.copyFailed'), ok ? 'success' : 'error')
-    )
-  }, [selectedEvent, t])
-
-  // Write a correction. No confirm dialog and no undo toast: the spec makes
-  // this first-level with no undo, because an undo that quietly removed the
-  // amendment would be an edit wearing another name. Amend again instead.
-  const handleAmend = useCallback(async (markerId: string, changes: Partial<AmendableValues>) => {
-    const res = await window.redlog.marker.amend(markerId, changes)
-    if (res?.ok) {
-      toast(t('marker.amendSaved'), 'success')
-      return
-    }
-    // §9: what happened, why, one action — never the raw error as the headline.
-    const why = amendErrorWhy(res?.error ?? 'invalid-changes', t)
-    toast(t('marker.amendFailed'), {
-      type: 'error',
-      why,
-      detail: res && 'detail' in res ? res.detail : undefined,
-      action: { label: t('marker.amendRetry'), onClick: () => void handleAmend(markerId, changes) }
-    })
-  }, [t])
-
-  // A marker is almost always older than the correction that names it, and the
-  // panel pages newest-first 200 rows at a time — so the row this amendment
-  // revises is usually not loaded. Fetch it by id rather than telling the
-  // operator the chain is broken.
-  const resolveReferencedEvent = useCallback(async (eventId: string) => {
-    const known = eventsMapRef.current.get(eventId)
-    if (known) { setSelectedEvent(known); setDetailOpen(true); scrollToEvent(known); return }
-    try {
-      const [fetched] = (await window.redlog.events.getById([eventId])) ?? []
-      // Hidden meanwhile: the page now shown owns the selected event.
-      if (!fetched || !activeNow.current) return
-      // A referenced row the shared filter excludes (an amended marker older
-      // than the time range, say) opens in the detail panel but is never
-      // drawn: the track holds admitted rows only (spec 038 FR-004).
-      const admitted = await window.redlog.events.matchIds({
-        ids: [fetched.id], filter: eventFilterRef.current, excludeHousekeeping: true
-      })
-      if (!activeNow.current) return
-      setSelectedEvent(fetched)
-      setDetailOpen(true)
-      if (!admitted.includes(fetched.id)) { setOutsideFilter(true); return }
-      rowBuffer.add([fetched])
-      setEvents(rowBuffer.rows())
-      requestAnimationFrame(() => scrollToEvent(fetched))
-    } catch (err) {
-      toast(t('timeline.referenceFailed'), {
-        type: 'error',
-        detail: err instanceof Error ? err.message : String(err),
-        action: { label: t('common.retry'), onClick: () => { void resolveReferencedEvent(eventId) } }
-      })
-    }
-  }, [scrollToEvent, t])
+  // Amend a marker, open the row a correction names, and set do-not-export.
+  const { handleAmend, resolveReferencedEvent, toggleDoNotExport } = useEventActions({
+    t, eventsMapRef, eventFilterRef, activeNow, selectedRef, rowBuffer, setEvents, scrollToEvent,
+    setOutsideFilter, setDeliveryRevision, setExclusionStatus,
+    open: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
 
   // Spec 038 (research R6): reach an admitted event older than the drawn range.
   const { loadBack, setLoadBack, loadBackTo } = useTimelineLoadBack(active, {
@@ -1051,20 +975,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     focusLoadBackRef.current = wantedFocusId
     if (!eventsMapRef.current.has(wantedFocusId)) void loadBackTo(wantedFocusId, !focusEventId)
   }, [wantedFocusId, loading, loadBackTo])
-
-  // The do-not-export switch moves only on the written value; null is a refusal.
-  const toggleDoNotExport = (id: string, excluded: boolean): void => {
-    const failed = (detail?: string): void => { toast(t('timeline.doNotExportFailed'), { type: 'error', detail }) }
-    window.redlog.delivery.setExcluded(id, excluded)
-      .then((v) => {
-        if (v === null) { failed(); return }
-        setDeliveryRevision(revision => revision + 1)
-        return window.redlog.delivery.exclusionStatus(id).then(status => {
-          if (selectedRef.current?.id === id) setExclusionStatus(status)
-        })
-      })
-      .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
-  }
 
   const trackGestures = useTrackGestures(scrollRef, {
     timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, t
