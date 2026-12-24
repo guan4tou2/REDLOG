@@ -48,9 +48,9 @@ let dir = ''
 let token = ''
 const project = () => ({ id: 'p', name: 'bundle', path: dir, createdAt: 1, lastOpened: 1 })
 
-function call(method: string, url: string): Promise<{ status: number; json: () => Record<string, unknown> }> {
-  const req = Readable.from([]) as unknown as http.IncomingMessage
-  Object.assign(req, { method, url, headers: { host: '127.0.0.1:6660', authorization: `Bearer ${token}` }, socket: { remoteAddress: '127.0.0.1' } })
+function call(method: string, url: string, body?: unknown): Promise<{ status: number; json: () => Record<string, unknown> }> {
+  const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as unknown as http.IncomingMessage
+  Object.assign(req, { method, url, headers: { host: '127.0.0.1:6660', authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, socket: { remoteAddress: '127.0.0.1' } })
   return new Promise((resolve) => {
     let status = 200
     const res = {
@@ -223,6 +223,22 @@ describe('POST /api/export/bundle', () => {
       const manifest = r.json().manifest as { tiers: { loggedDigest: unknown } }
       expect(digestEvents(r.json().outDir as string).at(-1)).toMatchObject(manifest.tiers.loggedDigest as object)
     }
+  }, 60_000)
+
+  it('passes scope_basis to the worker bundle, whose seal records it; a value it does not know is a 400 (Spec 077 FR-118)', async () => {
+    api.configureApi({ engagementId: 'eng', operatorId: 'op-primary', bundleExporter: createDirectBundleExporter(runExportTask, project) })
+    const seal = (outDir: string): Record<string, any> => JSON.parse(lines(path.join(outDir, 'events.jsonl')).at(-1)!.data as string)
+    const atEvent = await call('POST', '/api/export/bundle', { scope_basis: 'at-event' })
+    expect(atEvent.status).toBe(201)
+    expect(seal(atEvent.json().outDir as string).delivery.basis.scopeBasis).toBe('at-event')
+    const current = await call('POST', '/api/export/bundle')
+    expect(current.status).toBe(201)
+    expect(seal(current.json().outDir as string).delivery.basis.scopeBasis).toBe('current')
+    const bad = await call('POST', '/api/export/bundle', { scope_basis: 'then' })
+    expect(bad.status).toBe(400)
+    expect(bad.json()).toEqual({ error: 'scope_basis must be current or at-event' })
+    const camel = await call('POST', '/api/export/bundle', { scopeBasis: 'at-event' })
+    expect(camel.status).toBe(400)
   }, 60_000)
 
   it('leaves personal flows out of HAR and worker bundles unless they are in scope', async () => {

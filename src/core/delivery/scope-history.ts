@@ -29,7 +29,7 @@
 
 import type { ScopePolicy } from '../scope-evaluator'
 import type { ScopeVersionRow } from '../scope-version'
-import { classifyTarget, type SourceLookup, type TargetRow } from './target'
+import { classifyTarget, determinedTarget, resolveRecordedTargets, type SourceLookup, type TargetRelation, type TargetRow } from './target'
 
 /** Whether the row was in scope at the time. */
 export type ScopeThen = 'yes' | 'no' | 'unknown'
@@ -87,22 +87,75 @@ function inForceAt(history: ScopeHistory, timestamp: number): number {
   return at
 }
 
+/** A row as the HTTP peer pairing reads it (`resolveRecordedTargets`), with the
+ *  time it is judged at. */
+type RecordedRow = Parameters<typeof resolveRecordedTargets>[1][number] & { timestamp: number }
+
+/** How one version judges a row: the index of the version and the row. */
+export type VersionJudge = (versionIndex: number, row: TargetRow) => TargetRelation
+
+/** The judgement FR-117 makes, with the relation it was made from: the version
+ *  in force at the row's time judges it, and a gap after that version whose two
+ *  ends disagree makes it `unknown`. `judge` is how a version judges a row:
+ *  `classifyTarget` against the version's lists here and for the reader, and
+ *  the same with the HTTP peer pairing for delivery (`atEventTargets`). One
+ *  definition, so the reader and `scopeBasis: 'at-event'` cannot disagree. */
+export function relationAtEvent(
+  row: TargetRow & { timestamp: number }, history: ScopeHistory, judge: VersionJudge
+): { then: ScopeThen; why: ScopeThenUnknown | null; version: string | null; relation: TargetRelation | null } {
+  const { versions } = history
+  const at = inForceAt(history, row.timestamp)
+  if (at < 0) return { then: 'unknown', why: 'no-version', version: null, relation: null }
+  const version = versions[at]
+  const relation = judge(at, row)
+  const then = thenOf(relation)
+  if (then === 'unknown') return { then, why: 'ask', version: version.id, relation }
+  if (version.gapAfter && at + 1 < versions.length && thenOf(judge(at + 1, row)) !== then) {
+    return { then: 'unknown', why: 'gap', version: version.id, relation: null }
+  }
+  return { then, why: null, version: version.id, relation }
+}
+
+function thenOf(relation: TargetRelation): ScopeThen {
+  return relation.relation === 'in-scope' ? 'yes' : relation.relation === 'out-of-scope' ? 'no' : 'unknown'
+}
+
 /** The answer and, when it is `unknown`, why; `version` is the id of the version
  *  the row was judged by, or null before the first one. */
 export function scopeAtEventDetail(
   row: TargetRow & { timestamp: number }, history: ScopeHistory, sourceOf?: SourceLookup
 ): { then: ScopeThen; why: ScopeThenUnknown | null; version: string | null } {
-  const { versions } = history
-  const at = inForceAt(history, row.timestamp)
-  if (at < 0) return { then: 'unknown', why: 'no-version', version: null }
-  const version = versions[at]
-  const then = scopeThenUnder(row, version.policy, sourceOf)
-  if (then === 'unknown') return { then, why: 'ask', version: version.id }
-  const next = versions[at + 1]
-  if (version.gapAfter && next && scopeThenUnder(row, next.policy, sourceOf) !== then) {
-    return { then: 'unknown', why: 'gap', version: version.id }
+  const { then, why, version } = relationAtEvent(row, history, (i, r) => classifyTarget(r, history.versions[i].policy, sourceOf))
+  return { then, why, version }
+}
+
+/** FR-118, `scopeBasis: 'at-event'`: the relation `deliver` reads in place of
+ *  the frozen scope's. `yes` and `no` are the version's own relation (in scope,
+ *  out of scope, with what matched); `unknown` is a relation that is asked
+ *  about: `unconfirmed` with the reason `scope-then-unknown`, or the version's
+ *  own `ask` (no target, a conflict, an empty allow-list) as it is. A row
+ *  before the first version is unknown (R34), never in scope. Each version's
+ *  relation is the one delivery makes against those lists, HTTP peer pairing
+ *  included (`resolveRecordedTargets`), worked out once per version. */
+export function atEventTargets<R extends RecordedRow>(history: ScopeHistory, snapshot: readonly R[]): (row: R) => TargetRelation {
+  const judges = new Map<number, (row: R) => TargetRelation>()
+  const judge = (i: number, row: R): TargetRelation => {
+    let of = judges.get(i)
+    if (!of) {
+      of = resolveRecordedTargets(history.versions[i].policy, snapshot)
+      judges.set(i, of)
+    }
+    return of(row)
   }
-  return { then, why: null, version: version.id }
+  return (row) => {
+    const at = relationAtEvent(row, history, (i, r) => judge(i, r as R))
+    // In or out of scope, or the version's own `ask`: its relation as it is.
+    if (at.relation) return at.relation
+    const target = determinedTarget(row)
+    return target
+      ? { relation: 'unconfirmed', target: target.target, basis: target.basis, why: 'scope-then-unknown' }
+      : { relation: 'no-target', why: 'none' }
+  }
 }
 
 /** FR-117: whether the row was in scope at the time it happened. */

@@ -15,6 +15,7 @@ import { deliveryRecord, idListSha256, type ChainHead } from './delivery/record'
 import type { DeliverySummary, WithheldReason } from './delivery/deliver'
 import { canonicalStringify } from './db/event-write'
 import { rebuildBundleCompanions } from './bundle-companions'
+import type { ScopeBasis } from './delivery/deliver'
 import { requireScopeVersion, type ScopeVersionRef } from './scope-version'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
 import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
@@ -203,6 +204,10 @@ export interface ExportBundleOpts {
    *  /api/export/bundle` sets it after writing the version (FR-115 item 2);
    *  without it the seal's `basis.scopeVersion` is `null` when there is none. */
   requireScopeVersion?: boolean
+  /** The direct path only (no plan): judge each row by the scope at the time
+   *  it happened (Spec 077 FR-118), as `POST /api/export/bundle` asks with
+   *  `scope_basis`. The seal's record says which (`basis.scopeBasis`). */
+  scopeBasis?: ScopeBasis
   /** The engagement scope `deliver` judges rows by (and the personal domains it
    *  names). Omit it and every row with a target is asked about, not delivered. */
   scope?: ScopeForSanitize
@@ -236,7 +241,7 @@ export interface ExportBundleOpts {
    *  names. The direct bundle gives none and its seal has no `delivery` (Spec 077
    *  rulings 25 and 26 leave `/api/export/*` to a later owner question). Not in
    *  the manifest: the summary is the project's, the manifest is the bundle's. */
-  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null }
+  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis?: ScopeBasis }
   /** Files the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: ReadonlySet<string>
   /** The approved preview's attachment rows, recorded in the manifest so a
@@ -517,7 +522,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let doNotExportDropped: number
   // What the seal's `delivery` is worked out from when no plan gave it: the
   // direct path's own summary and the chain head it was loaded at.
-  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null } | null = null
+  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } | null = null
   /** v5: why each chained row that is not delivered is withheld. */
   let stubReasonOf: (id: string) => WithheldReason | null = () => null
   if (opts.includeEventIds) {
@@ -531,7 +536,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     verdict = attachmentVerdict(loaded)
     if (v5) stubReasonOf = withheldReasonOf(loaded)
   } else {
-    const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope))
+    const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope), opts.scopeBasis)
     deliveredIds = direct.ids
     verdict = direct.attachmentVerdict
     doNotExportDropped = direct.summary.withheld.operatorExcluded
@@ -539,7 +544,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     // file, so its scope is a version on the chain or there is no bundle.
     directDelivery = {
       summary: direct.summary, chainHead: direct.chainHead,
-      scopeVersion: opts.requireScopeVersion ? requireScopeVersion(direct.scopeVersion) : direct.scopeVersion
+      scopeVersion: opts.requireScopeVersion ? requireScopeVersion(direct.scopeVersion) : direct.scopeVersion,
+      scopeBasis: direct.scopeBasis
     }
     stubReasonOf = (id) => direct.stubs.get(id) ?? null
   }
@@ -1245,7 +1251,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     if (idListSha256(writtenIds) !== sealed.summary.selectedIdsSha256) throw new Error('source-unavailable')
     delivery = deliveryRecord(
       { exportId, at: new Date().toISOString(), format: 'bundle', destination: opts.delivery ? 'folder' : 'api' },
-      { chainHead: sealed.chainHead, scopeVersion: sealed.scopeVersion, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
+      { chainHead: sealed.chainHead, scopeVersion: sealed.scopeVersion, scopeBasis: sealed.scopeBasis, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
       sealed.summary
     )
   }

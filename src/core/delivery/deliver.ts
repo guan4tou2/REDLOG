@@ -72,6 +72,7 @@ import type { ParsedMark } from './selectors'
 import { resolveRules, type DeliveryRules } from './rules'
 import { idListSha256 } from './record'
 import { classifyTarget, resolveRecordedTargets } from './target'
+import { atEventTargets, type ScopeHistory } from './scope-history'
 import { applyReplacements, type Replacements } from './transitional-mask'
 import { deliveryOf, resolveMarks, type DeliveryContext, type DeliveryRow, type DeliveryState, type MarkSummary } from './state'
 
@@ -94,6 +95,14 @@ export interface DeliveryRequest<R extends DeliverableRow> {
   rules?: DeliveryRules
   scope: ScopePolicy
   includeOutOfScope: boolean
+  /** FR-118: which scope a row's relation is judged by. `current` (the default)
+   *  is `scope`, the frozen snapshot. `at-event` is the scope in force when the
+   *  row happened, replayed from `scopeHistory` (FR-117): `yes` is in scope,
+   *  `no` out of scope, `unknown` asked about. Rules and the counts read the
+   *  same relation. */
+  scopeBasis?: ScopeBasis
+  /** The scope versions on the chain at the basis; needed for `at-event`. */
+  scopeHistory?: ScopeHistory
   isCleared: (id: string) => boolean
   /** What the operator's sanitize action stored for a row, by field. Asked only
    *  for rows that are delivered. */
@@ -102,6 +111,9 @@ export interface DeliveryRequest<R extends DeliverableRow> {
 }
 
 export type DeliveryMask = <R extends DeliverableRow>(row: R) => R
+
+/** FR-118: the scope a delivery judges by. */
+export type ScopeBasis = 'current' | 'at-event'
 
 /** Apply manual replacements before the current policy (Spec 077 S48). */
 export function maskDeliveredRow<R extends DeliverableRow>(
@@ -204,7 +216,10 @@ export function deliveryContext<R extends DeliverableRow>(request: DeliveryReque
   const resolution = resolveMarks(request.marks, request.snapshot)
   const byId = new Map<string, DeliveryRow>()
   for (const row of request.snapshot) byId.set(row.id, row)
-  const targetOf = resolveRecordedTargets(request.scope, request.snapshot)
+  if (request.scopeBasis === 'at-event' && !request.scopeHistory) throw new Error('deliver: scopeBasis at-event needs the scope history')
+  const targetOf = request.scopeBasis === 'at-event'
+    ? atEventTargets(request.scopeHistory!, request.snapshot)
+    : resolveRecordedTargets(request.scope, request.snapshot)
   return {
     scope: request.scope,
     includeOutOfScope: request.includeOutOfScope,

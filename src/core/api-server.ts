@@ -39,7 +39,7 @@ import { writeApprovedHar } from './har-export-stream'
 import { sealExportedFile } from './export-file-seal'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { deliver } from './delivery/deliver'
-import type { DeliverySummary } from './delivery/deliver'
+import type { DeliverySummary, ScopeBasis } from './delivery/deliver'
 import { deliveryBasis } from './delivery/record'
 import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
@@ -277,6 +277,15 @@ async function readJsonObject(
   if (!parsed.ok) { json(res, 400, { error: parsed.error }); return null }
   if (rejectUnknownFields(res, Object.keys(parsed.body), fields, suggestions)) return null
   return parsed.body
+}
+
+/** Spec 077 FR-118: `scope_basis`, which scope an export judges rows by.
+ *  Absent is `current`, the scope now; `at-event` is each row's scope at the
+ *  time it happened. */
+function parseScopeBasis(value: unknown): { ok: true; value: ScopeBasis | undefined } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true, value: undefined }
+  if (value === 'current' || value === 'at-event') return { ok: true, value }
+  return { ok: false, error: 'scope_basis must be current or at-event' }
 }
 
 /** A 500 says that something failed, never what: the message can carry paths,
@@ -605,7 +614,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/export/har' && req.method === 'GET') {
-      if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit'], { target: 'target_id' })) return
+      if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit', 'scope_basis'], { target: 'target_id', scopeBasis: 'scope_basis' })) return
+      const scopeBasisP = parseScopeBasis(url.searchParams.get('scope_basis'))
+      if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
       const sinceP = parseTimeParam(url.searchParams.get('since'), 'since')
       const beforeP = parseTimeParam(url.searchParams.get('before'), 'before')
       const limitP = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.har.fallback, API_LIMITS.har.max)
@@ -629,7 +640,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const scope = activeExportScope(config)
       const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
       // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
-      const loaded = requestForRows(rows, scope, { snapshot: 'whole' })
+      const loaded = requestForRows(rows, scope, { snapshot: 'whole', scopeBasis: scopeBasisP.value })
       // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
@@ -989,14 +1000,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
     if (route === '/api/export/bundle' && req.method === 'POST') {
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
-      if (!await readJsonObject(req, res, 'export', [], undefined, true)) return
+      const body = await readJsonObject(req, res, 'export', ['scope_basis'], { scopeBasis: 'scope_basis' }, true)
+      if (!body) return
+      const scopeBasisP = parseScopeBasis(body.scope_basis)
+      if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
+      const scopeBasis = scopeBasisP.value
       try {
         const config = activeExportConfig()
         // Spec 077 FR-115 item 2, as for the HAR above.
         withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId }))
         const scope = activeExportScope(config)
         const exporter = bundleExporterRef
-        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope, requireScopeVersion: true }))
+        const basisOpt = scopeBasis ? { scopeBasis } : {}
+        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope, ...basisOpt }) : exportBundle(engagementId, { scope, requireScopeVersion: true, ...basisOpt }))
         json(res, 201, { outDir: bundle.outDir, manifest: bundle.manifest })
       } catch (e) {
         const err = e as Error

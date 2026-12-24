@@ -141,7 +141,7 @@ Usage:
   redlog-cli whoami
   redlog-cli operators [list]
   redlog-cli chain [status|anchor|verify [--full]|anchors|export-ots <id> [--out <file>]|upgrade [<id>|--all]]
-  redlog-cli export bundle
+  redlog-cli export bundle [--scope-basis current|at-event]
 
 Credentials: ~/.redlog/api-token and ~/.redlog/api-port (no environment overrides).
 
@@ -386,7 +386,13 @@ Examples:
     case 'export': {
       const sub = positional[0]
       if (sub === 'bundle') {
-        const res = await request('POST', '/api/export/bundle')
+        // Spec 077 FR-118: judge each row by the scope at the time it happened.
+        const basis = flags['scope-basis']
+        if (basis !== undefined && basis !== 'current' && basis !== 'at-event') {
+          console.error('Usage: redlog-cli export bundle [--scope-basis current|at-event]')
+          process.exit(1)
+        }
+        const res = await request('POST', '/api/export/bundle', basis ? { scope_basis: basis } : undefined)
         if (res.status === 201) {
           console.log(`Bundle written: ${res.data.outDir}`)
           console.log(`  files: ${res.data.manifest.files.length}`)
