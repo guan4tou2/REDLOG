@@ -31,18 +31,18 @@ describe('per-batch work (W19)', () => {
     // Spec 038 replaced the in-renderer search index, whose build was the most
     // expensive thing on the panel at 131,833 events, with an id check in the
     // persistence layer. The property that index guarded still holds: with
-    // no query there is no work, not a round trip per flush.
-    const bail = SRC.indexOf('if (!parsedQuery || !queryKey) {')
-    const ask = SRC.indexOf('ids, parsed: parsedQuery, filter: eventFilterRef.current, excludeHousekeeping: true')
-    expect(bail, 'the match effect bails before asking').toBeGreaterThan(-1)
-    expect(ask).toBeGreaterThan(bail)
+    // no query there is no work, not a round trip per flush. The rule lives in
+    // lib/timelineQueryMatchStore.ts (#179), tested by behaviour in
+    // test/timeline-query-match-store.test.ts; the Timeline only feeds it.
+    expect(SRC).toContain('matchStore.sync(queryKey, parsedQuery, rawEvents)')
+    expect(SRC).toContain('ids, parsed, filter: eventFilterRef.current, excludeHousekeeping: true')
   })
 
   it('the match check follows the query and the rows, once per row', () => {
     // Checked ids are cached per query and filter, so a flush asks only about
     // rows it has not asked about; a new query or filter starts the cache over.
-    expect(SRC).toContain('}, [queryKey, rawEvents, boxRetry])')
-    expect(SRC).toContain('rawEvents.filter((e) => !cache.checked.has(e.id))')
+    // test/timeline-query-match-store.test.ts checks both on the store.
+    expect(SRC).toContain('}, [queryKey, rawEvents])')
   })
 
   it('delegates live batching to the controller covered by timeline-live behavior tests', () => {
