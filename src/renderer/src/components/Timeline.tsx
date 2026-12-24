@@ -22,7 +22,8 @@ import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
 import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
-import { BrokenChainBanner, FocusChainBadge, StripAlert } from './timeline/TimelineStatusStrips'
+import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
+import { TimelineQueryStrip, type EarlierMatches, type LoadBack } from './timeline/TimelineQueryStrip'
 import { TimelineToolbar } from './timeline/TimelineToolbar'
 import { TimelineEventLog } from './timeline/TimelineEventLog'
 import { TimelineLanesHeader } from './timeline/TimelineLanesHeader'
@@ -59,7 +60,6 @@ import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import { QueryReadout } from './QueryReadout'
 import { parseQuery } from '../../../core/query/contract'
 import {
   isMarkerAmendment,
@@ -928,9 +928,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
 
   // How many matches lie past the drawn range, counted from the page cursor
   // with the same predicates, and the nearest of them to load back to.
-  const [earlier, setEarlier] = useState<
-    { state: 'none' } | { state: 'pending' } | { state: 'ok'; count: number; nearestId: string | null } | { state: 'failed' }
-  >({ state: 'none' })
+  const [earlier, setEarlier] = useState<EarlierMatches>({ state: 'none' })
   const [earlierRetry, setEarlierRetry] = useState(0)
   useEffect(() => {
     if (!parsedQuery || !hasMore || !pageCursor) { setEarlier({ state: 'none' }); return }
@@ -1598,9 +1596,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // contiguous range the axis and minimap assume. It checks admission first,
   // so an event the filter excludes is said to be excluded instead of paged
   // for; it shows how far it has come, and Esc stops it, keeping what loaded.
-  const [loadBack, setLoadBack] = useState<
-    { state: 'loading'; loaded: number } | { state: 'cancelled' } | { state: 'failed'; eventId: string } | null
-  >(null)
+  const [loadBack, setLoadBack] = useState<LoadBack>(null)
   const loadBackCancelRef = useRef(false)
   // `quiet`: a remembered selection may be stale (filtered out, deleted); that is
   // not worth a banner the operator never asked for.
@@ -1867,77 +1863,25 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       {/* Spec 038: what the panel could not do, said where the operator is
           looking. A failed read is never shown as fewer rows (FR-010), and a
           row the filter excludes is never shown as if it matched (FR-004). */}
-      {((loadError && rawEvents.length > 0) || liveError || outsideFilter || parseOutcome || loadBack) && (
-        <div className="px-4 py-1 border-b border-redlog-border/80 flex flex-col gap-0.5 text-xs shrink-0">
-          {/* The filter box (spec 038 US3): how the input was read, whether it
-              is still being checked, whether the check failed, and how many
-              matches lie past what is drawn. */}
-          <QueryReadout outcome={parseOutcome} testId="timeline-query" unparsableTitle={t('timeline.queryUnparsable')} />
-          {parsedQuery && boxState === 'matching' && (
-            <span data-testid="timeline-query-matching" role="status" className="text-redlog-text-faint">{t('timeline.matching')}</span>
-          )}
-          {parsedQuery && boxState === 'failed' && (
-            <StripAlert testId="timeline-query-failed" message={t('timeline.queryFailed')} t={t}
-              onRetry={matchStore.retry} />
-          )}
-          {parsedQuery && boxState === 'matched' && (
-            <span data-testid="timeline-match-count" className="sr-only" aria-live="polite">
-              {t('timeline.matchCount', { count: matchedIds?.size ?? 0 })}
-            </span>
-          )}
-          {parsedQuery && (boxLit?.hiddenByCollapse ?? 0) > 0 && (
-            <span className="text-redlog-text-faint">{t('timeline.hiddenByCollapse', { count: boxLit?.hiddenByCollapse ?? 0 })}</span>
-          )}
-          {parsedQuery && earlier.state === 'ok' && earlier.count > 0 && earlier.nearestId && !loadBack && (
-            <button
-              data-testid="timeline-earlier-matches"
-              onClick={() => { if (earlier.nearestId) void loadBackTo(earlier.nearestId) }}
-              className="self-start text-cyan-300 underline decoration-dotted hover:text-cyan-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-400/70 rounded"
-            >{t('timeline.earlierMatches', { count: earlier.count })}</button>
-          )}
-          {parsedQuery && earlier.state === 'failed' && (
-            <StripAlert testId="timeline-earlier-failed" message={t('timeline.earlierFailed')} t={t}
-              onRetry={() => setEarlierRetry((n) => n + 1)} />
-          )}
-          {loadBack?.state === 'loading' && (
-            <span data-testid="timeline-loadback-progress" role="status" className="text-redlog-text-dim">
-              {t('timeline.loadingBack', { count: loadBack.loaded })}
-            </span>
-          )}
-          {loadBack?.state === 'cancelled' && (
-            <span data-testid="timeline-loadback-cancelled" role="status" className="text-redlog-text-dim flex items-center gap-2">
-              {t('timeline.loadBackCancelled')}
-              <button onClick={() => setLoadBack(null)} aria-label={t('common.cancel')} className="text-redlog-text-faint hover:text-redlog-text leading-none">×</button>
-            </span>
-          )}
-          {loadBack?.state === 'failed' && (
-            <StripAlert testId="timeline-loadback-failed" message={t('timeline.loadBackFailed')} t={t}
-              onRetry={() => { const id = loadBack.eventId; setLoadBack(null); void loadBackTo(id) }} />
-          )}
-          {loadError && rawEvents.length > 0 && (
-            <StripAlert testId="timeline-page-failed" message={t('timeline.pageFailed')} t={t} onRetry={loadMore} />
-          )}
-          {liveError && (
-            <StripAlert testId="timeline-live-failed" tone="warn" message={t('timeline.liveAdmissionFailed')} t={t}
-              onRetry={() => {
-                const batch = liveError.ids
-                setLiveError(null)
-                if (batch.length > 0) void admitLiveRef.current(batch).catch(() => {})
-                else loadFirstPage()
-              }} />
-          )}
-          {outsideFilter && (
-            <div role="status" data-testid="timeline-outside-filter" className="text-redlog-text-dim flex items-center gap-2">
-              <span>{t('timeline.outsideFilter')}</span>
-              <button
-                onClick={() => setOutsideFilter(false)}
-                aria-label={t('common.cancel')}
-                className="text-redlog-text-faint hover:text-redlog-text leading-none"
-              >×</button>
-            </div>
-          )}
-        </div>
-      )}
+      <TimelineQueryStrip
+        parseOutcome={parseOutcome} queried={!!parsedQuery} boxState={boxState} matchCount={matchedIds?.size ?? 0}
+        hiddenByCollapse={boxLit?.hiddenByCollapse ?? 0} earlier={earlier} loadBack={loadBack}
+        pageFailed={!!loadError && rawEvents.length > 0} liveFailed={!!liveError} outsideFilter={outsideFilter}
+        onRetryQuery={matchStore.retry}
+        onLoadEarlier={() => { if (earlier.state === 'ok' && earlier.nearestId) void loadBackTo(earlier.nearestId) }}
+        onRetryEarlier={() => setEarlierRetry((n) => n + 1)}
+        onDismissLoadBack={() => setLoadBack(null)}
+        onRetryLoadBack={(id) => { setLoadBack(null); void loadBackTo(id) }}
+        onRetryPage={loadMore}
+        onRetryLive={() => {
+          const batch = liveError?.ids ?? []
+          setLiveError(null)
+          if (batch.length > 0) void admitLiveRef.current(batch).catch(() => {})
+          else loadFirstPage()
+        }}
+        onDismissOutside={() => setOutsideFilter(false)}
+        t={t}
+      />
 
       <TimelineMinimap
         trackStamps={trackStamps} timeStart={timeStart} timeEnd={timeEnd} hasMore={hasMore} projectEnds={projectEnds}
