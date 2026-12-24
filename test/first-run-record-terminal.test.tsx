@@ -94,7 +94,7 @@ let bridge: {
 const NO_CHANGE = { changes: [], removes: [], guessed: false }
 const ONE_CHANGE = { changes: [{ file: '~/.zshrc', lines: ['# RedLog shell hook', 'source x'], creates: false }], removes: [], guessed: false }
 
-function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatus; distros?: WslDistro[]; ignoreCertErrors?: boolean; preview?: typeof NO_CHANGE } = {}): void {
+function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatus; distros?: WslDistro[]; ignoreCertErrors?: boolean; preview?: typeof NO_CHANGE; networkMode?: () => Promise<string> } = {}): void {
   listeners = []
   verifyListeners = []
   bridge = {
@@ -139,7 +139,7 @@ function install(opts: { rows?: Ev[]; pre?: Preflight; proxy?: ManagedProxyStatu
     browser: { launch: bridge.launch },
     config: { get: async () => ({ browser: { ignoreCertErrors: opts.ignoreCertErrors ?? false }, httpCapture: { port: 8080, routeTerminals: false } }), save: bridge.configSave },
     clipboard: { writeText: vi.fn(async () => true), readText: async () => '' },
-    wsl: { listDistros: bridge.listDistros, installHook: bridge.wslInstall, installPreview: vi.fn(async () => opts.preview ?? NO_CHANGE) }
+    wsl: { listDistros: bridge.listDistros, installHook: bridge.wslInstall, installPreview: vi.fn(async () => opts.preview ?? NO_CHANGE), getNetworkMode: opts.networkMode ?? (async () => 'mirrored') }
   }
 }
 
@@ -354,6 +354,59 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     expect(note.compareDocumentPosition(screen.getByTestId('first-run-strip')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // Not a gate: both steps are still there to use.
     expect(screen.getByTestId('first-run-commands')).toBeTruthy()
+  })
+
+  // #101: every way into WSL capture says, when it is taken, that NAT
+  // networking delays delivery and costs an outside terminal its output. The
+  // copy is the distro list's, drawn by the same component.
+  describe('WSL network reminder (#101)', () => {
+    const ubuntu: WslDistro = { name: 'Ubuntu', state: 'Running', version: 2, isDefault: true, shells: ['bash'], hookStatus: { bash: 'not-installed', zsh: 'no-shell' } }
+    const windows = preflight({ platform: 'win32', shell: { name: 'powershell', hookId: 'shell-powershell' } })
+    const zh = async (): Promise<Record<string, string>> => (await import('../src/renderer/src/i18n/zh-TW.json')).default as Record<string, string>
+
+    it('in NAT mode, opening "Record my WSL" says commands arrive within a minute and how to fix it', async () => {
+      const t = await zh()
+      install({ pre: windows, distros: [ubuntu], networkMode: async () => 'nat' })
+      draw()
+      const button = await screen.findByTestId('first-run-record-wsl')
+      expect(screen.queryByTestId('wsl-network-notice')).toBeNull()
+      fireEvent.click(button)
+      const notice = await screen.findByTestId('wsl-network-notice')
+      expect(notice.getAttribute('data-mode')).toBe('nat')
+      expect(notice.textContent).toContain(t['settings.wsl.networkNat'])
+      expect(notice.textContent).toContain(t['settings.wsl.natFix'])
+      // It sits beside the flow it is about, not somewhere else on the page.
+      expect(screen.getByTestId('first-run-path-external').contains(notice)).toBe(true)
+    })
+
+    it('with no networking mode set, it shows the not-configured wording', async () => {
+      const t = await zh()
+      install({ pre: windows, distros: [ubuntu], networkMode: async () => 'not-configured' })
+      draw()
+      fireEvent.click(await screen.findByTestId('first-run-record-wsl'))
+      const notice = await screen.findByTestId('wsl-network-notice')
+      expect(notice.textContent).toContain(t['settings.wsl.networkNotConfigured'])
+      expect(notice.textContent).toContain(t['settings.wsl.natFix'])
+    })
+
+    it('the host terminal flow does not get the WSL reminder', async () => {
+      install({ pre: windows, distros: [ubuntu], networkMode: async () => 'nat' })
+      draw()
+      fireEvent.click(await screen.findByTestId('first-run-record-terminal'))
+      await screen.findByTestId('record-terminal-flow')
+      expect(screen.queryByTestId('wsl-network-notice')).toBeNull()
+    })
+
+    it('mirrored networking, or a failed read, shows nothing', async () => {
+      for (const networkMode of [async () => 'mirrored', async () => { throw new Error('wsl.exe failed') }]) {
+        install({ pre: windows, distros: [ubuntu], networkMode })
+        draw()
+        fireEvent.click(await screen.findByTestId('first-run-record-wsl'))
+        await waitFor(() => expect(bridge.wslInstall).toHaveBeenCalled())
+        expect(screen.queryByTestId('wsl-network-notice')).toBeNull()
+        cleanup()
+      }
+    })
   })
 
   it('has no WSL button off Windows', async () => {
