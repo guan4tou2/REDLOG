@@ -36,10 +36,13 @@ import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
 import { useFocusArrival } from '../hooks/useFocusArrival'
 import { useTimelineRows } from '../hooks/useTimelineRows'
 import { useTrackMeasure } from '../hooks/useTrackMeasure'
+import { useLaneRows } from '../hooks/useLaneRows'
+import { useParsedQuery } from '../hooks/useParsedQuery'
+import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { computeMaxZoom, buildClusters, filterVisibleClusters, SINGLE_DOT_PX, type TimelineCluster } from '../lib/timelineGeometry'
+import { filterVisibleClusters, type TimelineCluster } from '../lib/timelineGeometry'
 import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
@@ -54,7 +57,7 @@ import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainS
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
-  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, laneIndex, singleTrack, swimRows, trackGap, laneGap,
+  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
   timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
   sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
@@ -63,27 +66,19 @@ import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import { parseQuery } from '../../../core/query/contract'
 import type { AmendableValues } from '../lib/markerFold'
 import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
-  LANES, LANE_LABEL_KEYS, type LaneId, BANDS, type BandId, BAND_OF,
+  LANES, LANE_LABEL_KEYS, type LaneId,
   type PluginEventType,
-  displayTs, dotShape,
-  subagentIndentPx
+  displayTs
 } from '../lib/timelineDomain'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
 
-const MIN_LANE_H = 36
-// A dot is 9px. A lane taller than this is empty space either side of it, and
-// on a half-screen window the old `available / rows` division handed every
-// band 168px to draw nine pixels in — 159px of nothing per row, four rows
-// deep, while the list under it showed six lines.
-const MAX_LANE_H = 44
 // Spec 078 Q1: the standard mode shows the event row and at most this many
 // terminal rows; the rest are reached by scrolling vertically.
 const MAX_VISIBLE_TERMINAL_ROWS = 3
@@ -574,83 +569,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     containerRef, scrollRef, detailHeaderRef, detailPanelRef, bottomDetailOpen
   })
 
-  // A lane with no events is dead vertical space — most engagements only ever
-  // touch three or four of them. Keep the filter chip so the operator can see
-  // the lane exists, but don't give it a row until something lands in it.
-  // v0.6.95 P1-12: keyed on pluginTypes too — a plugin-registered event lane
-  // has to appear without waiting for an unrelated change.
-  const lanesOf = useTimelineDerived(laneIndex, events, pluginTypes)
-  const populatedLanes = lanesOf.populated
-
-  // Rows per lane among what is loaded, for the lane headers and the panel
-  // title. Not a project total: `hasMore` says older pages are unfetched.
-  const laneCounts = lanesOf.counts
-
-  // The lane an event's row is keyed on: its band's id when that band is
-  // collapsed, otherwise the lane itself.
-  const rowKeyOf = useCallback(
-    (lane: LaneId): string => (timelineMode === 'standard' ? STANDARD_ROW : collapsedBands.has(BAND_OF[lane]) ? BAND_OF[lane] : lane),
-    [collapsedBands, timelineMode]
-  )
-
-  // The rows actually rendered, in band order. A band with any populated lane
-  // always contributes its own row, then — when expanded — its populated
-  // lanes beneath it. Empty bands contribute nothing, exactly as empty lanes
-  // did.
-  //
-  // The band row is unconditional because it is the grouping the operator
-  // navigates by: expanding used to REPLACE "Commands" with its lanes, so the
-  // category vanished at the moment it gained children.
-  //
-  // A hidden lane keeps its row, struck through and empty. Dropping the row
-  // meant the only control that could restore the lane was the one that had
-  // just removed itself from the screen, which needed a second "+N" control
-  // elsewhere to undo it — two numbers deep in a 92px column, neither legible.
-  // Hiding is for the lane's dots, which are the noise; the row is the label
-  // that says it is off, and clicking it again is the way back.
-  const visibleRows = useMemo(() => {
-    // Standard mode: one track for everything (Spec 069 FR-008), then one
-    // row per terminal that has a command interval (Spec 078 FR-011). With no
-    // interval there are no terminal rows and nothing else changes (FR-016).
-    if (timelineMode === 'standard') return populatedLanes.size > 0 ? [STANDARD_ROW, ...trackOrder] : []
-    const rows: string[] = []
-    for (const band of BANDS) {
-      const popLanes = band.lanes.filter((l) => populatedLanes.has(l))
-      if (popLanes.length === 0) continue
-      rows.push(band.id)
-      if (!collapsedBands.has(band.id)) rows.push(...popLanes)
-    }
-    return rows
-  }, [populatedLanes, collapsedBands, timelineMode, trackOrder])
-
-  // Still keyed on individual lanes; retained for the zoom-ceiling scan below.
-  const visibleLanes = useMemo(
-    () => LANES.filter((l) => populatedLanes.has(l) && !hiddenLanes.has(l)),
-    [populatedLanes, hiddenLanes]
-  )
-
-  // Lane height is clamped, not divided.
-  //
-  // Dividing the container by the row count meant the lanes took whatever
-  // space existed whether they could use it or not: measured at 960x1032, the
-  // four collapsed bands got 168px each to draw a 9px dot in, so two thirds of
-  // the Timeline was lane padding and the list showed six rows. Clamped, the
-  // same window gives the lanes 172px total and the list twenty-four rows —
-  // and nothing is lost, because nothing was being drawn in the difference.
-  //
-  // The floor still wins over the ceiling when rows are expanded past what
-  // fits: the container scrolls, which is what it did before.
-  const laneH = useMemo(() => {
-    // Standard mode is one row: it takes the tallest lane and the rest of the
-    // panel goes to the card rail. Not derived from `containerH`, because in
-    // this mode the measured wrapper is sized to its content (below).
-    if (timelineMode === 'standard') return MAX_LANE_H
-    if (visibleRows.length === 0) return MIN_LANE_H
-    const axisH = 28
-    const available = containerH - axisH
-    const shareOut = Math.floor(available / visibleRows.length)
-    return Math.min(MAX_LANE_H, Math.max(MIN_LANE_H, shareOut))
-  }, [containerH, visibleRows.length, timelineMode])
+  // Which lanes have rows, the rows drawn (in band order) and their height.
+  const { populatedLanes, laneCounts, rowKeyOf, visibleRows, laneH } = useLaneRows({
+    events, pluginTypes, timelineMode, collapsedBands, trackOrder, containerH
+  })
 
   // Spec 038 (research R1): the pages and the live channel, into one row buffer.
   const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
@@ -717,17 +639,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // which drawn rows match. Nothing typed here removes a row: the rest stay
   // drawn, dimmed, so a match keeps its context (FR-004). Debounced so a held
   // key or a fast typist does not query per character.
-  const [filterQueryDebounced, setFilterQueryDebounced] = useState(filterQuery)
-  useEffect(() => {
-    const id = window.setTimeout(() => setFilterQueryDebounced(filterQuery), 120)
-    return () => window.clearTimeout(id)
-  }, [filterQuery])
-  const parseOutcome = useMemo(
-    () => (filterQueryDebounced.trim() ? parseQuery(filterQueryDebounced) : null),
-    [filterQueryDebounced]
-  )
-  const parsedQuery = parseOutcome?.ok ? parseOutcome.parsed : null
-  const queryKey = parsedQuery ? `${JSON.stringify(parsedQuery)}|${filterKey}` : null
+  const { parseOutcome, parsedQuery, queryKey } = useParsedQuery(filterQuery, filterKey)
 
   // Which loaded rows the query matches, checked by id and cached per query
   // and filter, so each new page or live row is asked about once
@@ -831,50 +743,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     }
   }, [active])
 
-  // Collapse events that fall within ~14px of each other on the same lane into a
-  // single clickable marker (with a count) so dense bursts stay legible. Zooming
-  // in widens the track, so clusters naturally split apart into individual dots.
-  const CLUSTER_PX = 14
-
-  // v0.11.6 (AUDIT V13): the zoom ceiling follows event density.
-  //
-  // It was a flat 6. A burst of thousands of events inside one second — a
-  // scanner run, an agent tool loop — collapses into a single cluster, and no
-  // amount of zooming could pull it apart: the popup lists 50 and the rest
-  // were unreachable through the UI entirely. The events were in the chain and
-  // in the export, just not viewable.
-  //
-  // The ceiling now comes from the tightest gap between two events in the same
-  // lane: enough zoom to put CLUSTER_PX between them. Sparse projects keep a
-  // ceiling near 6 (nothing to gain); a dense burst raises it as far as that
-  // burst needs. Virtualisation (v0.11.1) means a wider track costs no extra
-  // DOM, which is what makes this affordable.
-  // The gap is kept per flush (lib/timelineIncremental): between consecutive
-  // display times on the one standard track, or within each lane, in order.
-  const standardGap = useTimelineDerived(trackGap, standardTrack).min
-  const swimGap = useTimelineDerived(laneGap, events, pluginTypes).min
-  const maxZoom = useMemo(() => computeMaxZoom({
-    // One track in standard mode, so the tightest gap is between ANY two events.
-    tightestGap: timelineMode === 'standard' ? standardGap : swimGap,
-    timeSpan,
-    clusterPx: CLUSTER_PX,
-    maxTrackW: MAX_TRACK_W,
-    baseTrackW
-  }), [standardGap, swimGap, timeSpan, timelineMode, baseTrackW])
-  // The wheel handler is bound once and reads this through a ref rather than
-  // re-binding on every density change.
-  const maxZoomRef = useRef(maxZoom)
-  useEffect(() => { maxZoomRef.current = maxZoom }, [maxZoom])
-  // A lone event's dot as the track draws it, so clustering knows when a count
-  // badge would cover it (severity enlarges a dot, a subagent turn indents it).
-  const singleMark = useCallback((e: RedLogEvent) => ({
-    w: Math.round(SINGLE_DOT_PX * dotShape(e, foldById.get(e.id)?.effective.severity).scale),
-    dx: subagentIndentPx(e)
-  }), [foldById])
-  const clusters = useMemo(
-    () => buildClusters(visibleRows, rowEvents, toX, laneH, CLUSTER_PX, pluginTypes, singleMark),
-    [visibleRows, rowEvents, toX, laneH, pluginTypes, singleMark]
-  )
+  // The marks to draw, clustered where dense, and the zoom that splits the
+  // tightest burst apart (v0.11.6 AUDIT V13).
+  const { clusters, maxZoom, maxZoomRef } = useTrackClusters({
+    standard: timelineMode === 'standard', standardTrack, events, pluginTypes, timeSpan, baseTrackW,
+    maxTrackW: MAX_TRACK_W, foldById, visibleRows, rowEvents, toX, laneH
+  })
 
   const rowOf = useMemo(() => new Map(visibleRows.map((key, i) => [key, i])), [visibleRows])
   const endsMayBeMissing = false // S4 derives this from read completeness.
