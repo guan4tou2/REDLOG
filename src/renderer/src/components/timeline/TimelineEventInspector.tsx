@@ -534,7 +534,8 @@ export function TimelineEventInspector({
         <BrowserConsoleDetail data={event.data as Record<string, unknown>} />
       )}
       {kindReader === 'artifact' && (
-        <EvidenceFileDetail data={event.data as Record<string, unknown>} />
+        <EvidenceFileDetail data={event.data as Record<string, unknown>} projectId={event.engagementId} eventId={event.id}
+          onOpenEvent={(id) => { const related = lookup(id); if (related) onJump(related); else onResolve(id) }} />
       )}
       {kindReader === 'image' && (
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />
