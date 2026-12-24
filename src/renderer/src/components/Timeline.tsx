@@ -35,6 +35,7 @@ import { useRememberedSelection } from '../hooks/useRememberedSelection'
 import { useTimelineQueryBox } from '../hooks/useTimelineQueryBox'
 import { useFocusArrival } from '../hooks/useFocusArrival'
 import { useTimelineRows } from '../hooks/useTimelineRows'
+import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
@@ -291,12 +292,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // v0.11.6 (V7). Off by default: a compressed axis is not proportional, and
   // for an audit tool that has to be an explicit, visible choice.
   const [compressGaps, setCompressGaps] = useState(false)
-  const [containerH, setContainerH] = useState(0)
-  // v0.11.6 (V8): the track's base width follows the container, so the
-  // observer has to report width as well as height.
-  const [containerW, setContainerW] = useState(0)
-  // The track scroller's visible width, the width zoom 1 fits (see below).
-  const [scrollerW, setScrollerW] = useState(0)
   // v0.6.91 S4: persisted zoom. Clamped to [MIN_ZOOM, 6] so a garbage value in
   // storage — or one saved when zoom could go below the fit — can't produce a
   // broken layout.
@@ -574,49 +569,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     [t]
   )
 
-  // The track exists only once there are events: every early return below
-  // (loading, failed, empty, all filtered) is `events.length === 0`. Observing
-  // on mount alone ran while the spinner was up, found no elements, and never
-  // measured anything — so the track sat at UNMEASURED_TRACK_W for good.
-  const trackMounted = events.length > 0
-  useLayoutEffect(() => {
-    const header = detailHeaderRef.current
-    const split = detailPanelRef.current?.parentElement
-    if (!active || !bottomDetailOpen || !header || !split) return
-
-    // The sticky header can wrap. Reserve its actual height so the lanes
-    // start scrolling before the inspector's controls would be clipped.
-    const reserveHeader = (height: number): void => {
-      split.style.setProperty('--timeline-detail-header-height', `${Math.ceil(height)}px`)
-    }
-    reserveHeader(header.offsetHeight)
-    const observer = new ResizeObserver(([entry]) => {
-      reserveHeader(entry.borderBoxSize?.[0]?.blockSize ?? header.offsetHeight)
-    })
-    observer.observe(header, { box: 'border-box' })
-    return () => {
-      observer.disconnect()
-      split.style.removeProperty('--timeline-detail-header-height')
-    }
-  }, [active, bottomDetailOpen, trackMounted])
-
-  useEffect(() => {
-    if (!active || !trackMounted || !containerRef.current) return
-    const ro = new ResizeObserver(([entry]) => {
-      setContainerH(entry.contentRect.height)
-      setContainerW(entry.contentRect.width)
-    })
-    ro.observe(containerRef.current)
-    // The width zoom 1 fits is what the scroller shows, not the wrapper: the
-    // lane column's vertical scrollbar sits between them. Fitting the wrapper
-    // left the track a scrollbar wider than the view, so at 100% the view was
-    // never "whole", follow mode read as scrolled away and the rail fell back
-    // to a viewport slice (#650's e2e: a marker missing from the rail).
-    const scroller = scrollRef.current
-    const so = scroller ? new ResizeObserver(() => setScrollerW(scroller.clientWidth)) : null
-    if (scroller && so) so.observe(scroller)
-    return () => { ro.disconnect(); so?.disconnect() }
-  }, [active, trackMounted])
+  // The lane box, the track scroller and the detail header, measured while shown.
+  const { containerH, containerW, scrollerW } = useTrackMeasure(active, events.length > 0, {
+    containerRef, scrollRef, detailHeaderRef, detailPanelRef, bottomDetailOpen
+  })
 
   // A lane with no events is dead vertical space — most engagements only ever
   // touch three or four of them. Keep the filter chip so the operator can see
