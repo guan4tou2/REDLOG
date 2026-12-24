@@ -368,8 +368,8 @@ describeDB('ingest characterization (R2-0a)', () => {
 
     it('links a mixed sequence prev_hash to hash in (created_at, rowid) order, and verifies', async () => {
       bindDBEngagement(engagementId)
-      const dup = { subtype: 'command_start', command: 'ssh -D 1080 user@10.0.0.9', terminal_id: 'c-t1', pid: 1001 }
-      const withCompanion = shell({ ...dup })                                            // chained + pivot companion
+      const dup = { subtype: 'command_start', command: 'shred -u /tmp/c-a', terminal_id: 'c-t1', pid: 1001 }
+      const withCompanion = shell({ ...dup })                                            // chained + cleanup companion
       ingest('dns', { subtype: 'dns_query', query_name: 'c.example.', query_type: 'A' }) // logged
       const duplicate = shell({ ...dup })                                                // dedup
       bus().pause('api')
@@ -389,9 +389,9 @@ describeDB('ingest characterization (R2-0a)', () => {
       expect(plumbing.skipped).toBe('plumbing')
 
       const rows = chainRows()
-      // Only the chained rows that landed: primary, its pivot, system pause,
+      // Only the chained rows that landed: primary, its cleanup, system pause,
       // marker, system resume, command_end.
-      expect(rows.map((r) => r.agent_type)).toEqual(['shell', 'pivot', 'system', 'marker', 'system', 'shell'])
+      expect(rows.map((r) => r.agent_type)).toEqual(['shell', 'cleanup', 'system', 'marker', 'system', 'shell'])
       expect(n('events_logged')).toBe(1)
       expect(rows[0].prev_hash).toBeNull()
       for (let i = 1; i < rows.length; i++) {

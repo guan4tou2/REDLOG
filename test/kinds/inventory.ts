@@ -393,11 +393,6 @@ export const ANNOTATED: Annotation[] = [
     tool_result: "'tool_result'", tool_interrupted: "'tool_interrupted'", compact_summary: "'compact_summary'",
     away_summary: "'away_summary'", model_refusal: "'model_refusal'", api_error: "'api_error'" } },
   // The companions ingest.ts writes for a command or request it just recorded.
-  { site: 'src/core/ingest.ts', file: 'src/core/pivot-detector.ts', agentType: 'pivot', subtypes: {
-    agent_connect: "subtype: 'agent_connect'", tunnel_start: "subtype: 'tunnel_start'", socks_up: "subtype: 'socks_up'",
-    port_forward: "subtype: 'port_forward'", route_add: "subtype: 'route_add'", proxied: "subtype: 'proxied'",
-    interactive: "subtype: 'interactive'" } },
-  { site: 'src/core/ingest.ts', agentType: 'pivot', subtypes: { closed: "subtype: 'closed'" } },
   { site: 'src/core/ingest.ts', file: 'src/core/technique-tagger.ts', agentType: 'cleanup', subtypes: {
     log_clear: "subtype: 'log_clear'", history_clear: "subtype: 'history_clear'", file_shred: "subtype: 'file_shred'",
     timestomp: "subtype: 'timestomp'", attr_hide: "subtype: 'attr_hide'" } },

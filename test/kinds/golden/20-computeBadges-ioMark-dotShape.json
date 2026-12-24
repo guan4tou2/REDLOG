@@ -744,7 +744,7 @@
     "io": null
    }
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -756,7 +756,7 @@
     "io": null
    }
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -768,7 +768,7 @@
     "io": null
    }
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -780,7 +780,7 @@
     "io": null
    }
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -792,7 +792,7 @@
     "io": null
    }
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -804,7 +804,7 @@
     "io": null
    }
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -816,7 +816,7 @@
     "io": null
    }
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {
@@ -828,7 +828,7 @@
     "io": null
    }
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "badges": [],
    "commandOutputState": null,
    "dotShape": {

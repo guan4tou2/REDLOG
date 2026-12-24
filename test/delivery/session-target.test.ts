@@ -200,16 +200,18 @@ describe('T004: the rows the pipeline stores carry a determined target', () => {
   })
 
   sqlite.it('a companion the pipeline derived gets its source row answer', async () => {
-    // `ssh admin@10.0.0.5` makes ingest emit a `pivot` companion (step 8), with
-    // the source row's target and a `_causes` pointing at it.
-    const command = `ssh admin@${HOST}`
+    // A URL with credentials in it makes ingest emit a `credential_use`
+    // companion (step 8) naming the host, with a `_causes` pointing at the
+    // source row. (It was `ssh admin@host` and its `pivot` companion until
+    // ingest stopped writing pivot rows, decision 2026-12-25 §1.)
+    const command = `git clone https://admin:pw@${HOST}/r.git`
     const { rows, dir } = await ingestInto('companion', [HOST], [
       shell({ subtype: 'command_start', command, command_id: 'c4', terminalId: 't1' })
     ])
     const scope = scopeOf(dir)
     const source = ofSubtype(rows, 'command_start')
     expect(source).toHaveLength(1)
-    const companions = rows.filter((r) => r.row.agent_type === 'pivot')
+    const companions = rows.filter((r) => r.row.agent_type === 'credential_use')
     expect(companions.length, 'ingest emitted no companion; step 8 changed').toBeGreaterThan(0)
 
     const byId = new Map(rows.map((r) => [String(r.row.id), asTargetRow(r)]))

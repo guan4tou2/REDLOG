@@ -111,9 +111,13 @@ const defaults = {
     family: 'traffic', lane: 'scanner', labelKey: 'pcap', role: 'effect', tier: 'logged', action: 'network',
     reader: 'packet-flow', writers: ['pcap-agent', 'legacy'],
   },
+  // Decision 2026-12-25 §1 (#176): ingest no longer derives pivot rows; the
+  // tunnels a command opens are read from the command rows for display. The
+  // rows older projects hold stay readable and verifiable.
   pivot: {
     family: 'signals', lane: 'pivot', labelKey: 'timeline.pivot', role: 'annotation', action: 'other',
-    cause: 'derived', writers: ['derived'], annotation: 'cause',
+    cause: 'derived', writers: ['legacy'], annotation: 'cause',
+    legacy: { lastWrittenIn: '0.20.0-rc.3', reason: 'Replaced by tunnels read from the command rows (decision 2026-12-25 §1).' },
   },
   process: {
     family: 'commands', lane: 'process', labelKey: 'timeline.process', role: 'effect', tier: 'logged',

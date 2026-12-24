@@ -630,12 +630,13 @@ sqlite.describe('rows the pipeline stored', () => {
   })
 
   it('a command that makes the pipeline write a companion: the companion takes the command’s state', async () => {
-    // `ssh -D` is a pivot setup: `ingest.ts:433–441` writes a companion from it
+    // A download is a file transfer: ingest writes a companion from it
     // through `emitCompanion`, which stamps it `derived` and
     // `_causes: [the command row's id]`. What comes out for this command, read
-    // back from SQLite: a `pivot` row with `subtype: 'socks_up'` and
-    // `tool: 'ssh'`.
-    const command = `ssh -D 1080 admin@${IN}`
+    // back from SQLite: a `file_transfer` row with `subtype: 'download'`. (It
+    // was `ssh -D` and its `pivot` companion until ingest stopped writing pivot
+    // rows, decision 2026-12-25 §1.)
+    const command = `curl -o /tmp/a.sh http://${IN}/a.sh`
     const { rows, dir } = await ingestInto('opunit', [IN], [
       shell({ subtype: 'command_start', command, command_id: 'c1', shell: 'zsh', terminalId: 't1', cwd: '/home/op' })
     ])

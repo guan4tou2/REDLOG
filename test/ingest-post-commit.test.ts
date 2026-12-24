@@ -23,7 +23,7 @@ sqlite.describe('a step after the commit fails', () => {
   beforeEach(() => { interceptHttp(); dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-post-commit-')) })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  sqlite.it('the scope check throws: 201, the row stored, the pivot after it still written, a warning noted and the verdict not dark', async () => {
+  sqlite.it('the scope check throws: 201, the row stored, the companion after it still written, a warning noted and the verdict not dark', async () => {
     const rt = await openRuntime(dir)
     const ingest = await import('../src/core/ingest')
     const health = await import('../src/core/capture-health')
@@ -31,7 +31,7 @@ sqlite.describe('a step after the commit fails', () => {
     ingest.configureIngest({ alertRuntime: { dispatchTargetHit: () => { dispatched++; throw new Error('scope dispatcher down') } } })
     const before = health.getCaptureHealth()
     try {
-      await rt.api({ agent_type: 'shell', data: { subtype: 'command_start', command: 'ssh -D 1080 -N user@10.0.0.5', terminalId: 't1', pid: 7 } }, 201)
+      await rt.api({ agent_type: 'shell', data: { subtype: 'command_start', command: 'curl -o /tmp/a.sh http://10.0.0.5/a.sh', terminalId: 't1', pid: 7 } }, 201)
       const after = health.getCaptureHealth(Date.now() + 1)
       expect(dispatched).toBe(1)
       // Not `dark`, which is what a write failure reads as. Not compared with
@@ -46,7 +46,7 @@ sqlite.describe('a step after the commit fails', () => {
     } finally { await rt.close() }
     const rows = await storedRows(dir)
     const kinds = rows.filter((r) => r.table === 'events').map((r) => `${String(r.row.agent_type)}:${String(r.data.subtype)}`)
-    // The pivot companion is written after the scope step: the steps after it ran.
-    expect(kinds).toEqual(['shell:command_start', 'pivot:socks_up'])
+    // The file-transfer companion is written after the scope step: the steps after it ran.
+    expect(kinds).toEqual(['shell:command_start', 'file_transfer:download'])
   })
 })

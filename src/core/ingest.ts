@@ -26,7 +26,6 @@ import { socketCausesFor, noteCommandPid } from './socket-attribution'
 import { scopeSignalFor } from './alert/scope-signal'
 import { detectCredentialUse, type CredentialUse } from './credential-detector'
 import { extractTargetWithProvenance } from './target-extractor'
-import { detectPivot } from './pivot-detector'
 import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { getRules, scanWrite } from './redaction'
@@ -119,7 +118,7 @@ export interface IngestInput {
    *  db/event-write.ts for the precedence and the validation. */
   occurredAt?: number
   /** A companion emitted by the pipeline itself. Skips enrichment so a
-   *  derived row cannot derive further rows (no pivot-of-a-pivot). Stamped
+   *  derived row cannot derive further rows (no cleanup-of-a-cleanup). Stamped
    *  with the `derived` producer, whatever `entrance` says. */
   derived?: boolean
   /** The writer hands on the target AND the `target_via` of a row it cites
@@ -157,7 +156,7 @@ export interface IngestResult {
    *  not exempt; `dedup` = insertEvent's 2 s duplicate window; `plumbing` =
    *  RedLog's own shell wiring, which never becomes evidence. */
   skipped?: 'paused' | 'dedup' | 'plumbing' | 'unrecorded'
-  /** Companion rows written because of this one (pivot, cleanup, loot…). */
+  /** Companion rows written because of this one (cleanup, file transfer, credential use, loot…). */
   companions: RedLogEvent[]
   /** A shell `command_start` whose judged target the live scope explicitly
    *  excludes. For the caller's answer only: not stored, not published. */
@@ -467,15 +466,6 @@ export function ingest(input: IngestInput): IngestResult {
       withEntrance(DERIVED, () => loot.emit!(plan.pendingLootMatches, { targetId: landed.target ?? undefined, targetVia: landed.via, source: fieldText(data.command), causeEventId: event.id }))
     }
   })
-  if (plan.pivot) {
-    const p = plan.pivot
-    emitCompanion('pivot', {
-      subtype: p.subtype, tool: p.tool, via: p.via, route: p.route,
-      socks_port: p.socksPort, forward: p.forward, mitre_ttp: p.mitreTtp,
-      command: data.command,
-      description: `Pivot via ${p.tool}${p.via ? ` → ${p.via}` : ''}${p.route ? ` (${p.route})` : ''}`
-    }, p.via)
-  }
   if (plan.cleanup) {
     const c = plan.cleanup
     emitCompanion('cleanup', {
@@ -490,14 +480,6 @@ export function ingest(input: IngestInput): IngestResult {
       mitre_ttp: f.mitreTtp, command: data.command,
       description: `${f.direction === 'download' ? '↓' : '↑'} ${f.tool}: ${f.url || f.remotePath || f.localPath || ''}`.trim()
     })
-  }
-  if (plan.pivotClose) {
-    const p = plan.pivotClose
-    emitCompanion('pivot', {
-      subtype: 'closed', tool: p.tool, via: p.via, route: p.route, forward: p.forward,
-      command: data.command, exit_code: data.exit_code, duration_sec: data.duration_sec,
-      description: `Pivot closed [${p.tool}]${p.via ? ` → ${p.via}` : ''}`
-    }, p.via)
   }
   if (plan.httpCred) {
     const c = plan.httpCred
@@ -526,8 +508,6 @@ interface Plan {
   targetId?: string
   lootValues: string[]
   pendingLootMatches: LootMatchLike[]
-  pivot: ReturnType<typeof detectPivot>
-  pivotClose: ReturnType<typeof detectPivot>
   cleanup: ReturnType<typeof detectCleanup>
   fileXfer: ReturnType<typeof detectFileTransfer>
   httpCred: { method: string; target: string; detail: string } | null
@@ -657,7 +637,7 @@ function clearPerProjectState(): void {
 }
 
 function emptyPlan(): Plan {
-  return { lootValues: [], pendingLootMatches: [], pivot: null, pivotClose: null, cleanup: null, fileXfer: null, httpCred: null, commandCreds: [] }
+  return { lootValues: [], pendingLootMatches: [], cleanup: null, fileXfer: null, httpCred: null, commandCreds: [] }
 }
 
 /** Everything that reads the producer's fields and decides what else this
@@ -670,12 +650,10 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
   if (agentType === 'shell' && data.command && commandText !== undefined) {
     const cmd = commandText
     const isStart = data.subtype === 'command_start'
-    // A command_end for a foreground pivot (ssh -D until Ctrl-C) is the
-    // closest signal that the tunnel shut. The duration guard skips
-    // backgrounded `-fN` / `&` variants that exit at once while the tunnel
-    // keeps running.
-    const isEnd = data.subtype === 'command_end' && fieldNumber(data.duration_sec ?? 0) >= 2
-    if (isEnd) plan.pivotClose = detectPivot(cmd)
+    // No `pivot` row is derived from a command any more (decision 2026-12-25
+    // §1, #176): the tunnels a command line opens are read from the command
+    // rows themselves, for display only (src/core/tunnel-command.ts). The
+    // `pivot:*` rows of older projects stay valid as legacy kinds.
 
     // Bracket this command's output by byte range in the session .cast. The
     // bytes stay on disk; only the reference enters the chain.
@@ -716,7 +694,6 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       for (const [k, v] of Object.entries(tagCommand(cmd))) if (data[k] === undefined) data[k] = v
       plan.cleanup = detectCleanup(cmd)
       plan.fileXfer = detectFileTransfer(cmd)
-      plan.pivot = detectPivot(cmd)
     }
 
     const detected = extractTargetWithProvenance(cmd)

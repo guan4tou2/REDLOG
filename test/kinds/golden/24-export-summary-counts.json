@@ -620,7 +620,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -630,7 +630,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -640,7 +640,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -650,7 +650,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -660,7 +660,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -670,7 +670,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -680,7 +680,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,
@@ -690,7 +690,7 @@
    "pauses": 0,
    "truncated": 0
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "gaps": [],
    "interrupted": {
     "commands": 0,

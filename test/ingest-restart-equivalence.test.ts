@@ -39,14 +39,14 @@ const T0 = Date.UTC(2026, 10, 14, 9, 0, 0)
 const at = (i: number): number => T0 + i * 1000
 
 /** An engagement's worth of capture: commands with targets and without, an
- *  HTTP flow, and a pivot whose start and end each derive a companion. */
+ *  HTTP flow, and a command whose start and end each derive a companion. */
 const ITEMS: Item[] = [
   { agent_type: 'shell', data: { subtype: 'command_start', command: 'nmap -sV 10.0.0.5', terminalId: 't1', pid: 11, command_id: 'c1' } },
   { agent_type: 'shell', data: { subtype: 'command_end', command: 'nmap -sV 10.0.0.5', terminalId: 't1', pid: 11, command_id: 'c1', exit_code: 0, stdout: '22/tcp open\n' } },
   { agent_type: 'scanner', data: { subtype: 'http_request_start', flow_id: 'f1', method: 'GET', url: 'http://10.0.0.5/', host: '10.0.0.5' } },
   { agent_type: 'scanner', data: { subtype: 'http_response', flow_id: 'f1', status_code: 200, url: 'http://10.0.0.5/', host: '10.0.0.5' } },
-  { agent_type: 'shell', data: { subtype: 'command_start', command: 'sshuttle -r user@10.0.0.6 10.10.0.0/16', terminalId: 't1', pid: 12, command_id: 'c2' } },
-  { agent_type: 'shell', data: { subtype: 'command_end', command: 'sshuttle -r user@10.0.0.6 10.10.0.0/16', terminalId: 't1', pid: 12, command_id: 'c2', exit_code: 0, duration_sec: 5 } },
+  { agent_type: 'shell', data: { subtype: 'command_start', command: 'git clone https://op:pw@10.0.0.6/r.git', terminalId: 't1', pid: 12, command_id: 'c2' } },
+  { agent_type: 'shell', data: { subtype: 'command_end', command: 'git clone https://op:pw@10.0.0.6/r.git', terminalId: 't1', pid: 12, command_id: 'c2', exit_code: 0, duration_sec: 5 } },
   { agent_type: 'shell', data: { subtype: 'command_start', command: 'whoami', terminalId: 't2', pid: 13, command_id: 'c3' } },
   { agent_type: 'shell', data: { subtype: 'command_end', command: 'whoami', terminalId: 't2', pid: 13, command_id: 'c3', exit_code: 0, stdout: 'kali\n' } }
 ].map((item, i) => ({ ...item, data: { ...item.data, source_timestamp: at(i) } }))
@@ -160,7 +160,7 @@ sqlite.describe('restart equivalence (SC-003)', () => {
     // The fixture does what it says: targets, links and companions are there to compare.
     expect(sc003(a).filter((r) => r.target_id === '10.0.0.5')).not.toHaveLength(0)
     expect(sc003(a).filter((r) => r._causes)).not.toHaveLength(0)
-    expect(sc003(a).map((r) => r.kind)).toContain('events:pivot.closed')
+    expect(sc003(a).filter((r) => r.kind === 'events:credential_use.url_userinfo')).toHaveLength(2)
     expect(new Set(sc003(a).map((r) => r.target_via)), 'target_via is there to compare').toEqual(new Set(['extracted', 'explicit', 'none']))
     expect(sc003(c)).toEqual(sc003(a))
   }, SLOW)
@@ -176,7 +176,7 @@ sqlite.describe('restart equivalence (SC-003)', () => {
   // a restart finds the start in the database instead, by the same identity.
   it('live, restarted inside a command: its end still cites its start, and the rows are the same, whole', async () => {
     const a = await live(ITEMS)
-    const b = await live(ITEMS, { restartsBefore: [5] }) // between sshuttle's start and end
+    const b = await live(ITEMS, { restartsBefore: [5] }) // between the clone's start and end
     const end = (r: ReturnType<typeof sc003>[number]): boolean => r.kind === 'events:shell.command_end' && r.command === ITEMS[5].data.command
     expect(sc003(a).filter(end).map((r) => r._causes), 'live, the end cites its start').toEqual([['#2']])
     expect(sc003(b)).toEqual(sc003(a))
