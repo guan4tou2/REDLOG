@@ -162,8 +162,14 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
     // The row clips sideways (overflow-x: clip), so a frame between a resize
     // and the next step never widens the page: the last group's edge past
     // the row's says it overflows.
-    const end = right.current?.getBoundingClientRect().right ?? 0
-    const over = end > el.getBoundingClientRect().right + 1 || el.scrollWidth > el.clientWidth + 1
+    // Edges are content boxes': the right group's end padding is the OS
+    // window buttons' room (pr-caption), so its last control past that
+    // edge is under them, whatever the group's own box does.
+    const contentRight = (box: HTMLElement): number => box.getBoundingClientRect().right - (parseFloat(getComputedStyle(box).paddingRight) || 0)
+    const group = right.current
+    const last = group?.lastElementChild?.getBoundingClientRect().right ?? 0
+    const over = (group !== null && (group.getBoundingClientRect().right > contentRight(el) + 1 || last > contentRight(group) + 1))
+      || el.scrollWidth > el.clientWidth + 1
     if (over && current < 3) {
       at.current[current] = el.clientWidth
       level.current = (current + 1) as Squeeze
