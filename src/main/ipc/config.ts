@@ -11,6 +11,13 @@ import type { ProfileImportResult } from '../../core/profile-import'
 import { describeAgentSources } from '../services/agent-tailer'
 import { listAgentSessions } from '../services/tailer-host'
 import { causeBridgeStatus, setCauseBridge } from '../../core/agent-cause-bridge'
+import { scanEnvironment } from '../../core/environment-scan'
+import { detectHooksAsync } from '../../core/hooks-manager'
+import { isOnPath } from '../../core/command-lookup'
+import { resolveAgentCapture } from '../../core/agent-capture-policy'
+import { listPlugins } from '../../core/plugins'
+import { DEFAULT_PORT_PROBE } from '../services/port-holder'
+import { isListening } from '../services/port-listening'
 
 export interface ConfigIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -45,6 +52,25 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
     // Metadata-only preview of the unsaved form: directory existence is not permission.
     if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
     return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
+  })
+  // C2.1: what this machine already has that RedLog can record. Read-only:
+  // hook detection, PATH lookups, one connect to 127.0.0.1:8080 and whether
+  // the AI tools' directories exist. Nothing is installed or written.
+  ipcMain.handle('environment:scan', () => {
+    const dir = deps.openProjectDir()
+    const config = dir ? loadConfig(dir) : {}
+    return scanEnvironment({
+      hooks: () => detectHooksAsync(),
+      onPath: (cmd) => isOnPath(cmd),
+      listening: (port) => isListening('127.0.0.1', port),
+      holder: (port) => DEFAULT_PORT_PROBE.holder(port),
+      agentSources: async () => describeAgentSources(config),
+      agentConnected: async (id) => {
+        const catalog = createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list()
+        return resolveAgentCapture(config, catalog, listPlugins()).some((a) => a.agentKind === id)
+      },
+      loginShell: process.env.SHELL
+    })
   })
   // Settings and the capture card: the fields the page changed, each with the
   // value it last saw (core/config-patch.ts). Validated here — the renderer is

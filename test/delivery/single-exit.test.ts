@@ -1349,6 +1349,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
   'agents:causeBridge': 'no-event-content:whether Claude Code\'s settings hold the #15 cause bridge hooks, and the settings path, no rows',
   'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
+  'environment:scan': 'no-event-content:C2.1 read-only scan: which shells have a hook, whether tmux is on PATH, whether 127.0.0.1:8080 listens and its holder, and whether the AI tools\' directories exist, no rows',
   'agents:setCauseBridge': 'no-event-content:adds or removes the #15 cause bridge hooks in Claude Code\'s settings and returns the same state, no rows',
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
   'app:autoCheckForUpdates': 'no-event-content:the unasked app-update check; the response is empty',

@@ -1521,6 +1521,10 @@
     "src/core/resumable-sha256.ts#INIT": {
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
+    },
+    "src/core/environment-scan.ts#AGENT_ITEMS": {
+      "class": "constant",
+      "reason": "The AI tools the C2.1 environment scan reports, filled at declaration; nothing mutates it afterwards."
     }
   }
 }

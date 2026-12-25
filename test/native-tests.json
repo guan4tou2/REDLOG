@@ -91,6 +91,7 @@
     "test/pcap-source-timestamp.test.ts",
     "test/pcap-spool-names.test.ts",
     "test/plugin-safety-boundaries.test.ts",
+    "test/port-listening.test.ts",
     "test/powershell-hook-exit-code.test.ts",
     "test/powershell-hook-pairing.test.ts",
     "test/powershell-hook-startup-input.test.ts",
