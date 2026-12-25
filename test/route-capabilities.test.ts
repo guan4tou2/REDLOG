@@ -203,14 +203,16 @@ describeDB('route capabilities (Spec 071 T040)', () => {
   it('on every append route, a source reaches the handler only where its class may write', async () => {
     // Expected from the table alone: the capability, then `sources`, then the
     // fixed kind a route writes, by the kind registry's writers (marker:
-    // agent-tools and legacy; artifact_added: legacy).
+    // agent-tools and legacy; artifact_added: legacy; agent_call_blocked, a
+    // system row: legacy, the token the scope guard's hook reads).
     const appendRules = routes().filter((r) => r.capability === 'append')
     expect(appendRules.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
-      ['GET /api/whoami', 'POST /api/artifact', 'POST /api/events', 'POST /api/http-verify', 'POST /api/marker'])
+      ['GET /api/whoami', 'POST /api/agent/guard', 'POST /api/artifact', 'POST /api/events', 'POST /api/http-verify', 'POST /api/marker'])
     const mayReach = (rule: Rule, cls: string): boolean => {
       if (rule.sources && !rule.sources.includes(cls)) return false
       if (rule.path === '/api/marker') return cls === 'agent-tools' || cls === 'legacy'
       if (rule.path === '/api/artifact') return cls === 'legacy'
+      if (rule.path === '/api/agent/guard') return cls === 'legacy'
       return true
     }
     for (const s of SOURCES) {
