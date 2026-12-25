@@ -83,7 +83,10 @@ export function causeBridgeState(settings: ClaudeSettings, script: string): Brid
 /** `settings` without any entry this bridge writes, under any event. Groups
  *  left empty by that go too; everything else is kept as it was. */
 export function withoutCauseHooks(settings: ClaudeSettings, script: string): ClaudeSettings {
-  const ours = ourCommands(script)
+  return withoutCommands(settings, ourCommands(script))
+}
+
+function withoutCommands(settings: ClaudeSettings, ours: Set<string>): ClaudeSettings {
   const hooks = settings.hooks
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return settings
   const nextHooks: Record<string, unknown> = {}
@@ -121,6 +124,48 @@ export function withCauseHooks(settings: ClaudeSettings, script: string): Claude
   return { ...base, hooks }
 }
 
+// --- The scope guard ---
+//
+// A second, separate opt-in on the same row: a synchronous PreToolUse hook
+// that asks RedLog whether a Bash or WebFetch call's target is in scope and
+// refuses it when it is not (hooks/redlog-agent-guard.sh). Off, nothing is
+// written and nothing is blocked. `open` lets a call run when RedLog does not
+// answer; `strict` refuses it. Independent of the cause bridge: either can be
+// on without the other.
+
+export const GUARD_SCRIPT = 'redlog-agent-guard.sh'
+export type GuardMode = 'off' | 'open' | 'strict'
+/** The tools whose input names a network target the tailer can read. */
+export const GUARD_MATCHER = 'Bash|WebFetch'
+
+export function guardCommand(script: string, mode: Exclude<GuardMode, 'off'>): string {
+  if (script.includes("'")) throw new Error(`Refused: the path ${script} contains a single quote`)
+  return `bash '${script}' pre${mode === 'strict' ? ' strict' : ''}`
+}
+
+/** Which guard entry the settings hold. Both at once (an operator edit) reads
+ *  as strict, the one that blocks more. */
+export function guardState(settings: ClaudeSettings, script: string): GuardMode {
+  const has = (mode: Exclude<GuardMode, 'off'>): boolean => {
+    const command = guardCommand(script, mode)
+    return groupsOf(settings, 'PreToolUse').some((g) => commandsOf(g).some((h) => h.command === command))
+  }
+  return has('strict') ? 'strict' : has('open') ? 'open' : 'off'
+}
+
+/** `settings` with the guard in `mode`, after any hook the operator has. The
+ *  timeout covers the script's own 3 s read with room; Claude Code waits for
+ *  it. bash, not sh: the script uses bash's /dev/tcp so it starts no process. */
+export function withGuard(settings: ClaudeSettings, script: string, mode: GuardMode): ClaudeSettings {
+  const base = withoutCommands(settings, new Set([guardCommand(script, 'open'), guardCommand(script, 'strict')]))
+  if (mode === 'off') return base
+  const hooks = base.hooks && typeof base.hooks === 'object' && !Array.isArray(base.hooks)
+    ? { ...(base.hooks as Record<string, unknown>) } : {}
+  const existing = Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse as unknown[] : []
+  hooks.PreToolUse = [...existing, { matcher: GUARD_MATCHER, hooks: [{ type: 'command', command: guardCommand(script, mode), timeout: 5 }] }]
+  return { ...base, hooks }
+}
+
 // --- The files ---
 
 /** Where Claude Code keeps its user settings. */
@@ -138,6 +183,8 @@ export function installedCauseDir(home: string = os.homedir()): string {
 export interface CauseBridgeStatus {
   supported: boolean
   state: BridgeState
+  /** The scope guard on the same settings file. */
+  guard: GuardMode
   settingsPath: string
   /** Why the settings could not be read, when they could not. */
   error?: string
@@ -174,17 +221,19 @@ function defaultPaths(): BridgePaths {
 export function causeBridgeStatus(paths: BridgePaths = defaultPaths()): CauseBridgeStatus {
   const supported = paths.platform !== 'win32'
   const script = path.join(paths.installDir, CAUSE_SCRIPT)
+  const guard = path.join(paths.installDir, GUARD_SCRIPT)
   try {
-    return { supported, state: causeBridgeState(readSettings(paths.settingsPath), script), settingsPath: paths.settingsPath }
+    const settings = readSettings(paths.settingsPath)
+    return { supported, state: causeBridgeState(settings, script), guard: guardState(settings, guard), settingsPath: paths.settingsPath }
   } catch (e) {
-    return { supported, state: 'off', settingsPath: paths.settingsPath, error: (e as Error).message }
+    return { supported, state: 'off', guard: 'off', settingsPath: paths.settingsPath, error: (e as Error).message }
   }
 }
 
 function copyScripts(paths: BridgePaths): boolean {
   let changed = false
   fs.mkdirSync(paths.installDir, { recursive: true, mode: 0o700 })
-  for (const name of [CAUSE_SCRIPT, CAUSE_ENV_SCRIPT]) {
+  for (const name of [CAUSE_SCRIPT, CAUSE_ENV_SCRIPT, GUARD_SCRIPT]) {
     const from = path.join(paths.hooksDir, name), to = path.join(paths.installDir, name)
     const text = fs.readFileSync(from)
     if (fs.existsSync(to) && fs.readFileSync(to).equals(text)) continue
@@ -198,7 +247,8 @@ function copyScripts(paths: BridgePaths): boolean {
 /** At launch: an upgrade of RedLog brings new scripts, and a bridge that is
  *  on runs the installed copy. Off, nothing is written. */
 export function refreshCauseScripts(paths: BridgePaths = defaultPaths()): boolean {
-  if (paths.platform === 'win32' || causeBridgeStatus(paths).state === 'off') return false
+  const status = causeBridgeStatus(paths)
+  if (paths.platform === 'win32' || (status.state === 'off' && status.guard === 'off')) return false
   return copyScripts(paths)
 }
 
@@ -215,5 +265,18 @@ export function setCauseBridge(on: boolean, paths: BridgePaths = defaultPaths())
   if (JSON.stringify(next) !== JSON.stringify(settings)) writeSettings(paths.settingsPath, next)
   // The scripts stay after removal: a session already running still sources
   // the env script, and the line it sources checks the file exists first.
+  return causeBridgeStatus(paths)
+}
+
+/** Turn the scope guard to `mode`. A settings file that is not JSON is left
+ *  alone and the reason returned, as for the bridge. */
+export function setScopeGuard(mode: GuardMode, paths: BridgePaths = defaultPaths()): CauseBridgeStatus {
+  if (mode !== 'off') {
+    if (paths.platform === 'win32') throw new Error('The scope guard is not available on Windows yet.')
+    copyScripts(paths)
+  }
+  const settings = readSettings(paths.settingsPath)
+  const next = withGuard(settings, path.join(paths.installDir, GUARD_SCRIPT), mode)
+  if (JSON.stringify(next) !== JSON.stringify(settings)) writeSettings(paths.settingsPath, next)
   return causeBridgeStatus(paths)
 }

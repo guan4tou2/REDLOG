@@ -153,6 +153,7 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:opsec_state_changed': { state: 'on' },
   'system:active_target_changed': { target: '10.0.0.5' },
   'system:update_pending': { version: '9.9.9' },
+  'system:agent_call_blocked': { agent: 'claude-code', tool_name: 'Bash', target: '10.9.9.9', distance: 'unrelated', session_id: 's1', tool_use_id: 'toolu_1' },
   'system:update_completed': { version: '9.9.9' },
   'system:update_not_applied': { version: '9.9.9' },
   'system:retention_pruned_logged': { count: 5, oldest_pruned_at: T0, newest_pruned_at: T0 + 1000 },

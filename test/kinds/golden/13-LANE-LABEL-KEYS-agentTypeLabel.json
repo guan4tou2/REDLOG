@@ -532,6 +532,10 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:agent_call_blocked": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:agent_transcript_pruned": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"

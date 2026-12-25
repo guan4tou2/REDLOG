@@ -133,6 +133,7 @@
   "shell:session_start#external": "chained",
   "shell:wsl_test": "chained",
   "system:active_target_changed": "chained",
+  "system:agent_call_blocked": "chained",
   "system:agent_transcript_pruned": "chained",
   "system:anchor_failed": "chained",
   "system:api_started#legacy": "chained",

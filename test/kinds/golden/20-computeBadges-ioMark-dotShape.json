@@ -1598,6 +1598,18 @@
     "io": null
    }
   },
+  "system:agent_call_blocked": {
+   "badges": [],
+   "commandOutputState": null,
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": null
+   }
+  },
   "system:agent_transcript_pruned": {
    "badges": [],
    "commandOutputState": null,

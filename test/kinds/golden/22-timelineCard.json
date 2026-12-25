@@ -857,6 +857,12 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:agent_call_blocked": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:agent_transcript_pruned": {
    "detail": null,
    "lane": "system",

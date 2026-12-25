@@ -311,6 +311,8 @@ export interface RedLogAPI {
     causeBridge: () => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
     /** Add or remove them; machine-wide, not per project. */
     setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
+    /** #15: the opt-in scope guard for Claude Code's Bash and WebFetch calls. */
+    setScopeGuard: (mode: import('../core/agent-cause-bridge').GuardMode) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>

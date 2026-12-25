@@ -179,6 +179,7 @@ const RED_READER: readonly string[] = [
   'shell:session_output',
   'shell:wsl_test',
   'system:active_target_changed',
+  'system:agent_call_blocked',
   'system:agent_transcript_pruned',
   'system:anchor_failed',
   'system:body_evicted',

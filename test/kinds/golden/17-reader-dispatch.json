@@ -532,6 +532,10 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:agent_call_blocked": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:agent_transcript_pruned": {
    "hasContentReader": true,
    "reader": "generic"

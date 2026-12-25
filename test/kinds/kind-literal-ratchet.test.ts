@@ -161,7 +161,9 @@ const AGENT_BASELINE = 290
 // pivot close. 334 -> 333.
 // Spec 077 T061: delivery reads pivot setups with tunnelsInCommand, and
 // pivot-detector.ts is deleted with its `socks_up` / `agent_connect`. 333 -> 331.
-const SUBTYPE_BASELINE = 331
+// #15: eventTitle names the scope guard's system:agent_call_blocked, as it
+// names every system subtype it titles. 331 -> 332.
+const SUBTYPE_BASELINE = 332
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

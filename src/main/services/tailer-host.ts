@@ -48,7 +48,7 @@ import * as crypto from 'crypto'
 import chokidar, { FSWatcher } from 'chokidar'
 
 import { ingestEvent } from '../../core/ingest'
-import { extractTargetWithProvenance } from '../../core/target-extractor'
+import { defaultPickCommandForCache, extractTargetFromToolInput } from '../../core/agent-tool-target'
 import { eventBus } from '../../core/event-bus'
 import { getProjectDir, getDB } from '../../core/db/index'
 import { noteDbError, noteCaptureError, clearCaptureError } from '../../core/capture-health'
@@ -633,37 +633,6 @@ export function redactToolInput(
     out[k] = fields.has(k) ? deepRedactStrings(v) : v
   }
   return out
-}
-
-function defaultPickCommandForCache(_toolName: string | undefined, input: Record<string, unknown>): string | null {
-  const priority = ['command', 'file_path', 'path', 'url', 'query']
-  for (const k of priority) {
-    const v = input[k]
-    if (typeof v === 'string' && v) return v
-  }
-  return null
-}
-
-/** v0.12.0: pull a host out of a tool_input's picked string. URLs get their
- *  hostname; anything shell-command-shaped goes through the same target
- *  extractor the shell lane uses (`curl example.com`, `nmap 10.0.0.5`, …).
- *  Returns null when nothing plausibly host-shaped shows up — file paths
- *  and free-text prompts should NOT trigger a scope check. */
-function extractTargetFromToolInput(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  // A picked `url` field is already a URL; parse rather than shell-lex it.
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const u = new URL(trimmed)
-      return u.hostname || null
-    } catch { return null }
-  }
-  // File paths shouldn't route through the shell extractor either — an
-  // absolute path just happens to start with a slash that the extractor's
-  // heuristics don't want.
-  if (trimmed.startsWith('/') || trimmed.startsWith('~')) return null
-  return extractTargetWithProvenance(trimmed).host
 }
 
 // ─── Emit ───────────────────────────────────────────────────────────────────

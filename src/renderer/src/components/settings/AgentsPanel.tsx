@@ -16,6 +16,26 @@ type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
 type BridgeStatus = Awaited<ReturnType<typeof window.redlog.agents.causeBridge>>
 
+/** #15: the opt-in scope guard. Off by default: RedLog only observes, and
+ *  an out-of-scope target is a HUD warning. On, Claude Code asks RedLog before
+ *  each Bash or WebFetch call and a target the scope does not hold is refused.
+ *  The second box says what happens when RedLog cannot answer. */
+function ScopeGuardRow({ t, mode, disabled, onMode }: { t: T; mode: BridgeStatus['guard'] | null; disabled: boolean; onMode: (mode: BridgeStatus['guard']) => void }): JSX.Element {
+  const on = mode === 'open' || mode === 'strict'
+  return <div data-testid="agent-scope-guard" data-mode={mode ?? 'loading'} className="space-y-1 pt-1">
+    <CheckRow inputTestId="agent-scope-guard-toggle" checked={on} disabled={disabled}
+      onChange={(next) => onMode(next ? 'open' : 'off')} label={t('settings.agents.scopeGuard')} describedBy="agent-scope-guard-note" />
+    <p id="agent-scope-guard-note" className="text-xs text-redlog-text-dim break-words">{t('settings.agents.scopeGuardNote')}</p>
+    {on && <div className="pl-6">
+      <CheckRow inputTestId="agent-scope-guard-strict" checked={mode === 'strict'} disabled={disabled}
+        onChange={(next) => onMode(next ? 'strict' : 'open')} label={t('settings.agents.scopeGuardStrict')} describedBy="agent-scope-guard-strict-note" />
+      <p id="agent-scope-guard-strict-note" className="text-xs text-redlog-text-dim break-words">
+        {t(mode === 'strict' ? 'settings.agents.scopeGuardStrictOn' : 'settings.agents.scopeGuardStrictOff')}
+      </p>
+    </div>}
+  </div>
+}
+
 /** #15: the Claude Code cause bridge. Machine-wide hooks in Claude Code's own
  *  settings, so the row says where they go; it is not a project setting. */
 function CauseBridgeRow({ t }: { t: T }): JSX.Element {
@@ -29,12 +49,14 @@ function CauseBridgeRow({ t }: { t: T }): JSX.Element {
       .catch((e: unknown) => { if (live) setError(String((e as Error)?.message ?? e)) })
     return () => { live = false }
   }, [])
-  const change = async (on: boolean): Promise<void> => {
+  const run = async (step: () => Promise<BridgeStatus>): Promise<void> => {
     setBusy(true); setError(null)
-    try { setStatus(await window.redlog.agents.setCauseBridge(on)) }
+    try { setStatus(await step()) }
     catch (e) { setError(String((e as Error)?.message ?? e)) }
     finally { setBusy(false) }
   }
+  const change = (on: boolean): Promise<void> => run(() => window.redlog.agents.setCauseBridge(on))
+  const guard = (mode: BridgeStatus['guard']): Promise<void> => run(() => window.redlog.agents.setScopeGuard(mode))
   const unsupported = status?.supported === false
   return <div data-testid="agent-cause-bridge" data-state={status?.state ?? 'loading'} className="space-y-1">
     <CheckRow inputTestId="agent-cause-bridge-toggle" checked={status?.state === 'on'}
@@ -44,6 +66,7 @@ function CauseBridgeRow({ t }: { t: T }): JSX.Element {
       {unsupported ? t('settings.agents.causeBridgeUnsupported') : t('settings.agents.causeBridgeNote', { path: status?.settingsPath ?? '~/.claude/settings.json' })}
     </p>
     {status?.state === 'partial' && !error && <p role="status" className="text-xs text-redlog-warn">{t('settings.agents.causeBridgePartial')}</p>}
+    <ScopeGuardRow t={t} mode={status?.guard ?? null} disabled={!status || busy || unsupported || !!status.error} onMode={(m) => void guard(m)} />
     {(error ?? status?.error) && <p role="alert" className="text-xs text-redlog-danger break-words">
       {t('settings.agents.causeBridgeError')} <span className="font-mono">{error ?? status?.error}</span>
     </p>}

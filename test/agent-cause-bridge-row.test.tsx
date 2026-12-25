@@ -11,9 +11,10 @@ import AgentsPanel from '../src/renderer/src/components/settings/AgentsPanel'
 
 const t = (key: string, vars?: Record<string, string | number>): string => vars ? `${key} ${JSON.stringify(vars)}` : key
 const installed = { agentKind: 'claude-code', pluginId: 'official-ai-claude-code', name: 'Claude Code', state: 'installed', installationId: 'receipt-1' }
-const OFF = { supported: true, state: 'off', settingsPath: '/home/op/.claude/settings.json' }
+const OFF = { supported: true, state: 'off', guard: 'off', settingsPath: '/home/op/.claude/settings.json' }
 let status: ReturnType<typeof vi.fn>
 let setBridge: ReturnType<typeof vi.fn>
+let setGuard: ReturnType<typeof vi.fn>
 
 function Harness() {
   const [config, setConfig] = useState({ engagement: { id: 'project-a' }, agentTailer: { sources: {} } })
@@ -22,9 +23,10 @@ function Harness() {
 beforeEach(() => {
   status = vi.fn(async () => OFF)
   setBridge = vi.fn(async (on: boolean) => ({ ...OFF, state: on ? 'on' : 'off' }))
+  setGuard = vi.fn(async (mode: string) => ({ ...OFF, guard: mode }))
   ; (window as unknown as { redlog: unknown }).redlog = {
     plugins: { officialAgents: async () => [installed], list: async () => [{ id: 'official-ai-claude-code', status: 'active' }] },
-    agents: { sessions: async () => [], sources: async () => [{ id: 'claude-code', label: 'Claude Code', root: '/h/.claude/projects', detected: true }], causeBridge: status, setCauseBridge: setBridge },
+    agents: { sessions: async () => [], sources: async () => [{ id: 'claude-code', label: 'Claude Code', root: '/h/.claude/projects', detected: true }], causeBridge: status, setCauseBridge: setBridge, setScopeGuard: setGuard },
     hookConfig: { pickPath: async () => null },
     capture: { health: async () => ({ verdict: 'healthy', hasRecorded: false, sources: [], lastEventAt: null, checkedAt: Date.now(), dbErrorTotal: 0, dbErrorFirstAt: null }) }
   }
@@ -97,5 +99,49 @@ describe('the cause bridge row', () => {
     await screen.findByTestId('agent-source-codex')
     expect(screen.queryByTestId('agent-cause-bridge')).toBeNull()
     expect(status).not.toHaveBeenCalled()
+  })
+})
+
+// #15: the scope guard on the same row. Off by default; the strict box exists
+// only while the guard is on, and each box says what it does.
+describe('the scope guard row', () => {
+  const guardBox = (): HTMLInputElement => screen.getByTestId('agent-scope-guard-toggle') as HTMLInputElement
+
+  it('starts off, with no strict box, and never calls the guard until ticked', async () => {
+    render(<Harness />)
+    const row = await screen.findByTestId('agent-scope-guard')
+    await waitFor(() => expect(row.getAttribute('data-mode')).toBe('off'))
+    expect(guardBox().checked).toBe(false)
+    expect(screen.queryByTestId('agent-scope-guard-strict')).toBeNull()
+    expect(within(row).getByText('settings.agents.scopeGuardNote')).not.toBeNull()
+    expect(setGuard).not.toHaveBeenCalled()
+  })
+
+  it('turns on failing open, then strict, then off', async () => {
+    render(<Harness />)
+    await waitFor(() => expect(screen.getByTestId('agent-scope-guard').getAttribute('data-mode')).toBe('off'))
+    fireEvent.click(guardBox())
+    await waitFor(() => expect(screen.getByTestId('agent-scope-guard').getAttribute('data-mode')).toBe('open'))
+    expect(setGuard).toHaveBeenLastCalledWith('open')
+    expect(screen.getByText('settings.agents.scopeGuardStrictOff')).not.toBeNull()
+    fireEvent.click(screen.getByTestId('agent-scope-guard-strict'))
+    await waitFor(() => expect(screen.getByTestId('agent-scope-guard').getAttribute('data-mode')).toBe('strict'))
+    expect(setGuard).toHaveBeenLastCalledWith('strict')
+    expect(screen.getByText('settings.agents.scopeGuardStrictOn')).not.toBeNull()
+    fireEvent.click(guardBox())
+    await waitFor(() => expect(screen.getByTestId('agent-scope-guard').getAttribute('data-mode')).toBe('off'))
+    expect(setGuard).toHaveBeenLastCalledWith('off')
+  })
+
+  it('cannot be ticked on Windows or when the settings file cannot be read', async () => {
+    status.mockResolvedValue({ ...OFF, supported: false })
+    render(<Harness />)
+    await screen.findByText('settings.agents.causeBridgeUnsupported')
+    expect(guardBox().disabled).toBe(true)
+    cleanup()
+    status.mockResolvedValue({ ...OFF, error: 'bad json' })
+    render(<Harness />)
+    await screen.findByText('bad json')
+    expect(guardBox().disabled).toBe(true)
   })
 })

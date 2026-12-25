@@ -133,6 +133,7 @@
   "shell:session_start#external": true,
   "shell:wsl_test": true,
   "system:active_target_changed": false,
+  "system:agent_call_blocked": false,
   "system:agent_transcript_pruned": false,
   "system:anchor_failed": false,
   "system:api_started#legacy": false,

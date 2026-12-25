@@ -133,6 +133,7 @@
   "shell:session_start#external": null,
   "shell:wsl_test": null,
   "system:active_target_changed": null,
+  "system:agent_call_blocked": null,
   "system:agent_transcript_pruned": null,
   "system:anchor_failed": null,
   "system:api_started#legacy": null,

@@ -277,6 +277,18 @@ export class ScopePolicy implements Policy {
     return classifyScopeTarget(target, this.cfg, this.indexes).distance === 'excluded'
   }
 
+  /** The verdict the opt-in scope guard blocks an AI tool call on (#15), by
+   *  the same classifier `evaluate` uses: any target the scope does not hold.
+   *  Wider than the alert floor on purpose: off-profile (`unrelated`) traffic
+   *  is only noticed on the HUD, but a guard the operator turned on is there
+   *  to stop an agent from reaching it. With no scope drawn nothing is judged
+   *  (`in_scope`, authority unknown), so nothing is blocked; an exclude-only
+   *  scope blocks its exclusions. */
+  blocks(target: string): ScopeVerdict | null {
+    const verdict = classifyScopeTarget(target, this.cfg, this.indexes)
+    return verdict.distance === 'in_scope' ? null : verdict
+  }
+
   evaluate(signal: Signal): Verdict[] {
     if (signal.kind !== 'target_hit') return []
     const verdict = this.classify(signal)

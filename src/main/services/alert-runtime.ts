@@ -24,6 +24,7 @@ import {
   type IPVerdict,
   type AdherenceRow,
   type TargetHitSignal,
+  type ScopeVerdict,
   shownIpSafety,
   ipReadMaxAgeMs
 } from '../../core/alert'
@@ -173,6 +174,9 @@ export class AlertRuntime {
 
   /** The live scope explicitly excludes this target. */
   scopeExcludes(target: string): boolean { return this.scopePolicy.excludes(target) }
+
+  /** The verdict the opt-in scope guard blocks an AI tool call on, or null. */
+  scopeBlocks(target: string): ScopeVerdict | null { return this.scopePolicy.blocks(target) }
 
   /** Adherence snapshot for the post-hoc scope report. */
   adherence(): AdherenceRow[] { return this.adherenceCounter.snapshot() }

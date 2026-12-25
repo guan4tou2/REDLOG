@@ -133,6 +133,7 @@
   "shell:session_start#external": "▸ terminal opened",
   "shell:wsl_test": "Shell event",
   "system:active_target_changed": "System event: active_target_changed",
+  "system:agent_call_blocked": "Blocked Bash call to 10.9.9.9: outside the scope",
   "system:agent_transcript_pruned": "System event: agent_transcript_pruned",
   "system:anchor_failed": "System event: anchor_failed",
   "system:api_started#legacy": "System event: api_started",

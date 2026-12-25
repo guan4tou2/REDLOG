@@ -227,6 +227,20 @@ what it said when it was written. To show what it says now, fetch the marker's
 amendments (`agent_type: "marker"`, `data.subtype: "amended"`,
 `data.markerId` = the marker id) and apply them in insertion order.
 
+### AI scope guard
+
+#### `POST /api/agent/guard`
+
+**Body:** a Claude Code `PreToolUse` hook payload, as Claude Code writes it. The route reads `tool_name`, `tool_input`, `session_id` and `tool_use_id` and ignores the other fields.
+
+The opt-in scope guard (#15, Settings > AI integrations > Claude Code) calls this route from `hooks/redlog-agent-guard.sh` before each Bash or WebFetch call. The route reads the call's target from `tool_input` as the AI tailer reads it from a recorded tool call, and judges it by the project's scope.
+
+**Response:**
+
+- `204` when the call may run: there is no target, the target is in scope, or no scope is drawn.
+- `200` with `{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "…" } }` when the scope does not hold the target. The route also writes a `system` row with `subtype: "agent_call_blocked"`: the agent, the tool name, the target, the scope distance, and the session and tool-use ids. The row does not hold the tool input.
+- `409` when no project is open. The script treats `409`, like any failure, as RedLog not answering: the call runs, or in strict mode it is blocked.
+
 #### Marks that were bookmarks
 
 Builds up to v0.19.0 had a Bookmarks page with its own table and its own
@@ -471,6 +485,7 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/events/search` | read | Events |
 | GET | `/api/events/count` | read | Events |
 | POST | `/api/marker` | append | Markers |
+| POST | `/api/agent/guard` | append | AI scope guard |
 | POST | `/api/loot/scan` | control | Loot |
 | POST | `/api/artifact` | append | Evidence files |
 | POST | `/api/screenshot` | control | Screenshot |

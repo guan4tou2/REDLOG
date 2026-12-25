@@ -10,7 +10,7 @@ import { readProfileFile } from '../../core/profile-file'
 import type { ProfileImportResult } from '../../core/profile-import'
 import { describeAgentSources } from '../services/agent-tailer'
 import { listAgentSessions } from '../services/tailer-host'
-import { causeBridgeStatus, setCauseBridge } from '../../core/agent-cause-bridge'
+import { causeBridgeStatus, setCauseBridge, setScopeGuard } from '../../core/agent-cause-bridge'
 
 export interface ConfigIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -37,6 +37,10 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
   ipcMain.handle('agents:setCauseBridge', (_event, on: unknown) => {
     if (typeof on !== 'boolean') throw new Error('Invalid cause bridge state')
     return setCauseBridge(on)
+  })
+  ipcMain.handle('agents:setScopeGuard', (_event, mode: unknown) => {
+    if (mode !== 'off' && mode !== 'open' && mode !== 'strict') throw new Error('Invalid scope guard mode')
+    return setScopeGuard(mode)
   })
   ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
     const dir = deps.openProjectDir()

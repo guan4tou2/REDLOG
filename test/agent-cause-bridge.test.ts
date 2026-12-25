@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  causeBridgeState, causeBridgeStatus, causeCommand, claudeSettingsPath, refreshCauseScripts, setCauseBridge, withCauseHooks, withoutCauseHooks,
-  type BridgePaths, type ClaudeSettings
+  causeBridgeState, causeBridgeStatus, causeCommand, claudeSettingsPath, guardCommand, guardState, refreshCauseScripts, setCauseBridge, setScopeGuard,
+  withCauseHooks, withGuard, withoutCauseHooks, type BridgePaths, type ClaudeSettings
 } from '../src/core/agent-cause-bridge'
 
 // #15: what turning the Claude Code cause bridge on and off does to Claude
@@ -115,5 +115,76 @@ describe('turning it on and off', () => {
     expect(causeBridgeStatus(win).supported).toBe(false)
     expect(() => setCauseBridge(true, win)).toThrow(/Windows/)
     expect(fs.existsSync(paths.settingsPath)).toBe(false)
+  })
+})
+
+// #15: the scope guard, the second opt-in on the same row. Off writes nothing
+// and blocks nothing; on, one synchronous PreToolUse entry for Bash and
+// WebFetch, with `strict` in its command when the operator chose to block
+// when RedLog cannot check.
+describe('the scope guard entry', () => {
+  const GUARD = '/home/op/.redlog/agent-cause/redlog-agent-guard.sh'
+
+  it('adds one waited-for entry for Bash and WebFetch, after the operator\'s, and takes only its own out', () => {
+    const open = withGuard(OPERATOR, GUARD, 'open')
+    const pre = (open.hooks as Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>>).PreToolUse
+    expect(pre[0]).toEqual((OPERATOR.hooks as Record<string, unknown[]>).PreToolUse[0])
+    expect(pre[1]).toEqual({ matcher: 'Bash|WebFetch', hooks: [{ type: 'command', command: `bash '${GUARD}' pre`, timeout: 5 }] })
+    expect(guardState(open, GUARD)).toBe('open')
+    const strict = withGuard(open, GUARD, 'strict')
+    expect(guardState(strict, GUARD)).toBe('strict')
+    expect(JSON.stringify(strict)).not.toContain(`'${GUARD}' pre"`)
+    expect(withGuard(strict, GUARD, 'off')).toEqual(OPERATOR)
+    expect(guardState(OPERATOR, GUARD)).toBe('off')
+    expect(() => guardCommand("/a'b", 'open')).toThrow(/single quote/)
+  })
+
+  it('is independent of the cause bridge', () => {
+    const both = withGuard(withCauseHooks(OPERATOR, SCRIPT), GUARD, 'strict')
+    expect(causeBridgeState(both, SCRIPT)).toBe('on')
+    expect(causeBridgeState(withGuard(both, GUARD, 'off'), SCRIPT)).toBe('on')
+    expect(guardState(withoutCauseHooks(both, SCRIPT), GUARD)).toBe('strict')
+  })
+})
+
+describe('turning the scope guard on and off', () => {
+  let dir: string
+  let paths: BridgePaths
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-guard-'))
+    paths = {
+      settingsPath: path.join(dir, 'claude', 'settings.json'),
+      installDir: path.join(dir, 'redlog', 'agent-cause'),
+      hooksDir: path.resolve(__dirname, '../hooks'),
+      platform: process.platform === 'win32' ? 'linux' : process.platform
+    }
+  })
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+  it('copies the script, writes the entry, and leaves the file as it was when turned off', () => {
+    fs.mkdirSync(path.dirname(paths.settingsPath), { recursive: true })
+    fs.writeFileSync(paths.settingsPath, JSON.stringify(OPERATOR))
+    expect(causeBridgeStatus(paths)).toMatchObject({ state: 'off', guard: 'off' })
+    expect(setScopeGuard('open', paths)).toMatchObject({ state: 'off', guard: 'open' })
+    expect(fs.readFileSync(path.join(paths.installDir, 'redlog-agent-guard.sh'), 'utf-8')).toBe(fs.readFileSync(path.join(paths.hooksDir, 'redlog-agent-guard.sh'), 'utf-8'))
+    expect(setScopeGuard('strict', paths).guard).toBe('strict')
+    expect(setScopeGuard('off', paths).guard).toBe('off')
+    expect(JSON.parse(fs.readFileSync(paths.settingsPath, 'utf-8'))).toEqual(OPERATOR)
+  })
+
+  it('refreshes the installed script at launch while only the guard is on', () => {
+    setScopeGuard('open', paths)
+    const installed = path.join(paths.installDir, 'redlog-agent-guard.sh')
+    fs.writeFileSync(installed, 'old')
+    expect(refreshCauseScripts(paths)).toBe(true)
+    expect(fs.readFileSync(installed, 'utf-8')).toBe(fs.readFileSync(path.join(paths.hooksDir, 'redlog-agent-guard.sh'), 'utf-8'))
+  })
+
+  it('is not offered on Windows', () => {
+    const win = { ...paths, platform: 'win32' as const }
+    expect(() => setScopeGuard('open', win)).toThrow(/Windows/)
+    expect(fs.existsSync(paths.settingsPath)).toBe(false)
+    // Turning it off is always allowed: it only removes.
+    expect(setScopeGuard('off', win).guard).toBe('off')
   })
 })

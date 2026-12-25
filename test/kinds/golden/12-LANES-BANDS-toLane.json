@@ -532,6 +532,10 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:agent_call_blocked": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:agent_transcript_pruned": {
    "band": "signals",
    "lane": "system"

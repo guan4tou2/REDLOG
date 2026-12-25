@@ -17,7 +17,8 @@
       "test/external-session.test.ts",
       "test/powershell-hook-exit-code.test.ts",
       "test/terminal-activation-reload.pty.test.ts",
-      "test/agent-cause-hook.test.ts"
+      "test/agent-cause-hook.test.ts",
+      "test/agent-scope-guard.test.ts"
     ],
     "skippedFiles": {
       "test/export-workflow-perf.test.ts": 1,
@@ -72,7 +73,7 @@
     }
   },
   "win32": {
-    "skippedCases": 988,
+    "skippedCases": 996,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -81,6 +82,7 @@
     ],
     "skippedFiles": {
       "test/agent-cause-hook.test.ts": 16,
+      "test/agent-scope-guard.test.ts": 8,
       "test/bash-auto-capture.pty.test.ts": 12,
       "test/bash-auto-capture-jobs.pty.test.ts": 5,
       "test/bash-auto-capture-nested.pty.test.ts": 5,

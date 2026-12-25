@@ -133,6 +133,7 @@
   "shell:session_start#external": "command",
   "shell:wsl_test": "command",
   "system:active_target_changed": "system",
+  "system:agent_call_blocked": "system",
   "system:agent_transcript_pruned": "system",
   "system:anchor_failed": "system",
   "system:api_started#legacy": "system",

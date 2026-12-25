@@ -1344,6 +1344,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:agent_call_blocked": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:agent_transcript_pruned": {
    "gaps": [],
    "interrupted": {

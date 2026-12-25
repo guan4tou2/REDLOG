@@ -377,6 +377,10 @@ export const KINDS = [
     writers: ['legacy'], appliesRange: { from: 'applies_from', to: 'applies_to' },
     legacy: { lastWrittenIn: '0.19.0 development', reason: 'The bookmarks sweep was removed.' },
   }),
+  // #15: the opt-in scope guard refused an AI tool call before it ran
+  // (api-server.ts /api/agent/guard). Identifiers, the tool and the target
+  // only; the call's input stays in the transcript.
+  kind('system:agent_call_blocked', defaults.system),
   kind('system:browser_launched', defaults.system),
   kind('system:capture_gap', defaults.system, { shape: 'span-in-data', delivery: { summary: 'gap' } }),
   kind('system:cast_evicted', defaults.system, { badges: ['evidence'] }),

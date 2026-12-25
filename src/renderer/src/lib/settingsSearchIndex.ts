@@ -164,6 +164,9 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'toolCard.source.override'
   ],
   agents: [
+    'settings.agents.scopeGuard',
+    'settings.agents.scopeGuardNote',
+    'settings.agents.scopeGuardStrict',
     'settings.agents.causeBridge',
     'settings.agents.causeBridgeUnsupported',
     'settings.agents.causeBridgeNote',

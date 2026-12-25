@@ -53,6 +53,7 @@ import { LEGACY_API, withEntrance } from './ingest/stamp'
 import { DEFAULT_ARTIFACT_MAX_BYTES, type AddArtifactError } from './artifacts'
 import { addArtifactRow } from './artifact-row'
 import { bodyTargetId } from './ingest/body-target'
+import { defaultPickCommandForCache, extractTargetFromToolInput } from './agent-tool-target'
 import { isInsideDir } from './paths'
 import { getProjectDir } from './db/index'
 import { BODY_REF_FIELDS, extractBodyToSidecar, readBodyForDelivery as readHttpBody, type BodyRef } from './http-body-store'
@@ -97,6 +98,8 @@ interface AlertRuntimeSlice {
     action: string
     sourceEventId?: string | null
   }): void
+  /** The verdict the opt-in scope guard blocks an AI tool call on (#15). */
+  scopeBlocks?(target: string): { distance: string } | null
 }
 let alertRuntimeRef: AlertRuntimeSlice | null = null
 
@@ -302,6 +305,7 @@ export const ROUTES = [
   { method: 'GET', path: '/api/export/har', capability: 'export' },
   { method: 'GET', path: '/api/http-body/:sha', capability: 'read' },
   { method: 'POST', path: '/api/marker', capability: 'append', writes: 'marker:' },
+  { method: 'POST', path: '/api/agent/guard', capability: 'append', writes: 'system:agent_call_blocked' },
   { method: 'POST', path: '/api/artifact', capability: 'append', writes: 'file_transfer:artifact_added' },
   { method: 'POST', path: '/api/loot/scan', capability: 'control' },
   { method: 'POST', path: '/api/http-verify', capability: 'append', sources: ['http-proxy'] },
@@ -477,6 +481,34 @@ async function readJsonObject(
   if (!parsed.ok) { json(res, 400, { error: parsed.error }); return null }
   if (rejectUnknownFields(res, Object.keys(parsed.body), fields, suggestions)) return null
   return parsed.body
+}
+
+const GUARD_ID = /^[A-Za-z0-9_-]{1,128}$/
+const GUARD_TOOL = /^[A-Za-z0-9_.:-]{1,64}$/
+
+/** The parts of a Claude Code PreToolUse payload the guard reads. */
+function guardCall(body: Record<string, unknown>): { tool: string; input: Record<string, unknown> | null; sessionId?: string; toolUseId?: string } | null {
+  if (typeof body.tool_name !== 'string' || !GUARD_TOOL.test(body.tool_name)) return null
+  const input = body.tool_input && typeof body.tool_input === 'object' && !Array.isArray(body.tool_input) ? body.tool_input as Record<string, unknown> : null
+  return {
+    tool: body.tool_name, input,
+    ...(typeof body.session_id === 'string' && GUARD_ID.test(body.session_id) ? { sessionId: body.session_id } : {}),
+    ...(typeof body.tool_use_id === 'string' && GUARD_ID.test(body.tool_use_id) ? { toolUseId: body.tool_use_id } : {})
+  }
+}
+
+const GUARD_DISTANCE: Record<string, string> = {
+  excluded: 'the scope excludes it',
+  adjacent_subnet: 'it is next to the scope, not in it',
+  adjacent_domain: 'it is next to the scope, not in it',
+  unrelated: 'it is not in the scope'
+}
+
+/** What the agent is told. Written for the agent, in English, and naming
+ *  only a host-like target: the reason enters its context. */
+function guardReason(target: string, distance: string): string {
+  const named = /^[A-Za-z0-9._:-]{1,253}$/.test(target) ? target : 'This target'
+  return `RedLog scope guard: ${named} is outside this engagement's scope (${GUARD_DISTANCE[distance] ?? 'it is not in the scope'}). The call was blocked and recorded. Do not retry it another way; ask the operator.`
 }
 
 /** Spec 077 FR-118: `scope_basis`, which scope an export judges rows by.
@@ -974,6 +1006,35 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }, engagementId, operatorId: actorId,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
       json(res, 201, event && writtenRow(principal, event))
+      return
+    }
+
+    // #15: the opt-in scope guard. Claude Code's PreToolUse hook
+    // (hooks/redlog-agent-guard.sh) posts its own payload here unchanged, so
+    // fields this route does not read are ignored rather than refused. The
+    // target is read as the tailer reads it from a recorded tool_call, and
+    // judged by the scope policy the HUD warns from: the guard blocks what the
+    // HUD would have warned about, and nothing else. 204 lets the call run;
+    // 200 carries the hook's deny decision, which the script prints as is.
+    // No project open is a 409, which the script treats as RedLog not
+    // answering (it lets the call run, or blocks it in strict mode).
+    if (route === '/api/agent/guard' && req.method === 'POST') {
+      const requestEngagement = engagementId
+      const raw = await readBody(req)
+      if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'no project is open' }); return }
+      const parsed = parseJsonObjectBody(raw)
+      if (!parsed.ok) { json(res, 400, { error: parsed.error }); return }
+      const call = guardCall(parsed.body)
+      const target = call && call.input ? extractTargetFromToolInput(defaultPickCommandForCache(call.tool, call.input) ?? '') : null
+      const verdict = target ? alertRuntimeRef?.scopeBlocks?.(target) ?? null : null
+      if (!call || !target || !verdict) { res.writeHead(204).end(); return }
+      ingest({ agentType: 'system', data: {
+        subtype: 'agent_call_blocked', agent: 'claude-code', tool_name: call.tool, target, distance: verdict.distance,
+        ...(call.sessionId ? { session_id: call.sessionId } : {}), ...(call.toolUseId ? { tool_use_id: call.toolUseId } : {})
+      }, engagementId, operatorId: actorId, targetId: target, entrance: LEGACY_API })
+      json(res, 200, { hookSpecificOutput: {
+        hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: guardReason(target, verdict.distance)
+      } })
       return
     }
 

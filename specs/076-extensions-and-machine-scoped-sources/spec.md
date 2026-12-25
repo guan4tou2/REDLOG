@@ -60,6 +60,17 @@
 4. **記錄的是生產者看到的事實。** RedLog 自己的 shell 生產者（`shell-common.sh` 的每一筆事件、`redlog-session.py` 的 `session_start`、`redlog-send.sh`）在這三個變數都通過識別字檢查時，把 `agent_cause: { agent, session_id, tool_use_id }` 寫進該列。它只有識別字，沒有對話或 sidecar 內容；連結（「這筆 shell 證據屬於那個工具呼叫」）在讀取時由這三個欄位求得，不改寫任何既有列，也不新增 `_causes`。
 5. **能被關聯的只有 RedLog 有擷取到的指令。** Claude Code 的 Bash 工具 shell 不是互動式 shell，preexec／precmd 不會觸發（2026-12-25 在 Claude Code 2.1.357、macOS、zsh 實測：snapshot 帶進 `redlog`、`redlog-run` 與 PTY 包裝函式，但 hook 未註冊）。所以帶 `agent_cause` 的列來自 `redlog-run`、PTY 類別工具的包裝函式、`redlog-send.sh`，以及 agent 自己啟動的互動式 shell。一般指令仍只有 transcript 的回報。Claude Code 的 Bash 工具在沙箱中執行時，RedLog 的本機 API 與 `~/.redlog` 可能都不可達；這種情況尚未驗證。
 
+### 2026-12-25 決定：Claude Code 的範圍防護（#15 後續）
+
+與上一節的關聯同在 Claude Code 那一列，但各自獨立開關。
+
+1. **預設關閉，關閉時不阻擋任何東西。** 預設仍是只觀察：範圍外的目標只在 HUD 上警告。操作員在 Claude Code 那一列勾選「阻擋 Claude Code 指向範圍外的呼叫」後，RedLog 才在 Claude Code 的 `settings.json` 加入一個同步的 PreToolUse hook（matcher `Bash|WebFetch`）。取消勾選就移除它，檔案回到原樣。
+2. **目標與判定都沿用既有實作，不另寫一套。** 目標由 tailer 判讀已記錄 tool_call 的同一組函式讀出（`src/core/agent-tool-target.ts`，從 `tailer-host.ts` 移出），判定用 HUD 警告所依據的 `ScopePolicy` 分類器（`classifyScopeTarget`）。防護阻擋任何不在範圍內的目標：`excluded`、`adjacent_*` 與 `unrelated` 都算。這比 HUD 的警告門檻寬：`unrelated` 在 HUD 上只是注意，但操作員開了防護，就是要阻止 agent 碰到它。沒有設定範圍時什麼都不判定，所以什麼都不阻擋；只有排除清單時，只阻擋被排除的目標。
+3. **阻擋時告訴 agent 原因，並留下紀錄。** hook 回傳 `permissionDecision: deny` 與一句英文原因（只含像主機名稱的目標），Claude Code 把它交給 agent。RedLog 同時寫一筆 `system:agent_call_blocked`：agent、工具名稱、目標、範圍距離、session 與 tool_use_id。它不含工具輸入，輸入留在 transcript。
+4. **RedLog 無法回答時明確地失敗開放，除非操作員選了嚴格。** RedLog 未執行、沒有開啟專案、token 不對或任何錯誤，都算「沒有回答」：預設讓呼叫照常執行，不印任何東西。勾選「RedLog 無法檢查時也阻擋」後改為失敗封閉，所有 Bash 與 WebFetch 呼叫都會被阻擋，原因寫明 RedLog 沒有回答。
+5. **熱路徑預算。** Claude Code 會等這個 hook，所以腳本不另起程序：用 bash 的 `/dev/tcp` 送出請求（HTTP/1.0），token 不進任何 argv。只在開啟防護時、只對 Bash 與 WebFetch 呼叫增加成本；操作員自己的指令不經過它。
+6. **只有 macOS 與 Linux。** Windows 上不提供（#163）。已知限制：工具輸入以 `/` 或 `~` 開頭的指令（例如 `/usr/bin/curl host`）與 tailer 一樣讀不出目標，所以不會被阻擋；目標辨識的範圍與 tailer 的範圍警告相同。
+
 ### 前提更正與已確認的事實（2026-11-13 於 `origin/main@624b79c4` 開檔確認）
 
 - **`cli/` 沒有打包。** `electron-builder.yml:21-39` 的 `extraResources` 只有 `out/optional-ai`、`hooks`、`plugins`、`tools/redlog-verify.py`；`files:` 只有 `out/**`、`resources/**`。`redlog-cli` 只經 `package.json:15` 的 `bin` 在 npm 安裝時存在。安裝版的使用者手上沒有 `redlog-cli`。

@@ -337,6 +337,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'config_changed') return `⚙ ${d.description || t('eventTitle.configChanged')}`
       if (d.subtype === 'scope_recomputed') return `⟲ ${d.description || ''}`.trim()
       if (d.subtype === 'scope_cleared') return `✓ ${d.description || ''}`.trim()
+      if (d.subtype === 'agent_call_blocked') return t('eventTitle.agentCallBlocked', { tool: String(d.tool_name || ''), target: String(d.target || '') })
       if (d.subtype === 'browser_launched') {
         return t('eventTitle.browserLaunched', { proxy: d.proxy ? t('eventTitle.browserProxy', { proxy: String(d.proxy) }) : t('eventTitle.browserNoProxy') })
       }

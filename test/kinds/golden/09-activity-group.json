@@ -133,6 +133,7 @@
   "shell:session_start#external": "event",
   "shell:wsl_test": "event",
   "system:active_target_changed": "event",
+  "system:agent_call_blocked": "event",
   "system:agent_transcript_pruned": "event",
   "system:anchor_failed": "event",
   "system:api_started#legacy": "event",
