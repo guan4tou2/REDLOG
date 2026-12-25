@@ -287,7 +287,7 @@ export interface RedLogAPI {
     /** The fields a page changed, each with the value it last saw there. */
     patch: (patch: import('../core/config-patch').ConfigPatch) => Promise<import('../core/config-patch').ConfigSaveResult>
     exportProfile: () => Promise<string | null>
-    importProfile: () => Promise<import('../core/profile-import').ProfileImportResult>
+    importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
   targetContext: {
     get: () => Promise<string | null>
@@ -441,7 +441,7 @@ export interface RedLogAPI {
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
     addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
-    fileInForce: () => Promise<{ path: string } & ({ ok: true; entries: string[] } | { ok: false; reason: 'unreadable' | 'invalid' }) | null>
+    fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
     getLastRecompute: () => Promise<Record<string, unknown> | null>

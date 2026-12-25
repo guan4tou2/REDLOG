@@ -1,5 +1,7 @@
 import { FieldGroup, Field, ListField, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { RefusedRules, TOOL_NAME } from '../ScopeImportPreview'
+import type { ScopeFileDropped } from '../../../../core/config'
 import { useEffect, useState } from 'react'
 import { parseScopeInput } from '../../lib/scopeInput'
 import { testScopeSubject, type ScopeTestResult } from '../../lib/scopeTest'
@@ -37,6 +39,21 @@ const TONE: Record<'good' | 'bad' | 'warn' | 'neutral', string> = {
  *  is a new type every render and loses its input on each keystroke. */
 type ScopeFileState = Awaited<ReturnType<Window['redlog']['scope']['fileInForce']>> | 'failed' | undefined
 
+/** #176: what a Burp or Caido scope file holds that is not in force, rule by
+ *  rule, so a project whose file took approximations before is not narrowed
+ *  without saying which rules. */
+function ScopeFileDroppedRules({ dropped, t }: { dropped: ScopeFileDropped; t: Translate }): JSX.Element {
+  return <div data-testid="scope-file-dropped" role="status" className="space-y-1 text-xs text-redlog-warn">
+    {dropped.presets !== undefined && <p>{t('settings.scopeTest.filePresets', { count: dropped.presets })}</p>}
+    {dropped.refused.length > 0 && <>
+      <p>{t('settings.scopeTest.fileDropped', { tool: TOOL_NAME[dropped.format], count: dropped.refused.length })}</p>
+      <RefusedRules rules={dropped.refused} t={t} heading={false} />
+    </>}
+    {dropped.excludes > 0 && <p>{t('settings.scopeTest.fileExcludes', { count: dropped.excludes })}</p>}
+    {dropped.unread > 0 && <p>{t('scopeImport.unread', { count: dropped.unread })}</p>}
+  </div>
+}
+
 function ScopeTester({ targets, excludeTargets, t }: { targets: string[]; excludeTargets: string[]; t: Translate }): JSX.Element {
   const [input, setInput] = useState('')
   // The scope the app enforces is these lists PLUS the scope file. Testing the
@@ -68,6 +85,7 @@ function ScopeTester({ targets, excludeTargets, t }: { targets: string[]; exclud
               : t('settings.scopeTest.fileRead', { count: file.entries.length })}
         </p>
       )}
+      {file && file !== 'failed' && file.ok && file.dropped && <ScopeFileDroppedRules dropped={file.dropped} t={t} />}
       {verdict && (
         <div data-testid="scope-test-verdict" data-tone={verdict.tone} role="status" className={`text-xs space-y-1 ${TONE[verdict.tone]}`}>
           {verdict.lines.map((line) => <p key={line}>{line}</p>)}

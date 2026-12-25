@@ -17,17 +17,17 @@
 //
 // A Burp Suite or Caido scope file is read too (#175, core/scope-import): it
 // carries no `version`, so it cannot be mistaken for a profile, and what it
-// says becomes the same two lists. `source` then says where they came from
-// and what did not come across.
+// says becomes the same two lists. `source` then carries the whole reading,
+// refused rules included, for the preview the operator confirms (#176).
 //
 // Pure, and free of fs/yaml, because the renderer imports it too.
 
-import { readForeignScope, type ScopeFormat } from './scope-import'
+import { planScopeImport, readForeignScope, type ForeignScope } from './scope-import'
 
 export interface ImportedProfile {
   scope: { targets: string[]; excludeTargets: string[] }
   /** Set when the file was a proxy's scope, not a RedLog profile. */
-  source?: { format: ScopeFormat; skipped: string[]; narrowed: number }
+  source?: ForeignScope
 }
 
 export type ProfileFailure =
@@ -43,8 +43,10 @@ export type ProfileFailure =
   | { code: 'unknown'; fields: string[] }
   /** the file parsed and holds neither list */
   | { code: 'empty' }
-  /** a Burp or Caido scope, none of whose rules has a RedLog spelling */
-  | { code: 'unconvertible'; format: ScopeFormat; skipped: string[] }
+  /** the file is larger than `limit` bytes and was not read */
+  | { code: 'tooLarge'; limit: number }
+  /** a RedLog profile where only a Burp or Caido scope is taken */
+  | { code: 'notScope' }
   /** a Caido export with several scope presets */
   | { code: 'presets'; count: number }
 
@@ -92,8 +94,8 @@ export function resolveProfile(data: unknown): { ok: true; profile: ImportedProf
     const foreign = readForeignScope(data)
     if (foreign) {
       if (!foreign.ok) return { ok: false, failure: foreign.failure }
-      const { format, targets, excludeTargets, skipped, narrowed } = foreign.scope
-      return { ok: true, profile: { scope: { targets, excludeTargets }, source: { format, skipped, narrowed } } }
+      const plan = planScopeImport(foreign.scope, { targets: [], excludeTargets: [] })
+      return { ok: true, profile: { scope: { targets: plan.addTargets, excludeTargets: plan.addExcludes }, source: foreign.scope } }
     }
   }
   if (!isRecord(data)) return { ok: false, failure: { code: 'shape', field: '(file)', expected: 'object' } }
