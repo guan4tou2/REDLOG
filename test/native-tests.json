@@ -9,6 +9,7 @@
     "test/alert/ip-status-safe.test.ts",
     "test/api-artifact.test.ts",
     "test/api-bundle-export-worker.test.ts",
+    "test/api-cross-site.test.ts",
     "test/api-entry-contract.test.ts",
     "test/api-events-legacy-mapping.test.ts",
     "test/api-http-body-scope.test.ts",
