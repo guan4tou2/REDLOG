@@ -1246,7 +1246,6 @@
   "pins.notDelivered": "Not delivered",
   "pins.notDeliveredHint": "Pinned, but marked do not deliver. The mark wins: an export leaves this row out.",
   "pins.pin": "Pin",
-  "pins.readOnly": "A read-only project cannot be changed",
   "pins.unpin": "Unpin",
   "pivot.activeTitle": "Active relay nodes ({{count}})",
   "pivot.capNote": "Shows at most {{count}} nodes seen in the last 30 minutes; there may be more.",

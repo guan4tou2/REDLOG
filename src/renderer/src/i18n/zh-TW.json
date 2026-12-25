@@ -1246,7 +1246,6 @@
   "pins.notDelivered": "不交付",
   "pins.notDeliveredHint": "已釘選，但標記為不交付。標記優先：匯出不含這一筆。",
   "pins.pin": "釘選",
-  "pins.readOnly": "唯讀專案不能修改",
   "pins.unpin": "取消釘選",
   "pivot.activeTitle": "活動中繼節點（{{count}}）",
   "pivot.capNote": "最多列出最近 30 分鐘內的 {{count}} 個節點，可能還有更多沒有顯示。",
