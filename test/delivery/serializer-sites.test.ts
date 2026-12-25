@@ -211,8 +211,8 @@ const SITES: Record<string, SiteEntry> = {
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
   },
   'src/core/db/event-queries.ts': {
-    notEvents: 13,
-    why: 'Event ids, target ids, flow ids, query terms, cursors and tool-call keys (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
+    notEvents: 14,
+    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys and tool-call ids (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
   },
   'src/core/db/event-write.ts': {
     internal: 9,
@@ -249,6 +249,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/export-plan.ts': {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
+  },
+  'src/core/session-markdown.ts': {
+    exit: 1, notEvents: 1,
+    why: 'C3.3a: a delivered tool call\'s input, already masked, written into the session Markdown file (exit); the `notEvents` site writes the delivery summary into its closing section (FR-045).'
   },
   'src/core/har-export-stream.ts': {
     exit: 1, notEvents: 1,
@@ -479,8 +483,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The filter key: the event filter and the scope policy key, as JSON text. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts, and the query key to hooks/useParsedQuery.ts. The copy-JSON action had no control that called it and was removed (#179).'
   },
   'src/renderer/src/components/TranscriptView.tsx': {
-    notEvents: 1,
-    why: 'The provenance lookup\'s key (#15): the page\'s tool-call ids, session ids and times and a count of the rows naming one, as JSON text, so the lookup reruns only when they change. No event content.'
+    notEvents: 2,
+    why: 'The provenance and target lookups\' keys (#15): the page\'s tool-call ids, session ids and times and a count of the rows naming one, as JSON text, so each lookup reruns only when they change. No event content.'
   },
   'src/renderer/src/hooks/useParsedQuery.ts': {
     notEvents: 1,
@@ -525,7 +529,11 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 7
+// C3.3a raises it once, 7 -> 8: session-markdown.ts writes a delivered tool
+// call's input into the Markdown file. Like export-events-file.ts's `row()`
+// it only sees rows `deliver()` has already masked for an approved plan; it is
+// a new exit format, not a path around delivery. Flagged for review in its PR.
+const EXIT_SERIALIZER_BASELINE = 8
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -592,3 +600,23 @@ describe('serializer sites (Spec 077 FR-090, T001): every place src/ turns a val
     expect(verdict, `${count} exit sites (baseline ${EXIT_SERIALIZER_BASELINE}):\n${exits.map(([f, e]) => `${f}: ${e.exit}`).join('\n')}`).toBe('as recorded')
   })
 })
+
+// #317 review: the session Markdown row writer is an exit (see its entry
+// above). It may be reached only through the event file writer, which hands
+// it rows `deliver()` has masked for an approved plan. A second importer, a
+// renderer bundle among them, would be a way to write a row that skipped that.
+const ROW_WRITER_IMPORTERS = ['src/core/export-events-file.ts']
+
+/** The files under src/ that import `session-markdown`, statically or not. */
+function sessionMarkdownImporters(root: string): string[] {
+  const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/session-markdown(?:\.[cm]?[jt]sx?)?['"]/
+  return glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root })
+    .filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+}
+
+describe('the session Markdown row writer has one caller (#317 review)', () => {
+  it('only export-events-file.ts imports session-markdown.ts', () => {
+    expect(sessionMarkdownImporters(path.join(__dirname, '..', '..'))).toEqual(ROW_WRITER_IMPORTERS)
+  })
+})
+

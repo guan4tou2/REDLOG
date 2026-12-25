@@ -52,6 +52,7 @@ import { literalAtAnyEscaping, operatorPiiReplacements } from './pii'
 import { credentialRulesDescription, detectCredentialUse, type CredentialKind } from '../credential-detector'
 import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
 import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
+import { isContentFreeGap } from '../gap-contract'
 
 export type RedactionRuleId =
   | 'denylist' | 'loot' | 'header' | 'cookie' | 'too-deep'
@@ -201,7 +202,8 @@ export const NEVER_REWRITTEN: ReadonlyArray<{ where: string; reason: string }> =
   { where: '/redactions (subtree)', reason: 'These are write-time positions and are never scanned; they are dropped from a row that had anything else replaced.' },
   { where: '/<name>_ref/file, /<name>_ref/sha256, /<name>_ref/encoding (leaves)', reason: 'They point at a stored body and carry its checksum, and a rewritten pointer or checksum fails the verifier; other members of the object are scanned.' },
   { where: '/selector (subtree, system:delivery_mark rows only)', reason: 'It names the rows a mark covers by id, and rewriting it changes what the mark covers.' },
-  { where: '/publicKey, /previousPublicKey, /fingerprint, /reason, /endorsement (system:signing_key_added rows that carry nothing else and a known reason)', reason: 'A signing-key change is read by every verifier for what it says; a rewritten key, fingerprint or endorsement fails it, and it holds public keys and signatures, no evidence.' }
+  { where: '/publicKey, /previousPublicKey, /fingerprint, /reason, /endorsement (system:signing_key_added rows that carry nothing else and a known reason)', reason: 'A signing-key change is read by every verifier for what it says; a rewritten key, fingerprint or endorsement fails it, and it holds public keys and signatures, no evidence.' },
+  { where: '/ (system capture gap rows of exactly the gap contract\'s shape)', reason: 'Every value in such a row is a count, a time, a code or a spool file name from a closed form, never evidence, and every verifier refuses one that is not.' }
 ]
 
 // ── The policy ──────────────────────────────────────────────────────────────
@@ -1021,6 +1023,9 @@ export function redactForDelivery(
   // Spec 073 FR-039: a key change's fields are left alone only on a row that
   // is exactly a key change; one with another field is masked as any row.
   const keyChange = tag === `system:${KEY_CHANGE_SUBTYPE}`
+  // #4: a content-free gap holds no evidence to mask, and a rewritten value
+  // would fail its shape in every verifier.
+  if (isContentFreeGap(row.agentType, row.data)) return { data: row.data, replacements: [], hits: [] }
   const roots = keyChange && keyChangeShapeProblem(row.data) !== null ? [] : KIND_SUBTREE_ROOT_KEYS[tag] ?? []
   const scope = rootScope(roots)
   const col: Collector = { replacements: [], hits: [] }

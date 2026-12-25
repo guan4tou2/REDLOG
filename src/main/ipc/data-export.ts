@@ -441,7 +441,7 @@ export function registerDataExportIpc(
       )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
       // written inside the read-only worker; only the artifact path comes back.
-      const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline', metadata: EventFileMetadata | null): Promise<string> => {
+      const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline' | 'markdown', metadata: EventFileMetadata | null): Promise<string> => {
         const result = await runTask({ kind: 'events', project, plan, format, metadata, pluginLiterals, outDir: destination.dir }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid export result')
         return result.artifactPath
@@ -481,6 +481,10 @@ export function registerDataExportIpc(
           ...(subset.kind === 'time-range' ? { window: { fromMs: subset.since, toMs: subset.before } } : {}),
           selection: subset,
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint }
+        })
+      } else if (plan.request.format === 'markdown') {
+        artifactPath = await deliverEvents('markdown', {
+          exportedAt: new Date().toISOString(), exportPlan: { id: plan.id, fingerprint: plan.fingerprint }, transcriptMode: plan.request.transcriptMode
         })
       } else {
         return { ok: false as const, error: 'unsupported-format' }
