@@ -67,6 +67,7 @@
  "openFresh": {
   "linux": [
    "getProjectPath({id})",
+   "isProjectArchived(\"PROJECT_DIR\")",
    "prepareOpenConfig(\"PROJECT_DIR\")",
    "projectRuntime.current()",
    "projectRuntime.begin({id}, {engagementId,operatorId})",
@@ -163,6 +164,7 @@
   ],
   "darwin": [
    "getProjectPath({id})",
+   "isProjectArchived(\"PROJECT_DIR\")",
    "prepareOpenConfig(\"PROJECT_DIR\")",
    "projectRuntime.current()",
    "projectRuntime.begin({id}, {engagementId,operatorId})",
@@ -262,6 +264,7 @@
  },
  "openOverAnOpenProject": [
   "getProjectPath({id})",
+  "isProjectArchived(\"PROJECT_DIR\")",
   "prepareOpenConfig(\"PROJECT_DIR\")",
   "projectRuntime.current()",
   "projectRuntime.close()",

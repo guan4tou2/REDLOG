@@ -99,6 +99,8 @@ export function makeHarness(opts: { platform: string; overrides?: Overrides; ini
     // A project is open only when a test says so.
     'projectRuntime.current': () => null,
     prepareOpenConfig: () => DEFAULT_CONFIG,
+    // An ordinary project: the archived one opens through startReadOnlyProject.
+    isProjectArchived: () => false,
     '*.isDestroyed': () => false,
     '*.isVisible': () => true,
     getProjectPath: () => 'PROJECT_DIR',

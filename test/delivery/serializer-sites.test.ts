@@ -310,6 +310,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'The project index file.'
   },
+  'src/core/project-archive.ts': {
+    notEvents: 2,
+    why: 'The archive marker and the archive log in the project folder (Spec 073 FR-031).'
+  },
   'src/core/projections/intervals.ts': {
     internal: 2,
     why: 'Internal SQLite pairing tuples and state values; the projection itself has no file writer.'

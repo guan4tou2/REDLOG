@@ -58,7 +58,7 @@ vi.mock('../src/core/ingest', () => ({
   }
 }))
 vi.mock('../src/core/event-bus', () => ({ eventBus: { paused: false } }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => h.generation }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => h.generation, dbReadOnly: () => false }))
 vi.mock('../src/core/capture-health', () => ({
   noteCaptureError: (source: string, e: unknown) =>
     h.captureErrors.push({ source, message: e instanceof Error ? e.message : String(e) }),

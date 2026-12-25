@@ -9,7 +9,7 @@
 
 import fs from 'fs'
 import path from 'path'
-import { getProjectDir, getDB } from './db/index'
+import { getProjectDir, getDB, dbReadOnly } from './db/index'
 import { ingestEvent } from './ingest'
 import { eventBus } from './event-bus'
 import { noteDbError } from './capture-health'
@@ -132,7 +132,7 @@ export function sweepLoggedTier(
   opts: { engagementId: string; operatorId: string }
 ): LoggedTierRetentionResult {
   const noop = { deleted: 0, bytesFreed: 0, oldestPruned: null, newestPruned: null, durationMs: 0 }
-  if (!opts.operatorId) return noop
+  if (!opts.operatorId || dbReadOnly()) return noop
   // §5.4: sweep respects eventBus.paused for symmetry with insertEvent —
   // a paused RedLog does NOT prune. Recording resumes → next timer tick
   // catches up.
@@ -207,7 +207,8 @@ export function sweepLoggedTier(
 }
 
 export function sweepRetention(config: Pick<RedLogConfig, 'retention'>, opts: { engagementId: string; operatorId: string }): { cast: number; screenshots: number; agentTranscripts: number; httpBodies: number } {
-  if (!opts.operatorId) return { cast: 0, screenshots: 0, agentTranscripts: 0, httpBodies: 0 }
+  // Spec 073 FR-032: no cleanup of any kind in an archived project's session.
+  if (!opts.operatorId || dbReadOnly()) return { cast: 0, screenshots: 0, agentTranscripts: 0, httpBodies: 0 }
   let projectDir: string
   try { projectDir = getProjectDir() } catch { return { cast: 0, screenshots: 0, agentTranscripts: 0, httpBodies: 0 } }
   const castDays = config.retention?.casts?.keepDays ?? 0
@@ -272,7 +273,7 @@ export function sweepBodyStore(
   opts: { engagementId: string; operatorId: string }
 ): { evicted: number; freedBytes: number; shortfallBytes: number } {
   const none = { evicted: 0, freedBytes: 0, shortfallBytes: 0 }
-  if (!opts.operatorId) return none
+  if (!opts.operatorId || dbReadOnly()) return none
   const budget = config.retention?.httpBodies?.maxBytes ?? 0
   if (budget <= 0) return none  // unbounded is the default; opt in to bound it
 
@@ -458,7 +459,7 @@ export function sweepArtifactStore(
   opts: { engagementId: string; operatorId: string }
 ): { evicted: number; freedBytes: number; shortfallBytes: number } {
   const none = { evicted: 0, freedBytes: 0, shortfallBytes: 0 }
-  if (!opts.operatorId) return none
+  if (!opts.operatorId || dbReadOnly()) return none
   const budget = (kind === 'cast' ? config.retention?.casts : config.retention?.screenshots)?.maxBytes ?? 0
   if (budget <= 0) return none  // unbounded is the default; opt in to bound it
 
@@ -632,7 +633,7 @@ export function cleanLargeSidecars(
   now = Date.now()
 ): { removed: number; freedBytes: number; failed: number } {
   const result = { removed: 0, freedBytes: 0, failed: 0 }
-  if (!opts.operatorId) return result
+  if (!opts.operatorId || dbReadOnly()) return result
   let projectDir: string
   try { projectDir = getProjectDir() } catch { return result }
   const perKind: Record<SidecarKind, { count: number; bytes: number }> = {

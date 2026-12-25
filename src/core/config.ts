@@ -5,6 +5,7 @@ import * as yaml from 'js-yaml'
 import { DEFAULT_BROWSER } from './browser-defaults'
 import { loadYamlDocument } from './yaml-document'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { ARCHIVE_MARKER, ProjectArchivedError } from './project-archive-marker'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
 import { readForeignScope } from './scope-import'
@@ -459,8 +460,17 @@ export function prepareOpenConfig(projectDir: string): RedLogConfig {
   return config
 }
 
+/** The config of an archived project's read-only session (Spec 073 FR-032):
+ *  parsed with the same refusal of an unusable file, and never saved. */
+export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
+  return loadConfig(projectDir)
+}
+
 /** Writes the file and returns its revision (see `readConfigRevision`). */
 export function saveConfig(projectDir: string, config: RedLogConfig): string {
+  // Spec 073 FR-032: an archived project's settings are not written, by the
+  // settings page, a profile import or an open.
+  if (fs.existsSync(path.join(projectDir, ARCHIVE_MARKER))) throw new ProjectArchivedError('writing config.yaml')
   mkdirPrivate(projectDir)
   const configPath = path.join(projectDir, 'config.yaml')
   // Whole or not at all, owner-only like the database beside it (scope,

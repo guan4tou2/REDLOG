@@ -13,11 +13,12 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
-import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
+import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB } from '../core/db/index'
+import { isProjectArchived } from '../core/project-archive'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
 import { reconcileDeliveryRules } from '../core/delivery/rule-changes'
 import { migrateBookmarksToMarks } from '../core/bookmark-migration'
@@ -250,6 +251,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
   // that records no HTTP and never says why.
   const projectDir = openProjectDir()
   if (!projectDir) return managedHttpProxy.noteStartFailure('No project open')
+  // Spec 073 FR-032: no capture resource starts in an archived project's session.
+  if (isProjectArchived(projectDir)) return managedHttpProxy.noteStartFailure('project-archived: the project is read-only')
   // Each await below can outlast the project that asked: mitmdump takes
   // seconds to come up. A switch in between stops the proxy, which resolves
   // this start as `stopped`, and that used to be published as the next
@@ -828,6 +831,32 @@ async function runPendingRecompute(): Promise<void> {
   }
 }
 
+/** Spec 073 FR-032, the read-only session of an archived project, on today's
+ *  open sequence until the session's resource list exists (073 Phase 2-3, where
+ *  this becomes "start only the `use: 'read'` resources"). Reading only: the
+ *  config is parsed and never saved, the database is a read-only handle, and the
+ *  query worker serves the views. Nothing that captures, migrates, sweeps,
+ *  drains the handoff directory, registers an operator or publishes the shell
+ *  identity is started; the API stays closed for this project, so a write to it
+ *  is refused (503) before it reaches the database. */
+function startReadOnlyProject(project: ProjectMeta, projectDir: string): void {
+  const openedAt = Date.now()
+  const config = prepareReadOnlyConfig(projectDir)
+  if (projectRuntime.current()) stopProject()
+  const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
+  try {
+    openArchivedProjectDB(projectDir, config.engagement.id)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectRuntime.activate(opening)
+  } catch (error) {
+    try { stopProject() } catch (cleanupError) {
+      console.error('[project] rollback failed:', cleanupError)
+    }
+    throw error
+  }
+  console.log(`[project] opened read-only (archived) in ${Date.now() - openedAt}ms`)
+}
+
 // Compress an OpsecStateDelta into a one-line human description for the event
 // row. Prioritized: VPN state comes first (biggest OPSEC impact), then MAC
 // (randomization signal), then DNS (leak signal), then hostname.
@@ -841,6 +870,8 @@ function startProject(project: ProjectMeta): void {
   // A config.yaml that is there but unusable throws here, untouched: its
   // defaults are not its settings.
   const projectDir = getProjectPath(project)
+  // Spec 073 FR-032: an archived project opens as a read-only session.
+  if (isProjectArchived(projectDir)) { startReadOnlyProject(project, projectDir); return }
   const config = prepareOpenConfig(projectDir)
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })

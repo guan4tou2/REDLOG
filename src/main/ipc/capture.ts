@@ -2,6 +2,7 @@ import type { IpcMain } from 'electron'
 import { getCaptureHealth, clearUnattributedCommands } from '../../core/capture-health'
 import { storageBreakdown, cleanLargeSidecars } from '../../core/retention'
 import { rescanTrigger, type createToolDetector } from '../../core/tool-detection'
+import { dbReadOnly } from '../../core/db/index'
 
 export interface CaptureIpcDeps {
   hasProject: () => boolean
@@ -15,7 +16,9 @@ export interface CaptureIpcDeps {
 // storage breakdown and large-file cleanup, the unattributed spool, and tool
 // detection.
 export function registerCaptureIpc(ipcMain: IpcMain, deps: CaptureIpcDeps): void {
-  ipcMain.handle('capture:health', () => deps.hasProject() ? getCaptureHealth() : null)
+  // Spec 073 FR-032: an archived project's session captures nothing, so it has
+  // no capture health to report; "working" there would be untrue.
+  ipcMain.handle('capture:health', () => deps.hasProject() && !dbReadOnly() ? getCaptureHealth() : null)
   // #255. `upTo` is the newest write time the card was showing: the operator
   // confirmed deleting what they were shown, not whatever has arrived since.
   // A4: where the open project's disk goes, and the operator's cleanup of the

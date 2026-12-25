@@ -35,7 +35,7 @@ vi.mock('../src/core/ingest', () => ({
   ingestEvent: (_type: string, data: Record<string, unknown>, opts: Record<string, unknown>) => { h.events.push({ data, opts }); return { id: 'e1' } }
 }))
 vi.mock('../src/core/event-bus', () => ({ eventBus: { paused: false } }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0 }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => false }))
 vi.mock('../src/core/capture-health', () => ({ noteCaptureError: () => {}, clearCaptureError: () => {}, noteDbError: () => {} }))
 
 import { ScreenshotAgent } from '../src/main/services/screenshot-agent'
