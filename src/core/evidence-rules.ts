@@ -447,6 +447,47 @@ export interface RawTranscriptApproval {
 const TRANSCRIPT_PATH = /^agent-transcripts\/([^/\\\0]+\.jsonl)$/
 const nullableName = (v: unknown): boolean => v === null || (typeof v === 'string' && v.length > 0 && v.length <= 256)
 
+/** The JSON Pointer of every number in `text` written with a fraction or an
+ *  exponent (`1.0`, `8e1`), which JSON.parse cannot tell from an integer.
+ *  Python's json reads those as floats; both verifiers refuse one where the
+ *  writer only ever writes integers (Spec 080), so the two agree. `text` is
+ *  JSON that JSON.parse accepted. */
+export function fractionalNumberPaths(text: string): string[] {
+  const out: string[] = []
+  const path: Array<string | number> = []
+  /** Per open container: whether it is an object, and the path length at its opening. */
+  const stack: Array<{ object: boolean; base: number }> = []
+  let i = 0, expectKey = false
+  const pointer = (): string => path.map((p) => '/' + String(p).replace(/~/g, '~0').replace(/\//g, '~1')).join('')
+  while (i < text.length) {
+    const c = text[i]
+    if (c === '{' || c === '[') {
+      stack.push({ object: c === '{', base: path.length })
+      if (c === '[') path.push(0)
+      expectKey = c === '{'
+      i++
+    } else if (c === '}' || c === ']') {
+      path.length = stack.pop()!.base
+      expectKey = false
+      i++
+    } else if (c === ',') {
+      const top = stack[stack.length - 1]
+      if (top.object) { path.length = top.base; expectKey = true } else path[path.length - 1] = (path[path.length - 1] as number) + 1
+      i++
+    } else if (c === '"') {
+      const start = i++
+      while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1
+      i++
+      if (expectKey) { path.push(JSON.parse(text.slice(start, i)) as string); expectKey = false }
+    } else if (c === '-' || (c >= '0' && c <= '9')) {
+      const m = /^-?\d+(\.\d+)?([eE][+-]?\d+)?/.exec(text.slice(i, i + 400))!
+      if (m[1] !== undefined || m[2] !== undefined) out.push(pointer())
+      i += m[0].length
+    } else i++
+  }
+  return out
+}
+
 /** The record a `system:raw_transcripts_approved` row's data holds, or why it
  *  is not one. A field this reader does not know is "does not understand". */
 export function readRawTranscriptApproval(data: unknown): RawTranscriptApproval | string {

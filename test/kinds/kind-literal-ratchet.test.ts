@@ -150,11 +150,12 @@ const ROOT = path.join(__dirname, '..', '..')
 // agent_type and the subtype, and the relay-node read no longer compares a
 // pivot row's subtype. agent -1, 291 -> 290; subtype -1, counted below.
 // Spec 080: the AI transcripts an approved export offers are read from the
-// chained `agent:transcript_snapshot` rows, and each session's rows from the
-// `agent` rows of both tiers, in SQL so SQLite uses the (agent_type, subtype)
-// index; the writer reads the approval back as a `system` row and asks for an
-// earlier seal of its export id in SQL. agent +4, 290 -> 294; subtype +1.
-const AGENT_BASELINE = 294
+// chained `agent:transcript_snapshot` rows in SQL so SQLite uses the
+// (agent_type, subtype) index; the writer reads the approval back as a
+// `system` row and asks for an earlier seal of its export id in SQL. Whether a
+// transcript may leave comes from deliver()'s withheld counts, not from the
+// session's own rows (review of #271 H1). agent +3, 290 -> 293; subtype +1.
+const AGENT_BASELINE = 293
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,

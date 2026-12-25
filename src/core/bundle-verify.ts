@@ -12,7 +12,7 @@ import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictInteg
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
-  rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
+  rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, fractionalNumberPaths, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
   type AttachmentRef, type ProvenanceCounts, type RawTranscriptApproval, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
@@ -168,7 +168,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   if (!fs.existsSync(manifestPath)) return verdict('malformed', ['manifest.json missing'])
   if (!fs.existsSync(eventsPath)) return verdict('malformed', ['events.jsonl missing'])
   let manifest: Record<string, unknown>
-  try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) } catch { return verdict('malformed', ['manifest.json unreadable']) }
+  let manifestText = ''
+  try { manifestText = fs.readFileSync(manifestPath, 'utf8'); manifest = JSON.parse(manifestText) } catch { return verdict('malformed', ['manifest.json unreadable']) }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return verdict('malformed', ['manifest.json unreadable'])
   try {
     const declared = fs.readFileSync(path.join(dir, 'manifest.sha256'), 'utf8').split(/\s+/)[0]
@@ -291,6 +292,10 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   if (v5 && sealLine && approvalLine) {
     const found = exportRow(approvalLine.text, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
     if (found) {
+      // The writer writes integers only; a fraction or exponent is an edit, and
+      // JSON.parse would read `1.0` as 1 where Python reads a float.
+      const fractional = typeof found.row.data === 'string' ? fractionalNumberPaths(found.row.data) : []
+      if (fractional.length) return verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a number that is not an integer at ${fractional[0]}`])
       const read = readRawTranscriptApproval(found.data)
       if (typeof read === 'string') {
         return read.includes('does not understand') ? verdict('malformed', [`UNSUPPORTED: ${read}; nothing was verified`]) : verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: ${read}`])
@@ -519,6 +524,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   if (v5) {
     let rawOk = true
     const rawFail = (m: string): void => { rawOk = false; fail(m) }
+    const fractional = fractionalNumberPaths(manifestText).filter((p) => p === '/rawAgentTranscripts' || p.startsWith('/rawAgentTranscripts/'))
+    if (fractional.length) rawFail(`RAW TRANSCRIPT APPROVAL MISMATCH: manifest.rawAgentTranscripts has a number that is not an integer at ${fractional[0]}`)
     if (approval && approvalRow) {
       const problem = rawTranscriptManifestProblem(manifest.rawAgentTranscripts, String(approvalRow.id), approval)
       if (problem) rawFail(`RAW TRANSCRIPT APPROVAL MISMATCH: ${problem}`)
@@ -692,6 +699,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       if (!listed.has(rel) && !refsByPath.has(rel)) attachments.unlisted.push(rel)
     }
   }
+  // A bundle is files. A symbolic link inside it makes a check read a file
+  // the bundle does not hold; it is refused wherever it is.
+  for (const rel of bundleLinks(dir)) fail(`BUNDLE LINK: ${rel} is a symbolic link`)
   for (const rel of attachments.mismatched) problems.push(`ATTACHMENT MISMATCH: ${rel} differs from the sha256 its event recorded`)
   if (attachments.mismatched.length) attachmentFailed = true
   for (const rel of [...filesBad, ...filesMissing]) {
@@ -740,4 +750,19 @@ function loadOperators(dir: string): { keys: Map<string, SignerKey[]>; readable:
     }
   }
   return { keys: out, readable: true }
+}
+
+/** Every symbolic link under `dir`, bundle-relative, links not followed. */
+function bundleLinks(dir: string, sub = ''): string[] {
+  const out: string[] = []
+  let names: string[]
+  try { names = fs.readdirSync(path.join(dir, sub)) } catch { return out }
+  for (const name of names.sort(compareCodeUnits)) {
+    const rel = sub ? `${sub}/${name}` : name
+    const st = fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false })
+    if (!st) continue
+    if (st.isSymbolicLink()) out.push(rel)
+    else if (st.isDirectory()) out.push(...bundleLinks(dir, rel))
+  }
+  return out
 }

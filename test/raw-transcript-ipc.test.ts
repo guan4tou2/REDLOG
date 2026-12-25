@@ -8,7 +8,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') } }))
+const showMessageBox = vi.fn(async (..._args: unknown[]) => ({ response: 1 }))
+vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') }, dialog: { showMessageBox: (...args: unknown[]) => showMessageBox(...args) } }))
 
 import { initDB, closeDB, bindDBEngagement, getDB } from '../src/core/db/index'
 import * as events from '../src/core/db/events'
@@ -32,9 +33,15 @@ describe('AI transcripts through the export IPC (Spec 080)', () => {
   let dir: string
   let active: ProjectMeta | null
   let handlers: Map<string, Handler>
-  const call = async <T>(name: string, input?: unknown) => await handlers.get(name)!({}, input) as T
+  // The main window's page: the only sender main lets ask for an approval.
+  const sender = { mainFrame: 'main-frame' }
+  const mainWindow = { webContents: sender }
+  const fromMain = { sender, senderFrame: 'main-frame' }
+  const call = async <T>(name: string, input?: unknown, event: unknown = fromMain) => await handlers.get(name)!(event, input) as T
 
   beforeEach(() => {
+    showMessageBox.mockReset()
+    showMessageBox.mockImplementation(async () => ({ response: 1 }))
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-raw-ipc-'))
     fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`,
       'redaction:', '  denylist:', `    - ${CANARY}`, ''].join('\n'))
@@ -43,7 +50,7 @@ describe('AI transcripts through the export IPC (Spec 080)', () => {
     handlers = new Map()
     const ipcMain = { handle: (name: string, fn: Handler) => { handlers.set(name, fn) } }
     const ctx = {
-      getActiveProject: () => active, getMainWindow: () => null, getOverlayWindow: () => null,
+      getActiveProject: () => active, getMainWindow: () => mainWindow, getOverlayWindow: () => null,
       getCurrentEngagementId: () => active?.id ?? null, getCurrentOperatorId: () => 'op-1',
       send: () => undefined, triggerBookmark: () => undefined, addHudMarker: () => ({ ok: false })
     } as unknown as IpcContext
@@ -110,5 +117,56 @@ describe('AI transcripts through the export IPC (Spec 080)', () => {
     const planId = await resolve()
     expect(await call('data:approveRawTranscripts', { planId, files: [] })).toEqual({ ok: false, error: 'invalid-request' })
     expect(await call('data:approveRawTranscripts', { planId, files: [{ path: 1 }] })).toEqual({ ok: false, error: 'invalid-request' })
+  })
+
+  it('asks in main\'s own dialog, naming the session and its counts, with Cancel as the default', async () => {
+    const planId = await resolve()
+    const s = (await call<Preview>('data:rawTranscriptPreview', planId)).sessions[0]
+    await call('data:approveRawTranscripts', { planId, files: [{ path: REL, sha256: s.sha256 }], locale: 'zh-TW' })
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+    const [win, options] = showMessageBox.mock.calls[0] as [unknown, { buttons: string[]; defaultId: number; cancelId: number; detail: string; message: string }]
+    expect(win).toBe(mainWindow)
+    expect(options.defaultId).toBe(0)
+    expect(options.cancelId).toBe(0)
+    expect(options.buttons).toEqual(['取消', '放入 1 個'])
+    expect(options.message).toContain('1 個 AI 對話 session')
+    expect(options.detail).toContain(`claude-code ${SESSION}`)
+    expect(options.detail).toContain('遮蔽改了 1 行')
+    expect(options.detail).toContain('denylist 1')
+  })
+
+  it('writes nothing when the operator cancels the dialog', async () => {
+    showMessageBox.mockImplementation(async () => ({ response: 0 }))
+    const planId = await resolve()
+    const s = (await call<Preview>('data:rawTranscriptPreview', planId)).sessions[0]
+    const before = (getDB().prepare(`SELECT COUNT(*) AS n FROM events WHERE subtype = 'raw_transcripts_approved'`).get() as { n: number }).n
+    expect(await call('data:approveRawTranscripts', { planId, files: [{ path: REL, sha256: s.sha256 }] })).toEqual({ ok: false, error: 'canceled' })
+    expect((getDB().prepare(`SELECT COUNT(*) AS n FROM events WHERE subtype = 'raw_transcripts_approved'`).get() as { n: number }).n).toBe(before)
+    const executed = await call<{ ok: true; artifactPath: string }>('data:executeExportPlan', { planId })
+    expect(fs.existsSync(path.join(executed.artifactPath, 'agent-transcripts'))).toBe(false)
+  })
+
+  it('refuses a request from any page but the main window\'s top frame, without a dialog', async () => {
+    const planId = await resolve()
+    const s = (await call<Preview>('data:rawTranscriptPreview', planId)).sessions[0]
+    const input = { planId, files: [{ path: REL, sha256: s.sha256 }] }
+    const overlay = { mainFrame: 'overlay-frame' }
+    expect(await call('data:approveRawTranscripts', input, { sender: overlay, senderFrame: 'overlay-frame' })).toEqual({ ok: false, error: 'not-main-window' })
+    expect(await call('data:approveRawTranscripts', input, { sender, senderFrame: 'child-frame' })).toEqual({ ok: false, error: 'not-main-window' })
+    expect(await call('data:approveRawTranscripts', input, {})).toEqual({ ok: false, error: 'not-main-window' })
+    expect(showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('opens one dialog at a time', async () => {
+    let answer: (v: { response: number }) => void = () => {}
+    showMessageBox.mockImplementation(() => new Promise((r) => { answer = r }))
+    const planId = await resolve()
+    const s = (await call<Preview>('data:rawTranscriptPreview', planId)).sessions[0]
+    const input = { planId, files: [{ path: REL, sha256: s.sha256 }] }
+    const first = call('data:approveRawTranscripts', input)
+    await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalledTimes(1))
+    expect(await call('data:approveRawTranscripts', input)).toEqual({ ok: false, error: 'approval-pending' })
+    answer({ response: 0 })
+    expect(await first).toEqual({ ok: false, error: 'canceled' })
   })
 })

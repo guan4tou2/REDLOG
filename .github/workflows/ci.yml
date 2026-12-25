@@ -67,6 +67,9 @@ jobs:
     # 7.5 (ubuntu), 7 (windows) and 11.5 (macos) of each leg's minutes, so the
     # slowest leg set the time every PR waited. The skip accounting needs the
     # whole run, so it moved to unit-skips below, which reads every shard.
+    # `--shard` deals files by their recorded CI duration, not by count
+    # (scripts/shard-plan.mjs); refresh test/shard-timings.json from a main
+    # run's unit-report artifacts with scripts/shard-timings.mjs.
     name: unit (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
     needs: changes
     strategy:

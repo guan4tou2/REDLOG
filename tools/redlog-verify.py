@@ -542,6 +542,22 @@ def _nullable_name(v: Any) -> bool:
     return v is None or (isinstance(v, str) and 0 < len(v.encode("utf-16-le", "surrogatepass")) // 2 <= 256)
 
 
+def fractional_number_paths(value: Any, at: str = "") -> List[str]:
+    """The JSON Pointer of every number written with a fraction or an exponent
+    (json reads those as floats). Same rule as fractionalNumberPaths in
+    src/core/evidence-rules.ts, which reads the text."""
+    out: List[str] = []
+    if isinstance(value, float):
+        out.append(at)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.extend(fractional_number_paths(v, at + "/" + str(k).replace("~", "~0").replace("/", "~1")))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            out.extend(fractional_number_paths(v, f"{at}/{i}"))
+    return out
+
+
 def read_raw_transcript_approval(data: Any) -> Any:
     """The record a `system.raw_transcripts_approved` row's data holds, or why it is not one (a str)."""
     if not isinstance(data, dict):
@@ -1448,6 +1464,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         d = _parsed_data(approval_line[1])
         if (approval_line[1].get("agent_type") == "system" and isinstance(d, dict)
                 and d.get("subtype") == RAW_TRANSCRIPT_APPROVAL_SUBTYPE and d.get("exportId") == seal_id):
+            # The writer writes integers only (Spec 080); json reads `1.0` as a
+            # float where JavaScript reads 1. Same rule as bundle-verify.ts.
+            fractional = fractional_number_paths(d)
+            if fractional:
+                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a number that is not an integer at {fractional[0]}", file=sys.stderr)
+                return 1
             read = read_raw_transcript_approval(d)
             if isinstance(read, str):
                 if "does not understand" in read:
@@ -1758,6 +1780,11 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             raw_ok = False
             failures.append(message)
 
+        if "rawAgentTranscripts" in manifest:
+            fractional = fractional_number_paths(manifest["rawAgentTranscripts"], "/rawAgentTranscripts")
+            if fractional:
+                raw_fail(f"RAW TRANSCRIPT APPROVAL MISMATCH: manifest.rawAgentTranscripts has a number that is not an integer at {fractional[0]}")
+
         if approval is not None and approval_row is not None:
             problem = raw_transcript_manifest_problem(manifest.get("rawAgentTranscripts"), approval_row.get("id"), approval)
             if problem:
@@ -2035,6 +2062,13 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 rel = d + name
                 if rel not in listed and rel not in refs_by_path:
                     unlisted.append(rel)
+    # A bundle is files. A symbolic link inside it makes a check read a file
+    # the bundle does not hold; it is refused wherever it is.
+    for top, dirs, names in os.walk(bundle_dir, followlinks=False):
+        for name in sorted(dirs + names, key=_utf16_order):
+            entry = Path(top) / name
+            if entry.is_symlink():
+                failures.append(f"BUNDLE LINK: {entry.relative_to(bundle_dir).as_posix()} is a symbolic link")
     for rel in mismatched:
         attachment_failures.insert(0, f"ATTACHMENT MISMATCH: {rel} differs from the sha256 its event recorded")
     files_bad_other = [r for r in files_bad if r not in file_mismatch_paths]

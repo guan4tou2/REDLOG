@@ -366,12 +366,17 @@ repeats `{approvalId, files}`. Both verifiers fail the bundle (exit 1) when a
 file under `agent-transcripts/` is not in the approval, the manifest block has
 no approval, the approval names another export, plan or file list, a file's
 bytes differ from the approval, or the approval's source prefix matches no
-snapshot row in the bundle. An approval row with a field they do not know is
-an unavailable check. They print:
+snapshot row in the bundle, a number in the approval or the manifest block is
+not written as an integer (`1.0`), or any path in the bundle is a symbolic
+link. An approval row with a field they do not know is an unavailable check
+(exit 2). The app offers no transcript while the export withholds any row,
+and masks every JSON line on its parsed value, keys included. They print:
 
     AI transcripts   : N AI transcript file(s) included by the operator's approval <id> (operator <id>), masked by policy <policyVersion>; digests match the approval
 
-The app writes the approval only in its main process, for its export dialog: the API, plugin
+The app writes the approval only in its main process, after the operator
+presses include in a native dialog of the main window (Cancel is the
+default); a request from the page alone writes nothing. The API, plugin
 credentials and the spool cannot write a `system` row, and the exporter uses
 only an approval this app process recorded, once.
 

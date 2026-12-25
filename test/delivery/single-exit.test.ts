@@ -395,6 +395,10 @@ interface ReaderEntry {
  *  what the file does with what it reads, not what it is called. */
 const READERS: Record<string, ReaderEntry> = {
   // ── delivery: reads evidence to decide what leaves the app ───────────────
+  'src/core/delivery/raw-transcripts.ts': {
+    role: 'delivery',
+    why: 'reads the chained agent:transcript_snapshot rows at the plan\'s snapshot, to choose which masked transcript prefixes an approved bundle may carry (Spec 080); also used by the export dialog\'s preview (data:rawTranscriptPreview). Whether a transcript may leave is decided from deliver()\'s withheld counts, not from rows it reads'
+  },
   'src/core/delivery/marks.ts': {
     role: 'delivery',
     why: 'reads the project\'s `system:delivery_mark` rows (queryEventsPage, the chained tier, paged to the end) so `deliver` can resolve the operator\'s marks before asking `deliveryOf` about any row; the writer in the same file goes through ingestEvent'
@@ -431,10 +435,6 @@ const READERS: Record<string, ReaderEntry> = {
   'src/core/bundle-export.ts': {
     role: 'exit',
     why: 'writes the bundle directory (events.jsonl, events_logged.jsonl, manifest, attachments); called by export-task, export-runner and POST /api/export/bundle'
-  },
-  'src/core/raw-transcripts.ts': {
-    role: 'exit',
-    why: 'reads the chained agent:transcript_snapshot rows and the ids of each AI session\'s agent rows at the plan\'s snapshot, to choose which masked transcript prefixes an approved bundle may carry (Spec 080); also used by the export dialog\'s preview (data:rawTranscriptPreview). No row content leaves through it: the rows are compared with the ids deliver() approved'
   },
   'src/core/export-direct-bundle.ts': {
     role: 'exit',
@@ -599,13 +599,8 @@ const READERS: Record<string, ReaderEntry> = {
 }
 
 /** The number of `exit` entries. A ratchet: it may only fall.
- *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055).
- *  10 -> 11: raw-transcripts.ts (Spec 080). An approved bundle carries masked
- *  AI transcript files, a store deliver() does not read; the file reads rows
- *  only to bind each file to its snapshot row and to check that every row of
- *  the session is among the ids deliver() approved. Moving it under
- *  src/core/delivery/ is the way down. */
-const EXIT_BASELINE = 11
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
+const EXIT_BASELINE = 10
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {

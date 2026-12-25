@@ -25,7 +25,8 @@ import { sealExportedFile } from '../../core/export-file-seal'
 import { observeEffectiveScope, requireScopeVersion } from '../../core/scope-version'
 import { getPrimaryOperator } from '../../core/db/operators'
 import { fileDeliveryPolicy } from '../../core/delivery/file-mask'
-import { prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/raw-transcripts'
+import { planGate, prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/delivery/raw-transcripts'
+import { confirmLocale, rawTranscriptConfirmDialog } from '../raw-transcript-confirm'
 
 /** The export dialog's one read of the project file: the policy fingerprint
  *  checks and the scope version before a plan both take it from here. */
@@ -331,7 +332,7 @@ export function registerDataExportIpc(
     try {
       const dir = getProjectPath(found.project)
       const policy = transcriptPolicy(found.project, found.plan)
-      const sessions = rawTranscriptSessions(dir, found.plan.snapshot, new Set(found.plan.selectedEventIds))
+      const sessions = rawTranscriptSessions(dir, found.plan.snapshot, planGate(found.plan))
       const prepared = new Map(prepareRawTranscripts(dir, sessions, policy).map((p) => [p.path, p]))
       return {
         ok: true as const, policyVersion: policy.policyVersion,
@@ -348,23 +349,44 @@ export function registerDataExportIpc(
 
   // Spec 080 step 2: the operator's approval of exactly these transcripts,
   // each named with the digest the preview showed, for this plan's export.
-  ipcMain.handle('data:approveRawTranscripts', (_e, input: unknown) => {
-    const { planId, files } = (input ?? {}) as { planId?: unknown; files?: unknown }
+  // Only the main window may ask, and asking is not approving: main shows its
+  // own dialog naming every session and its counts, and writes the row only
+  // when the operator presses the include button there (Cancel is the
+  // default). One dialog at a time.
+  let confirming = false
+  ipcMain.handle('data:approveRawTranscripts', async (e, input: unknown) => {
+    const win = ctx.getMainWindow()
+    if (!win || e.sender !== win.webContents || (e.senderFrame && e.senderFrame !== e.sender.mainFrame)) return { ok: false as const, error: 'not-main-window' }
+    const { planId, files, locale } = (input ?? {}) as { planId?: unknown; files?: unknown; locale?: unknown }
     const found = transcriptPlan(planId)
     if (!found.ok) return found
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
     if (!engagementId || !operatorId || !Array.isArray(files) || files.length === 0 || files.length > 1000
       || !files.every((f) => f && typeof f.path === 'string' && typeof f.sha256 === 'string')) return { ok: false as const, error: 'invalid-request' }
+    if (confirming) return { ok: false as const, error: 'approval-pending' }
+    const approved = (files as Array<{ path: string; sha256: string }>).map((f) => ({ path: f.path, sha256: f.sha256 }))
+    const projectDir = getProjectPath(found.project)
+    confirming = true
     try {
-      const written = writeRawTranscriptApproval({
-        projectDir: getProjectPath(found.project), plan: found.plan, policy: transcriptPolicy(found.project, found.plan),
-        approved: (files as Array<{ path: string; sha256: string }>).map((f) => ({ path: f.path, sha256: f.sha256 })),
-        who: { engagementId, operatorId }
-      })
-      rawApprovals.set(found.plan.id, { eventId: written.eventId, exportId: written.approval.exportId })
+      // What the dialog names is what main prepares now, not what the page said.
+      const policy = transcriptPolicy(found.project, found.plan)
+      const wanted = new Map(approved.map((f) => [f.path, f.sha256]))
+      if (wanted.size !== approved.length) return { ok: false as const, error: 'invalid-request' }
+      const sessions = rawTranscriptSessions(projectDir, found.plan.snapshot, planGate(found.plan))
+      const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(wanted.keys()))
+      if (prepared.length !== wanted.size || prepared.some((p) => wanted.get(p.path) !== p.file.sha256)) return { ok: false as const, error: 'raw-transcripts-changed' }
+      const answer = await dialog.showMessageBox(win, rawTranscriptConfirmDialog(
+        prepared.map((p) => ({ file: p.file, lines: p.lines, changedLines: p.changedLines })), confirmLocale(locale)))
+      if (answer.response !== 1) return { ok: false as const, error: 'canceled' }
+      // The plan may have been spent or the project closed while the dialog was open.
+      const still = transcriptPlan(planId)
+      if (!still.ok) return still
+      const written = writeRawTranscriptApproval({ projectDir, plan: still.plan, policy, approved, who: { engagementId, operatorId } })
+      rawApprovals.set(still.plan.id, { eventId: written.eventId, exportId: written.approval.exportId })
       return { ok: true as const, approvalId: written.eventId, exportId: written.approval.exportId, files: written.approval.files }
     } catch (error) { return { ok: false as const, error: (error as Error)?.message ?? String(error) } }
+    finally { confirming = false }
   })
 
   // Withdraw an approval before the export runs. The row stays on the chain

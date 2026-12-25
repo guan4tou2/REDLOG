@@ -95,6 +95,27 @@ main 內的 producer ─────────────────┘
 
 來源 lifecycle 的唯一語意見 [capture-source-lifecycle](domain/SPEC-capture-source-lifecycle.md)；沉默不當失敗，來源恢復不抹掉歷史缺口。支援平台與實測限制見各 spec／[packaged smoke](PACKAGED-SMOKE.md)，不在此抄一份綠燈矩陣。
 
+### 熱路徑與冷路徑（2026-12-25 原則）
+
+新的擷取、索引與彙總工作一律分成兩段。這是後續工作（#25、#19／#23、#177、#179）的設計原則，不表示現有程式都已符合；不符合的地方在各自的 issue 處理。
+
+**熱路徑**：事件發生當下執行，以毫秒計，不得阻塞 producer 或 UI。只做下列幾件事：
+
+- 寫入不可變的原件：hook 在本機以非阻塞方式寫 spool，單次低於 10 ms；HTTP 的 raw flow；AI tailer 以增量方式寫 sidecar，守住 Pause 邊界，斷電時不丟已寫的部分。
+- 即時的範圍外告警。
+- 寫入前的秘密遮罩。
+
+**冷路徑**：在 worker 中執行，定期、分片、閒置時或按需觸發，不在 main process 或 renderer 主執行緒做。包括：
+
+- 重建索引：FTS5、HTTP body、cast。
+- 深層 loot 掃描。
+- Activity 與 tunnel 區間的彙總。
+- 30 天到期的 logged 列清理，以及 REINDEX。
+
+**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。
+
+判斷一項工作屬於哪一段：不做就會失去證據或讓秘密落地的，屬於熱路徑；可以事後從原件重算的，屬於冷路徑。
+
 ## 5. Tailer host (AI agent capture)
 
 [tailer-host.ts](../src/main/services/tailer-host.ts) 管來源讀取與保存，Adapter 管 provider 格式；選配整合位於 [optional-plugins/claude-code/](../optional-plugins/claude-code/) 與 [optional-plugins/codex/](../optional-plugins/codex/)。目前出貨選配僅這兩個，不恢復已移除的 OpenCode parser。
