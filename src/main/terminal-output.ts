@@ -46,6 +46,15 @@ export interface OutputPumpOptions {
   timers?: OutputTimers
 }
 
+/** The longest a command_end waits for its pane (`whenPaneQuiet`). Well under
+ *  the shortest deadline a sender gives such a POST: the shell hook's direct
+ *  POST of an event it built itself has 1 s (`_redlog_post ... 1` in
+ *  hooks/shell-common.sh). A wait that reached the client's deadline would
+ *  make it spool a row the server then commits, and the spool would replay it
+ *  outside the dedup window: a duplicate end and a stalled prompt.
+ *  test/terminal-end-drain.test.ts holds the two together. */
+export const TERMINAL_END_DRAIN_MAX_MS = 500
+
 /** What `whenPaneQuiet` reads of a pane, each time it looks. */
 export interface PaneReadState {
   /** The pane is gone or finished: nothing more will be read. */

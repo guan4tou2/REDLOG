@@ -816,7 +816,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // isolates each one and returns the written row (ingest.ts afterCommit).
       // A built-in terminal's command_end closes its byte range at the cast
       // size: let the pane read the output its shell already wrote first.
+      // That wait yields to project switching as reading the body does, so
+      // the write boundary is checked again after it.
       await terminalReadCaughtUp(agentType, data)
+      if (!projectOpen || requestEngagement !== engagementId || (pinnedEngagement != null && pinnedEngagement !== engagementId)
+        || (capturedIdentity?.engagementId != null && capturedIdentity.engagementId !== engagementId)) {
+        json(res, 409, { error: 'engagement changed; session capture refused' })
+        return
+      }
       let result: ReturnType<typeof ingest>
       try {
         result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })

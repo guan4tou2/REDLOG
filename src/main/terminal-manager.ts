@@ -8,7 +8,7 @@ import { configureIngest, ingestEvent } from '../core/ingest'
 import { fieldText } from '../core/ingest/field-text'
 import type { RedLogEvent } from '../core/db/events'
 import { TerminalRecording, type TerminalRecordingSegment } from './terminal-recording'
-import { TerminalOutputPump, whenPaneQuiet } from './terminal-output'
+import { TerminalOutputPump, whenPaneQuiet, TERMINAL_END_DRAIN_MAX_MS } from './terminal-output'
 import { getDB } from '../core/db/index'
 import { eventBus } from '../core/event-bus'
 import { noteDbError, configureBuiltinTerminalHealth } from '../core/capture-health'
@@ -241,10 +241,9 @@ function rememberPaneState(session: TerminalSession, data: Record<string, unknow
   if (cwd) session.cwdFull = cwd
 }
 
-/** Quiet this long before a command_end is read against the cast. */
+/** Quiet this long before a command_end is read against the cast. Never
+ *  longer than TERMINAL_END_DRAIN_MAX_MS: past it the end is read as before. */
 const DRAIN_QUIET_MS = 30
-/** And never longer than this: past it the end is read as before. */
-const DRAIN_MAX_MS = 1000
 
 /** Waits until the pane has read what its shell wrote before a command_end
  *  (see `whenPaneQuiet`), so that the end's byte range takes in the tail of
@@ -257,7 +256,7 @@ function terminalDrained(data: Record<string, unknown>): Promise<void> {
     gone: session.finalised || !sessions.has(session.id),
     paused: session.output.paused,
     lastActivity: session.lastActivity
-  }), { quietMs: DRAIN_QUIET_MS, maxMs: DRAIN_MAX_MS })
+  }), { quietMs: DRAIN_QUIET_MS, maxMs: TERMINAL_END_DRAIN_MAX_MS })
 }
 
 function prepareTerminalEvent(data: Record<string, unknown>, incomingEngagement: string): boolean {

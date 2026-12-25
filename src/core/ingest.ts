@@ -100,6 +100,10 @@ let terminalLifecycle: TerminalLifecycle | null = null
 export function terminalReadCaughtUp(agentType: string, data: Record<string, unknown>): Promise<void> {
   if (agentType !== 'shell' || data.source !== 'builtin-terminal') return Promise.resolve()
   if (data.subtype !== 'command_end' && data.subtype !== 'command_boundary') return Promise.resolve()
+  // A late end is placed by its own time, not by the cast size at arrival:
+  // waiting gains it nothing, and a backlog of them would drain one wait apart.
+  const at = fieldNumber(data.source_timestamp)
+  if (Number.isFinite(at) && at > 0 && Date.now() - at > LATE_END_MS) return Promise.resolve()
   return terminalLifecycle?.drained?.(data) ?? Promise.resolve()
 }
 

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { requires } from './helpers/requires'
-import { whenPaneQuiet, type OutputTimers, type PaneReadState } from '../src/main/terminal-output'
+import { whenPaneQuiet, TERMINAL_END_DRAIN_MAX_MS, type OutputTimers, type PaneReadState } from '../src/main/terminal-output'
 import { CastTimeIndex } from '../src/main/cast-time-index'
 
 // A built-in terminal's command_end closes its byte range at the cast size
@@ -119,6 +119,9 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
   // stand-in for terminal-manager reads it while the route waits.
   let unread = 0
   let drains = 0
+  // Something else that happens while the route waits (a project switch).
+  let duringDrain: (() => void) | null = null
+  let opId = ''
 
   beforeAll(async () => {
     api = await import('../src/core/api-server')
@@ -127,8 +130,8 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     process.env.REDLOG_KEYS_DIR = keys
     dbMod.initDB(dir)
     dbMod.bindDBEngagement(ENG)
-    const op = ops.ensurePrimaryOperator('op-drain', 'Drain', ops.generateToken()).id
-    api.configureApi({ engagementId: ENG, operatorId: op, operatorName: 'Drain' })
+    opId = ops.ensurePrimaryOperator('op-drain', 'Drain', ops.generateToken()).id
+    api.configureApi({ engagementId: ENG, operatorId: opId, operatorName: 'Drain' })
     const port = await api.startApiServer(0)
     api.onApiProjectOpen()
     base = `http://127.0.0.1:${port}`
@@ -148,6 +151,7 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     index = new CastTimeIndex(0, size)
     unread = 0
     drains = 0
+    duringDrain = null
   })
 
   const configure = (drained: boolean): void => ingestMod.configureIngest({
@@ -166,6 +170,7 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
           drains += 1
           await new Promise((r) => setTimeout(r, 5))
           if (unread) { write(unread); unread = 0 }
+          duringDrain?.()
         }
       } : {})
     }
@@ -181,6 +186,8 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     expect(res.ok, String(res.status)).toBe(true)
     return await res.json() as Record<string, unknown>
   }
+  const rowCount = (): number => (dbMod.getDB().prepare(
+    'SELECT (SELECT COUNT(*) FROM events) + (SELECT COUNT(*) FROM events_logged) AS n').get() as { n: number }).n
   /** The stored command_end of a command, read from the record. */
   const ioOf = (commandId: string): { off: number; len: number } => {
     const rows = dbMod.getDB().prepare(`SELECT data FROM (SELECT data, subtype FROM events UNION ALL SELECT data, subtype FROM events_logged)
@@ -217,5 +224,45 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     configure(true)
     await post({ subtype: 'command_start', command: 'id', command_id: 'c3', source_timestamp: Date.now() })
     expect(drains).toBe(0)
+  })
+
+  it('does not wait for an end that is already late: its time places it, not the cast size', async () => {
+    configure(true)
+    const at = Date.now() - 60_000
+    await post({ subtype: 'command_start', command: 'id', command_id: 'c4', source_timestamp: at - 100 }, 'T4')
+    await post({ subtype: 'command_end', command: 'id', command_id: 'c4', exit_code: 0, source_timestamp: at }, 'T4')
+    expect(drains).toBe(0)
+  })
+
+  it('waits well under the shortest deadline a shell gives a POST of an end', () => {
+    // hooks/shell-common.sh: `_redlog_post <port> <token> <deadline s>`. A
+    // wait as long as the client's deadline makes it spool a row the server
+    // still commits, and the replay lands outside the dedup window.
+    const hook = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'shell-common.sh'), 'utf8')
+    const deadlines = [...hook.matchAll(/_redlog_post "\$port" "\$token" (\d+)/g)].map((m) => Number(m[1]) * 1000)
+    expect(deadlines.length).toBeGreaterThan(0)
+    expect(TERMINAL_END_DRAIN_MAX_MS * 2).toBeLessThanOrEqual(Math.min(...deadlines))
+  })
+
+  // Last: it moves the API to another project.
+  it('refuses an end whose project changed while it waited, and stores nothing', async () => {
+    configure(true)
+    await post({ subtype: 'command_start', command: 'hostname -5', command_id: 'c5', source_timestamp: Date.now() }, 'T5')
+    const before = rowCount()
+    // What a project switch does here: the database and the API move to the other project.
+    duringDrain = () => {
+      dbMod.bindDBEngagement('eng-OTHER')
+      api.configureApi({ engagementId: 'eng-OTHER', operatorId: opId, operatorName: 'Drain' })
+    }
+    const res = await fetch(`${base}/api/events`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agent_type: 'shell', data: { source: 'builtin-terminal', terminalId: 'T5', subtype: 'command_end',
+        command: 'hostname -5', command_id: 'c5', exit_code: 0, source_timestamp: Date.now() } })
+    })
+    expect(drains).toBe(1)
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { error: string }).error).toMatch(/engagement changed/)
+    expect(rowCount()).toBe(before)
   })
 })
