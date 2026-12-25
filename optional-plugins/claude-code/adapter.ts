@@ -52,32 +52,48 @@ const KNOWN_IGNORED_TYPES = new Set([
 // ─── Path helpers (Claude-format specific) ──────────────────────────────────
 
 /** Read the first line whose parsed JSON has a `cwd` field. Metadata
- *  records (`summary`, `mode`, etc.) may lead — scan up to N units. */
-export function readTranscriptCwd(sourcePath: string, maxScanLines = 50): string | null {
+ *  records (`summary`, `mode`, etc.) may lead — scan up to N units.
+ *
+ *  Bounded in bytes as well as lines: it runs each time a session registers,
+ *  that is for every transcript whenever a project opens. A line longer than
+ *  `maxLineBytes` (a pasted file, an image) is skipped without being held, and
+ *  the scan stops after `maxScanBytes`; before, one long cwd-less line made it
+ *  read and hold the whole transcript. */
+export function readTranscriptCwd(sourcePath: string, maxScanLines = 50, maxScanBytes = 16 * 1024 * 1024, maxLineBytes = 1024 * 1024): string | null {
   let handle: number
   try { handle = fs.openSync(sourcePath, 'r') } catch { return null }
   try {
     const bufSize = 64 * 1024
     const buf = Buffer.alloc(bufSize)
-    let carry = ''
+    let line: Buffer[] = []
+    let lineBytes = 0
     let scanned = 0
     let offset = 0
-    while (scanned < maxScanLines) {
-      const n = fs.readSync(handle, buf, 0, bufSize, offset)
+    while (scanned < maxScanLines && offset < maxScanBytes) {
+      const n = fs.readSync(handle, buf, 0, Math.min(bufSize, maxScanBytes - offset), offset)
       if (n === 0) break
       offset += n
-      carry += buf.slice(0, n).toString('utf-8')
-      const parts = carry.split('\n')
-      carry = parts.pop() ?? ''
-      for (const raw of parts) {
+      let from = 0
+      for (;;) {
+        const nl = buf.indexOf(10, from)
+        const end = nl < 0 || nl >= n ? n : nl
+        if (lineBytes <= maxLineBytes) line.push(Buffer.from(buf.subarray(from, end)))
+        lineBytes += end - from
+        if (end === n) break
+        // A complete line.
         scanned++
-        if (scanned > maxScanLines) break
-        const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
-        if (!line) continue
-        try {
-          const obj = JSON.parse(line)
-          if (typeof obj.cwd === 'string' && obj.cwd) return obj.cwd
-        } catch { /* skip bad line */ }
+        if (lineBytes <= maxLineBytes) {
+          const text = Buffer.concat(line).toString('utf-8').replace(/\r$/, '')
+          if (text) {
+            try {
+              const obj = JSON.parse(text)
+              if (typeof obj.cwd === 'string' && obj.cwd) return obj.cwd
+            } catch { /* skip bad line */ }
+          }
+        }
+        if (scanned >= maxScanLines) break
+        line = []; lineBytes = 0
+        from = end + 1
       }
     }
   } finally { try { fs.closeSync(handle) } catch { /* ignore */ } }

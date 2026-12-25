@@ -58,6 +58,7 @@ import { isInsideDir } from '../../core/paths'
 import { identity, restrictToOwner } from '../../core/fs-acl'
 import type { ProjectIdentity } from '../../core/project-runtime'
 import { compareCodeUnits } from '../../core/code-unit-order'
+import { ResumableSha256 } from '../../core/resumable-sha256'
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -311,8 +312,16 @@ interface SessionState {
   toolCallsSeen: number
   toolCallsEmitted: number
   toolGapAdvisoryFired: boolean
-  /** P1: incremental SHA-256 of the sidecar, updated on each append. */
-  runningHash: crypto.Hash
+  /** P1: incremental SHA-256 of the sidecar, updated on each append. Its
+   *  state rides in the checkpoint, so a reopen does not read the sidecar. */
+  runningHash: ResumableSha256
+  /** The JSONL source's file identity (dev:ino) when it was last read. A
+   *  different one is a new file at the same path: a reset, whatever its size. */
+  sourceId?: string
+  /** SHA-256 of the source's first bytes (up to SOURCE_HEAD_BYTES). A new
+   *  identity with the same head is the same file: some file systems (a 9P
+   *  share such as \\wsl.localhost) do not keep file ids stable. */
+  sourceHead?: { bytes: number; sha256: string }
   /** Lines skipped while recording was paused (reset on gap event emit). */
   pauseSkippedLines: number
   /** Timestamp when the first pause-skipped line was encountered. */
@@ -939,7 +948,7 @@ export function catchUpSession(agentKind: string, sessionId: string): void {
   }
 }
 
-function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: number): void {
+function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: number, hash = s.runningHash): void {
   const bytes = savedBytes ?? (fs.existsSync(s.sidecarPath) ? fs.statSync(s.sidecarPath).size : 0)
   const file = s.sidecarPath + '.offset.json'
   const tmp = file + '.tmp'
@@ -948,6 +957,7 @@ function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: numbe
       offset, savedBytes: bytes, discardPartial: s.discardPartial, paused: s.checkpointPaused,
       skippedBytes: s.pauseSkippedBytes, gapStartedAt: s.pauseStartedAt, resumedAt: s.resumedAt, skipMissingParents: s.skipMissingParents,
       ignoredParents: Object.fromEntries(s.ignoredParents),
+      ...(hash.bytes === bytes ? { hash: hash.state() } : {}), sourceId: s.sourceId, sourceHead: s.sourceHead,
       replayFrom: s.adapter.perMessageDir || !s.pendingByParentUuid.size ? undefined : Math.min(...[...s.pendingByParentUuid.values()].flat().map(q => q.sidecarOffset)) }), { mode: 0o600 })
     fs.renameSync(tmp, file)
   } catch (e) { try { fs.unlinkSync(tmp) } catch { /* only our staging file */ }; throw e }
@@ -955,7 +965,11 @@ function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: numbe
 
 /** Boundaries are metadata only: never append paused source bytes to evidence. */
 function discardJsonl(s: SessionState): void {
-  const size = fs.statSync(s.sourcePath).size
+  const { size, id } = sourceStat(s.sourcePath)
+  // Paused content is omitted whether it was appended or the file was
+  // replaced; after resume the replaced file is not read again from 0.
+  s.sourceId = id
+  s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
   if (size !== s.sourceOffset) {
     s.pauseSkippedBytes += Math.max(0, size - s.sourceOffset)
     s.pauseStartedAt ??= Date.now()
@@ -988,16 +1002,17 @@ function reportGap(s: SessionState): void {
 
 function appendAndCommit(s: SessionState, bytes: Buffer, offset: number): void {
   const before = fs.existsSync(s.sidecarPath) ? fs.statSync(s.sidecarPath).size : 0
+  const next = s.runningHash.copy().update(bytes)
   try {
     fs.appendFileSync(s.sidecarPath, bytes, { mode: 0o600 })
-    checkpoint(s, offset, before + bytes.length)
+    checkpoint(s, offset, before + bytes.length, next)
   } catch (e) {
     // A short write or a failed checkpoint cannot leave an advanced raw cursor.
     if (fs.existsSync(s.sidecarPath)) fs.truncateSync(s.sidecarPath, before)
     throw e
   }
   s.sourceOffset = offset
-  s.runningHash.update(bytes)
+  s.runningHash = next
   s.bytesAppendedSinceSnapshot += bytes.length
   clearCaptureError(`agent-${s.agentKind}`)
 }
@@ -1011,17 +1026,27 @@ function catchUpJsonl(s: SessionState): void {
       if (eventBus.paused) return
       s.checkpointPaused = false; checkpoint(s)
     }
-    const sourceSize = fs.statSync(s.sourcePath).size
-    if (s.adapter.detectReset?.(s.sourceOffset, sourceSize) ?? (sourceSize < s.sourceOffset)) {
+    const { size: sourceSize, id: sourceId } = sourceStat(s.sourcePath)
+    let replaced = s.sourceId !== undefined && sourceId !== s.sourceId
+    if (replaced && sourceSize >= s.sourceOffset && s.sourceHead && sourceHeadOf(s.sourcePath, s.sourceHead.bytes)?.sha256 === s.sourceHead.sha256) {
+      s.sourceId = sourceId; checkpoint(s); replaced = false
+    }
+    if (replaced || (s.adapter.detectReset?.(s.sourceOffset, sourceSize) ?? (sourceSize < s.sourceOffset))) {
       const size = fs.existsSync(s.sidecarPath) ? fs.statSync(s.sidecarPath).size : 0
       // Keep prior evidence append-only; a reset never truncates recorded bytes.
+      // The running hash already covers the sidecar: no need to read it again.
       const ev = ingestEvent('agent', { subtype: 'transcript_compacted', agent: s.agentKind, session_id: s.sessionId,
-        old_sidecar_bytes: size, old_sidecar_sha256: fileSha256(s.sidecarPath), new_source_bytes: sourceSize
+        old_sidecar_bytes: size, old_sidecar_sha256: s.runningHash.bytes === size ? s.runningHash.digest('hex') : fileSha256(s.sidecarPath), new_source_bytes: sourceSize,
+        ...(replaced ? { source_replaced: true } : {})
       }, ids())
       if (!ev) throw new Error('AI reset was not saved')
+      s.sourceId = sourceId; s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
       s.discardPartial = false; checkpoint(s, 0); s.sourceOffset = 0
       s.pendingByParentUuid.clear(); s.pendingLineBuffer = ''; s.postCompact = true
       s.ignoredParents.clear(); s.toolCommandByUseId.clear(); s.skipMissingParents = true
+    }
+    if (s.sourceId === undefined || (s.sourceHead?.bytes ?? 0) < Math.min(sourceSize, SOURCE_HEAD_BYTES)) {
+      s.sourceId = sourceId; s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES); checkpoint(s)
     }
     if (sourceSize <= s.sourceOffset) return
     const limit = Math.min(sourceSize - s.sourceOffset, 10 * 1024 * 1024)
@@ -1208,6 +1233,25 @@ function emitSnapshot(s: SessionState, reason: 'idle' | 'session_close' | 'perio
   s.bytesAppendedSinceSnapshot = 0
 }
 
+/** Size and file identity in one stat. `bigint` because an NTFS file id does
+ *  not fit a double. */
+function sourceStat(p: string): { size: number; id: string } {
+  const st = fs.statSync(p, { bigint: true })
+  return { size: Number(st.size), id: `${st.dev}:${st.ino}` }
+}
+
+const SOURCE_HEAD_BYTES = 4096
+
+function sourceHeadOf(p: string, limit: number): { bytes: number; sha256: string } | undefined {
+  try {
+    const buf = Buffer.alloc(limit)
+    const fd = fs.openSync(p, 'r')
+    let n = 0
+    try { n = limit ? fs.readSync(fd, buf, 0, limit, 0) : 0 } finally { fs.closeSync(fd) }
+    return { bytes: n, sha256: crypto.createHash('sha256').update(buf.subarray(0, n)).digest('hex') }
+  } catch { return undefined }
+}
+
 function fileSha256(p: string): string {
   try {
     const buf = fs.readFileSync(p)
@@ -1344,7 +1388,7 @@ export function registerSession(agentKind: string, sourcePath: string): void {
     toolCallsSeen: 0,
     toolCallsEmitted: 0,
     toolGapAdvisoryFired: false,
-    runningHash: crypto.createHash('sha256'),
+    runningHash: new ResumableSha256(),
     pauseSkippedLines: 0,
     pauseStartedAt: null
   }
@@ -1363,6 +1407,13 @@ export function registerSession(agentKind: string, sourcePath: string): void {
         s.ignoredParents = new Map(Object.entries(cursor.ignoredParents))
       }
       s.resumedAt = cursor.resumedAt ?? 0; s.skipMissingParents = cursor.skipMissingParents === true; s.replayFrom = cursor.replayFrom
+      if (typeof cursor.sourceId === 'string' && !adapter.perMessageDir) s.sourceId = cursor.sourceId
+      const head = cursor.sourceHead
+      if (head && Number.isSafeInteger(head.bytes) && head.bytes >= 0 && head.bytes <= SOURCE_HEAD_BYTES && typeof head.sha256 === 'string') s.sourceHead = { bytes: head.bytes, sha256: head.sha256 }
+      // The hash of exactly the bytes the checkpoint vouches for; anything else
+      // (an older checkpoint, a sidecar retention removed) is rebuilt below.
+      const resumed = ResumableSha256.resume(cursor.hash)
+      if (resumed && resumed.bytes === cursor.savedBytes) s.runningHash = resumed
       if (cursor.savedBytes !== undefined) {
         // Retention removes whole sidecars and records it; reading resumes at
         // the checkpoint. A sidecar that is present but short is refused.
@@ -1374,11 +1425,17 @@ export function registerSession(agentKind: string, sourcePath: string): void {
     } else checkpoint(s)
   } catch (e) { noteDbError('tailer-host', e); return }
   // Seed running hash from existing sidecar so incremental updates produce
-  // the same digest as a full-file read would.
-  try {
-    const existing = fs.readFileSync(sidecarPath)
-    if (existing.length > 0) s.runningHash.update(existing)
-  } catch { /* new sidecar — hash starts empty */ }
+  // the same digest as a full-file read would. Only when the checkpoint did not
+  // carry it: reading the sidecar costs as much as the transcript it copies.
+  let sidecarBytes = 0
+  try { sidecarBytes = fs.statSync(sidecarPath).size } catch { /* new sidecar */ }
+  if (s.runningHash.bytes !== sidecarBytes) {
+    s.runningHash = new ResumableSha256()
+    try {
+      const existing = fs.readFileSync(sidecarPath)
+      if (existing.length > 0) s.runningHash.update(existing)
+    } catch { /* new sidecar — hash starts empty */ }
+  }
   sessions.set(key, s)
 
   // v0.7.4 F2: seed the parent-map from DB so re-ingest post-sidecar-prune
@@ -1424,10 +1481,14 @@ export function registerSession(agentKind: string, sourcePath: string): void {
 
   if (!eventBus.paused && !s.checkpointPaused && s.replayFrom !== undefined && !adapter.perMessageDir) {
     try {
-      const bytes = fs.readFileSync(sidecarPath)
-      if (!Number.isSafeInteger(s.replayFrom) || s.replayFrom < 0 || s.replayFrom > bytes.length) throw new Error('Invalid AI pending replay boundary')
+      const total = fs.statSync(sidecarPath).size
+      if (!Number.isSafeInteger(s.replayFrom) || s.replayFrom < 0 || s.replayFrom > total) throw new Error('Invalid AI pending replay boundary')
+      // Only the turns still waiting for a parent, not the sidecar before them.
+      const bytes = Buffer.alloc(total - s.replayFrom)
+      const fd = fs.openSync(sidecarPath, 'r')
+      try { if (bytes.length) fs.readSync(fd, bytes, 0, bytes.length, s.replayFrom) } finally { fs.closeSync(fd) }
       s.unitSidecarOffset = s.replayFrom
-      for (const line of bytes.subarray(s.replayFrom).toString('utf8').split('\n')) {
+      for (const line of bytes.toString('utf8').split('\n')) {
         if (line.trim()) processUnit(s, line, sourcePath)
         s.unitSidecarOffset += Buffer.byteLength(line + '\n')
       }

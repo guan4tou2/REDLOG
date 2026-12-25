@@ -820,9 +820,7 @@ function extractRoutes(): Extraction {
 
 /** Lines that test the route or the method and are not routes, by trimmed text.
  *  A line here is a claim that it needs no label; the reason says what it is. */
-const NOT_A_ROUTE: Record<string, string> = {
-  "if (req.method === 'OPTIONS') {": 'the CORS preflight: it answers OPTIONS and returns before any route is matched'
-}
+const NOT_A_ROUTE: Record<string, string> = {}
 
 /** A line that decides what a request is, in any spelling. */
 const ROUTE_TEST = /\breq\.method\s*[=!]==|\broute\s*[=!]==|\broute\.(?:match|startsWith|endsWith|includes)\(|\.test\(\s*route\s*\)/
