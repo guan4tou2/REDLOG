@@ -15,6 +15,11 @@ const ENV = path.resolve(__dirname, '../hooks/redlog-agent-cause-env.sh')
 const SESSION = '0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6'
 const posix = requires('posix-shell')
 const shells = (['sh', 'bash', 'zsh'] as const).filter((s) => s === 'sh' ? posix.ok : requires(s).ok)
+// Not on Windows: the bridge is not offered there (setCauseBridge refuses, and
+// test/agent-cause-bridge.test.ts checks that on every OS), because Claude
+// Code's PowerShell tool never runs CLAUDE_ENV_FILE and its Git Bash path is
+// unverified (#163). These cases would test a setup no Windows user can make.
+// The shared stamp in shell-common.sh does run there: test/git-bash-direct-send.test.ts.
 
 let dir: string
 let causes: string
