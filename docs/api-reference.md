@@ -236,6 +236,16 @@ what it said when it was written. To show what it says now, fetch the marker's
 amendments (`agent_type: "marker"`, `data.subtype: "amended"`,
 `data.markerId` = the marker id) and apply them in insertion order.
 
+#### Cleanup to-dos
+
+A marker with `data.category: "cleanup"` is a cleanup to-do: something to undo
+before the test ends, listed for the client in the cleanup Markdown export
+(Spec 081). Only the app writes one. `POST /api/events` answers `400` with
+`"field": "category"` for a `marker` row whose `data` has a `category` key, and
+`POST /api/marker` refuses `category` as an unknown field. A row read over the
+API with `category: "cleanup"` is a to-do only when its `_ingest.producer` is
+`in-process`.
+
 #### Marks that were bookmarks
 
 Builds up to v0.19.0 had a Bookmarks page with its own table and its own

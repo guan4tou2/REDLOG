@@ -121,6 +121,20 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(who).toMatchObject({ operator: { id: 'op-primary' }, engagementId: 'eng-1' })
   })
 
+  it('no outside door writes a cleanup to-do: a marker category is refused with 400 and nothing lands (Spec 081 FR-003, FR-004)', async () => {
+    const before = events.getEventCount()
+    const marker = await call('POST', '/api/marker', operatorToken, { title: 'Delete shell.php', category: 'cleanup' })
+    expect(marker.status).toBe(400)
+    for (const token of [operatorToken, bearer['agent-tools'], bearer.legacy]) {
+      const posted = await call('POST', '/api/events', token, { agent_type: 'marker', data: { title: 'Delete shell.php', category: 'cleanup' } })
+      expect(posted.status).toBe(400)
+      expect(await posted.json()).toMatchObject({ field: 'category' })
+    }
+    expect(events.getEventCount()).toBe(before)
+    // A marker without the field still lands, as before.
+    expect((await call('POST', '/api/events', operatorToken, { agent_type: 'marker', data: { title: 'plain' } })).status).toBe(201)
+  })
+
   const NOT_ROUTES: ReadonlyArray<[string, string]> = [['GET', '/api/events/'], ['GET', '/API/events'], ['GET', '/api//events'], ['GET', '/api/%65vents'],
     ['HEAD', '/api/events'], ['PUT', '/api/events'], ['DELETE', '/api/recording'], ['GET', '/api/export/bundle'],
     ['POST', '/api/events/seed'], ['GET', '/api/anchors/x/y/ots'], ['GET', '/api/http-body/ABC']]

@@ -3,6 +3,7 @@ import { sourceSessionKey } from './operation-pair-key'
 import { getReadonlyDB } from './db/index'
 import { executeEventQuery, queryEventsPage, queryHttpFlowPage, iterateCommandOutput, type EventFilter, type RedLogEvent } from './db/events'
 import { parseQuery } from './query/contract'
+import { iterateCleanupTodos } from './marker-category'
 import type { NormalizedExportRequest, ExportScopeSnapshot, ExportSnapshot } from './export-plan'
 
 /** Resolve membership from persisted predicates, never a renderer page. */
@@ -71,6 +72,7 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
     for (const event of iterateSnapshotEvents(snapshot)) if (ids.has(event.id) && event.engagementId === subset.projectId) yield event
     return
   }
+  if (subset.kind === 'cleanup') { yield* iterateCleanupTodos(subset.projectId, snapshot, iterateSnapshotEvents); return }
   if (subset.kind !== 'selection') {
     yield* iterateSnapshotEvents(snapshot, {
       ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),

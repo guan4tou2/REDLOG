@@ -44,6 +44,9 @@ export type ExportSubset =
    *  "do not deliver", out of scope or unanswered. Ids are sorted and unique
    *  once normalized, so the fingerprint does not depend on pin order. */
   | { kind: 'picked'; projectId: string; eventIds: readonly string[] }
+  /** The project's cleanup to-dos and their amendments, as one Markdown list
+   *  (Spec 081 FR-008). Membership is `isCleanupTodo`; `deliver` judges each. */
+  | { kind: 'cleanup'; projectId: string }
 
 export interface ExportRequest {
   format: ExportFormat
@@ -470,7 +473,11 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   const raw = request.subset as { kind?: unknown; eventIds?: unknown } | undefined
   if (raw?.kind === 'picked' && Array.isArray(raw.eventIds) && raw.eventIds.length > PICKED_EXPORT_LIMIT) throw new Error('Invalid picked export')
   const subset = structuredClone(request.subset ?? { kind: 'all' as const })
-  if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked', 'cleanup'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (subset.kind === 'cleanup') {
+    if (typeof subset.projectId !== 'string' || !subset.projectId) throw new Error('Invalid cleanup export')
+    if (request.format !== 'markdown') throw new Error('Unsupported cleanup export format')
+  }
   if (subset.kind === 'picked') {
     if (typeof subset.projectId !== 'string' || !subset.projectId || !Array.isArray(subset.eventIds)) throw new Error('Invalid picked export')
     const ids = [...new Set(subset.eventIds)]
@@ -514,8 +521,10 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     }
     Object.freeze(subset.filter)
   }
-  // Markdown is one AI session in one reading, and only Markdown has a reading.
-  if (request.format === 'markdown' && (subset.kind !== 'session' || !isSessionMarkdownMode(request.transcriptMode))) throw new Error('Invalid Markdown export')
+  // Markdown is one AI session in one reading, or the cleanup list, which has
+  // no reading. Only a session has a reading.
+  if (request.format === 'markdown' && !(subset.kind === 'session' ? isSessionMarkdownMode(request.transcriptMode)
+    : subset.kind === 'cleanup' && request.transcriptMode === undefined)) throw new Error('Invalid Markdown export')
   if (request.format !== 'markdown' && request.transcriptMode !== undefined) throw new Error('Invalid export reading')
   if (subset.kind === 'time-range' && (!Number.isFinite(subset.since) || !Number.isFinite(subset.before) || subset.since >= subset.before)) {
     throw new Error('Invalid export time range')

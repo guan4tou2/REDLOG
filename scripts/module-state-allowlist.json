@@ -1541,6 +1541,10 @@
     "src/core/capture-tiers.ts#CAPTURE_TIER_SOURCES": {
       "class": "constant",
       "reason": "The C2.2 capture sources by tier, filled at declaration; never mutated."
+    },
+    "src/core/marker-category.ts#MARKER_CATEGORIES": {
+      "class": "constant",
+      "reason": "The closed list of marker categories (Spec 081), fixed at declaration; nothing mutates it."
     }
   }
 }

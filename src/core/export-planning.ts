@@ -127,6 +127,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   // and a bundle's files are attributed from the whole snapshot around them.
   const bounded = operation !== null
   if (operation && operation.projectId !== project.id) throw new Error('project-changed')
+  if (request.subset.kind === 'cleanup' && request.subset.projectId !== project.id) throw new Error('project-changed')
   // The plan's own position, for every subset. The rows of an activity or a
   // session are bounded by `subset.snapshot` inside `iterateExportSelection`; the
   // marks and the judging rows are read here, so an answer written after the

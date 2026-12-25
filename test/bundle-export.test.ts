@@ -451,6 +451,26 @@ describeDB('what the bundle leaves out', () => {
   // Before the manifest-file check it walked only the event chain, so a
   // swapped screenshot passed "chain intact". These two tests pin the fix:
   // an untouched bundle verifies, a tampered evidence file fails.
+  it('both verifiers judge a bundle with cleanup to-dos as they judge it without (Spec 081 FR-012)', async () => {
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    const child = require('node:child_process') as typeof import('node:child_process')
+    const python = findPython(child)
+    const judge = (outDir: string): { category: string; python: number | null } => {
+      const verifier = path.join(outDir, 'redlog-verify.py')
+      const run = python && fs.existsSync(verifier) ? child.spawnSync(python, [verifier, '--hash-only', outDir], { encoding: 'utf-8', timeout: SPAWN_MS }) : null
+      return { category: verifyBundleDir(outDir).category, python: run ? run.status : null }
+    }
+    const without = judge(exportBundle('eng', directScope()).outDir)
+    ins('marker', { title: 'Delete /var/www/html/shell.php', notes: 'uploaded 14:02', category: 'cleanup' })
+    ins('marker', { title: 'Remove user tmpadmin', category: 'cleanup' })
+    const { outDir } = exportBundle('eng', directScope())
+    const rows = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    expect(rows.filter((r) => typeof r.data === 'string' && JSON.parse(r.data).category === 'cleanup')).toHaveLength(2)
+    const withTodos = judge(outDir)
+    expect(withTodos).toEqual(without)
+    if (withTodos.python !== null) expect(withTodos.python).toBe(0)
+  })
+
   it('the python verifier passes a clean bundle and fails a tampered evidence file', () => {
     seedFile('screenshots', 'shot.jpg', 'REAL-IMAGE-BYTES')
     const { outDir } = exportBundle('eng', directScope())
