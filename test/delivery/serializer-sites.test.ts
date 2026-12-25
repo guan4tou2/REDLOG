@@ -17,7 +17,7 @@
 // The labels, defined once. A label is a reading of the call site (what the
 // argument is, where the returned text goes), never of the file name:
 //
-//   delivery   a site in a file under src/core/delivery/. None today. A file
+//   delivery   a site in a file under src/core/delivery/. A file
 //              under that path may only have this label, and no file outside
 //              it may.
 //   exit       the value is an event row, a list of event rows, or content
@@ -326,9 +326,9 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'One line of integrity-log.jsonl per in-place REINDEX: time, quick_check before and after, the indexes (Spec 073 FR-039a).'
   },
-  'src/core/raw-transcripts.ts': {
-    notEvents: 1,
-    why: 'Writes back a line of an AI transcript sidecar file that the delivery policy changed (Spec 080). It is sidecar content, not an event row, and it leaves only in an approved bundle, after `redactForDelivery` masked it and the operator approved those exact bytes.'
+  'src/core/delivery/raw-transcripts.ts': {
+    delivery: 1,
+    why: 'Writes each line of an AI transcript sidecar file again from its masked parsed value (Spec 080). The line is what the agent saw and said, the same content as its agent rows, and it leaves the app in an approved bundle, after `redactForDelivery` masked its values and keys and the operator approved those exact bytes. Review of #271 L1: it was labelled notEvents; outside src/core/delivery/ it would be an exit.'
   },
   'src/core/signing-key-change.ts': {
     notEvents: 1,

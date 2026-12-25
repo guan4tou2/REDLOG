@@ -24,9 +24,9 @@ import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
 import { fileDeliveryMask, fileDeliveryPolicy } from './delivery/file-mask'
-import { prepareRawTranscripts, rawTranscriptSessions } from './raw-transcripts'
+import { prepareRawTranscripts, rawTranscriptSessions } from './delivery/raw-transcripts'
 import { maskDeliveredRow, type DeliverableRow } from './delivery/deliver'
 import { deliveryRedactionPolicy } from './delivery/redact'
 import { loadConfig } from './config'
@@ -175,6 +175,7 @@ function loadRawTranscriptApproval(id: string): { row: Record<string, unknown>; 
   if (!row || row.agent_type !== 'system' || typeof row.data !== 'string' || typeof row.hash !== 'string') throw new Error('raw-transcripts-approval-missing')
   const data = JSON.parse(row.data) as Record<string, unknown>
   if (data.subtype !== RAW_TRANSCRIPT_APPROVAL_SUBTYPE) throw new Error('raw-transcripts-approval-missing')
+  if (fractionalNumberPaths(row.data).length) throw new Error('raw-transcripts-approval-malformed: a number is not an integer')
   const read = readRawTranscriptApproval(data)
   if (typeof read === 'string') throw new Error(`raw-transcripts-approval-malformed: ${read}`)
   if (sha256Hex(chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)) !== row.hash) throw new Error('raw-transcripts-approval-malformed: hash')
@@ -712,11 +713,13 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
      FROM events_logged${loggedBound} ORDER BY created_at ASC, rowid ASC`
   ).iterate(...(snap ? [snap.loggedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   let loggedRowCount = 0
+  /** Logged rows this export leaves out; with the stubs, what closes AI transcripts (Spec 080). */
+  let loggedRowsLeftOut = 0
   // v5: `tiers.loggedDigest` covers the delivered logged rows only, folded the
   // way both verifiers fold the file (FR-042 item 5).
   const deliveredLoggedHash = crypto.createHash('sha256')
   for (const row of loggedIter) {
-    if (!deliveredIds.has(row.id as string)) continue
+    if (!deliveredIds.has(row.id as string)) { loggedRowsLeftOut++; continue }
     const eventId = row.id as string
     if (Object.keys(manualReplacementsOf(eventId)).length > 0) sanitizedRowsWritten++
     const data = masked(eventId, (row.agent_type as string) ?? 'unknown', 'logged', row.timestamp, row.data as string)
@@ -973,7 +976,14 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     // An approval needs a v5 bundle, which is masked: maskConfig is read.
     const policy = fileDeliveryPolicy(maskConfig!, snap!, false, opts.pluginLiterals)
     if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-changed')
-    const sessions = rawTranscriptSessions(projectDir, snap!, deliveredIds)
+    // A transcript may hold any withheld row's content (Spec 080 FR-004): what
+    // this run left out, and what the plan's deliver() counted, both close it.
+    const gate = { withheld: opts.delivery!.summary.withheld }
+    const w = gate.withheld
+    if (stubIds.length + loggedRowsLeftOut + w.operatorExcluded + w.outOfScope + w.unanswered + w.cleared > 0) {
+      throw new Error('raw-transcripts-withheld')
+    }
+    const sessions = rawTranscriptSessions(projectDir, snap!, gate)
     const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(approval.files.map((f) => f.path)))
     if (canonicalStringify(prepared.map((p) => p.file)) !== canonicalStringify(approval.files)) throw new Error('raw-transcripts-changed')
     fs.mkdirSync(path.join(bundleDir, 'agent-transcripts'), { recursive: true })
