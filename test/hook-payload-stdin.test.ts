@@ -62,6 +62,8 @@ redlog-run sh -c 'printf STDIN_OK'
         ...process.env,
         HOME: home,
         PATH: `${binDir}:${process.env.PATH ?? ''}`,
+        // The shim stands in for the prompt-time sender (curl), not the outbox (#25).
+        REDLOG_SENDER: 'off',
         REDLOG_TEST_ARGV: argvFile,
         REDLOG_TEST_BODY: bodyFile
       },

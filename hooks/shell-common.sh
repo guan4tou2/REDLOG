@@ -1131,7 +1131,8 @@ _redlog_outbox_finish() {
 }
 
 # A relayed command's `finish` arguments as one JSON object, in `_redlog_json`:
-# exit status, duration, command id, line and source. The sender hands them to
+# exit status, duration, command id, line, source and, where the adapter
+# knows it, the relay's pid (`$6`). The sender hands them to
 # `finish` with the relay's part file. `$PWD` and the line are the operator's,
 # so escaped; `captured_by` is the adapters' one value.
 _redlog_relay_finish_args() {
@@ -1140,7 +1141,9 @@ _redlog_relay_finish_args() {
   _redlog_json_escape "$4"; line=$_redlog_json
   _redlog_json_escape "$3"; id=$_redlog_json
   _redlog_json_escape "$5"; src=$_redlog_json
-  _redlog_json="{\"exit_code\":$1,\"duration_sec\":${2:-0},\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"command_line\":\"$line\",\"captured_by\":\"auto-relay\",\"source\":\"$src\"}"
+  local pid=""
+  [[ "${6:-}" == [0-9]* && "${6:-}" != *[!0-9]* ]] && pid=",\"relay_pid\":$6"
+  _redlog_json="{\"exit_code\":$1,\"duration_sec\":${2:-0},\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"command_line\":\"$line\",\"captured_by\":\"auto-relay\",\"source\":\"$src\"$pid}"
 }
 
 # Outboxes whose shell has gone and whose sender went with it (killed with the

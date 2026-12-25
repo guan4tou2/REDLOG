@@ -2550,6 +2550,8 @@ def outbox_payload(rec, now_ms):
                 "captured_by": args.get("captured_by", "auto-relay"),
                 "source": args.get("source"),
             })
+            _await_relay(opts["stdout_part"], args.get("relay_pid"), float(opts["drain_timeout"]))
+            opts["drain_timeout"] = "0"
             data.update(finish_event(opts))
             if rec["cause"].strip():
                 data.update(json.loads(_btext(rec["cause"])))
@@ -2569,6 +2571,40 @@ def outbox_payload(rec, now_ms):
     except ValueError:
         pass
     return payload
+
+
+def _await_relay(part, relay_pid, timeout):
+    """Wait, as `finish` would, for a relay's part, but not for one that can
+    no longer come: the directory is gone (a subshell's exit removed it) or the
+    relay that would write it has died. The shell's own `finish` waited out its
+    drain timeout in both cases; here that wait would hold every event behind
+    this one. What is sent is the same: the part, or the drain-timeout body."""
+    deadline = time.time() + timeout
+    pid = None
+    try:
+        pid = int(relay_pid) if relay_pid else None
+    except (TypeError, ValueError):
+        pid = None
+    if pid is None:
+        # The bash adapter leaves the relay's pid beside its part.
+        try:
+            with open(os.path.join(os.path.dirname(part), "pid")) as fh:
+                pid = int(fh.read().strip())
+        except (OSError, ValueError):
+            pid = None
+    while time.time() < deadline:
+        if os.path.exists(part) or not os.path.isdir(os.path.dirname(part)):
+            return
+        if pid is not None:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                # Gone: a part it wrote as it went is there now or never.
+                time.sleep(0.05)
+                return
+            except OSError:
+                pass
+        time.sleep(0.01)
 
 
 def _scope_target(head):

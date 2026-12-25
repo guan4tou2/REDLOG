@@ -638,7 +638,7 @@ _redlog_send_command_end() {
   if [[ -n "$relay_dir" ]]; then
     # A relayed end: the body comes from the relay's part, read by the sender
     # with these arguments; `extra` above is what is sent if it cannot be.
-    _redlog_relay_finish_args "$exit_code" "$duration" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE"
+    _redlog_relay_finish_args "$exit_code" "$duration" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE" "${_REDLOG_RELAY_PID:-}"
     _REDLOG_SEND_RELAY_DIR=$relay_dir _REDLOG_SEND_FINISH=$_redlog_json
   fi
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
