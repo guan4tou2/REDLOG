@@ -15,7 +15,7 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
  *  file either way; this only bounds what is drawn. */
 const SHOWN_CHARS = 20_000
 
-const KNOWN_ERRORS: ReadonlySet<string> = new Set(['raw-transcripts-changed', 'raw-transcripts-need-whole-bundle', 'not-main-window', 'approval-pending'])
+const KNOWN_ERRORS: ReadonlySet<string> = new Set(['raw-transcripts-changed', 'raw-transcripts-need-whole-bundle', 'raw-transcripts-withheld', 'raw-transcripts-not-text', 'not-main-window', 'approval-pending'])
 
 function sessionName(s: RawTranscriptPreviewSession): string {
   return `${s.agentKind ?? '?'} ${s.sessionId ?? s.path.replace(/^agent-transcripts\//, '')}`

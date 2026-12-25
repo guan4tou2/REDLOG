@@ -15,7 +15,8 @@ const PREVIEW: RawTranscriptPreview = {
   sessions: [
     { path: `agent-transcripts/claude-code-${SESSION}.jsonl`, sessionId: SESSION, agentKind: 'claude-code', status: 'available', withheldRows: 0, sourceBytes: 90,
       bytes: 80, sha256: 'a'.repeat(64), lines: 2, changedLines: 1, replacements: { denylist: 1 }, content: '{"message":"[REDACTED:denylist]"}\n{"message":"ok"}\n' },
-    { path: 'agent-transcripts/codex-other.jsonl', sessionId: 'other', agentKind: 'codex', status: 'withheld-rows', withheldRows: 2, sourceBytes: 40 }
+    { path: 'agent-transcripts/codex-other.jsonl', sessionId: 'other', agentKind: 'codex', status: 'withheld-rows', withheldRows: 2, sourceBytes: 40 },
+    { path: 'agent-transcripts/codex-bin.jsonl', sessionId: 'bin', agentKind: 'codex', status: 'not-text', withheldRows: 0, sourceBytes: 4 }
   ]
 }
 
@@ -54,14 +55,16 @@ describe('the export dialog\'s AI transcripts (Spec 080)', () => {
     expect(screen.getByRole('status').textContent).toContain('Loading AI transcripts')
     answer(PREVIEW)
     const rows = await screen.findAllByTestId('export-transcript-session')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(3)
     const first = within(rows[0]).getByRole('checkbox')
     expect((first as HTMLInputElement).checked).toBe(false)
     expect((first as HTMLButtonElement).disabled).toBe(false)
     expect(rows[0].textContent).toContain('2 line(s), 1 changed by masking, 80 bytes')
     expect(rows[0].textContent).toContain('Masking replaced denylist 1')
     expect((within(rows[1]).getByRole('checkbox') as HTMLButtonElement).disabled).toBe(true)
-    expect(rows[1].textContent).toContain('2 event(s) of this session are left out of this export')
+    expect(rows[1].textContent).toContain('This export leaves 2 event(s) out, so no AI transcript can go with it')
+    expect((within(rows[2]).getByRole('checkbox') as HTMLButtonElement).disabled).toBe(true)
+    expect(rows[2].textContent).toContain('Not UTF-8 text')
     expect((screen.getByTestId('export-transcripts-approve') as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -86,7 +89,7 @@ describe('the export dialog\'s AI transcripts (Spec 080)', () => {
     const error = await screen.findByTestId('export-transcripts-error')
     expect(error.textContent).toContain('AI transcripts could not be loaded.')
     fireEvent.click(within(error).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findAllByTestId('export-transcript-session')).toHaveLength(2)
+    expect(await screen.findAllByTestId('export-transcript-session')).toHaveLength(3)
   })
 
   it('asks main with the previewed digest only, and moves focus to Withdraw once main approved', async () => {
@@ -121,6 +124,10 @@ describe('the export dialog\'s AI transcripts (Spec 080)', () => {
     api.approveRawTranscripts.mockImplementationOnce(async () => ({ ok: false, error: 'raw-transcripts-changed' }))
     fireEvent.click(screen.getByTestId('export-transcripts-approve'))
     expect((await screen.findByTestId('export-transcripts-approve-error')).textContent).toContain('A transcript changed after this preview.')
+    api.approveRawTranscripts.mockImplementationOnce(async () => ({ ok: false, error: 'raw-transcripts-withheld' }))
+    fireEvent.click(screen.getByTestId('export-transcripts-approve'))
+    await waitFor(() => expect(screen.getByTestId('export-transcripts-approve-error').textContent).toContain('This export leaves events out'))
+    expect(screen.getByTestId('export-transcripts-approve-error').textContent).not.toContain('Load again')
   })
 
   it('withdraws an approval when the dialog closes without exporting', async () => {

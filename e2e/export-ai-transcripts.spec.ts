@@ -71,6 +71,11 @@ test.describe.serial('AI transcripts in a bundle by approval', () => {
     session = String((await rows()).find(e => e.data.subtype === 'transcript_snapshot')!.data.session_id)
   })
 
+  // A failed assertion followed by a close that does not return reads as a
+  // bare timeout (CLAUDE.md, e2e); print the assertion first.
+  test.afterEach(async ({}, info) => {
+    if (info.status !== info.expectedStatus) console.log(`[DBG] ${(info.error?.message ?? '').split('\n').slice(0, 5).join(' | ')}`)
+  })
   test.afterAll(async () => { if (app) await app.close() })
 
   test('is closed by default; a cancelled confirmation approves nothing', async () => {

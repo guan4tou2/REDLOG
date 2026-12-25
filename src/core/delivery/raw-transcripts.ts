@@ -277,6 +277,26 @@ export function planGate(plan: Pick<ApprovablePlan, 'delivery'>): TranscriptGate
  *  the ones the operator read. Only the operator's IPC handler calls this
  *  (`main/ipc/data-export.ts`); no API route, plugin or spool can write the row
  *  (external-event-policy.ts refuses every `system` row but the heartbeat). */
+/** The prepared files of `approved`, each with the digest the operator saw,
+ *  or why not: `raw-transcripts-withheld` while the plan withholds a row,
+ *  `raw-transcripts-not-text`, else `raw-transcripts-changed` for a file that
+ *  is gone or gives other bytes. */
+export function prepareApproved(projectDir: string, plan: ApprovablePlan, policy: DeliveryRedactionPolicy,
+  approved: ReadonlyArray<{ path: string; sha256: string }>): PreparedRawTranscript[] {
+  if (approved.length === 0) throw new Error('invalid-request')
+  const wanted = new Map(approved.map((a) => [a.path, a.sha256]))
+  if (wanted.size !== approved.length) throw new Error('invalid-request')
+  const sessions = rawTranscriptSessions(projectDir, plan.snapshot, planGate(plan))
+  const status = new Map(sessions.map((s) => [s.path, s.status]))
+  for (const p of wanted.keys()) {
+    if (status.get(p) === 'withheld-rows') throw new Error('raw-transcripts-withheld')
+    if (status.get(p) === 'not-text') throw new Error('raw-transcripts-not-text')
+  }
+  const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(wanted.keys()))
+  if (prepared.length !== wanted.size || prepared.some((p) => wanted.get(p.path) !== p.file.sha256)) throw new Error('raw-transcripts-changed')
+  return prepared
+}
+
 export function writeRawTranscriptApproval(input: {
   projectDir: string
   plan: ApprovablePlan
@@ -284,12 +304,7 @@ export function writeRawTranscriptApproval(input: {
   approved: ReadonlyArray<{ path: string; sha256: string }>
   who: { engagementId: string; operatorId: string }
 }): { eventId: string; approval: RawTranscriptApproval } {
-  if (input.approved.length === 0) throw new Error('invalid-request')
-  const wanted = new Map(input.approved.map((a) => [a.path, a.sha256]))
-  if (wanted.size !== input.approved.length) throw new Error('invalid-request')
-  const sessions = rawTranscriptSessions(input.projectDir, input.plan.snapshot, planGate(input.plan))
-  const prepared = prepareRawTranscripts(input.projectDir, sessions, input.policy, new Set(wanted.keys()))
-  if (prepared.length !== wanted.size || prepared.some((p) => wanted.get(p.path) !== p.file.sha256)) throw new Error('raw-transcripts-changed')
+  const prepared = prepareApproved(input.projectDir, input.plan, input.policy, input.approved)
   const approval: RawTranscriptApproval = {
     exportId: crypto.randomUUID(), planId: input.plan.id, planFingerprint: input.plan.fingerprint,
     policyVersion: input.policy.policyVersion, files: prepared.map((p) => p.file)

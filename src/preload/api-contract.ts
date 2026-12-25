@@ -154,7 +154,7 @@ export interface RawTranscriptPreviewSession {
   path: string
   sessionId: string | null
   agentKind: string | null
-  status: 'available' | 'withheld-rows' | 'changed' | 'missing'
+  status: 'available' | 'withheld-rows' | 'changed' | 'missing' | 'not-text'
   withheldRows: number
   sourceBytes: number
   bytes?: number
