@@ -161,6 +161,7 @@
   "system:process_monitor_ps_unavailable": "System event: process_monitor_ps_unavailable",
   "system:process_monitor_saturated": "System event: process_monitor_saturated",
   "system:producer_heartbeat": "System event: producer_heartbeat",
+  "system:raw_transcripts_approved": "System event: raw_transcripts_approved",
   "system:recording_paused": "⏸ Recording paused",
   "system:recording_resumed": "⏺ Recording resumed",
   "system:redacted": "System event: redacted",
