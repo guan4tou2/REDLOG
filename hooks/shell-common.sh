@@ -932,6 +932,7 @@ _redlog_outbox_spawn() {
   [[ "${REDLOG_SENDER:-}" == off ]] && return 1
   local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" base
   [[ -d "$dir" ]] || return 1
+  [[ -z "${_REDLOG_OUTBOX_BASE:-}" ]] && _redlog_outbox_adopt && return 0
   if [[ -z "${_REDLOG_OUTBOX_BASE:-}" ]]; then
     [[ -d "$dir/outbox" ]] || mkdir -m 700 -p "$dir/outbox" 2>/dev/null || return 1
     base="$dir/outbox/$$.${RANDOM}${RANDOM}"
@@ -945,6 +946,35 @@ _redlog_outbox_spawn() {
     echo $!
   )
   [[ -n "$_REDLOG_SENDER_PID" ]]
+}
+
+# `exec zsh` and the like: the same process, a new shell, and the old shell's
+# events still in its outbox. A second outbox with its own sender would race
+# the first, and the new shell's `command_boundary` for the replaced line could
+# reach RedLog before that line's `command_start`. So a shell whose process
+# wrote an outbox before it carries on writing that one, behind what is there,
+# and keeps its sender. Told apart by the pid in the name: a child shell
+# inherits the same variables and is a different process.
+_redlog_outbox_adopt() {
+  local base=${_REDLOG_OUTBOX_XBASE:-} pid=${_REDLOG_OUTBOX_XPID:-} seq=${_REDLOG_OUTBOX_XSEQ:-0} gen=${_REDLOG_OUTBOX_XGEN:-0}
+  [[ -n "$base" && -n "$pid" ]] || return 1
+  local name=${base##*/}
+  [[ "${name%%.*}" == "$$" && -s "$base.status" ]] || return 1
+  [[ "$seq" == [0-9]* && "$seq" != *[!0-9]* && "$gen" == [0-9]* && "$gen" != *[!0-9]* ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  # A segment of its own: the sender reads the old one to its end first.
+  local next="$base.$(( gen + 1 )).log"
+  ( umask 077; : >>"$next" ) 2>/dev/null || return 1
+  _REDLOG_OUTBOX_BASE=$base _REDLOG_SENDER_PID=$pid
+  _REDLOG_OUTBOX_SEQ=$seq _REDLOG_OUTBOX_ACKED=0 _REDLOG_OUTBOX_GEN=$(( gen + 1 )) _REDLOG_OUTBOX_BYTES=0
+  # What the old shell already said, it does not say again.
+  local line="" s g o ok drop reason sseq target
+  { IFS= read -r line <"$base.status"; } 2>/dev/null
+  if [[ -n "$line" ]] && read -r s g o ok drop reason sseq target <<<"$line" \
+     && [[ "$ok$drop$sseq" != *[!0-9]* ]]; then
+    _REDLOG_OUTBOX_OK_SEEN=$ok _REDLOG_OUTBOX_DROP_SEEN=$drop _REDLOG_OUTBOX_SCOPE_SEEN=$sseq
+  fi
+  return 0
 }
 
 # Microseconds since the epoch, in `_redlog_us`, from EPOCHREALTIME (six
@@ -970,6 +1000,10 @@ _redlog_outbox_await() {
   done
   _REDLOG_OUTBOX=$base
   _REDLOG_OUTBOX_FILE="$base.$_REDLOG_OUTBOX_GEN.log"
+  # For a shell this process becomes with `exec` (`_redlog_outbox_adopt`).
+  # Exported, so assigning them later updates what it inherits for free.
+  export _REDLOG_OUTBOX_XBASE=$base _REDLOG_OUTBOX_XPID=$_REDLOG_SENDER_PID
+  export _REDLOG_OUTBOX_XSEQ=$_REDLOG_OUTBOX_SEQ _REDLOG_OUTBOX_XGEN=$_REDLOG_OUTBOX_GEN
   if [[ -z "${EPOCHREALTIME:-}" && -z "$_REDLOG_OUTBOX_EPOCH0" ]]; then
     # bash 3.2: the second this shell started, so SECONDS gives the second of
     # each event without a `date` (see `outbox_payload`).
@@ -1031,7 +1065,7 @@ _redlog_outbox_put() {
 $f1$f2$f3$f4$f5$f6$f7$f8$f9$f10$f11$f12$f13$f14$f15$f16$f17
 "
   { printf '%s' "$frame" >>"$_REDLOG_OUTBOX_FILE"; } 2>/dev/null || return 1
-  _REDLOG_OUTBOX_SEQ=$seq
+  _REDLOG_OUTBOX_SEQ=$seq _REDLOG_OUTBOX_XSEQ=$seq
   [[ "$1" == command_start ]] && _REDLOG_OUTBOX_START_SEQ=$seq
   [[ -n "$_REDLOG_SEND_RELAY_DIR" ]] && _REDLOG_RELAY_HANDED=1
   # Tests that compare this path with the prompt-time one event for event
@@ -1048,6 +1082,7 @@ $f1$f2$f3$f4$f5$f6$f7$f8$f9$f10$f11$f12$f13$f14$f15$f16$f17
     local next="$_REDLOG_OUTBOX.$(( _REDLOG_OUTBOX_GEN + 1 )).log"
     if { : >>"$next"; } 2>/dev/null; then
       _REDLOG_OUTBOX_GEN=$(( _REDLOG_OUTBOX_GEN + 1 ))
+      _REDLOG_OUTBOX_XGEN=$_REDLOG_OUTBOX_GEN
       _REDLOG_OUTBOX_FILE=$next
       _REDLOG_OUTBOX_BYTES=0
     fi
@@ -1127,6 +1162,28 @@ _redlog_outbox_finish() {
   [[ -n "$_REDLOG_OUTBOX" ]] || return 0
   _redlog_outbox_ready || return 0
   _redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 200
+  return 0
+}
+
+# Until the relay has written its part, `$1/stdout.json`: what `finish` waited
+# for on the prompt, without starting it. The relay writes the part once it has
+# copied the command's last bytes to the terminal, so the prompt is not drawn
+# ahead of them. A few hundred checks first, which is where it nearly always
+# is; then 10 ms at a time, up to the drain timeout of 5 s, and not at all for
+# a relay (`$2`, its pid) that has died or a directory that has gone.
+_redlog_relay_await_part() {
+  local part="$1/stdout.json" i=0
+  while (( i++ < 300 )); do
+    [[ -e "$part" || ! -d "$1" ]] && return 0
+  done
+  i=0
+  while (( i++ < 500 )); do
+    [[ -e "$part" || ! -d "$1" ]] && return 0
+    [[ -n "${2:-}" ]] && ! kill -0 "$2" 2>/dev/null && return 0
+    if [[ -n "${ZSH_VERSION:-}" ]] && (( $+builtins[zselect] )); then zselect -t 1
+    else sleep 0.01 2>/dev/null || return 0
+    fi
+  done
   return 0
 }
 

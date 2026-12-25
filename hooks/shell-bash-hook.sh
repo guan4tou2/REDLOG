@@ -1004,8 +1004,12 @@ _redlog_prompt_command() {
     : >"$_REDLOG_RELAY_DIR/closed"
     _redlog_pagers_restore
     if [[ -n "$_REDLOG_LAST_CMD" ]] && _redlog_outbox_ready; then
-      # The sender waits for the part, builds the body and removes the
-      # directory: none of it on the prompt (#25).
+      # The sender builds the body from the part and removes the directory:
+      # none of it on the prompt (#25). The wait for the part stays: see the
+      # zsh adapter's precmd.
+      local _redlog_text relay_pid=""
+      _redlog_read_text "$_REDLOG_RELAY_DIR/pid" && relay_pid=$_redlog_text
+      _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "$relay_pid"
       relay_dir=$_REDLOG_RELAY_DIR
     else
       local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))

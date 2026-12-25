@@ -80,7 +80,7 @@ const SESSION = [
 // "$RCF.reply" as the body when there is one), 22 a 503, anything else no
 // answer at all, the connection dropped, which is what a refused curl (7) is
 // to the sender.
-const FAKE_SERVER = `import http.server, os, socket, sys
+const FAKE_SERVER = `import http.server, os, socket, socketserver, sys
 cap, rcf, portfile = sys.argv[1:4]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -113,7 +113,13 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.close_connection = True
             self.connection.shutdown(socket.SHUT_RDWR)
-server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+class Server(http.server.ThreadingHTTPServer):
+    # HTTPServer.server_bind asks DNS for the host's full name, which took
+    # tens of seconds on CI's macOS runners.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = '127.0.0.1', self.server_address[1]
+server = Server(('127.0.0.1', 0), H)
 open(portfile + '.part', 'w').write(str(server.server_address[1]))
 os.replace(portfile + '.part', portfile)
 server.serve_forever()

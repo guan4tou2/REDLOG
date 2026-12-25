@@ -15,7 +15,7 @@ const describeShell = target ? describe : describe.skip
 // A listener that stands in for RedLog: each POST body is one line of
 // $work/posts.jsonl, in the order received. With "$work/down" present it
 // drops the connection unanswered instead.
-const SERVER = `import http.server, os, socket, sys
+const SERVER = `import http.server, os, socket, socketserver, sys
 work = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -33,7 +33,13 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', '2')
         self.end_headers()
         self.wfile.write(b'{}')
-server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+class Server(http.server.ThreadingHTTPServer):
+    # HTTPServer.server_bind asks DNS for the host's full name, which took
+    # tens of seconds on CI's macOS runners.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = '127.0.0.1', self.server_address[1]
+server = Server(('127.0.0.1', 0), H)
 open(os.path.join(work, 'port.part'), 'w').write(str(server.server_address[1]))
 os.replace(os.path.join(work, 'port.part'), os.path.join(work, 'port'))
 server.serve_forever()

@@ -573,8 +573,12 @@ _redlog_precmd() {
       # either PTY must not close a master while the command can still write.
       : >"$_REDLOG_RELAY_DIR/closed"
       if _redlog_outbox_ready; then
-        # The sender waits for the part, builds the body and removes the
-        # directory: none of it on the prompt (#25).
+        # The sender builds the body from the part and removes the
+        # directory: none of it on the prompt (#25). The wait for the part
+        # stays here: the relay writes it once it has copied the command's
+        # last bytes to the terminal, and a prompt drawn before that comes
+        # before the command's own output.
+        _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "${_REDLOG_RELAY_PID:-}"
         relay_dir=$_REDLOG_RELAY_DIR
       else
         # O2: the body is read only after the component that owns the bytes
