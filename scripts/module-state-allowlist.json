@@ -758,9 +758,13 @@
       "class": "project-legacy",
       "reason": "Compiled rules of the open project."
     },
+    "src/core/redaction.ts#leftOutAllow": {
+      "class": "app",
+      "reason": "Log-once set."
+    },
     "src/core/redaction.ts#stoppedPluginRegexes": {
       "class": "project-legacy",
-      "reason": "Plugin regexes retired for the open project."
+      "reason": "Denylist and allowlist regexes retired for the open project."
     },
     "src/core/scope-evaluator.ts#TWO_LABEL_ETLDS": {
       "class": "constant",

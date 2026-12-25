@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backtracksWithoutEnd, maskWordProblem, parseMaskWords, MASK_TEST_MAX_CHARS } from '../src/core/mask-word-rules'
 import { testMaskWords } from '../src/core/mask-words'
 import { DenyPatternTimeout, deliveryRedactionPolicy, redactForDelivery } from '../src/core/delivery/redact'
@@ -62,7 +62,7 @@ const POISON = 'a'.repeat(40) + 'b'
 
 describe('a pattern that backtracks without end', () => {
   afterEach(async () => {
-    configureRedaction({ denylist: [] })
+    configureRedaction({ denylist: [], allowlist: [] })
     await _shutdownBoundedRegex()
   })
 
@@ -107,5 +107,38 @@ describe('a pattern that backtracks without end', () => {
     const policy = deliveryRedactionPolicy({ denylist: ['/^CORP_[A-Z]{12}$/'], lootValues: [] })
     const out = redactForDelivery({ agentType: 'shell', data: { subtype: 'command_end', stdout: 'use CORP_ABCDEFGHIJKL and xCORP_ABCDEFGHIJKL' } }, policy)
     expect(out.data.stdout).toBe('use [REDACTED:denylist] and xCORP_ABCDEFGHIJKL')
+  })
+
+  it('in the allowlist is left out, so what it would let through stays masked', () => {
+    configureRedaction({ denylist: ['aaaa'], allowlist: ['/(a+)+$/'] })
+    const t0 = Date.now()
+    const spans = redact(POISON).redacted.map((r) => POISON.slice(r.start, r.end))
+    expect(Date.now() - t0, 'not run at all').toBeLessThan(1000)
+    expect(spans).toEqual([POISON])
+  })
+
+  it('in the allowlist that passes the shape check is stopped by the time bound and fails toward masking', () => {
+    // Quadratic-per-start and cubic overall: no nested repeat, so the shape
+    // check lets it through, and on a long run it still overruns.
+    const slow = '/^a*a*a*a*a*a*c$/'
+    expect(backtracksWithoutEnd(slow.slice(1, -1))).toBe(false)
+    const run = 'a'.repeat(3000) + 'b'
+    configureRedaction({ denylist: ['aaaa', 'CORP_'], allowlist: [slow, '/^CORP_OK/'] })
+    const text = `${run} CORP_OK_ABCDEFGHIJ CORP_NO_ABCDEFGHIJ`
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t0 = Date.now()
+    const spans = redact(text).redacted.map((r) => text.slice(r.start, r.end))
+    expect(Date.now() - t0, 'bounded').toBeLessThan(5000)
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('[redaction] an allowlist pattern exceeded 250 ms and was stopped')
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('a*a*')
+    warn.mockRestore()
+    // The stopped pattern lets nothing through; the other one still does.
+    expect(spans).toEqual([run, 'CORP_NO_ABCDEFGHIJ'])
+  }, 60_000)
+
+  it('in the allowlist is tested on each token alone, anchors included', () => {
+    configureRedaction({ denylist: ['CORP_'], allowlist: ['/^CORP_OK/'] })
+    const text = 'CORP_OK_ABCDEFGHIJ xCORP_OK_ABCDEFGHIJ'
+    expect(redact(text).redacted.map((r) => text.slice(r.start, r.end))).toEqual(['xCORP_OK_ABCDEFGHIJ'])
   })
 })

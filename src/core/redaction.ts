@@ -1,4 +1,5 @@
 import { runBoundedRules, PLUGIN_RULES_BUDGET_MS } from './bounded-regex'
+import { backtracksWithoutEnd } from './mask-word-rules'
 
 export interface RedactionRules {
   allowlist: string[]
@@ -122,14 +123,19 @@ function compileList(patterns: string[], boundedEntries?: ReadonlySet<string>): 
  *  so a corrected rule gets a fresh start. */
 const stoppedPluginRegexes = new Set<string>()
 
-/** Indexes of the tokens a plugin denylist regex matches. Every such regex runs
- *  in one bounded worker trip over all the tokens (each tested alone, as the
- *  inline path did); one that overruns is stopped and the rest run again. */
-function pluginDenyHits(compiled: CompiledPattern[], tokens: string[]): Set<number> {
+/** Indexes of the tokens the bounded regexes of one list match. Every such
+ *  regex runs in one bounded worker trip over all the tokens (each tested
+ *  alone, as the inline path did); one that overruns is stopped, reports no
+ *  match, and the rest run again. For the allowlist that is the safe side: a
+ *  stopped allowlist pattern lets nothing through, so its tokens stay masked. */
+function boundedHits(compiled: CompiledPattern[], tokens: string[], list: 'denylist' | 'allowlist'): Set<number> {
   const hits = new Set<number>()
   if (tokens.length === 0) return hits
+  // One set for both lists; an allowlist entry is kept under its own key, as
+  // the same text in both lists is two rules.
+  const key = (raw: string): string => (list === 'denylist' ? raw : `allowlist:${raw}`)
   const live = compiled
-    .filter((c) => c.bounded && c.re && !stoppedPluginRegexes.has(c.raw))
+    .filter((c) => c.bounded && c.re && !stoppedPluginRegexes.has(key(c.raw)))
     .map((c) => ({ c, stopped: undefined as 'time_limit' | undefined }))
   if (live.length === 0) return hits
   const results = runBoundedRules(
@@ -137,12 +143,29 @@ function pluginDenyHits(compiled: CompiledPattern[], tokens: string[]): Set<numb
     ({ c }) => ({ source: c.re!.source, flags: c.re!.flags, group: 0, each: true }),
     tokens.join('\n'),
     ({ c }) => {
-      stoppedPluginRegexes.add(c.raw)
-      console.warn(`[redaction] a denylist pattern exceeded ${PLUGIN_RULES_BUDGET_MS} ms and was stopped`)
+      stoppedPluginRegexes.add(key(c.raw))
+      // Never the pattern itself: an entry can be the secret.
+      console.warn(`[redaction] ${list === 'denylist' ? 'a denylist' : 'an allowlist'} pattern exceeded ${PLUGIN_RULES_BUDGET_MS} ms and was stopped`)
     }
   )
   for (const [, found] of results) for (const m of found) hits.add(m.index)
   return hits
+}
+
+/** The allowlist's patterns, less the ones that backtrack without end. Such a
+ *  pattern is not run at all: an allowlist entry only lets text through, so
+ *  leaving it out masks more, never less. */
+const leftOutAllow = new Set<string>()
+function allowlistPatterns(allowlist: readonly string[]): string[] {
+  return allowlist.filter((e) => {
+    if (!(e.length > 2 && e.startsWith('/') && e.endsWith('/'))) return true
+    if (!backtracksWithoutEnd(e.slice(1, -1))) return true
+    if (!leftOutAllow.has(e)) {
+      leftOutAllow.add(e)
+      console.warn('[redaction] an allowlist pattern that backtracks without end was left out')
+    }
+    return false
+  })
 }
 
 function ensureCache(): CachedRules {
@@ -157,7 +180,7 @@ function ensureCache(): CachedRules {
   cachedRules = {
     rules,
     denyCompiled: compileList(rules.denylist, boundedRegexEntries(rules.denylist)),
-    allowCompiled: compileList(rules.allowlist)
+    allowCompiled: compileList(allowlistPatterns(rules.allowlist), boundedRegexEntries(rules.allowlist))
   }
   return cachedRules
 }
@@ -195,7 +218,7 @@ const TOKEN_RE = /[A-Za-z0-9_\-\.\/+=]{16,}/g
 
 function matchesCompiled(compiled: CompiledPattern[], token: string): boolean {
   for (const c of compiled) {
-    if (c.bounded) continue // plugin regexes run in the worker: pluginDenyHits
+    if (c.bounded) continue // regexes run in the worker: boundedHits
     if (c.re) { if (c.re.test(token)) return true }
     else if (c.literal !== null && token.includes(c.literal)) return true
   }
@@ -227,13 +250,15 @@ export function scanWrite(text: string, rules: RedactionRules = effectiveRules()
   const cache = ensureCache()
   const useCached = rules === cache.rules
   const denyCompiled = useCached ? cache.denyCompiled : compileList(rules.denylist, boundedRegexEntries(rules.denylist))
-  const allowCompiled = useCached ? cache.allowCompiled : compileList(rules.allowlist)
+  const allowCompiled = useCached ? cache.allowCompiled : compileList(allowlistPatterns(rules.allowlist), boundedRegexEntries(rules.allowlist))
   const found: Array<{ token: string; offset: number }> = []
   while ((m = re.exec(text)) !== null) found.push({ token: m[0], offset: m.index })
-  const pluginHits = pluginDenyHits(denyCompiled, found.map((f) => f.token))
+  const tokens = found.map((f) => f.token)
+  const allowHits = boundedHits(allowCompiled, tokens, 'allowlist')
+  const pluginHits = boundedHits(denyCompiled, tokens, 'denylist')
   for (let i = 0; i < found.length; i++) {
     const { token, offset } = found[i]
-    if (matchesCompiled(allowCompiled, token)) continue
+    if (matchesCompiled(allowCompiled, token) || allowHits.has(i)) continue
     if (matchesCompiled(denyCompiled, token) || pluginHits.has(i)) {
       redacted.push({ pattern: 'denylist', hint: `${token.length} chars`, start: offset, end: offset + token.length })
       continue

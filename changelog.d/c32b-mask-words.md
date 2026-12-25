@@ -18,3 +18,8 @@
   stopped), and an export runs them there too (2 s per field). An export whose
   pattern runs out of time stops with an error that names the pattern by
   number, not by value, instead of writing the field unmasked.
+- **Allowlist patterns are bounded too, and fail toward masking.** A
+  `/pattern/` in `redaction.allowlist` runs in the same bounded worker at
+  capture. One that runs out of time is stopped and lets nothing through, so
+  its tokens stay masked. One that backtracks without end by its shape is left
+  out when the rules are loaded, with a log line that does not name it.
