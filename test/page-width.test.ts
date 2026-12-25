@@ -42,6 +42,7 @@ const ALLOWED: Allowed[] = [
   { file: C + 'ScreenshotsView.tsx', snippet: 'max-w-[90vw] max-h-[78vh]', kind: 'image' },
   { file: C + 'SourceSessionPicker.tsx', snippet: 'w-[28rem] max-w-[90vw]', kind: 'dialog' },
   { file: C + 'TargetView.tsx', snippet: 'flex-1 max-w-md rounded border', kind: 'control' },
+  { file: C + 'TranscriptView.tsx', snippet: 'max-w-[16rem] truncate rounded border', kind: 'control' },
   { file: C + 'TerminalView.tsx', snippet: 'truncate max-w-[100px]', kind: 'control' },
   { file: C + 'timeline/TimelineEmptyStates.tsx', snippet: 'timeline-load-failed', kind: 'state' },
   { file: C + 'ShortcutsHelpModal.tsx', snippet: 'w-[560px] max-w-[92vw]', kind: 'dialog' },
