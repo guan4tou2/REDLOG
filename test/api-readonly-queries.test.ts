@@ -1,5 +1,5 @@
 // C4.1: the read-only routes `redlog-cli` pages through (`target`, `loot`,
-// `http`, `deconflict`). Every one is a new exit or a new page of one, so each
+// `http`). Every one is a new exit or a new page of one, so each
 // case checks the same three things: what the delivery withholds stays out, a
 // value the delivery mask replaces never leaves raw, and a page says whether it
 // is the whole answer (Constitution IV). A refused request is a 400, never an
@@ -35,7 +35,6 @@ const marks = await import('../src/core/delivery/marks')
 const ops = await import('../src/core/db/operators')
 const { ingest } = await import('../src/core/ingest')
 const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
-const { deconflictRows, deconflictCsv, DECONFLICT_COLUMNS } = await import('../src/core/deconflict')
 
 let dir = ''
 let token = ''
@@ -102,7 +101,7 @@ describe('GET /api/events pages with a cursor', () => {
 })
 
 describe('GET /api/http/flows (new exit)', () => {
-  it('pages whole flows through deliver(): masked, withheld flows left out, a cursor for the rest', async () => {
+  it('answers flows through deliver(): masked, withheld flows left out, a cursor for the rest', async () => {
     const target = 'web.roq.test'
     const flow = (id: string, url: string, at: number): string[] => [
       put('scanner', { subtype: 'http_request_start', flow_id: id, method: 'GET', url, host: target, port: 443 }, target, at),
@@ -124,11 +123,19 @@ describe('GET /api/http/flows (new exit)', () => {
     const masked = body.events.find((e: { data: { flow_id: string; subtype: string } }) => e.data.flow_id === 'roq-flow-a' && e.data.subtype === 'http_request_start')
     expect(masked.data.url).toContain('[REDACTED:')
 
+    // `limit` bounds the rows read; a page says whether more rows follow, and
+    // following the cursors reads every delivered flow once.
     const page = (await call('GET', `/api/http/flows?target_id=${target}&limit=1`)).json()
-    expect(page.flowCount).toBe(1)
+    expect(page.scanned).toBe(1)
     expect(page.hasMore).toBe(true)
-    const next = (await call('GET', `/api/http/flows?target_id=${target}&limit=1&cursor=${encodeURIComponent(page.nextCursor)}`)).json()
-    expect(next.events.every((e: { data: { flow_id: string } }) => e.data.flow_id === 'roq-flow-b')).toBe(true)
+    const seen: string[] = []
+    let cursor: string | null = null
+    do {
+      const next = (await call('GET', `/api/http/flows?target_id=${target}&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)).json()
+      seen.push(...next.events.map((e: { id: string }) => e.id))
+      cursor = next.nextCursor
+    } while (cursor)
+    expect(seen.sort()).toEqual(body.events.map((e: { id: string }) => e.id).sort())
   })
 
   it('filters by method, status and host, and refuses what it cannot read instead of answering empty', async () => {
@@ -137,109 +144,13 @@ describe('GET /api/http/flows (new exit)', () => {
     expect(ok.events.length).toBeGreaterThan(0)
     const none = (await call('GET', `/api/http/flows?target_id=${target}&method=POST`)).json()
     expect(none).toMatchObject({ count: 0, events: [], hasMore: false })
+    // The filters read the delivered rows: a masked value cannot be found by filtering on it.
+    const oracle = (await call('GET', `/api/http/flows?target_id=${target}&q=${CANARY}`)).json()
+    expect(oracle).toMatchObject({ count: 0, events: [] })
     for (const bad of ['cursor=nope', 'status=abc', 'limit=0', 'target=x', 'since=yesterday']) {
       const res = await call('GET', `/api/http/flows?${bad}`)
       expect(res.status, bad).toBe(400)
       expect(typeof res.json().error, bad).toBe('string')
     }
-  })
-})
-
-describe('GET /api/deconflict (new exit)', () => {
-  const target = '10.9.8.7'
-  let shown: { command: string; tool: string; flow: string }
-
-  it('answers one masked row per action on the target, newest first, with UTC time and the operator name', async () => {
-    const cmd = put('shell', { subtype: 'command_start', command: `curl -u admin:x 'http://${target}/?password=${CANARY}'`, command_id: 'roq-c1', shell: 'zsh' }, target, T0 + 1000)
-    put('shell', { subtype: 'command_end', command: 'curl', command_id: 'roq-c1', exit_code: 0, stdout: 'ok', stderr: '' }, target, T0 + 1500)
-    const tool = put('agent', { subtype: 'tool_call', agent: 'claude-code', session_id: 's-1', tool_name: 'Bash', tool_use_id: 'tu-1', tool_input: { command: `nmap -sV ${target}` } }, target, T0 + 2000)
-    put('agent', { subtype: 'tool_result', agent: 'claude-code', session_id: 's-1', tool_name: 'Bash', tool_use_id: 'tu-1', output_preview: 'open' }, target, T0 + 2500)
-    const flow = put('scanner', { subtype: 'http_request_start', flow_id: 'roq-d1', method: 'POST', url: `http://${target}/login`, host: target, port: 80 }, target, T0 + 3000)
-    put('scanner', { subtype: 'http_response', flow_id: 'roq-d1', url: `http://${target}/login`, host: target, status: 302 }, target, T0 + 3100)
-    const gone = put('shell', { subtype: 'command_start', command: `ping ${target}`, command_id: 'roq-c2', shell: 'zsh' }, target, T0 + 4000)
-    withhold(gone)
-    shown = { command: cmd, tool, flow }
-
-    const res = await call('GET', `/api/deconflict?target_id=${target}`)
-    expect(res.status).toBe(200)
-    expect(res.raw).not.toContain(CANARY)
-    const body = res.json()
-    expect(body.rows.map((r: { eventId: string }) => r.eventId)).toEqual([flow, tool, cmd])
-    expect(body.excluded).toBe(1)
-    expect(body.hasMore).toBe(false)
-    expect(body.delivery).toBeDefined()
-    const [http, agent, shell] = body.rows
-    expect(http).toMatchObject({ timeUtc: new Date(T0 + 3000).toISOString(), operator: 'Primary', target, url: `http://${target}/login`, command: `POST http://${target}/login` })
-    expect(agent).toMatchObject({ tool: 'Bash', command: `nmap -sV ${target}`, operator: 'Primary' })
-    expect(shell.tool).toBe('curl')
-    expect(shell.command).toContain('[REDACTED:')
-  })
-
-  it('takes a time range and pages with a cursor', async () => {
-    const ranged = (await call('GET', `/api/deconflict?target_id=${target}&since=${T0 + 1800}&before=${T0 + 3500}`)).json()
-    expect(ranged.rows.map((r: { eventId: string }) => r.eventId)).toEqual([shown.flow, shown.tool])
-    const first = (await call('GET', `/api/deconflict?target_id=${target}&limit=2`)).json()
-    expect(first.hasMore).toBe(true)
-    const seen: string[] = first.rows.map((r: { eventId: string }) => r.eventId)
-    let cursor = first.nextCursor
-    while (cursor) {
-      const page = (await call('GET', `/api/deconflict?target_id=${target}&limit=2&cursor=${encodeURIComponent(cursor)}`)).json()
-      seen.push(...page.rows.map((r: { eventId: string }) => r.eventId))
-      cursor = page.nextCursor
-    }
-    expect(seen).toEqual([shown.flow, shown.tool, shown.command])
-  })
-
-  it('answers the same table as CSV, masked, with the page state in headers', async () => {
-    const res = await call('GET', `/api/deconflict?target_id=${target}&format=csv`)
-    expect(res.status).toBe(200)
-    expect(res.raw).not.toContain(CANARY)
-    const lines = res.raw.split('\r\n')
-    expect(lines[0]).toBe(DECONFLICT_COLUMNS.join(','))
-    expect(lines.slice(1).map((l) => l.split(',').at(-1))).toEqual([shown.flow, shown.tool, shown.command])
-  })
-
-  it('refuses a missing target, a bad range or cursor and an unknown field with a 400', async () => {
-    for (const bad of ['', 'target_id=', `target_id=${target}&since=noon`, `target_id=${target}&cursor=nope`, `target=${target}`, `target_id=${target}&format=xml`]) {
-      const res = await call('GET', `/api/deconflict?${bad}`)
-      expect(res.status, bad).toBe(400)
-      expect(typeof res.json().error, bad).toBe('string')
-    }
-  })
-})
-
-describe('deconflictRows: the table GET /api/deconflict and redlog-cli deconflict answer', () => {
-  it('maps delivered rows, keeps actions and drops follow-up rows, and writes CSV with the same columns', () => {
-    const row = (agentType: string, data: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-      id: `${agentType}-${String(data.subtype)}`, timestamp: T0, engagementId: 'eng', sessionId: 's', operatorId: 'op-x',
-      agentType, hostname: 'h', sourceIP: '198.51.100.7', targetId: 't.test', data, createdAt: T0, tier: 'chained' as const, ...extra
-    })
-    const rows = deconflictRows([
-      row('shell', { subtype: 'command_start', command: 'nmap -p- t.test' }),
-      row('shell', { subtype: 'command_end', command: 'nmap -p- t.test' }),
-      row('dns', { subtype: 'dns_query', query_name: 't.test' }),
-      row('dns', { subtype: 'dns_response', query_name: 't.test' }),
-      row('system', { subtype: 'api_started' }),
-      row('plugin_tool', { subtype: 'probe', tool: 'acme', command: 'acme t.test' })
-    ], (id) => (id === 'op-x' ? 'Alice "A", Ops' : id))
-    expect(rows.map((r) => r.eventId)).toEqual(['shell-command_start', 'dns-dns_query', 'plugin_tool-probe'])
-    expect(rows[0]).toMatchObject({ timeUtc: new Date(T0).toISOString(), sourceIp: '198.51.100.7', operator: 'Alice "A", Ops', tool: 'nmap', command: 'nmap -p- t.test', url: '', target: 't.test' })
-    expect(rows[1]).toMatchObject({ tool: 'dns', command: 't.test' })
-    const csv = deconflictCsv(rows).split('\r\n')
-    expect(csv[0]).toBe(DECONFLICT_COLUMNS.join(','))
-    expect(csv[1]).toContain('"Alice ""A"", Ops"')
-  })
-
-  it('neutralises a cell a spreadsheet would run: a leading = + - @ tab or CR is quoted behind an apostrophe', () => {
-    const base = { timeUtc: new Date(T0).toISOString(), sourceIp: '', operator: 'Primary', tool: 'curl', target: 't.test', eventId: 'e-1' }
-    const payloads = ['=HYPERLINK("http://evil.test","x")', '+cmd|\' /C calc\'!A0', '-2+3', '@SUM(1+1)', '\t=1', '\r=1']
-    for (const p of payloads) {
-      const line = deconflictCsv([{ ...base, command: p, url: '@evil.test' }]).split('\r\n').slice(1).join('\r\n')
-      const quoted = `"'${p.replace(/"/g, '""')}"`
-      expect(line, JSON.stringify(p)).toContain(`,${quoted},`)
-      expect(line, JSON.stringify(p)).toContain(`,"'@evil.test",`)
-    }
-    // An ordinary value is unchanged.
-    expect(deconflictCsv([{ ...base, command: 'nmap -sV t.test', url: '' }]).split('\r\n')[1]).toBe(`${base.timeUtc},,Primary,curl,nmap -sV t.test,,t.test,e-1`)
   })
 })

@@ -95,7 +95,7 @@ operator or the engagement. `status` is `unknown` until Spec 075 lands:
 ### What the API hands out
 
 Every route that returns recorded content — `GET /api/events`,
-`GET /api/events/search`, `GET /api/http/flows`, `GET /api/deconflict`,
+`GET /api/events/search`, `GET /api/http/flows`,
 `GET /api/http-body/<sha>`,
 `POST /api/terminal/replay`, `GET /api/export/har` and
 `POST /api/export/bundle` — returns only what the project's delivery lets
@@ -442,49 +442,25 @@ and the error names them.
 
 #### `GET /api/http/flows`
 
-Captured HTTP flows, paged by flow: each flow is its `http_request_start` and
-`http_response` rows, newest flow first.
+Captured HTTP exchanges (`http_request_start` and `http_response` rows),
+newest first, with their flow filters.
 
-**Query params:** `target_id`, `since`, `before` (both on the request's start),
-`method`, `status` (a status or its first digits: `4`, `40`, `404`), `host`,
-`q` (text in the URL, host or content type), `limit` (flows; default 50, max
-500), `cursor`
+**Query params:** `target_id`, `since`, `before`, `method`, `status` (a status
+or its first digits: `4`, `40`, `404`), `host`, `q` (text in the URL, host or
+content type), `limit` (HTTP rows read; default 50, max 500), `cursor`
 
-**Response:** `{ count: number, flowCount: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
+**Response:** `{ count: number, flowCount: number, scanned: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
 
-The rows go through the delivery like every read above: a withheld row is left
-out and counted in `excluded`, and a masked value leaves masked. A body stored
+Paging is over the scanner rows read (`scanned`); follow `nextCursor` until
+`hasMore: false`. The rows go through the delivery like every read above: a
+withheld row is left out and counted in `excluded`, and a masked value leaves
+masked. The filters apply to the delivered rows, flow by flow, so a value the
+mask replaced cannot be found by filtering on it, and a page can hold fewer
+flows than its rows while `hasMore` is `true`. A flow whose rows fall on two
+pages shows its request on one and its response on the other. A body stored
 outside the row comes back inline, masked; its `*_ref` stays only while the
 masking changed nothing, and `GET /api/http-body/<sha>` serves it. An unknown
 field, a bad `status`, `limit`, time or cursor is `400`.
-
-#### `GET /api/deconflict`
-
-The de-confliction table for one target: one row per action RedLog recorded on
-it, newest first, for a blue team to match against its own alerts. The table
-is shaped by `src/core/deconflict.ts`; `redlog-cli deconflict` prints it.
-
-**Query params:** `target_id` (required; the IP address or domain as RedLog
-recorded the target, compared case-insensitively), `since`, `before`, `limit`
-(rows read; default 200, max 1000), `cursor`, `format` (`json` or `csv`,
-default `json`)
-
-**Response:** `{ target, columns, count: number, rows: Row[], scanned: number, excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
-
-A row is `{ timeUtc, sourceIp, operator, tool, command, url, target, eventId }`,
-made from the delivered rows only, so a withheld row is not in the table and a
-masked command stays masked. Rows that follow an action (a command's end and
-output, an HTTP response, an agent's tool result, a DNS answer) and RedLog's own
-rows are not actions and are left out; a kind RedLog does not know is shown.
-`scanned` is the rows read; paging is over them, so a page can hold fewer
-`rows` than `limit` while `hasMore` is `true`. `format=csv` answers
-`text/csv` with the same columns, header first (a cell that starts with `=`,
-`+`, `-`, `@`, a tab or a CR is quoted behind a leading `'`, so a spreadsheet
-shows it as text instead of running it), and the page state in
-`X-Redlog-Has-More`, `X-Redlog-Next-Cursor` and `X-Redlog-Excluded`. A missing
-`target_id`, an unknown field, a bad time, `limit`, `format` or cursor is `400`.
-No row does not prove nothing happened: it says nothing was recorded, or
-everything recorded was withheld (`excluded`).
 
 #### `GET /api/http-body/<sha>`
 
@@ -543,5 +519,4 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | GET | `/api/export/har` | export | Export |
 | GET | `/api/http-body/<sha>` | read | Events |
 | GET | `/api/http/flows` | read | Events |
-| GET | `/api/deconflict` | read | Events |
 | POST | `/api/http-verify` | append | Capture |

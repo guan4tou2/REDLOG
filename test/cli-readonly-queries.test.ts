@@ -146,7 +146,7 @@ describe('redlog-cli http', () => {
     const r = run({ 'GET /api/http/flows': { status: 200, body: { count: 2, flowCount: 1, excluded: 0, hasMore: false, nextCursor: null, events } } },
       'http', '--target', 't.test', '--method', 'POST', '--status', '3', '--grep', 'login')
     expect(r.status).toBe(0)
-    expect(Object.fromEntries(r.query!)).toMatchObject({ target_id: 't.test', method: 'POST', status: '3', q: 'login', limit: '20' })
+    expect(Object.fromEntries(r.query!)).toMatchObject({ target_id: 't.test', method: 'POST', status: '3', q: 'login', limit: '40' })
     expect(r.stdout).toContain('1 HTTP flows')
     expect(r.stdout).toContain('2026-12-24T09:00:00Z  POST 302 https://t.test/login  flow=f-1')
     expect(r.stdout).toContain(`chars; redlog-cli body ${SHA}]`)
@@ -157,46 +157,6 @@ describe('redlog-cli http', () => {
     const events = [event('s-2', 'scanner', { subtype: 'http_response', flow_id: 'f-2', url: 'https://t.test/big', status: 200, response_body_ref: { sha256: SHA, size: 9000 } })]
     const r = run({ 'GET /api/http/flows': { status: 200, body: { count: 1, flowCount: 1, excluded: 0, hasMore: false, nextCursor: null, events } } }, 'http')
     expect(r.stdout).toContain(`response: (9000 bytes stored; redlog-cli body ${SHA})`)
-  })
-})
-
-describe('redlog-cli deconflict', () => {
-  const body = {
-    target: '10.0.0.5', columns: ['timeUtc', 'sourceIp', 'operator', 'tool', 'command', 'url', 'target', 'eventId'],
-    count: 1, excluded: 1, hasMore: false, nextCursor: null,
-    rows: [{ timeUtc: new Date(T).toISOString(), sourceIp: '198.51.100.7', operator: 'Primary', tool: 'nmap', command: 'nmap -sV 10.0.0.5', url: '', target: '10.0.0.5', eventId: 'e-9' }]
-  }
-
-  it('asks for the target and range and prints a UTC table', () => {
-    const r = run({ 'GET /api/deconflict': { status: 200, body } }, 'deconflict', '10.0.0.5', '--since', '2026-12-24', '--before', '2026-12-25')
-    expect(r.status).toBe(0)
-    expect(r.query!.get('target_id')).toBe('10.0.0.5')
-    expect(r.query!.get('since')).toBe(String(Date.UTC(2026, 11, 24)))
-    expect(r.query!.get('before')).toBe(String(Date.UTC(2026, 11, 25)))
-    const lines = r.stdout.trim().split('\n')
-    expect(lines[0]).toBe('1 actions on 10.0.0.5 (1 withheld by the delivery policy), 2026-12-24T00:00:00Z .. 2026-12-25T00:00:00Z, UTC, newest first')
-    expect(lines[1]).toMatch(/^TIME \(UTC\)\s+SOURCE IP\s+OPERATOR\s+TOOL\s+COMMAND\s+URL$/)
-    expect(lines[2]).toMatch(/^2026-12-24T09:00:00Z\s+198\.51\.100\.7\s+Primary\s+nmap\s+nmap -sV 10\.0\.0\.5\s+-$/)
-    expect(lines.at(-1)).toBe('end: this is the last page')
-  })
-
-  it('--csv prints the table in the columns the route names', () => {
-    const r = run({ 'GET /api/deconflict': { status: 200, body } }, 'deconflict', '10.0.0.5', '--csv')
-    expect(r.stdout.split('\n')[0]).toBe(body.columns.join(','))
-    expect(r.stdout.split('\n')[1]).toBe(`${new Date(T).toISOString()},198.51.100.7,Primary,nmap,nmap -sV 10.0.0.5,,10.0.0.5,e-9`)
-  })
-
-  it('--csv neutralises a cell a spreadsheet would run', () => {
-    const evil = { ...body, rows: [{ ...body.rows[0], command: '=HYPERLINK("http://evil.test","x")', url: '@evil.test' }] }
-    const r = run({ 'GET /api/deconflict': { status: 200, body: evil } }, 'deconflict', '10.0.0.5', '--csv')
-    expect(r.stdout.split('\n')[1]).toBe(`${new Date(T).toISOString()},198.51.100.7,Primary,nmap,"'=HYPERLINK(""http://evil.test"",""x"")","'@evil.test",10.0.0.5,e-9`)
-  })
-
-  it('refuses a missing target and a range that ends before it starts', () => {
-    expect(run({}, 'deconflict').status).toBe(1)
-    const r = run({}, 'deconflict', '10.0.0.5', '--since', '2026-12-25', '--before', '2026-12-24')
-    expect(r.status).toBe(1)
-    expect(r.request).toBeNull()
   })
 })
 

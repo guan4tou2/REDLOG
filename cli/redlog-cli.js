@@ -104,7 +104,7 @@ function withheldNote(data) {
 }
 
 // Flags that take no value: `--json foo` must leave `foo` a positional.
-const BOOLEAN_FLAGS = new Set(['json', 'csv', 'full', 'all'])
+const BOOLEAN_FLAGS = new Set(['json', 'full', 'all'])
 
 function parseArgs(args) {
   const flags = {}
@@ -296,7 +296,6 @@ Usage:
   redlog-cli target <id> [--type <agent_type>] [--since T] [--before T] [--limit N] [--cursor C] [--json]
   redlog-cli http [--target <id>] [--method M] [--status 404|4] [--host H] [--grep text] [--since T] [--before T] [--limit N] [--cursor C] [--json]
   redlog-cli loot [list] [--target <id>] [--since T] [--before T] [--limit N] [--cursor C] [--json]
-  redlog-cli deconflict <ip|domain> [--since T] [--before T] [--limit N] [--cursor C] [--json|--csv]
   redlog-cli body <sha256> [--offset N] [--bytes N]
   redlog-cli screenshot
   redlog-cli recording [status|pause|resume|toggle]
@@ -320,7 +319,7 @@ Examples:
   redlog-cli mark "Found SQLi in /api/users" --target api.example.com
   redlog-cli search "password"
   redlog-cli query "tool:Bash nmap" --limit 20
-  redlog-cli deconflict 10.0.0.5 --since 2026-12-24T08:00Z --before 2026-12-24T18:00Z
+  redlog-cli target 10.0.0.5 --since 2026-12-24T08:00Z --before 2026-12-24T18:00Z
   redlog-cli loot "root:x:0:0:root:/root:/bin/bash"
   redlog-cli whoami
   redlog-cli chain anchor
@@ -749,7 +748,8 @@ Examples:
       const before = parseTimeFlag(flags.before, 'before')
       if (since !== undefined) params.set('since', String(since))
       if (before !== undefined) params.set('before', String(before))
-      pageParams(params, flags, 20, 500)
+      // `--limit` bounds the HTTP rows read (a request and its response are two).
+      pageParams(params, flags, 40, 500)
       const res = await request('GET', `/api/http/flows?${params}`)
       const d = res.data
       const json = !!flags.json
@@ -784,52 +784,6 @@ Examples:
         console.log(`  ${utc(f.time)}  ${f.method || '-'} ${f.status ?? '(no response)'} ${clip(f.url, max)}  flow=${f.flowId}`)
         if (f.requestBody) console.log(`      request:  ${f.requestBody}`)
         if (f.responseBody) console.log(`      response: ${f.responseBody}`)
-      }
-      console.log(pageLine(d, againCommand()))
-      break
-    }
-
-    case 'deconflict': {
-      const target = positional[0]
-      if (!target) fail('Usage: redlog-cli deconflict <ip|domain> [--since T] [--before T] [--limit N] [--cursor C] [--json|--csv]')
-      const params = new URLSearchParams()
-      params.set('target_id', target)
-      const since = parseTimeFlag(flags.since, 'since')
-      const before = parseTimeFlag(flags.before, 'before')
-      if (since !== undefined) params.set('since', String(since))
-      if (before !== undefined) params.set('before', String(before))
-      if (since !== undefined && before !== undefined && since > before) fail('--since is after --before')
-      pageParams(params, flags, 200, 1000)
-      const res = await request('GET', `/api/deconflict?${params}`)
-      const d = res.data
-      const max = intFlag(flags['max-chars'], 'max-chars', flags.json || flags.csv ? 2000 : 80, MAX_CHARS_CAP)
-      const rows = (d.rows || []).map((r) => ({ ...r, command: clip(r.command, max, `redlog-cli query event:${r.eventId} --max-chars ${MAX_CHARS_CAP}`), url: clip(r.url, max) }))
-      if (flags.json) {
-        console.log(JSON.stringify({ target: d.target, columns: d.columns, count: rows.length, excluded: d.excluded || 0, hasMore: !!d.hasMore, nextCursor: d.nextCursor || null, rows }))
-        break
-      }
-      if (flags.csv) {
-        // The cells src/core/deconflict.ts writes, cut to --max-chars: a cell a
-        // spreadsheet would run (leading = + - @, tab or CR) is quoted behind an
-        // apostrophe, as the route's CSV does.
-        const cell = (v) => {
-          const inert = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
-          return inert !== v || /[",\r\n]/.test(inert) ? `"${inert.replace(/"/g, '""')}"` : inert
-        }
-        console.log(d.columns.join(','))
-        for (const r of rows) console.log(d.columns.map((c) => cell(String(r[c] ?? ''))).join(','))
-        if (d.hasMore) console.error(pageLine(d, againCommand()))
-        break
-      }
-      const range = `${since !== undefined ? utc(since) : 'start'} .. ${before !== undefined ? utc(before) : 'now'}`
-      console.log(`${countLine(rows.length, `actions on ${target}`, d)}, ${range}, UTC, newest first`)
-      if (rows.length > 0) {
-        const head = ['TIME (UTC)', 'SOURCE IP', 'OPERATOR', 'TOOL', 'COMMAND', 'URL']
-        const cells = rows.map((r) => [r.timeUtc.replace('.000Z', 'Z'), r.sourceIp || '-', r.operator, r.tool, r.command, r.url || '-'])
-        const width = head.map((h, i) => Math.min(Math.max(h.length, ...cells.map((c) => c[i].length)), i === 4 ? max : 40))
-        const line = (c) => c.map((v, i) => (i === c.length - 1 ? v : v.padEnd(width[i]))).join('  ')
-        console.log(line(head))
-        for (const c of cells) console.log(line(c))
       }
       console.log(pageLine(d, againCommand()))
       break
