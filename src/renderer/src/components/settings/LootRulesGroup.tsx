@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FieldGroup, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import MaskWordsGroup from './MaskWordsGroup'
 
 type LootRule = Awaited<ReturnType<Window['redlog']['loot']['rules']>>[number]
 
@@ -68,6 +69,7 @@ export default function LootRulesGroup({
           </>}
         />
       ))}
+      <MaskWordsGroup config={config} setConfig={setConfig} t={t} />
     </FieldGroup>
   )
 }

@@ -313,6 +313,12 @@ export interface RedLogAPI {
     exportProfile: () => Promise<string | null>
     importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
+  /** The operator's mask words (`redaction.denylist`). */
+  redaction: {
+    /** A dry run of `words` on `text`: how the capture view and an export
+     *  would mask it. Nothing is stored. */
+    testWords: (text: string, words: string[]) => Promise<import('../core/mask-words').MaskWordsTestResult>
+  }
   targetContext: {
     get: () => Promise<string | null>
     set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>

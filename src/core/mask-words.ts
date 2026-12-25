@@ -1,0 +1,54 @@
+import { DEFAULT_RULES, maskText, scanWrite, getRules } from './redaction'
+import { deliveryRedactionPolicy, redactForDelivery, type RedactionRuleId } from './delivery/redact'
+import { MASK_TEST_MAX_CHARS, MASK_WORDS_MAX, maskWordProblem } from './mask-word-rules'
+
+// The operator's own mask words: `redaction.denylist` in config.yaml, which
+// had no page in Settings. Two things read that list, and they do not match
+// the same way, so the test box shows both:
+//
+//   - capture (the operator's view): an entry masks a whole TOKEN, a run of
+//     16 or more of [A-Za-z0-9_-./+=], that contains it. A word between
+//     spaces is not a token, so `acme` alone is not masked in the view.
+//   - delivery (export, the API's file mask): an entry is replaced wherever
+//     it occurs, as `[REDACTED:denylist]`.
+//
+// Which entries are accepted is in mask-word-rules.ts.
+
+export interface MaskWordsTestResult {
+  /** The sample as the capture view shows it: masked spans become •. */
+  view: string
+  viewSpans: number
+  /** The sample as an export writes it. */
+  delivery: string
+  /** The delivery rules that replaced something, in rule order. */
+  deliveryRules: RedactionRuleId[]
+  truncated: boolean
+}
+
+/** A dry run of `words` on `text`. Pure: nothing is stored or sent, and the
+ *  saved list is not read, so the box tests what is on the page. The rest of
+ *  the capture rules (entropy, minimum length) are the saved ones. */
+export function testMaskWords(text: string, words: readonly unknown[]): MaskWordsTestResult {
+  const truncated = text.length > MASK_TEST_MAX_CHARS
+  const sample = truncated ? text.slice(0, MASK_TEST_MAX_CHARS) : text
+  const strings = words.filter((w): w is string => typeof w === 'string').slice(0, MASK_WORDS_MAX)
+  const denylist = strings.filter((w) => maskWordProblem(w) === null)
+  const base = getRules()
+  const spans = scanWrite(sample, {
+    ...DEFAULT_RULES,
+    entropyThreshold: base.entropyThreshold,
+    minLength: base.minLength,
+    denylist
+  })
+  const policy = deliveryRedactionPolicy({ denylist, lootValues: [] })
+  const out = redactForDelivery({ agentType: 'manual', data: { sample } }, policy)
+  const delivered = out.data.sample
+  const rules = new Set(out.hits.map((h) => h.rule))
+  return {
+    view: maskText(sample, spans),
+    viewSpans: spans.length,
+    delivery: typeof delivered === 'string' ? delivered : sample,
+    deliveryRules: [...rules],
+    truncated
+  }
+}
