@@ -167,6 +167,8 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('events:matchIds', req) as Promise<string[]>,
     toolCounterparts: (keys: import('../core/db/events').ToolPairKey[]) =>
       ipcRenderer.invoke('events:toolCounterparts', keys) as Promise<import('../core/db/events').RedLogEvent[]>,
+    toolCauseEvidence: (keys: import('../core/db/events').ToolCauseKey[]) =>
+      ipcRenderer.invoke('events:toolCauseEvidence', keys) as Promise<import('../core/db/events').ToolCauseEvidence[]>,
     distinctAgentTypes: () => ipcRenderer.invoke('events:distinctAgentTypes') as Promise<string[]>,
     aggregateTargets: () => ipcRenderer.invoke('events:aggregateTargets') as Promise<import('../core/db/events').TargetAggregate[]>,
     queryBackgroundHosts: () => ipcRenderer.invoke('http:backgroundHosts') as Promise<import('../core/http-browser-own').BackgroundHostsReply>,
