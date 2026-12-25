@@ -47,7 +47,7 @@ import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
-import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
+import { committedEventOf, ingest, terminalReadCaughtUp, type LootDetectorLike } from './ingest'
 import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
 import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
 import { LEGACY_API, withEntrance } from './ingest/stamp'
@@ -814,6 +814,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // from an in-process producer.
       // A step after the commit that fails does not fail this call: ingest
       // isolates each one and returns the written row (ingest.ts afterCommit).
+      // A built-in terminal's command_end closes its byte range at the cast
+      // size: let the pane read the output its shell already wrote first.
+      await terminalReadCaughtUp(agentType, data)
       let result: ReturnType<typeof ingest>
       try {
         result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })

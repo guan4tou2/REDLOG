@@ -46,6 +46,40 @@ export interface OutputPumpOptions {
   timers?: OutputTimers
 }
 
+/** What `whenPaneQuiet` reads of a pane, each time it looks. */
+export interface PaneReadState {
+  /** The pane is gone or finished: nothing more will be read. */
+  gone: boolean
+  /** The pump has stopped the pty reading (renderer back-pressure). */
+  paused: boolean
+  /** When the pty last delivered data, in the timers' clock. */
+  lastActivity: number
+}
+
+/** Resolves once the pane has read what its shell already wrote: the pty is
+ *  not paused and has delivered nothing for `quietMs`; at `maxMs`, whatever
+ *  it says (the pump's own stall timer resumes a paused pty well before).
+ *
+ *  A built-in terminal's command_end closes its byte range at the cast size
+ *  when it is ingested (core/ingest.ts). The shell sends it once its output is
+ *  written to the terminal, not once the app has read it: the tail can still
+ *  be in the pty, more so while the pump holds it paused, and the shell
+ *  outbox (#25) posts within milliseconds of the prompt. */
+export function whenPaneQuiet(state: () => PaneReadState, opts: { quietMs: number; maxMs: number; tickMs?: number; timers?: OutputTimers }): Promise<void> {
+  const timers = opts.timers ?? realTimers
+  const tick = opts.tickMs ?? 5
+  const deadline = timers.now() + opts.maxMs
+  return new Promise((resolve) => {
+    const look = (): void => {
+      const s = state()
+      const now = timers.now()
+      if (s.gone || now >= deadline || (!s.paused && now - s.lastActivity >= opts.quietMs)) { resolve(); return }
+      timers.set(look, tick)
+    }
+    look()
+  })
+}
+
 /** Characters between renderer acknowledgements (TerminalView). */
 export const ACK_EVERY_CHARS = 5_000
 

@@ -87,8 +87,21 @@ let castProbe: CastProbe | null = null
 export interface TerminalLifecycle {
   prepare: (data: Record<string, unknown>, engagementId: string) => boolean
   recorded: (event: RedLogEvent) => void
+  /** Resolves once the pane has read what its shell wrote before this event,
+   *  for a caller that can wait before `ingest` (the API route). */
+  drained?: (data: Record<string, unknown>) => Promise<void>
 }
 let terminalLifecycle: TerminalLifecycle | null = null
+
+/** Wait, before ingesting a built-in terminal's command_end that arrived over
+ *  the API, until its pane has read the output the shell already wrote: the
+ *  end's byte range is closed at the cast size when it is ingested. Nothing to
+ *  wait for elsewhere. */
+export function terminalReadCaughtUp(agentType: string, data: Record<string, unknown>): Promise<void> {
+  if (agentType !== 'shell' || data.source !== 'builtin-terminal') return Promise.resolve()
+  if (data.subtype !== 'command_end' && data.subtype !== 'command_boundary') return Promise.resolve()
+  return terminalLifecycle?.drained?.(data) ?? Promise.resolve()
+}
 
 export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; alertRuntime?: AlertRuntimeLike | null; castProbe?: CastProbe | null; terminalLifecycle?: TerminalLifecycle | null }): void {
   if (opts.lootDetector !== undefined) lootDetectorRef = opts.lootDetector
