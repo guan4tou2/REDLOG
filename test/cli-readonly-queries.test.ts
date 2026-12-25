@@ -135,6 +135,15 @@ describe('redlog-cli target and loot', () => {
     expect(scan.request).toEqual({ method: 'POST', path: '/api/loot/scan' })
     expect(scan.stdout).toBe('No loot detected.\n')
   })
+
+  it('bare text after loot is refused with a hint, and records nothing: scanning is only `loot scan`', () => {
+    for (const args of [['loot', 'root:x:0:0'], ['loot', 'list', 'foo'], ['loot', 'scan']]) {
+      const r = run({ 'POST /api/loot/scan': { status: 200, body: { findings: [] } } }, ...args)
+      expect(r.status, args.join(' ')).toBe(1)
+      expect(r.request, args.join(' ')).toBeNull()
+      expect(r.stderr, args.join(' ')).toContain('redlog-cli loot scan <text>')
+    }
+  })
 })
 
 describe('redlog-cli http', () => {
@@ -157,6 +166,59 @@ describe('redlog-cli http', () => {
     const events = [event('s-2', 'scanner', { subtype: 'http_response', flow_id: 'f-2', url: 'https://t.test/big', status: 200, response_body_ref: { sha256: SHA, size: 9000 } })]
     const r = run({ 'GET /api/http/flows': { status: 200, body: { count: 1, flowCount: 1, excluded: 0, hasMore: false, nextCursor: null, events } } }, 'http')
     expect(r.stdout).toContain(`response: (9000 bytes stored; redlog-cli body ${SHA})`)
+  })
+})
+
+describe('text output never sends a terminal control sequence from the record', () => {
+  // OSC 52 writes the clipboard, OSC 8 hides a link, CSI 2J clears the screen,
+  // U+009B is the one-byte CSI, U+202E reverses what follows on screen.
+  const OSC52 = '\x1b]52;c;ZXZpbA==\x07'
+  const OSC8 = '\x1b]8;;http://evil.test\x07click\x1b]8;;\x07'
+  const CLEAR = '\x1b[2J\x1b[H'
+  const C1 = '\u009b31m'
+  const BIDI = 'safe\u202etxt.exe'
+  const RAW = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+  const hostile = `${OSC52}${OSC8}${CLEAR}${C1}${BIDI}`
+
+  it('query, target and loot print every field with control and bidi characters as visible escapes', () => {
+    const events = [event('e-\x1b[2J', `shell${CLEAR}`, { subtype: `command_start${C1}`, command: hostile }, { targetId: `t.test${OSC52}` }),
+      event('l-2', 'loot', { subtype: 'credential_detected', matches: [{ type: `password${BIDI}`, confidence: 'high', preview: hostile }] })]
+    const body = { count: 2, excluded: 0, hasMore: false, nextCursor: null, events }
+    for (const args of [['query', 'nmap'], ['target', 't.test'], ['loot']]) {
+      const r = run({ 'GET /api/events/search': { status: 200, body }, 'GET /api/events': { status: 200, body } }, ...args)
+      expect(r.status, args.join(' ')).toBe(0)
+      expect(r.stdout, args.join(' ')).not.toMatch(RAW)
+      expect(r.stdout, args.join(' ')).toContain('\\x1b]52;c;ZXZpbA==\\x07')
+      expect(r.stdout, args.join(' ')).toContain('\\x9b31m')
+      expect(r.stdout, args.join(' ')).toContain('safe\\u202etxt.exe')
+    }
+  })
+
+  it('http prints the URL, method, status and bodies escaped', () => {
+    const events = [
+      event('r-9', 'scanner', { subtype: 'http_request_start', flow_id: `f${CLEAR}`, method: `GET${C1}`, url: `https://t.test/${OSC8}`, request_body: { data: hostile } }),
+      event('s-9', 'scanner', { subtype: 'http_response', flow_id: `f${CLEAR}`, status: `200${OSC52}`, response_body: { data: hostile } })
+    ]
+    const r = run({ 'GET /api/http/flows': { status: 200, body: { count: 2, flowCount: 1, excluded: 0, hasMore: false, nextCursor: null, events } } }, 'http')
+    expect(r.status).toBe(0)
+    expect(r.stdout).not.toMatch(RAW)
+    expect(r.stdout).toContain('\\x1b]8;;http://evil.test\\x07')
+  })
+
+  it('body keeps its line breaks and escapes everything else', () => {
+    const r = run({ [`GET /api/http-body/${SHA}`]: { status: 200, body: { data: `line one\n${hostile}\r\nline three`, encoding: 'text' } } }, 'body', SHA)
+    expect(r.status).toBe(0)
+    expect(r.stdout).not.toMatch(RAW)
+    expect(r.stdout).toContain('line one\n')
+    expect(r.stdout).toContain('\\x1b[2J')
+    expect(r.stdout).toContain('\\r\nline three')
+  })
+
+  it('--json is left as JSON: JSON.stringify already escapes C0, and the reader parses it', () => {
+    const body = { count: 1, excluded: 0, hasMore: false, nextCursor: null, events: [event('e-1', 'shell', { subtype: 'command_start', command: CLEAR })] }
+    const r = run({ 'GET /api/events/search': { status: 200, body } }, 'query', 'nmap', '--json')
+    expect(r.stdout).not.toMatch(/[\x00-\x09\x0b-\x1f]/)
+    expect(JSON.parse(r.stdout).events[0].data.command).toBe(CLEAR)
   })
 })
 

@@ -154,3 +154,43 @@ describe('GET /api/http/flows (new exit)', () => {
     }
   })
 })
+
+describe('a cursor reveals nothing about the rows it points past', () => {
+  const opened = (cursor: string): string => Buffer.from(cursor.split('.')[0] ?? '', 'base64url').toString('latin1') + Buffer.from(cursor, 'base64url').toString('latin1')
+
+  it('a page that ends on a withheld row hands back a cursor without its time, row or tier, and the cursor still pages', async () => {
+    const target = 'sealed.roq.test'
+    const kept = put('external', { subtype: 'note', text: 'kept under the cursor' }, target, T0 + 50_000)
+    const hidden = put('external', { subtype: 'note', text: 'withheld past the cursor' }, target, T0 + 51_234)
+    withhold(hidden)
+    for (const route of [`/api/events?target_id=${target}&limit=1`, `/api/http/flows?target_id=web.roq.test&limit=1`]) {
+      const page = (await call('GET', route)).json()
+      expect(page.hasMore, route).toBe(true)
+      const cursor: string = page.nextCursor
+      const { decodeCursor } = await import('../src/core/query-page')
+      expect(decodeCursor(cursor), route).toBeNull()
+      expect(opened(cursor), route).not.toMatch(/"ts"|"row"|"tier"|chained|logged/)
+      expect(opened(cursor), route).not.toContain(String(T0 + 51_234))
+      expect(opened(cursor), route).not.toContain(String(T0 + 30_010))
+    }
+    const first = (await call('GET', `/api/events?target_id=${target}&limit=1`)).json()
+    expect(first.events).toEqual([])
+    const second = (await call('GET', `/api/events?target_id=${target}&limit=1&cursor=${encodeURIComponent(first.nextCursor)}`)).json()
+    expect(second.events.map((e: { id: string }) => e.id)).toEqual([kept])
+  })
+
+  it('a cursor that was changed, or one in the old readable shape, is a 400 that says to start the query again', async () => {
+    const page = (await call('GET', '/api/events?target_id=sealed.roq.test&limit=1')).json()
+    const cursor: string = page.nextCursor
+    const flipped = cursor.slice(0, -2) + (cursor.at(-2) === 'A' ? 'B' : 'A') + cursor.at(-1)
+    const { encodeCursor } = await import('../src/core/query-page')
+    const readable = encodeCursor({ ts: T0 + 51_234, row: 1, tier: 'chained' })
+    for (const bad of [flipped, readable]) {
+      for (const route of ['/api/events?target_id=sealed.roq.test', '/api/http/flows?target_id=web.roq.test']) {
+        const res = await call('GET', `${route}&cursor=${encodeURIComponent(bad)}`)
+        expect(res.status, route).toBe(400)
+        expect(res.json().error, route).toMatch(/again without the cursor/)
+      }
+    }
+  })
+})
