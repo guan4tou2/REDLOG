@@ -8,7 +8,7 @@ import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
-import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
+import { queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor } from './query-page'
@@ -59,6 +59,7 @@ import { BODY_REF_FIELDS, extractBodyToSidecar, readBodyForDelivery as readHttpB
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
+import { deconflictRows, deconflictCsv, DECONFLICT_COLUMNS } from './deconflict'
 
 let appVersion = 'dev'
 export function setAppVersion(v: string): void { appVersion = v }
@@ -301,6 +302,8 @@ export const ROUTES = [
   { method: 'GET', path: '/api/events/count', capability: 'read' },
   { method: 'GET', path: '/api/export/har', capability: 'export' },
   { method: 'GET', path: '/api/http-body/:sha', capability: 'read' },
+  { method: 'GET', path: '/api/http/flows', capability: 'read' },
+  { method: 'GET', path: '/api/deconflict', capability: 'read' },
   { method: 'POST', path: '/api/marker', capability: 'append', writes: 'marker:' },
   { method: 'POST', path: '/api/artifact', capability: 'append', writes: 'file_transfer:artifact_added' },
   { method: 'POST', path: '/api/loot/scan', capability: 'control' },
@@ -784,12 +787,79 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const before = parseTimeParam(url.searchParams.get('before'), 'before')
       for (const p of [limit, since, before]) if (!p.ok) { json(res, 400, { error: p.error }); return }
       const targetId = url.searchParams.get('target_id') || undefined
-      const events = queryEvents({ agentType, limit: limit.ok ? limit.value : undefined, since: since.ok ? since.value : undefined, before: before.ok ? before.value : undefined, targetId })
+      // Constitution IV: a page says whether it is the whole answer. A cursor the
+      // store cannot read is a 400, never the first page again.
+      const cursor = url.searchParams.get('cursor')
+      if (cursor && !decodeCursor(cursor)) { json(res, 400, { error: 'Invalid cursor' }); return }
+      const page = queryEventsPage({ agentType, limit: limit.ok ? limit.value : undefined, since: since.ok ? since.value : undefined, before: before.ok ? before.value : undefined, targetId, cursor })
       // What leaves is what `deliver` lets leave, judged at a snapshot taken after
       // the read. `limit` bounds the rows read, so an answer can hold fewer.
-      const loaded = activeReadDelivery(events)
+      const loaded = activeReadDelivery(page.items)
       const answer = collectDelivery(loaded, deliver(loaded))
-      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery })
+      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: page.nextCursor })
+      return
+    }
+
+    // C4.1: whole HTTP flows, paged by flow (the Activity page's HTTP read). The
+    // rows of the flows read go through `deliver` like every other read; a flow
+    // whose rows are all withheld leaves nothing but its count in `excluded`.
+    if (route === '/api/http/flows' && req.method === 'GET') {
+      if (rejectUnknownFields(res, url.searchParams.keys(), ['target_id', 'since', 'before', 'method', 'status', 'host', 'q', 'limit', 'cursor'], { target: 'target_id' })) return
+      const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.http.fallback, API_LIMITS.http.max)
+      const since = parseTimeParam(url.searchParams.get('since'), 'since')
+      const before = parseTimeParam(url.searchParams.get('before'), 'before')
+      if (!limit.ok || !since.ok || !before.ok) { json(res, 400, { error: [limit, since, before].map((p) => (p.ok ? '' : p.error)).filter(Boolean)[0] }); return }
+      const status = url.searchParams.get('status') || undefined
+      if (status !== undefined && !/^[1-5]\d{0,2}$/.test(status)) { json(res, 400, { error: 'status must be an HTTP status or its first digits (2, 40, 404)' }); return }
+      const method = url.searchParams.get('method') || undefined
+      const host = url.searchParams.get('host') || undefined
+      const text = url.searchParams.get('q') || undefined
+      const targetId = url.searchParams.get('target_id') || undefined
+      let page: ReturnType<typeof queryHttpFlowPage>
+      try {
+        page = queryHttpFlowPage({ targetId, since: since.value, before: before.value, limit: limit.value, cursor: url.searchParams.get('cursor'), http: { method: method?.toUpperCase(), statusPrefix: status, host, text } })
+      } catch (e) {
+        if ((e as Error).message === 'Invalid HTTP cursor') { json(res, 400, { error: 'Invalid cursor' }); return }
+        throw e
+      }
+      const loaded = activeReadDelivery(page.items)
+      const answer = collectDelivery(loaded, deliver(loaded))
+      json(res, 200, {
+        count: answer.rows.length, flowCount: page.flowCount, events: answer.rows.map(withoutRowId),
+        excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: page.nextCursor
+      })
+      return
+    }
+
+    // C4.1 / C3.2: the de-confliction table for one target. The rows read go
+    // through `deliver`, and only what it yields is shaped into the table
+    // (core/deconflict.ts, the one shaping the Export menu uses too).
+    if (route === '/api/deconflict' && req.method === 'GET') {
+      if (rejectUnknownFields(res, url.searchParams.keys(), ['target_id', 'since', 'before', 'limit', 'cursor', 'format'], { target: 'target_id' })) return
+      const targetId = (url.searchParams.get('target_id') || '').trim()
+      if (!targetId) { json(res, 400, { error: 'target_id is required (an IP address or a domain)' }); return }
+      const limit = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.deconflict.fallback, API_LIMITS.deconflict.max)
+      const since = parseTimeParam(url.searchParams.get('since'), 'since')
+      const before = parseTimeParam(url.searchParams.get('before'), 'before')
+      if (!limit.ok || !since.ok || !before.ok) { json(res, 400, { error: [limit, since, before].map((p) => (p.ok ? '' : p.error)).filter(Boolean)[0] }); return }
+      const format = url.searchParams.get('format') || 'json'
+      if (format !== 'json' && format !== 'csv') { json(res, 400, { error: 'format must be json or csv' }); return }
+      const cursor = url.searchParams.get('cursor')
+      if (cursor && !decodeCursor(cursor)) { json(res, 400, { error: 'Invalid cursor' }); return }
+      const page = queryEventsPage({ targetId, since: since.value, before: before.value, limit: limit.value, cursor, excludeHousekeeping: true })
+      const loaded = activeReadDelivery(page.items)
+      const answer = collectDelivery(loaded, deliver(loaded))
+      const names = new Map(listOperators().map((op) => [op.id, op.name]))
+      const rows = deconflictRows(answer.rows, (id) => names.get(id) ?? id)
+      if (format === 'csv') {
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'X-Redlog-Has-More': String(page.hasMore), ...(page.nextCursor ? { 'X-Redlog-Next-Cursor': page.nextCursor } : {}), 'X-Redlog-Excluded': String(answer.excluded) })
+        res.end(deconflictCsv(rows))
+        return
+      }
+      json(res, 200, {
+        target: targetId, columns: DECONFLICT_COLUMNS, count: rows.length, rows, scanned: page.items.length,
+        excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: page.nextCursor
+      })
       return
     }
 

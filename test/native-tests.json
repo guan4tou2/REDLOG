@@ -34,6 +34,7 @@
     "test/cdp-connection-timeout.test.ts",
     "test/changelog-fold.test.ts",
     "test/cli-export-scope-basis.test.ts",
+    "test/cli-readonly-queries.test.ts",
     "test/cli-status-words.test.ts",
     "test/command-class.test.ts",
     "test/container-share.test.ts",

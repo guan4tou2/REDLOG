@@ -1497,6 +1497,14 @@
     "src/core/resumable-sha256.ts#INIT": {
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
+    },
+    "src/core/deconflict.ts#DECONFLICT_COLUMNS": {
+      "class": "constant",
+      "reason": "The de-confliction table's column order, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/deconflict.ts#NOT_ACTIONS": {
+      "class": "constant",
+      "reason": "Kinds that are never an action on a target, filled at declaration; nothing mutates it afterwards."
     }
   }
 }

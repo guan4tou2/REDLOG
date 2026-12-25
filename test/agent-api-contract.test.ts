@@ -296,7 +296,7 @@ it('checks the API reference and surviving callers against the server contract',
     if (!ts.isCallExpression(n) || !['request', 'requestRaw'].includes(n.expression.getText(cliFile))) return
     const [method, url, body] = n.arguments
     if (!method || !url || !ts.isStringLiteral(method)) return
-    const p = ts.isStringLiteral(url) ? url.text : ts.isTemplateExpression(url) ? url.head.text + url.templateSpans.map(s => (s.expression.getText(cliFile).startsWith('encodeURIComponent(id)') ? 'contract-id' : '') + s.literal.text).join('') : ''
+    const p = ts.isStringLiteral(url) ? url.text : ts.isTemplateExpression(url) ? url.head.text + url.templateSpans.map(s => (s.expression.getText(cliFile).startsWith('encodeURIComponent(id)') ? 'contract-id' : s.expression.getText(cliFile) === 'sha' ? 'a'.repeat(64) : '') + s.literal.text).join('') : ''
     expect(p, 'CLI request path parsed').not.toBe('')
     const route = routeFor(routes, method.text, p, 'CLI')
     if (body && ts.isObjectLiteralExpression(body)) fieldsFor(route, objectKeys(body), 'CLI')

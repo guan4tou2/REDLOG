@@ -95,7 +95,8 @@ operator or the engagement. `status` is `unknown` until Spec 075 lands:
 ### What the API hands out
 
 Every route that returns recorded content — `GET /api/events`,
-`GET /api/events/search`, `GET /api/http-body/<sha>`,
+`GET /api/events/search`, `GET /api/http/flows`, `GET /api/deconflict`,
+`GET /api/http-body/<sha>`,
 `POST /api/terminal/replay`, `GET /api/export/har` and
 `POST /api/export/bundle` — returns only what the project's delivery lets
 leave, the same judgement the app's Export menu shows. A row is withheld when
@@ -164,12 +165,14 @@ A `system` producer heartbeat is a narrow exception: `data` must contain only `s
 
 #### `GET /api/events`
 
-**Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`
+**Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`, `cursor` (the `nextCursor` of the previous page)
 
-**Response:** `{ count: number, events: Event[], excluded: number, delivery }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
 
-`limit` bounds the rows read. Withheld rows are left out, so `count` can be
+Newest first. `limit` bounds the rows read. Withheld rows are left out, so `count` can be
 lower than `limit` while older rows exist; `excluded` says how many were left out.
+Paging is over the rows read: follow `nextCursor` until `hasMore: false`. A
+cursor the store cannot read is `400`, never the first page again.
 
 #### `GET /api/events/search`
 
@@ -437,6 +440,50 @@ adds one row to the chain. If that row cannot be written the answer is
 while the HAR was being written, `409`. Unknown query parameters return `400`
 and the error names them.
 
+#### `GET /api/http/flows`
+
+Captured HTTP flows, paged by flow: each flow is its `http_request_start` and
+`http_response` rows, newest flow first.
+
+**Query params:** `target_id`, `since`, `before` (both on the request's start),
+`method`, `status` (a status or its first digits: `4`, `40`, `404`), `host`,
+`q` (text in the URL, host or content type), `limit` (flows; default 50, max
+500), `cursor`
+
+**Response:** `{ count: number, flowCount: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
+
+The rows go through the delivery like every read above: a withheld row is left
+out and counted in `excluded`, and a masked value leaves masked. A body stored
+outside the row comes back inline, masked; its `*_ref` stays only while the
+masking changed nothing, and `GET /api/http-body/<sha>` serves it. An unknown
+field, a bad `status`, `limit`, time or cursor is `400`.
+
+#### `GET /api/deconflict`
+
+The de-confliction table for one target: one row per action RedLog recorded on
+it, newest first, for a blue team to match against its own alerts. The Export
+menu's de-confliction export shapes the same rows (`src/core/deconflict.ts`).
+
+**Query params:** `target_id` (required; the IP address or domain as RedLog
+recorded the target, compared case-insensitively), `since`, `before`, `limit`
+(rows read; default 200, max 1000), `cursor`, `format` (`json` or `csv`,
+default `json`)
+
+**Response:** `{ target, columns, count: number, rows: Row[], scanned: number, excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
+
+A row is `{ timeUtc, sourceIp, operator, tool, command, url, target, eventId }`,
+made from the delivered rows only, so a withheld row is not in the table and a
+masked command stays masked. Rows that follow an action (a command's end and
+output, an HTTP response, an agent's tool result, a DNS answer) and RedLog's own
+rows are not actions and are left out; a kind RedLog does not know is shown.
+`scanned` is the rows read; paging is over them, so a page can hold fewer
+`rows` than `limit` while `hasMore` is `true`. `format=csv` answers
+`text/csv` with the same columns, header first, and the page state in
+`X-Redlog-Has-More`, `X-Redlog-Next-Cursor` and `X-Redlog-Excluded`. A missing
+`target_id`, an unknown field, a bad time, `limit`, `format` or cursor is `400`.
+No row does not prove nothing happened: it says nothing was recorded, or
+everything recorded was withheld (`excluded`).
+
 #### `GET /api/http-body/<sha>`
 
 `<sha>` is a 64-character lowercase hexadecimal body hash.
@@ -493,4 +540,6 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | POST | `/api/export/bundle` | export | Export |
 | GET | `/api/export/har` | export | Export |
 | GET | `/api/http-body/<sha>` | read | Events |
+| GET | `/api/http/flows` | read | Events |
+| GET | `/api/deconflict` | read | Events |
 | POST | `/api/http-verify` | append | Capture |

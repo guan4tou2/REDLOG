@@ -190,8 +190,17 @@ describe('GET /api/deconflict (new exit)', () => {
     expect(seen).toEqual([shown.flow, shown.tool, shown.command])
   })
 
+  it('answers the same table as CSV, masked, with the page state in headers', async () => {
+    const res = await call('GET', `/api/deconflict?target_id=${target}&format=csv`)
+    expect(res.status).toBe(200)
+    expect(res.raw).not.toContain(CANARY)
+    const lines = res.raw.split('\r\n')
+    expect(lines[0]).toBe(DECONFLICT_COLUMNS.join(','))
+    expect(lines.slice(1).map((l) => l.split(',').at(-1))).toEqual([shown.flow, shown.tool, shown.command])
+  })
+
   it('refuses a missing target, a bad range or cursor and an unknown field with a 400', async () => {
-    for (const bad of ['', 'target_id=', `target_id=${target}&since=noon`, `target_id=${target}&cursor=nope`, `target=${target}`]) {
+    for (const bad of ['', 'target_id=', `target_id=${target}&since=noon`, `target_id=${target}&cursor=nope`, `target=${target}`, `target_id=${target}&format=xml`]) {
       const res = await call('GET', `/api/deconflict?${bad}`)
       expect(res.status, bad).toBe(400)
       expect(typeof res.json().error, bad).toBe('string')

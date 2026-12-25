@@ -1,8 +1,9 @@
 // What an API read hands `deliver` and takes back (Spec 077 T016, FR-113 item 1,
 // FR-045).
 //
-// The five API reads (`GET /api/events`, `/api/events/search`,
-// `/api/http-body/:sha`, `POST /api/terminal/replay`, `GET /api/export/har`) read
+// The API reads (`GET /api/events`, `/api/events/search`, `/api/http/flows`,
+// `/api/deconflict`, `/api/http-body/:sha`, `POST /api/terminal/replay`,
+// `GET /api/export/har`) read
 // rows first and ask `deliver` about them afterwards. Each route block calls
 // `deliver(` itself, which is what `test/delivery/single-exit.test.ts` reads;
 // the two halves around that call are the same in every route and live here.

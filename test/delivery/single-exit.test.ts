@@ -883,6 +883,8 @@ const ROUTES: Record<string, Label> = {
   'GET /api/events/search': 'deliver',
   'GET /api/export/har': 'deliver',
   'GET /api/http-body/:sha': 'deliver',
+  'GET /api/http/flows': 'deliver',
+  'GET /api/deconflict': 'deliver',
   'POST /api/terminal/replay': 'deliver',
   'POST /api/export/bundle': 'deliver',
 
@@ -1123,11 +1125,17 @@ const CLI_LABELS: Record<string, Label> = {
   events: 'deliver',
   replay: 'deliver',
   export: 'deliver',
+  query: 'deliver',
+  target: 'deliver',
+  http: 'deliver',
+  deconflict: 'deliver',
+  body: 'deliver',
+  // `loot` lists recorded loot (a deliver read); `loot scan` is the write.
+  loot: 'deliver',
 
   // ── capture: a write entry ──────────────────────────────────────────────
   log: 'capture',
   mark: 'capture',
-  loot: 'capture',
   screenshot: 'capture',
 
   // ── no-event-content ────────────────────────────────────────────────────
