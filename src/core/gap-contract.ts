@@ -1,4 +1,5 @@
 import { isClockAnomaly, isInProcessStamp } from './signer-keys'
+import { kindTagOf } from './kinds/tag'
 
 // #4, docs/domain/SPEC-capture-source-lifecycle.md "Not recording is recorded".
 //
@@ -17,6 +18,8 @@ import { isClockAnomaly, isInProcessStamp } from './signer-keys'
 
 export const GAP_CONTRACT = 1
 export const GAP_SUBTYPES = ['capture_gap', 'capture_source_down', 'capture_source_up'] as const
+/** The kinds the contract covers: RedLog's own (`system`) rows of those subtypes. */
+const GAP_KINDS: readonly string[] = GAP_SUBTYPES.map((subtype) => `system:${subtype}`)
 
 /** Who wrote the gap. Closed. */
 export const GAP_SOURCES = ['api', 'file-watcher', 'hook-spool', 'managed-http-proxy'] as const
@@ -89,9 +92,9 @@ export function gapShapeProblem(data: Record<string, unknown>): string | null {
 
 /** The row claims the contract: RedLog's own gap kind with `gap_contract` set. */
 export function claimsGapContract(agentType: unknown, data: unknown): data is Record<string, unknown> {
-  return agentType === 'system' && data !== null && typeof data === 'object' && !Array.isArray(data)
+  return typeof agentType === 'string' && data !== null && typeof data === 'object' && !Array.isArray(data)
     && has(data as Record<string, unknown>, 'gap_contract')
-    && (GAP_SUBTYPES as readonly unknown[]).includes((data as Record<string, unknown>).subtype)
+    && GAP_KINDS.includes(kindTagOf(agentType, data as Record<string, unknown>))
 }
 
 /** A row the exemption covers: it claims the contract and has exactly its shape. */

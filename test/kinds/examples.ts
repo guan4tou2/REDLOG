@@ -145,6 +145,8 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:scope_recomputed': { in_scope: 3, flagged: 1 },
   'system:scope_cleared': { cleared: 1 },
   'system:capture_gap': { source: 'managed-http-proxy', reason: 'gap-unsaved', gap_reason: 'queue-full', units: 3 },
+  'system:capture_source_down': { gap_contract: 1, source: 'file-watcher', reason: 'failed', intentional: false, error: 'ENOSPC', watch_paths: 1 },
+  'system:capture_source_up': { gap_contract: 1, source: 'file-watcher', reason: 'failed', why: 'recovered', down_since: 1_700_000_000_000 },
   'system:http_proxy_started': { source: 'managed-http-proxy', state: 'running', proxy: 'http://127.0.0.1:8080', pid: 100, error: null },
   'system:http_proxy_stopped': { source: 'managed-http-proxy', state: 'stopped', proxy: null, pid: null, error: null },
   'system:http_proxy_failed': { source: 'managed-http-proxy', state: 'failed', proxy: null, pid: null, error: 'EADDRINUSE' },

@@ -40,7 +40,10 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // kinds; they are LEGACY kinds in examples.ts. 138 -> 130.
 // Spec 073 FR-039: `system:signing_key_added`, the chained signing-key change,
 // written by signing-key-change.ts. 130 -> 131.
-const KIND_COUNT = 131
+// #4: `system:capture_source_down` / `system:capture_source_up`, a source
+// that stopped recording and came back, written by the file watcher
+// (file-watcher.ts recordSource). 131 -> 133.
+const KIND_COUNT = 133
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

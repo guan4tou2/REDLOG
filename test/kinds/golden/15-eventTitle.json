@@ -140,6 +140,8 @@
   "system:bookmarks_pruned#legacy": "System event: bookmarks_pruned",
   "system:browser_launched": "▸ Browser (no proxy)",
   "system:capture_gap": "[gap] ? HTTP events lost, gap could not be saved",
+  "system:capture_source_down": "[gap] file-watcher stopped recording after an error",
+  "system:capture_source_up": "file-watcher is recording again",
   "system:cast_evicted": "System event: cast_evicted",
   "system:cast_pruned": "System event: cast_pruned",
   "system:chain_sample_broken": "Chain spot-check failed",
