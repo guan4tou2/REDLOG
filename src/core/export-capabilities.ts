@@ -4,7 +4,7 @@
 //
 // No imports: the renderer bundles this file.
 
-export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
+export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline' | 'markdown'
 
 export interface ExportCapabilities {
   snapshot: boolean
@@ -18,7 +18,10 @@ const CAPABILITIES: Record<ExportFormat, ExportCapabilities> = {
   ndjson: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false },
   bundle: { snapshot: true, boundedSubset: true, piiScrubbing: false, attachments: true },
   har: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false },
-  timeline: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false }
+  timeline: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false },
+  // One AI session in a reading of its transcript (C3.3a); the plan refuses
+  // any other subset.
+  markdown: { snapshot: true, boundedSubset: true, piiScrubbing: true, attachments: false }
 }
 
 export function isExportFormat(format: string): format is ExportFormat {

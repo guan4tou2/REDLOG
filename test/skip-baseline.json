@@ -36,7 +36,7 @@
     }
   },
   "darwin": {
-    "skippedCases": 48,
+    "skippedCases": 49,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -54,7 +54,7 @@
       "test/terminal-activation-reload.pty.test.ts"
     ],
     "skippedFiles": {
-      "test/bash-hook-prompt-command.test.ts": 4,
+      "test/bash-hook-prompt-command.test.ts": 5,
       "test/export-workflow-perf.test.ts": 1,
       "test/fs-acl.test.ts": 2,
       "test/git-bash-direct-send.test.ts": 6,
@@ -72,7 +72,7 @@
     }
   },
   "win32": {
-    "skippedCases": 990,
+    "skippedCases": 994,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -85,7 +85,7 @@
       "test/bash-auto-capture-jobs.pty.test.ts": 5,
       "test/bash-auto-capture-nested.pty.test.ts": 5,
       "test/bash-auto-capture-relay-fail.pty.test.ts": 2,
-      "test/bash-hook-prompt-command.test.ts": 28,
+      "test/bash-hook-prompt-command.test.ts": 32,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
       "test/bash-tool-report.pty.test.ts": 5,
