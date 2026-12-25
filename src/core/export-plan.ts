@@ -466,6 +466,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 export function normalizeExportRequest(request: ExportRequest): NormalizedExportRequest {
   if (!isExportFormat(request.format)) throw new Error('Invalid export format')
+  // An oversized pick is refused before it is copied or put in a set.
+  const raw = request.subset as { kind?: unknown; eventIds?: unknown } | undefined
+  if (raw?.kind === 'picked' && Array.isArray(raw.eventIds) && raw.eventIds.length > PICKED_EXPORT_LIMIT) throw new Error('Invalid picked export')
   const subset = structuredClone(request.subset ?? { kind: 'all' as const })
   if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked'].includes(subset.kind)) throw new Error('Invalid export subset')
   if (subset.kind === 'picked') {

@@ -5,6 +5,14 @@ import { executeEventQuery, queryEventsPage, queryHttpFlowPage, iterateCommandOu
 import { parseQuery } from './query/contract'
 import type { NormalizedExportRequest, ExportScopeSnapshot, ExportSnapshot } from './export-plan'
 
+/** The command id of a command end whose output was saved apart from it, so
+ *  a selection or a pick of the end row carries that output too. */
+function streamedCommandId(event: RedLogEvent): string | null {
+  return event.agentType === 'shell' && event.data.subtype === 'command_end'
+    && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string'
+    ? event.data.command_id : null
+}
+
 /** Resolve membership from persisted predicates, never a renderer page. */
 export function* iterateExportSelection(request: NormalizedExportRequest, snapshot: ExportSnapshot, scope: ExportScopeSnapshot): IterableIterator<RedLogEvent> {
   const subset = request.subset
@@ -51,15 +59,17 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
     // carries that output, as a selection does. Nothing is decided here:
     // `deliver` judges every yielded row, so a pin cannot override a
     // "do not deliver" mark, the scope or an unanswered row.
+    // Only rows of the picked project, as for an activity or a session: an id
+    // of a row another engagement wrote is not this pick's.
     const ids = new Set(subset.eventIds)
     const commands = new Set<string>()
     for (const event of iterateSnapshotEvents(snapshot)) {
-      if (!ids.has(event.id)) continue
-      if (event.agentType === 'shell' && event.data.subtype === 'command_end'
-        && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string') commands.add(event.data.command_id)
+      if (!ids.has(event.id) || event.engagementId !== subset.projectId) continue
+      const streamed = streamedCommandId(event)
+      if (streamed) commands.add(streamed)
     }
     for (const command of commands) for (const event of iterateCommandOutput(command, -1, snapshot)) ids.add(event.id)
-    for (const event of iterateSnapshotEvents(snapshot)) if (ids.has(event.id)) yield event
+    for (const event of iterateSnapshotEvents(snapshot)) if (ids.has(event.id) && event.engagementId === subset.projectId) yield event
     return
   }
   if (subset.kind !== 'selection') {
@@ -88,8 +98,8 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
         : queryEventsPage({ ...filter, snapshot, cursor, limit: 1000, excludeHousekeeping: subset.excludeHousekeeping })
     for (const event of page.items) {
       ids.add(event.id)
-      if (event.agentType === 'shell' && event.data.subtype === 'command_end'
-        && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string') commands.add(event.data.command_id)
+      const streamed = streamedCommandId(event)
+      if (streamed) commands.add(streamed)
       if (event.agentType === 'scanner' && typeof event.data.flow_id === 'string') flows.add(event.data.flow_id)
     }
     cursor = page.hasMore ? page.nextCursor : null

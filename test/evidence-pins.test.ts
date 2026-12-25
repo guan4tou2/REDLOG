@@ -195,6 +195,15 @@ describe('the basket in an export: an explicit pick deliver() still judges', () 
     expect(resolved.plan.counts.outOfScope).toBe(1)
   })
 
+  it('a picked id of a row another engagement wrote is not exported', async () => {
+    const mine = command('echo mine')
+    getDB().prepare(`INSERT INTO events (id, timestamp, engagement_id, session_id, operator_id, agent_type, subtype, hostname, source_ip, target_id, data, created_at, hash, prev_hash, signature)
+      VALUES ('foreign-1', 5, 'eng-other', 's', 'op', 'shell', 'command_end', '', '', 'in.test', '{"subtype":"command_end","command":"echo foreign-row"}', 5, 'h', 'p', 's')`).run()
+    const { text, ids: exported } = await exportPicked([mine, 'foreign-1'])
+    expect(exported).toEqual([mine])
+    expect(text).not.toContain('foreign-row')
+  })
+
   it('the plan does not depend on pin order', async () => {
     const ids = [command('id'), command('whoami')]
     const a = await handlers.get('data:resolveExportPlan')!({}, { format: 'json', subset: { kind: 'picked', projectId: ENG, eventIds: ids } })
@@ -212,5 +221,8 @@ describe('the basket in an export: an explicit pick deliver() still judges', () 
     for (const format of ['har', 'timeline']) expect(await refused({ format, subset: { kind: 'picked', projectId: ENG, eventIds: [a] } })).toBe(false)
     expect(() => normalizeExportRequest({ format: 'json', subset: { kind: 'picked', projectId: ENG, eventIds: Array.from({ length: PICKED_EXPORT_LIMIT + 1 }, (_, i) => `e${i}`) } })).toThrow('Invalid picked export')
     expect(() => normalizeExportRequest({ format: 'json', subset: { kind: 'picked', projectId: ENG, eventIds: [7 as never] } })).toThrow('Invalid picked export')
+    // Refused before the copy: structuredClone would throw DataCloneError on a function.
+    const uncloneable = Array.from({ length: PICKED_EXPORT_LIMIT + 1 }, () => (() => {}) as never)
+    expect(() => normalizeExportRequest({ format: 'json', subset: { kind: 'picked', projectId: ENG, eventIds: uncloneable } })).toThrow('Invalid picked export')
   })
 })
