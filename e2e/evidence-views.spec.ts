@@ -726,7 +726,9 @@ test.describe('ai-transcript-journey', () => {
 
       await openView(page, 'search')
       await page.locator('#reading-tab-ai').click()
-      const panel = page.locator('#reading-panel-ai')
+      // The session on screen: an opened session keeps its own panel, and the
+      // hidden "All sessions" one stays mounted with its place.
+      const panel = page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')
       await page.getByRole('combobox', { name: 'AI source' }).selectOption('claude-code')
       await pickSourceSession(page, 'alpha-session')
 

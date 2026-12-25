@@ -362,6 +362,8 @@ export interface RedLogAPI {
     toolCauseEvidence: (
       keys: import('../core/db/events').ToolCauseKey[]
     ) => Promise<import('../core/db/events').ToolCauseEvidence[]>
+    /** #15: the host each of up to 2000 AI tool-call rows aims at. */
+    toolTargets: (eventIds: string[]) => Promise<Array<{ eventId: string; target: string }>>
     distinctAgentTypes: () => Promise<string[]>
     /** §9/§14-4c: per-target counts + first/last-seen, aggregated in SQL over
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */

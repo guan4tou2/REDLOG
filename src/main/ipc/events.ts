@@ -15,7 +15,7 @@ import { PROJECT_CHANGED } from '../../core/ipc-outcome'
 import type { QueryParams } from '../services/query-protocol'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
-  executeEventQuery, fetchToolCounterparts, fetchToolCauseEvidence, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
+  executeEventQuery, fetchToolCounterparts, fetchToolCauseEvidence, fetchToolTargets, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
   countEvents, spanEvents, matchEventIds, type EventCountRequest, type EventMatchRequest,
   getEventCount, getLootCount, lootCountIsPartial, distinctAgentTypes,
   queryScreenshotPage,
@@ -190,6 +190,10 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // #15: the captured rows that name a tool call (the Transcript's provenance).
   ipcMain.handle('events:toolCauseEvidence', (_e, keys: ToolCauseKey[]) =>
     ctx.getActiveProject() ? fetchToolCauseEvidence(keys ?? []) : [])
+
+  // #15: the host each AI tool call on the page aims at (the Transcript's target filter).
+  ipcMain.handle('events:toolTargets', (_e, ids: string[]) =>
+    ctx.getActiveProject() ? fetchToolTargets(ids ?? []) : [])
 
   ipcMain.handle('events:distinctAgentTypes', () =>
     ctx.getActiveProject() ? distinctAgentTypes() : [])
