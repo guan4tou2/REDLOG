@@ -4,9 +4,23 @@
 >
 > **範圍**：近期工作順序、相依性與待決策項目。已交付的行為與驗證版本見[目前狀態](CURRENT-STATUS.md)。
 >
-> **核對範圍**：2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-23 只核對了 #96、#102、#105 三處的狀態。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
+> **核對範圍**：2026-12-25 依 `main@b89049cc` 把已合併的項目移出待做：專案備份與還原、開啟時完整性檢查、封存的第一部分、077 Phase 3／4 的 Bundle v5、T055、Phase 10、#96、`Timeline.tsx` 拆分，並加上「近期順序」一節；同日依擁有者的四支柱裁定改寫該節，列出不做與暫緩的項目（含同日砍除的 de-confliction 對帳匯出）。2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-23 只核對了 #96、#102、#105 三處的狀態。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
 >
 > **這一頁是唯一的工作順序。** 舊 #488（新 #13）曾自稱唯一的 roadmap，2026-12-10 關閉（[裁定 65](records/2026-12-10/DECISIONS.md)）。
+
+## 近期順序
+
+[總待辦](records/2026-12-24/MASTER-BACKLOG.md)在 2026-12-25 依擁有者的裁定改成四根支柱：所有工作只服務「錄得完整」與「不用手動記筆記」。逐項的範圍與驗收寫在那份紀錄。這裡只列順序與追蹤單；項目做完就從這裡移到[目前狀態](CURRENT-STATUS.md)。
+
+| 順序 | 工作 | 追蹤 |
+|---|---|---|
+| 收尾 | 進行中的 PR：HUD 閒置零 GPU、AI 逐字稿的兩段式交付與關聯；關閉已完成的 issue、清掉已合併的 worktree | [#37](https://github.com/guan4tou2/REDLOG/issues/37)、[#14](https://github.com/guan4tou2/REDLOG/issues/14)、[#15](https://github.com/guan4tou2/REDLOG/issues/15) |
+| 支柱 1：被動擷取完整、不卡頓 | shell hook 熱路徑低於 10 ms；來源缺口、容量與重送的誠實契約；HTTP 背景雜訊；能在單元測試驗的跨平台缺陷 | [#25](https://github.com/guan4tou2/REDLOG/issues/25)、[#4](https://github.com/guan4tou2/REDLOG/issues/4)、[#38](https://github.com/guan4tou2/REDLOG/issues/38)、[#36](https://github.com/guan4tou2/REDLOG/issues/36)、[#39](https://github.com/guan4tou2/REDLOG/issues/39)、[#97](https://github.com/guan4tou2/REDLOG/issues/97)、[#101](https://github.com/guan4tou2/REDLOG/issues/101)、[#102](https://github.com/guan4tou2/REDLOG/issues/102) |
+| 支柱 2：90 秒開箱 | 唯讀偵測 shell、tmux、Burp／Caido、AI 工具，接上既有的一鍵接入；擷取項目分三層呈現。不新增多頁精靈 | [#177](https://github.com/guan4tou2/REDLOG/issues/177)（只收被動偵測） |
+| 支柱 3：隔天寫報告 | 重查詢與匯出移到 worker；唯讀匯入並驗證他人的紀錄包；四項核心設定；AI session 匯出 Markdown 與證據釘選；UI v2 改成三個主視圖（[規格](records/2026-12-25/UI-V2-REDESIGN-SPEC.md)） | [#19](https://github.com/guan4tou2/REDLOG/issues/19)／[#23](https://github.com/guan4tou2/REDLOG/issues/23) |
+| 支柱 4：專案 harness、文件、三平台發版 | `redlog-cli` 唯讀查詢與 skill；事故回顧索引；本機 API 複檢；測試分軌；文件與 wiki 統一；`v0.20.0-rc.4` 實機走查 | [#1](https://github.com/guan4tou2/REDLOG/issues/1)、[#12](https://github.com/guan4tou2/REDLOG/issues/12)、[#22](https://github.com/guan4tou2/REDLOG/issues/22)、[#28](https://github.com/guan4tou2/REDLOG/issues/28)、[#111](https://github.com/guan4tou2/REDLOG/issues/111)、[#163](https://github.com/guan4tou2/REDLOG/issues/163)、[#265](https://github.com/guan4tou2/REDLOG/issues/265) |
+
+**不做**（不是延後）：反白文字的解碼氣泡、兩筆 HTTP 往返的並排 diff、AI 範圍的主動攔截（`PreToolUse` 阻擋）、外掛 registry 與更新器（含 Trust Diff 回滾）、獨立的攻擊階段標籤、藍隊 de-confliction 對帳表與 Ghostwriter JSON、授權測試時間窗（RoE）、截圖後強制標註。**暫緩到 v1.0 之後**：[#179](https://github.com/guan4tou2/REDLOG/issues/179) Phase 2/3（`ProjectSession` 全面改寫、`src/core/` 搬目錄、單一 `events` 表、`redlogd`）、OTLP 接收器、常駐 MCP server、多操作員 bundle 合併（[#133](https://github.com/guan4tou2/REDLOG/issues/133)）、RFC 3161 時間戳。理由見總待辦 §三。
 
 ## 桌面介面與本機資料保護
 
@@ -18,12 +32,12 @@
 
 | 順序 | 使用情境與驗收 | 進度與下一步 |
 |---|---|---|
-| P0.1 初次開啟與復原 | 初次使用、載入中、空清單與讀取失敗有不同狀態。索引異常不能覆蓋為空。還原前可取消，確認時重新核對備份，保留受損原件。 | 已改。只備援本機專案清單。專案資料庫、附件、設定的完整備份待做，須用副本驗證完整性、可用空間、還原到新位置及失敗回復，不能直接覆蓋現有專案。 |
-| P0.2 儲存與異常中斷 | 選擇器及主視窗在顯示時每分鐘檢查，回到視窗時重查。低於 1 GiB 只警告，無法取得時顯示未知，不把讀取失敗算成 0。 | 已改空間提醒與索引原子寫入。門檻為本輪採用的提醒值。非正常結束後的專案完整性檢查與修復待做，依 [073 FR-033](../specs/073-project-runtime-and-setting-scopes/spec.md) 分開判定。 |
+| P0.1 初次開啟與復原 | 初次使用、載入中、空清單與讀取失敗有不同狀態。索引異常不能覆蓋為空。還原前可取消，確認時重新核對備份，保留受損原件。 | 已改。完整專案備份與還原已合併（[#258](https://github.com/guan4tou2/REDLOG/pull/258)，073 T056）：只備份已關閉的專案，還原前驗 manifest、雜湊與空間，寫到新資料夾。原生驗收另計。 |
+| P0.2 儲存與異常中斷 | 選擇器及主視窗在顯示時每分鐘檢查，回到視窗時重查。低於 1 GiB 只警告，無法取得時顯示未知，不把讀取失敗算成 0。 | 已改空間提醒與索引原子寫入。門檻為本輪採用的提醒值。開啟時的資料庫檢查、索引 REINDEX 與復原到複本已合併（[#261](https://github.com/guan4tou2/REDLOG/pull/261)、[#267](https://github.com/guan4tou2/REDLOG/pull/267)，073 T058、T059）。待做：非正常結束的紀錄與補寫（[073 FR-033](../specs/073-project-runtime-and-setting-scopes/spec.md)，T050、T051）。 |
 | P0.3 設定與專案隔離 | 編輯後立即返回、寫入中改回原值、失敗再進入、同欄位另有更新，以及切換專案，均不可默默遺失或跨專案套用。遇衝突由使用者選保留哪個值。 | 已改。失敗草稿限本次執行期間。依 [064 FR-031、040、043](../specs/064-recording-first-workspace/spec.md) 驗收。程序遭強制終止後復原草稿另計。 |
 | P0.4 隱私與不可逆操作 | 移除遮蔽規則前明示影響，取消不寫入。診斷預設收合，複製內容等同本機預覽，開啟回報表單不帶診斷。 | 已改。診斷只組合固定欄位與套件內程式位置，不帶原始錯誤訊息。專案刪除保留確認，同名以資料夾 ID 辨識。完整附件涵蓋、例外及實際產物的比對沿用 [077 驗收](../specs/077-personal-content-and-delivery/verification.md)。 |
 | P1.1 找回專案 | 由最近使用或搜尋定位，辨別同名項目。改名失敗能保留輸入重試。空間量測失敗不冒充零。 | 已改。沿用最近使用排序，暫緩置頂與獨立歷史頁。容量分類、搬移與最近完整備份時間待有可靠資料來源後再提供。 |
-| P1.2 封存與歷史 | 封存與取消封存只對已關閉專案操作，封存後讀取不得寫回資料、設定或執行清理。 | 待做。依 [073 US6、FR-031–032](../specs/073-project-runtime-and-setting-scopes/spec.md) 的唯讀契約，沿用該規格原有排程。只隱藏編輯按鈕無法驗收。 |
+| P1.2 封存與歷史 | 封存與取消封存只對已關閉專案操作，封存後讀取不得寫回資料、設定或執行清理。 | 部分。封存標記與唯讀開啟已合併（[#255](https://github.com/guan4tou2/REDLOG/pull/255)）。073 T052 其餘部分、關閉時取消匯出（T053）與唯讀專案的匯出（T054）待做，依 [073 US6、FR-031–032](../specs/073-project-runtime-and-setting-scopes/spec.md)。只隱藏編輯按鈕無法驗收。 |
 | P1.3 設定與清理 | 首頁區分專案、本機及混合範圍。搜尋略過暫時狀態。可單獨恢復自動密度，或預覽後重設本機版面。 | 部分。已完成版面重設、取消、失敗回復與重試。若清除密度與回寫縮放都失敗，重開後仍能讀到原倍率。暫緩一鍵全部重設。大量清理前仍需列明範圍、期間、筆數、附件影響及不可回復項目，取消後資料不變。 |
 | P1.4 維護與回報 | 關於頁區分未查、檢查失敗、無更新與不可用，重試不重複提交。錯誤回報可先在本機確認內容。 | 已改失敗與重試。日誌設定讀寫與顯示資料夾失敗各自處理。版本與建置資訊沿用既有入口。平台相容性、離線安裝、解除安裝後資料保留與移除仍需各平台實機核對。 |
 | P1.5 隱私複核 | 在既有預覽核對附件清單、排除項、版本與實際結果，失敗不留下可誤認為完成的紀錄。 | 部分。已改規則移除與診斷。其餘依下節處理，版本歷史不重複保存私人原文。 |
@@ -46,21 +60,19 @@
 | 順序 | 剩餘工作 | 驗收重點 |
 |---|---|---|
 | 1 · 077 Phase 2 | 驗收完整交付流程與跨平台結果。T104 已依用途分組，樣本有 2 列誤分。 | 預覽、輸出與快捷鍵使用同一判定。通過所有出口的政策原文與鹽檢查，樣本誤分至多 20 列。 |
-| 2 · 072／074 | 已建立區間宣告與 SQLite 重建核心。目標彙總已移到唯讀 worker。已補齊種類登記表與兩份附檔的產生邏輯。仍需串接區間查詢與 Bundle v5 writer。 | 074 T056 的區間重建可對任一有序子集執行。兩份附檔均只使用交付後的資料。 |
-| 3 · 077 Phase 3／4 | 同一次升級交付 Bundle v5、鏈上佔位紀錄、遮蔽摘要、附件狀態與雙驗證器。 | TypeScript、Python 用同一份向量核對連結、計數、遮蔽替代值與附檔一致性。 |
-| 4 · 077 T055 | 依 Q32 把既有手動替代值遷入新機制，再移除舊清洗入口。 | 用舊專案驗證替代值、雜湊與原稽核事件關聯完整保留。 |
-| 5 · 驗收 | 以 Electron 與支援本機 socket 的環境驗證實際匯出及 API。 | 驗證實際視窗、預覽與產物一致，並確認三個平台的 CI。 |
+| 2 · 072／074 | 已建立區間宣告與 SQLite 重建核心。目標彙總已移到唯讀 worker。已補齊種類登記表與兩份附檔的產生邏輯。仍需串接區間查詢。 | 074 T056 的區間重建可對任一有序子集執行。兩份附檔均只使用交付後的資料。 |
+| 3 · 077 Phase 3／4 剩餘 | Bundle v5 已是預設，App 內與 Python 驗證器都讀 v5，遮蔽列與驗證器核對已合併（[#212](https://github.com/guan4tou2/REDLOG/pull/212)、[#216](https://github.com/guan4tou2/REDLOG/pull/216)、[#218](https://github.com/guan4tou2/REDLOG/pull/218)、[#224](https://github.com/guan4tou2/REDLOG/pull/224)）。[077 任務](../specs/077-personal-content-and-delivery/tasks.md)的 T041、T043、T044、T050、T051 仍未勾選，需逐項對帳是已做未勾還是未做。 | TypeScript、Python 用同一份向量核對連結、計數、遮蔽替代值與附檔一致性。 |
+| 4 · 驗收 | 以 Electron 與支援本機 socket 的環境驗證實際匯出及 API。 | 驗證實際視窗、預覽與產物一致，並確認三個平台的 CI。 |
 
 ## 其他工作如何接續
 
 | 工作 | 依賴與下一個可查驗的結果 |
 |---|---|
 | Windows 介面 [#102](https://github.com/guan4tou2/REDLOG/issues/102) | 鍵盤焦點與繁中按鈕文案已分別合併至 [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#120](https://github.com/guan4tou2/REDLOG/pull/120)。[#105](https://github.com/guan4tou2/REDLOG/pull/105) 於 2026-12-22 合併，安裝版驗收另見 [#111](https://github.com/guan4tou2/REDLOG/issues/111)。 |
-| 建置識別 [#96](https://github.com/guan4tou2/REDLOG/issues/96) | 建置前檢查已隨 #105 合併，#96 於 2026-12-22 關閉。發行產物的識別與「關於」頁要等下一個候選版才能實機核對。 |
 | 擷取完整性（071）與後續架構（072–076） | 071 的直接寫入遷移先按 T037 的檔案群對帳。T038／T039 收斂寫入契約。074 承接讀取工作執行緒，076 的擴充功能讀取等待 077 遮蔽前提。跨規格配對沿用[規格索引](../specs/README.md)與 [071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。 |
 | 名稱與位址（077 Phase 5） | SSH 跳轉與工作階段目標已驗收。續做直接連線位址、時間化名稱對應及範圍分類，再驗證目標頁與交付一致。 |
-| 範圍版本與匯入／匯出 | 擁有者排定在交付邊界之後處理。077 Phase 10 需能重建事件當時的授權，並記錄交付採用的範圍版本。之後再接匯入／匯出操作流程。[優先順序原文](records/2026-11-13/DECISIONS.md) |
-| 時間軸（078） | S4 補只有開始事件、限定時間、資料尚未載完或讀取失敗時的呈現。S5 的介面規格已核可，術語已補齊，待 e2e 與效能量測。[078 任務](../specs/078-timeline-command-intervals/tasks.md)收尾後，再依 [#33 D29](https://github.com/guan4tou2/REDLOG/issues/33) 拆分 `Timeline.tsx`。拆分時沿用既有鍵盤、焦點與版面測試，維持互動行為。 |
+| 範圍匯入／匯出 | 077 Phase 10 已合併：範圍版本存在鏈上，交付依事件當時的範圍，manifest 寫出版本（[#244](https://github.com/guan4tou2/REDLOG/pull/244)、[#246](https://github.com/guan4tou2/REDLOG/pull/246)、[#248](https://github.com/guan4tou2/REDLOG/pull/248)、[#251](https://github.com/guan4tou2/REDLOG/pull/251)）。Burp／Caido 範圍匯入已合併（[#185](https://github.com/guan4tou2/REDLOG/pull/185)、[#262](https://github.com/guan4tou2/REDLOG/pull/262)），Caido 的實機驗證見 [#265](https://github.com/guan4tou2/REDLOG/issues/265)。[優先順序原文](records/2026-11-13/DECISIONS.md) |
+| 時間軸（078） | S4 補只有開始事件、限定時間、資料尚未載完或讀取失敗時的呈現。S5 的介面規格已核可，術語已補齊，待 e2e 與效能量測。[078 任務](../specs/078-timeline-command-intervals/tasks.md)。`Timeline.tsx` 的狀態與元件已在 [#198](https://github.com/guan4tou2/REDLOG/pull/198)–[#227](https://github.com/guan4tou2/REDLOG/pull/227) 拆出（[#179](https://github.com/guan4tou2/REDLOG/issues/179)），檔案由約 2,700 行降到 1,334 行；剩餘的 live buffer 與 JSX 在 Tier 0。 |
 | 首次使用與 shell 擷取 | 12 月 1 日已處理八張決定單的方向。[#35](https://github.com/guan4tou2/REDLOG/issues/35)（舊 #874）是總入口，各子單留言記部分完成項。例：#24（舊 #855）沒有重現也沒有原始指令，2026-12-10 已關閉；#36（舊 #878）留有 shell 停錄後的狀態回報與原生驗收。[決定紀錄](records/2026-12-01/DECISIONS.md) · [#24](https://github.com/guan4tou2/REDLOG/issues/24) · [#36](https://github.com/guan4tou2/REDLOG/issues/36) |
 | 效能與原生驗收 | 079 待在原 Windows 11 主機、以原專案副本量測單次停頓是否在 1 秒內。大型專案整體操作另由 [#19](https://github.com/guan4tou2/REDLOG/issues/19) 追蹤（舊 #660 併入舊 #587，即 #19）。[Windows 19.8 萬事件量測](records/2026-11-13/PERF-660-WINDOWS-198K.md)已收錄。冷啟動、取消及切換專案仍由 #19 追蹤，兩項停頓複測見 [#23](https://github.com/guan4tou2/REDLOG/issues/23)。安裝與錄製流程按候選版本、平台在 [062](../specs/062-recording-workflow-consolidation/manual-acceptance.md)、[064](../specs/064-recording-first-workspace/contract-acceptance.md) 回填實測證據。[079 驗收](../specs/079-body-index-catch-up-in-slices/verification.md) · [跨平台總單 #12](https://github.com/guan4tou2/REDLOG/issues/12)（舊 #457） |
 

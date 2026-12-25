@@ -128,6 +128,9 @@ const api: RedLogAPI = {
     causeBridge: () => ipcRenderer.invoke('agents:causeBridge') as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>,
     setCauseBridge: (on: boolean) => ipcRenderer.invoke('agents:setCauseBridge', on) as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   },
+  environment: {
+    scan: () => ipcRenderer.invoke('environment:scan') as Promise<import('../core/environment-scan').EnvironmentScan>
+  },
   hookConfig: {
     get: () => ipcRenderer.invoke('hookConfig:get') as Promise<{ excludedPaths: string[] }>,
     save: (cfg: { excludedPaths?: string[] }) => ipcRenderer.invoke('hookConfig:save', cfg) as Promise<boolean>,
@@ -214,6 +217,9 @@ const api: RedLogAPI = {
     getNote: (eventId: string) =>
       ipcRenderer.invoke('events:getNote', eventId) as Promise<EventNote | null>,
     annotatedIds: () => ipcRenderer.invoke('events:annotatedIds') as Promise<string[]>,
+    pins: () => ipcRenderer.invoke('events:pins') as Promise<import('./api-contract').PinsState>,
+    setPinned: (ids: string[], pinned: boolean) =>
+      ipcRenderer.invoke('events:setPinned', ids, pinned) as Promise<import('./api-contract').PinChange>,
     attributionStats: () =>
       ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>
   },
