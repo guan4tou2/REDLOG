@@ -93,7 +93,7 @@ UI v2 只重組外殼資訊架構（9 頁側邊欄 → 1 頂部列 + 3 主視圖
 5. **`settings/HooksPanel.tsx` ＋ `WslPanel.tsx` ＋ `UnattributedSpoolRow.tsx`**（放 `設定 → 2. 擷取與多終端機`）：完整保留多終端機／多 Shell 接入、限定指定終端機 App 下拉（`terminalApp`）、殘留舊版 Hook 清除（`hookRetiredRemove`）、Windows WSL2 整合面板與未歸屬 Spool 佇列清理。
 6. **`settings/BrowserPage.tsx`**（放 `設定 → 2. 擷取與多終端機`）：完整保留隔離瀏覽器、Burp/Caido Upstream、CA 信任與進階折疊之 CDP 埠口／10 秒連線測試（`cdpPort` / `testConnection`）。
 7. **`settings/AgentsPanel.tsx`**（放 `設定 → 3. 插件與規則`）：完整保留多組授權工作目錄（`paths`＋資料夾選擇器）、自訂來源根目錄（`sourceRoot`）、已偵測 Sessions 清單與 `emitThinking`。
-8. **`settings/CaptureControlPage.tsx`**（放 `設定 → 2. 擷取與多終端機` 進階來源折疊區）：完整保留檔案監視器（路徑＋忽略）、程序監控（忽略）、連線監控與截圖 JPEG 品質（1–100）。
+8. **`settings/CaptureControlPage.tsx`**（放 `設定 → 3. 擷取與終端機` 進階來源折疊區）：完整保留檔案監視器（路徑＋忽略）、程序監控（忽略）、連線監控、截圖 JPEG 品質（1–100），**並重新加回選配「定期截圖」（預設關閉；支援 `intervalSec` 與 `diffThreshold` 防重複、遵守 Pause 與 `retention.screenshots` 上限；標記為 `trigger: 'periodic'`，預設永不納入標準匯出，僅手動釘選／明確勾選才交付）**。
 9. **`settings/RetentionPage.tsx` ＋ `StorageUsageGroup.tsx` ＋ `DeliveryRulesGroup.tsx` ＋ `LootRulesGroup.tsx`**（放 `設定 → 1. 此專案` 與 `3. 插件與規則`）：完整保留 `httpBodies` / `casts` / `screenshots` 三種輪替上限、`logged` 天數、儲存明細與大 sidecar 清理、自訂遮蔽與 `PluginSampleTester`。
 10. **`settings/GeneralPage.tsx` ＋ `AboutPage.tsx` ＋ `LocalFootprintGroup.tsx`**（放 `設定 → 4. 本機、HUD 與關於`）：完整保留語言、時區、縮放密度與重設、Profile 匯入匯出、完整更新生命週期、`redlog-cli` 路徑複製、開啟除錯日誌資料夾（`debug.reveal`）與 `Host Changes` 一鍵還原。
 11. **其餘關鍵元件與真實按鈕精準落點**：
