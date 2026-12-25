@@ -21,6 +21,7 @@ import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
 import { exactKind } from '../kinds/registry'
+import { BUILTIN_TERMINAL_TAG } from '../kinds/types'
 import { httpExchangeSql } from '../activity-projection'
 import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
 
@@ -940,9 +941,9 @@ export function queryPreviousBuiltinCommandEndAt(recordingId: string, afterRow: 
   const cut = id.indexOf(':')
   const row = getReadonlyDB().prepare(`SELECT timestamp FROM events
     WHERE rowid > ? AND rowid < ? AND agent_type = ? AND subtype = ?
-      AND json_extract(data, '$.source') = 'builtin-terminal'
+      AND json_extract(data, '$.source') = ?
       AND json_extract(data, '$.recordingId') = ?
-    ORDER BY rowid DESC LIMIT 1`).get(afterRow, beforeRow, id.slice(0, cut), id.slice(cut + 1), recordingId) as { timestamp: number } | undefined
+    ORDER BY rowid DESC LIMIT 1`).get(afterRow, beforeRow, id.slice(0, cut), id.slice(cut + 1), BUILTIN_TERMINAL_TAG, recordingId) as { timestamp: number } | undefined
   return row ? row.timestamp : null
 }
 
