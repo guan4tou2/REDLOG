@@ -10,10 +10,14 @@
 // the stamp, or edited by hand does not join the list a client receives.
 
 import { kindTagOf } from './kinds/tag'
+import { isInProcessStamp } from './signer-keys'
+import type { TargetVia } from './ingest/stamp'
 import type { RedLogEvent } from './db/events'
 import type { ExportSnapshot } from './export-plan'
 
 export const MARKER_CATEGORIES = ['cleanup'] as const
+/** How an in-process marker can have got its target (markers.ts markerTarget). */
+const TARGET_VIAS: readonly TargetVia[] = ['none', 'operator-selected', 'explicit', 'extracted', 'command']
 export type MarkerCategory = typeof MARKER_CATEGORIES[number]
 
 export function isMarkerCategory(value: unknown): value is MarkerCategory {
@@ -32,8 +36,9 @@ export function externalMarkerCategory(agentType: string, data: Record<string, u
 export function isCleanupTodo(row: { agentType: string; data?: Record<string, unknown> | null }): boolean {
   const data = row.data ?? {}
   if (kindTagOf(row.agentType, data) !== 'marker:' || data.category !== 'cleanup') return false
-  const stamp = data._ingest
-  return stamp !== null && typeof stamp === 'object' && !Array.isArray(stamp) && (stamp as Record<string, unknown>).producer === 'in-process'
+  // The whole stamp ingestEvent writes for an in-process row, not only its
+  // producer: a forged `_ingest` cannot pass by naming the producer.
+  return isInProcessStamp(data._ingest, TARGET_VIAS)
 }
 
 /** The cleanup export's rows (Spec 081 FR-008): the project's to-dos, then

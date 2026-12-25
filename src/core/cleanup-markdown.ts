@@ -13,6 +13,9 @@ import { kindTagOf } from './kinds/tag'
 export interface CleanupMarkdownRow {
   id: string
   timestamp: number
+  /** When the row was stored: amendments fold in this order, as the
+   *  Inspector's queryMarkerAmendments reads them, not by their claimed time. */
+  createdAt?: number
   agentType: string
   targetId?: string | null
   data?: Record<string, unknown> | null
@@ -40,9 +43,13 @@ export class CleanupMarkdownList {
   get size(): number { return this.todos.length }
 
   render(header: CleanupMarkdownHeader): string {
-    // The latest amendment of each field wins, as the Inspector reads it.
+    // The latest amendment of each field wins, in the Inspector's order
+    // (stored time, then the order rows were delivered), so a corrected clock
+    // cannot make the file and the screen disagree on what a to-do says.
     const latest = new Map<string, { title?: string; notes?: string }>()
-    for (const a of [...this.amendments].sort((x, y) => x.timestamp - y.timestamp || x.id.localeCompare(y.id))) {
+    const order = this.amendments.map((row, at) => ({ row, at }))
+      .sort((x, y) => (x.row.createdAt ?? 0) - (y.row.createdAt ?? 0) || x.at - y.at).map((x) => x.row)
+    for (const a of order) {
       const id = str(a.data?.markerId)
       if (!id) continue
       const now = latest.get(id) ?? {}

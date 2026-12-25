@@ -113,6 +113,9 @@ export function registerMarkersIpc(
     const proj = ctx.getActiveProject()
     if (!proj) return null
     const config = loadConfig(getProjectDir(proj))
+    // An archived project writes nothing (Spec 073, 081 FR-011), said by name
+    // as marker:amend says it, before any read of the request.
+    if (dbReadOnly()) throw new Error('project-archived')
     // Spec 081 FR-002: the one field this adds, checked rather than dropped.
     if (data.category !== undefined && !isMarkerCategory(data.category)) throw new Error('invalid-category')
     const category = data.category as MarkerCategory | undefined

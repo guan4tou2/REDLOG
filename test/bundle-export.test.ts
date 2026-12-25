@@ -471,6 +471,36 @@ describeDB('what the bundle leaves out', () => {
     if (withTodos.python !== null) expect(withTodos.python).toBe(0)
   })
 
+  it('a to-do whose category is changed or deleted in the bundle breaks the chain for both verifiers (Spec 081, #331 review)', async () => {
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    const child = require('node:child_process') as typeof import('node:child_process')
+    const python = findPython(child)
+    ins('marker', { title: 'Delete /var/www/html/shell.php', category: 'cleanup' })
+    ins('marker', { title: 'Remove user tmpadmin', category: 'cleanup' })
+    const edits: Array<[string, (line: string) => string]> = [
+      ['changed', (line) => line.replace('\\"category\\":\\"cleanup\\"', '\\"category\\":\\"other\\"')],
+      ['deleted', (line) => line.replace(/,\\"category\\":\\"cleanup\\"|\\"category\\":\\"cleanup\\",?/, '')]
+    ]
+    for (const [name, edit] of edits) {
+      const { outDir } = exportBundle('eng', directScope())
+      const file = path.join(outDir, 'events.jsonl')
+      const lines = fs.readFileSync(file, 'utf8').split('\n')
+      const at = lines.findIndex((l) => l.includes('Remove user tmpadmin'))
+      const edited = edit(lines[at])
+      expect(edited, name).not.toBe(lines[at])
+      lines[at] = edited
+      fs.writeFileSync(file, lines.join('\n'))
+      const verdict = verifyBundleDir(outDir)
+      expect(verdict.exitCode, `${name}: ${verdict.problems.join('; ')}`).not.toBe(0)
+      expect(verdict.problems.join('\n'), name).toMatch(/CHAIN BROKEN/)
+      const verifier = path.join(outDir, 'redlog-verify.py')
+      if (!python || !fs.existsSync(verifier)) continue
+      const run = child.spawnSync(python, [verifier, '--hash-only', outDir], { encoding: 'utf-8', timeout: SPAWN_MS })
+      expect(run.status, `${name}: ${run.stdout}${run.stderr}`).toBe(1)
+      expect(run.stdout + run.stderr, name).toMatch(/CHAIN BROKEN/)
+    }
+  }, 60_000)
+
   it('the python verifier passes a clean bundle and fails a tampered evidence file', () => {
     seedFile('screenshots', 'shot.jpg', 'REAL-IMAGE-BYTES')
     const { outDir } = exportBundle('eng', directScope())

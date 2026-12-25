@@ -75,6 +75,17 @@ describe('a cleanup to-do (Spec 081)', () => {
     expect(isCleanupTodo(legacy)).toBe(false)
     expect(isCleanupTodo({ agentType: 'marker', data: { subtype: 'amended', category: 'cleanup', _ingest: { producer: 'in-process' } } })).toBe(false)
     expect(isCleanupTodo({ agentType: 'shell', data: { category: 'cleanup', _ingest: { producer: 'in-process' } } })).toBe(false)
+    // The whole stamp, not its producer (#331 review): a row that names the
+    // in-process producer through another door, or adds a key, is not a to-do.
+    const real = create({}, { title: 'real', category: 'cleanup' }) as Row
+    const data = queryEventById(real.id)!.data
+    const own = data._ingest as Record<string, unknown>
+    const as = (s: Record<string, unknown>) => ({ agentType: 'marker', data: { ...data, _ingest: s } })
+    expect(isCleanupTodo(as(own))).toBe(true)
+    expect(isCleanupTodo(as({ ...own, target_via: 'operator-selected' }))).toBe(true)
+    for (const forged of [{ ...own, door: 'api' }, { ...own, auth: 'bearer' }, { ...own, credential: 'agent-tools' }, { ...own, extra: 1 }, { ...own, event_id: 'x' }, { producer: 'in-process' }]) {
+      expect(isCleanupTodo(as(forged)), JSON.stringify(forged)).toBe(false)
+    }
   })
 
   it('cannot have its type amended, and keeps its type when its title is amended (7)', () => {
@@ -91,7 +102,7 @@ describe('a cleanup to-do (Spec 081)', () => {
     const before = getEventCount()
     closeDB()
     openArchivedProjectDB(dir, 'eng-1', { checked: true })
-    expect(create({}, { title: 'x', category: 'cleanup' })).toBeNull()
+    for (const input of [{ title: 'x', category: 'cleanup' }, { title: 'plain' }]) expect(() => create({}, input)).toThrow('project-archived')
     expect(getEventCount()).toBe(before)
   })
 

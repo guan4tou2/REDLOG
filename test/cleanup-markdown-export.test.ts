@@ -16,7 +16,11 @@ const CANARY = 'cnry-cleanup-0001'
 let dir: string
 let handlers: Map<string, (_event: unknown, ...input: any[]) => any>
 
-const stamp = (producer = 'in-process') => ({ _ingest: { producer, target_via: 'explicit' } })
+// The stamp ingestEvent writes for an in-process row (ingest/stamp.ts), key
+// for key; isCleanupTodo checks all of it.
+let stamps = 0
+const stamp = (producer = 'in-process') => ({ _ingest: { v: 1, door: 'in-process', producer, credential: null, auth: 'in-process',
+  event_id: `0190a000-0000-7000-8000-${String(++stamps).padStart(12, '0')}`, target_via: 'explicit' } })
 const todo = (id: string, ts: number, title: string, notes: string, producer?: string) =>
   addExportEvent('events', id, ts, { agentType: 'marker', subtype: '', targetId: 'in.test', data: { ...stamp(producer), title, notes, category: 'cleanup' } })
 
@@ -63,6 +67,21 @@ it('lists the to-dos in time order, masked, with the latest amendment, and nothi
   expect(text).toContain('1970-01-01T00:00:01.000Z, event `t1`, target `in.test`')
   expect(text).toContain('3 cleanup to-dos are listed.')
   expect(text).toContain('Nothing was withheld.')
+})
+
+it('folds amendments in the order the Inspector reads them, by stored time, not claimed time (#331 review)', async () => {
+  getDB().transaction(() => {
+    todo('t1', 1000, 'Delete /var/www/html/shell.php', 'first')
+    // Stored first, but its clock ran ahead: ordered by timestamp it would be
+    // the latest, and the file would disagree with the Inspector.
+    addExportEvent('events', 'a1', 9000, { agentType: 'marker', subtype: 'amended', targetId: 'in.test', createdAt: 5000, data: { ...stamp(), markerId: 't1', _causes: ['t1'], title: 'Stored first' } })
+    addExportEvent('events', 'a2', 5000, { agentType: 'marker', subtype: 'amended', targetId: 'in.test', createdAt: 6000, data: { ...stamp(), markerId: 't1', _causes: ['t1'], title: 'Stored last' } })
+  })()
+  const { queryMarkerAmendments } = await import('../src/core/db/event-queries')
+  const inspector = queryMarkerAmendments(['t1']).map((r) => r.data.title)
+  expect(inspector).toEqual(['Stored first', 'Stored last'])
+  const { text } = await exportCleanup()
+  expect(titles(text)).toEqual(['Stored last'])
 })
 
 it('leaves out a to-do marked not to deliver, with its amendment, and says one was withheld (8)', async () => {
