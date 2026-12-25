@@ -4,6 +4,7 @@ import { diffConfig } from '../../../core/config-patch'
 import { applyScopeImport, planScopeImport, type ForeignScope } from '../../../core/scope-import'
 import { useI18n } from '../i18n'
 import { isComposing } from '../lib/ime'
+import { useProjectReadOnly } from '../lib/shellStore'
 import { isProseLine, parseScopeInput, splitRejected } from '../lib/scopeInput'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
@@ -75,6 +76,10 @@ type Note =
  *  lose the field's text. */
 export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Element {
   const { t } = useI18n()
+  // Read-only: the field, the import and every remove stay in place,
+  // disabled, with the reason (§10.2). Main refuses the write regardless.
+  const readOnly = useProjectReadOnly()
+  const why = readOnly ? t('shell.readOnlyBlocked') : undefined
   const [draft, setDraft] = useState('')
   const [rejected, setRejected] = useState<string[]>([])
   const [proseCount, setProseCount] = useState(0)
@@ -175,7 +180,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
           {kind === 'exclude' && <span aria-hidden="true" className="text-redlog-warn">!</span>}
           <span title={rule} className={`min-w-0 overflow-hidden text-ellipsis ${kind === 'exclude' ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{rule}</span>
           {kind === 'exclude' && <span className="font-sans text-redlog-text-faint">{t('targetsScope.exclude')}</span>}
-          <IconButton label={t('common.removeItem', { item: rule })} disabled={busy} onClick={() => { void remove(rule, kind) }}
+          <IconButton label={t('common.removeItem', { item: rule })} disabled={busy || readOnly} onClick={() => { void remove(rule, kind) }}
             className="ml-auto shrink-0 text-redlog-text-faint hover:text-redlog-text disabled:opacity-40">
             <X size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
@@ -195,11 +200,13 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
       aria-invalid={rejected.length > 0 || undefined}
       aria-describedby={rejected.length > 0 ? rejectedId : undefined}
       rows={1}
+      disabled={readOnly}
+      title={why}
       readOnly={busy}
       value={draft}
       onChange={(e) => { setDraft(e.target.value); setRejected([]); setProseCount(0) }}
       onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); void add() } }}
-      className={`mt-2 block w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1 font-mono text-xs text-redlog-text placeholder:text-redlog-text-faint ${FIELD_FOCUS_RING}`}
+      className={`mt-2 block w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1 font-mono text-xs text-redlog-text placeholder:text-redlog-text-faint disabled:cursor-not-allowed disabled:opacity-40 ${FIELD_FOCUS_RING}`}
     />
     {rejected.length > 0 && <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="mt-1 font-mono text-xs text-redlog-warn">
       {rejectedOther.length > 0 && t('settings.scopeRejected', { entries: rejectedOther.join(', ') })}
@@ -209,7 +216,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     {proseCount > 0 && <p data-testid="list-field-prose" role="status" className="mt-1 text-xs text-redlog-warn">
       {t('settings.scopeProse', { count: proseCount })}
     </p>}
-    {!plan && <Button size="compact" level="quiet" data-testid="scope-import" className="mt-2" disabled={busy || picking} onClick={() => { void pickFile() }}>
+    {!plan && <Button size="compact" level="quiet" data-testid="scope-import" className="mt-2" disabled={busy || picking || readOnly} title={why} onClick={() => { void pickFile() }}>
       {t(picking ? 'scopeImport.reading' : 'scopeImport.button')}
     </Button>}
     {plan && <ScopeImportPreview plan={plan} busy={busy} t={t} onConfirm={() => { void confirmImport() }} onCancel={() => setForeign(null)} />}
@@ -219,7 +226,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
       {note.kind === 'removed' && t('targetsScope.removed', { rule: note.rule })}
       {note.kind === 'notSaved' && t('targetsScope.notSaved')}
       {note.kind === 'importFailed' && note.text}
-      {(note.kind === 'added' || note.kind === 'removed') && <Button size="compact" level="quiet" data-testid="scope-rules-undo" disabled={busy} onClick={() => { void undo(note.undo) }}>{t('toast.undo')}</Button>}
+      {(note.kind === 'added' || note.kind === 'removed') && <Button size="compact" level="quiet" data-testid="scope-rules-undo" disabled={busy || readOnly} onClick={() => { void undo(note.undo) }}>{t('toast.undo')}</Button>}
     </p>}
   </>
 }

@@ -76,7 +76,7 @@ test('nothing the app draws sits under the OS window buttons', async () => {
     await expect(page.getByTestId('activity-reader')).toHaveCount(0)
 
     // One dialog from the title strip itself.
-    await page.locator('[aria-haspopup="dialog"]').first().click()
+    await page.getByTestId('titlebar-export').click()
     await expect(page.getByTestId('export-dialog')).toBeVisible()
     await everySize(app, page, 'export dialog')
   } catch (e) {

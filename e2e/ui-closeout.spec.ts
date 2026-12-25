@@ -84,7 +84,7 @@ test.describe.serial('read failures and a small window (#298)', () => {
 
   async function openScope(): Promise<void> {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
-    await page.keyboard.press(`${mod}+9`)
+    await page.keyboard.press(`${mod}+,`)
     await openSettingsPage(page, 'scope')
   }
 

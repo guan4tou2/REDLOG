@@ -136,7 +136,7 @@ test.describe('packaged app', () => {
             return
           }
           await expectClearOfCaptionControls(page, 'packaged app, project open')
-          await page.locator('[aria-haspopup="dialog"]').first().click()
+          await page.getByTestId('titlebar-export').click()
           await expect(page.getByTestId('export-dialog')).toBeVisible()
           await expectClearOfCaptionControls(page, 'packaged app, export dialog open')
           await page.keyboard.press('Escape')

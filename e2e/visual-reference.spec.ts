@@ -189,7 +189,9 @@ test.describe.serial('visual-reference', () => {
       try {
         for (const [i, view] of PAGES.entries()) {
           await openView(page, view)
-          await expect(page.locator(`[data-testid="view-root"][data-view="${view}"]`)).toBeVisible()
+          // UI v2: the terminal is a drawer under the view, not a page.
+          if (view === 'terminal') await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+          else await expect(page.locator(`[data-testid="view-root"][data-view="${view}"]`)).toBeVisible()
           if (view === 'dashboard') {
             await expect(page.getByTestId('first-run-strip')).toHaveCount(0)
           }

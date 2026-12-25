@@ -617,9 +617,9 @@ test.describe('touch emulation', () => {
 })
 
 for (const [width, height, scale] of [[800, 720, 1], [390, 310, 1.4]]) {
-  test('Tab focus contrast · sidebar ' + width, async ({ page }, info) => {
+  test('Tab focus contrast · view tabs ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height })
-    await open(page, 'view=sidebar&lang=en&scale=' + scale)
+    await open(page, 'view=tabs&lang=en&scale=' + scale)
     const count = await page.getByRole('navigation').getByRole('button').count()
     expect(count).toBeGreaterThan(1)
     expect(await measureFocus(page, info)).toHaveLength(count)

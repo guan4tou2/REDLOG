@@ -571,7 +571,7 @@ export interface RedLogAPI {
   terminal: {
     spawn: (id: string, cols: number, rows: number, shellId?: string) =>
       Promise<{ pid: number; shell: string; shellLabel: string; hookSourced: boolean } & TerminalCastState>
-    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none' }>>
+    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none'; /** The executable, from the catalog: tells two shells with one name apart. */ command?: string }>>
     write: (id: string, data: string) => void
     resize: (id: string, cols: number, rows: number) => void
     /** Characters of this pane's output xterm has parsed (flow control). */
