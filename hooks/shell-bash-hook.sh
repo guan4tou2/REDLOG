@@ -430,6 +430,19 @@ _redlog_history_tail() {
   _redlog_hist=$(HISTTIMEFORMAT='' builtin history "$1" 2>/dev/null)
 }
 
+# What a shell killed before its exit trap ran left: an empty file, but one
+# per shell. Removed from the background sweep as the next bash loads.
+_redlog_sweep_history_files() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f pid
+  for f in "$dir"/.hist.*; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    pid=${f##*/.hist.}
+    [[ "$pid" == [0-9]* && "$pid" != *[!0-9]* && "$pid" != "$$" ]] || continue
+    kill -0 "$pid" 2>/dev/null && continue
+    rm -f "$f" 2>/dev/null
+  done
+}
+
 # This shell's history file, as the hook loads. Owner-only from the start: it
 # holds a command line, however briefly.
 _redlog_history_file_init() {
@@ -1261,4 +1274,4 @@ _redlog_state --action begin >/dev/null 2>&1
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
 # Behind the prompt: with thousands left over it is not something to wait for.
-( _redlog_sweep_relay_dirs </dev/null >/dev/null 2>&1 & )
+( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; } </dev/null >/dev/null 2>&1 & )
