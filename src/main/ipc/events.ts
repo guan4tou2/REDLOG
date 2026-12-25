@@ -14,7 +14,7 @@ import type { IpcContext } from './types'
 import { handle, projectGate } from './handle'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
-  executeEventQuery, fetchToolCounterparts, type EventQueryRequest, type ToolPairKey,
+  executeEventQuery, fetchToolCounterparts, fetchToolCauseEvidence, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
   countEvents, spanEvents, matchEventIds, type EventCountRequest, type EventMatchRequest,
   getEventCount, getLootCount, lootCountIsPartial, distinctAgentTypes,
   queryScreenshotPage,
@@ -173,6 +173,10 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
 
   ipcMain.handle('events:toolCounterparts', (_e, keys: ToolPairKey[]) =>
     ctx.getActiveProject() ? fetchToolCounterparts(keys ?? []) : [])
+
+  // #15: the captured rows that name a tool call (the Transcript's provenance).
+  ipcMain.handle('events:toolCauseEvidence', (_e, keys: ToolCauseKey[]) =>
+    ctx.getActiveProject() ? fetchToolCauseEvidence(keys ?? []) : [])
 
   ipcMain.handle('events:distinctAgentTypes', () =>
     ctx.getActiveProject() ? distinctAgentTypes() : [])
