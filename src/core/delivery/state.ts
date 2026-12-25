@@ -39,6 +39,7 @@ import { tunnelsInCommand } from '../tunnel-command'
 import { candidateRows, compileSelector, indexRows, isContentFreeGapRow, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 import type { RuleDecision } from './rules'
+import { kindOf } from '../kinds/registry'
 
 /** FR-001's three states. `deliver()` turns `ask` into `unanswered`. */
 export type DeliveryState =
@@ -360,7 +361,8 @@ export const DELIBERATE_SCREENSHOT_TRIGGERS: readonly string[] = ['manual', 'pas
  *  app's writer stores one (from 158600f0 on), so such a row was posted by an
  *  outside tool to `POST /api/events`, the same act as `api`. */
 export function isAutomaticScreenshot(row: DeliveryRow): boolean {
-  if (row.agentType !== 'screenshot' || row.data.trigger === undefined || row.data.trigger === null) return false
+  if (kindOf(row)?.export.attachment !== 'screenshot') return false
+  if (row.data.trigger === undefined || row.data.trigger === null) return false
   return !(typeof row.data.trigger === 'string' && DELIBERATE_SCREENSHOT_TRIGGERS.includes(row.data.trigger))
 }
 

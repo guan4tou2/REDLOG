@@ -821,19 +821,18 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (fs.existsSync(srcShots)) {
     const shotFilenameToTarget = new Map<string, string | null>()
     const shotRows = db.prepare(
-      `SELECT json_extract(data, '$.filename') AS filename, target_id
+      `SELECT json_extract(data, '$.filename') AS filename, target_id, rowid AS row_id
        FROM events WHERE agent_type = 'screenshot'`
-    ).all() as Array<{ filename: string | null; target_id: string | null }>
-    for (const r of shotRows) {
-      if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
-    }
+    ).all() as Array<{ filename: string | null; target_id: string | null; row_id: number }>
     // The screenshot files a row inside the snapshot names. An automatic file
     // with none is not judged by any row, so it is not delivered (owner
     // ruling 2026-12-25 §3); `isAutomaticShotFile` says why.
-    const shotsInSnapshot = new Set((db.prepare(
-      `SELECT json_extract(data, '$.filename') AS filename
-       FROM events WHERE agent_type = 'screenshot' AND rowid <= ?`
-    ).all(shotSnap.chainedMaxRowId) as Array<{ filename: string | null }>).flatMap((r) => r.filename ? [r.filename] : []))
+    const shotsInSnapshot = new Set<string>()
+    for (const r of shotRows) {
+      if (!r.filename) continue
+      shotFilenameToTarget.set(r.filename, r.target_id)
+      if (r.row_id <= shotSnap.chainedMaxRowId) shotsInSnapshot.add(r.filename)
+    }
     let dirCreated = false
     for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
       const s = path.join(srcShots, name)
