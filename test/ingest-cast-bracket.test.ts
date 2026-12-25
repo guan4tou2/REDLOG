@@ -87,6 +87,48 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
     expect(end.event?.data.io).toMatchObject({ off: 100, len: 10 })
   })
 
+  // The shell outbox (#25) delivers command_start after the command has run:
+  // by arrival the output and the next prompt are already in the cast, so
+  // only the start's own time can place the range. CI caught a range that
+  // held the next prompt and none of the echo (e2e/command-io.spec.ts).
+  describe('a start that arrives after its output (shell outbox)', () => {
+    it('keeps an output frame recorded in the same millisecond as the start', () => {
+      const t = Date.now() - 100
+      write(t - 30, 20)             // the typed command line
+      write(t, 25)                  // the echo's output, the same ms as the start
+      write(t + 15, 30)             // the next prompt
+      send('command_start', t)
+      const end = send('command_end', t + 10, { exit_code: 0 })
+      const io = end.event?.data.io as { off: number; len: number }
+      expect(io.off).toBe(120)
+      expect(io.off + io.len).toBeGreaterThanOrEqual(145)
+    })
+
+    it('keeps an output frame recorded a millisecond before the start (the two clocks are read apart)', () => {
+      const t = Date.now() - 100
+      write(t - 30, 20)
+      write(t - 1, 25)
+      write(t + 15, 30)
+      send('command_start', t)
+      const end = send('command_end', t + 10, { exit_code: 0 })
+      const io = end.event?.data.io as { off: number; len: number }
+      expect(io.off).toBeLessThanOrEqual(120)
+      expect(io.off + io.len).toBeGreaterThanOrEqual(145)
+    })
+
+    it('keeps an output frame that shares a window with the typed line', () => {
+      const t = Date.now() - 100
+      write(t - 5, 20)              // typed line, then output 3 ms after the start:
+      write(t + 3, 25)              // one window (coalesceMs 10)
+      write(t + 40, 30)
+      send('command_start', t)
+      const end = send('command_end', t + 20, { exit_code: 0 })
+      const io = end.event?.data.io as { off: number; len: number }
+      expect(io.off).toBeLessThanOrEqual(120)
+      expect(io.off + io.len).toBeGreaterThanOrEqual(145)
+    })
+  })
+
   it('falls back to arrival when the start carries no usable time', () => {
     const now = Date.now()
     write(now - 10, 5)

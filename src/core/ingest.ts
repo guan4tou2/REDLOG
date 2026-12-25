@@ -73,6 +73,13 @@ export type CastProbe = (terminalId: string, at?: { ms: number; edge: 'start' | 
 const LATE_END_MS = 1500
 /** Output the PTY delivers after the shell's own end time: a ConPTY hop. */
 const END_SETTLE_MS = 250
+/** How far before its own time a command's start is placed in the cast. The
+ *  shell reads its clock in the hook and the app reads its own as each frame
+ *  arrives; a start that arrives after its output (the shell outbox, #25)
+ *  has no arrival bound to fall back on, and a frame stamped a millisecond
+ *  early would leave the first output out. One coalescing window of the cast
+ *  index: what it takes in is at most the end of the typed line. */
+const START_SKEW_MS = 10
 
 let lootDetectorRef: LootDetectorLike | null = null
 let alertRuntimeRef: AlertRuntimeLike | null = null
@@ -674,7 +681,7 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
         const at = fieldNumber(data.source_timestamp)
         const timed = Number.isFinite(at) && at > 0
         if (isStart) {
-          const then = timed ? castProbe(termId, { ms: at, edge: 'start' }) : null
+          const then = timed ? castProbe(termId, { ms: at - START_SKEW_MS, edge: 'start' }) : null
           castOffsetAtStart.set(termId, then ? Math.min(then.offset, pos.offset) : pos.offset)
         } else if (data.subtype === 'command_end') {
           const from = castOffsetAtStart.get(termId)
