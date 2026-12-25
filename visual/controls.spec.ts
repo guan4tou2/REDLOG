@@ -700,7 +700,7 @@ async function instrument(page: Page) {
 }
 const dump = async (page: Page, title: string) => console.log(`--- ${title}\n` + (await page.evaluate(() => (window as any).__log as string[])).join('\n'))
 
-for (let i = 0; i < 12; i++) test(`DIAG restore ${i}`, async ({ page }) => {
+for (let i = 0; i < 30; i++) test(`DIAG restore ${i}`, async ({ page }) => {
   await instrument(page)
   await open(page, 'view=picker&many&scale=1.4')
   console.log('env', JSON.stringify(await page.evaluate(() => ({ dpr: devicePixelRatio, zoom: getComputedStyle(document.body).zoom, ua: navigator.userAgent, w: innerWidth, h: innerHeight, cores: navigator.hardwareConcurrency }))))
