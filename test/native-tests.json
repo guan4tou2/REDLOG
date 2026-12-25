@@ -101,6 +101,7 @@
     "test/private-modes.test.ts",
     "test/provenance-report.test.ts",
     "test/provenance-vectors.test.ts",
+    "test/raw-transcript-approval.test.ts",
     "test/receiver-provenance.test.ts",
     "test/redlog-verify-console.test.ts",
     "test/redlog-verify-ed25519.test.ts",
