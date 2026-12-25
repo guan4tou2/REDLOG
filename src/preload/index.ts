@@ -66,6 +66,12 @@ const api: RedLogAPI = {
     restoreIndex: () => ipcRenderer.invoke('project:restoreIndex'),
     create: (name: string, initialConfig?: unknown) => ipcRenderer.invoke('project:create', name, initialConfig),
     open: (id: string) => ipcRenderer.invoke('project:open', id),
+    cancelOpen: () => ipcRenderer.invoke('project:cancelOpen'),
+    onOpenCheck: (cb: (progress: import('../main/ipc/project').OpenCheckProgress) => void) => {
+      const handler = (_e: unknown, progress: import('../main/ipc/project').OpenCheckProgress): void => cb(progress)
+      ipcRenderer.on('project:openCheck', handler)
+      return () => ipcRenderer.removeListener('project:openCheck', handler)
+    },
     delete: (id: string) => ipcRenderer.invoke('project:delete', id),
     rename: (id: string, name: string) => ipcRenderer.invoke('project:rename', id, name),
     archive: (id: string) => ipcRenderer.invoke('project:archive', id),
