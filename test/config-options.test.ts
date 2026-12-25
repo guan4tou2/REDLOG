@@ -76,6 +76,8 @@ const DEFAULTS: Record<string, Check> = {
   'httpCapture.port': 6661,
   'httpCapture.listenHost': '127.0.0.1',
   'httpCapture.routeTerminals': false,
+  'httpCapture.maxBodyBytes': 5 * 1024 * 1024,
+  'httpCapture.skipBinaryMinBytes': 1024 * 1024,
 
   // 2.9 redaction
   'redaction.entropyThreshold': 4.5,

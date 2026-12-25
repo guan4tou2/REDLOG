@@ -19,6 +19,7 @@ import type { ScopeSnapshot } from '../core/alert/policies'
 import { agentTranscriptRoot, resolveAgentCapture } from '../core/agent-capture-policy'
 import { isOptionalCaptureOn, type OptionalCaptureSource } from '../core/optional-capture'
 import { snapshotScope, type RedLogConfig } from '../core/config'
+import { captureLimits } from '../core/capture-limits'
 import {
   APPLY_ORDER, planConfigApply,
   type ConfigApplyEntry, type ConfigApplyHook, type ConfigApplyInput, type ConfigApplyPlan, type ConfigApplyReason, type ConfigApplyStep
@@ -184,7 +185,9 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
       if (!ctx.diskPrev) return
       const before = deps.proxyEndpoint(ctx.diskPrev)
       const after = deps.proxyEndpoint(cfg)
-      if ((before.port !== after.port || before.host !== after.host) && deps.proxyRunning()) {
+      const limitsBefore = captureLimits(ctx.diskPrev), limitsAfter = captureLimits(cfg)
+      const limitsMoved = limitsBefore.maxBodyBytes !== limitsAfter.maxBodyBytes || limitsBefore.skipBinaryMinBytes !== limitsAfter.skipBinaryMinBytes
+      if ((before.port !== after.port || before.host !== after.host || limitsMoved) && deps.proxyRunning()) {
         deps.stopManagedHttpCapture()
         deps.startManagedHttpCapture()
       }

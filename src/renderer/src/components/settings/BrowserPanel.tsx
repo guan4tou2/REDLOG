@@ -6,6 +6,7 @@ import { FieldGroup, Field, NumberField, type ConfigState } from './SettingsShar
 import { CheckRow } from './CheckRow'
 import { followCaptureEndpoint, isLoopbackHost } from '../../../../core/managed-proxy-url'
 import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
+import { captureLimits, MAX_BODY_LIMIT_BYTES, MIN_BODY_LIMIT_BYTES } from '../../../../core/capture-limits'
 import { CaCommand, caTrustCommand, caUntrustCommand, thisOs } from '../HttpCaptureStep'
 import { CopyButton } from '../CopyButton'
 import { UpstreamChainCheck } from '../UpstreamChainCheck'
@@ -32,6 +33,7 @@ export default function BrowserPanel({
   const httpCapture = config.httpCapture ?? { port: DEFAULT_CAPTURE_PORT, listenHost: DEFAULT_CAPTURE_HOST }
   const listenHost = (httpCapture.listenHost ?? DEFAULT_CAPTURE_HOST) || DEFAULT_CAPTURE_HOST
   const exposed = !isLoopbackHost(listenHost)
+  const limits = captureLimits(config as Parameters<typeof captureLimits>[0])
   const [detected, setDetected] = useState<string | null>(null)
   const proxyRead = useReadState(async () => {
     const status = await window.redlog.httpCapture.status()
@@ -235,6 +237,33 @@ export default function BrowserPanel({
           label={t('settings.routeTerminals')}
         />
         <p className="text-xs text-redlog-text-faint">{t('settings.routeTerminalsHint')}</p>
+      </FieldGroup>
+      {/* C3.2: what the proxy keeps of each body. A cut body is marked as cut,
+          with its original size; a skipped one leaves its type, size and
+          SHA-256 on the event. Neither is silent. */}
+      <FieldGroup title={t('settings.captureLimitsGroup')}>
+        <NumberField
+          label={t('settings.maxBodyKib')}
+          value={Math.round(limits.maxBodyBytes / 1024)}
+          min={MIN_BODY_LIMIT_BYTES / 1024}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, maxBodyBytes: kib * 1024 } })}
+          invalid={t('settings.maxBodyKibInvalid', { min: MIN_BODY_LIMIT_BYTES / 1024, max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.maxBodyKibHint')}</p>
+        <NumberField
+          label={t('settings.skipBinaryKib')}
+          value={Math.round(limits.skipBinaryMinBytes / 1024)}
+          min={0}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, skipBinaryMinBytes: kib === 0 ? 0 : Math.max(kib, MIN_BODY_LIMIT_BYTES / 1024) * 1024 } })}
+          invalid={t('settings.skipBinaryKibInvalid', { max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.skipBinaryKibHint', { min: MIN_BODY_LIMIT_BYTES / 1024 })}</p>
       </FieldGroup>
       {afterListener}
       <FieldGroup title={t('settings.browser')}>

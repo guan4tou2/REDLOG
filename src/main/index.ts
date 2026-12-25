@@ -14,6 +14,7 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
 import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { captureLimits } from '../core/capture-limits'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
@@ -325,7 +326,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
     addonPath,
     port: endpoint.port,
     listenHost: endpoint.host,
-    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem')
+    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem'),
+    limits: captureLimits(config)
   })
   if (!stillOpen()) return status
   if (status.state === 'running') {

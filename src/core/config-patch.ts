@@ -102,7 +102,7 @@ export const CONFIG_SCHEMA: Node = obj({
   screenshot: obj({ quality: num }),
   terminal: obj({ maxCastBytes: num }),
   browser: obj({ binary: str, proxy: str, cdpPort: num, isolateProfile: bool, ignoreCertErrors: bool, startUrl: str, extraArgs: strs }),
-  httpCapture: obj({ port: num, listenHost: str, routeTerminals: bool }),
+  httpCapture: obj({ port: num, listenHost: str, routeTerminals: bool, maxBodyBytes: num, skipBinaryMinBytes: num }),
   redaction: obj({ allowlist: strs, denylist: strs, entropyThreshold: num, minLength: num }),
   fileWatcher: obj({ watchPaths: strs, ignorePatterns: strs }),
   processMonitor: obj({ pollMs: num, ignoreCommands: strs }),

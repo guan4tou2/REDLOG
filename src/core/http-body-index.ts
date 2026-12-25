@@ -25,7 +25,7 @@ const INDEX_VERSION = 11
 // ftsWriter writes at most one document per part it is given, and a read
 // gives each stream one part per INDEX_CHUNK_BYTES of source plus a tail and
 // a final call: a body of B bytes makes at most ceil(B / 1 MiB) + 2 of each
-// kind, 12 at the default capture cap (REDLOG_MAX_BODY, 10 MiB). KIND_SPAN
+// kind, 12 at the highest capture cap (httpCapture.maxBodyBytes, 10 MiB). KIND_SPAN
 // leaves room for a raised cap or none (0 is unlimited), for an artifact
 // added from the app (200 MiB by default, DEFAULT_ARTIFACT_MAX_BYTES), and
 // for a transcript or an artifact that arrives through ingest, which no cap
