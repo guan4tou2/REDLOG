@@ -36,6 +36,8 @@
 | O17 | （原 Q5）外掛 Source 停用後才送達的積壓一律拒收，計為有意（`credential-revoked`） | E、G |
 | O18 | 因果歸屬不用猜的：指令 id 由環境變數 `REDLOG_COMMAND_ID` 帶給子行程，並在 proxy 位址的 userinfo 帶標記，兩者都做、userinfo 先上；都取不到時不寫 `_causes`（[擷取種類盤點](../../docs/records/2026-11-12/root-cause/10-capture-kinds-and-presentation.md) 問題 4；proxy userinfo 的可行性尚未實測） | 待併入 A、I 與 tasks |
 
+> **Superseded（2026-12-25，擁有者對 T042 的答覆）**：O13 的「另可讀取狀態」取消。SC-006 優先：每一類來源憑證，`agent-tools` 在內，對每條非寫入路由都得到 403。`agent-tools` 只能寫入 `agent`、`marker`。
+
 > **Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：O11 的後半（承接同一終端機最後擷取到的目標）取消，沒有 `terminal-last` 值，也沒有 `terminal_targets` 表；前半（不承接全域的目前目標）不變。沒有主機的列 `target_id` 為空、`target_via` 為 `none`（FR-010）。
 
 > 本檔與 plan、tasks 中仍寫作「開放問題 Q1–Q5」之處，分別對應 O13–O17，已決定。O18 是起草後才做的決定，FR 與 tasks 尚未為它展開，動工前需補上（Spec 074 Phase 5 的 `cause_counts` 依賴它，見 [specs/README.md](../README.md)「071–075 的跨規格順序」）。新的未決事項見文末「開放問題（需要擁有者）」。
@@ -373,6 +375,7 @@
 #### G. 憑證與能力（US4、US5）
 
 - **FR-070** 能力為封閉列舉：`append`（限定種類）、`read`、`control`（錄製、錨定、截圖觸發等）、`export`、`sanitize`、`admin`（憑證與操作者）、`seed`（只在測試建置）。每條 API 路由宣告恰好一種所需能力。操作者憑證擁有 `seed` 以外的全部能力；來源憑證只有 `append`，外加存活回報、`/api/whoami`，以及 HTTP 代理專用的 `/api/http-verify`。（2026-11-13，修訂 A7：`plugin:<id>` 另可帶 `read`，範圍限於該擴充功能 manifest 的 `reads`，只用於 `/api/v1/*`；能力與稽核由 Spec 076 FR-062、FR-091 定義。）
+  > **修訂（2026-12-25，擁有者對 T042 的答覆）**：操作者憑證只在 test hooks 開著時（e2e 建置；發行版從不開）另持有 `seed`，e2e 以它寫入 `/api/events/seed` 的 fixture 列；test hooks 關著時 seed 路由不存在（404）。`/api/loot/scan` 宣告為 `control`。來源憑證的例外以 `append` 表達：`/api/whoami` 與 `/api/http-verify` 都宣告 `append`，後者只接受 `http-proxy` 類別。
 - **FR-071** 每個來源一把憑證，種類範圍固定：
   - 外部 shell（zsh、bash、PowerShell hook、relay、session recorder）：`shell`；
   - 內建終端機 pane 內的 hook：`builtin-terminal`；
@@ -397,6 +400,7 @@
 - **FR-073** 來源讀取 `~/.redlog/credentials/<來源>.cred`（單行，0600，目錄 0700）。接收端只保存 secret 的摘要與 MAC 金鑰，secret 本身不進資料庫、日誌或任何事件。
 - **FR-074** 憑證從不出現在任何行程的 argv 或子行程的環境變數中。內建終端機的 hook 以既有的非秘密旗標 `REDLOG_TERMINAL` 找到自己的憑證檔。`test/shell-token-not-in-argv.test.ts` 擴充到每個來源。
 - **FR-075** 輪替以原子方式替換檔案。上一世代對 bearer 認證另有 10 分鐘寬限；對觀察時間早於輪替時刻的交接檔仍有效。輪替在開著的專案寫一列 chained 紀錄。
+  > **修訂（2026-12-25，擁有者對 T041 的答覆）**：退休世代對交接檔的有效期有上限，不再無限期：交接檔的觀察時間須早於輪替時刻，且接收端驗證時距輪替時刻不超過同一個 10 分鐘寬限（本條的 bearer 寬限；擁有者的規則是「規格定義了輪替寬限就用它，否則 7 天」）。觀察時間由接收端決定（第一次看見該檔的時間），不採信檔案自述的時間。之後才驗證的舊世代交接檔進隔離區（`unauthenticated`）。
 - **FR-076** 撤銷立即生效。停用外掛 Source 即撤銷其憑證（O6）。撤銷在開著的專案寫一列 chained 紀錄。
 - **FR-077** 一把憑證的某一世代第一次在某專案寫入時，接收端先寫一列 chained `system.producer_enrolled`（憑證 id、來源類別、允許種類、世代），再寫該項目。
 - **FR-078** 升級後第一次開啟各專案時：

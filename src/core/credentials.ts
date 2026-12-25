@@ -410,18 +410,23 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
 
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
- *  observed while it was current; a revoked credential counts for none.
+ *  observed while it was current, and only until ROTATION_GRACE_MS after its
+ *  retirement (owner, 2026-12-25: the spec's rotation grace bounds it); a
+ *  revoked credential counts for none.
  *
  *  `observedAt` must be a time the receiver establishes (when it first saw the
  *  file), not one the file states: a stated time would let a leaked old secret
- *  sign files for as long as it likes. */
-export function handoffMacKey(id: string, gen: number, observedAt: number): Buffer | null {
+ *  backdate files. */
+export function handoffMacKey(id: string, gen: number, observedAt: number, now = Date.now()): Buffer | null {
   let registry: Registry
   try { registry = readRegistry() } catch { return null }
   const entry = registry.credentials.find((e) => e.id === id)
   if (!entry || entry.revoked_at !== undefined) return null
   const generation = entry.generations.find((g) => g.gen === gen)
   if (!generation || observedAt < generation.issued_at) return null
-  if (generation.retired_at !== undefined && !(observedAt < generation.retired_at)) return null
+  if (generation.retired_at !== undefined) {
+    if (!(observedAt < generation.retired_at)) return null
+    if (!(now < generation.retired_at + ROTATION_GRACE_MS)) return null
+  }
   return Buffer.from(generation.mac_key, 'hex')
 }
