@@ -9,5 +9,6 @@
   capturing after an upgrade. Automatic screenshots taken before 2026-11-18
   (periodic, on command end, and on idle) are now left out of exports in the
   same way, and are removed first when the screenshot storage limit is
-  reached, unless picked.
+  reached, unless picked. Periodic screenshots do not hide the RedLog window;
+  a picked one says on its preview that it may show RedLog's own window.
   (C1.5, owner ruling 2026-12-25 §3 and on #319)

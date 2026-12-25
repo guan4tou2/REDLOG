@@ -2257,6 +2257,7 @@
   "timeline.attribution.details": "詳情",
   "timeline.attribution.status": "流量無法關聯指令",
   "timeline.automaticExcludedHint": "自動截圖：選擇匯出之前不會帶進匯出",
+  "timeline.automaticShotWindowWarning": "此圖可能包含 RedLog 視窗內容",
   "timeline.badge.cleared": "之後已解除",
   "timeline.badge.retroactive": "事後判定（範圍重算）",
   "timeline.band.artifacts": "產物",

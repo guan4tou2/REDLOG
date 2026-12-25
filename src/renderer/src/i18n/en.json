@@ -2257,6 +2257,7 @@
   "timeline.attribution.details": "Details",
   "timeline.attribution.status": "Traffic not linked to commands",
   "timeline.automaticExcludedHint": "Automatic screenshot: left out of exports until you include it",
+  "timeline.automaticShotWindowWarning": "This image may contain RedLog window content",
   "timeline.badge.cleared": "withdrawn later",
   "timeline.badge.retroactive": "judged later (scope recompute)",
   "timeline.band.artifacts": "Artifacts",

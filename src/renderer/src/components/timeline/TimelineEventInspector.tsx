@@ -547,6 +547,12 @@ export function TimelineEventInspector({
         <EvidenceFileDetail data={event.data as Record<string, unknown>} projectId={event.engagementId} eventId={event.id}
           onOpenEvent={(id) => { const related = lookup(id); if (related) onJump(related); else onResolve(id) }} />
       )}
+      {/* Owner ruling on #319: an automatic capture keeps RedLog's own window
+          visible, so a frame can show the Timeline, withheld rows included.
+          Once picked for export, its preview says so. */}
+      {kindReader === 'image' && exportAutomatic && !dneFlag && (
+        <p data-testid="automatic-shot-window-warning" role="status" className="text-xs text-redlog-warn">{t('timeline.automaticShotWindowWarning')}</p>
+      )}
       {kindReader === 'image' && (
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />
       )}
