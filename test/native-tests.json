@@ -22,6 +22,7 @@
     "test/bash-auto-capture-nested.pty.test.ts",
     "test/bash-auto-capture-relay-fail.pty.test.ts",
     "test/bash-auto-capture.pty.test.ts",
+    "test/bash-class-cache.test.ts",
     "test/bash-hook-prompt-command.test.ts",
     "test/bash-redlog-command.pty.test.ts",
     "test/bash-subshell-line.pty.test.ts",
