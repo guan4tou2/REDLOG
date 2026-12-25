@@ -101,7 +101,7 @@ function probeBuildArtifacts(artifacts: string[]): Probe {
 }
 
 // The artifacts pretest prepares. Bundle integrity additionally needs the app entry.
-const UNIT_BUILD_ARTIFACTS = ['out/optional-ai', 'out/main/export-worker.js', 'out/main/query-worker.js']
+const UNIT_BUILD_ARTIFACTS = ['out/optional-ai', 'out/main/export-worker.js', 'out/main/integrity-worker.js', 'out/main/query-worker.js']
 
 export function probeUnitBuild(): Probe {
   return probeBuildArtifacts(UNIT_BUILD_ARTIFACTS)

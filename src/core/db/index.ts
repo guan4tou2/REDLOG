@@ -131,7 +131,11 @@ function migrateAddedColumns(database: Database.Database): void {
   }
 }
 
-export function initDB(projectDir: string): Database.Database {
+/** `checked`: the integrity worker has just run this open's check on the file
+ *  (Spec 073 FR-039a), so it is not read a second time here. */
+export type OpenOptions = { checked?: boolean }
+
+export function initDB(projectDir: string, options: OpenOptions = {}): Database.Database {
   // Spec 073 FR-032: an archived project is never opened for writing, by any
   // caller. Checked before anything is created or migrated, so its database,
   // WAL and folders are left exactly as they are; openArchivedProjectDB is the
@@ -155,7 +159,9 @@ export function initDB(projectDir: string): Database.Database {
   db = new Database(dbPath)
   // Spec 073 FR-039a: checked before anything else reads or writes it. A
   // damaged database is closed again and the open refused.
-  try { checkOnOpen(db, projectDir) } catch (error) { closeDB(); throw error }
+  if (!options.checked) {
+    try { checkOnOpen(db, projectDir) } catch (error) { closeDB(); throw error }
+  }
 
   db.pragma('journal_mode = WAL')
   // Spec 071 FR-032/FR-062: a producer is told `accepted`, and deletes its
@@ -607,14 +613,14 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
  *  created, restricted or migrated: the database and WAL keep their bytes. A
  *  database older than this build's columns is refused rather than migrated,
  *  since migrating is a write. */
-export function openArchivedProjectDB(projectDir: string, engagementId: string): void {
+export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions = {}): void {
   closeDB()
   resetSession()
   const dbPath = path.join(projectDir, 'timeline.db')
   const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
   try {
     // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.
-    checkOnOpen(handle, projectDir)
+    if (!options.checked) checkOnOpen(handle, projectDir)
     const missing = missingAddedColumns(handle)
     if (missing.length > 0) throw new Error(`archived-schema-outdated: ${missing.join(', ')}`)
   } catch (error) { handle.close(); throw error }

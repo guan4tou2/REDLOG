@@ -139,6 +139,8 @@ async function switchProject(
   try {
     const opened = await window.redlog.project.open(target.id)
     if (!opened) { toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') }); return }
+    // Another open ended this one's database check; the current project stays.
+    if ('cancelled' in opened) return
     window.location.reload()
   } catch (err) {
     // Main may have closed the old DB before the new one failed. Reflect the

@@ -11,6 +11,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           'export-worker': resolve('src/main/services/export-worker.ts'),
+          'integrity-worker': resolve('src/main/services/integrity-worker.ts'),
           'query-worker': resolve('src/main/services/query-worker.ts')
         },
         output: { strict: true }
