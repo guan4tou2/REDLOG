@@ -131,9 +131,9 @@ describe('what a v5 bundle cannot carry yet is refused before anything is writte
     nothingWritten()
   })
 
-  it('raw agent transcripts (FR-054)', () => {
+  it('the unmasked whole-folder transcript copy: a v5 bundle carries transcripts only by approval (Spec 080)', () => {
     expect(() => exportBundle('default', { ...directScope(), outRoot: path.join(dir, 'exports'), includeAgentTranscripts: true, bundleVersion: 5 }))
-      .toThrow(/raw agent transcripts are never part of a v5 bundle/)
+      .toThrow(/the unmasked whole-folder transcript copy is never part of a v5 bundle/)
     nothingWritten()
   })
 

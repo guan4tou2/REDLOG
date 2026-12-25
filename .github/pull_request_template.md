@@ -8,7 +8,7 @@
 
 ## Verification
 
-- [ ] `npm run build`, then `npm run verify` (all five gates, after `git fetch origin main`)
+- [ ] Locally: `npm run typecheck` and the affected tests (`npm run test:changed` or single files); CI runs the full gates and must be fully green before merge
 - [ ] The affected `e2e/<spec>.spec.ts` if the change is visible in the app
 
 What the tests ran against, and on which OS:

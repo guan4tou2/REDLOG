@@ -161,6 +161,7 @@
   "system:process_monitor_ps_unavailable": null,
   "system:process_monitor_saturated": null,
   "system:producer_heartbeat": null,
+  "system:raw_transcripts_approved": null,
   "system:recording_paused": null,
   "system:recording_resumed": null,
   "system:redacted": null,
