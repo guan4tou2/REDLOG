@@ -16,6 +16,9 @@ What is true now is in `docs/CURRENT-STATUS.md`, what comes next is in
 
 Before changing a module listed in `docs/postmortems/README.md`, read its
 postmortem: each one names the guard that now catches that regression.
+Do not add a top-level page or a settings page, or anything that serves neither
+"records completely" nor "no manual notes"; the cut list is
+`docs/records/2026-12-24/MASTER-BACKLOG.md` §三 (see `AGENTS.md`).
 
 ## Before you push
 
