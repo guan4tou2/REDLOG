@@ -40,13 +40,24 @@
   - 將大型專案索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入 `worker_threads` 唯讀 SQLite 連線，前端高頻事件流採 250–500ms 微批次合併渲染，確保 20 萬筆事件不卡主執行緒。
 - [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
   - 在 `ProjectPicker` 新增「**匯入紀錄包檢視（唯讀）**」，選取他人匯出的 Bundle v5 自動驗證雜湊鏈與簽章，並以唯讀模式直接用 `Feed` / `Targets` / `Timeline` 查閱，不污染本機進行中專案。
+  - **單檔 `.redlog` 匯出**（排在匯入檢視的第一張 PR〔#315〕之後）：把 Bundle v5 原樣打包成一個標準壓縮檔。它與 `ProjectPicker` 的「匯入紀錄包檢視（唯讀＋自動驗鏈）」配對。既有的資料夾 Bundle v5 匯出保留。沒有第二種 schema；TS 與 Python verifier 仍是僅有的兩個 verifier。容器格式（zip 或 tar.gz）留給實作的 PR 決定；Windows 使用者多半直接開 zip，所以 zip 極可能是預設。限制：
+    1. 匯入時解壓到暫存區，套用 #315 的複製規則：不收連結；不收絕對路徑與 `..`；正規化檔名；大小以實際解出的位元組計；有解壓炸彈上限；有檔案數上限。
+    2. 壓縮檔內的 seal 與 manifest 與資料夾匯出逐位元組相同。解開後得到的資料夾，verifier 照原樣驗證通過。
+    3. Python verifier 直接接受 `.redlog`，或文件給出一行解壓指令。由實作的 PR 擇一，並維持 TS 與 Python 對等。
+    4. 壓縮檔不加 bundle 以外的中繼資料，例如時間戳或操作員的本機路徑。容器格式必填的時間欄位寫固定值。
+  - `.redlog` 驗收：
+    - 同一份專案的資料夾匯出與 `.redlog` 匯出，解開後逐檔位元組相同。
+    - 兩個 verifier 對解開的資料夾與對資料夾匯出給出相同結果。
+    - 壓縮檔內每個項目的時間欄位都是同一個固定值，項目名稱只是 bundle 內的相對路徑，沒有 bundle 以外的檔案或欄位。
+    - 含符號連結、硬連結、絕對路徑、`..`、超過檔案數上限或解壓後超過大小上限的壓縮檔，匯入時被拒絕，暫存區被刪除，並顯示被拒的原因。
+    - 匯入一份 `.redlog` 與匯入解開的資料夾，得到相同的唯讀檢視與驗證結果。
   - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
   - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。
   - 證據釘選籃（Pinned Basket）：任意視圖可釘選關鍵證據並按時序一次複製為 Markdown 敘事；補齊跨視圖返回（`⌘[`/`⌘]`）與全視圖一致鍵盤導覽（`j`/`k`/`Enter`/`c`/`m`/`/`/`Esc`）。
 - [ ] **C3.4 UI v2 打破舊框架改版（見 `docs/records/2026-12-25/UI-V2-REDESIGN-SPEC.md`）**：
   - 拿掉舊 9 頁側邊欄，收斂為 **1 條頂部狀態列 ＋ 3 個主視圖（`Feed` / `Targets` / `Timeline`）＋ 1 個通用右側 Inspector（預設收起）**，圍繞 **指令 / 瀏覽器 / AI** 三大核心篩選晶片與高密度 1–2 行卡片（爆量自動折疊、背景雜訊預設靜音）。
-  - 按規格分 3 張 PR 漸進重組現有元件，並同步更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與對應 E2E 測試契約。
+  - 按規格分 4 張 PR 漸進重組現有元件，並同步更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與對應 E2E 測試契約。
 
 ### Pillar 4：專案 Harness、文件統一與三平台發版門檻
 - [ ] **C4.1 專案 Harness 強化**：
