@@ -26,6 +26,8 @@ import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/c
 import { classifyScope, isPersonalDomain } from '../../core/scope-evaluator'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
+import { getPinnedIds, setPinned } from '../../core/db/event-pins'
+import { dbReadOnly } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
@@ -272,6 +274,18 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:annotatedIds', () => {
     if (!ctx.getActiveProject()) return []
     return [...getAnnotatedIds()]
+  })
+
+  // The evidence basket (UI v2 spec section 13.1). Ids only: a pin is a local
+  // pick, off the chain, and `readOnly` says the basket cannot change here.
+  ipcMain.handle('events:pins', () => {
+    if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
+    return { ok: true as const, ids: getPinnedIds(), readOnly: dbReadOnly() }
+  })
+
+  ipcMain.handle('events:setPinned', (_e, ids: unknown, pinned: unknown) => {
+    if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
+    return setPinned(ids, pinned)
   })
 
   ipcMain.handle('events:getNote', (_e, eventId: string) => {
