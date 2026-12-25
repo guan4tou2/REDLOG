@@ -107,8 +107,10 @@ const ROWS: Row[] = [
 ]
 
 /** `builtin-terminal` occurrences in src/core and src/main, comments included
- *  (Spec 076 FR-022 counts 32 and so does this). */
-const BUILTIN_TERMINAL_BASELINE = 31
+ *  (Spec 076 FR-022 counts 32 and so does this). +1 (#328): the export's
+ *  withheld-cast map imports isBuiltinTerminalRecording, so a recording id
+ *  names only the cast an in-process session row gives it. */
+const BUILTIN_TERMINAL_BASELINE = 32
 
 const graph = importGraph(ROOT)
 

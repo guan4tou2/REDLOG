@@ -21,6 +21,8 @@ import { isAutomaticShotFile, type DeliveryRow } from './delivery/state'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import { isPersonalDomain } from './scope-evaluator'
+import { kindOf } from './kinds/registry'
+import { isBuiltinTerminalRecording } from './ingest/builtin-terminal'
 
 export type ExportAttachmentKind = 'screenshot' | 'cast' | 'httpBody' | 'artifact'
 
@@ -201,6 +203,14 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
   return withheld.casts.get(castRoot(cast.startsWith('casts/') ? cast.slice('casts/'.length) : cast)) ?? 0
 }
 
+/** A session row of the built-in terminal that RedLog wrote in process (or
+ *  before the stamp existed): the one row that may say which cast a recording
+ *  id names. */
+function isRecordingSessionRow(event: RedLogEvent): boolean {
+  const kind = kindOf(event)?.id
+  return (kind === 'shell:session_start' || kind === 'shell:session_end') && isBuiltinTerminalRecording(event.data)
+}
+
 /**
  * The one place that answers "which attachments belong to withheld rows"
  * (Spec 077 FR-046). `verdict` is `deliver`'s answer for a row. A screenshot
@@ -227,9 +237,12 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
  * (`test/terminal-session-rotation.test.ts`). A row that cannot say which
  * recording it was typed into therefore holds back **every** recording of its
  * pane: the rule fails closed rather than guess, and with one recording per
- * terminal that is exactly the pane's one recording. The recording map and the
- * pane map are built from every row, not only the withheld ones, because the
- * session row that names a recording is usually not itself withheld. A
+ * terminal that is exactly the pane's one recording. The recording map is
+ * built from every in-process session row, and the pane map from every row,
+ * not only the withheld ones, because the session row that names a recording
+ * is usually not itself withheld. A recording id names only what an
+ * in-process session row says it does (isRecordingSessionRow); a row that
+ * names a recording no such row does falls back to its pane. A
  * `.partNNNNNN` segment answers for its root.
  *
  * Commands are counted, not rows: a marked command's background output rows
@@ -271,7 +284,14 @@ export function withheldAttachments(
     return { screenshots, casts }
   }
 
-  const castOfRecording = new Map<string, string>()
+  // Which cast a recording id names is read from the session rows RedLog's own
+  // terminal code writes in process, the rule queryBuiltinTerminalSessionStart
+  // applies (#328). The pane's shell hook writes through the API or the spool,
+  // and so can anything that holds the project token: a row from there that
+  // pairs a recording id with another cast would otherwise send a marked
+  // command's real cast out. Every cast those rows name for one recording is
+  // held, so a disagreement holds them all.
+  const castsOfRecording = new Map<string, Set<string>>()
   const castsOfTerminal = new Map<string, Set<string>>()
   const withheld: WithheldRow[] = []
   for (const event of read()) {
@@ -280,7 +300,11 @@ export function withheldAttachments(
     const recording = typeof event.data.recordingId === 'string' ? event.data.recordingId : null
     if (castPath) {
       const name = path.basename(castPath)
-      if (recording) castOfRecording.set(recording, name)
+      if (recording && isRecordingSessionRow(event)) {
+        const set = castsOfRecording.get(recording) ?? new Set<string>()
+        set.add(name)
+        castsOfRecording.set(recording, set)
+      }
       if (terminal) {
         const set = castsOfTerminal.get(terminal) ?? new Set<string>()
         set.add(name)
@@ -294,10 +318,10 @@ export function withheldAttachments(
   const commands = new Map<string, Set<string>>()
   for (const row of withheld) {
     const io = row.data.io as { ref?: unknown } | undefined
-    const recording = typeof row.data.recordingId === 'string' ? castOfRecording.get(row.data.recordingId) : undefined
+    const recording = typeof row.data.recordingId === 'string' ? castsOfRecording.get(row.data.recordingId) : undefined
     const terminal = typeof row.data.terminalId === 'string' ? row.data.terminalId : null
     const names = typeof io?.ref === 'string' ? [path.basename(io.ref)]
-      : recording ? [recording]
+      : recording ? [...recording]
       : terminal ? [...(castsOfTerminal.get(terminal) ?? [])]
       : []
     if (!names.length) continue
