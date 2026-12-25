@@ -49,7 +49,9 @@ export function deliverySelection(
   rules?: DeliveryRules
 ): Loaded {
   return loadDeliveryRequest({
-    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope
+    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope,
+    // The basket's ids (#322). The loader keeps those pinned now as pins.
+    ...(request.subset.kind === 'picked' ? { pickedIds: request.subset.eventIds } : {})
   })
 }
 
@@ -245,6 +247,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
       includedOutOfScope: summary.includedOutOfScope,
       deliveredByDecision: summary.deliveredByDecision,
       ...(summary.localInScope ? { localInScope: summary.localInScope } : {}),
+      ...(summary.automaticScreenshots ? { automaticScreenshots: summary.automaticScreenshots } : {}),
       unanswered: summary.withheld.unanswered,
       operatorExcluded: summary.withheld.operatorExcluded,
       cleared: summary.withheld.cleared,

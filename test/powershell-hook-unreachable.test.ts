@@ -112,6 +112,24 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(commandsOf(events, 'command_end')).toEqual(typed)
   }, 120_000)
 
+  it('keeps the row it is still sending when the shell exits', async () => {
+    // The shell exits while its first POST is still waiting on the dead port.
+    // On a loaded Windows runner that POST (2 s, plus loading the web stack)
+    // outlived the 2.5 s the exit waited past the last answer, and the row was
+    // left in the outbox for a next shell to sweep: `Write-Output one` was
+    // missing from the spool. A 100 ms wait makes that case happen every run.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const typed = ['Write-Output one', 'Write-Output two', 'Write-Output three']
+    const events = await runShell(ps, home, typed, '; $global:_RedLogSenderState.ExitIdleMs = 100')
+    expect(listener.attempts()).toBe(1)
+    expect(commandsOf(events, 'command_start')).toEqual(typed)
+    expect(commandsOf(events, 'command_end')).toEqual(typed)
+    // Nothing is left behind for another shell, and the spool is in order.
+    expect(fs.readdirSync(path.join(home, '.redlog', 'outbox')).filter((f) => f.endsWith('.json'))).toEqual([])
+    expect(events.map((e) => e.subtype).slice(0, 2)).toEqual(['command_start', 'command_end'])
+  }, 120_000)
+
   it('asks again as soon as the port file is written again', async () => {
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))

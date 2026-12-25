@@ -26,8 +26,9 @@ vi.mock('../src/renderer/src/components/LootPanel', () => ({ LootPanel: h.page('
 vi.mock('../src/renderer/src/components/ScreenshotsView', () => ({ ScreenshotsView: h.page('screenshots') }))
 vi.mock('../src/renderer/src/components/HttpHistoryPanel', () => ({ HttpHistoryPanel: h.page('http_history') }))
 vi.mock('../src/renderer/src/components/Timeline', () => ({ default: () => <div data-testid="timeline-standin" /> }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )

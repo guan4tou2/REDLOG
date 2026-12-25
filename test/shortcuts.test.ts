@@ -59,15 +59,20 @@ describe('the cheatsheet table', () => {
   it('covers every navigable view plus Settings', () => {
     const rows = appShortcuts(SIDEBAR_ORDER, true)
     const nav = rows.filter((r) => r.scope === 'nav')
-    expect(nav).toHaveLength(SIDEBAR_ORDER.length + 1)
-    expect(nav.map((r) => r.keys)).toEqual(['⌘1', '⌘2', '⌘3', '⌘4', '⌘5', '⌘6', '⌘7', '⌘9'])
-    expect(nav.at(-1)?.label).toBe('sidebar.settings')
+    // UI v2 keeps each number's meaning (spec §12.2); Settings is ⌘, and ⌘9,
+    // and back and forward are documented here and handled in App.tsx.
+    expect(nav.map((r) => r.keys)).toEqual(['⌘1', '⌘2', '⌘3', '⌘4', '⌘5', '⌘6', '⌘7', '⌘, ⌘9', '⌘[', '⌘]'])
+    expect(nav[0].label).toBe('shell.captureStatus')
+    expect(nav[6].label).toBe('shell.toggleTerminal')
+    expect(nav.find((r) => r.id === 'nav:settings')?.label).toBe('sidebar.settings')
+    expect(nav.slice(-2).every((r) => !r.match)).toBe(true)
   })
 
   it('follows a reordered sidebar', () => {
     const rows = appShortcuts(['timeline', 'dashboard'], true)
     expect(rows[0]).toMatchObject({ keys: '⌘1', label: 'sidebar.timeline' })
-    expect(rows[1]).toMatchObject({ keys: '⌘2', label: 'sidebar.dashboard' })
+    // ⌘1's view opens the recording status in UI v2 (spec §12.2).
+    expect(rows[1]).toMatchObject({ keys: '⌘2', label: 'shell.captureStatus' })
   })
 
   it('quotes the same quick-mark chord the main process registers', () => {
@@ -93,7 +98,7 @@ describe('the cheatsheet table', () => {
   it('documents the app- and terminal-scoped bindings', () => {
     const rows = appShortcuts(SIDEBAR_ORDER, true).filter((r) => r.scope !== 'nav')
     expect(rows.map((r) => r.keys)).toEqual([
-      '⌘K', '?', '⌘F', '⌘.', '⌘⇧M', '⌘⇧2', '⌘⇧⌥↑↓←→', '⌘⇧P', '⌘Q', '⌘T', '⌘W', '⌘⇧[ ]', '⌘= ⌘- ⌘0'
+      '⌘K', '?', '⌃`', '⌘F', '⌘.', '⌘⇧M', '⌘⇧2', '⌘⇧⌥↑↓←→', '⌘⇧P', '⌘Q', '⌘T', '⌘W', '⌘⇧[ ]', '⌘= ⌘- ⌘0'
     ])
   })
 })
@@ -111,6 +116,8 @@ describe('the table drives the handler, not just the cheatsheet', () => {
     for (const e of [
       { key: '1', metaKey: true },
       { key: '9', metaKey: true },
+      { key: ',', metaKey: true },
+      { key: '`', code: 'Backquote', ctrlKey: true },
       { key: 'k', metaKey: true },
       { key: '/', metaKey: true },
       { key: '.', metaKey: true },

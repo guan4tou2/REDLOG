@@ -1,7 +1,7 @@
 import { useId, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
 import type { ExportDelivery } from '../../../core/export-delivery'
 import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
-import { useNarrowViewport } from '../hooks/useNarrowViewport'
+import { useCompactShell } from '../hooks/useNarrowViewport'
 import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { ExportTranscripts } from './ExportTranscripts'
@@ -173,6 +173,8 @@ function captureGapReason(t: (key: string, params?: Record<string, string>) => s
     case 'gap-unsaved': return t('export.preview.captureGapUnsaved')
     case 'proxy-stopped': return t('export.preview.captureGapProxyStopped')
     case 'delivery-interrupted': return t('export.preview.captureGapDeliveryInterrupted')
+    case 'source-unreadable': return t('export.preview.captureGapSourceUnreadable')
+    case 'source-unverified': return t('export.preview.captureGapSourceUnverified')
     case 'unspecified': return t('export.preview.captureGapAiPaused')
     case 'source-failed': return t('export.preview.captureGapSourceFailed')
     case 'source-unavailable': return t('export.preview.captureGapSourceUnavailable')
@@ -415,6 +417,8 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
         </>
       ) : null}
       <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
+      {/* Of those, the periodic screenshots nobody picked (owner ruling 2026-12-25 §3). */}
+      <PreviewRow label={t('export.inclusion.automatic')} value={counts.automaticScreenshots ?? 0} testId="export-inclusion-automatic" />
       <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
       <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
     </div>
@@ -441,7 +445,7 @@ function markdownOffered(selection: { subset: ExportSubset; request?: ExportRequ
 
 export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps): JSX.Element {
   const { t, locale } = useI18n()
-  const narrow = useNarrowViewport()
+  const narrow = useCompactShell()
   const viewExport = useViewExport()
   const { filter } = useSharedFilter()
   const currentSubset: ExportSubset = viewExport?.request.subset ?? { kind: 'selection', projection: 'events', filter: toEventFilter(filter) }
@@ -770,6 +774,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
         disabled={busy}
         aria-expanded={open}
         aria-haspopup="dialog"
+        data-testid="titlebar-export"
         aria-label={t('export.title')}
         title={narrow ? t('export.title') : undefined}
         className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover`}

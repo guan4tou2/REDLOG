@@ -14,7 +14,7 @@ vi.mock('../src/renderer/src/components/LootPanel', () => ({ LootPanel: () => nu
 vi.mock('../src/renderer/src/components/ScreenshotsView', () => ({ ScreenshotsView: () => null }))
 vi.mock('../src/renderer/src/components/HttpHistoryPanel', () => ({ HttpHistoryPanel: () => null }))
 vi.mock('../src/renderer/src/components/Timeline', () => ({ default: () => <div data-testid="timeline-standin" /> }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({ default: () => <nav /> }))
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({ ViewTabs: () => <nav />, ContextRow: () => null }))
 vi.mock('../src/renderer/src/components/CommandPalette', () => ({
   CommandPalette: ({ onProjectClosed }: { onProjectClosed: () => void }) => (
     <button data-testid="palette-close-project" onClick={onProjectClosed}>close project</button>

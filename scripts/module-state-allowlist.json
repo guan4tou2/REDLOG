@@ -1549,6 +1549,10 @@
     "src/core/marker-category.ts#TARGET_VIAS": {
       "class": "constant",
       "reason": "The ways an in-process marker can get its target (Spec 081 isCleanupTodo), fixed at declaration; nothing mutates it."
+    },
+    "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
+      "class": "constant",
+      "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
     }
   }
 }

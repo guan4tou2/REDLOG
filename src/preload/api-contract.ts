@@ -124,6 +124,7 @@ export interface ResolvedExportPlan extends ExportPlanScopeFile {
     includedOutOfScope: number
     deliveredByDecision: number
     localInScope?: number
+    automaticScreenshots?: number
     unanswered: number
     operatorExcluded: number
     cleared: number
@@ -443,7 +444,7 @@ export interface RedLogAPI {
     listRules: () => Promise<Array<{ id: string; action: 'deliver' | 'withhold'; scope: 'project' | 'machine'; match: { kind: 'host' | 'command' | 'path'; pattern: string } }> | null>
     removeRule: (id: string, scope: 'project' | 'machine') => Promise<boolean>
     setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
-    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean }>
+    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>
@@ -570,7 +571,7 @@ export interface RedLogAPI {
   terminal: {
     spawn: (id: string, cols: number, rows: number, shellId?: string) =>
       Promise<{ pid: number; shell: string; shellLabel: string; hookSourced: boolean } & TerminalCastState>
-    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none' }>>
+    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none'; /** The executable, from the catalog: tells two shells with one name apart. */ command?: string }>>
     write: (id: string, data: string) => void
     resize: (id: string, cols: number, rows: number) => void
     /** Characters of this pane's output xterm has parsed (flow control). */

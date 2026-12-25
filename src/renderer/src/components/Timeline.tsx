@@ -2,7 +2,7 @@ import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
-import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -56,6 +56,7 @@ import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { TimelineDetailPane } from './timeline/TimelineDetailPane'
+import { InspectorPortal } from './shell/Inspector'
 import { TimelineAllFolded, TimelineEmptyFiltered, TimelineLoadFailed, TimelineNoEvents } from './timeline/TimelineEmptyStates'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
@@ -231,7 +232,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // loaded back to and opened exactly like an explicit "open in Timeline".
   const [restoreFocusId, setRestoreFocusId] = useState<string | undefined>(undefined)
   const [deliveryRevision, setDeliveryRevision] = useState(0)
-  const [{ excluded: dneFlag, ruleLocked }, setExclusionStatus] = useState({ excluded: false, ruleLocked: false })
+  const [{ excluded: dneFlag, ruleLocked, automatic: exportAutomatic }, setExclusionStatus] = useState<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>({ excluded: false, ruleLocked: false })
   // §6: the Inspector is a separate layer from the selection. They used to be
   // the same state, so an operator could not walk the timeline by keyboard
   // without a panel covering a third of it — and closing the panel lost their
@@ -1293,6 +1294,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           top edge sets height in px (persisted to localStorage). Falling back
           to the CSS `max-h-[45vh]` when the operator hasn't dragged. */}
       {selectedEvent && detailOpen && active && (
+        <DetailDock inInspector={layout === 'right'} label={t('shell.inspector')} onClose={() => setDetailOpen(false)}>
         <TimelineDetailPane layout={layout} panel={detailPanel} panelRef={detailPanelRef} t={t}>
           <TimelineEventInspector
             headerRef={detailHeaderRef}
@@ -1301,6 +1303,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             tierChip={tierChip}
             doNotExport={dneFlag}
             exportRuleLocked={ruleLocked}
+            exportAutomatic={exportAutomatic === true}
             onToggleDoNotExport={() => toggleDoNotExport(selectedEvent.id, !dneFlag)}
             onAround={() => setSharedTimeRange(windowAround(selectedEvent.timestamp))}
             operatorLabel={operatorLabel}
@@ -1327,8 +1330,20 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             t={t}
           />
         </TimelineDetailPane>
+        </DetailDock>
       )}
       </div>
     </div>
   )
 })
+
+/** UI v2 (docs/UIUX-STANDARD.md §28.3): beside the list, the detail pane is the
+ *  shell's shared Inspector; under the list it stays in the Timeline. */
+function DetailDock({ inInspector, label, onClose, children }: {
+  inInspector: boolean
+  label: string
+  onClose: () => void
+  children: ReactNode
+}): JSX.Element {
+  return inInspector ? <InspectorPortal owner="timeline" label={label} onClose={onClose}>{children}</InspectorPortal> : <>{children}</>
+}

@@ -3,18 +3,17 @@
 // #298. At the window's 800px floor with the shell zoomed to 150%, the page had
 // 592 layout pixels and the main sidebar plus Settings' 212px category column
 // took two thirds of them: the Scope editor was below the fold, with no
-// scrollbar to say so. Narrow, the sidebar takes the rail and Settings' pages
-// become a select above the content.
+// scrollbar to say so. UI v2 removed the sidebar; narrow, the view tabs move
+// to the context row.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
-import Sidebar from '../src/renderer/src/components/Sidebar'
+import { ContextRow } from '../src/renderer/src/components/shell/ViewNav'
 import Settings from '../src/renderer/src/components/Settings'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { LaunchBrowserButton } from '../src/renderer/src/components/DashboardView'
 import { useNarrowViewport } from '../src/renderer/src/hooks/useNarrowViewport'
-import { storedSidebarCollapsed } from '../src/renderer/src/lib/sidebarCollapsed'
 
 const WIDE = 1280
 const NARROW = 600
@@ -86,44 +85,34 @@ describe('useNarrowViewport', () => {
   })
 })
 
-describe('the main sidebar in a narrow layout', () => {
-  const draw = (): void => {
-    render(
-      <I18nProvider>
-        <Sidebar active="dashboard" onNavigate={vi.fn()} projectId="p1" />
-      </I18nProvider>
-    )
+// UI v2 (§28.1): there is no sidebar. Narrow, the three views leave the
+// 44px main row for the 34px context row, still reachable by name.
+describe('the view tabs in a narrow layout', () => {
+  const draw = (view = 'search'): void => {
+    render(<I18nProvider><ContextRow view={view} projectId="p1" onNavigate={vi.fn()} /></I18nProvider>)
   }
 
-  it('is the full sidebar when there is room', () => {
+  it('keeps the views on the main row when there is room: the Feed context row holds only the filter', () => {
     draw()
-    expect(screen.getByText('儀表板')).toBeTruthy()
-    expect(screen.getByTestId('sidebar-collapse')).toBeTruthy()
+    const row = screen.getByTestId('context-row')
+    expect(row.querySelector('[data-view-btn]')).toBeNull()
+    expect(row.querySelector('[data-testid="filter-bar"]')).not.toBeNull()
   })
 
-  it('becomes the rail, keeps every row reachable by name, and offers no toggle that cannot work', () => {
+  it('carries the three views in the context row when narrow', () => {
     resizeTo(NARROW)
     draw()
-    expect(screen.queryByText('儀表板')).toBeNull()
-    const row = document.querySelector('[data-view-btn="search"]') as HTMLElement
-    expect(row.getAttribute('aria-label')).toContain('活動紀錄')
-    expect(screen.queryByTestId('sidebar-collapse')).toBeNull()
+    const row = screen.getByTestId('context-row')
+    expect([...row.querySelectorAll('[data-view-btn]')].map((b) => b.getAttribute('data-view-btn'))).toEqual(['search', 'targets', 'timeline'])
+    expect(row.textContent).toContain('紀錄')
   })
 
-  it('does not rewrite the operator\'s own choice, and gives the labels back with the room', () => {
+  it('keeps Targets\' pages beside the views when narrow', () => {
     resizeTo(NARROW)
-    draw()
-    expect(storedSidebarCollapsed()).toBe(false)
-    resizeTo(WIDE)
-    expect(screen.getByText('儀表板')).toBeTruthy()
-    expect(storedSidebarCollapsed()).toBe(false)
-  })
-
-  it('stays a rail on a wide window when the operator chose that', () => {
-    localStorage.setItem('redlog-sidebar-collapsed', '1')
-    draw()
-    expect(screen.queryByText('儀表板')).toBeNull()
-    expect(screen.getByTestId('sidebar-collapse')).toBeTruthy()
+    draw('http_history')
+    const row = screen.getByTestId('context-row')
+    expect(row.querySelector('[role="tab"][data-view-btn="http_history"]')).not.toBeNull()
+    expect(row.querySelector('nav [data-view-btn="targets"]')?.getAttribute('aria-current')).toBe('page')
   })
 })
 

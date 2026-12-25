@@ -90,25 +90,38 @@ export function formatAccelerator(accelerator: string, isMac: boolean): string {
 /** Every shortcut the app binds, in the order the cheatsheet shows them.
  *  `order` is the navigation order — fixed since §5.3, though this still takes
  *  it as a parameter rather than importing it, so a test can pass a short list
- *  and assert the numbering without standing up the whole sidebar. Settings is
- *  pinned to ⌘9 and is not part of it. */
+ *  and assert the numbering without standing up the shell. Settings is
+ *  ⌘, and is not part of it. */
 export function appShortcuts(order: readonly string[], isMac: boolean): ShortcutRow[] {
   const m = isMac ? '⌘' : 'Ctrl+'
   const nav: ShortcutRow[] = order.map((view, i) => ({
     id: `nav:${view}`,
     keys: `${m}${i + 1}`,
-    // The sidebar calls the screenshots view "screens"; the i18n keys follow
-    // the sidebar, not the view id.
-    label: primaryLabelKey(view),
+    // UI v2 §12.2: ⌘1 opens the recording status (the overview's job), ⌘7
+    // the terminal drawer; the rest name the view they open.
+    label: view === 'dashboard' ? 'shell.captureStatus' : view === 'terminal' ? 'shell.toggleTerminal' : primaryLabelKey(view),
     scope: 'nav',
     match: (e) => plainMod(e) && e.key === String(i + 1)
   }))
   nav.push({
+    // Settings is ⌘, as in every macOS app (Ctrl+, elsewhere), and still ⌘9.
     id: 'nav:settings',
-    keys: `${m}9`,
+    keys: isMac ? '⌘, ⌘9' : 'Ctrl+, Ctrl+9',
     label: 'sidebar.settings',
     scope: 'nav',
-    match: (e) => plainMod(e) && e.key === '9'
+    match: (e) => plainMod(e) && (e.key === ',' || e.key === '9')
+  }, {
+    // Handled in App.tsx: the way back through the trail first, then the
+    // views visited. Documentation only here.
+    id: 'nav:back',
+    keys: isMac ? '⌘[' : 'Alt+←',
+    label: 'shell.navBack',
+    scope: 'nav'
+  }, {
+    id: 'nav:forward',
+    keys: isMac ? '⌘]' : 'Alt+→',
+    label: 'shell.navForward',
+    scope: 'nav'
   })
 
   return [
@@ -130,6 +143,12 @@ export function appShortcuts(order: readonly string[], isMac: boolean): Shortcut
       id: 'app:shortcuts', keys: '?', label: 'dashboard.shortcutsHelp', scope: 'app',
       guardTyping: true,
       match: (e) => e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey
+    },
+    {
+      // The built-in terminal is a drawer under the views (UI v2). Ctrl on
+      // every platform: ⌘` is the macOS window switcher.
+      id: 'app:terminalDrawer', keys: isMac ? '⌃`' : 'Ctrl+`', label: 'shell.toggleTerminal', scope: 'app',
+      match: (e) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'Backquote' || e.key === '`')
     },
     {
       id: 'app:findInPage', keys: `${m}F`, label: 'dashboard.findInPage', scope: 'app',
