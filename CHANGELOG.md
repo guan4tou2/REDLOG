@@ -11,6 +11,11 @@ for full commit body + generated notes.
   GPU process went from 1.3–2.5% of a core to 0.6% while exposed, and the
   HUD's own process from 1.0–1.8% to 0.4–0.5%. The alarm's cycle is 1.1 s,
   where it was 0.9 s.
+  The alarm's red tint, its border and the corner marks are now drawn once
+  and shown or hidden, where each step used to redraw the whole panel. An
+  exposed HUD still costs about a tenth more than a recording one. While the
+  alarm flashes, the HUD's text is drawn with the same greyscale smoothing as
+  on a safe HUD, where it used to switch to ClearType.
 - **Filtering the Timeline no longer holds up recording (#23).** With text in
   the Timeline's filter box while events arrived, RedLog stopped responding
   for seconds at a time and events sent by shell hooks timed out. Measured on

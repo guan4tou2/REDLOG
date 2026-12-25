@@ -232,31 +232,68 @@ it('keeps every infinite animation out of the overlay source', () => {
   expect(component).toContain('return <span')
 })
 
-// The overlay loads no app stylesheet, so the alarm colours live in its own
+// The overlay loads no app stylesheet, so the alarm's rules live in its own
 // inline <style>, keyed on the frame's data-alarm attribute.
 const css = (): string => Array.from(document.querySelectorAll('style')).map((st) => st.textContent).join('\n')
 const alarmOf = (): string | null => frame().getAttribute('data-alarm')
+const tint = (): HTMLElement | null => screen.queryByTestId('hud-alarm-tint')
+const dimCorners = (): HTMLElement[] => screen.queryAllByTestId('hud-corner-dim')
 
 // Exposed with the flash pref on (the default): the panel itself steps to a
-// red tint with the frame and corner marks, not only a 1px border. A timer
-// flips one attribute; the rules below turn it into colours.
-it('declares the peak colours for the frame and the dim colour for the corner marks', async () => {
+// red tint with the frame and corner marks, not only a 1px border. The clock
+// flips one attribute. The peak is drawn once, on a layer of its own, and the
+// rules change opacity only: a rule that changed a colour would have the whole
+// panel, text included, drawn again on every step (#37).
+it('draws the peak once on its own layer, and steps it by opacity alone', async () => {
   install({ safety: 'exposed' }); await mount()
-  const peak = /\[data-alarm="peak"\]\s*\{([^}]*)\}/.exec(css())?.[1] ?? ''
-  expect(peak).toMatch(/background-color:\s*#541d1e\s*!important/)
-  expect(peak).toMatch(/border-color:\s*#ff4d4f\s*!important/)
-  // The marks are the danger colour inline, which is also their peak; the dim
-  // half draws them back to the exposed frame's colour, so they flash with it.
-  const mark = /\[data-alarm="dim"\]\s*>\s*\.hudMark\s*\{([^}]*)\}/.exec(css())?.[1] ?? ''
-  expect(mark).toMatch(/border-color:\s*#5a2224\s*!important/)
-  for (const c of corners()) {
-    expect(c.classList.contains('hudMark')).toBe(true)
-    expect(c.style.borderColor).toBe('rgb(255, 77, 79)')
-  }
-  // No rule is written for "rest": with the timer off the inline colours draw.
-  expect(css()).not.toMatch(/\[data-alarm="rest"\]/)
+  const layer = tint()!
+  expect(layer.parentElement).toBe(frame())
+  expect(layer.classList.contains('hudAlarmTint')).toBe(true)
+  expect(layer.style.background).toBe('rgb(84, 29, 30)')       // HUD.alarm
+  expect(layer.style.border).toBe('1px solid rgb(255, 77, 79)') // HUD.danger, over the frame's own border
+  expect(layer.style.inset).toBe('-1px')
+  expect(layer.style.zIndex).toBe('-1')                         // over the frame's background, under its content
+  expect(frame().style.isolation).toBe('isolate')
+  expect(layer.style.willChange).toBe('opacity')
+  expect(layer.style.pointerEvents).toBe('none')
+  expect(layer.getAttribute('aria-hidden')).toBe('true')
+
+  const rules = css()
+  expect(rules).toMatch(/\.hudAlarmTint\s*\{\s*opacity:\s*0;\s*\}/)
+  expect(rules).toMatch(/\[data-alarm="peak"\]\s*>\s*\.hudAlarmTint\s*\{\s*opacity:\s*1;\s*\}/)
+  expect(rules).toMatch(/\[data-alarm="dim"\]\s*>\s*\.hudMark\s*\{\s*opacity:\s*0;\s*\}/)
+  // No rule is written for "rest": with the clock off the tint stays hidden
+  // and the marks stay shown, which is the steady exposed panel.
+  expect(rules).not.toMatch(/\[data-alarm="rest"\]/)
+  // And none of them names a colour.
+  for (const [, body] of rules.matchAll(/\[data-alarm[^{]*\{([^}]*)\}/g)) expect(body).not.toMatch(/color|background/)
   expect(frame().style.animation).toBe('')
   for (const c of corners()) expect(c.style.animation).toBe('')
+})
+
+it('flashes the corner marks by hiding them over the same marks in the exposed frame\'s colour', async () => {
+  install({ safety: 'exposed' }); await mount()
+  const marks = corners(), under = dimCorners()
+  expect(under).toHaveLength(4)
+  marks.forEach((mark, i) => {
+    expect(mark.classList.contains('hudMark')).toBe(true)
+    expect(mark.style.borderColor).toBe('rgb(255, 77, 79)')     // the danger colour: the peak, and the steady panel
+    expect(mark.style.willChange).toBe('opacity')
+    const dim = under[i]
+    expect(dim.classList.contains('hudMark')).toBe(false)        // the dim rule must not hide it
+    expect(dim.style.borderColor).toBe('rgb(90, 34, 36)')       // HUD.borderExposed
+    for (const side of ['left', 'right', 'top', 'bottom', 'width', 'height', 'borderWidth', 'borderStyle'] as const) expect(dim.style[side]).toBe(mark.style[side])
+    // Under the mark it stands in for.
+    expect(dim.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(dim.getAttribute('aria-hidden')).toBe('true')
+  })
+})
+
+it('draws no alarm layer for a safe address', async () => {
+  install({ safety: 'safe' }); await mount()
+  expect(tint()).toBeNull()
+  expect(dimCorners()).toHaveLength(0)
+  for (const c of corners()) expect(c.style.willChange).toBe('')
 })
 
 it('steps the alarm between peak and dim every 550 ms without a React render', async () => {
@@ -329,6 +366,10 @@ it('leaves no alarm timer when the flash pref is off', async () => {
   expect(alarmOf()).toBeNull()
   expect(frame().style.animation).toBe('')
   for (const c of corners()) expect(c.style.animation).toBe('')
+  // Nor the alarm's layers: the exposed panel is drawn steady.
+  expect(tint()).toBeNull()
+  expect(dimCorners()).toHaveLength(0)
+  for (const c of corners()) expect(c.style.willChange).toBe('')
 })
 
 it('stops the clock once nothing on the HUD blinks', async () => {
@@ -362,6 +403,9 @@ it('returns to rest when the address stops being exposed, while the recording ba
   expect(alarmOf()).toBe('peak')
   await act(async () => { push!({ externalIP: '198.51.100.1', internalIP: '10.8.0.3', ipSafety: 'safe', lastCheck: Date.now(), error: null }) })
   expect(alarmOf()).toBeNull()
+  // The alarm's layers go with it.
+  expect(tint()).toBeNull()
+  expect(dimCorners()).toHaveLength(0)
   // The clock runs on for the recording bar, which is still blinking; the
   // exposed bar is solid again.
   expect(vi.getTimerCount()).toBe(before)
