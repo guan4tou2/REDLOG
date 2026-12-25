@@ -216,6 +216,13 @@
     display: flex; flex-direction: column; transition: width 140ms ease; z-index: 35;
   }
   .inspector.open { width: 430px; border-left-width: 1px; }
+  /* 800-900 px: the top bar must not overflow (spec §8.5, §15 item 7). */
+  @media (max-width: 900px) {
+    .topbar { gap: 6px; padding: 0 8px; }
+    .omnibar { min-width: 28px; }
+    .omnibar .kbd { display: none; }
+    .nav-tab { padding: 0 7px; }
+  }
   @media (max-width: 960px) {
     .inspector.open { position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 92vw); box-shadow: -12px 0 36px rgba(0,0,0,0.65); }
   }
@@ -529,6 +536,18 @@ function switchView(v) {
 function setFilter(f) { st.filter = f; document.querySelectorAll('.ftab[data-f]').forEach(b => b.classList.toggle('active', b.dataset.f === f)); renderFeed(); }
 function setReadMode(m, el) { st.mode = m; el.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active')); el.classList.add('active'); renderFeed(); }
 
+// The rows the Feed shows right now. Shift-range, j/k and N/M all walk this
+// list, never the full EVENTS array (spec §3, §15 items 1 and 2).
+function visibleEvents() {
+  const q = (document.getElementById('q').value || '').toLowerCase();
+  return EVENTS.filter(e => {
+    if (st.filter === 'pinned' && !e.pinned) return false;
+    if (st.filter !== 'all' && st.filter !== 'pinned' && e.type !== st.filter) return false;
+    if (q && !(e.title.toLowerCase().includes(q) || e.target.toLowerCase().includes(q) || (e.sub||'').toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+
 function renderFeed() {
   const box = document.getElementById('feedScroll'), sub = document.getElementById('feedSubbar');
   if (st.sc === 'day0') {
@@ -538,12 +557,7 @@ function renderFeed() {
   }
   sub.classList.remove('hidden');
   const q = (document.getElementById('q').value || '').toLowerCase();
-  const list = EVENTS.filter(e => {
-    if (st.filter === 'pinned' && !e.pinned) return false;
-    if (st.filter !== 'all' && st.filter !== 'pinned' && e.type !== st.filter) return false;
-    if (q && !(e.title.toLowerCase().includes(q) || e.target.toLowerCase().includes(q) || (e.sub||'').toLowerCase().includes(q))) return false;
-    return true;
-  });
+  const list = visibleEvents();
 
   let html = '';
   list.forEach((e, i) => {
@@ -579,7 +593,8 @@ function onRowClick(ev, id, idx) {
 function toggleCheck(id, idx, shift) {
   if (shift && st.lastIdx !== null) {
     const [a, b] = [Math.min(st.lastIdx, idx), Math.max(st.lastIdx, idx)];
-    for (let i = a; i <= b; i++) if (EVENTS[i]) st.checked.add(EVENTS[i].id);
+    const vis = visibleEvents();
+    for (let i = a; i <= b; i++) if (vis[i]) st.checked.add(vis[i].id);
   } else {
     st.checked.has(id) ? st.checked.delete(id) : st.checked.add(id);
   }
@@ -604,7 +619,8 @@ function openInsp(id) {
   const idx = EVENTS.findIndex(e => e.id === id);
   const e = EVENTS[idx]; if (!e) return;
   st.selId = id; document.getElementById('insp').classList.add('open');
-  document.getElementById('inspPos').textContent = `${idx + 1}/${EVENTS.length}`;
+  const vis = visibleEvents(), vIdx = vis.findIndex(x => x.id === id);
+  document.getElementById('inspPos').textContent = vIdx >= 0 ? `${vIdx + 1}/${vis.length}` : `-/${vis.length}`;
   document.getElementById('inspMeta').textContent = `${e.type.toUpperCase()} · ${e.ts} · ${e.target}`;
   document.getElementById('inspTitle').textContent = e.title;
   document.getElementById('inspBody').innerHTML = e.type === 'ai'
@@ -614,10 +630,11 @@ function openInsp(id) {
 }
 function closeInsp() { st.selId = null; document.getElementById('insp').classList.remove('open'); renderFeed(); }
 function stepInsp(delta) {
-  if (!st.selId) { if (EVENTS.length) openInsp(EVENTS[0].id); return; }
-  const idx = EVENTS.findIndex(e => e.id === st.selId);
+  const vis = visibleEvents();
+  const idx = vis.findIndex(e => e.id === st.selId);
+  if (idx < 0) { if (vis.length) openInsp(vis[0].id); return; }
   const next = idx + delta;
-  if (next >= 0 && next < EVENTS.length) openInsp(EVENTS[next].id);
+  if (next >= 0 && next < vis.length) openInsp(vis[next].id);
 }
 
 function openCtx(ev, id) {

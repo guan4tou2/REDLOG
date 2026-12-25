@@ -224,7 +224,8 @@
 | 紀錄 | 用途 |
 |---|---|
 | [決定](2026-12-25/DECISIONS.md) | §1 通道區間取代 pivot 偵測器（#176）：停寫新的 `pivot:*` 列；舊列保留為 legacy 種類；通道區間只在讀取時由指令列推導；§2 AI 原始副本可經遮蔽預覽與單次核准放進一份匯出（#14，取代 2026-12-02 §6 第 2 題）；§3 選配定期截圖回來（預設關閉、`trigger: "periodic"`、預設不進標準匯出），修訂 2026-11-12 裁定 7 |
-| [UI v2 改版規格](2026-12-25/UI-V2-REDESIGN-SPEC.md) | 圍繞指令／瀏覽器／AI：1 條頂部狀態列＋3 個主視圖（Feed／Targets／Timeline）＋預設收起的右側 Inspector，取代 9 頁側邊欄；防資訊過載 4 條規則、舊功能對照表、118 個既有元件的承接契約、4 個受控插件擴充槽、分 3 張 PR 遷移；互動原型在 `prototypes/ui-v2-preview/`。MASTER-BACKLOG C3.4；實作時更新 `docs/UIUX-STANDARD.md` 與 `DESIGN.md` |
+| [UI v2 改版規格](2026-12-25/UI-V2-REDESIGN-SPEC.md) | 圍繞指令／瀏覽器／AI：1 條頂部狀態列＋3 個主視圖（Feed／Targets／Timeline）＋預設收起的右側 Inspector，取代 9 頁側邊欄；防資訊過載規則、舊功能對照表、139 個既有元件的承接契約、5 區設定、4 個受控插件擴充槽、分 4 張 PR 遷移；併入對照稽核的 9 項 P0（常駐 IP 狀態、待處理佇列、共用篩選、範圍外觀測、唯讀權限表、兩步暫停、離開專案保護、Day-0 六種狀態、`#14` 改列新增），另有按鍵表、新增功能章節、原型已知錯誤與待擁有者裁定清單；互動原型在 `prototypes/ui-v2-preview/`。MASTER-BACKLOG C3.4；實作時更新 `docs/UIUX-STANDARD.md` 與 `DESIGN.md` |
+| [UI v2 對照稽核](2026-12-25/UI-V2-GAP-AUDIT.md) | 以 `origin/main@24cda0cd` 實機與原始碼對照 UI v2 規格與原型：9 項 P0、18 項 P1、8 項 P2 缺口，規格 7 處矛盾，原型 8 個實測錯誤，可確認移除的外殼與承接條件，建議的 PR 順序。已併入 UI v2 改版規格 |
 
 ## 放置與維護
 
