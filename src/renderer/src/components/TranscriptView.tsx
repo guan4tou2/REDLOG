@@ -227,8 +227,36 @@ function provenanceOf(b: Block, evidence: CauseEvidence): Pick<Block, 'provenanc
   if (agentOf(b) !== 'claude-code' || !b.toolUseId) return { provenance: 'reported' }
   if (!evidence.asked.has(b.toolUseId)) return {}
   const found = evidence.found.get(b.toolUseId)
-  return found?.length ? { provenance: 'verified', evidence: found } : { provenance: 'reported' }
+  return found?.length ? { provenance: 'verified', evidence: oneLinePerRun(found) } : { provenance: 'reported' }
 }
+
+/** One evidence line per command run. A run's command_start and command_end
+ *  both carry the call's `agent_cause` and the same `command_id`; the last
+ *  row of the run says how it ended, so it is the one shown. Rows arrive
+ *  oldest first. A row without a run id stands alone. */
+function oneLinePerRun(rows: ToolCauseEvidence[]): ToolCauseEvidence[] {
+  const last = new Map<string, number>()
+  rows.forEach((row, i) => { if (row.commandId) last.set(row.commandId, i) })
+  return rows.filter((row, i) => !row.commandId || last.get(row.commandId) === i)
+}
+
+/** The hosts a block names: an AI tool call's own (read in the main process
+ *  with the tailer's extractor), each captured row's that names it, and a
+ *  row's own target. Lowercased, as target identity is compared. */
+function targetsOf(b: Block, toolTargets: ReadonlyMap<string, string>): string[] {
+  const out = new Set<string>()
+  const own = b.kind === 'agent-tool' ? toolTargets.get(b.id) : undefined
+  if (own) out.add(own.toLowerCase())
+  for (const e of b.events) if (typeof e.targetId === 'string' && e.targetId) out.add(e.targetId.toLowerCase())
+  for (const ev of b.evidence ?? []) if (ev.target) out.add(ev.target.toLowerCase())
+  return [...out]
+}
+
+/** Rendered at once, from the end being read; more on request. A long agent
+ *  session holds thousands of steps, and drawing them all stalls every update. */
+const RENDER_STEP = 200
+/** Live batches are gathered this long before the newest rows are re-read. */
+const LIVE_BATCH_MS = 300
 
 function ProvenanceMark({ provenance, t }: { provenance: Provenance; t: (k: string) => string }): JSX.Element {
   const { icon: Icon, label, tone } = PROVENANCE[provenance]
@@ -734,11 +762,17 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     }).catch(() => {})
   }, [])
   const headStale = useRef(false)
-  useEffect(() => window.redlog.events.onNewBatch(() => {
-    if(sessionExport)return
-    if (active) void refreshHead()
-    else headStale.current = true
-  }), [refreshHead, active, sessionExport])
+  // Batches are gathered for LIVE_BATCH_MS: an agent session writes several a
+  // second, and each re-read rebuilds every block on the page.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const off = window.redlog.events.onNewBatch(() => {
+      if (sessionExport) return
+      if (!active) { headStale.current = true; return }
+      if (timer === null) timer = setTimeout(() => { timer = null; void refreshHead() }, LIVE_BATCH_MS)
+    })
+    return () => { off(); if (timer !== null) clearTimeout(timer) }
+  }, [refreshHead, active, sessionExport])
   useEffect(() => {
     if (active && headStale.current) { headStale.current = false; void refreshHead() }
   }, [active, refreshHead])
@@ -790,6 +824,29 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     () => built.map((b) => ({ ...b, ...provenanceOf(b, evidence) })),
     [built, evidence]
   )
+
+  // #15: the hosts the AI tool calls on the page aim at, for the target
+  // filter. Asked when the calls change; a failed ask leaves the filter with
+  // the captured rows' targets only.
+  const toolIds = useMemo(() => JSON.stringify(built.filter((b) => b.kind === 'agent-tool').map((b) => b.id).slice(-2000)), [built])
+  const [toolTargets, setToolTargets] = useState<ReadonlyMap<string, string>>(() => new Map())
+  useEffect(() => {
+    const ids = JSON.parse(toolIds) as string[]
+    if (reading !== 'ai' || ids.length === 0) return
+    let live = true
+    Promise.resolve().then(() => window.redlog.events.toolTargets(ids))
+      .then((rows) => { if (live) setToolTargets(new Map(rows.map((r) => [r.eventId, r.target]))) })
+      .catch(() => { /* the filter offers the captured rows' targets only */ })
+    return () => { live = false }
+  }, [toolIds, reading])
+  const [targetFilter, setTargetFilter] = useState('')
+  const [verifiedOnly, setVerifiedOnly] = useState(false)
+  const targetOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const b of blocks) for (const target of targetsOf(b, toolTargets)) counts.set(target, (counts.get(target) ?? 0) + 1)
+    return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+  }, [blocks, toolTargets])
+  const filtering = reading === 'ai' && (targetFilter !== '' || verifiedOnly)
   const hasMore = Object.values(bucketPages).some((page) => page.hasMore)
 
   // #15: the AI reading's view switch and its grouping. The io reading has no
@@ -797,7 +854,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const agentReading = reading !== 'io'
   const [storedMode, setMode] = useTranscriptMode()
   const mode = agentReading ? storedMode : 'full'
-  const ofKind = useMemo(() => blocks.filter((b) => !kinds.size || kinds.has(b.kind)), [blocks, kinds])
+  const ofKind = useMemo(() => blocks.filter((b) => (!kinds.size || kinds.has(b.kind))
+    && (!filtering || ((!verifiedOnly || b.provenance === 'verified') && (targetFilter === '' || targetsOf(b, toolTargets).includes(targetFilter))))),
+  [blocks, kinds, filtering, verifiedOnly, targetFilter, toolTargets])
   const shown = useMemo(
     // Text is matched by the store now. Filtering again over the rendered
     // block would drop a row whose match lies in a field the block does not
@@ -822,15 +881,21 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   // bar's, a kind chip, or a typed query. Only the first two, and the Transcript's own query box, can be cleared
   // from here; a query handed in by the workspace is cleared in its own bar.
   const narrowedByBar = narrowsEvents(toEventFilter(sharedFilter))
-  const clearable = narrowedByBar || kinds.size > 0 || (externalQuery === undefined && query !== '')
+  const clearable = narrowedByBar || kinds.size > 0 || filtering || (externalQuery === undefined && query !== '')
   const narrowedHere = clearable || activeQuery.trim() !== ''
-  const clearConditions = (): void => { clearSharedConditions(); setKinds(new Set()); setQuery('') }
+  const clearConditions = (): void => { clearSharedConditions(); setKinds(new Set()); setQuery(''); setTargetFilter(''); setVerifiedOnly(false) }
 
   // Render order only: everything else stays oldest first. A turn reads top
   // down in either order.
-  const displayed = useMemo(
+  const ordered = useMemo(
     () => orderEntries(groupTranscript(shown, { turns: mode !== 'commands' }), newestFirst),
     [shown, newestFirst, mode]
+  )
+  const [renderLimit, setRenderLimit] = useState(RENDER_STEP)
+  const hiddenEarlier = Math.max(0, ordered.length - renderLimit)
+  const displayed = useMemo(
+    () => hiddenEarlier === 0 ? ordered : newestFirst ? ordered.slice(0, renderLimit) : ordered.slice(hiddenEarlier),
+    [ordered, hiddenEarlier, newestFirst, renderLimit]
   )
 
   const recordPosition = useCallback((): void => {
@@ -907,6 +972,12 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   // below the list when newest is on top, above it when oldest is.
   const olderBlock = (
     <>
+        {hiddenEarlier > 0 && (
+          <Button size="compact" level="quiet" type="button" data-testid="transcript-render-more" className="w-full"
+            onClick={() => setRenderLimit((n) => n + RENDER_STEP)}>
+            {t('transcript.renderMore', { n: Math.min(RENDER_STEP, hiddenEarlier), total: hiddenEarlier })}
+          </Button>
+        )}
         {!loading && loadError && (
           <div data-testid="transcript-load-error" role="alert" className="rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
             <div>{t(events.length > 0 ? 'transcript.loadOlderFailed' : 'transcript.loadFailed')}</div>
@@ -969,6 +1040,20 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             ))}
           </div>
         )}
+        {reading === 'ai' && (
+          <div role="group" data-testid="transcript-filters" aria-label={t('transcript.filters.label')} className="flex flex-wrap items-center gap-1">
+            <select data-testid="transcript-target-filter" aria-label={t('transcript.filters.target')} value={targetFilter}
+              disabled={targetOptions.length === 0 && targetFilter === ''}
+              onChange={(e) => setTargetFilter(e.target.value)}
+              className={`max-w-[16rem] truncate rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs text-redlog-text disabled:text-redlog-text-faint ${FIELD_FOCUS_RING}`}>
+              <option value="">{targetOptions.length === 0 ? t('transcript.filters.noTargets') : t('transcript.filters.allTargets')}</option>
+              {targetFilter !== '' && !targetOptions.some(([target]) => target === targetFilter) && <option value={targetFilter}>{targetFilter}</option>}
+              {targetOptions.map(([target, n]) => <option key={target} value={target}>{t('transcript.filters.targetOption', { target, n })}</option>)}
+            </select>
+            <Button size="compact" level="quiet" type="button" data-testid="transcript-verified-only" aria-pressed={verifiedOnly}
+              onClick={() => setVerifiedOnly((v) => !v)}>{t('transcript.filters.verifiedOnly')}</Button>
+          </div>
+        )}
         <Button size="compact" level="quiet"
           type="button"
           data-testid="transcript-order"
@@ -1005,6 +1090,11 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         {kinds.size > 0 && (
           <p data-testid="transcript-kind-local" className="text-xs text-redlog-warn">
             {t('transcript.kindLoadedOnly')}
+          </p>
+        )}
+        {filtering && (
+          <p data-testid="transcript-filter-local" className="text-xs text-redlog-warn">
+            {t(hasMore ? 'transcript.filters.loadedOnly' : 'transcript.filters.applied')}
           </p>
         )}
         {loading && <p className="text-xs text-redlog-text-faint">{t('transcript.loading')}</p>}
