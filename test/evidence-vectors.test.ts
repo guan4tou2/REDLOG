@@ -194,7 +194,10 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
 
 // ── Both verifiers ──────────────────────────────────────────────────────────
 function pythonVerdict(dir: string, flags: string[]): { category: VerifyCategory; out: string } {
-  const r = spawnSync(python!, ['-I', VERIFIER, ...flags, dir], { encoding: 'utf8' })
+  // -X utf8: the test reads the output as UTF-8, so Python writes UTF-8
+  // whatever the console's code page (cp1252 on the Windows runner). `-I`
+  // ignores PYTHONIOENCODING, so the option is on the command line.
+  const r = spawnSync(python!, ['-I', '-X', 'utf8', VERIFIER, ...flags, dir], { encoding: 'utf8' })
   return { category: CATEGORY_BY_EXIT[r.status ?? -1], out: r.stdout + r.stderr }
 }
 function judge(dir: string, opts: { requireSeal?: boolean } = {}) {
@@ -818,16 +821,7 @@ const vectors: Vector[] = [
       const shown = `a key is written twice: \ufffd${'a'.repeat(199)}\u2026`
       expect(ts.problems.join('\n')).toContain(shown)
       expect(ts.problems.join('\n')).not.toMatch(/[\u202e\u0007]|a{200}/)
-      // Python writes in the console's encoding. A Windows code page (cp1252)
-      // escapes what it lacks (`\\ufffd`; tools/redlog-verify.py uses
-      // backslashreplace) and writes the ellipsis as its own byte, which reads
-      // back as U+FFFD here. So for Python: escapes read back, then U+FFFD, the
-      // first 199 a's, and the cut; the TS line above has the exact text.
-      if (python) {
-        const printed = py.replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-        expect(printed).toMatch(new RegExp(`a key is written twice: \\ufffda{199}[^a]`))
-        expect(printed).not.toMatch(/[\u202e\u0007]|a{200}/)
-      }
+      if (python) { expect(py).toContain(shown); expect(py).not.toMatch(/[\u202e\u0007]|a{200}/) }
     } },
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
