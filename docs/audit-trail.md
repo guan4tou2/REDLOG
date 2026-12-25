@@ -389,6 +389,9 @@ of `events.jsonl` or `events_logged.jsonl`, or the `data` it carries, writes a
 key twice in one object. JSON parsers keep the last of two equal keys and
 SQLite's `json_extract` the first, so the hash would cover one value and a
 query of the same row would read another. RedLog's writer never writes one.
+The message names the file, the line and the key. The key comes from the
+bundle, so both verifiers print it with control and bidi characters removed, a
+lone surrogate as U+FFFD, and at most 200 characters followed by `…`.
 
 ### Exit codes
 

@@ -801,6 +801,25 @@ const vectors: Vector[] = [
       expect(ts.problems.join('\n')).toMatch(/malformed events_logged\.jsonl at line \d+: a key is written twice/)
       if (python) expect(py).toMatch(/malformed events_logged\.jsonl at line \d+: a key is written twice/)
     } },
+  // A key from the bundle is printed fit for a message (#315 gap 5): control
+  // and bidi characters removed, a lone surrogate as U+FFFD, at most 200
+  // code points. Both verifiers print the same text.
+  { name: 'v5: a key written twice is printed without control, bidi or lone surrogate, capped', expect: 'failed',
+    build: () => {
+      const key = JSON.stringify('\u202e\ud800\u0007' + 'a'.repeat(300))
+      let done = false
+      return editLineText(E.bundle, 'dup-hostile-key', 'events.jsonl', (l) => {
+        if (done || !l.startsWith('{')) return l
+        done = true
+        return `{${key}:1,${key}:1,${l.slice(1)}`
+      })
+    },
+    check: (ts, py) => {
+      const shown = `a key is written twice: \ufffd${'a'.repeat(199)}\u2026`
+      expect(ts.problems.join('\n')).toContain(shown)
+      expect(ts.problems.join('\n')).not.toMatch(/[\u202e\u0007]|a{200}/)
+      if (python) { expect(py).toContain(shown); expect(py).not.toMatch(/[\u202e\u0007]|a{200}/) }
+    } },
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
   // another export or another format is a seal mismatch.
