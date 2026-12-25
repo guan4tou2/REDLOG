@@ -17,7 +17,7 @@
 // The labels, defined once. A label is a reading of the call site (what the
 // argument is, where the returned text goes), never of the file name:
 //
-//   delivery   a site in a file under src/core/delivery/. None today. A file
+//   delivery   a site in a file under src/core/delivery/. A file
 //              under that path may only have this label, and no file outside
 //              it may.
 //   exit       the value is an event row, a list of event rows, or content
@@ -171,8 +171,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The one `json()` response helper of the local API: every route answers through it, so event rows leave in the response body on the routes that return events and nothing but status fields on the others.'
   },
   'src/core/bundle-export.ts': {
-    exit: 3, internal: 1, notEvents: 3,
-    why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content.'
+    exit: 3, internal: 1, notEvents: 5,
+    why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content; two compare the approved AI transcripts\' file list (paths, digests, byte and replacement counts) with the approval row and drop the text (Spec 080).'
   },
   'src/core/bundle-verify.ts': {
     internal: 1, notEvents: 1,
@@ -235,8 +235,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'A content version hash over ids, a content digest and a byte count; no content bytes.'
   },
   'src/core/evidence-rules.ts': {
-    internal: 1, notEvents: 2,
-    why: '`chainedRowCanonical` makes the canonical text of a chained row for verification; the other two sites digest a bundle manifest, which holds no event content.'
+    internal: 1, notEvents: 5,
+    why: '`chainedRowCanonical` makes the canonical text of a chained row for verification; two sites digest a bundle manifest, which holds no event content; two compare the manifest\'s AI transcript file list with the approval row\'s and drop the text, and one quotes an approval row\'s unknown version number in the verdict (Spec 080).'
   },
   'src/core/export-attachments.ts': {
     notEvents: 1,
@@ -329,6 +329,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/db/integrity.ts': {
     notEvents: 1,
     why: 'One line of integrity-log.jsonl per in-place REINDEX: time, quick_check before and after, the indexes (Spec 073 FR-039a).'
+  },
+  'src/core/delivery/raw-transcripts.ts': {
+    delivery: 1,
+    why: 'Writes each line of an AI transcript sidecar file again from its masked parsed value (Spec 080). The line is what the agent saw and said, the same content as its agent rows, and it leaves the app in an approved bundle, after `redactForDelivery` masked its values and keys and the operator approved those exact bytes. Review of #271 L1: it was labelled notEvents; outside src/core/delivery/ it would be an exit.'
   },
   'src/core/signing-key-change.ts': {
     notEvents: 1,

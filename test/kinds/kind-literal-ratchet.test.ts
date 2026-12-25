@@ -153,11 +153,17 @@ const ROOT = path.join(__dirname, '..', '..')
 // for its calls with `agent_type IN ('shell', 'scanner')` in its SQL, so the
 // statement reads only RedLog's capture; the registry has no SQL to offer
 // instead. agent +1, 290 -> 291.
+// Spec 080: the AI transcripts an approved export offers are read from the
+// chained `agent:transcript_snapshot` rows in SQL so SQLite uses the
+// (agent_type, subtype) index; the writer reads the approval back as a
+// `system` row and asks for an earlier seal of its export id in SQL. Whether a
+// transcript may leave comes from deliver()'s withheld counts, not from the
+// session's own rows (review of #271 H1). agent +3, 291 -> 294; subtype +1.
 // #15: fetchToolTargets reads a tool call's input only from the agent's own
 // rows (`e.agent_type = 'agent'`), so an id the renderer sends cannot make
 // it read another kind's data; the registry has no SQL to offer instead.
-// agent +1, 291 -> 292.
-const AGENT_BASELINE = 292
+// agent +1, 294 -> 295.
+const AGENT_BASELINE = 295
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,
@@ -169,7 +175,8 @@ const AGENT_BASELINE = 292
 // pivot close. 334 -> 333.
 // Spec 077 T061: delivery reads pivot setups with tunnelsInCommand, and
 // pivot-detector.ts is deleted with its `socks_up` / `agent_connect`. 333 -> 331.
-const SUBTYPE_BASELINE = 331
+// Spec 080 adds one (see above): 331 -> 332.
+const SUBTYPE_BASELINE = 332
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'
