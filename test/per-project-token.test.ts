@@ -75,6 +75,12 @@ describeDB('per-project token isolation', () => {
     // The global sidecar mirrors whichever project is currently open (for the
     // shell hook / CLI, which read it every call).
     expect(readIf(TOKEN_PATH)).toBe(tokenB)
+    // Spec 071 FR-078 (T043): a project made since the upgrade starts with a
+    // token of the new shape, also mirrored to the operator credential's path.
+    // api-token keeps the same value until T044 (owner, 2026-12-25).
+    expect(tokenA.startsWith('rlo1.')).toBe(true)
+    expect(tokenB.startsWith('rlo1.')).toBe(true)
+    expect(readIf(path.join(RC, 'credentials', 'operator'))).toBe(`${tokenB}\n`)
   })
 
   it('re-opening a project restores its own token, and the other token no longer resolves', () => {

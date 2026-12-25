@@ -106,6 +106,7 @@
   - 鏡像改到 `credentials/operator`；
   - `api-token` 改放機器層級的 `legacy`；
   - 修訂 `per-project-token.test.ts`。
+  - 2026-12-25（擁有者選 B，部分完成，未勾選）：已做三項。專案第一次開啟時，舊 token 登記為綁定該專案的 `legacy`（登記檔只存 SHA-256，不寫檔），並換發新的操作者 token（`rlo1.<hex>`，前綴只用來標記已升級）。新值寫入專案、`~/.redlog/api-token` 與 `~/.redlog/credentials/operator`。舊值只能寫入該專案，其他路由回 403，其他專案開著時回 401。未做：`api-token` 改放機器層級的 `legacy`。擁有者決定這一步與 T044 同一個 PR：在那之前 shell 的 `redlog status`、mitmproxy 的 `/api/http-verify`、CLI 與 AI 工具都讀 `api-token`，換成 `legacy` 會讓它們拿到 403。登記檔無法讀寫時，token 維持原值與操作者身分，下次開啟再試。測試：`test/legacy-token-upgrade.test.ts`、`test/per-project-token.test.ts`、`test/acl-lifecycle-count.test.ts`（鏡像與目錄在每個行程各 restrict 一次）。
 - [ ] T044 [P] [US4] app 啟動時為已安裝的 hook、`builtin-terminal`、受管代理寫憑證檔（FR-072）。
 - [ ] T045 [P] [US4] 外掛 Source：第一次在任一專案啟用時依 `emits` 發放機器層的 `plugin:<id>`，機器層停用、撤銷、內容雜湊改變、移除即撤銷（O6、FR-076）；寫入 chained 的發放與撤銷紀錄。專案層的 `on`／`off` 只由 FR-07A 的政策判斷，不發放、不撤銷。觸發點是 Spec 075 T082。
 - [ ] T046 [P] [US4] `system.producer_enrolled`（FR-077）。

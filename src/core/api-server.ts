@@ -5,8 +5,8 @@ import os from 'os'
 import { createHash, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
-import { mkdirPrivate } from './private-fs'
-import { looksLikeSourceBearer, verifyBearer, type SourceClass, type SourceCredential } from './credentials'
+import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
@@ -187,8 +187,53 @@ function writePrimaryToken(): string {
   mkdirPrivate(path.dirname(TOKEN_PATH))
   fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
   try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  mirrorOperatorToken(token)
   primaryToken = token
   return token
+}
+
+/** A project's operator token minted since the FR-078 upgrade. The prefix only
+ *  marks the project as upgraded; the token is still looked up by its hash in
+ *  the project database, and is not of a source credential's `rlc1.` shape. */
+const OPERATOR_PREFIX = 'rlo1.'
+function newOperatorToken(): string {
+  return `${OPERATOR_PREFIX}${generateToken()}`
+}
+
+/** FR-078: the operator credential's new home. `~/.redlog/api-token` keeps the
+ *  same value until T044 gives the hooks their own credentials (owner,
+ *  2026-12-25, option B), so a failure here costs nothing today. */
+function mirrorOperatorToken(token: string): void {
+  try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
+}
+
+/** FR-078, once per project: the project's token from before the upgrade
+ *  becomes `legacy` for this project (append only) and the project gets a new
+ *  operator token, returned. Holders of the old value (a copied hook, a VPS, a
+ *  plugin) keep recording and lose read, control and export. Anything that
+ *  reads ~/.redlog/api-token on each call, as the hooks and the CLI do, gets the
+ *  new value with the mirror below, as on a project switch.
+ *
+ *  A token minted since carries OPERATOR_PREFIX, so the file says whether it
+ *  was done. A crash after the registration and before the new token is
+ *  written is finished on the next open: the file still holds the demoted
+ *  value, which the registry recognises. A registry that cannot be read or
+ *  written leaves the token as it is, the operator's, and is tried again on the
+ *  next open. A project whose demoted token is not the one in its file (a
+ *  restored backup) keeps the file's token as the operator's: one legacy
+ *  value per project. */
+function upgradeProjectToken(file: string, token: string): string {
+  if (token.startsWith(OPERATOR_PREFIX)) return token
+  let state: { registered: boolean; matches: boolean }
+  try { state = registerLegacyToken(token, engagementId) } catch (e) {
+    console.error('[api] the project token was not demoted; it stays the operator\'s:', (e as Error).message)
+    return token
+  }
+  if (!state.matches) return token
+  const fresh = newOperatorToken()
+  writePrivateFileAtomic(file, fresh)
+  try { restrictToOwner(file) } catch { /* best-effort on win32 */ }
+  return fresh
 }
 
 function writePort(port: number): void {
@@ -345,7 +390,11 @@ function authenticate(req: http.IncomingMessage): Principal | null {
   // Also for a value of a source's shape that did not verify: an operator token
   // is whatever its file holds, and one that happens to start `rlc1.` still works.
   const operator = resolveOperatorByToken(token)
-  return operator ? { kind: 'operator', operator } : null
+  if (operator) return { kind: 'operator', operator }
+  // FR-078: a project's token from before the upgrade appends to that project
+  // only. Against another project it is unknown, as it was before (401).
+  const legacy = verifyLegacyToken(token)
+  return legacy && legacy.project === engagementId ? { kind: 'source', credential: legacy } : null
 }
 
 function json(res: http.ServerResponse, status: number, data: unknown): void {
@@ -1311,8 +1360,11 @@ export function onApiProjectOpen(): void {
     if (fs.existsSync(projTokenPath)) {
       token = fs.readFileSync(projTokenPath, 'utf-8').trim()
     }
-    if (!token) {
-      token = generateToken()
+    if (token) {
+      token = upgradeProjectToken(projTokenPath, token)
+    } else {
+      // A new project has no token to demote; its first is of the new shape.
+      token = newOperatorToken()
       fs.writeFileSync(projTokenPath, token, { mode: 0o600 })
       try { restrictToOwner(projTokenPath) } catch { /* best-effort on win32 */ }
     }
@@ -1322,6 +1374,7 @@ export function onApiProjectOpen(): void {
     // Rewritten in place on every open, which keeps the file's ACL: icacls runs
     // again only when the file is not the one this process already restricted.
     try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    mirrorOperatorToken(token)
   } catch { /* keep the bootstrap token from startApiServer */ }
   ensurePrimaryOperator(primaryOperatorId, primaryOperatorName, primaryToken)
   projectOpen = true
