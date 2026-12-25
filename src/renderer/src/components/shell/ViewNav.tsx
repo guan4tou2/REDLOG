@@ -4,8 +4,9 @@ import { isMac } from '../../lib/platform'
 import { TOP_VIEWS, primaryLabelKey, primaryViewFor, shellViewFor, shortcutNumberFor } from '../../lib/sidebarOrder'
 import { useAppCounts } from '../../lib/useAppCounts'
 import { TabBar } from '../TabBar'
+import { FilterBar } from '../FilterBar'
 import { FIELD_FOCUS_RING } from '../Button'
-import { useNarrowViewport } from '../../hooks/useNarrowViewport'
+import { useCompactShell } from '../../hooks/useNarrowViewport'
 
 // The three views of UI v2 (docs/UIUX-STANDARD.md §28.2): Feed, Targets and
 // Timeline in the top bar's main row, ⌘1..3, and the context row under it.
@@ -84,11 +85,15 @@ export function ViewTabs({ view, projectId, onNavigate, compact = false }: {
   )
 }
 
-/** The 34px row under the main row: what the view on screen offers. In this
- *  stage only Targets uses it, for the pages it holds; the Feed's chips and
- *  the batch bar arrive with the Feed. Not drawn for a view with nothing to
- *  put in it, so no empty strip takes the reading space. */
-export function ContextRow({ view, projectId, onNavigate }: {
+/** The views whose content reads the shared filter (FilterContext): the
+ *  context row carries its button and chips there (spec §9.1). */
+const FILTER_VIEWS = new Set(['search', 'transcript', 'timeline', 'http_history', 'loot', 'targets'])
+
+/** The 34px row under the main row: what the view on screen offers — the
+ *  Targets pages, the shared filter and its chips, and narrow, the views.
+ *  It grows a line when the chips wrap rather than hide one. Not drawn for a
+ *  view with nothing to put in it, so no empty strip takes the reading space. */
+export function ContextRow({ view, projectId, onNavigate, status }: {
   view: string
   projectId: string
   onNavigate: (view: string) => void
@@ -98,25 +103,31 @@ export function ContextRow({ view, projectId, onNavigate }: {
 }): JSX.Element | null {
   const { t } = useI18n()
   // Narrow, the main row has no room for the views: they lead this row.
-  const narrow = useNarrowViewport()
+  const narrow = useCompactShell()
   const targets = shellViewFor(view) === 'targets'
-  if (!targets && !narrow) return null
+  const filter = FILTER_VIEWS.has(view)
+  if (!targets && !narrow && !filter && !status) return null
   const page = primaryViewFor(view)
   return (
-    <div data-testid="context-row" className="flex h-[34px] shrink-0 items-center gap-2 border-b border-redlog-border bg-redlog-bg px-pad">
-    <div className="flex h-full min-w-0 flex-1 items-end gap-5 overflow-x-auto">
-      {narrow && <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />}
-      {targets && <TabBar<TargetsPage>
-        label={t('shell.targets')}
-        idPrefix="targets-page"
-        viewButtons
-        selected={(TARGETS_PAGES as readonly string[]).includes(page) ? page as TargetsPage : 'targets'}
-        onSelect={onNavigate}
-        tabs={TARGETS_PAGES.map((id) => ({ id, label: t(TARGETS_LABEL[id]) }))}
-        className="[&>button]:py-1.5"
-      />}
+    // The wrapper is the filter panel's containing block, so the row's own
+    // scroll (a very small window) does not clip the panel that opens below it.
+    <div className="relative shrink-0 border-b border-redlog-border bg-redlog-bg">
+    <div data-testid="context-row" className="flex max-h-[40vh] min-h-[34px] flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
+      {(narrow || targets) && <div className="flex h-[34px] min-w-0 max-w-full shrink-0 items-end gap-5 overflow-x-auto">
+        {narrow && <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />}
+        {targets && <TabBar<TargetsPage>
+          label={t('shell.targets')}
+          idPrefix="targets-page"
+          viewButtons
+          selected={(TARGETS_PAGES as readonly string[]).includes(page) ? page as TargetsPage : 'targets'}
+          onSelect={onNavigate}
+          tabs={TARGETS_PAGES.map((id) => ({ id, label: t(TARGETS_LABEL[id]) }))}
+          className="[&>button]:py-1.5"
+        />}
+      </div>}
+      {filter ? <FilterBar inline /> : <div className="flex-1" />}
+      {status && <div data-testid="context-row-status" className="flex shrink-0 items-center gap-1.5">{status}</div>}
     </div>
-    {status && <div className="flex shrink-0 items-center gap-1.5">{status}</div>}
     </div>
   )
 }

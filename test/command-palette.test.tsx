@@ -149,6 +149,14 @@ describe('command palette', () => {
     expect(loot?.textContent).not.toMatch(/(?:⌘|Ctrl\+)\d/)
   })
 
+  it('offers a read-only project nothing that writes (spec §10.2)', async () => {
+    open({ readOnly: true, recording: false })
+    await screen.findAllByRole('option')
+    const ids = [...document.querySelectorAll('[data-command-id]')].map((o) => o.getAttribute('data-command-id'))
+    for (const id of ['action:screenshot', 'action:addArtifact', 'action:marker', 'action:recording', 'action:launchBrowser', 'nav:terminal']) expect(ids, id).not.toContain(id)
+    expect(ids).toContain('action:captureStatus')
+  })
+
   // The status bar, ⌘. and this palette all pause and resume recording, with
   // three kinds of feedback — and this one gave none: a failed toggle was
   // swallowed, so the operator could believe capture had paused.

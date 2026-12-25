@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BASE_ZOOM } from '../lib/uiScale'
+import { useShell } from '../lib/shellStore'
 
 // Is there room for two columns of chrome and a page?
 //
@@ -37,6 +38,14 @@ function layoutWidth(): number {
  *  the zoom without moving the window, and `resize` does not fire for it. */
 export function useNarrowViewport(): boolean {
   return useLayoutBelow(NARROW_BELOW_PX)
+}
+
+/** The shell's compact layout: a narrow viewport, or a main row that ran out
+ *  of room for another reason (the OS window buttons, a long project name). */
+export function useCompactShell(): boolean {
+  const narrow = useNarrowViewport()
+  const squeezed = useShell((s) => s.barSqueeze >= 2)
+  return narrow || squeezed
 }
 
 /** True while the layout (CSS px, after zoom) is narrower than `px`. The top

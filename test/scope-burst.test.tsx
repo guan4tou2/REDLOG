@@ -75,7 +75,9 @@ describe('the title bar (A1, UI v2 top bar)', () => {
     const menu = readFileSync(join(__dirname, '../src/renderer/src/components/shell/ProjectMenu.tsx'), 'utf8')
     const at = menu.indexOf('data-testid="titlebar-leave-project"')
     const button = menu.slice(menu.lastIndexOf('<button', at), menu.indexOf('</button>', at))
-    expect(button).toContain('font-semibold text-redlog-text')
+    // Regular weight (UI v2: no bold outside headings), full text colour.
+    expect(button).toContain('text-sm text-redlog-text')
+    expect(button).not.toContain('font-semibold')
     expect(button).not.toContain('text-redlog-text-dim hover')
   })
   it('marks a pause with a 2px warn line and a resume beside the recording status', () => {

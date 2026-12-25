@@ -37,7 +37,7 @@ function terminalPassesChord(el: HTMLElement | null, e: KeyboardEvent, id: strin
 // ---- Hook ---- //
 
 export function useAppShortcuts(
-  project: { id: string; name: string } | null,
+  project: { id: string; name: string; readOnly?: boolean } | null,
   view: View,
   setView: (v: View) => void,
   setPaletteOpen: (open: boolean) => void,
@@ -79,7 +79,7 @@ export function useAppShortcuts(
         e.preventDefault()
         // UI v2 §12.2: ⌘1 opens the recording status, ⌘7 toggles the drawer.
         if (target === 'dashboard') { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)); return }
-        if (target === 'terminal') { toggleTerminalDrawer(); return }
+        if (target === 'terminal') { if (!project?.readOnly) toggleTerminalDrawer(); return }
         setView(target)
         return
       }
@@ -114,11 +114,14 @@ export function useAppShortcuts(
         }
         case 'app:terminalDrawer': {
           e.preventDefault()
-          toggleTerminalDrawer()
+          // An archived project spawns no shell (spec §10.2).
+          if (!project?.readOnly) toggleTerminalDrawer()
           return
         }
         case 'app:toggleRecording': {
           e.preventDefault()
+          // Read-only records nothing: ⌘. has nothing to switch (spec §10.2).
+          if (project?.readOnly) return
           void toggleRecordingWithFeedback(t)
           return
         }

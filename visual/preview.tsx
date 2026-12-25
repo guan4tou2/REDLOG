@@ -4,7 +4,6 @@ import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
-import { ViewTabs } from '@ui/components/shell/ViewNav'
 import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
 import { ToastContainer } from '@ui/components/Toast'
 import StatusBar from '@ui/components/StatusBar'
@@ -21,6 +20,11 @@ import AboutPage from '@ui/components/settings/AboutPage'
 import { I18nProvider, useI18n } from '@ui/i18n'
 import { applyDensity, resolveDensity } from '@ui/lib/density'
 import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
+// visual:compare builds this file against the base commit's src as well, where
+// the module may not exist yet; a glob that matches nothing builds there.
+const viewNav = import.meta.glob<{ ViewTabs: typeof import('@ui/components/shell/ViewNav').ViewTabs }>(
+  '@ui/components/shell/ViewNav.tsx', { eager: true })
+const ViewTabs = Object.values(viewNav)[0]?.ViewTabs ?? (() => null)
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'

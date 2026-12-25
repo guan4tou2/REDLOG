@@ -10,7 +10,8 @@ import { I18nProvider } from '../src/renderer/src/i18n'
 import { InspectorColumn, InspectorPortal, stepKey } from '../src/renderer/src/components/shell/Inspector'
 import { ViewTabs } from '../src/renderer/src/components/shell/ViewNav'
 import { coreRows, otherFailing } from '../src/renderer/src/components/shell/RecordingStatus'
-import { _resetShellState, claimInspector, closeInspector, _getShellState, openTerminalDrawer, toggleTerminalDrawer } from '../src/renderer/src/lib/shellStore'
+import { _resetShellState, claimInspector, closeInspector, _getShellState, openTerminalDrawer, toggleTerminalDrawer, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
+import { _resetIssues, raiseIssue } from '../src/renderer/src/lib/issues'
 import type { CaptureHealthInfo } from '../src/preload/api-contract'
 
 let emit: (batch: unknown[]) => void = () => {}
@@ -19,6 +20,7 @@ beforeEach(() => {
   localStorage.clear()
   localStorage.setItem('redlog-locale', 'en')
   _resetShellState()
+  _resetIssues()
   ;(window as unknown as { redlog: unknown }).redlog = {
     events: { getCount: vi.fn(async () => 0), onNewBatch: (cb: (b: unknown[]) => void) => { emit = cb; return () => { emit = () => {} } } },
     loot: { getCount: vi.fn(async () => 0), countIsPartial: vi.fn(async () => false) },
@@ -47,6 +49,20 @@ describe('shell store', () => {
   it('opens and toggles the terminal drawer', () => {
     openTerminalDrawer()
     expect(_getShellState().drawerOpen).toBe(true)
+    toggleTerminalDrawer()
+    expect(_getShellState().drawerOpen).toBe(false)
+  })
+
+  it('asks the drawer to take focus again when it is already open', () => {
+    openTerminalDrawer()
+    const first = _getShellState().drawerFocus
+    openTerminalDrawer()
+    expect(_getShellState().drawerFocus).toBe(first + 1)
+  })
+
+  it('opens no drawer in a read-only project, by any way in (spec §10.2)', () => {
+    setProjectReadOnly(true)
+    openTerminalDrawer()
     toggleTerminalDrawer()
     expect(_getShellState().drawerOpen).toBe(false)
   })
@@ -159,6 +175,14 @@ describe('the recording status core rows', () => {
     expect(otherFailing(h)).toBe(1)
   })
 
+  it('says listening and HTTPS verified apart for the browser (spec §8.4)', () => {
+    const listening = coreRows(health([{ id: 'mitmproxy', state: 'ready', lastEventAt: 1 }]), t)
+    expect(listening[1].https).toBe('unverified')
+    const verified = coreRows({ ...health([{ id: 'mitmproxy', state: 'ready', lastEventAt: 1 }]), managedHttpProxy: { httpsVerification: {} } } as unknown as CaptureHealthInfo, t)
+    expect(verified[1].https).toBe('verified')
+    expect(coreRows(health([{ id: 'mitmproxy', state: 'error', lastEventAt: 1 }]), t)[1].https).toBeUndefined()
+  })
+
   it('says a source is not set up when no row names it', () => {
     expect(coreRows(health([]), t).map((r) => r.state)).toEqual(['unset', 'unset', 'unset'])
   })
@@ -185,9 +209,39 @@ describe('the recording status pill', () => {
     expect(screen.getByTestId('recording-popover').querySelector('[data-testid="titlebar-pause"]')).not.toBeNull()
   })
 
-  it('resumes in one click while paused', async () => {
+  it('resumes in one click while paused: the status word becomes the button', async () => {
     await draw(false)
-    expect(screen.getByTestId('titlebar-resume')).toBeTruthy()
+    const resume = screen.getByTestId('titlebar-resume')
+    expect(resume.textContent).toBe('Resume')
+    expect(screen.getByTestId('recording-status').querySelector('.sr-only')?.textContent).toBe('PAUSED')
+    fireEvent.click(resume)
+    const toggle = (window as unknown as { redlog: { recording: { toggle: ReturnType<typeof vi.fn> } } }).redlog.recording.toggle
+    await act(async () => { await Promise.resolve() })
+    expect(toggle).toHaveBeenCalledOnce()
+  })
+
+  it('leads with the issue count, and the popover leads with the issues (spec §8.2)', async () => {
+    raiseIssue({ id: 'scope-unset', tier: 'attention', title: 'Scope not set' })
+    await draw(true)
+    const pill = screen.getByTestId('recording-status')
+    expect(screen.getByTestId('recording-status-issues').textContent).toBe('Needs attention 1')
+    expect(pill.querySelector('.sr-only')?.textContent).toBe('Recording')
+    fireEvent.click(pill)
+    const sections = [...screen.getByTestId('recording-popover').children].map((el) => el.getAttribute('data-testid'))
+    expect(sections.slice(0, 2)).toEqual(['recording-popover-issues', 'recording-popover-ip'])
+  })
+
+  it('says when the last read succeeded once a read fails (spec §14)', async () => {
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, bridge())
+    const store = await import('../src/renderer/src/lib/captureHealthStore')
+    const { RecordingStatus } = await import('../src/renderer/src/components/shell/RecordingStatus')
+    render(<I18nProvider><RecordingStatus recording readOnly={false} onNavigate={vi.fn()} /></I18nProvider>)
+    fireEvent.click(screen.getByTestId('recording-status'))
+    await screen.findByTestId('recording-core')
+    const health = (window as unknown as { redlog: { capture: { health: ReturnType<typeof vi.fn> } } }).redlog.capture.health
+    health.mockRejectedValue(new Error('main busy'))
+    await act(async () => { store.refreshCaptureHealth(); await new Promise((r) => setTimeout(r, 0)) })
+    expect((await screen.findByTestId('recording-core-last-ok')).textContent).toMatch(/^Last read /)
   })
 
   it('offers an archived project no pause, screenshot, terminal or capture browser, and says why', async () => {
@@ -198,6 +252,9 @@ describe('the recording status pill', () => {
     const pop = screen.getByTestId('recording-popover')
     for (const id of ['titlebar-pause', 'recording-popover-screenshot', 'recording-popover-terminal']) expect(pop.querySelector(`[data-testid="${id}"]`), id).toBeNull()
     expect(screen.getByTestId('recording-popover-readonly')).toBeTruthy()
+    // Main answers no health for an archived project: that is read-only, not a failed read.
+    expect(screen.queryByText('Cannot read capture status')).toBeNull()
+    expect(screen.queryByTestId('recording-core')).toBeNull()
     expect(screen.queryByRole('button', { name: '啟動擷取瀏覽器' })).toBeNull()
   })
 })
@@ -256,5 +313,69 @@ describe('the narrow More menu (spec §8.5, §10.2)', () => {
       expect(item.disabled).toBe(true)
       expect(item.title).toBe('A read-only project cannot be changed')
     }
+  })
+})
+
+describe('the context row (spec §8.5, §9.1)', () => {
+  it('carries the IP and recording status when the main row has no room for them', async () => {
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, {
+      ip: { getStatus: vi.fn(async () => null), onStatus: () => () => {} },
+      capture: { health: vi.fn(async () => null) },
+      overlay: { isVisible: vi.fn(async () => false), onVisibilityChanged: () => () => {}, toggle: vi.fn() }
+    })
+    const { ContextRow } = await import('../src/renderer/src/components/shell/ViewNav')
+    const { ShellStatus } = await import('../src/renderer/src/components/shell/TopBar')
+    render(<I18nProvider><ContextRow view="dashboard" projectId="p" onNavigate={vi.fn()}
+      status={<ShellStatus recording readOnly={false} compact onNavigate={vi.fn()} />} /></I18nProvider>)
+    const row = screen.getByTestId('context-row-status')
+    expect(row.querySelector('[data-testid="titlebar-ip"]')).not.toBeNull()
+    expect(row.querySelector('[data-testid="recording-status"]')).not.toBeNull()
+  })
+})
+
+describe('one conditional banner at a time (spec §8.2)', () => {
+  it('shows the most severe condition and counts the rest', async () => {
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, {
+      ip: { getStatus: vi.fn(async () => null), onStatus: () => () => {} }
+    })
+    raiseIssue({ id: 'chain-broken', tier: 'attention', title: 'Chain broken' })
+    raiseIssue({ id: 'anchor-pending', tier: 'pending', title: 'Anchor pending' })
+    const { ShellBanner } = await import('../src/renderer/src/components/shell/IpStatus')
+    const heard = vi.fn()
+    window.addEventListener('redlog:open-recording-status', heard)
+    render(<I18nProvider><ShellBanner onOpenNetwork={vi.fn()} onNavigate={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('issue-banner').textContent).toContain('Chain broken')
+    expect(screen.queryByText('Anchor pending')).toBeNull()
+    fireEvent.click(screen.getByTestId('banner-more'))
+    expect(screen.getByTestId('banner-more').textContent).toBe('1 more')
+    expect((heard.mock.calls[0][0] as CustomEvent).detail).toEqual({ section: 'issues' })
+    window.removeEventListener('redlog:open-recording-status', heard)
+  })
+})
+
+describe('switching project over the open one (spec §10.3)', () => {
+  it('marks the open project with its state and closes nothing until another is chosen', async () => {
+    const open = vi.fn()
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, {
+      terminal: { list: vi.fn(async () => [{ id: 't1' }]) },
+      project: {
+        list: vi.fn(async () => [
+          { id: 'a', name: 'Acme', createdAt: 1, lastOpened: 2 },
+          { id: 'b', name: 'Beta', createdAt: 1, lastOpened: 1 }
+        ]),
+        open, active: vi.fn(async () => ({ id: 'a', name: 'Acme' })),
+        onDataTask: () => () => {}
+      }
+    })
+    const { ProjectSwitcher } = await import('../src/renderer/src/components/shell/ProjectSwitcher')
+    const onDismiss = vi.fn()
+    render(<I18nProvider><ProjectSwitcher project={{ id: 'a', name: 'Acme' }} recording onDismiss={onDismiss} onCloseProject={vi.fn()} onProjectClosed={vi.fn()} /></I18nProvider>)
+    expect((await screen.findByTestId('project-current-state')).textContent).toBe('Recording')
+    expect((await screen.findByTestId('project-switcher-terminals')).textContent).toContain('unrecorded')
+    expect(screen.queryByTestId('project-new')).toBeNull()
+    expect(document.querySelector('[data-project-actions]')).toBeNull()
+    fireEvent.click(document.querySelector('[data-project-row="a"]') as HTMLElement)
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(open).not.toHaveBeenCalled()
   })
 })

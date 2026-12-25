@@ -60,8 +60,11 @@ export function InspectorColumn(): JSX.Element {
       // Escape closes the Inspector, unless a layer above it (a dialog, a
       // popover, the claimant's own handler) has already answered.
       if (e.key === 'Escape') {
-        if (escapeBelongsAbove(e)) return
+        if (escapeBelongsAbove(e) || e.defaultPrevented) return
         e.preventDefault()
+        // A focused field takes the first Escape (spec §12.3): it gives up
+        // focus, and the next Escape closes the Inspector.
+        if (typing(e.target)) { (e.target as HTMLElement).blur(); return }
         closeInspector()
         return
       }

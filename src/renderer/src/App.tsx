@@ -1,13 +1,13 @@
 import type { ContentAnchor } from '../../core/content-contract'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { flushSync } from 'react-dom'
-import { ShellStatus, TOP_BAR_TINY_PX, TopBar } from './components/shell/TopBar'
-import { useLayoutBelow } from './hooks/useNarrowViewport'
+import { ShellStatus, TopBar } from './components/shell/TopBar'
+import { ProjectSwitcher } from './components/shell/ProjectSwitcher'
 import { ContextRow } from './components/shell/ViewNav'
-import { IpExposedBanner } from './components/shell/IpStatus'
+import { ShellBanner } from './components/shell/IpStatus'
 import { InspectorColumn } from './components/shell/Inspector'
 import { TerminalDrawer } from './components/shell/TerminalDrawer'
-import { openTerminalDrawer } from './lib/shellStore'
+import { openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
 import { ReplayDrawer } from './components/ReplayDrawer'
@@ -56,7 +56,6 @@ import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
 import { addDroppedWithFeedback } from './lib/addArtifacts'
 import { ScopeBurstBar } from './components/ScopeBurstBar'
-import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
 import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
 import { ReturnTrail } from './components/ReturnTrail'
@@ -267,7 +266,19 @@ export default function App(): JSX.Element {
   // the way back.
   const link = useCallback((target: string): void => (parseTarget(target).settingsPage ? jump(target) : navigate(target)), [jump, navigate])
   // An 800px window at 200%: the IP and recording status leave the main row for the context row.
-  const tinyShell = useLayoutBelow(TOP_BAR_TINY_PX)
+  const tinyShell = useShell((s) => s.barSqueeze >= 3)
+  // The project picker over the open project (§10.3); a project change ends it.
+  const [switching, setSwitching] = useState(false)
+  // Paths outside a component that knows the project ask the shell store.
+  useEffect(() => { setProjectReadOnly(!!project?.readOnly) }, [project?.readOnly])
+  // A marker asked for by the global shortcut or a page lands here; read-only
+  // writes none and says why rather than opening a dialog that cannot save.
+  useEffect(() => {
+    if (!showMarker || !project?.readOnly) return
+    setShowMarker(false)
+    toast(t('shell.readOnlyBlocked'), 'info')
+  }, [showMarker, project?.readOnly, t])
+  useEffect(() => { setSwitching(false) }, [project?.id])
 
   // Stitch 05: from an event on the Timeline to the activity that holds it.
   // The Activity workspace already answers `event:<id>` (the condition
@@ -456,7 +467,6 @@ export default function App(): JSX.Element {
     )
   }
 
-  const showFilterBar = ['search', 'http_history', 'timeline', 'loot'].includes(view)
   const keep = keptView({ view, trail: steps, projectId: project.id, kept })
   // Each page that can be kept sits in the same place whether it is shown or
   // hidden behind the trail, so the switch is not a remount. It has its own
@@ -486,10 +496,12 @@ export default function App(): JSX.Element {
         if (!e.dataTransfer.files.length) return
         e.preventDefault()
         setDropping(false)
+        // Read-only adds no evidence (spec §10.2): the drop says why.
+        if (project.readOnly) { toast(t('shell.readOnlyBlocked'), 'info'); return }
         void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimelineNow)
       }}
     >
-      {dropping !== false && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
+      {dropping !== false && !project.readOnly && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
       {/* UI v2 (§28): one 44px main row and the view's 34px context row. */}
       <TopBar
         project={project}
@@ -497,11 +509,12 @@ export default function App(): JSX.Element {
         recording={recordingOn}
         exportableCount={exportableCount}
         onCloseProject={() => { void closeProject() }}
+        onSwitchProject={() => setSwitching(true)}
         onNavigate={link}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenScopeSettings={() => jump(settingsTarget('scope'))}
       />
-      <IpExposedBanner onOpenNetwork={() => jump(settingsTarget('network'))} />
+      <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
       <ContextRow view={view} projectId={project.id} onNavigate={navigate}
         status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />
 
@@ -512,11 +525,12 @@ export default function App(): JSX.Element {
 
       {/* Body: the view, and the shared Inspector beside it (§28.3). */}
       <div className="relative flex flex-1 min-h-0">
+        {switching && <ProjectSwitcher project={project} recording={recordingOn} onDismiss={() => setSwitching(false)}
+          onCloseProject={() => { void closeProject() }} onProjectClosed={() => setProject(null)} />}
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
-          {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
+          {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
           {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
-          {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
             {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} firstRun={firstRunActive} projectName={project.name} />}

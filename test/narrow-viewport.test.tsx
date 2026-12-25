@@ -92,9 +92,11 @@ describe('the view tabs in a narrow layout', () => {
     render(<I18nProvider><ContextRow view={view} projectId="p1" onNavigate={vi.fn()} /></I18nProvider>)
   }
 
-  it('draws no context row on Feed when there is room', () => {
+  it('keeps the views on the main row when there is room: the Feed context row holds only the filter', () => {
     draw()
-    expect(screen.queryByTestId('context-row')).toBeNull()
+    const row = screen.getByTestId('context-row')
+    expect(row.querySelector('[data-view-btn]')).toBeNull()
+    expect(row.querySelector('[data-testid="filter-bar"]')).not.toBeNull()
   })
 
   it('carries the three views in the context row when narrow', () => {

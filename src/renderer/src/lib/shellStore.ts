@@ -38,9 +38,13 @@ export interface ShellState {
   /** Bumped on every request to open the drawer, so an already-open drawer
    *  still takes focus when asked again. */
   drawerFocus: number
+  /** How far the main row has given way (TopBar): 1 tight (no IP address,
+   *  no recording word), 2 compact (views to the context row, mark and the
+   *  terminal into More), 3 the IP and recording status to the context row. */
+  barSqueeze: 0 | 1 | 2 | 3
 }
 
-let state: ShellState = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0 }
+let state: ShellState = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<ShellState>): void {
@@ -82,13 +86,27 @@ export function setInspectorSlot(slot: HTMLElement | null): void {
   if (state.inspectorSlot !== slot) set({ inspectorSlot: slot })
 }
 
-export function openTerminalDrawer(): void { set({ drawerOpen: true, drawerFocus: state.drawerFocus + 1 }) }
+// Whether the open project is read-only (archived or an imported bundle): a
+// path that writes and is not inside a component that knows the project (a
+// paste handler, a module-level action) asks here. App keeps it current.
+let readOnlyProject = false
+export function setProjectReadOnly(value: boolean): void { readOnlyProject = value }
+export function isProjectReadOnly(): boolean { return readOnlyProject }
+
+/** Read-only spawns no shell (spec §10.2): every way in ends here. */
+export function openTerminalDrawer(): void {
+  if (readOnlyProject) return
+  set({ drawerOpen: true, drawerFocus: state.drawerFocus + 1 })
+}
 export function closeTerminalDrawer(): void { if (state.drawerOpen) set({ drawerOpen: false }) }
 export function toggleTerminalDrawer(): void { if (state.drawerOpen) closeTerminalDrawer(); else openTerminalDrawer() }
 
 /** Tests only. */
+export function setBarSqueeze(level: ShellState['barSqueeze']): void { if (state.barSqueeze !== level) set({ barSqueeze: level }) }
+
 export function _resetShellState(): void {
-  state = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0 }
+  readOnlyProject = false
+  state = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
   for (const listener of listeners) listener()
 }
 

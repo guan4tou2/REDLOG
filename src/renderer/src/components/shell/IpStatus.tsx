@@ -4,6 +4,7 @@ import { shownIpSafety } from '../../../../core/alert/ip-safety'
 import { useI18n } from '../../i18n'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { OPEN_RECORDING_STATUS } from '../../lib/shellStore'
+import { useIssues } from '../../lib/issues'
 
 // The outward IP's safety on the top bar, on every view (UI-V2-REDESIGN-SPEC
 // §8.1, audit P0-1). The HUD can be hidden, so the main window keeps it. Safe
@@ -74,16 +75,38 @@ export function IpStatus({ compact = false }: { compact?: boolean }): JSX.Elemen
   )
 }
 
-/** One row above the context row while the outward IP is exposed (§8.1). */
-export function IpExposedBanner({ onOpenNetwork }: { onOpenNetwork: () => void }): JSX.Element | null {
+/** The one conditional banner above the context row (spec §8.1, §8.2): an
+ *  exposed outward IP first, else the most severe open condition. Everything
+ *  else open is "N more", which opens the recording status at its issues. */
+export function ShellBanner({ onOpenNetwork, onNavigate }: {
+  onOpenNetwork: () => void
+  onNavigate: (target: string) => void
+}): JSX.Element | null {
   const { t } = useI18n()
   const { status, failed } = useIpStatus()
-  if (ipShown(status, failed) !== 'exposed') return null
+  const issues = useIssues()
+  const exposed = ipShown(status, failed) === 'exposed'
+  // Pending conditions wait in the popover; only attention takes a banner.
+  const top = exposed ? null : issues.find((i) => i.tier === 'attention') ?? null
+  if (!exposed && !top) return null
+  const more = exposed ? issues.length : issues.length - 1
+  const openIssues = (): void => { window.dispatchEvent(new CustomEvent(OPEN_RECORDING_STATUS, { detail: { section: 'issues' } })) }
   return (
-    <div role="alert" data-testid="ip-exposed-banner" className="flex h-[34px] shrink-0 items-center gap-3 border-b border-redlog-danger/40 bg-redlog-danger/10 px-pad text-sm">
-      <span className="text-redlog-danger">{t('shell.ipExposedBanner')}</span>
-      {status?.externalIP && <span className="font-mono text-xs tabular-nums text-redlog-text">{status.externalIP}</span>}
-      <Button size="compact" className="ml-auto" onClick={onOpenNetwork}>{t('shell.openNetwork')}</Button>
+    <div role="alert" data-testid={exposed ? 'ip-exposed-banner' : 'issue-banner'} className="flex h-[34px] shrink-0 items-center gap-3 border-b border-redlog-danger/40 bg-redlog-danger/10 px-pad text-sm">
+      {exposed
+        ? <>
+            <span className="text-redlog-danger">{t('shell.ipExposedBanner')}</span>
+            {status?.externalIP && <span className="font-mono text-xs tabular-nums text-redlog-text">{status.externalIP}</span>}
+          </>
+        : <span className="min-w-0 truncate text-redlog-danger" title={top?.detail ?? top?.title}>{top?.title}</span>}
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {more > 0 && <Button size="compact" level="quiet" data-testid="banner-more" onClick={openIssues}>{t('shell.moreIssues', { count: more })}</Button>}
+        {exposed
+          ? <Button size="compact" onClick={onOpenNetwork}>{t('shell.openNetwork')}</Button>
+          : top?.view && top.view !== 'dashboard'
+            ? <Button size="compact" onClick={() => onNavigate(top.view as string)}>{t('issues.goThere')}</Button>
+            : <Button size="compact" onClick={openIssues}>{t('shell.showDetails')}</Button>}
+      </div>
     </div>
   )
 }

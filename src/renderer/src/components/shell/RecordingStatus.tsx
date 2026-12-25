@@ -9,7 +9,6 @@ import { formatSeen } from '../../lib/seenTime'
 import { OPEN_RECORDING_STATUS, openTerminalDrawer } from '../../lib/shellStore'
 import { settingsTarget } from '../../lib/navigation'
 import { Button, FIELD_FOCUS_RING } from '../Button'
-import { IconButton } from '../IconButton'
 import { LaunchBrowserButton } from '../DashboardView'
 import { isMac } from '../../lib/platform'
 import { DashboardIssues } from '../DashboardIssues'
@@ -27,7 +26,14 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 type CoreId = 'commands' | 'browser' | 'ai'
 type CoreState = 'ready' | 'unset' | 'off' | 'error'
 
-interface CoreRow { id: CoreId; state: CoreState; lastEventAt: number | null; detail?: string }
+interface CoreRow {
+  id: CoreId
+  state: CoreState
+  lastEventAt: number | null
+  detail?: string
+  /** Browser only: the proxy listening is not HTTPS verified (spec §8.4). */
+  https?: 'verified' | 'unverified'
+}
 
 const CORE_LABEL: Record<CoreId, string> = { commands: 'shell.coreCommands', browser: 'shell.coreBrowser', ai: 'shell.coreAi' }
 
@@ -54,7 +60,8 @@ export function coreRows(health: CaptureHealthInfo, t: Translate): CoreRow[] {
   return [
     { id: 'commands', state: terminal?.state ?? 'unset', lastEventAt: terminal?.lastEventAt ?? null,
       detail: enrolled ? t('shell.terminalsRecording', { recording: enrolled.recording, total: enrolled.total }) : undefined },
-    { id: 'browser', state: http?.state ?? 'unset', lastEventAt: http?.lastEventAt ?? null },
+    { id: 'browser', state: http?.state ?? 'unset', lastEventAt: http?.lastEventAt ?? null,
+      https: http?.state === 'ready' ? (health.managedHttpProxy?.httpsVerification ? 'verified' : 'unverified') : undefined },
     { id: 'ai', state: aiState, lastEventAt: latest(agents) }
   ]
 }
@@ -79,14 +86,21 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const panelId = useId()
-  const { health, status, refresh } = useCaptureHealthState(open ? 5000 : 0)
-  const rows = health ? coreRows(health, t) : null
+  const { health, status, lastOkAt, refresh } = useCaptureHealthState(open ? 5000 : 0)
+  // An archived project captures nothing and main answers no health at all
+  // (capture:health is null): that is the read-only state, not a failed read.
+  const rows = health && !readOnly ? coreRows(health, t) : null
   const ready = rows ? rows.filter((r) => r.state === 'ready').length : null
-  const others = health ? otherFailing(health) : 0
+  const others = health && !readOnly ? otherFailing(health) : 0
   const failing = (rows?.some((r) => r.state === 'error') ?? false) || others > 0
   // The attention and pending queue (DashboardIssues) heads the popover; its
   // count is on the pill so a problem is not one click away (UI v2 P0-2).
-  const issueCount = useIssues().length
+  const issues = useIssues()
+  const issueCount = issues.length
+  // The pill names the tier as the status bar and the popover do: attention
+  // when any condition needs it, otherwise pending.
+  const attention = issues.filter((i) => i.tier === 'attention').length
+  const issueText = attention > 0 ? t('issues.attention', { count: attention }) : t('issues.pending', { count: issueCount })
 
   useEffect(() => {
     const show = (e: Event): void => {
@@ -106,6 +120,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
   }, [open])
 
   const close = (): void => { setOpen(false); button.current?.focus() }
+  const paused = !readOnly && recording === false
   const act = (fn: () => void): void => { setOpen(false); fn() }
 
   // An archived project records nothing: it says so rather than "paused".
@@ -123,6 +138,24 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
         close()
       }}
     >
+      {/* Pausing takes two steps: the popover, then its pause button. A
+          first-time operator who only wanted to see the state once stopped
+          capture with one click (StatusBar.tsx, UI v2 P0-6). Paused, the
+          status word becomes this button: resuming is one click, because
+          nothing is lost by it. ⌘. does either. */}
+      {paused && (
+        <Button
+          size="compact"
+          data-testid="titlebar-resume"
+          aria-keyshortcuts={isMac ? 'Meta+.' : 'Control+.'}
+          onClick={() => { void toggleRecordingWithFeedback(t) }}
+          className="border-redlog-warn/60 text-redlog-warn"
+        >
+          <Play size={14} strokeWidth={1.5} aria-hidden />
+          {/* The word stays at every width: it is the state. */}
+          <span>{t('titlebar.resume')}</span>
+        </Button>
+      )}
       <button
         ref={button}
         type="button"
@@ -137,10 +170,15 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
       >
         {/* Still, not pulsing: the state is the word beside it. */}
         <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
-        <span className={compact ? 'sr-only' : recording === false && !readOnly ? 'text-redlog-warn' : undefined}>{label}</span>
+        {/* With conditions open, their count is the first word (spec §8.2:
+            "需要注意 2"); the recording word stays for assistive technology.
+            Paused, the resume button beside this says the state. */}
+        <span className={compact || issueCount > 0 || paused ? 'sr-only' : undefined}>{label}</span>
         {issueCount > 0 && (
-          <span data-testid="recording-status-issues" className="font-mono tabular-nums text-redlog-warn"
-            aria-label={t('shell.issuesLabel', { count: issueCount })} title={t('shell.issuesLabel', { count: issueCount })}>{compact ? issueCount : t('shell.issuesShort', { count: issueCount })}</span>
+          <span data-testid="recording-status-issues" className="tabular-nums text-redlog-warn"
+            title={compact ? t('shell.issuesLabel', { count: issueCount }) : undefined}>
+            {compact ? <><span aria-hidden>{issueCount}</span><span className="sr-only">{t('shell.issuesLabel', { count: issueCount })}</span></> : issueText}
+          </span>
         )}
         {ready !== null && (
           <span data-testid="recording-status-core" className={`font-mono tabular-nums ${failing ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
@@ -148,21 +186,6 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
         )}
         <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
       </button>
-      {/* Pausing takes two steps: the popover, then its pause button. A
-          first-time operator who only wanted to see the state once stopped
-          capture with one click (StatusBar.tsx, UI v2 P0-6). Resuming is one
-          click, because nothing is lost by it. ⌘. does either. */}
-      {!readOnly && recording === false && (
-        <IconButton
-          label={t('titlebar.resume')}
-          data-testid="titlebar-resume"
-          aria-keyshortcuts={isMac ? 'Meta+.' : 'Control+.'}
-          className="h-7 w-7 border border-redlog-border text-redlog-warn hover:bg-redlog-elevated"
-          onClick={() => { void toggleRecordingWithFeedback(t) }}
-        >
-          <Play size={16} strokeWidth={1.5} aria-hidden />
-        </IconButton>
-      )}
       {open && (
         <div
           ref={panel}
@@ -171,15 +194,16 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
           aria-label={t('shell.captureStatus')}
           tabIndex={-1}
           data-testid="recording-popover"
-          className="absolute right-0 top-full z-40 mt-1 max-h-[calc(100vh-4rem)] w-[360px] max-w-[calc(100vw-1rem)] overflow-y-auto rounded border border-redlog-border bg-redlog-surface shadow-card focus:outline-none"
+          className="absolute right-0 top-full z-40 mt-1 max-h-[calc(100vh-4rem)] w-[360px] max-w-[calc(100vw-1rem)] whitespace-normal overflow-y-auto rounded border border-redlog-border bg-redlog-surface shadow-card focus:outline-none"
         >
-          <IpSection open={ipOpen} onToggle={() => setIpOpen((v) => !v)} t={t} />
+          {/* First: what needs attention, with its fixes (spec §8.2). */}
           {issueCount > 0 && (
-            <div data-testid="recording-popover-issues" className="max-h-64 overflow-y-auto border-b border-redlog-border-subtle p-3 text-sm">
-              <DashboardIssues onNavigate={(target) => act(() => onNavigate(target))} />
+            <div data-testid="recording-popover-issues" className="max-h-72 overflow-y-auto border-b border-redlog-border-subtle p-3 text-sm">
+              <DashboardIssues stacked onNavigate={(target) => act(() => onNavigate(target))} />
             </div>
           )}
-          <CoreList rows={rows} unknown={status === 'unknown'} loading={!health && status === 'ok'} onRetry={refresh} t={t} />
+          <IpSection open={ipOpen} onToggle={() => setIpOpen((v) => !v)} t={t} />
+          {!readOnly && <CoreList rows={rows} unknown={status === 'unknown'} loading={!health && status === 'ok'} lastOkAt={lastOkAt} onRetry={refresh} t={t} />}
           {others > 0 && (
             <div className="flex h-9 items-center gap-3 border-t border-redlog-border-subtle px-3">
               <span className="text-sm text-redlog-text">{t('shell.otherSources')}</span>
@@ -229,10 +253,12 @@ function IpSection({ open, onToggle, t }: { open: boolean; onToggle: () => void;
 }
 
 /** One row per core source, or the state of the read when there are none. */
-function CoreList({ rows, unknown, loading, onRetry, t }: {
+function CoreList({ rows, unknown, loading, lastOkAt, onRetry, t }: {
   rows: CoreRow[] | null
   unknown: boolean
   loading: boolean
+  /** When the last read succeeded: a stale or failed read says it (§14). */
+  lastOkAt: number | null
   onRetry: () => void
   t: Translate
 }): JSX.Element {
@@ -245,6 +271,7 @@ function CoreList({ rows, unknown, loading, onRetry, t }: {
           ? <span className="text-sm text-redlog-text-dim">{t('common.loading')}</span>
           : <>
               <span className="text-sm text-redlog-warn">{t('shell.captureUnknown')}</span>
+              {lastOkAt !== null && <span data-testid="recording-core-last-ok" className="text-xs text-redlog-text-faint">{t('shell.lastRead', { time: formatSeen(lastOkAt) })}</span>}
               <Button size="compact" className="ml-auto" onClick={onRetry}>{t('common.retry')}</Button>
             </>}
       </div>
@@ -255,14 +282,20 @@ function CoreList({ rows, unknown, loading, onRetry, t }: {
       {unknown && (
         <div role="status" className="flex items-center gap-3 border-b border-redlog-border-subtle px-3 py-1.5">
           <span className="text-xs text-redlog-warn">{t('shell.captureStale')}</span>
+          {lastOkAt !== null && <span data-testid="recording-core-last-ok" className="text-xs text-redlog-text-faint">{t('shell.lastRead', { time: formatSeen(lastOkAt) })}</span>}
           <Button size="compact" className="ml-auto" onClick={onRetry}>{t('common.retry')}</Button>
         </div>
       )}
       <ul data-testid="recording-core" className="divide-y divide-redlog-border-subtle">
         {rows.map((row) => (
           <li key={row.id} data-core={row.id} data-state={row.state} className="flex h-9 items-center gap-3 px-3">
-            <span className="w-14 shrink-0 text-sm text-redlog-text">{t(CORE_LABEL[row.id])}</span>
-            <span className={`text-xs ${stateTone(row.state)}`}>{t(`capture.state.${row.state}`)}</span>
+            <span className="min-w-20 shrink-0 text-sm text-redlog-text">{t(CORE_LABEL[row.id])}</span>
+            <span className={`text-xs ${stateTone(row.state)}`}>{row.https ? t('shell.listening') : t(`capture.state.${row.state}`)}</span>
+            {row.https && (
+              <span data-testid="recording-core-https" data-https={row.https} className={`text-xs ${row.https === 'verified' ? 'text-redlog-text-dim' : 'text-redlog-warn'}`}>
+                {t(row.https === 'verified' ? 'shell.httpsVerified' : 'shell.httpsUnverified')}
+              </span>
+            )}
             {row.detail && <span className="truncate text-xs text-redlog-text-faint" title={row.detail}>{row.detail}</span>}
             <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-redlog-text-faint">
               {row.lastEventAt ? formatSeen(row.lastEventAt) : '—'}

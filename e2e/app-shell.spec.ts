@@ -381,7 +381,7 @@ test.describe('chrome-selection', () => {
       // OS takes the mousedown to move the window and the click never lands —
       // the button would look right and do nothing.
       // The control opens the export dialog (c130476c); it was a menu before.
-      const btn = page.locator('[aria-haspopup="dialog"]').first()
+      const btn = page.getByTestId('titlebar-export')
       await expect(btn).toBeVisible()
 
       // `-webkit-app-region` does not inherit — its initial value is `none`, and

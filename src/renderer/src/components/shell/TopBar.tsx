@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { PenLine, Search, Settings as SettingsIcon } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
@@ -13,6 +13,7 @@ import { IpStatus } from './IpStatus'
 import { MoreMenu } from './MoreMenu'
 import { ProjectMenu } from './ProjectMenu'
 import { useLayoutBelow, useNarrowViewport } from '../../hooks/useNarrowViewport'
+import { setBarSqueeze } from '../../lib/shellStore'
 
 // The UI v2 main row (docs/UIUX-STANDARD.md §28.1), 44px: the project, the
 // three views, the omnibar, the recording status, then mark, export and
@@ -22,12 +23,14 @@ import { useLayoutBelow, useNarrowViewport } from '../../hooks/useNarrowViewport
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
-export function TopBar({ project, view, recording, exportableCount, onCloseProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
+export function TopBar({ project, view, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
   project: { id: string; name: string; readOnly?: boolean }
   view: string
   recording: boolean | null
   exportableCount: number
   onCloseProject: () => void
+  /** Opens the project picker over this project (spec §10.3). */
+  onSwitchProject: () => void
   /** A page move (ends the way back). */
   onNavigate: (target: string) => void
   onOpenPalette: () => void
@@ -35,18 +38,28 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
 }): JSX.Element {
   const { t } = useI18n()
   const mod = isMac ? '⌘' : 'Ctrl+'
-  // A narrow layout (a large UI scale, a half-screen window) has no room for
-  // the views in this row: they move to the context row (ContextRow).
-  const narrow = useNarrowViewport()
-  // Tight (the 800px window floor is 889 layout px): the IP address and the
-  // recording word go to the tooltip and assistive technology, so the row
-  // stays one row without cutting Export or Settings off (spec §8.5).
-  const tight = useLayoutBelow(1100) || narrow
-  // Below 480 layout px (an 800px window at 200%) even that is too much: the
-  // IP and recording status go to the context row (ShellStatus).
-  const tiny = useLayoutBelow(TOP_BAR_TINY_PX)
+  // The row gives way in steps (spec §8.5): tight drops the IP address and
+  // the recording word to the tooltip; compact moves the views to the context
+  // row and folds mark and the terminal into More; at the last step the IP and
+  // recording status move to the context row, which never folds them. Each
+  // step comes from the width, or from the row overflowing anyway (the OS
+  // window buttons on Windows and Linux, a long project name).
+  // Every hook runs on every render: no short-circuit between them.
+  const belowTiny = useLayoutBelow(TOP_BAR_TINY_PX)
+  const narrowViewport = useNarrowViewport()
+  const below1100 = useLayoutBelow(1100)
+  const base: Squeeze = belowTiny ? 3 : narrowViewport ? 2 : below1100 ? 1 : 0
+  const bar = useRef<HTMLDivElement>(null)
+  const right = useRef<HTMLDivElement>(null)
+  const level = useSqueeze(bar, right, base)
+  useEffect(() => { setBarSqueeze(level) }, [level])
+  useEffect(() => () => setBarSqueeze(0), [])
+  const tight = level >= 1
+  const narrow = level >= 2
+  const tiny = level >= 3
   return (
     <div
+      ref={bar}
       data-testid="titlebar"
       data-recording={recording === null ? 'unknown' : recording ? 'on' : 'paused'}
       className={`relative flex h-11 shrink-0 select-none items-center ${tight ? 'gap-2' : 'gap-3'} whitespace-nowrap border-b border-redlog-border bg-redlog-bg px-pad`}
@@ -55,12 +68,12 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
       {/* A pause is on the strip the eye returns to: a 2px warn line along
           its top edge, beside the word on the recording status. */}
       {recording === false && <span aria-hidden="true" data-testid="titlebar-paused-line" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-redlog-warn" />}
-      <div className="flex shrink items-center gap-2 pl-caption">
+      <div className="flex min-w-0 shrink items-center gap-2 pl-caption">
         {/* The mark gives its room to the project name when the row is tight. */}
         {!tight && <Wordmark className="text-xs" dotOnly />}
         <ControlBoundary name={t('app.closeProject')}>
-          <div style={NO_DRAG} className="min-w-[3rem]">
-            <ProjectMenu name={project.name} recording={recording} readOnly={!!project.readOnly} onSwitch={onOpenPalette} onClose={onCloseProject} />
+          <div style={NO_DRAG} className="flex min-w-[3rem] max-w-full">
+            <ProjectMenu name={project.name} recording={recording} readOnly={!!project.readOnly} onSwitch={onSwitchProject} onClose={onCloseProject} />
           </div>
         </ControlBoundary>
       </div>
@@ -77,7 +90,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
         <span className={narrow ? 'sr-only' : 'min-w-0 flex-1 truncate text-left max-[1000px]:sr-only'}>{t('shell.omnibar')}</span>
         {!narrow && <kbd aria-hidden className="shrink-0 font-mono text-xs text-redlog-text-faint">{mod}K</kbd>}
       </button>
-      <div className={`ml-auto flex shrink-0 items-center ${tight ? 'gap-1.5' : 'gap-2'} pr-caption`} style={NO_DRAG}>
+      <div ref={right} className={`ml-auto flex shrink-0 items-center ${tight ? 'gap-1.5' : 'gap-2'} pr-caption`} style={NO_DRAG}>
         {!tiny && <ShellStatus recording={recording} readOnly={!!project.readOnly} compact={tight} onNavigate={onNavigate} />}
         {/* Narrow, mark and the terminal fold into "More" (spec §8.5). An
             archived project keeps mark in place, disabled, with the reason. */}
@@ -125,4 +138,40 @@ export function ShellStatus({ recording, readOnly, compact, onNavigate }: {
       <RecordingStatus recording={recording} readOnly={readOnly} compact={compact} onNavigate={onNavigate} />
     </ControlBoundary>
   </>
+}
+
+type Squeeze = 0 | 1 | 2 | 3
+
+/** The width's step, raised one step each time the row still overflows and
+ *  lowered again only once the row is clearly wider than where it overflowed:
+ *  the margin keeps it from flapping between two layouts. */
+function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLElement | null>, base: Squeeze): Squeeze {
+  const [extra, setExtra] = useState<Squeeze>(0)
+  const level = useRef<Squeeze>(0)
+  const baseRef = useRef(base)
+  baseRef.current = base
+  const at = useRef<number[]>([])
+  const check = useRef<() => void>(() => {})
+  check.current = (): void => {
+    const el = bar.current
+    if (!el) return
+    const current = Math.max(baseRef.current, level.current) as Squeeze
+    if (el.scrollWidth > el.clientWidth + 1 && current < 3) {
+      at.current[current] = el.clientWidth
+      level.current = (current + 1) as Squeeze
+      setExtra(level.current)
+    } else if (level.current > baseRef.current && el.clientWidth > (at.current[level.current - 1] ?? 0) + 160) {
+      level.current = (level.current - 1) as Squeeze
+      setExtra(level.current)
+    }
+  }
+  useLayoutEffect(() => { check.current() })
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => check.current())
+    if (bar.current) observer.observe(bar.current)
+    if (right.current) observer.observe(right.current)
+    return () => observer.disconnect()
+  }, [bar, right])
+  return Math.max(base, extra) as Squeeze
 }

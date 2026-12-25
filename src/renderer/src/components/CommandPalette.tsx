@@ -130,7 +130,7 @@ export interface CommandPaletteProps {
 // the same `stopProject()` — the panes go with it — so a switch that is one
 // keystroke away in a fuzzy list is the entry point that most needed asking,
 // not the one that could skip it.
-async function switchProject(
+export async function switchProject(
   target: { id: string; name: string },
   t: (k: string, v?: Record<string, string | number>) => string,
   onProjectClosed?: () => void
@@ -269,15 +269,17 @@ export function CommandPalette({
     for (const view of SECONDARY_VIEWS) add({ id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)), run: () => onNavigate(view) })
     add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD},`, run: () => onNavigate('settings') })
 
-    add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
+    // Read-only writes nothing (spec §10.2): no screenshot, evidence file,
+    // marker or recording switch is offered.
+    if (!readOnly) add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
     // The capture browser had a button on the title bar; it is in the
     // recording status popover now, and here (UI v2 P1-8).
     if (!readOnly) add({ id: 'action:launchBrowser', kind: 'action', label: t('browser.launch'), run: () => { void launchCaptureBrowser(t, onNavigate) } })
-    add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
+    if (!readOnly) add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
     // The marker left the title bar (B5); its shortcut stays, and so does a way
     // to it that does not need one.
-    add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
-    if (recording !== null) add({
+    if (!readOnly) add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
+    if (!readOnly && recording !== null) add({
       id: 'action:recording', kind: 'action',
       label: recording ? t('palette.pauseRecording') : t('palette.resumeRecording'),
       hint: `${MOD}.`,
