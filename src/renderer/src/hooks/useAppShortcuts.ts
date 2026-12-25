@@ -1,22 +1,21 @@
 import { useEffect } from 'react'
 import { appShortcuts } from '../lib/shortcuts'
 import { DEFAULT_ORDER, type SidebarViewId, NUMBERED_SLOTS } from '../lib/sidebarOrder'
+import { OPEN_RECORDING_STATUS } from '../lib/shellStore'
 import { isMac } from '../lib/platform'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { readNavigateRequest } from '../lib/navigation'
+import { toggleTerminalDrawer } from '../lib/shellStore'
 
 type View = SidebarViewId | 'settings'
 
-const SETTINGS_SHORTCUT_INDEX = 9
-
-// ---- Sidebar-order helpers (shared with DashboardView) ---- //
+// ---- Navigation-order helpers (shared with DashboardView) ---- //
 
 export function currentShortcutOrder(): View[] {
   return DEFAULT_ORDER.slice(0, NUMBERED_SLOTS) as View[]
 }
 
 export function viewForShortcut(num: number): View | null {
-  if (num === SETTINGS_SHORTCUT_INDEX) return 'settings' as View
   const order = currentShortcutOrder()
   return num >= 1 && num <= order.length ? order[num - 1] : null
 }
@@ -38,7 +37,7 @@ function terminalPassesChord(el: HTMLElement | null, e: KeyboardEvent, id: strin
 // ---- Hook ---- //
 
 export function useAppShortcuts(
-  project: { id: string; name: string } | null,
+  project: { id: string; name: string; readOnly?: boolean } | null,
   view: View,
   setView: (v: View) => void,
   setPaletteOpen: (open: boolean) => void,
@@ -46,9 +45,7 @@ export function useAppShortcuts(
   jump: (target: string) => void,
   toggleShortcuts: () => void = () => {}
 ): void {
-  // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
-  // Re-read fresh inside the handler so a drag-reorder in the sidebar takes
-  // effect immediately, without needing to re-attach the listener.
+  // Cmd/Ctrl+1..3 open the three top-bar views (lib/sidebarOrder.ts).
   //
   // Also handles a few app-wide shortcuts that don't fit the numeric-nav bucket.
   // Audit finding #78 batched here; per-view shortcuts (Cmd+T new tab, Cmd+W close
@@ -80,6 +77,9 @@ export function useAppShortcuts(
         const target = hit.id === 'nav:settings' ? ('settings' as View) : viewForShortcut(parseInt(hit.keys.slice(-1)))
         if (!target) return
         e.preventDefault()
+        // UI v2 §12.2: ⌘1 opens the recording status, ⌘7 toggles the drawer.
+        if (target === 'dashboard') { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)); return }
+        if (target === 'terminal') { if (!project?.readOnly) toggleTerminalDrawer(); return }
         setView(target)
         return
       }
@@ -103,6 +103,8 @@ export function useAppShortcuts(
           return
         }
         case 'app:findInPage': {
+          // Inside the terminal drawer, ⌘F is the terminal's buffer search.
+          if ((e.target as HTMLElement | null)?.closest?.('[data-testid="terminal-drawer"]')) return
           // §5.7 / §10: in-page filtering is Cmd+F, which every other desktop
           // app has already taught. The view that has a filter takes it; the
           // ones that do not simply ignore the event.
@@ -110,8 +112,16 @@ export function useAppShortcuts(
           window.dispatchEvent(new CustomEvent('redlog:find-in-page'))
           return
         }
+        case 'app:terminalDrawer': {
+          e.preventDefault()
+          // An archived project spawns no shell (spec §10.2).
+          if (!project?.readOnly) toggleTerminalDrawer()
+          return
+        }
         case 'app:toggleRecording': {
           e.preventDefault()
+          // Read-only records nothing: ⌘. has nothing to switch (spec §10.2).
+          if (project?.readOnly) return
           void toggleRecordingWithFeedback(t)
           return
         }

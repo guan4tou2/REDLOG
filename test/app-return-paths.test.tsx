@@ -68,8 +68,11 @@ vi.mock('../src/renderer/src/lib/addArtifacts', () => ({
   addArtifactsWithFeedback: async (_t: unknown, onShow?: (id: string, ts: number) => void) => { if (onShow) h.state.shows.push(onShow) },
   addDroppedWithFeedback: async () => {}
 }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+// The top bar's view tabs stand in for every page move (UI v2: there is no
+// sidebar; the palette reaches the pages the tabs do not show).
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'loot'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )

@@ -141,11 +141,20 @@ describe('command palette', () => {
       .map((o) => o.querySelector('.font-mono')?.textContent ?? '')
       .filter(Boolean)
     expect(hints.filter((h) => /(?:⌘|Ctrl\+)1$/.test(h))).toHaveLength(1)
-    // ⌘9 is Settings'. The ninth sidebar row must not claim it — advertising
-    // a key that does something else is worse than advertising none.
-    expect(hints.filter((h) => /(?:⌘|Ctrl\+)9$/.test(h))).toHaveLength(1)
+    // UI v2: Settings is ⌘, (⌘9 still works and is not advertised twice);
+    // ⌘1 is the recording status, so the overview row does not claim it.
+    expect(hints.filter((h) => /(?:⌘|Ctrl\+),$/.test(h))).toHaveLength(1)
+    expect(screen.getByText('Capture status').closest('[role="option"]')?.textContent).toMatch(/(?:⌘|Ctrl\+)1/)
     const loot = screen.getByText('Loot').closest('[role="option"]')
     expect(loot?.textContent).not.toMatch(/(?:⌘|Ctrl\+)\d/)
+  })
+
+  it('offers a read-only project nothing that writes (spec §10.2)', async () => {
+    open({ readOnly: true, recording: false })
+    await screen.findAllByRole('option')
+    const ids = [...document.querySelectorAll('[data-command-id]')].map((o) => o.getAttribute('data-command-id'))
+    for (const id of ['action:screenshot', 'action:addArtifact', 'action:marker', 'action:recording', 'action:launchBrowser', 'nav:terminal']) expect(ids, id).not.toContain(id)
+    expect(ids).toContain('action:captureStatus')
   })
 
   // The status bar, ⌘. and this palette all pause and resume recording, with
