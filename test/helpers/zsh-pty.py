@@ -87,6 +87,16 @@ def outboxes_settled(home, final):
     return True
 
 
+def read_sender_restarts(home):
+    """The lines `_redlog_outbox_note_restart` wrote: one per sender a shell
+    found gone and started again. Numbers only."""
+    try:
+        with open(os.path.join(home, ".redlog", "outbox", "sender-restarts.txt"), encoding="utf-8") as fh:
+            return [line.rstrip("\n") for line in fh if line.strip()][:50]
+    except OSError:
+        return []
+
+
 def wait_outboxes(home, final, timeout=15.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -531,6 +541,7 @@ class Session:
                 # each event they still hold: removed under them, those
                 # events were never sent.
                 wait_outboxes(self.home, True)
+                self.sender_restarts = read_sender_restarts(self.home)
                 shutil.rmtree(self.home, ignore_errors=True)
         return self.proc.returncode
 
@@ -581,6 +592,7 @@ def main():
         except Exception as exc:
             report["close_error"] = str(exc)
         report["transcript"] = strip_ansi("".join(session.transcript))
+        report["senderRestarts"] = getattr(session, "sender_restarts", [])
         # The relay is started with `--owner <this pid>`, so a caller can ask
         # afterwards whether any relay of this shell outlived it.
         proc = getattr(session, "proc", None)

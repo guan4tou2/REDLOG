@@ -130,9 +130,14 @@ for i in 1 2 3; do _redlog_send_event command_start "after $i"; done
 _redlog_outbox_poll
 [ "$_REDLOG_SENDER_PID" != "$old" ] && echo RESTARTED
 _redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED
+sed 's/^/NOTE /' "$HOME/.redlog/outbox/sender-restarts.txt"
 ${READ_POSTS}
 `, { timeoutMs: 90_000 })
     expect(run.stdout, run.stderr.slice(0, 600)).toContain('RESTARTED')
+    // One line for the restart, numbers only: a slow prompt can be traced to it.
+    const notes = run.stdout.split('\n').filter((l) => l.startsWith('NOTE '))
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatch(/^NOTE \d+ shell=\d+ restart=1 sender=\d+ seq=6 acked=\d+$/)
     expect(run.stdout).toContain('DRAINED')
     // At least once: a frame sent just before the kill, whose status was not
     // yet written, is sent again. Nothing is missing and the order holds.

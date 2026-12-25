@@ -1132,10 +1132,24 @@ _redlog_outbox_poll() {
   # where its status says. Three times at most, then this shell sends the old
   # way and the next shell's sweep drains what is left.
   if ! kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null; then
+    _redlog_outbox_note_restart
     if (( _REDLOG_OUTBOX_RESTARTS++ < 3 )) && _redlog_outbox_spawn && _redlog_outbox_await; then :
     else _REDLOG_OUTBOX=""
     fi
   fi
+  return 0
+}
+
+# One line in `outbox/sender-restarts.txt` for each sender found gone: the
+# restart waits for python3 to start, so it is a cause a slow prompt can be
+# traced back to (#25). Numbers only, never a command. The file is emptied
+# when it passes 64 KB.
+_redlog_outbox_note_restart() {
+  local f="${_REDLOG_OUTBOX%/*}/sender-restarts.txt"
+  [[ -L "$f" ]] && return 0
+  [[ -f "$f" && $(( $(wc -c <"$f" 2>/dev/null || echo 0) )) -gt 65536 ]] && { : >|"$f"; } 2>/dev/null
+  { printf '%s shell=%s restart=%s sender=%s seq=%s acked=%s\n' "${EPOCHSECONDS:-$(( ${_REDLOG_OUTBOX_EPOCH0:-0} + SECONDS ))}" "$$" \
+      "$(( _REDLOG_OUTBOX_RESTARTS + 1 ))" "${_REDLOG_SENDER_PID:-}" "${_REDLOG_OUTBOX_SEQ:-0}" "${_REDLOG_OUTBOX_ACKED:-0}" >>"$f"; } 2>/dev/null
   return 0
 }
 
