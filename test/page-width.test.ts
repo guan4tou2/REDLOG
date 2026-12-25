@@ -49,6 +49,11 @@ const ALLOWED: Allowed[] = [
   { file: C + 'Toast.tsx', snippet: 'max-w-[min(380px,calc(100%-2rem))]', kind: 'dialog' },
   { file: C + 'TranscriptView.tsx', snippet: 'flex-1 max-w-md bg-redlog-surface', kind: 'control' },
   { file: C + 'settings/NetworkPage.tsx', snippet: 'truncate max-w-[240px]', kind: 'control' },
+  { file: C + 'shell/Inspector.tsx', snippet: 'max-w-[calc(100%-2rem)]', kind: 'dialog' },
+  { file: C + 'TerminalView.tsx', snippet: 'max-w-[10rem] shrink truncate font-mono', kind: 'control' },
+  { file: C + 'shell/RecordingStatus.tsx', snippet: 'w-[360px] max-w-[calc(100vw-1rem)]', kind: 'dialog' },
+  { file: C + 'shell/ProjectMenu.tsx', snippet: 'min-w-[3rem] max-w-[16rem]', kind: 'control' },
+  { file: C + 'shell/TopBar.tsx', snippet: 'min-w-[2.25rem] max-w-[28rem]', kind: 'control' },
   { file: C + 'settings/PluginsPanel.tsx', snippet: 'p-pad max-w-md mx-4', kind: 'dialog' },
   { file: C + 'timeline/TimelineEventInspector.tsx', snippet: 'font-mono max-w-[280px]', kind: 'control' },
   { file: C + 'timeline/TimelineEventRail.tsx', snippet: 'shrink-0 max-w-[80px] truncate', kind: 'control' }

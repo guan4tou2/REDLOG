@@ -36,7 +36,9 @@ const SAME_IN_BOTH = new Set([
   'upstreamChain.burpDestination', 'upstreamChain.burpProxyHost', 'upstreamChain.burpProxyPort',
   'upstreamChain.caidoHost', 'upstreamChain.caidoPort',
   // #15: an AI session tab is its source, time and id, all filled in.
-  'workspace.sessionTab'
+  'workspace.sessionTab',
+  // UI v2 Inspector position: two numbers and a slash, a format rather than a word.
+  'shell.inspectorPosition'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

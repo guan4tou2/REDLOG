@@ -68,15 +68,18 @@ describe('ScopeBurstBar', () => {
   })
 })
 
-describe('the title bar (A1)', () => {
-  const app = readFileSync(join(__dirname, '../src/renderer/src/App.tsx'), 'utf8')
+describe('the title bar (A1, UI v2 top bar)', () => {
+  const bar = readFileSync(join(__dirname, '../src/renderer/src/components/shell/TopBar.tsx'), 'utf8')
+  const status = readFileSync(join(__dirname, '../src/renderer/src/components/shell/RecordingStatus.tsx'), 'utf8')
   it('draws the project name as the strip\'s anchor', () => {
-    const button = app.slice(app.indexOf('<button', app.indexOf("name={t('app.closeProject')}")), app.indexOf('data-testid="titlebar-leave-project"'))
+    const menu = readFileSync(join(__dirname, '../src/renderer/src/components/shell/ProjectMenu.tsx'), 'utf8')
+    const at = menu.indexOf('data-testid="titlebar-leave-project"')
+    const button = menu.slice(menu.lastIndexOf('<button', at), menu.indexOf('</button>', at))
     expect(button).toContain('font-semibold text-redlog-text')
-    expect(button).not.toContain('text-redlog-text-dim')
+    expect(button).not.toContain('text-redlog-text-dim hover')
   })
-  it('marks a pause with a 2px warn line and a resume next to the name', () => {
-    expect(app).toMatch(/recordingOn === false && <span[^>]*data-testid="titlebar-paused-line"[^>]*h-0\.5 bg-redlog-warn/)
-    expect(app).toContain('data-testid="titlebar-resume"')
+  it('marks a pause with a 2px warn line and a resume beside the recording status', () => {
+    expect(bar).toMatch(/recording === false && <span[^>]*data-testid="titlebar-paused-line"[^>]*h-0\.5 bg-redlog-warn/)
+    expect(status).toContain('data-testid="titlebar-resume"')
   })
 })

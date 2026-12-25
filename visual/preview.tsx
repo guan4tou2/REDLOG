@@ -4,7 +4,7 @@ import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
-import Sidebar from '@ui/components/Sidebar'
+import { ViewTabs } from '@ui/components/shell/ViewNav'
 import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
 import { ToastContainer } from '@ui/components/Toast'
 import StatusBar from '@ui/components/StatusBar'
@@ -62,7 +62,7 @@ if (view === 'picker') {
     }
   } } })
 }
-if (view === 'sidebar' || view === 'issues') {
+if (view === 'tabs' || view === 'issues') {
   const zero = async () => 0
   const subscribe = () => () => {}
   Object.assign(window, { redlog: {
@@ -134,8 +134,8 @@ function Preview() {
       : <ProjectPicker position={position} onProjectOpen={p => setOpened(p.name)} />}
     <ToastContainer />
   </main>
-  if (view === 'sidebar') return <main className="flex h-full">
-    <Sidebar active="dashboard" onNavigate={() => {}} />
+  if (view === 'tabs') return <main className="flex h-11 items-stretch px-pad">
+    <ViewTabs view="search" projectId="preview" onNavigate={() => {}} />
   </main>
   if (view === 'issues') return <main className="flex h-full flex-col">
     <div className="flex-1 min-h-0 overflow-auto p-pad"><DashboardIssues onNavigate={() => {}} /></div>

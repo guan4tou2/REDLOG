@@ -36,9 +36,16 @@ function layoutWidth(): number {
  *  resize, and on any change to the body's own size — a UI-scale change moves
  *  the zoom without moving the window, and `resize` does not fire for it. */
 export function useNarrowViewport(): boolean {
-  const [narrow, setNarrow] = useState(() => layoutWidth() < NARROW_BELOW_PX)
+  return useLayoutBelow(NARROW_BELOW_PX)
+}
+
+/** True while the layout (CSS px, after zoom) is narrower than `px`. The top
+ *  bar uses a wider threshold than the rest of the chrome: it has to fit one
+ *  row at the 800px window floor (UI v2 spec §8.5). */
+export function useLayoutBelow(px: number): boolean {
+  const [narrow, setNarrow] = useState(() => layoutWidth() < px)
   useEffect(() => {
-    const update = (): void => setNarrow(layoutWidth() < NARROW_BELOW_PX)
+    const update = (): void => setNarrow(layoutWidth() < px)
     update()
     window.addEventListener('resize', update)
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -47,6 +54,6 @@ export function useNarrowViewport(): boolean {
       window.removeEventListener('resize', update)
       observer?.disconnect()
     }
-  }, [])
+  }, [px])
   return narrow
 }

@@ -50,7 +50,8 @@ describe('window buttons: nothing full-window ignores the strip', () => {
   it('the utilities exist, and the title strip reserves through them rather than a literal', () => {
     const css = readFileSync(path.join(ROOT, 'styles', 'index.css'), 'utf8')
     for (const u of ['pr-caption', 'mr-caption', 'pt-caption', 'pl-caption']) expect(css).toMatch(new RegExp(`@utility ${u}\\b`))
-    const app = readFileSync(path.join(ROOT, 'App.tsx'), 'utf8')
+    // UI v2: the title strip is components/shell/TopBar.tsx (§28.1).
+    const app = readFileSync(path.join(ROOT, 'components', 'shell', 'TopBar.tsx'), 'utf8')
     // 144 CSS px is 129.6 px on screen at the default zoom: less than three Windows buttons need.
     expect(app).not.toMatch(/\b(?:pr|mr)-36\b/)
     expect(app).toContain('pr-caption')

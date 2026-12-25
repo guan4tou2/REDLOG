@@ -63,23 +63,38 @@ test.describe.serial('project-flow: project flow', () => {
     await page.screenshot({ path: test.info().outputPath('project-opened.png') })
   })
 
-  test('primary workspace shortcuts and pinned settings switch views', async () => {
+  test('the number shortcuts keep their meaning, and ⌘, ⌘9 and the drawer chord work', async () => {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     const viewRoot = page.locator('[data-testid="view-root"]')
 
+    // UI-V2-REDESIGN-SPEC §12.2: each number still reaches what it did.
     for (const [key, expected] of [
       ['2', 'search'],
       ['3', 'timeline'],
       ['4', 'http_history'],
       ['5', 'targets'],
       ['6', 'evidence'],
-      ['7', 'terminal'],
-      ['1', 'dashboard'],
-      ['9', 'settings']
+      ['9', 'settings'],
+      ['2', 'search'],
+      [',', 'settings']
     ] as const) {
       await page.keyboard.press(`${mod}+${key}`)
       await expect(viewRoot).toHaveAttribute('data-view', expected, { timeout: 2_000 })
     }
+    // ⌘1 opens the recording status, where the overview was.
+    await page.keyboard.press(`${mod}+1`)
+    await expect(page.getByTestId('recording-popover')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('recording-popover')).toHaveCount(0)
+    // ⌘7 and ⌃` open and close the terminal drawer over the page on screen.
+    await page.keyboard.press(`${mod}+7`)
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    await expect(viewRoot).toHaveAttribute('data-view', 'settings')
+    await page.getByTestId('terminal-drawer-close').click()
+    await page.keyboard.press('Control+Backquote')
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    await page.getByTestId('terminal-drawer-close').click()
+    await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
   test('chain.verify() is ok on a fresh project', async () => {
@@ -118,13 +133,21 @@ test.describe.serial('view-reachability', () => {
   // So this spec never touches the palette. It asserts, per view, that a visible
   // control exists and that pressing it lands there. A view that can only be
   // reached by typing its name is not reachable.
-  test('the seven daily workspaces each have a sidebar control', async () => {
-    for (const view of ['dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal']) {
-      const button = page.locator(`nav [data-view-btn="${view}"]`).first()
-      await expect(button, `${view} has no sidebar row`).toBeVisible()
+  test('the three views, Targets\' pages, the overview and the terminal each have a visible control', async () => {
+    for (const view of ['search', 'timeline', 'targets', 'http_history', 'evidence']) {
+      const button = page.locator(`[data-view-btn="${view}"]:visible`).first()
+      await expect(button, `${view} has no control on screen`).toBeVisible()
       await button.click()
       await expect(viewRoot()).toHaveAttribute('data-view', view)
     }
+    // The overview and the terminal are in the recording status popover.
+    await page.getByTestId('recording-status').click()
+    await page.getByTestId('recording-popover').locator('[data-view-btn="dashboard"]').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'dashboard')
+    await page.getByTestId('recording-status').click()
+    await page.getByTestId('recording-popover-terminal').click()
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    await page.getByTestId('terminal-drawer-close').click()
   })
 
   test('the timeline is reachable from the activity workspace, not only the palette', async () => {
@@ -147,18 +170,21 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByRole('button', { name: /Filters?/ }).first()).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('the timeline is its own sidebar row on ⌘3, and entering it directly offers no way back', async () => {
-    await page.locator('nav [data-view-btn="dashboard"]').first().click()
+  test('the timeline is its own view on ⌘3, and entering it directly offers no way back', async () => {
+    await openView(page, 'dashboard')
     const row = page.locator('nav [data-view-btn="timeline"]').first()
-    await expect(row).toHaveAttribute('title', /Timeline · (⌘|Ctrl\+)3/)
+    await expect(row).toHaveAttribute('title', /Timeline (⌘|Ctrl\+)3/)
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+3' : 'Control+3')
     await expect(viewRoot()).toHaveAttribute('data-view', 'timeline')
     await expect(row).toHaveAttribute('aria-current', 'page')
     await expect(page.getByTestId('timeline-return')).toHaveCount(0)
     // Activity is no longer the timeline's owner: its row is not the current one.
     await expect(page.locator('nav [data-view-btn="search"]').first()).not.toHaveAttribute('aria-current', 'page')
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+7' : 'Control+7')
-    await expect(viewRoot()).toHaveAttribute('data-view', 'terminal')
+    await page.keyboard.press('Control+Backquote')
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'timeline')
+    await page.keyboard.press('Control+Backquote')
+    await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
   test('targets and scope share a heading, counted tabs and the state of the rules', async () => {
@@ -167,17 +193,18 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('tab-count-targets')).toBeVisible()
     // A fresh project declares no rules: said so, never shown as in scope.
     await expect(page.getByTestId('scope-context')).toContainText('Scope is not set')
-    await page.locator('[data-view-btn="scope"][role="tab"]').click()
+    await page.getByTestId('targets-scope-header').locator('[data-view-btn="scope"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'scope')
     await expect(page.getByTestId('targets-scope-header')).toBeVisible()
-    await page.locator('[data-view-btn="targets"][role="tab"]').click()
+    // The page's own tab, not the context row's (UI v2 §28.2) — both name it.
+    await page.getByTestId('targets-scope-header').locator('[data-view-btn="targets"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'targets')
     await page.getByTestId('targets-scope-settings').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'settings')
   })
 
   test('evidence shares a heading and counted tabs, and each page opens with its own controls', async () => {
-    await page.locator('nav [data-view-btn="evidence"]').first().click()
+    await openView(page, 'evidence')
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     const header = page.getByTestId('evidence-header')
     // Verification first (three standing rows), then the count line and the export block.
@@ -201,18 +228,20 @@ test.describe.serial('view-reachability', () => {
     await page.locator('[data-view-btn="screenshots"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'screenshots')
     // The overview is a tab too: the way back is in the same row (#138 S3).
-    await page.locator('[data-view-btn="evidence"][role="tab"]').click()
+    // The page's own tab, not the context row's Evidence tab (UI v2 §28.2).
+    await header.locator('[data-view-btn="evidence"][role="tab"]').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     await expect(header.getByRole('tab', { selected: true })).toHaveAttribute('data-view-btn', 'evidence')
     await expect(page.getByTestId('evidence-standing')).toBeVisible()
   })
 
   test('the terminal opens on its tab strip, with no page header or status row, and the tab carries the pane\'s state', async () => {
-    await page.locator('nav [data-view-btn="terminal"]').first().click()
+    await openView(page, 'terminal')
     await expect(page.getByTestId('terminal-tabs')).toBeVisible()
     await expect(page.getByTestId('terminal-header')).toHaveCount(0)
     await expect(page.getByTestId('terminal-session-meta')).toHaveCount(0)
     await expect(page.getByTestId('terminal-tab-state').first()).toBeVisible()
+    await page.getByTestId('terminal-drawer-close').click()
   })
 
   test('the dashboard names itself, keeps shortcuts folded, and shows relay nodes only as a read of its own', async () => {
@@ -252,12 +281,12 @@ test.describe.serial('view-reachability', () => {
   test('dashboard keyboard focus stays visible at 800 × 720 (#110)', async ({}, info) => {
     test.setTimeout(60_000)
     // The preceding dashboard check left the populated project on Activity.
-    await page.locator('nav [data-view-btn="dashboard"]').click()
+    await openView(page, 'dashboard')
     await resizeMainWindow(app, 800, 720)
     try {
       await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
       const steps = await measureFocus(page, info)
-      expect(steps.some(step => step.name === 'dashboard')).toBe(true)
+      expect(steps.some(step => step.name === 'recording-status')).toBe(true)
       expect(steps.some(step => step.name === 'settings')).toBe(true)
       expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
       expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
@@ -318,16 +347,16 @@ test.describe('chrome-selection', () => {
   })
 
   test.describe('chrome is not selectable, content is', () => {
-    test('dragging across the sidebar does not select its labels', async () => {
+    test('dragging across the view tabs does not select their labels', async () => {
       expect(await userSelect('[data-view-btn="search"]')).toBe('none')
     })
 
     test('the title bar does not select', async () => {
       // It is a drag surface. Text that highlights while you are moving the
       // window is the single most obvious "this is a web page" tell.
-      const region = await appRegion('.h-10')
+      const region = await appRegion('[data-testid="titlebar"]')
       expect(region).toBe('drag')
-      expect(await userSelect('.h-10')).toBe('none')
+      expect(await userSelect('[data-testid="titlebar"]')).toBe('none')
     })
 
     test('the version string stays copyable, wherever it lives', async () => {
@@ -400,29 +429,24 @@ test.describe('shared-frame', () => {
   // frame every page sits in. Their sizes are pinned here, in CSS px (offset*,
   // not getBoundingClientRect — the body renders at zoom 0.9, CLAUDE.md).
   //
-  //   title bar   40  matches the Stitch prototypes (h-10)
+  //   title bar   44  UI v2's main row (§28.1); there is no sidebar
   //   status bar  28  the prototype's h-7; was 32. Its controls keep WCAG 2.5.8's
   //                   24px floor, so 28 is the smallest the bar can be.
-  //   sidebar    240  the prototype's w-60 (it was 150 until the layout was
-  //                   asked to follow the prototype; colour and type stay the app's).
   test('shared frame keeps its sizes and the status bar controls keep a 24px target', async () => {
     test.setTimeout(60_000)
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'Frame')
     const m = await page.evaluate(() => {
       const bar = document.querySelector('[data-testid="status-bar"]') as HTMLElement
-      const nav = document.querySelector('nav') as HTMLElement
-      const title = nav.parentElement!.previousElementSibling as HTMLElement
+      const title = document.querySelector('[data-testid="titlebar"]') as HTMLElement
       return {
         title: title.offsetHeight,
         status: bar.offsetHeight,
-        sidebar: nav.offsetWidth,
         smallestControl: Math.min(...[...bar.querySelectorAll('button')].filter((b) => b.offsetWidth > 0).map((b) => b.offsetHeight))
       }
     })
-    expect(m.title, 'title bar').toBe(40)
+    expect(m.title, 'title bar').toBe(44)
     expect(m.status, 'status bar').toBe(28)
-    expect(m.sidebar, 'sidebar').toBe(240)
     expect(m.smallestControl, 'smallest status-bar control').toBeGreaterThanOrEqual(24)
     expect(m.smallestControl, 'and it fits inside the bar').toBeLessThanOrEqual(m.status)
   })
@@ -590,6 +614,7 @@ test.describe('project-rename', () => {
 
       // Closing ends the open: nothing is active, and the picker lists the new name.
       await page.getByTestId('titlebar-leave-project').click()
+      await page.getByTestId('project-menu-close').click()
       await page.getByRole('button', { name: 'Stop recording and leave', exact: true }).click()
       await expect(page.getByTestId('project-picker')).toBeVisible()
       expect(await page.evaluate(() => window.redlog.project.active())).toBeNull()
@@ -621,7 +646,7 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
     await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'dashboard')
 
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
-    await page.keyboard.press(`${mod}+9`)
+    await page.keyboard.press(`${mod}+,`)
     await page.click('[data-settings-page="scope"]')
     // By its own placeholder: the page has three list fields and the labels
     // carry no `for`, so this is the one hook that names the exclude box

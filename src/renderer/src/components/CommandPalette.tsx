@@ -5,7 +5,9 @@ import { Search } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { HostAggregate } from '../../../core/db/events'
 import { useFocusTrap } from '../lib/useFocusTrap'
-import { DEFAULT_ORDER, primaryLabelKey, NUMBERED_SLOTS } from '../lib/sidebarOrder'
+import { DEFAULT_ORDER, SECONDARY_VIEWS, primaryLabelKey, NUMBERED_SLOTS } from '../lib/sidebarOrder'
+import { launchCaptureBrowser } from './DashboardView'
+import { OPEN_RECORDING_STATUS } from '../lib/shellStore'
 import { saveDensity, storedDensity } from '../lib/density'
 import { storedUiScale } from '../lib/uiScale'
 import { formatWhen, formatFreshness } from '../lib/time'
@@ -115,6 +117,8 @@ export interface CommandPaletteProps {
   onOpenEvent: (id: string, ts: number) => void
   recording: boolean | null
   onProjectClosed?: () => void
+  /** An archived project: no terminal and no capture browser (UI v2 P0-5). */
+  readOnly?: boolean
 }
 
 
@@ -157,7 +161,7 @@ async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed
+  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -253,20 +257,22 @@ export function CommandPalette({
     const add = (item: Omit<Item, 'mark'> & { mark?: boolean }): void => { out.push({ mark: true, ...item }) }
 
     for (const [i, view] of DEFAULT_ORDER.entries()) {
+      if (readOnly && view === 'terminal') continue
       add({
         id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)),
-        // Only primary workspaces are numbered. ⌘9 belongs to Settings, which is
-        // pinned outside the reorderable run — the ninth sidebar row has no
-        // chord, and claiming one here would advertise a key that does
-        // something else.
-        hint: i < NUMBERED_SLOTS ? `${MOD}${i + 1}` : undefined,
+        // ⌘1 opens the recording status rather than the overview (UI v2
+        // §12.2), so the overview row does not advertise it.
+        hint: i < NUMBERED_SLOTS && view !== 'dashboard' ? `${MOD}${i + 1}` : undefined,
         run: () => onNavigate(view)
       })
     }
-    for (const view of ['transcript', 'scope', 'screenshots', 'loot']) add({ id: `nav:${view}`, kind: 'nav', label: t(view === 'screenshots' ? 'sidebar.screens' : `sidebar.${view}`), run: () => onNavigate(view) })
-    add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD}9`, run: () => onNavigate('settings') })
+    for (const view of SECONDARY_VIEWS) add({ id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)), run: () => onNavigate(view) })
+    add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD},`, run: () => onNavigate('settings') })
 
     add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
+    // The capture browser had a button on the title bar; it is in the
+    // recording status popover now, and here (UI v2 P1-8).
+    if (!readOnly) add({ id: 'action:launchBrowser', kind: 'action', label: t('browser.launch'), run: () => { void launchCaptureBrowser(t, onNavigate) } })
     add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
     // The marker left the title bar (B5); its shortcut stays, and so does a way
     // to it that does not need one.
@@ -278,6 +284,7 @@ export function CommandPalette({
       run: () => { void toggleRecordingWithFeedback(t) }
     })
 
+    add({ id: 'action:captureStatus', kind: 'action', label: t('shell.captureStatus'), hint: `${MOD}1`, run: () => { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)) } })
     add({ id: 'action:quit', kind: 'action', label: t('palette.quit'), hint: isMac ? '⌘Q' : 'Ctrl+Shift+Q', run: () => { window.redlog.app.quit() } })
 
     // At large scales the automatic density is already tight. Toggle what
@@ -365,7 +372,7 @@ export function CommandPalette({
       .filter((x) => x.s > 0)
       .sort((a, b) => rank(a.i.kind) - rank(b.i.kind) || b.s - a.s)
       .map((x) => x.i)
-  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onFilterTimeline, onJump, onOpenEvent, onProjectClosed])
+  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, readOnly, t, onNavigate, onFilterTimeline, onJump, onOpenEvent, onProjectClosed])
 
   useEffect(() => { setCursor(0) }, [query])
   // Keep the keyboard selection on screen: ↓ past the fold used to move an
