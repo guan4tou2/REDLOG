@@ -664,3 +664,92 @@ test('dashboard and status bar use the same issue labels and counts (#40)', asyn
     }
   }
 })
+
+// ---- TEMPORARY CI DIAGNOSTICS (diag/picker-macos-ci, never merge) ----
+async function instrument(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as any
+    const log: string[] = w.__log = []
+    const t0 = performance.now()
+    const at = () => String(Math.round(performance.now() - t0)).padStart(5)
+    w.__mark = (s: string) => log.push(`${at()} ${s}`)
+    let lastFrame = 0
+    const frame = (t: number) => {
+      if (lastFrame && t - lastFrame > 40) log.push(`${at()} frame-gap ${Math.round(t - lastFrame)}`)
+      lastFrame = t
+      const el = document.querySelector('[role=listbox]') as HTMLElement | null
+      if (el && w.__track) {
+        const sizes = Array.from(el.querySelectorAll<HTMLElement>('[role=option]'), o => o.offsetHeight)
+        const s = `list top=${el.scrollTop.toFixed(2)} sh=${el.scrollHeight} ch=${el.clientHeight} gap=${(el.scrollHeight - el.clientHeight - el.scrollTop).toFixed(2)} rows=${[...new Set(sizes)].join('/')} n=${sizes.length} badges=${document.querySelectorAll('[data-testid=project-scope-badge]').length}`
+        if (w.__lastList !== s) { w.__lastList = s; log.push(`${at()} ${s}`) }
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+    addEventListener('scroll', e => { const el = e.target as HTMLElement; log.push(`${at()} scroll ${el.getAttribute?.('role') ?? 'doc'} ${el.scrollTop?.toFixed?.(2)}`) }, true)
+    addEventListener('resize', () => log.push(`${at()} resize ${innerWidth}x${innerHeight}`))
+    addEventListener('keydown', e => log.push(`${at()} keydown ${e.key} on ${(e.target as HTMLElement).getAttribute?.('aria-label') ?? (e.target as HTMLElement).textContent?.slice(0, 20)}`), true)
+    addEventListener('focusin', e => log.push(`${at()} focusin ${(e.target as HTMLElement).getAttribute('role') ?? (e.target as HTMLElement).tagName} ${(e.target as HTMLElement).getAttribute('aria-label') ?? (e.target as HTMLElement).textContent?.slice(0, 20)}`), true)
+    new MutationObserver(() => {
+      const m = !!document.querySelector('[role=menu]')
+      if (w.__m !== m) { w.__m = m; log.push(`${at()} menu ${m}`) }
+      const b = document.querySelectorAll('[data-testid=project-scope-badge]').length
+      if (w.__b !== b) { w.__b = b; log.push(`${at()} badges ${b}`) }
+    }).observe(document, { subtree: true, childList: true })
+  })
+}
+const dump = async (page: Page, title: string) => console.log(`--- ${title}\n` + (await page.evaluate(() => (window as any).__log as string[])).join('\n'))
+
+for (let i = 0; i < 12; i++) test(`DIAG restore ${i}`, async ({ page }) => {
+  await instrument(page)
+  await open(page, 'view=picker&many&scale=1.4')
+  console.log('env', JSON.stringify(await page.evaluate(() => ({ dpr: devicePixelRatio, zoom: getComputedStyle(document.body).zoom, ua: navigator.userAgent, w: innerWidth, h: innerHeight, cores: navigator.hardwareConcurrency }))))
+  const list = page.getByRole('listbox')
+  const last = button(page, '春季排版 200')
+  await expect(button(page, '春季排版 1')).toBeVisible()
+  await expect.poll(() => list.evaluate(el => {
+    el.scrollTop = el.scrollHeight
+    const row = el.querySelector('[aria-posinset="200"]')
+    return !!row && row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
+  })).toBe(true)
+  await page.evaluate(() => { (window as any).__track = true; (window as any).__mark('before click') })
+  await last.click()
+  await page.evaluate(() => (window as any).__mark('opened'))
+  await button(page, 'Back').click()
+  await page.evaluate(() => (window as any).__mark('back clicked'))
+  await expect(last).toBeFocused()
+  await page.waitForTimeout(1200)
+  const gap = await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await dump(page, `restore ${i} gap=${gap.toFixed(2)}`)
+  expect(gap).toBeLessThanOrEqual(1)
+})
+
+for (let i = 0; i < 12; i++) test(`DIAG menu ${i}`, async ({ page }) => {
+  await instrument(page)
+  await page.setViewportSize({ width: 390, height: 500 })
+  await open(page, `view=picker&fail&lang=en&scale=1.4`)
+  await page.getByRole('alert').getByRole('button').click()
+  const search = page.getByRole('searchbox')
+  await expect(search).toBeFocused()
+  await search.fill('xyz')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  await page.getByTestId('project-search-clear').click()
+  await expect(search).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('ArrowDown')
+  const name = button(page, 'Summer')
+  await expect(name).toBeFocused()
+  await page.keyboard.press('F2')
+  const edit = page.getByRole('textbox')
+  await edit.fill('夏季')
+  await edit.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(name).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  const open_ = await page.getByRole('menu').count()
+  await dump(page, `menu ${i} open=${open_}`)
+  expect(open_).toBe(1)
+})
