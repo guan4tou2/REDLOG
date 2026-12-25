@@ -644,6 +644,10 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:raw_transcripts_approved": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:recording_paused": {
    "band": "signals",
    "lane": "system"

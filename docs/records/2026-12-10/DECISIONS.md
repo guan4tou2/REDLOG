@@ -909,7 +909,7 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 ### 做了什麼
 
 - 八個檔案搬進主要 checkout 的 `prototypes/stitch-2026-11/`。它們不在版本控制裡，只存在擁有者的機器上。
-- [Stitch 整合設計](../../design/UIUX-STITCH-DESIGN.md) §7 用檔名提到其中六個，補一句說明它們現在的位置。
+- [Stitch 整合設計](../../archive/UIUX-STITCH-DESIGN.md) §7 用檔名提到其中六個，補一句說明它們現在的位置。
 - 刪除前再比對一次：根目錄那份比已追蹤版本多出的六行都只是路徑。之後刪除。
 - `.gitignore` 加兩行，只比對根目錄的這兩個名稱。
 
@@ -1110,7 +1110,7 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 
 ### 背景
 
-§31 的四題裡的第二題。[`docs/design/UIUX-STITCH-DESIGN.md`](../../design/UIUX-STITCH-DESIGN.md) 是 2026-11-06 的草稿快照，440 行，只有文件索引引用它。
+§31 的四題裡的第二題。[`docs/design/UIUX-STITCH-DESIGN.md`](../../archive/UIUX-STITCH-DESIGN.md) 是 2026-11-06 的草稿快照，440 行，只有文件索引引用它。
 
 ### 協調者的更正
 
@@ -1133,6 +1133,8 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 | 85 | Stitch 整合設計草稿留在 `docs/design/` | 擁有者 |
 
 沒有任何檔案因此變動。
+
+**2026-12-25 補記**：2026-12-25 owner ruling supersedes 85: STITCH archived; UIUX-STANDARD and the Spec 064 ux-contract hold its decisions. 檔案移到 [`docs/archive/UIUX-STITCH-DESIGN.md`](../../archive/UIUX-STITCH-DESIGN.md)（MASTER-BACKLOG T0.5）。
 
 ### 沒有驗證的
 
