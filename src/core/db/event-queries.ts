@@ -21,6 +21,7 @@ import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
 import { httpExchangeSql } from '../activity-projection'
+import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
 
 /** Operator-selected predicates shared by investigation surfaces. Scope rules
  * are attached by trusted main-process code for `inScopeOnly` or `hidePersonal`. */
@@ -260,6 +261,9 @@ export interface EventQueryOptions extends Omit<EventFilter, 'tier'> {
    *  with a lower bound return the rows nearest that bound. Rows come back in
    *  the order asked for. */
   order?: 'newest' | 'oldest'
+  /** Newest first only: rows strictly after this key in the display order, the
+   *  keyset an API page hands back as its cursor (query-page.ts). */
+  after?: CursorKey
 }
 
 export interface HttpFlowPage {
@@ -395,6 +399,12 @@ export function queryEvents(opts: EventQueryOptions): RedLogEvent[] {
   chainedParams.push(...params)
   loggedConds.push(...conditions)
   loggedParams.push(...params)
+  if (opts.after) {
+    if (order !== 'DESC') throw new Error('queryEvents: after needs newest-first order')
+    const c = buildPerArmCursorWhere(opts.after, 'chained'), l = buildPerArmCursorWhere(opts.after, 'logged')
+    chainedConds.push(c.sql); chainedParams.push(...c.params)
+    loggedConds.push(l.sql); loggedParams.push(...l.params)
+  }
   if (snap) {
     chainedConds.push('rowid <= ?')
     chainedParams.push(snap.chainedMaxRowId)
@@ -1425,6 +1435,10 @@ export interface ToolCauseEvidence {
   agentType: string
   subtype: string
   command?: string
+  /** One run's rows share it: its command_start, output and command_end. */
+  commandId?: string
+  /** The row's own target, as RedLog recorded it. */
+  target?: string
 }
 
 const CAUSE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -1464,7 +1478,8 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
   const json = JSON.stringify(pairs)
   const arm = (table: string): string => `
     SELECT json_extract(e.data, '$.agent_cause.tool_use_id') AS tool, e.id, e.timestamp, e.agent_type,
-           json_extract(e.data, '$.subtype') AS sub, json_extract(e.data, '$.command') AS command
+           json_extract(e.data, '$.subtype') AS sub, json_extract(e.data, '$.command') AS command,
+           json_extract(e.data, '$.command_id') AS run, e.target_id AS target
     FROM ${table} e
     JOIN json_each(?) k
       ON json_extract(k.value, '$.t') = json_extract(e.data, '$.agent_cause.tool_use_id')
@@ -1473,7 +1488,7 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
       AND e.agent_type IN ('shell', 'scanner')
       AND json_extract(e.data, '$.agent_cause.agent') = 'claude-code'`
   const rows = db.prepare(`SELECT * FROM (${arm('events')} UNION ALL ${arm('events_logged')}) ORDER BY timestamp, id`)
-    .all(json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS, json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS) as Array<{ tool: string; id: string; timestamp: number; agent_type: string; sub: unknown; command: unknown }>
+    .all(json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS, json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS) as Array<{ tool: string; id: string; timestamp: number; agent_type: string; sub: unknown; command: unknown; run: unknown; target: unknown }>
   const seen = new Set<string>()
   const out: ToolCauseEvidence[] = []
   for (const row of rows) {
@@ -1482,8 +1497,40 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
     out.push({
       toolUseId: row.tool, eventId: row.id, timestamp: row.timestamp, agentType: row.agent_type,
       subtype: typeof row.sub === 'string' ? row.sub : '',
-      ...(typeof row.command === 'string' ? { command: row.command } : {})
+      ...(typeof row.command === 'string' ? { command: row.command } : {}),
+      ...(typeof row.run === 'string' && row.run ? { commandId: row.run } : {}),
+      ...(typeof row.target === 'string' && row.target ? { target: row.target } : {})
     })
+  }
+  return out
+}
+
+const MAX_TOOL_TARGETS = 2000
+
+/** #15: the host each AI tool call aims at, read from its tool input with the
+ *  tailer's own picker and extractor (agent-tool-target.ts), so the
+ *  Transcript's target filter and the scope warning agree. Agent rows only,
+ *  at most MAX_TOOL_TARGETS ids per ask; a call with no host is left out. */
+export function fetchToolTargets(eventIds: string[]): Array<{ eventId: string; target: string }> {
+  if (!Array.isArray(eventIds) || eventIds.length > MAX_TOOL_TARGETS || eventIds.some((id) => typeof id !== 'string' || id.length > 128)) {
+    throw new Error('Invalid tool target ids')
+  }
+  if (eventIds.length === 0) return []
+  const db = getReadonlyDB()
+  const json = JSON.stringify(eventIds)
+  const arm = (table: string): string => `
+    SELECT e.id, json_extract(e.data, '$.tool_name') AS tool, json_extract(e.data, '$.tool_input') AS input
+    FROM ${table} e JOIN json_each(?) k ON k.value = e.id
+    WHERE e.agent_type = 'agent'`
+  const rows = db.prepare(`${arm('events')} UNION ALL ${arm('events_logged')}`).all(json, json) as Array<{ id: string; tool: unknown; input: unknown }>
+  const out: Array<{ eventId: string; target: string }> = []
+  for (const row of rows) {
+    let input: unknown
+    try { input = typeof row.input === 'string' ? JSON.parse(row.input) : null } catch { continue }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) continue
+    const raw = defaultPickCommandForCache(typeof row.tool === 'string' ? row.tool : undefined, input as Record<string, unknown>)
+    const target = raw ? extractTargetFromToolInput(raw) : null
+    if (target) out.push({ eventId: row.id, target })
   }
   return out
 }
