@@ -768,7 +768,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
           onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
           focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
           onFocusHandled={() => setCaptureFocus(null)} />}
-        {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')}
+        {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')} onOpenPage={setTab}
           focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
         {/* What is looked for in the record and what leaves with a delivery,
             then how long the record is kept. */}
