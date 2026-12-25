@@ -9,7 +9,7 @@ import * as path from 'path'
 // this file exists to catch. REDLOG_TAILER_BIG_MB raises the size (200 for the
 // measurement in the PR); the default keeps the suite fast.
 
-const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short', failOpen: false, failCheckpoint: false, beforeOpen: null as null | (() => void) }))
+const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short', failOpen: false, failBody: false, failStat: false, failCheckpoint: false, beforeOpen: null as null | (() => void) }))
 
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>()
@@ -33,6 +33,8 @@ vi.mock('fs', async (importOriginal) => {
     else if (failing) {
       throw Object.assign(new Error('EBUSY: resource busy or locked, read'), { code: 'EBUSY' })
     }
+    // The body: a read from past the head, where the last pass stopped.
+    if (reads.failBody && reads.fdPath.get(fd)?.endsWith('.jsonl') && Number(rest[3]) >= 4096) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })
     const n = (real.readSync as (...a: unknown[]) => number)(fd, ...rest)
     note(reads.fdPath.get(fd) ?? `fd:${fd}`, n)
     return n
@@ -42,11 +44,16 @@ vi.mock('fs', async (importOriginal) => {
     if (typeof p === 'string' && !p.endsWith('.json')) note(p, typeof out === 'string' ? Buffer.byteLength(out) : out.length)
     return out
   }) as typeof real.readFileSync
+  const eio = (call: string): Error => Object.assign(new Error(`EIO: i/o error, ${call}`), { code: 'EIO' })
+  const fstatSync = ((fd: number, ...rest: unknown[]) => {
+    if (reads.failStat && reads.fdPath.get(fd)?.endsWith('.jsonl')) throw eio('fstat')
+    return (real.fstatSync as (...a: unknown[]) => unknown)(fd, ...rest)
+  }) as typeof real.fstatSync
   const writeFileSync = ((p: unknown, ...rest: unknown[]) => {
     if (reads.failCheckpoint && String(p).endsWith('.offset.json.tmp')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
     return (real.writeFileSync as (...a: unknown[]) => void)(p, ...rest)
   }) as typeof real.writeFileSync
-  const mod = { ...real, openSync, readSync, readFileSync, writeFileSync }
+  const mod = { ...real, openSync, readSync, readFileSync, writeFileSync, fstatSync }
   return { ...mod, default: mod }
 })
 
@@ -128,6 +135,8 @@ beforeEach(() => {
 afterEach(() => {
   reads.failHead = false
   reads.failOpen = false
+  reads.failBody = false
+  reads.failStat = false
   reads.failCheckpoint = false
   reads.beforeOpen = null
   vi.useRealTimers()
@@ -334,6 +343,19 @@ describe('when the head of the transcript cannot be read', () => {
     expect(messages()).toContain('last words')
     expect(getCaptureError('agent-claude-code')).toBeUndefined()
     expect(gaps()).toEqual([])
+  })
+
+  it.each(['failBody', 'failStat'] as const)('keeps trying past the retry limit when the file opens but cannot be read (%s)', (fault) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    fs.appendFileSync(source, user('y', 'last words'))
+    reads[fault] = true
+    host.catchUpSession('claude-code', SID)
+    vi.advanceTimersByTime(20 * 60_000)
+    expect(getCaptureError('agent-claude-code')?.message).toMatch(/EIO/)
+    reads[fault] = false
+    vi.advanceTimersByTime(16_000)
+    expect(messages()).toContain('last words')
+    expect(getCaptureError('agent-claude-code')).toBeUndefined()
   })
 
   it('names the unreadable source, not Pause, for turns dropped by a Pause in between', () => {

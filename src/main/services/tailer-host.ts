@@ -1034,18 +1034,24 @@ function appendAndCommit(s: SessionState, bytes: Buffer, offset: number): void {
   clearCaptureError(`agent-${s.agentKind}`)
 }
 
+/** A file operation on the source. A failure other than a missing file makes the
+ *  source unreadable, which is retried without a limit (see scheduleRetry). A
+ *  database or checkpoint failure is not the source's and does not come here. */
+function fromSource<T>(s: SessionState, op: () => T): T {
+  try { return op() } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') s.unreadablePasses++
+    throw e
+  }
+}
+
 /** One pass over the source through one descriptor, so its id, size, head and
  *  body are of the same file whatever happens to the path meanwhile. Handles a
  *  replaced or shorter file, and returns the bytes after the offset, or null
  *  when there are none. */
 function readSource(s: SessionState): { sourceSize: number; limit: number; bytes: Buffer } | null {
-  let fd: number
-  try { fd = fs.openSync(s.sourcePath, 'r') } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') s.unreadablePasses++
-    throw e
-  }
+  const fd = fromSource(s, () => fs.openSync(s.sourcePath, 'r'))
   try {
-    const st = sourceStat(fd)
+    const st = fromSource(s, () => sourceStat(fd))
     const sourceSize = st.size
     let replaced = false
     if (s.sourceId !== undefined && st.id !== s.sourceId) {
@@ -1090,7 +1096,7 @@ function readSource(s: SessionState): { sourceSize: number; limit: number; bytes
     }
     const limit = Math.min(sourceSize - s.sourceOffset, 10 * 1024 * 1024)
     const buf = Buffer.alloc(limit)
-    return { sourceSize, limit, bytes: buf.subarray(0, fs.readSync(fd, buf, 0, limit, s.sourceOffset)) }
+    return { sourceSize, limit, bytes: buf.subarray(0, fromSource(s, () => fs.readSync(fd, buf, 0, limit, s.sourceOffset))) }
   } finally { fs.closeSync(fd) }
 }
 
