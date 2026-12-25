@@ -21,7 +21,7 @@ export const BACKUP_FORMAT = 1
 /** Kept in a restored project: which backup it came from, and when. */
 export const RESTORED_FROM = 'restored-from.json'
 
-const DB = 'timeline.db'
+export const DB = 'timeline.db'
 // Not copied, with the reason the manifest gives. The database's -wal and -shm
 // are inside the snapshot; the indexes are rebuilt from the evidence on open;
 // the capture browser's profile holds that browser's cookies and sign-ins, which
@@ -69,11 +69,11 @@ export type SigningKeyChange =
   | { kind: 'unchanged' }
   | { kind: 'added'; operatorId: string; publicKey: string; fingerprint: string; previousFingerprint: string | null; endorsed: false; created: boolean; eventId?: string; at?: number }
 
-const MARGIN = (bytes: number): number => Math.max(64 * 1024 ** 2, Math.ceil(bytes * 0.05))
+export const MARGIN = (bytes: number): number => Math.max(64 * 1024 ** 2, Math.ceil(bytes * 0.05))
 
 /** Every file under `dir`, as forward-slash paths, minus what is not copied.
  *  A link is not followed: it would copy something outside the project. */
-function walk(dir: string, rel = '', out: { files: Array<{ path: string; bytes: number }>; excluded: Array<{ path: string; reason: string }> } = { files: [], excluded: [] }) {
+export function walk(dir: string, rel = '', out: { files: Array<{ path: string; bytes: number }>; excluded: Array<{ path: string; reason: string }> } = { files: [], excluded: [] }) {
   for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const p = rel ? `${rel}/${entry.name}` : entry.name
     if (!rel && (entry.name in EXCLUDED)) { out.excluded.push({ path: p, reason: EXCLUDED[entry.name] }); continue }
@@ -90,7 +90,7 @@ function hasher(hash: crypto.Hash): Transform {
   return new Transform({ transform(chunk, _enc, done) { hash.update(chunk); done(null, chunk) } })
 }
 
-async function sha256Of(file: string): Promise<string> {
+export async function sha256Of(file: string): Promise<string> {
   const hash = crypto.createHash('sha256')
   await pipeline(fs.createReadStream(file), hasher(hash), new Writable({ write(_chunk, _enc, done) { done() } }))
   return hash.digest('hex')
@@ -100,7 +100,7 @@ async function sha256Of(file: string): Promise<string> {
  *  is on the handle that wrote it: Windows refuses FlushFileBuffers on a
  *  handle opened only for reading (EPERM), which is what reopening with 'r'
  *  gave. */
-async function copyHashed(from: string, to: string): Promise<string> {
+export async function copyHashed(from: string, to: string): Promise<string> {
   const hash = crypto.createHash('sha256')
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
   const fd = fs.openSync(to, 'wx', 0o600)
@@ -114,13 +114,13 @@ async function copyHashed(from: string, to: string): Promise<string> {
 /** Make a rename into `dir` durable. POSIX needs the directory itself synced;
  *  Windows has no directory fsync (opening a directory as a file fails, and
  *  NTFS journals its metadata), so there it is skipped. */
-function syncDir(dir: string): void {
+export function syncDir(dir: string): void {
   if (process.platform === 'win32') return
   const fd = fs.openSync(dir, 'r')
   try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 
-function stamp(now: number): string {
+export function stamp(now: number): string {
   return new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z').replace('T', '-')
 }
 

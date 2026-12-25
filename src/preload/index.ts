@@ -71,6 +71,7 @@ const api: RedLogAPI = {
     archive: (id: string) => ipcRenderer.invoke('project:archive', id),
     unarchive: (id: string) => ipcRenderer.invoke('project:unarchive', id),
     backup: (id: string) => ipcRenderer.invoke('project:backup', id),
+    recover: (id: string) => ipcRenderer.invoke('project:recover', id),
     restore: () => ipcRenderer.invoke('project:restore'),
     active: () => ipcRenderer.invoke('project:active'),
     close: () => ipcRenderer.invoke('project:close')

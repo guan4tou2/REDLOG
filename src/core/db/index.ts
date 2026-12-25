@@ -8,6 +8,7 @@ import { resetSession, assertEventsAppendOnly } from './events'
 import { migrateManualReplacements } from './retired-manual-replacements'
 import { isProjectArchived } from '../project-archive'
 import { ProjectArchivedError } from '../project-archive-marker'
+import { checkOnOpen } from './integrity'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -152,6 +153,9 @@ export function initDB(projectDir: string): Database.Database {
   // SQLite gives -wal and -shm the mode of the main file, so it is made first.
   ensurePrivateFile(dbPath)
   db = new Database(dbPath)
+  // Spec 073 FR-039a: checked before anything else reads or writes it. A
+  // damaged database is closed again and the open refused.
+  try { checkOnOpen(db, projectDir) } catch (error) { closeDB(); throw error }
 
   db.pragma('journal_mode = WAL')
   // Spec 071 FR-032/FR-062: a producer is told `accepted`, and deletes its
@@ -609,6 +613,8 @@ export function openArchivedProjectDB(projectDir: string, engagementId: string):
   const dbPath = path.join(projectDir, 'timeline.db')
   const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
   try {
+    // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.
+    checkOnOpen(handle, projectDir)
     const missing = missingAddedColumns(handle)
     if (missing.length > 0) throw new Error(`archived-schema-outdated: ${missing.join(', ')}`)
   } catch (error) { handle.close(); throw error }
