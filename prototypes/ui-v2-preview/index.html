@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RedLog UI v2 — 全頁面高擬真互動原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* === Exact DESIGN.md Tokens === */
+  :root {
+    --bg: #121214;
+    --surface: #1a1a1d;
+    --elevated: #212126;
+    --elevated-hover: #2a2a30;
+    --border-subtle: rgba(74, 74, 83, 0.45);
+    --border-strong: #4a4a53;
+    --border: #74747c;
+    --text: #ececf0;
+    --text-dim: #bebec8;
+    --text-faint: #a9a9b4;
+    --muted: #91919c;
+    --accent: #d75f63;
+    --accent-hover: #e07478;
+    --on-accent: #16090a;
+    --danger: #ff4d4f;
+    --on-danger: #1a0303;
+    --safe: #5ecf9c;
+    --on-safe: #03150d;
+    --warn: #d4ac5a;
+    --on-warn: #1a1203;
+    --cyan: #3fc7d6;
+    --lane: #6e6e78;
+
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --font-sans: "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+  input, select, textarea { font-family: inherit; color: inherit; }
+
+  /* Prototype Preview Bar */
+  .proto-strip {
+    height: 30px; background: #0b0b0d; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
+    font-size: 11px; color: var(--muted); gap: 8px;
+  }
+  .proto-strip .group { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow-x: auto; }
+  .proto-pill {
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--text-faint);
+    border: 1px solid transparent; white-space: nowrap; transition: all 120ms;
+  }
+  .proto-pill:hover { color: var(--text); background: var(--elevated); }
+  .proto-pill.active { color: var(--text); background: var(--elevated); border-color: var(--border-strong); }
+
+  .app { display: flex; flex-direction: column; height: calc(100vh - 30px); position: relative; }
+
+  /* Top Bar */
+  .topbar {
+    height: 48px; min-height: 48px; background: var(--surface); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 12px;
+    position: relative; z-index: 30;
+  }
+  .topbar-left, .topbar-center, .topbar-right { display: flex; align-items: center; gap: 8px; }
+  .topbar-center { flex: 1; max-width: 440px; }
+
+  .brand-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); flex-shrink: 0; }
+  .project-btn {
+    display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+    border-radius: var(--r-md); font-weight: 600; font-size: 13.5px; color: var(--text);
+    border: 1px solid transparent; transition: background 120ms;
+  }
+  .project-btn:hover { background: var(--elevated); border-color: var(--border-subtle); }
+
+  .rec-pill {
+    display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px;
+    border-radius: 999px; background: var(--elevated); border: 1px solid var(--border-subtle);
+    font-size: 12px; color: var(--text-dim); transition: all 120ms;
+  }
+  .rec-pill:hover { background: var(--elevated-hover); border-color: var(--border-strong); }
+  .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--safe); }
+  .rec-pill.paused .rec-dot { background: var(--warn); }
+  .rec-pill.paused { border-color: rgba(212, 172, 90, 0.5); color: var(--warn); }
+  .rec-pill.alert .rec-dot { background: var(--danger); }
+  .rec-pill.alert { border-color: rgba(255, 77, 79, 0.55); color: var(--danger); }
+
+  .icon-btn {
+    height: 30px; min-width: 30px; padding: 0 8px; border-radius: var(--r-md);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 12.5px; color: var(--text-dim); border: 1px solid transparent;
+    transition: background 120ms, color 120ms; white-space: nowrap;
+  }
+  .icon-btn:hover { background: var(--elevated); color: var(--text); }
+  .icon-btn.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; padding: 0 12px; }
+  .icon-btn.primary:hover { background: var(--accent-hover); }
+  .icon-btn.secondary { background: var(--elevated); border-color: var(--border-subtle); color: var(--text); padding: 0 11px; }
+  .icon-btn.secondary:hover { background: var(--elevated-hover); border-color: var(--border-strong); }
+  .icon-btn.danger { background: rgba(255,77,79,0.14); border-color: rgba(255,77,79,0.4); color: var(--danger); padding: 0 11px; }
+  .icon-btn.danger:hover { background: rgba(255,77,79,0.22); }
+
+  .omnibar {
+    width: 100%; height: 32px; background: var(--bg); border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md); display: flex; align-items: center; padding: 0 10px; gap: 8px;
+  }
+  .omnibar:focus-within { border-color: var(--border); }
+  .omnibar input { flex: 1; background: none; border: none; outline: none; font-size: 12.5px; color: var(--text); }
+  .omnibar input::placeholder { color: var(--muted); }
+  .kbd {
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--muted);
+    background: var(--elevated); border: 1px solid var(--border-subtle);
+    padding: 1px 5px; border-radius: 4px; cursor: pointer;
+  }
+
+  .viewbar {
+    height: 40px; min-height: 40px; background: var(--bg); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 16px;
+  }
+  .view-tabs { display: flex; align-items: center; gap: 4px; height: 100%; }
+  .view-tab {
+    height: 100%; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px;
+    font-size: 13px; font-weight: 500; color: var(--text-faint); position: relative;
+  }
+  .view-tab:hover { color: var(--text); }
+  .view-tab.active { color: var(--text); font-weight: 600; }
+  .view-tab.active::after {
+    content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px;
+    background: var(--accent); border-radius: 2px 2px 0 0;
+  }
+  .view-tab .count { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+  .viewbar-right { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+
+  .alert-banner {
+    display: none; padding: 7px 16px; font-size: 12.5px; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .alert-banner.show { display: flex; }
+  .alert-banner.warn { background: rgba(212, 172, 90, 0.1); color: var(--warn); }
+  .alert-banner.danger { background: rgba(255, 77, 79, 0.12); color: var(--danger); }
+
+  .workspace { flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden; }
+  .main-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Filter Row */
+  .filter-row {
+    padding: 10px 18px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    background: var(--bg); flex-wrap: wrap;
+  }
+  .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12.5px;
+    color: var(--text-dim); background: var(--surface); border: 1px solid var(--border-subtle);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .chip:hover { background: var(--elevated); color: var(--text); }
+  .chip.active { background: var(--elevated-hover); border-color: var(--border); color: var(--text); font-weight: 500; }
+  .chip .n { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+  .chip.star.active { border-color: rgba(212, 172, 90, 0.65); color: var(--warn); }
+
+  .mode-seg {
+    display: inline-flex; background: var(--surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md); padding: 2px;
+  }
+  .mode-seg button { font-size: 11.5px; padding: 3px 9px; border-radius: 6px; color: var(--text-faint); }
+  .mode-seg button.active { background: var(--elevated-hover); color: var(--text); font-weight: 500; }
+
+  .feed-scroll { flex: 1; overflow-y: auto; padding: 14px 18px 80px; }
+  .feed-list { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+  .time-sep {
+    font-size: 11px; color: var(--muted); font-family: var(--font-mono);
+    padding: 8px 2px 2px; display: flex; align-items: center; gap: 10px;
+  }
+  .time-sep::after { content: ""; flex: 1; height: 1px; background: var(--border-subtle); }
+
+  .ev-card {
+    background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+    padding: 10px 13px; cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+  }
+  .ev-card:hover { background: #1e1e22; border-color: var(--border-strong); }
+  .ev-card.selected { border-color: var(--accent); background: #1f1c1e; }
+  .ev-card.out-scope { border-color: rgba(255, 77, 79, 0.55); }
+  .ev-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ev-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .ev-head-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .kind-tag {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+    padding: 1px 6px; border-radius: 4px; background: var(--elevated); color: var(--text-dim);
+    border: 1px solid var(--border-subtle); flex-shrink: 0;
+  }
+  .kind-tag.ai { color: var(--cyan); border-color: rgba(63, 199, 214, 0.35); background: rgba(63, 199, 214, 0.08); }
+  .ev-title { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev-meta { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); }
+
+  .badge {
+    font-size: 11px; padding: 1px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;
+    font-family: var(--font-mono); white-space: nowrap;
+  }
+  .badge.safe { color: var(--safe); background: rgba(94, 207, 156, 0.1); border: 1px solid rgba(94, 207, 156, 0.3); }
+  .badge.warn { color: var(--warn); background: rgba(212, 172, 90, 0.1); border: 1px solid rgba(212, 172, 90, 0.3); }
+  .badge.danger { color: var(--danger); background: rgba(255, 77, 79, 0.12); border: 1px solid rgba(255, 77, 79, 0.35); }
+  .badge.muted { color: var(--text-faint); background: var(--elevated); border: 1px solid var(--border-subtle); }
+
+  .ev-preview {
+    font-family: var(--font-mono); font-size: 12px; color: var(--text-faint);
+    background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+    padding: 6px 9px; white-space: pre-wrap; line-height: 1.45;
+  }
+  .pin-btn { width: 24px; height: 24px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .pin-btn:hover { background: var(--elevated-hover); color: var(--text); }
+  .pin-btn.pinned { color: var(--warn); }
+
+  .ai-block { display: flex; flex-direction: column; gap: 6px; padding-left: 10px; border-left: 2px solid var(--border-subtle); margin-top: 2px; }
+  .disclosure {
+    font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 7px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border-subtle); width: fit-content;
+  }
+  .disclosure:hover { color: var(--text-dim); border-color: var(--border-strong); }
+  .thinking-box {
+    display: none; font-size: 12px; color: var(--muted); background: #141417;
+    border: 1px dashed var(--border-subtle); border-radius: var(--r-sm); padding: 7px 10px;
+  }
+  .thinking-box.open { display: block; }
+  .ai-tool-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--r-sm);
+    padding: 5px 9px; font-family: var(--font-mono); font-size: 12px;
+  }
+  .ai-reply { font-size: 13px; color: var(--text-dim); }
+
+  .burst-row {
+    background: #161619; border: 1px dashed var(--border-subtle); border-radius: var(--r-md);
+    padding: 7px 13px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--muted); cursor: pointer;
+  }
+  .burst-row:hover { border-color: var(--border-strong); color: var(--text-dim); }
+  .burst-items { display: none; margin-top: 4px; padding-left: 12px; border-left: 1px solid var(--border-subtle); font-family: var(--font-mono); font-size: 11.5px; color: var(--text-faint); line-height: 1.7; }
+  .burst-items.open { display: block; }
+
+  .shot-row { display: flex; align-items: center; gap: 12px; }
+  .shot-thumb { width: 148px; height: 84px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: #0d0e11; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+
+  /* Day-0 */
+  .day0-wrap { max-width: 960px; margin: 24px auto; display: flex; flex-direction: column; gap: 16px; }
+  .day0-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .day0-card { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .diff-preview { font-family: var(--font-mono); font-size: 11px; background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); padding: 7px 9px; color: var(--safe); line-height: 1.5; }
+
+  /* Targets */
+  .targets-layout { flex: 1; display: flex; min-height: 0; }
+  .target-list { width: 280px; border-right: 1px solid var(--border-subtle); background: var(--surface); overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .target-item { padding: 9px 11px; border-radius: var(--r-md); border: 1px solid transparent; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+  .target-item:hover { background: var(--elevated); }
+  .target-item.active { background: var(--elevated); border-color: var(--border-strong); }
+  .target-detail { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .subtabs { height: 40px; border-bottom: 1px solid var(--border-subtle); padding: 0 18px; display: flex; align-items: center; gap: 14px; background: var(--bg); }
+  .subtab { font-size: 12.5px; color: var(--text-faint); height: 100%; display: inline-flex; align-items: center; border-bottom: 2px solid transparent; }
+  .subtab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+  .target-body { flex: 1; overflow-y: auto; padding: 16px 18px 80px; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .data-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); font-weight: 600; }
+  .data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); color: var(--text-dim); }
+  .data-table tr:hover td { background: var(--surface); cursor: pointer; }
+
+  /* Timeline */
+  .timeline-wrap { flex: 1; display: flex; flex-direction: column; padding: 16px 18px; gap: 12px; overflow: hidden; }
+  .tl-canvas { flex: 1; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md); display: flex; flex-direction: column; overflow: hidden; }
+  .tl-axis { height: 28px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; padding-left: 130px; font-family: var(--font-mono); font-size: 11px; color: var(--muted); justify-content: space-between; padding-right: 18px; }
+  .tl-band { flex: 1; display: flex; border-bottom: 1px solid var(--border-subtle); position: relative; min-height: 64px; }
+  .tl-band:last-child { border-bottom: none; }
+  .tl-label { width: 130px; min-width: 130px; border-right: 1px solid var(--border-subtle); padding: 10px 12px; font-size: 12px; font-weight: 600; color: var(--text-dim); display: flex; flex-direction: column; justify-content: center; }
+  .tl-label span { font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  .tl-track { flex: 1; position: relative; }
+  .tl-gap { position: absolute; top: 0; bottom: 0; left: 46%; width: 14%; background: repeating-linear-gradient(-45deg, rgba(212,172,90,0.08), rgba(212,172,90,0.08) 6px, transparent 6px, transparent 12px); border-left: 1px dashed rgba(212,172,90,0.4); border-right: 1px dashed rgba(212,172,90,0.4); display: flex; align-items: flex-start; justify-content: center; padding-top: 4px; font-size: 10px; color: var(--warn); font-family: var(--font-mono); }
+  .tl-node { position: absolute; top: 50%; transform: translateY(-50%); height: 22px; padding: 0 8px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; background: var(--elevated); border: 1px solid var(--border-strong); color: var(--text); }
+  .tl-node:hover { border-color: var(--accent); background: var(--elevated-hover); }
+  .tl-node.ai { border-color: rgba(63, 199, 214, 0.55); color: var(--cyan); }
+  .tl-node.safe { border-color: rgba(94, 207, 156, 0.55); color: var(--safe); }
+  .tl-minimap { height: 44px; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md); padding: 8px 14px; display: flex; align-items: center; gap: 14px; font-size: 11.5px; color: var(--muted); }
+  .minimap-bars { flex: 1; height: 20px; display: flex; align-items: flex-end; gap: 3px; }
+  .minimap-bars i { flex: 1; background: var(--border-strong); border-radius: 2px; display: block; }
+  .minimap-bars i.hi { background: var(--accent); }
+
+  /* Full-Screen Project Picker Page */
+  .picker-page {
+    position: absolute; inset: 0; background: var(--bg); z-index: 45; display: none;
+    flex-direction: column; overflow-y: auto; padding: 36px 24px;
+  }
+  .picker-page.open { display: flex; }
+  .picker-inner { width: 100%; max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+  .picker-head { display: flex; align-items: center; justify-content: space-between; }
+  .picker-grid { display: flex; flex-direction: column; gap: 8px; }
+  .proj-row {
+    background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+    padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .proj-row:hover { border-color: var(--border-strong); background: #1e1e22; }
+  .new-proj-box {
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    padding: 16px; display: none; flex-direction: column; gap: 12px;
+  }
+  .new-proj-box.open { display: flex; }
+
+  /* Right Inspector */
+  .inspector { width: 0; overflow: hidden; background: var(--surface); border-left: 0 solid var(--border-subtle); transition: width 160ms ease; display: flex; flex-direction: column; }
+  .inspector.open { width: 440px; border-left-width: 1px; }
+  .insp-head { padding: 12px 14px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .insp-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .insp-section h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 6px; }
+  .code-reader { background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--r-md); overflow: hidden; }
+  .code-reader-bar { padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .code-reader pre { padding: 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-dim); overflow-x: auto; line-height: 1.55; max-height: 240px; }
+  .insp-actions { padding: 10px 14px; border-top: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* Cast Replay Box */
+  .cast-player { background: #0c0d10; border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .cast-controls { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-faint); }
+  .cast-controls input[type="range"] { flex: 1; accent-color: var(--accent); }
+
+  /* Floating Pinned Basket */
+  .basket-pill {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--elevated); border: 1px solid var(--border); border-radius: 999px;
+    padding: 7px 14px; display: none; align-items: center; gap: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); z-index: 40; font-size: 12.5px;
+  }
+  .basket-pill.show { display: flex; }
+
+  /* Floating Overlay HUD Preview */
+  .hud-overlay {
+    position: fixed; bottom: 20px; right: 20px; background: rgba(26, 26, 29, 0.96);
+    border: 1px solid var(--border-strong); border-radius: 999px; padding: 6px 12px;
+    display: none; align-items: center; gap: 10px; font-size: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65); z-index: 55;
+  }
+  .hud-overlay.open { display: flex; }
+
+  /* Capture Popover */
+  .popover {
+    position: fixed; top: 84px; left: 170px; width: 340px; background: var(--surface);
+    border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); z-index: 50; display: none; padding: 14px;
+  }
+  .popover.open { display: block; }
+  .pop-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); font-size: 12.5px; }
+  .pop-row:last-child { border-bottom: none; }
+
+  /* Bottom Terminal Drawer */
+  .term-drawer { height: 0; overflow: hidden; background: #0d0d0f; border-top: 0 solid var(--border-strong); transition: height 160ms ease; display: flex; flex-direction: column; }
+  .term-drawer.open { height: 195px; border-top-width: 1px; }
+  .term-head { height: 30px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--text-faint); }
+  .term-body { flex: 1; padding: 10px 14px; font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); overflow-y: auto; }
+
+  /* Rich Modal Sheets (Export / Settings / Command Palette) */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 60; display: none; align-items: center; justify-content: center; }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 760px; max-width: 94vw; height: 560px; max-height: 86vh; background: var(--surface);
+    border: 1px solid var(--border-strong); border-radius: var(--r-lg);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal.compact { width: 560px; height: auto; max-height: 70vh; }
+  .modal-head { padding: 13px 18px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; }
+  .modal-split { flex: 1; display: flex; min-height: 0; }
+  .modal-nav { width: 185px; border-right: 1px solid var(--border-subtle); padding: 10px; display: flex; flex-direction: column; gap: 4px; background: #161619; }
+  .modal-nav button {
+    text-align: left; padding: 8px 10px; border-radius: var(--r-md); font-size: 12.5px; color: var(--text-faint);
+  }
+  .modal-nav button:hover { background: var(--elevated); color: var(--text); }
+  .modal-nav button.active { background: var(--elevated-hover); color: var(--text); font-weight: 600; }
+  .modal-content { flex: 1; padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+
+  .field-input {
+    width: 100%; height: 34px; background: var(--bg); border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm); padding: 0 10px; font-size: 13px; color: var(--text);
+  }
+  .field-input:focus { outline: none; border-color: var(--border); }
+
+  .setting-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; background: var(--bg); border: 1px solid var(--border-subtle); border-radius: var(--r-md);
+  }
+  .toggle {
+    width: 36px; height: 20px; border-radius: 999px; background: var(--elevated-hover);
+    border: 1px solid var(--border-strong); position: relative; flex-shrink: 0;
+  }
+  .toggle.on { background: rgba(94, 207, 156, 0.25); border-color: var(--safe); }
+  .toggle::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--text-dim); transition: left 120ms;
+  }
+  .toggle.on::after { left: 18px; background: var(--safe); }
+
+  /* Command Palette */
+  .cmd-item {
+    padding: 8px 12px; border-radius: var(--r-md); display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; color: var(--text-dim); cursor: pointer;
+  }
+  .cmd-item:hover { background: var(--elevated); color: var(--text); }
+
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; background: var(--elevated);
+    border: 1px solid rgba(94, 207, 156, 0.45); color: var(--safe);
+    padding: 8px 14px; border-radius: var(--r-md); font-size: 12.5px; display: none; z-index: 90;
+  }
+  .toast.show { display: block; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- Prototype All-Pages Switcher -->
+<div class="proto-strip">
+  <div class="group">
+    <strong style="color:var(--text-dim)">UI v2 全頁面原型</strong>
+    <span>· 狀態：</span>
+    <button class="proto-pill active" onclick="setScenario('normal', this)">正常作業中</button>
+    <button class="proto-pill" onclick="setScenario('day0', this)">空專案 Day-0</button>
+    <button class="proto-pill" onclick="setScenario('paused', this)">已暫停</button>
+    <button class="proto-pill" onclick="setScenario('scope', this)">Scope 越界</button>
+    <button class="proto-pill" onclick="setScenario('archived', this)">唯讀封存</button>
+    <button class="proto-pill" onclick="setScenario('gap', this)">來源中斷缺口</button>
+    <span style="margin-left:6px">· 快速開頁：</span>
+    <button class="proto-pill" onclick="togglePicker(true)">專案選擇器</button>
+    <button class="proto-pill" onclick="openExportSheet('markdown')">匯出頁</button>
+    <button class="proto-pill" onclick="openSettingsSheet('capture')">多終端機</button>
+    <button class="proto-pill" onclick="openSettingsSheet('plugins')">插件頁</button>
+    <button class="proto-pill" onclick="openMarkerModal()">標記 (m)</button>
+    <button class="proto-pill" onclick="toggleDropOverlay(true)">拖放附加</button>
+    <button class="proto-pill" onclick="openPalette()">⌘K</button>
+  </div>
+  <div class="group"><span><span class="kbd">m</span> 標記 · <span class="kbd">⌘K</span> 指令列 · <span class="kbd">Esc</span> 關閉</span></div>
+</div>
+
+<div class="app">
+  <!-- Unified Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="project-btn" onclick="togglePicker(true)" title="開啟專案選擇器">
+        <span class="brand-dot"></span>
+        <span>acme-corp-2026-q4</span>
+        <span style="font-size:11px;color:var(--muted)">▾</span>
+      </button>
+      <button id="recPill" class="rec-pill" onclick="togglePopover()">
+        <span class="rec-dot"></span>
+        <span id="recPillText">錄製中 · 3 核心</span>
+        <span style="color:var(--muted)">▾</span>
+      </button>
+      <button class="icon-btn" title="暫停 / 恢復錄製" onclick="togglePause()">⏸</button>
+    </div>
+
+    <div class="topbar-center">
+      <div class="omnibar">
+        <span style="color:var(--muted);font-size:12px">⌕</span>
+        <input id="searchInput" type="text" placeholder="搜尋指令、URL、目標或輸入 host:10.10.10.5..." oninput="renderFeed()" />
+        <span class="kbd" onclick="openPalette()">⌘K</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="icon-btn secondary" onclick="openMarkerModal()" title="快速標記 / 清理待辦 (m)">標記</button>
+      <button class="icon-btn secondary" onclick="toggleTermDrawer()">終端機</button>
+      <button class="icon-btn primary" onclick="openExportSheet('markdown')">匯出</button>
+      <button class="icon-btn" title="設定 (⌘,)" onclick="openSettingsSheet('project')">⚙</button>
+    </div>
+  </header>
+
+  <div id="alertBanner" class="alert-banner"></div>
+
+  <!-- 3 Primary Views -->
+  <nav class="viewbar">
+    <div class="view-tabs">
+      <button class="view-tab active" data-view="feed" onclick="switchView('feed')">Feed <span class="count">6</span></button>
+      <button class="view-tab" data-view="targets" onclick="switchView('targets')">Targets <span class="count">4</span></button>
+      <button class="view-tab" data-view="timeline" onclick="switchView('timeline')">Timeline</button>
+    </div>
+    <div class="viewbar-right mono">
+      <span>Scope v2: 10.10.10.0/24, *.acme.local</span>
+      <span>·</span>
+      <button style="color:var(--text-faint);font-size:12px" onclick="openSettingsSheet('machine')">快捷鍵 ?</button>
+    </div>
+  </nav>
+
+  <div class="workspace">
+    <div class="main-pane">
+      <!-- FEED -->
+      <section id="view-feed" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+        <div id="feedFilterRow" class="filter-row">
+          <div class="chips">
+            <button class="chip active" data-filter="all" onclick="setFilter('all')">全部 <span class="n">6</span></button>
+            <button class="chip" data-filter="shell" onclick="setFilter('shell')">指令 <span class="n">2</span></button>
+            <button class="chip" data-filter="browser" onclick="setFilter('browser')">瀏覽器 <span class="n">2</span></button>
+            <button class="chip" data-filter="ai" onclick="setFilter('ai')">AI <span class="n">2</span></button>
+            <button class="chip star" data-filter="pinned" onclick="setFilter('pinned')">★ 已釘選 <span id="pinChipCount" class="n">2</span></button>
+          </div>
+          <div class="mode-seg">
+            <button class="active" onclick="setReadMode('standard', this)">標準</button>
+            <button onclick="setReadMode('commands', this)">只看指令與輸出</button>
+            <button onclick="setReadMode('forensic', this)">完整取證</button>
+          </div>
+        </div>
+        <div class="feed-scroll"><div id="feedContainer" class="feed-list"></div></div>
+      </section>
+
+      <!-- TARGETS -->
+      <section id="view-targets" class="targets-layout hidden">
+        <aside class="target-list">
+          <div class="target-item active" onclick="selectTarget('10.10.10.5', this)">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong class="mono">10.10.10.5</strong><span class="badge safe">In Scope</span></div>
+            <div class="ev-meta">80, 443, 8080 · 14 events · 1 loot</div>
+          </div>
+          <div class="target-item" onclick="selectTarget('api.acme.local', this)">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong class="mono">api.acme.local</strong><span class="badge safe">In Scope</span></div>
+            <div class="ev-meta">HTTPS · 48 flows · 1 screenshot</div>
+          </div>
+          <div class="target-item" onclick="selectTarget('10.10.10.12', this)">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong class="mono">10.10.10.12</strong><span class="badge safe">In Scope</span></div>
+            <div class="ev-meta">445, 5985 · Active Tunnel (chisel)</div>
+          </div>
+          <div class="target-item" onclick="selectTarget('192.168.99.4', this)">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong class="mono">192.168.99.4</strong><span class="badge danger">Out of Scope</span></div>
+            <div class="ev-meta">1 flagged command</div>
+          </div>
+        </aside>
+        <div class="target-detail">
+          <div class="subtabs">
+            <button class="subtab active" onclick="setTargetSubtab('activity', this)">Activity</button>
+            <button class="subtab" onclick="setTargetSubtab('http', this)">HTTP (48)</button>
+            <button class="subtab" onclick="setTargetSubtab('facts', this)">Facts &amp; Loot</button>
+          </div>
+          <div id="targetBody" class="target-body"></div>
+        </div>
+      </section>
+
+      <!-- TIMELINE -->
+      <section id="view-timeline" class="timeline-wrap hidden">
+        <div class="tl-canvas">
+          <div class="tl-axis"><span>14:00</span><span>14:10</span><span>14:20</span><span>14:30</span><span>14:40</span><span>14:50</span></div>
+          <div class="tl-band">
+            <div class="tl-label">Commands &amp; AI<span>Shell · tmux · Agent</span></div>
+            <div class="tl-track">
+              <div class="tl-gap">PAUSED · 12m</div>
+              <div class="tl-node" style="left:6%" onclick="openInspector('ev1')">$ nmap -sV 10.10.10.5</div>
+              <div class="tl-node ai" style="left:24%" onclick="openInspector('ev2')">AI · curl /v2/users (Verified)</div>
+              <div class="tl-node ai" style="left:66%" onclick="openInspector('ev5')">AI · Subagent (Web Recon)</div>
+            </div>
+          </div>
+          <div class="tl-band">
+            <div class="tl-label">Traffic<span>Browser · Burp HTTP</span></div>
+            <div class="tl-track">
+              <div class="tl-gap"></div>
+              <div class="tl-node safe" style="left:26%" onclick="openInspector('ev3')">POST /api/v2/admin/export 200</div>
+              <div class="tl-node" style="left:72%" onclick="openInspector('ev3')">42 reqs · static.acme.local</div>
+            </div>
+          </div>
+          <div class="tl-band">
+            <div class="tl-label">Artifacts<span>Screenshots · Scans</span></div>
+            <div class="tl-track">
+              <div class="tl-gap"></div>
+              <div class="tl-node" style="left:33%" onclick="openInspector('ev4')">Screenshot · Admin Export</div>
+            </div>
+          </div>
+          <div class="tl-band">
+            <div class="tl-label">Signals &amp; Gaps<span>Scope · Loot · Pause</span></div>
+            <div class="tl-track">
+              <div class="tl-gap"></div>
+              <div class="tl-node" style="left:30%;border-color:rgba(212,172,90,0.5);color:var(--warn)" onclick="openInspector('ev3')">Loot · Bearer JWT (Redacted)</div>
+            </div>
+          </div>
+        </div>
+        <div class="tl-minimap">
+          <span>密度縮圖</span>
+          <div class="minimap-bars">
+            <i style="height:30%"></i><i style="height:60%"></i><i class="hi" style="height:95%"></i><i class="hi" style="height:80%"></i>
+            <i style="height:40%"></i><i style="height:15%"></i><i style="height:10%"></i><i style="height:10%"></i>
+            <i style="height:55%"></i><i class="hi" style="height:90%"></i><i style="height:70%"></i><i style="height:45%"></i>
+          </div>
+          <span class="mono">14:00 – 14:52 · 縮放 100%</span>
+        </div>
+      </section>
+
+      <!-- Bottom Terminal Drawer -->
+      <div id="termDrawer" class="term-drawer">
+        <div class="term-head">
+          <span class="mono">內建終端機（備用抽屜 · 自動錄製至 acme-corp-2026-q4）</span>
+          <button class="icon-btn" onclick="toggleTermDrawer()">×</button>
+        </div>
+        <div class="term-body">
+          <div><span style="color:var(--safe)">operator@kali</span>:<span style="color:var(--cyan)">~/engagements/acme</span>$ nmap -sV -p 80,443,8080 10.10.10.5</div>
+          <div style="color:var(--muted)">8080/tcp open  http     Apache Tomcat 9.0.82</div>
+          <div><span style="color:var(--safe)">operator@kali</span>:<span style="color:var(--cyan)">~/engagements/acme</span>$ <span style="opacity:0.6">▊</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Universal Right Inspector -->
+    <aside id="inspector" class="inspector">
+      <div class="insp-head">
+        <div style="min-width:0">
+          <div id="inspKind" class="ev-meta"></div>
+          <strong id="inspTitle" style="font-size:13.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></strong>
+        </div>
+        <button class="icon-btn" onclick="closeInspector()" title="關閉 (Esc)">×</button>
+      </div>
+      <div id="inspBody" class="insp-body"></div>
+      <div class="insp-actions">
+        <button id="inspPinBtn" class="icon-btn secondary" onclick="togglePinSelected()">★ 釘選證據</button>
+        <button class="icon-btn primary" onclick="showToast('已複製去敏 Markdown 證據片段')">複製 Markdown</button>
+        <button class="icon-btn secondary" onclick="showToast('已複製 Raw HTTP (.req)')">複製 .req</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- FULL-SCREEN PAGE: PROJECT PICKER -->
+  <div id="pickerPage" class="picker-page">
+    <div class="picker-inner">
+      <div class="picker-head">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="brand-dot" style="width:10px;height:10px"></span>
+          <div>
+            <h2 style="font-size:18px;font-weight:600">RedLog 專案</h2>
+            <div class="ev-meta">本機儲存：~/RedLog/projects · 可用空間 42.8 GiB</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="icon-btn secondary" onclick="showToast('已匯入外部紀錄包（雜湊鏈驗證通過），以唯讀模式開啟檢視');togglePicker(false);setScenario('archived')">匯入紀錄包檢視</button>
+          <button class="icon-btn secondary" onclick="showToast('選擇備份檔 (.tar.gz) 驗證雜湊並還原至新資料夾')">從備份還原</button>
+          <button class="icon-btn primary" onclick="document.getElementById('newProjBox').classList.toggle('open')">+ 新建專案</button>
+          <button class="icon-btn" onclick="togglePicker(false)">返回目前專案</button>
+        </div>
+      </div>
+
+      <!-- Minimal New Project Drawer -->
+      <div id="newProjBox" class="new-proj-box">
+        <strong style="font-size:13.5px">極簡建立新專案（15 秒開始錄製）</strong>
+        <input class="field-input" placeholder="專案名稱（例如：finbank-web-2026-q4）" />
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="icon-btn secondary" onclick="showToast('已載入 Burp / Caido Scope JSON（12 條精確規則）')">匯入 Burp / Caido Scope JSON</button>
+          <button class="icon-btn secondary" onclick="showToast('已繼承上一專案的 Scope 與擷取設定')">繼承上一專案設定</button>
+          <button class="icon-btn primary" style="margin-left:auto" onclick="document.getElementById('newProjBox').classList.remove('open');togglePicker(false);setScenario('day0')">建立並進入 Day-0</button>
+        </div>
+      </div>
+
+      <input class="field-input" placeholder="搜尋專案名稱或目標網域..." />
+
+      <div class="picker-grid">
+        <div class="proj-row" style="border-color:var(--accent)">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong>acme-corp-2026-q4</strong>
+              <span class="badge safe">進行中</span>
+              <span class="ev-meta">10.10.10.0/24, *.acme.local</span>
+            </div>
+            <div class="ev-meta" style="margin-top:3px">1,248 events · 38 MB · 最後活動 2 分鐘前 · DB 完整性通過</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="icon-btn primary" onclick="togglePicker(false)">開啟</button>
+            <button class="icon-btn secondary" onclick="showToast('已建立完整專案備份（含 DB、附件與雜湊清單）')">備份</button>
+          </div>
+        </div>
+
+        <div class="proj-row">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong>partner-review-bundle-q4</strong>
+              <span class="badge safe">匯入檢視 · 鏈驗證通過</span>
+              <span class="badge muted">唯讀</span>
+            </div>
+            <div class="ev-meta" style="margin-top:3px">由他人匯出之 Bundle v5 · 3,120 events · 簽章指紋 ed25519:9a4f...</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="icon-btn secondary" onclick="togglePicker(false);setScenario('archived')">唯讀檢視</button>
+            <button class="icon-btn danger" onclick="showToast('已移除此匯入檢視副本')">移除</button>
+          </div>
+        </div>
+
+        <div class="proj-row">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong>bank-internal-2026-q3</strong>
+              <span class="badge muted">已封存 · 唯讀</span>
+              <span class="ev-meta">172.16.0.0/16</span>
+            </div>
+            <div class="ev-meta" style="margin-top:3px">19,420 events · 412 MB · 2026-09-28 封存（禁止寫入與清理）</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="icon-btn secondary" onclick="togglePicker(false);showToast('已以唯讀模式開啟封存專案')">唯讀檢視</button>
+            <button class="icon-btn secondary" onclick="showToast('已解除封存')">解除封存</button>
+          </div>
+        </div>
+
+        <div class="proj-row">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong>saas-api-audit-2026</strong>
+              <span class="ev-meta">api.example-saas.com</span>
+            </div>
+            <div class="ev-meta" style="margin-top:3px">4,102 events · 86 MB · 最後活動 12 天前</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="icon-btn secondary" onclick="togglePicker(false)">開啟</button>
+            <button class="icon-btn secondary" onclick="showToast('已封存為唯讀專案')">封存</button>
+            <button class="icon-btn danger" onclick="showToast('刪除確認：需輸入資料夾 ID 以防誤刪')">刪除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Floating Pinned Basket -->
+<div id="basketPill" class="basket-pill">
+  <span style="color:var(--warn)">★</span>
+  <span>已釘選 <strong id="basketCount" class="mono">2</strong> 筆證據</span>
+  <button class="icon-btn primary" style="height:26px;font-size:12px" onclick="openExportSheet('markdown')">預覽並複製 Markdown</button>
+</div>
+
+<!-- Drag & Drop Attach Evidence Overlay (#189) -->
+<div id="dropOverlay" class="modal-backdrop" onclick="toggleDropOverlay(false)">
+  <div style="width:460px;background:var(--surface);border:2px dashed var(--accent);border-radius:var(--r-lg);padding:28px 24px;text-align:center;display:flex;flex-direction:column;gap:10px" onclick="event.stopPropagation()">
+    <strong style="font-size:16px">放開以附加證據至 acme-corp-2026-q4</strong>
+    <div style="font-size:12.5px;color:var(--text-faint)">支援 Nmap XML、ffuf JSON、nuclei JSONL、截圖或任意證據原檔（自動計算 SHA-256 並上鏈）</div>
+    <div class="ev-preview" style="text-align:left">待附加檔案（2 筆）：\n1. nmap-10.10.10.5.xml (48.2 KB · sha256:9a4f1c...)\n2. burp-idor-proof.png (214 KB · sha256:e3b0c4...)</div>
+    <div style="display:flex;gap:8px;justify-content:center;margin-top:6px">
+      <button class="icon-btn secondary" onclick="toggleDropOverlay(false)">取消</button>
+      <button class="icon-btn primary" onclick="toggleDropOverlay(false);showToast('已附加 2 個原檔並解析 Nmap 純事實列')">確認附加</button>
+    </div>
+  </div>
+</div>
+
+<!-- Capture Popover -->
+<div id="capturePopover" class="popover" style="width:370px">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+    <strong style="font-size:13px">三大核心擷取狀態</strong>
+    <span class="badge safe">一切正常</span>
+  </div>
+  <div class="pop-row" style="flex-direction:column;align-items:stretch;gap:6px">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>1. 指令（多終端機即時連線 · 3）</strong>
+      <span class="badge safe">Running</span>
+    </div>
+    <div class="ev-preview" style="font-size:11px;line-height:1.6">● iTerm2 · zsh · tmux:%2 (本機 · &lt;5ms)<br>● Exegol · bash · container:acme (容器共享)<br>● kali-jump · zsh · ssh -R 6660 (遠端跳板)</div>
+  </div>
+  <div class="pop-row"><div><strong>2. 瀏覽器（HTTP &amp; 截圖）</strong><div class="ev-meta">Burp Upstream :8080 → RedLog</div></div><span class="badge safe">Running</span></div>
+  <div class="pop-row"><div><strong>3. AI Agent</strong><div class="ev-meta">Claude Code (cwd 白名單)</div></div><span class="badge safe">Tail + CauseID</span></div>
+  <div style="margin-top:10px;display:flex;gap:6px">
+    <button class="icon-btn secondary" style="flex:1;font-size:12px" onclick="togglePopover();openSettingsSheet('capture')">+ 接入其他終端機</button>
+    <button class="icon-btn secondary" style="flex:1;font-size:12px" onclick="togglePopover();toggleTermDrawer()">內建終端機</button>
+  </div>
+</div>
+
+<!-- Rich Modal Sheet (Export / Settings / Command Palette) -->
+<div id="modalBackdrop" class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+  <div id="modalBox" class="modal"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const EVENTS = [
+  {
+    id: 'ev1', type: 'shell', ts: '14:12:08', target: '10.10.10.5', pinned: true, hasCast: true,
+    title: '$ nmap -sV -p 80,443,8080 10.10.10.5',
+    badge: { text: 'exit 0 · 2.4s · tmux:%2', cls: 'safe' },
+    preview: '80/tcp   open  http    nginx 1.24.0\n8080/tcp open  http    Apache Tomcat 9.0.82',
+    full: 'Starting Nmap 7.95 at 2026-12-25 14:12 CST\nNmap scan report for 10.10.10.5\nPORT     STATE SERVICE VERSION\n80/tcp   open  http    nginx 1.24.0\n443/tcp  open  ssl/http nginx 1.24.0\n8080/tcp open  http    Apache Tomcat 9.0.82',
+    linked: ['ev2']
+  },
+  {
+    id: 'ev2', type: 'ai', ts: '14:14:22', target: 'api.acme.local', pinned: false,
+    title: 'Claude Code · 檢查 /api/v2/admin/export 是否存在未授權存取',
+    thinking: '先根據剛才的掃描結果確認 api.acme.local 的管理端點，使用測試帳號 token 呼叫 /api/v2/admin/export 觀察回應狀態碼與欄位。',
+    toolCmd: '$ curl -i -H "Authorization: Bearer [REDACTED]" https://api.acme.local/v2/admin/export',
+    sourceState: 'verified',
+    reply: '端點回傳 200 OK 且包含未過濾之使用者清單（14.2 KB），已關聯至 HTTP Flow #ev3。',
+    full: 'Prompt: 檢查 /api/v2/admin/export 是否存在未授權存取\nTool: Bash (REDLOG_CAUSE_ID=tu_9f2a1c)\nCorrelated Shell Exit: 0\nCorrelated HTTP: POST https://api.acme.local/v2/admin/export -> 200 OK (14.2 KB)',
+    linked: ['ev3']
+  },
+  {
+    id: 'ev3', type: 'browser', ts: '14:14:24', target: 'api.acme.local', pinned: true,
+    title: 'POST https://api.acme.local/v2/admin/export',
+    badge: { text: '200 OK · 14.2 KB · Burp Upstream', cls: 'safe' },
+    preview: 'Authorization: Bearer [REDACTED_JWT]  ·  {"exported": 312, "role": "guest"}',
+    full: 'POST /v2/admin/export HTTP/2\nHost: api.acme.local\nAuthorization: Bearer [REDACTED_JWT]\nContent-Type: application/json\n\n{"format":"csv","includeAll":true}\n\n--- RESPONSE ---\nHTTP/2 200 OK\n{"status":"ok","exported":312,"callerRole":"guest"}',
+    linked: ['ev2', 'ev4']
+  },
+  {
+    id: 'ev4', type: 'browser', isShot: true, ts: '14:15:02', target: 'api.acme.local', pinned: false,
+    title: '剪貼簿截圖 · Admin Export 回傳 312 筆資料畫面',
+    badge: { text: 'PNG · 1440×900 · Chained', cls: 'muted' },
+    preview: '自動關聯前後 38 秒內之 POST /v2/admin/export',
+    full: '檔案：screenshots/20261225-141502-a8c1.png\nSHA-256：e3b0c44298fc1c149afbf4c8996fb924...\n來源：剪貼簿貼圖（Ctrl/Cmd+V）',
+    linked: ['ev3']
+  },
+  {
+    id: 'ev5', type: 'ai', ts: '14:36:10', target: '10.10.10.5', pinned: false,
+    title: 'Claude Code · 派發 Subagent 整理 Tomcat 8080 端點清單',
+    thinking: '建立獨立 Subagent 讀取剛才附加的 ffuf JSON 檔，只彙整狀態碼 200/302/403 的路徑。',
+    toolCmd: 'Subagent(Web Recon) · Read scans/ffuf-8080.json (3 tool calls)',
+    sourceState: 'reported',
+    reply: '共整理出 3 個有效路徑：/manager/html (401)、/docs/ (200)、/host-manager/ (403)。',
+    full: 'Subagent Session: sub_4b81 (parent: tu_c81a)\n狀態：AI Reported Only（無獨立 Shell/HTTP 事件）',
+    linked: []
+  },
+  {
+    id: 'ev6', type: 'shell', ts: '14:41:05', target: '192.168.99.4', pinned: false, outScope: true,
+    title: '$ ping -c 1 192.168.99.4',
+    badge: { text: 'Out of Scope · exit 0', cls: 'danger' },
+    preview: '警告：192.168.99.4 不在專案授權範圍（10.10.10.0/24）內',
+    full: 'Command: ping -c 1 192.168.99.4\nScope Verdict: OUT_OF_SCOPE (active scope v2)',
+    linked: []
+  }
+];
+
+let state = { scenario: 'normal', view: 'feed', filter: 'all', readMode: 'standard', selectedId: null, target: '10.10.10.5', targetSubtab: 'activity', paused: false, sidecarOptIn: false, expScopeOnly: true, expDropPersonal: true, expDropExcluded: true, scopeRules: ['10.10.10.0/24', '10.10.20.10-10.10.20.50', '*.acme.local', '10.10.10.5:8080'], scopeExclude: ['10.10.10.1 (gateway)', 'mail.google.com (私人)'] };
+
+function setScenario(sc, el) {
+  state.scenario = sc; state.paused = sc === 'paused';
+  togglePicker(false);
+  document.querySelectorAll('.proto-strip .proto-pill').forEach(b => b.classList.remove('active'));
+  if (el) el.classList.add('active');
+  const pill = document.getElementById('recPill');
+  const pillText = document.getElementById('recPillText');
+  const banner = document.getElementById('alertBanner');
+  pill.className = 'rec-pill'; banner.className = 'alert-banner';
+  if (sc === 'paused') {
+    pill.classList.add('paused'); pillText.textContent = '已暫停 · 不寫入新事件';
+    banner.className = 'alert-banner show warn';
+    banner.innerHTML = '<span>錄製已暫停（14:20 起）— 暫停期間不寫入任何事件，恢復後不回填。</span><button class="icon-btn secondary" style="height:24px" onclick="setScenario(\'normal\')">恢復錄製</button>';
+  } else if (sc === 'scope') {
+    pill.classList.add('alert'); pillText.textContent = '錄製中 · 1 筆越界警示';
+    banner.className = 'alert-banner show danger';
+    banner.innerHTML = '<span>偵測到目標 192.168.99.4 超出授權 Scope（10.10.10.0/24）</span><button class="icon-btn secondary" style="height:24px" onclick="openInspector(\'ev6\')">檢視該事件</button>';
+  } else if (sc === 'archived') {
+    pill.classList.add('paused'); pillText.textContent = '已封存 · 唯讀模式';
+    banner.className = 'alert-banner show warn';
+    banner.innerHTML = '<span>此專案已封存（唯讀）— 禁止任何新錄製、設定變更或自動清理，保留完整證據供查閱與匯出。</span><button class="icon-btn secondary" style="height:24px" onclick="setScenario(\'normal\')">切回進行中</button>';
+  } else if (sc === 'gap') {
+    pill.classList.add('alert'); pillText.textContent = '來源中斷 · HTTP 缺口';
+    banner.className = 'alert-banner show danger';
+    banner.innerHTML = '<span>偵測到擷取缺口（#4）：Burp Upstream (:8080) 於 14:38 中斷連線，缺口已誠實記錄於時間軸。</span><button class="icon-btn secondary" style="height:24px" onclick="showToast(\'已重新檢測並恢復連線，歷史缺口保留不抹除\');setScenario(\'normal\')">重新連線檢測</button>';
+  } else {
+    pillText.textContent = sc === 'day0' ? '尚未接入來源' : '錄製中 · 3 核心';
+  }
+  renderFeed();
+}
+function togglePause() { setScenario(state.paused ? 'normal' : 'paused'); }
+function togglePicker(show) { document.getElementById('pickerPage').classList.toggle('open', show); }
+function toggleDropOverlay(show) { document.getElementById('dropOverlay').classList.toggle('open', show); }
+function togglePopover() { document.getElementById('capturePopover').classList.toggle('open'); }
+function toggleTermDrawer() { document.getElementById('termDrawer').classList.toggle('open'); }
+
+function switchView(v) {
+  state.view = v;
+  document.querySelectorAll('.view-tab').forEach(t => t.classList.toggle('active', t.dataset.view === v));
+  ['feed', 'targets', 'timeline'].forEach(id => document.getElementById('view-' + id).classList.toggle('hidden', id !== v));
+  if (v === 'targets') renderTargetBody();
+}
+function setFilter(f) {
+  state.filter = f;
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.filter === f));
+  renderFeed();
+}
+function setReadMode(m, el) {
+  state.readMode = m;
+  document.querySelectorAll('.mode-seg button').forEach(b => b.classList.remove('active'));
+  el.classList.add('active');
+  renderFeed();
+}
+
+function renderFeed() {
+  const container = document.getElementById('feedContainer');
+  const filterRow = document.getElementById('feedFilterRow');
+  if (state.scenario === 'day0') {
+    filterRow.classList.add('hidden');
+    container.innerHTML = `
+      <div class="day0-wrap">
+        <div><h2 style="font-size:17px;margin-bottom:4px">準備開始錄製 acme-corp-2026-q4</h2><p style="font-size:13px;color:var(--text-faint)">環境雷達已自動偵測本機工具。點選想接入的核心來源，收到第一筆事件後此畫面會自動轉成即時 Feed。</p></div>
+        <div class="day0-grid">
+          <div class="day0-card"><div style="display:flex;justify-content:space-between"><h3>1. 指令（多終端機）</h3><span class="badge safe">zsh · tmux</span></div><p style="font-size:12.5px;color:var(--text-faint);flex:1">支援 iTerm2 / Ghostty / Warp / Terminal / Windows Terminal，以及 bash / fish / PowerShell / WSL / Docker / SSH 跳板機（&lt;10ms）。</p><div style="display:flex;gap:4px;flex-wrap:wrap"><span class="badge safe">zsh ✓</span><span class="badge muted">bash</span><span class="badge muted">fish</span><span class="badge muted">PS7/WSL</span><span class="badge muted">Docker/SSH</span></div><div class="diff-preview">+ source ~/.redlog/hook.zsh<br>+ tmux status-right 錄製燈</div><button class="icon-btn primary" onclick="showToast('已套用並複製單行 Nonce 驗證指令');setScenario('normal')">一鍵接入並驗證</button></div>
+          <div class="day0-card"><div style="display:flex;justify-content:space-between"><h3>2. 瀏覽器（HTTP）</h3><span class="badge warn">Burp :8080</span></div><p style="font-size:12.5px;color:var(--text-faint);flex:1">偵測到 8080 正在執行 Burp/Caido，推薦串接 Upstream 並匯入 Scope。</p><div class="diff-preview">Burp (:8080) → RedLog (:8081)<br>或啟動隔離瀏覽器</div><button class="icon-btn secondary" onclick="showToast('已匯入 Scope 並完成鏈路檢查');setScenario('normal')">匯入 Scope 並串接</button></div>
+          <div class="day0-card"><div style="display:flex;justify-content:space-between"><h3>3. AI Agent（選配）</h3><span class="badge muted">Claude Code</span></div><p style="font-size:12.5px;color:var(--text-faint);flex:1">預設關閉保護隱私。啟用後僅錄此專案白名單目錄對話，0 額外 Token。</p><div class="diff-preview">cwd：~/engagements/acme<br>原始側錄：預設不出機</div><button class="icon-btn secondary" onclick="showToast('已啟用 Claude Code 專案白名單監聽');setScenario('normal')">為此專案啟用</button></div>
+        </div>
+      </div>`;
+    return;
+  }
+  filterRow.classList.remove('hidden');
+  const q = (document.getElementById('searchInput').value || '').toLowerCase();
+  const list = EVENTS.filter(ev => {
+    if (state.filter === 'pinned' && !ev.pinned) return false;
+    if (state.filter !== 'all' && state.filter !== 'pinned' && ev.type !== state.filter) return false;
+    if (q && !(ev.title.toLowerCase().includes(q) || ev.target.toLowerCase().includes(q) || (ev.preview || '').toLowerCase().includes(q))) return false;
+    return true;
+  });
+  let html = '<div class="time-sep">今天 · 14:12 – 14:41</div>';
+  list.forEach((ev, idx) => {
+    if (idx === 3 && state.filter === 'all' && !q) {
+      html += `<div class="burst-row" onclick="this.nextElementSibling.classList.toggle('open')"><span>瀏覽器靜態資源已自動折疊 · <strong class="mono" style="color:var(--text-dim)">static.acme.local (42 requests)</strong></span><span>展開 ▾</span></div><div class="burst-items">GET /assets/app.8f2a.js → 200 (184 KB)<br>GET /assets/vendor.1c9d.css → 200 (42 KB)<br>... 其餘 40 筆靜態資源（背景噪音預設靜音）</div>`;
+    }
+    const sel = state.selectedId === ev.id ? ' selected' : '';
+    const oos = ev.outScope ? ' out-scope' : '';
+    const kindLabel = ev.type === 'shell' ? '指令' : ev.type === 'ai' ? 'AI' : ev.isShot ? '截圖' : '瀏覽器';
+    let body = '';
+    if (ev.type === 'ai') {
+      const thinkOpen = state.readMode === 'forensic' ? ' open' : '';
+      const srcBadge = ev.sourceState === 'verified' ? '<span class="badge safe">Verified</span>' : '<span class="badge warn">AI Reported Only</span>';
+      body = `<div class="ai-block">${state.readMode !== 'commands' ? `<button class="disclosure" onclick="event.stopPropagation();this.nextElementSibling.classList.toggle('open')">Thinking · 預設折疊 ▾</button><div class="thinking-box${thinkOpen}">${ev.thinking}</div>` : ''}<div class="ai-tool-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ev.toolCmd}</span>${srcBadge}</div>${state.readMode !== 'commands' ? `<div class="ai-reply">${ev.reply}</div>` : ''}</div>`;
+    } else if (ev.isShot) {
+      body = `<div class="shot-row"><div class="shot-thumb"><svg width="136" height="72" viewBox="0 0 136 72"><rect width="136" height="72" rx="3" fill="#14161a"/><rect x="8" y="8" width="120" height="10" rx="2" fill="#212126"/><rect x="8" y="24" width="76" height="6" rx="2" fill="#5ecf9c" opacity="0.6"/><rect x="8" y="35" width="110" height="5" rx="2" fill="#4a4a53"/><rect x="8" y="45" width="96" height="5" rx="2" fill="#4a4a53"/><rect x="8" y="55" width="60" height="5" rx="2" fill="#d75f63" opacity="0.7"/></svg></div><div style="font-size:12px;color:var(--text-faint)">${ev.preview}</div></div>`;
+    } else {
+      body = `<div class="ev-preview">${ev.preview}</div>`;
+    }
+    html += `<article class="ev-card${sel}${oos}" onclick="openInspector('${ev.id}')"><div class="ev-head"><div class="ev-head-left"><span class="kind-tag ${ev.type==='ai'?'ai':''}">${kindLabel}</span><span class="ev-title ${ev.type!=='ai'?'mono':''}">${ev.title}</span></div><div class="ev-head-right">${ev.badge?`<span class="badge ${ev.badge.cls}">${ev.badge.text}</span>`:''}<span class="ev-meta">${ev.ts}</span><button class="pin-btn ${ev.pinned?'pinned':''}" onclick="event.stopPropagation();togglePin('${ev.id}')">${ev.pinned?'★':'☆'}</button></div></div>${body}</article>`;
+  });
+  container.innerHTML = html;
+  updateBasket();
+}
+
+function openInspector(id) {
+  const ev = EVENTS.find(e => e.id === id); if (!ev) return;
+  state.selectedId = id;
+  document.getElementById('inspector').classList.add('open');
+  document.getElementById('inspKind').textContent = `${ev.type.toUpperCase()} · ${ev.ts} · ${ev.target}`;
+  document.getElementById('inspTitle').textContent = ev.title;
+  document.getElementById('inspPinBtn').textContent = ev.pinned ? '★ 已釘選' : '☆ 釘選證據';
+  const linkedHtml = ev.linked.length ? ev.linked.map(lid => { const t = EVENTS.find(x => x.id === lid); return `<button class="disclosure" style="width:100%;justify-content:space-between" onclick="openInspector('${lid}')"><span>↗ ${t.title}</span><span class="mono">${t.ts}</span></button>`; }).join('') : '<span style="font-size:12px;color:var(--muted)">無關聯事件</span>';
+  const castHtml = ev.hasCast ? `<div class="insp-section"><h4>終端機錄影回放（.cast）</h4><div class="cast-player"><div class="mono" style="font-size:11.5px;color:var(--safe)">$ nmap -sV -p 80,443,8080 10.10.10.5<br><span style="color:var(--text-dim)">8080/tcp open http Apache Tomcat 9.0.82</span></div><div class="cast-controls"><button class="icon-btn secondary" style="height:24px" onclick="showToast('播放終端機錄影')">▶</button><input type="range" value="65" /><span class="mono">00:01.6 / 00:02.4 · 1x</span></div></div></div>` : '';
+  const aiDetailHtml = ev.type === 'ai' ? `
+    <div class="insp-section">
+      <h4>1. 使用者輸入（User Prompt）</h4>
+      <div class="ev-preview" style="color:var(--text)">${ev.title.replace(/^Claude Code · /, '')}</div>
+    </div>
+    <div class="insp-section">
+      <h4>2. 思考過程（Thinking · 可折疊）</h4>
+      <div class="ev-preview" style="border-style:dashed">${ev.thinking}</div>
+    </div>
+    <div class="insp-section">
+      <h4>3. 工具輸入與輸出（Tool Call &amp; Result）</h4>
+      <div class="code-reader"><div class="code-reader-bar"><span>${ev.sourceState==='verified'?'Verified · REDLOG_CAUSE_ID 關聯':'AI Reported Only'}</span><span class="mono">EventContentReader</span></div><pre>${ev.toolCmd}\n\n${ev.full}</pre></div>
+    </div>
+    <div class="insp-section">
+      <h4>4. AI 輸出回覆（Assistant Response）</h4>
+      <div class="ev-preview" style="color:var(--text-dim)">${ev.reply}</div>
+    </div>` : `
+    <div class="insp-section"><h4>完整內容（EventContentReader · 有界讀取）</h4><div class="code-reader"><div class="code-reader-bar"><span>行號 · 搜尋 · ANSI 原色</span><span class="mono">${ev.full.length} bytes</span></div><pre>${ev.full}</pre></div></div>`;
+  document.getElementById('inspBody').innerHTML = `
+    ${aiDetailHtml}
+    ${castHtml}
+    <div class="insp-section"><h4>因果與關聯證據</h4><div style="display:flex;flex-direction:column;gap:6px">${linkedHtml}</div></div>
+    <div class="insp-section">
+      <h4>交付與遮蔽控制（不改寫原始鏈上證據）</h4>
+      <div class="setting-row" style="padding:8px 10px">
+        <div><strong style="font-size:12.5px">標記不納入交付（system:delivery_mark）</strong><div class="ev-meta">保留於本機查證，匯出報告與 Bundle 時自動排除</div></div>
+        <button class="toggle ${ev.excluded?'on':''}" onclick="EVENTS.find(x=>x.id==='${ev.id}').excluded=!EVENTS.find(x=>x.id==='${ev.id}').excluded;this.classList.toggle('on');showToast('已更新交付標記（原件未改動）')"></button>
+      </div>
+    </div>
+    <div class="insp-section"><h4>操作員私有註記（不覆寫原件）</h4><input class="field-input" placeholder="輸入給寫報告看的備註..." /></div>`;
+  renderFeed();
+}
+function closeInspector() { state.selectedId = null; document.getElementById('inspector').classList.remove('open'); renderFeed(); }
+function togglePin(id) { const ev = EVENTS.find(e => e.id === id); if (!ev) return; ev.pinned = !ev.pinned; if (state.selectedId === id) document.getElementById('inspPinBtn').textContent = ev.pinned ? '★ 已釘選' : '☆ 釘選證據'; renderFeed(); }
+function togglePinSelected() { if (state.selectedId) togglePin(state.selectedId); }
+function updateBasket() { const c = EVENTS.filter(e => e.pinned).length; document.getElementById('pinChipCount').textContent = c; document.getElementById('basketCount').textContent = c; document.getElementById('basketPill').classList.toggle('show', c > 0 && state.scenario !== 'day0'); }
+
+function selectTarget(t, el) { state.target = t; document.querySelectorAll('.target-item').forEach(i => i.classList.remove('active')); el.classList.add('active'); renderTargetBody(); }
+function setTargetSubtab(tab, el) { state.targetSubtab = tab; document.querySelectorAll('.subtab').forEach(s => s.classList.remove('active')); el.classList.add('active'); renderTargetBody(); }
+function renderTargetBody() {
+  const el = document.getElementById('targetBody');
+  if (state.targetSubtab === 'http') {
+    el.innerHTML = `<table class="data-table"><thead><tr><th>時間</th><th>Method</th><th>Path</th><th>Status</th><th>大小</th><th>來源</th></tr></thead><tbody><tr onclick="openInspector('ev3')"><td class="mono">14:14:24</td><td class="mono">POST</td><td class="mono">/v2/admin/export</td><td><span class="badge safe">200</span></td><td class="mono">14.2 KB</td><td>Burp Upstream</td></tr><tr onclick="openInspector('ev3')"><td class="mono">14:13:50</td><td class="mono">GET</td><td class="mono">/v2/me</td><td><span class="badge safe">200</span></td><td class="mono">812 B</td><td>Burp Upstream</td></tr></tbody></table>`;
+  } else if (state.targetSubtab === 'facts') {
+    el.innerHTML = `<h4 style="font-size:12px;color:var(--muted);margin-bottom:8px">Nmap / ffuf 純事實摘要</h4><table class="data-table"><thead><tr><th>Port / Path</th><th>狀態</th><th>服務 / 版本</th><th>來源檔案</th></tr></thead><tbody><tr><td class="mono">80/tcp</td><td>open</td><td>nginx 1.24.0</td><td class="mono">nmap-10.10.10.5.xml</td></tr><tr><td class="mono">8080/tcp</td><td>open</td><td>Apache Tomcat 9.0.82</td><td class="mono">nmap-10.10.10.5.xml</td></tr></tbody></table>`;
+  } else if (state.targetSubtab === 'deconflict') {
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><div style="font-size:12.5px;color:var(--text-faint)">藍隊對帳區間：<strong class="mono" style="color:var(--text)">14:00 – 15:00 UTC+8</strong></div><div style="display:flex;gap:8px"><button class="icon-btn secondary" onclick="showToast('已匯出 CSV')">匯出 CSV</button><button class="icon-btn primary" onclick="showToast('已匯出 Ghostwriter JSON')">Ghostwriter JSON</button></div></div><table class="data-table"><thead><tr><th>UTC 時間</th><th>目標</th><th>來源 IP</th><th>類型</th><th>執行內容（去敏）</th></tr></thead><tbody><tr><td class="mono">06:12:08Z</td><td class="mono">${state.target}</td><td class="mono">10.8.0.14</td><td>Shell</td><td class="mono">nmap -sV -p 80,443,8080 10.10.10.5</td></tr><tr><td class="mono">06:14:24Z</td><td class="mono">api.acme.local</td><td class="mono">10.8.0.14</td><td>HTTP (AI)</td><td class="mono">POST /v2/admin/export → 200</td></tr></tbody></table>`;
+  } else {
+    el.innerHTML = `<div class="ev-card" onclick="openInspector('ev1')"><div class="ev-head"><span class="mono">$ nmap -sV -p 80,443,8080 10.10.10.5</span><span class="badge safe">exit 0</span></div></div><div style="height:8px"></div><div class="ev-card" onclick="openInspector('ev2')"><div class="ev-head"><span>Claude Code · 檢查 /api/v2/admin/export</span><span class="badge safe">Verified</span></div></div>`;
+  }
+}
+
+/* === FULL EXPORT SHEET (2 Clean Tabs: Write-Up Markdown / Bundle & HAR + Centralized Filtering) === */
+function openExportSheet(tab = 'markdown') {
+  const box = document.getElementById('modalBox');
+  box.className = 'modal';
+  const pinned = EVENTS.filter(e => e.pinned);
+  let content = '';
+  if (tab === 'markdown') {
+    content = `
+      <div><h3 style="font-size:14.5px;margin-bottom:4px">寫報告 Markdown（已釘選 ${pinned.length} 筆）</h3><p style="font-size:12.5px;color:var(--text-faint)">自動按時間排序與套用秘密遮蔽，直接貼入 Obsidian / Word / 報告工具。</p></div>
+      <div class="code-reader"><div class="code-reader-bar"><span>預覽（去敏後）</span><span class="mono">Markdown</span></div><pre>### 14:12:08 — 服務偵察 (10.10.10.5)\n\`\`\`bash\n$ nmap -sV -p 80,443,8080 10.10.10.5\n8080/tcp open http Apache Tomcat 9.0.82\n\`\`\`\n\n### 14:14:24 — 未授權匯出驗證 (api.acme.local)\n\`\`\`http\nPOST /v2/admin/export HTTP/2\nAuthorization: Bearer [REDACTED_JWT]\n→ HTTP/2 200 OK (312 records)\n\`\`\`</pre></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="icon-btn secondary" onclick="showToast('已另存為 acme-evidence.md');closeModal()">儲存 .md</button><button class="icon-btn primary" onclick="showToast('已複製去敏 Markdown 敘事');closeModal()">複製到剪貼簿</button></div>`;
+  } else {
+    const excludedCount = (state.expScopeOnly ? 1 : 0) + (state.expDropPersonal ? 18 : 0) + (state.expDropExcluded ? 2 : 0);
+    content = `
+      <div><h3 style="font-size:14.5px;margin-bottom:4px">匯出完整紀錄包（Bundle v5 / HAR）</h3><p style="font-size:12.5px;color:var(--text-faint)">可交給他人透過「匯入紀錄包檢視」驗證並唯讀查閱；<strong>所有私人內容、自訂遮蔽與 Scope 過濾皆集中於此</strong>。</p></div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>交付過濾清單（私人指令、私人流量與 Scope）</strong>
+          <span class="badge safe">將自動排除 ${excludedCount} 筆</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+          <span>僅匯出事件當下 In-Scope 紀錄（依鏈上 Scope v2，排除 Out-of-Scope 1 筆）</span>
+          <button class="toggle ${state.expScopeOnly?'on':''}" onclick="state.expScopeOnly=!state.expScopeOnly;openExportSheet('bundle')"></button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+          <span>排除私人指令與私人瀏覽流量（個人網域、本機私人路徑共 18 筆）</span>
+          <button class="toggle ${state.expDropPersonal?'on':''}" onclick="state.expDropPersonal=!state.expDropPersonal;openExportSheet('bundle')"></button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+          <span>排除已手動標記「不納入交付」之事件（system:delivery_mark 共 2 筆）</span>
+          <button class="toggle ${state.expDropExcluded?'on':''}" onclick="state.expDropExcluded=!state.expDropExcluded;openExportSheet('bundle')"></button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+          <span>套用自訂遮蔽詞（3 條規則，如 ACME_SECRET_*、個人帳號）</span>
+          <span class="badge muted">已啟用</span>
+        </div>
+      </div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;border-color:${state.sidecarOptIn?'rgba(212,172,90,0.6)':'var(--border-subtle)'}">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>包含原始 AI 側錄檔（#14 兩段式 Opt-in）</strong><div class="ev-meta">預設永不離開本機；勾選後須檢視遮蔽預覽並簽署單次鏈上核准</div></div>
+          <button class="toggle ${state.sidecarOptIn?'on':''}" onclick="state.sidecarOptIn=!state.sidecarOptIn;openExportSheet('bundle')"></button>
+        </div>
+        ${state.sidecarOptIn ? `<div class="ev-preview" style="border-color:rgba(212,172,90,0.45)">[遮蔽後預覽] claude-session-9f2a.jsonl（已遮蔽 2 筆 Bearer Token，含 thinking 區塊）\n⚠ 核准後將於鏈上寫入單次有效簽署事件（不可重用），雙驗證器同步驗證 digest。</div>` : ''}
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="icon-btn secondary" onclick="showToast('已匯出套用相同過濾之 HAR 流量檔');closeModal()">匯出 HAR</button><button class="icon-btn primary" onclick="showToast(state.sidecarOptIn?'已寫入單次鏈上核准並產出 Bundle v5':'已排除 '+${excludedCount}+' 筆私人/範圍外項目並產出 Bundle v5');closeModal()">${state.sidecarOptIn?'簽署核准並匯出 Bundle':'匯出簽署 Bundle v5'}</button></div>`;
+  }
+  box.innerHTML = `
+    <div class="modal-head"><strong style="font-size:14.5px">匯出與交付</strong><button class="icon-btn" onclick="closeModal()">×</button></div>
+    <div class="modal-split">
+      <div class="modal-nav">
+        <button class="${tab==='markdown'?'active':''}" onclick="openExportSheet('markdown')">1. 寫報告 Markdown</button>
+        <button class="${tab==='bundle'?'active':''}" onclick="openExportSheet('bundle')">2. 完整紀錄包 / HAR</button>
+      </div>
+      <div class="modal-content">${content}</div>
+    </div>`;
+  document.getElementById('modalBackdrop').classList.add('open');
+}
+
+/* === FULL SETTINGS SHEET (4 Clean Sections: Project / Capture & Terminals / Plugins / Machine & About) === */
+let selectedShellTab = 'zsh';
+function openSettingsSheet(sec = 'project') {
+  const box = document.getElementById('modalBox');
+  box.className = 'modal';
+  let content = '';
+  if (sec === 'project') {
+    const scopeChips = state.scopeRules.map((r, i) => `<span class="badge safe">${r} <button style="color:var(--safe);margin-left:4px" onclick="state.scopeRules.splice(${i},1);openSettingsSheet('project')">×</button></span>`).join(' ');
+    const exclChips = state.scopeExclude.map((r, i) => `<span class="badge warn">${r} <button style="color:var(--warn);margin-left:4px" onclick="state.scopeExclude.splice(${i},1);openSettingsSheet('project')">×</button></span>`).join(' ');
+    content = `
+      <h3 style="font-size:14.5px">此專案：acme-corp-2026-q4</h3>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:9px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>授權測試範圍（Engagement Scope · 鏈上版本 v2）</strong><div class="ev-meta">合約授權邊界（與 HUD 顯示範圍獨立）：錄製時只標記越界警示不丟棄，過濾在匯出端執行</div></div>
+          <button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已匯入 Burp / Caido Scope JSON（自動建立 v3）')">匯入 Burp/Caido JSON</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="ev-meta">授權目標（IP / CIDR / 區間 / 網域 / 埠）：</span>${scopeChips}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="ev-meta">排除 / 私人：</span>${exclChips}</div>
+        <div style="display:flex;gap:6px">
+          <input id="newScopeInput" class="field-input" style="height:30px;font-size:12px" placeholder="支援單 IP、CIDR (10.0.0.0/24)、IP 區間 (10.0.0.1-50)、*.domain 或 host:port" />
+          <button class="icon-btn secondary" style="height:30px" onclick="showToast('支援一次貼上多行 IP / CIDR 清單')">批次貼上</button>
+          <button class="icon-btn primary" style="height:30px" onclick="const v=document.getElementById('newScopeInput').value.trim();if(v){state.scopeRules.push(v);openSettingsSheet('project');showToast('已寫入鏈上 Scope 新版本')}">新增</button>
+        </div>
+        <div class="ev-meta">版本紀錄：v1 (12/24 10:00 · 1 條) → v2 (12/25 14:05 · 新增 *.acme.local 與 IP 區間)</div>
+      </div>
+      <div class="setting-row"><div><strong>出口 IP / VPN 監控（OPSEC 防斷線外洩）</strong><div class="ev-meta">目前出口 IP：<span class="mono" style="color:var(--safe)">10.8.0.14 (tun0)</span> · 正常時安靜，VPN 斷線或出口 IP 變動立即亮紅燈警示</div></div><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+      <div class="setting-row"><div><strong>自訂遮蔽詞與遮蔽預檢（交付端自動替換）</strong><div class="ev-meta">3 條自訂規則（如 ACME_SECRET_*、個人帳號）· 本機原件不動</div></div><button class="icon-btn secondary" onclick="showToast('開啟自訂遮蔽詞清單與文字測試框')">管理與測試</button></div>
+      <div class="setting-row"><div><strong>容量與大流量保護</strong><div class="ev-meta">單筆 HTTP Body 上限 5 MB · 略過大型二進位 MIME · logged 層保留 30 天</div></div><button class="icon-btn secondary" onclick="showToast('展開儲存明細與大型 sidecar 清理')">儲存明細</button></div>
+      <div class="setting-row"><div><strong>完整專案備份與異地還原</strong><div class="ev-meta">含 timeline.db、截圖、附件與驗證雜湊；還原至新位置不覆蓋原件</div></div><button class="icon-btn secondary" onclick="showToast('已開始建立完整備份')">立即備份</button></div>
+      <div class="setting-row"><div><strong>結案唯讀封存（Archive）</strong><div class="ev-meta">封存後底層禁止任何寫入、改設定或自動清理，保護結案證據</div></div><button class="icon-btn secondary" onclick="showToast('需先關閉專案後才能封存')">封存專案</button></div>`;
+  } else if (sec === 'capture') {
+    const shellSnippets = {
+      zsh: '已安裝至 ~/.zshrc (iTerm2 / Ghostty / Warp / macOS Terminal 通用)\n驗證指令：source ~/.zshrc && redlog-verify --nonce=9f2a',
+      bash: '支援 Linux / macOS bash 與 WSL2 bash（含 PROMPT_COMMAND 保護）\n安裝行：source ~/.redlog/hook.bash',
+      fish: '支援 fish shell preexec / postexec 事件\n安裝行：source ~/.redlog/hook.fish',
+      pwsh: '支援 Windows Terminal / PowerShell 7（含指令失敗原因提示）\n安裝行：. "$HOME\\.redlog\\hook.ps1"',
+      container: '支援 Exegol / Docker 容器共享目錄錄製（免進容器開瀏覽器）\n掛載：-v ~/.redlog/container-share:/redlog-share',
+      ssh: '支援遠端 Kali / VPS 跳板機轉送（不需在遠端裝 Electron）\n連線：ssh -R 6660:127.0.0.1:6660 kali-jump'
+    };
+    content = `
+      <h3 style="font-size:14.5px">多終端機接入與三大核心擷取</h3>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>多終端機 / Shell / 遠端接入（不綁定單一終端機 App）</strong>
+          <span class="badge safe">3 個終端機連線中</span>
+        </div>
+        <div class="chips">
+          ${[['zsh','zsh / tmux ✓'],['bash','bash / WSL'],['fish','fish'],['pwsh','PowerShell'],['container','Docker / Exegol'],['ssh','SSH 跳板機']].map(([k,lbl]) =>
+            `<button class="chip ${selectedShellTab===k?'active':''}" style="height:24px;font-size:11.5px" onclick="selectedShellTab='${k}';openSettingsSheet('capture')">${lbl}</button>`
+          ).join('')}
+        </div>
+        <div class="ev-preview">${shellSnippets[selectedShellTab]}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span class="ev-meta">tmux 自動標記 $TMUX_PANE；多工器與互動工具（vim/fzf）保持原生不干擾</span>
+          <button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已複製 ${selectedShellTab} 接入與驗證指令')">複製接入指令</button>
+        </div>
+      </div>
+      <div class="setting-row"><div><strong>瀏覽器背景噪音過濾（#38）</strong><div class="ev-meta">自動靜音 telemetry / OCSP / 靜態資源爆量</div></div><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+      <div class="setting-row"><div><strong>Tier 3 · 進階高雜訊（DNS / 程序監控 / PCAP）</strong><div class="ev-meta">預設關閉避免洗版（logged 層 30 天自動清理）</div></div><button class="toggle" onclick="this.classList.toggle('on')"></button></div>`;
+  } else if (sec === 'plugins') {
+    content = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <h3 style="font-size:14.5px">插件與規則（安裝 · 設定 · 移除）</h3>
+          <div class="ev-meta">零進程內任意 JS；移除插件只停止後續擷取，絕不刪除已保存的歷史證據</div>
+        </div>
+        <button class="icon-btn primary" style="height:28px;font-size:12px" onclick="showToast('已選擇本機宣告式 plugin.json 驗證並安裝')">+ 安裝本機插件 (.json)</button>
+      </div>
+      <div class="ev-meta">🟢 內建宣告式規則包（無執行權，可停用／不可誤刪）</div>
+      <div class="setting-row"><div><strong>builtin-tools &amp; starter-pack</strong><div class="ev-meta">impacket / nxc / evil-winrm / rlwrap / chisel / ligolo 標籤與 tunnel 辨識</div></div><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>AD &amp; SSH 戰利品 + 掃描檔純事實解析</strong><div class="ev-meta">NTLMv2 / Kerberoast / Nmap XML / ffuf / nuclei</div></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="icon-btn secondary" style="height:24px;font-size:11px" onclick="document.getElementById('plgCfgLoot').classList.toggle('hidden')">設定 ▾</button>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+        </div>
+        <div id="plgCfgLoot" class="hidden" style="padding:8px;background:var(--surface);border-radius:6px;border:1px solid var(--border-subtle);font-size:12px;display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;justify-content:space-between"><span>自動遮蔽交付中的 NTLM / Kerberos Hash</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between"><span>附加 Nmap / ffuf 檔案時自動建立純事實表</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+        </div>
+      </div>
+
+      <div class="ev-meta" style="margin-top:4px">🔴 官方選配插件（按需安裝、獨立設定、可隨時移除）</div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>Claude Code（官方插件 v1.0 · 已安裝）</strong><div class="ev-meta">白名單：~/engagements/acme · CauseID 關聯中</div></div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="icon-btn secondary" style="height:24px;font-size:11px" onclick="document.getElementById('plgCfgClaude').classList.toggle('hidden')">設定 ▾</button>
+            <button class="icon-btn danger" style="height:24px;font-size:11px" onclick="showToast('已移除 Claude Code 插件（既有對話證據完整保留）')">移除</button>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+        </div>
+        <div id="plgCfgClaude" style="padding:8px;background:var(--surface);border-radius:6px;border:1px solid var(--border-subtle);font-size:12px;display:flex;flex-direction:column;gap:6px">
+          <div><span class="ev-meta">授權監聽目錄（cwd 白名單）：</span><input class="field-input" style="height:28px;font-size:12px;margin-top:3px" value="~/engagements/acme" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center"><span>記錄思考過程（emitThinking · 預設折疊）</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center"><span>注入 REDLOG_CAUSE_ID 非阻塞關聯 Shell/HTTP</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div><strong>Codex CLI（官方插件 v1.0 · 未安裝）</strong><div class="ev-meta">讀取 ~/.codex/sessions（僅授權專案目錄）</div></div>
+        <button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已安裝並啟用 Codex CLI 官方插件')">安裝</button>
+      </div>
+      <div class="setting-row">
+        <div><strong>c2-tailers &amp; pcap-capture（進階選配 · 未安裝）</strong><div class="ev-meta">紅隊進階演練用，安裝時須確認外部檔案讀取授權</div></div>
+        <button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('顯示權限確認後安裝')">安裝</button>
+      </div>`;
+  } else {
+    content = `
+      <h3 style="font-size:14.5px">本機變更、HUD 顯示設定、外觀與關於</h3>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>浮動 HUD 顯示範圍與偏好（本機介面設定 · 獨立於授權測試範圍）</strong><div class="ev-meta">保留既有 OverlayApp 設計，只決定懸浮小條要顯示哪些狀態</div></div>
+          <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
+            <span style="color:var(--text-faint)">停靠角落</span>
+            <select style="background:none;border:none;color:var(--text);font-size:12px"><option>右上角</option><option selected>右下角</option><option>左上角</option><option>左下角</option></select>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
+            <span style="color:var(--text-faint)">截圖時自動隱藏 HUD</span>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
+            <span style="color:var(--text-faint)">HUD 顯示出口 IP / VPN 狀態</span>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
+            <span style="color:var(--text-faint)">HUD 顯示越界紅燈提示</span>
+            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+          </div>
+        </div>
+      </div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>本機變更總表（Host Changes · #175）</strong><div class="ev-meta">所有由 RedLog 寫入本機的設定皆列於此，支援一鍵乾淨還原</div></div>
+          <button class="icon-btn danger" onclick="showToast('已還原全部 3 項本機修改')">一鍵全部還原</button>
+        </div>
+        <div class="ev-preview">1. ~/.zshrc — 已加入 1 行 RedLog hook (line 142)\n2. ~/.tmux.conf — 已加入 status-right 錄製狀態\n3. macOS Keychain — RedLog Local Proxy CA (已信任)</div>
+      </div>
+      <div class="setting-row"><div><strong>外觀與快捷鍵（按 ? 隨時查看）</strong><div class="ev-meta">⌘K 指令列 · / 搜尋 · j/k 上下 · s 釘選 · m 快速標記 · ⌘[/⌘] 返回 · Esc 關閉</div></div><span class="kbd">?</span></div>
+      <div class="setting-row"><div><strong>操作員身分與簽章公鑰</strong><div class="ev-meta">代號：operator-1 · 公鑰指紋：<span class="mono">ed25519:7c2a9f...</span>（供他人驗證匯出包）</div></div><button class="icon-btn secondary" onclick="showToast('已複製簽章公鑰指紋')">複製指紋</button></div>
+      <div class="setting-row"><div><strong>本機 API 連線（進階）</strong><div class="ev-meta">127.0.0.1:6660 · 跨站 Origin / Host 防護啟用中</div></div><button class="icon-btn secondary" onclick="showToast('已輪換本機 API Token')">輪換 Token</button></div>
+      <div class="setting-row"><div><strong>關於 RedLog · v0.20.0-rc.4</strong><div class="ev-meta">DB 完整性正常 · 本機診斷資訊不含任何專案秘密</div></div><button class="icon-btn secondary" onclick="showToast('已複製安全診斷摘要（不含敏感資料）')">複製診斷資訊</button></div>`;
+  }
+  box.innerHTML = `
+    <div class="modal-head"><strong style="font-size:14.5px">設定</strong><button class="icon-btn" onclick="closeModal()">×</button></div>
+    <div class="modal-split">
+      <div class="modal-nav">
+        <button class="${sec==='project'?'active':''}" onclick="openSettingsSheet('project')">1. 此專案</button>
+        <button class="${sec==='capture'?'active':''}" onclick="openSettingsSheet('capture')">2. 擷取與多終端機</button>
+        <button class="${sec==='plugins'?'active':''}" onclick="openSettingsSheet('plugins')">3. 插件與規則</button>
+        <button class="${sec==='machine'?'active':''}" onclick="openSettingsSheet('machine')">4. 本機與關於</button>
+      </div>
+      <div class="modal-content">${content}</div>
+    </div>`;
+  document.getElementById('modalBackdrop').classList.add('open');
+}
+
+/* === COMMAND PALETTE (⌘K) === */
+function openPalette() {
+  const box = document.getElementById('modalBox');
+  box.className = 'modal compact';
+  box.innerHTML = `
+    <div style="padding:12px 14px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;gap:8px">
+      <span style="color:var(--muted)">⌘K</span>
+      <input id="palInput" class="field-input" style="border:none;background:none;height:26px;padding:0" placeholder="輸入指令、切換視圖或跳轉目標..." autofocus />
+    </div>
+    <div style="padding:8px;display:flex;flex-direction:column;gap:2px">
+      <div class="ev-meta" style="padding:4px 12px">視圖與頁面</div>
+      <div class="cmd-item" onclick="closeModal();switchView('feed')"><span>切換至 Feed（主敘事流）</span><span class="kbd">1</span></div>
+      <div class="cmd-item" onclick="closeModal();switchView('targets')"><span>切換至 Targets（按目標查）</span><span class="kbd">2</span></div>
+      <div class="cmd-item" onclick="closeModal();switchView('timeline')"><span>切換至 Timeline（時間軸）</span><span class="kbd">3</span></div>
+      <div class="cmd-item" onclick="closeModal();togglePicker(true)"><span>開啟專案選擇器</span><span class="kbd">⌘P</span></div>
+      <div class="ev-meta" style="padding:8px 12px 4px">常用操作</div>
+      <div class="cmd-item" onclick="closeModal();openExportSheet('bundle')"><span>匯出完整紀錄包（Bundle v5 / HAR）</span><span class="badge safe">Export</span></div>
+      <div class="cmd-item" onclick="closeModal();togglePause()"><span>暫停 / 恢復錄製</span><span class="kbd">⌘⇧P</span></div>
+      <div class="cmd-item" onclick="closeModal();openMarkerModal()"><span>快速標記 / 新增清理待辦</span><span class="kbd">m</span></div>
+      <div class="cmd-item" onclick="closeModal();openSettingsSheet('machine')"><span>檢視本機變更（Host Changes）並一鍵還原</span><span class="kbd">⌘,</span></div>
+    </div>`;
+  document.getElementById('modalBackdrop').classList.add('open');
+  setTimeout(() => document.getElementById('palInput')?.focus(), 20);
+}
+
+/* === QUICK MARKER & CLEANUP MODAL (m) === */
+function openMarkerModal() {
+  const box = document.getElementById('modalBox');
+  box.className = 'modal compact';
+  box.innerHTML = `
+    <div class="modal-head"><strong style="font-size:14px">快速標記 / 清理待辦（m）</strong><button class="icon-btn" onclick="closeModal()">×</button></div>
+    <div style="padding:16px 18px;display:flex;flex-direction:column;gap:12px">
+      <div class="chips">
+        <button class="chip active" onclick="this.parentElement.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));this.classList.add('active')">里程碑標記 (Marker)</button>
+        <button class="chip" onclick="this.parentElement.querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));this.classList.add('active')">事後清理待辦 (Cleanup)</button>
+      </div>
+      <input id="markerInput" class="field-input" placeholder="例如：已在 10.10.10.5 上傳 test.aspx，結案前必須刪除..." autofocus />
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="icon-btn secondary" onclick="closeModal()">取消</button>
+        <button class="icon-btn primary" onclick="closeModal();showToast('已寫入鏈上標記並歸還焦點')">寫入紀錄</button>
+      </div>
+    </div>`;
+  document.getElementById('modalBackdrop').classList.add('open');
+  setTimeout(() => document.getElementById('markerInput')?.focus(), 20);
+}
+
+function closeModal() { document.getElementById('modalBackdrop').classList.remove('open'); }
+let toastTimer;
+function showToast(msg) { const t = document.getElementById('toast'); t.textContent = '✓ ' + msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2400); }
+
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+  if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); openSettingsSheet('project'); }
+  if (e.key === 'Escape') { closeInspector(); closeModal(); toggleDropOverlay(false); document.getElementById('capturePopover').classList.remove('open'); }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); document.getElementById('searchInput').focus(); }
+  if (e.key === 'm' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); openMarkerModal(); }
+  if (e.key === 's' && document.activeElement.tagName !== 'INPUT' && state.selectedId) { togglePinSelected(); }
+});
+
+renderFeed();
+</script>
+</body>
+</html>

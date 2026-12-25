@@ -35,8 +35,9 @@
 ### Pillar 3：隔天寫報告與藍隊對帳（5 秒出證據）
 - [ ] **C3.1 `#19`（P0）& `#23` 重查詢與匯出 Worker 化**：
   - 將大型專案索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入 `worker_threads` 唯讀 SQLite 連線，前端高頻事件流採 250–500ms 微批次合併渲染，確保 20 萬筆事件不卡主執行緒。
-- [ ] **C3.2 一鍵 De-confliction 藍隊對帳匯出**：
-  - 掛在既有 `ExportMenu` / `FilterBar`（不開新頁面）：依「目標 IP/網域 + 時間區間」輸出乾淨去敏對帳表（UTC 時間、來源 IP、操作員、指令/工具、URL；支援 CSV / Ghostwriter JSON）。
+- [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
+  - 在 `ProjectPicker` 新增「**匯入紀錄包檢視（唯讀）**」，選取他人匯出的 Bundle v5 自動驗證雜湊鏈與簽章，並以唯讀模式直接用 `Feed` / `Targets` / `Timeline` 查閱，不污染本機進行中專案。
+  - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
   - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。
   - 證據釘選籃（Pinned Basket）：任意視圖可釘選關鍵證據並按時序一次複製為 Markdown 敘事；補齊跨視圖返回（`⌘[`/`⌘]`）與全視圖一致鍵盤導覽（`j`/`k`/`Enter`/`c`/`m`/`/`/`Esc`）。
@@ -67,6 +68,9 @@
 - ~~AI Scope 主動硬攔截（`PreToolUse` 阻擋指令）~~ → RedLog 是被動記錄器，不介入 Agent 執行決策。
 - ~~完整插件更新器 / Registry / Trust Diff Rollback 系統~~ → 對 P1 獨立滲透工程師過重；內建精簡規則包 + 本機宣告式 JSON 即可。
 - ~~獨立 Kill-Chain 階段標籤系統~~ → 沿用既有 Marker 文字與註記，不再造新分類。
+- ~~藍隊 De-confliction 對帳表 / Ghostwriter JSON 專頁~~ → 專注單純紀錄、檢視與標準交付，不做藍隊平台整合。
+- ~~授權測試時間窗（RoE Time Window）~~ → 屬專案管理／合規控管，超出被動記錄器核心。
+- ~~截圖後強制微標註彈窗~~ → 破壞「無感被動、不打斷操作」原則，截圖維持靜默記錄。
 
 ### ⏸️ 暫緩至 v1.0+（等 v0.20 真實滲透專案回饋後再評估）
 - `#179` Phase 2/3 大重構（`ProjectSession` DI 全面改寫、`src/core/` 154 檔大規模搬目錄、單一 `events` 表遷移、`redlogd` Headless Daemon）。
