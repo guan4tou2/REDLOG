@@ -211,8 +211,8 @@ const SITES: Record<string, SiteEntry> = {
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
   },
   'src/core/db/event-queries.ts': {
-    notEvents: 13,
-    why: 'Event ids, target ids, flow ids, query terms, cursors and tool-call keys (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
+    notEvents: 14,
+    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys and tool-call ids (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
   },
   'src/core/db/event-write.ts': {
     internal: 9,
@@ -479,8 +479,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The filter key: the event filter and the scope policy key, as JSON text. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts, and the query key to hooks/useParsedQuery.ts. The copy-JSON action had no control that called it and was removed (#179).'
   },
   'src/renderer/src/components/TranscriptView.tsx': {
-    notEvents: 1,
-    why: 'The provenance lookup\'s key (#15): the page\'s tool-call ids, session ids and times and a count of the rows naming one, as JSON text, so the lookup reruns only when they change. No event content.'
+    notEvents: 2,
+    why: 'The provenance and target lookups\' keys (#15): the page\'s tool-call ids, session ids and times and a count of the rows naming one, as JSON text, so each lookup reruns only when they change. No event content.'
   },
   'src/renderer/src/hooks/useParsedQuery.ts': {
     notEvents: 1,

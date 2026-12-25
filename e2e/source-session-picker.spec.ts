@@ -49,8 +49,8 @@ test('finds one of thirty AI conversations by typing, with the keyboard only', a
     await page.keyboard.press('Enter')
     await expect(page.getByRole('listbox')).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    await expect(page.locator('#reading-panel-ai')).toContainText('words from conversation 17')
-    await expect(page.locator('#reading-panel-ai')).not.toContainText('words from conversation 16')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).toContainText('words from conversation 17')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).not.toContainText('words from conversation 16')
 
     await page.keyboard.press('ArrowDown')
     await page.keyboard.type('no-such-conversation')
@@ -58,7 +58,7 @@ test('finds one of thirty AI conversations by typing, with the keyboard only', a
     await page.keyboard.press('Escape')
     await expect(page.getByRole('listbox')).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    await expect(page.locator('#reading-panel-ai')).toContainText('words from conversation 17')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).toContainText('words from conversation 17')
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
