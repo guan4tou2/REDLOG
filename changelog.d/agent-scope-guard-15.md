@@ -4,6 +4,7 @@
   WebFetch call. RedLog blocks a call whose target the project's scope does
   not hold, tells the agent why, and records a `system:agent_call_blocked`
   row. The guard reads the target and judges it with the same code as the
-  existing scope warning. When RedLog cannot answer, the call runs, unless
-  the operator also ticks "Also block when RedLog cannot check". macOS and
-  Linux only.
+  existing scope warning. When RedLog cannot answer within 4 seconds, the
+  call runs, unless the operator also ticks "Also block when RedLog cannot
+  check"; then the call is blocked, including when the guard script itself
+  cannot run. macOS and Linux only.

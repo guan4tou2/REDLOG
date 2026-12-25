@@ -66,11 +66,11 @@ test('the scope guard is off until ticked, blocks an out-of-scope call when on, 
     // Strict: blocks when RedLog cannot answer; open lets the call run.
     const nowhere = join(tmpHome, 'nowhere'); mkdirSync(nowhere)
     expect(run(hookCommand, pre('curl -s http://10.0.0.9/', 'toolu_guard_3'), nowhere)).toMatchObject({ status: 0, stdout: '' })
-    await page.getByTestId('agent-scope-guard-strict').check()
+    await page.getByTestId('agent-scope-guard-strict').click()
     await expect(row).toHaveAttribute('data-mode', 'strict')
     written = JSON.parse(readFileSync(settingsFile, 'utf-8'))
     const strictCommand: string = written.hooks.PreToolUse[1].hooks[0].command
-    expect(strictCommand).toBe(`bash '${script}' pre strict`)
+    expect(strictCommand.startsWith(`bash '${script}' pre strict || `)).toBe(true)
     expect(JSON.parse(run(strictCommand, pre('ls', 'toolu_guard_4'), nowhere).stdout).hookSpecificOutput.permissionDecision).toBe('deny')
 
     if (SHOTS) {
@@ -93,7 +93,7 @@ test('the scope guard is off until ticked, blocks an out-of-scope call when on, 
       await openAgents(page)
     }
 
-    await page.getByTestId('agent-scope-guard-toggle').uncheck()
+    await page.getByTestId('agent-scope-guard-toggle').click()
     await expect(page.getByTestId('agent-scope-guard')).toHaveAttribute('data-mode', 'off')
     expect(JSON.parse(readFileSync(settingsFile, 'utf-8'))).toEqual(operator)
     if (SHOTS) await page.screenshot({ path: join(SHOTS, 'scope-guard-off-en-1600.png') })
@@ -137,7 +137,7 @@ test('a real Claude Code blocks an out-of-scope Bash call and tells the model wh
     await openView(page, 'settings')
     await installOfficialAgentOnPlugins(page, 'claude-code')
     await openAgents(page)
-    await page.getByTestId('agent-scope-guard-toggle').check()
+    await page.getByTestId('agent-scope-guard-toggle').click()
     await expect(page.getByTestId('agent-scope-guard')).toHaveAttribute('data-mode', 'open')
 
     const env = { PATH: process.env.PATH!, SHELL: '/bin/zsh', TMPDIR: process.env.TMPDIR ?? tmpHome, HOME: tmpHome, USERPROFILE: tmpHome, CLAUDE_CONFIG_DIR: join(tmpHome, '.claude'), ANTHROPIC_API_KEY: 'redlog-local-fixture', ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }

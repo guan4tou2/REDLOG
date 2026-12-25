@@ -138,9 +138,20 @@ export type GuardMode = 'off' | 'open' | 'strict'
 /** The tools whose input names a network target the tailer can read. */
 export const GUARD_MATCHER = 'Bash|WebFetch'
 
+/** What strict mode tells the agent when the script itself could not run.
+ *  Claude Code blocks a PreToolUse call on exit 2 and hands it stderr. */
+const GUARD_COULD_NOT_RUN = 'RedLog scope guard: the guard script could not run, and the operator set the guard to block when it cannot check. The call was not run.'
+
+/** The hook command. In strict mode a script that cannot run at all (bash or
+ *  the script missing, bash failing) still blocks: anything but the script's
+ *  own exit 0 becomes exit 2. The script answers within its own 4 s
+ *  deadline, under the entry's 5 s timeout, because a hook that times out
+ *  lets the call run. */
 export function guardCommand(script: string, mode: Exclude<GuardMode, 'off'>): string {
   if (script.includes("'")) throw new Error(`Refused: the path ${script} contains a single quote`)
-  return `bash '${script}' pre${mode === 'strict' ? ' strict' : ''}`
+  return mode === 'strict'
+    ? `bash '${script}' pre strict || { echo '${GUARD_COULD_NOT_RUN}' >&2; exit 2; }`
+    : `bash '${script}' pre`
 }
 
 /** Which guard entry the settings hold. Both at once (an operator edit) reads
@@ -154,8 +165,8 @@ export function guardState(settings: ClaudeSettings, script: string): GuardMode 
 }
 
 /** `settings` with the guard in `mode`, after any hook the operator has. The
- *  timeout covers the script's own 3 s read with room; Claude Code waits for
- *  it. bash, not sh: the script uses bash's /dev/tcp so it starts no process. */
+ *  timeout leaves a second over the script's own 4 s deadline; Claude Code
+ *  waits for it. bash, not sh: the script uses bash's /dev/tcp. */
 export function withGuard(settings: ClaudeSettings, script: string, mode: GuardMode): ClaudeSettings {
   const base = withoutCommands(settings, new Set([guardCommand(script, 'open'), guardCommand(script, 'strict')]))
   if (mode === 'off') return base

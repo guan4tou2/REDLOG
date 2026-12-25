@@ -241,6 +241,8 @@ The opt-in scope guard (#15, Settings > AI integrations > Claude Code) calls thi
 - `200` with `{ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "…" } }` when the scope does not hold the target. The route also writes a `system` row with `subtype: "agent_call_blocked"`: the agent, the tool name, the target, the scope distance, and the session and tool-use ids. The row does not hold the tool input.
 - `409` when no project is open. The script treats `409`, like any failure, as RedLog not answering: the call runs, or in strict mode it is blocked.
 
+The script gives the whole exchange (connect, write, read) one 4-second deadline, under Claude Code's 5-second hook timeout, and treats a missed deadline as RedLog not answering. In strict mode the settings entry also exits 2, which Claude Code reads as a block, when the script cannot run at all.
+
 #### Marks that were bookmarks
 
 Builds up to v0.19.0 had a Bookmarks page with its own table and its own

@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { requires } from './helpers/requires'
 import { spawn } from 'node:child_process'
+import net from 'node:net'
+import { guardCommand } from '../src/core/agent-cause-bridge'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -141,7 +143,8 @@ describeGuard('the scope guard (#15)', () => {
       fs.mkdirSync(path.join(nowhere, '.redlog'))
       fs.writeFileSync(path.join(nowhere, '.redlog', 'api-port'), '1')
       fs.writeFileSync(path.join(nowhere, '.redlog', 'api-token'), 'abc')
-      expect(await hook(call, ['pre'], nowhere)).toMatchObject({ out: '', status: 0 })
+      // Nothing on stderr either: Claude Code shows a hook's stderr.
+      expect(await hook(call, ['pre'], nowhere)).toMatchObject({ out: '', err: '', status: 0 })
       expect(JSON.parse((await hook(call, ['pre', 'strict'], nowhere)).out).hookSpecificOutput.permissionDecision).toBe('deny')
     } finally { fs.rmSync(nowhere, { recursive: true, force: true }) }
   })
@@ -195,5 +198,67 @@ describeGuard('the scope guard (#15)', () => {
     expect((await post('[1]')).status).toBe(400)
     expect((await post(JSON.stringify({ tool_name: 'Bash' }))).status).toBe(204)
     expect((await fetch(`${base}/api/agent/guard`, { method: 'POST', body: payload('Bash', { command: 'curl http://10.0.0.9/' }) })).status).toBe(401)
+  })
+})
+
+// #15 security review: strict mode must fail closed in every way the call
+// could otherwise run. Claude Code lets a call run when its hook times out
+// (5 s) or exits with anything but 0 or 2, so the script keeps one 4 s
+// deadline over connect, write and read, and the strict command turns a
+// script that cannot run into exit 2.
+describeGuard('the scope guard when RedLog hangs or the script cannot run (#15)', () => {
+  let home: string
+  let server: net.Server
+  const sockets: net.Socket[] = []
+  beforeAll(async () => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-guard-hang-'))
+    // Accepts, never reads, never answers.
+    server = net.createServer((socket) => { socket.pause(); sockets.push(socket) })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    fs.mkdirSync(path.join(home, '.redlog'))
+    fs.writeFileSync(path.join(home, '.redlog', 'api-port'), String((server.address() as net.AddressInfo).port))
+    fs.writeFileSync(path.join(home, '.redlog', 'api-token'), 'abc')
+  })
+  afterAll(() => {
+    for (const socket of sockets) socket.destroy()
+    server.close()
+    fs.rmSync(home, { recursive: true, force: true })
+  })
+
+  it('gives up within its deadline when RedLog never answers: open runs the call, strict blocks it', async () => {
+    const call = payload('Bash', { command: 'curl http://10.0.0.9/' })
+    const open = await hook(call, ['pre'], home)
+    expect(open).toMatchObject({ out: '', status: 0 })
+    expect(open.ms).toBeLessThan(4900)
+    const strict = await hook(call, ['pre', 'strict'], home)
+    expect(JSON.parse(strict.out).hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(strict.ms).toBeGreaterThan(3500)
+    expect(strict.ms).toBeLessThan(4900)
+  }, 20_000)
+
+  it('gives up within its deadline when its write blocks', async () => {
+    // Far more than the socket buffers hold, to a server that never reads.
+    const strict = await hook(payload('Bash', { command: 'curl http://10.0.0.9/', description: 'x'.repeat(8_000_000) }), ['pre', 'strict'], home)
+    expect(JSON.parse(strict.out).hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(strict.ms).toBeLessThan(4900)
+  }, 20_000)
+
+  it('blocks in strict mode when the script cannot run at all, and only there', async () => {
+    const missing = path.join(home, 'no-such-guard.sh')
+    const run = (command: string): Promise<{ status: number | null; err: string }> => new Promise((resolve, reject) => {
+      const child = spawn('sh', ['-c', command], { env: { PATH: process.env.PATH ?? '', HOME: home } })
+      let err = ''
+      child.stderr.on('data', (c) => { err += c })
+      child.once('error', reject)
+      child.once('close', (status) => resolve({ status, err }))
+      child.stdin.end(payload('Bash', { command: 'id' }))
+    })
+    const strict = await run(guardCommand(missing, 'strict'))
+    expect(strict.status).toBe(2)
+    expect(strict.err).toContain('RedLog scope guard: the guard script could not run')
+    // Open mode: a failing hook is not a block, so the call runs.
+    expect((await run(guardCommand(missing, 'open'))).status).not.toBe(2)
+    // The shipped script, working, exits 0 through the same command.
+    expect((await run(guardCommand(HOOK, 'strict'))).status).toBe(0)
   })
 })

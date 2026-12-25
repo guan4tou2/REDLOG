@@ -73,7 +73,7 @@
     }
   },
   "win32": {
-    "skippedCases": 996,
+    "skippedCases": 999,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -82,7 +82,7 @@
     ],
     "skippedFiles": {
       "test/agent-cause-hook.test.ts": 16,
-      "test/agent-scope-guard.test.ts": 8,
+      "test/agent-scope-guard.test.ts": 11,
       "test/bash-auto-capture.pty.test.ts": 12,
       "test/bash-auto-capture-jobs.pty.test.ts": 5,
       "test/bash-auto-capture-nested.pty.test.ts": 5,
