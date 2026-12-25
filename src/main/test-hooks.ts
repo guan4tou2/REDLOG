@@ -16,9 +16,13 @@ export interface TestHooks {
   e2e: boolean
   /** Start with the HUD hidden. Implies e2e. */
   hideHud: boolean
+  /** The integrity worker pauses this long before each phase, so the picker's
+   *  checking state can be seen. Implies e2e; 0 otherwise. */
+  integrityHoldMs: number
 }
 
 export function resolveTestHooks(env: NodeJS.ProcessEnv, isPackaged: boolean, smokeBuild: boolean): TestHooks {
   const e2e = (!isPackaged || smokeBuild) && env.REDLOG_E2E === '1'
-  return { e2e, hideHud: e2e && env.REDLOG_E2E_HIDE_HUD === '1' }
+  const hold = Number(env.REDLOG_E2E_INTEGRITY_HOLD_MS)
+  return { e2e, hideHud: e2e && env.REDLOG_E2E_HIDE_HUD === '1', integrityHoldMs: e2e && Number.isFinite(hold) && hold > 0 ? Math.min(hold, 60_000) : 0 }
 }

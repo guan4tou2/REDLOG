@@ -252,7 +252,14 @@ export interface RedLogAPI {
     canRestoreIndex: () => Promise<boolean>
     restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
-    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | null>
+    /** `cancelled`: Cancel, or another open, ended the database check
+     *  (Spec 073 FR-039a); the project was not opened. `repaired`: the cancel
+     *  came after an index rebuild had begun, which finished and is logged. */
+    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | { cancelled: true; repaired: boolean } | null>
+    /** Ends the database check an open is waiting for. False when none is. */
+    cancelOpen: () => Promise<boolean>
+    /** The check an open waits for: which phase, and how large the database is. */
+    onOpenCheck: (cb: (progress: { id: string; phase: 'checking' | 'repairing'; bytes: number }) => void) => () => void
     delete: (id: string) => Promise<boolean>
     /** `readOnly` is the session of an archived project (Spec 073 FR-032). */
     active: () => Promise<{ id: string; name: string; createdAt: number; readOnly?: boolean } | null>

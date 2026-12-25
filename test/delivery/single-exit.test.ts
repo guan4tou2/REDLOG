@@ -1438,7 +1438,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:create': 'no-event-content:creates a project directory and its config; the response is the project',
   'project:delete': 'no-event-content:deletes a project; the response is the delete result',
   'project:list': 'no-event-content:the project list — ids, names and paths, no rows',
-  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project',
+  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project, or that its database check was cancelled',
+  'project:cancelOpen': 'no-event-content:ends the database check an open waits for; the response is a boolean',
   'project:rename': 'no-event-content:renames a project; the response is the renamed project',
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
@@ -1510,6 +1511,8 @@ const IPC_DELIVER_BASELINE = 2
 const SEND_SITES: Record<string, number> = {
   'src/main/index.ts': 1,
   'src/main/ipc/overlay.ts': 4,
+  // project:openCheck to the main window: the project id, the check phase and the database size.
+  'src/main/ipc/project.ts': 1,
   'src/main/terminal-manager.ts': 1,
   'src/main/tray.ts': 1
 }
