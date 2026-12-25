@@ -1,8 +1,14 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import react from '@vitejs/plugin-react'
 import { DurationSequencer } from './test/helpers/duration-sequencer'
+import { readNativeTests } from './scripts/test-tracks.mjs'
+
+// `npm run test:unit` / `test:native` set this (scripts/test-tracks.mjs); unset,
+// as in `npm test` and CI, both tracks run.
+const track = process.env.REDLOG_TEST_TRACK
+const nativeTests = track ? readNativeTests() : []
 
 const pkgVersion = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8')).version
 
@@ -10,7 +16,8 @@ export default defineConfig({
   plugins: [react()],
   define: { __APP_VERSION__: JSON.stringify(pkgVersion), __APP_BUILD__: JSON.stringify('test-build') },
   test: {
-    include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+    include: track === 'native' ? nativeTests : ['test/**/*.test.ts', 'test/**/*.test.tsx'],
+    exclude: track === 'unit' ? [...configDefaults.exclude, ...nativeTests] : configDefaults.exclude,
     setupFiles: ['./test/setup.ts'],
     // Prints which capabilities test/helpers/requires.ts found missing, and in
     // CI writes them to test-results/ for scripts/verify-skip-baseline.mjs.
