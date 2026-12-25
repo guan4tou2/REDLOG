@@ -49,7 +49,10 @@ export function deliverySelection(
   rules?: DeliveryRules
 ): Loaded {
   return loadDeliveryRequest({
-    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope
+    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope,
+    // The basket's ids are the operator's pins (#322); a pin is a pick of an
+    // automatic screenshot (lead decision on #319).
+    ...(request.subset.kind === 'picked' ? { pinnedIds: new Set(request.subset.eventIds) } : {})
   })
 }
 

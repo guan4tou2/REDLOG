@@ -97,6 +97,9 @@ export interface DeliveryContext {
   targetOf?: (row: DeliveryRow) => ReturnType<typeof classifyTarget>
   /** The row a derived row was made from. */
   sourceOf: (id: string) => DeliveryRow | undefined
+  /** In a `picked` export, whether the operator pinned this row. A pin is a
+   *  pick of an automatic screenshot; it changes nothing else. */
+  isPinned?: (id: string) => boolean
 }
 
 /** A row's terminal, when it has one it can be asked about: an id is an id, and
@@ -327,7 +330,11 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   // (a mark this build cannot read included), so answering a question group
   // cannot take it either. Checked before `ask` for that reason.
   if (isAutomaticScreenshot(row)) {
-    if (effect !== 'deliver' || context.marks.pickedOne?.(row) !== true) {
+    // Or pinned, and this is the export of the pins (#322): the basket is
+    // built one row at a time. Not under a mark the reader cannot resolve.
+    const picked = effect === 'deliver' && context.marks.pickedOne?.(row) === true
+    const pinned = effect !== 'ask' && context.isPinned?.(row.id) === true
+    if (!picked && !pinned) {
       return { state: 'withhold', reason: 'operator-excluded', automatic: true }
     }
     // Picked. The pick says "this frame is evidence", not "deliver it past

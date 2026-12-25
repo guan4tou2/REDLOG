@@ -78,16 +78,16 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     return row.id
   }
 
-  const resolve = async (format: string): Promise<{ id: string; counts: Record<string, number> }> => {
-    const resolved = await call('data:resolveExportPlan', { format, subset: { kind: 'all' } }) as
+  const resolve = async (format: string, subset: Record<string, unknown> = { kind: 'all' }): Promise<{ id: string; counts: Record<string, number> }> => {
+    const resolved = await call('data:resolveExportPlan', { format, subset }) as
       { ok: boolean; error?: string; plan?: { id: string; counts: Record<string, number> } }
     if (!resolved.ok || !resolved.plan) throw new Error(`the plan was not resolved: ${resolved.error}`)
     return resolved.plan
   }
 
   /** Every file an export wrote, as one string, and the paths under it. */
-  const exported = async (format: string): Promise<{ text: string; files: string[] }> => {
-    const plan = await resolve(format)
+  const exported = async (format: string, subset?: Record<string, unknown>): Promise<{ text: string; files: string[] }> => {
+    const plan = await resolve(format, subset)
     const done = await call('data:executeExportPlan', { planId: plan.id }) as { ok: boolean; error?: string; artifactPath?: string }
     if (!done.ok || !done.artifactPath) throw new Error(`the export failed: ${done.error}`)
     const files: string[] = []
@@ -222,6 +222,33 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     const out = await exported('bundle')
     expect(out.files.some((f) => f.endsWith('_periodic.jpg'))).toBe(false)
     expect(out.files.some((f) => f.endsWith('2026-12-25T11-01-00-000Z_manual.jpg'))).toBe(true)
+  })
+
+  // Lead decision on #319, with #322's evidence basket: a pin is a pick. The
+  // basket leaves as a `picked` export, and an automatic screenshot in it is
+  // delivered there, still judged by marks, rules and scope; the same frame in
+  // any other export stays out.
+  it('a pinned periodic frame leaves in a picked export, and only there', async () => {
+    const frame = shot('periodic', '2026-12-25T12-00-00-000Z_periodic.jpg')
+    const other = shot('periodic', '2026-12-25T12-01-00-000Z_periodic.jpg')
+    const picked = { kind: 'picked', projectId: 'eng-1', eventIds: [frame] }
+    expect((await resolve('bundle', picked)).counts.automaticScreenshots ?? 0).toBe(0)
+    const out = await exported('bundle', picked)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T12-00-00-000Z_periodic.jpg'))).toBe(true)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T12-01-00-000Z_periodic.jpg'))).toBe(false)
+    const all = await exported('bundle')
+    expect(all.files.some((f) => f.includes('_periodic'))).toBe(false)
+    expect(other).toBeTruthy()
+  })
+
+  it('a pinned periodic frame the operator excluded stays out of a picked export', async () => {
+    const frame = shot('periodic', '2026-12-25T12-02-00-000Z_periodic.jpg')
+    expect(call('delivery:setExcluded', frame, false)).toBe(false)
+    expect(call('delivery:setExcluded', frame, true)).toBe(true)
+    const { writeDeliveryMark } = await import('../../src/core/delivery/marks')
+    writeDeliveryMark({ decision: 'withhold', reason: 'operator-excluded', selector: { t: 'ids', ids: [frame] } }, { engagementId: 'eng-1', operatorId: 'op-1' })
+    const out = await exported('bundle', { kind: 'picked', projectId: 'eng-1', eventIds: [frame] })
+    expect(out.files.some((f) => f.includes('_periodic'))).toBe(false)
   })
 
   it('a screenshot someone asked for is not reported as periodic', () => {

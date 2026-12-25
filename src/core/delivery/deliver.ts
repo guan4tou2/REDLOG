@@ -109,6 +109,10 @@ export interface DeliveryRequest<R extends DeliverableRow> {
    *  for rows that are delivered. */
   replacementsOf: (id: string) => Replacements
   redact?: DeliveryMask
+  /** The ids of a `picked` export (#322's evidence basket): the operator
+   *  pinned each one, and a pin is a pick of an automatic screenshot (lead
+   *  decision on #319). Only that; every other judgement stands. */
+  pinnedIds?: ReadonlySet<string>
 }
 
 export type DeliveryMask = <R extends DeliverableRow>(row: R) => R
@@ -243,7 +247,8 @@ export function deliveryContext<R extends DeliverableRow>(request: DeliveryReque
     marks: resolution,
     targetOf,
     ruleOf: request.rules && resolveRules(request.rules, request.scope, request.snapshot, targetOf),
-    sourceOf: (id) => byId.get(id)
+    sourceOf: (id) => byId.get(id),
+    ...(request.pinnedIds ? { isPinned: (id: string) => request.pinnedIds!.has(id) } : {})
   }
 }
 

@@ -87,6 +87,10 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
   /** FR-118: judge by the scope now (the default) or by the scope at the time
    *  of each row, replayed from the versions at `basis`. */
   scopeBasis?: ScopeBasis
+  /** The ids of a `picked` export (#322's evidence basket): the operator
+   *  pinned each one, and a pin is a pick of an automatic screenshot (lead
+   *  decision on #319). Only that; every other judgement stands. */
+  pinnedIds?: ReadonlySet<string>
 }
 
 /** What FR-118 adds to a request: the basis, and for `at-event` the scope
@@ -149,6 +153,7 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     scope: input.scope,
     rules: input.rules ?? readDeliveryPolicy(getProjectDir()).rules,
     includeOutOfScope: input.includeOutOfScope,
+    ...(input.pinnedIds ? { pinnedIds: input.pinnedIds } : {}),
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
