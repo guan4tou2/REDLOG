@@ -8,6 +8,7 @@
 // Only `export-events-file.ts` imports this file.
 
 import { code, fenced } from './markdown-text'
+import { compareCodeUnits } from './code-unit-order'
 import { kindTagOf } from './kinds/tag'
 
 export interface CleanupMarkdownRow {
@@ -57,7 +58,7 @@ export class CleanupMarkdownList {
       if (str(a.data?.notes) !== undefined) now.notes = str(a.data?.notes)
       latest.set(id, now)
     }
-    const items = [...this.todos].sort((x, y) => x.timestamp - y.timestamp || x.id.localeCompare(y.id)).map((row) => {
+    const items = [...this.todos].sort((x, y) => x.timestamp - y.timestamp || compareCodeUnits(x.id, y.id)).map((row) => {
       const amended = latest.get(row.id) ?? {}
       const title = amended.title ?? str(row.data?.title) ?? ''
       const notes = amended.notes ?? str(row.data?.notes) ?? ''
