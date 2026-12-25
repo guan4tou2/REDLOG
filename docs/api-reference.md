@@ -478,7 +478,9 @@ output, an HTTP response, an agent's tool result, a DNS answer) and RedLog's own
 rows are not actions and are left out; a kind RedLog does not know is shown.
 `scanned` is the rows read; paging is over them, so a page can hold fewer
 `rows` than `limit` while `hasMore` is `true`. `format=csv` answers
-`text/csv` with the same columns, header first, and the page state in
+`text/csv` with the same columns, header first (a cell that starts with `=`,
+`+`, `-`, `@`, a tab or a CR is quoted behind a leading `'`, so a spreadsheet
+shows it as text instead of running it), and the page state in
 `X-Redlog-Has-More`, `X-Redlog-Next-Cursor` and `X-Redlog-Excluded`. A missing
 `target_id`, an unknown field, a bad time, `limit`, `format` or cursor is `400`.
 No row does not prove nothing happened: it says nothing was recorded, or

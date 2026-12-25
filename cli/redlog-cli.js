@@ -809,8 +809,13 @@ Examples:
         break
       }
       if (flags.csv) {
-        // The same cells the Export menu's CSV writes, cut to --max-chars.
-        const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
+        // The cells src/core/deconflict.ts writes, cut to --max-chars: a cell a
+        // spreadsheet would run (leading = + - @, tab or CR) is quoted behind an
+        // apostrophe, as the route's CSV does.
+        const cell = (v) => {
+          const inert = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
+          return inert !== v || /[",\r\n]/.test(inert) ? `"${inert.replace(/"/g, '""')}"` : inert
+        }
         console.log(d.columns.join(','))
         for (const r of rows) console.log(d.columns.map((c) => cell(String(r[c] ?? ''))).join(','))
         if (d.hasMore) console.error(pageLine(d, againCommand()))

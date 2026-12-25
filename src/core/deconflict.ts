@@ -1,10 +1,11 @@
 // The de-confliction table: what the red team did to one target, one row per
 // action, for a blue team to match against its own alerts (C3.2, C4.1).
 //
-// One function shapes the table for every surface that hands it out: the API
-// (`GET /api/deconflict`, which `redlog-cli deconflict` prints) and the Export
-// menu's de-confliction export. A surface that shaped its own would drift, and
-// a blue team comparing the CLI's answer with the file would find two tables.
+// One function shapes the table for every surface that hands it out. Today
+// that is the API (`GET /api/deconflict`, which `redlog-cli deconflict`
+// prints). The Export menu's de-confliction export (C3.2) is not built yet; it
+// is to call this module rather than shape its own, so a blue team comparing
+// the CLI's answer with the file finds one table.
 //
 // The rows given here must be what `deliver()` yielded: this module masks
 // nothing and decides nothing about scope or withholding. It reads no store.
@@ -88,9 +89,17 @@ export function deconflictRows(rows: readonly RedLogEvent[], operatorName: (oper
   return out
 }
 
-const csvCell = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+/** One CSV cell. The command and URL hold text a target can influence, and the
+ *  file is opened in a spreadsheet: a cell that starts with `=`, `+`, `-`, `@`,
+ *  a tab or a CR would run as a formula or a DDE call there. Such a cell gets a
+ *  leading apostrophe, which a spreadsheet shows as text, and is quoted. */
+function csvCell(value: string): string {
+  const inert = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  return inert !== value || /[",\r\n]/.test(inert) ? `"${inert.replace(/"/g, '""')}"` : inert
+}
 
-/** RFC 4180 CSV of the table, header first, CRLF line ends. */
+/** RFC 4180 CSV of the table, header first, CRLF line ends. Cells that a
+ *  spreadsheet would run are neutralised (csvCell). */
 export function deconflictCsv(rows: readonly DeconflictRow[]): string {
   return [DECONFLICT_COLUMNS.join(','), ...rows.map((r) => DECONFLICT_COLUMNS.map((c) => csvCell(r[c])).join(','))].join('\r\n')
 }
