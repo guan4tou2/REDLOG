@@ -2,7 +2,7 @@
 
 > **狀態**：current  
 > **範圍**：`docs/` 的索引與放置規則  
-> **最後核對**：2026-12-23 於 `main@35b2c01e` 核對：根目錄文件、`docs/`（不含 `records/`、`archive/`）與各 README 的相對連結都指向存在的檔案，`CHANGELOG.md` 的歷史連結除外。各文件的內容是否仍成立，看該文件自己的「最後核對」。
+> **最後核對**：2026-12-25 於 `main@bb409ddf` 核對：根目錄文件、`docs/`、`specs/` 的 Markdown 相對連結都指向存在的檔案，`CHANGELOG.md` 的歷史連結與 `archive/design-project-sync.md` 指向已刪除 `design/assets/` 的一條除外。各文件的內容是否仍成立，看該文件自己的「最後核對」。
 
 文件按操作、工程、規格與歷史分流；此頁不宣告未經驗收的版本能力。RedLog 保存已接入來源能觀測到的操作與 HTTP(S) 證據；沒有事件不等於沒有操作，來源 running 也不等於完整擷取。
 
@@ -54,8 +54,6 @@
 - [Plugin kernel](design/DESIGN-plugin-kernel.md)、[E1 target extractors](design/DESIGN-E1-target-extractor-plugins.md)：核心＋外掛與 envelope。
 - [Two-tier chain](design/DESIGN-two-tier-chain.md)、[Logged-tier retention](design/DESIGN-logged-tier-retention.md)：chained／logged 兩層與保存期限。
 - [Traffic capture](design/DESIGN-traffic-capture.md)、[Traffic attribution](design/DESIGN-traffic-attribution.md)：HTTP 擷取路徑與依工具歸因。
-- [Stitch 整合設計](design/UIUX-STITCH-DESIGN.md)：跨頁設計決策與 React 整合契約，Draft，2026-11-06 快照。
-- [Forensic Editorial](design/UIUX-FORENSIC-EDITORIAL.md)：尚未完成的全產品視覺與操作矩陣，由 Spec 062 承接。
 
 研究筆記（`research/`）：[Tool design analysis](research/RESEARCH-tool-design-analysis.md)、[Onboarding references](research/RESEARCH-onboarding-references.md)、[同類系統的設計參考](research/PRIOR-ART-SUMMARY.md)（2026-11-12，四份報告的整合與對各階段的影響）、[Topic E：滲透測試平台、紅隊作業紀錄與調查工具](research/PRIOR-ART-E-pentest-platforms-and-operator-tools.md)（2026-11-18，以產品為單位的比較）、[工具輸出的事實與技術標記](research/RESEARCH-tool-output-facts-and-technique-tags.md)（2026-11-18，兩個已定方向的實作與設計分析）。外部產品的參考，不是需求。
 

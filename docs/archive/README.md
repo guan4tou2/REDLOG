@@ -70,3 +70,15 @@ Design project and maps each design screen to the repository files it was drawn
 from. Its last sync is 2026-09-09: the paths, line numbers and several IPC
 channels it lists are gone. [UIUX-STANDARD](../UIUX-STANDARD.md) still cites its
 2026-09-04 and 2026-09-09 entries for why two decisions were taken.
+
+### Archived 2026-12-25 — superseded UI design drafts
+
+Moved from `docs/design/` by [MASTER-BACKLOG](../records/2026-12-24/MASTER-BACKLOG.md)
+T0.5. The rules in force are [UIUX-STANDARD](../UIUX-STANDARD.md) and, for the
+workspace layout and acceptance, [Spec 064](../../specs/064-recording-first-workspace/ux-contract.md).
+Both files were moved unchanged except for their three header lines.
+
+| Page | What it is | Status |
+|---|---|---|
+| [Stitch 整合設計](UIUX-STITCH-DESIGN.md) | Cross-page decisions and React integration contract, 2026-11-06 snapshot | Its confirmed decisions are rows UX-001, UX-002, UX-005, UX-006 and UX-008 of the standard's decision appendix. It still describes the Bookmarks page (removed 2026-12-06) and pivot rows (replaced by tunnel intervals, #243–#253). This move reverses [ruling 85](../records/2026-12-10/DECISIONS.md) of 2026-12-10, which kept it in `design/` |
+| [Forensic Editorial](UIUX-FORENSIC-EDITORIAL.md) | Whole-product visual foundation and per-page acceptance matrix, 2026-10-26 | Its own header defers to Spec 064. The Obsidian Red palette stayed a candidate (it measured below the contrast rule). The matrix is all NOT RUN; Spec 062 T091 and T092 are still open and cite this file by its new path |
