@@ -343,8 +343,10 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'secret_revealed') return t('eventTitle.secretRevealed', { fields: (d.fields as string[])?.join(', ') || t('eventTitle.secretRevealedUnknown') })
       if (d.subtype === 'connection_capture_started') return t('eventTitle.connectionCaptureOn')
       if (d.subtype === 'capture_gap' && d.reason === 'gap-unsaved') return t('eventTitle.gapUnsaved', { count: String(d.skipped_units ?? '?') })
-      // An AI transcript's pause gap (tailer-host.ts reportGap): no reason, an agent.
+      // An AI transcript's gap (tailer-host.ts): an agent, and no reason when it was Pause.
       if (d.subtype === 'capture_gap' && typeof d.agent === 'string') {
+        if (d.reason === 'source-unreadable') return t('eventTitle.gapAiUnreadable', { agent: d.agent, count: String(d.skipped_bytes ?? '?') })
+        if (d.reason === 'source-unverified') return t('eventTitle.gapAiUnverified', { agent: d.agent })
         if (typeof d.skipped_units === 'number' && d.skipped_units > 0) {
           return t('eventTitle.gapAiPaused', { agent: d.agent, count: d.skipped_units })
         }

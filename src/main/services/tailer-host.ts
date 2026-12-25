@@ -287,6 +287,12 @@ interface SessionState {
   discardPartial: boolean
   checkpointPaused: boolean
   pauseSkippedBytes: number
+  /** Bytes a Pause dropped that were there before it, unread because the
+   *  source could not be read. Null when there is no such gap; 0 when a new
+   *  file was dropped whose size says nothing about how much. */
+  unreadableBytes: number | null
+  /** The byte before the offset has not been read yet (see checkBoundary). */
+  boundaryUnread: boolean
   resumedAt: number
   unitSidecarOffset: number
   replayFrom?: number
@@ -305,6 +311,8 @@ interface SessionState {
   idleTimer: NodeJS.Timeout | null
   retryTimer: NodeJS.Timeout | null
   retryAttempt: number
+  /** Passes in a row that could not read the source; 0 once one could. */
+  unreadablePasses: number
   lastSnapshotBytes: number
   bytesAppendedSinceSnapshot: number
   driftAdvisoryFired: Set<string>
@@ -317,7 +325,7 @@ interface SessionState {
   runningHash: ResumableSha256
   /** The JSONL source's file identity (dev:ino) when it was last read. A
    *  different one is a new file at the same path when its head differs too: a
-   *  reset, whatever its size. Set only together with `sourceHead`. */
+   *  reset, whatever its size. Without `sourceHead` it is unverified. */
   sourceId?: string
   /** SHA-256 of the source's first bytes (up to SOURCE_HEAD_BYTES). A new
    *  identity with the same head is the same file: some file systems (a 9P
@@ -408,10 +416,13 @@ const RETRY_LIMIT = 5
 
 /** A failed pass is read again on the next file event or restart. The last
  *  turn of a session gets neither, so a few backed-off passes cover it; after
- *  those it waits for the same two things, with the error in capture health. */
+ *  those it waits for the same two things, with the error in capture health.
+ *  A source that cannot be read has no limit: it is tried at the longest delay
+ *  until it can, which also keeps the error in capture health. */
 function scheduleRetry(s: SessionState): void {
-  if (s.retryTimer || s.retryAttempt >= RETRY_LIMIT) return
-  s.retryTimer = setTimeout(() => { s.retryTimer = null; catchUpSession(s.agentKind, s.sessionId) }, RETRY_BASE_MS * 2 ** s.retryAttempt++)
+  if (s.retryTimer || (!s.unreadablePasses && s.retryAttempt >= RETRY_LIMIT)) return
+  const attempt = s.unreadablePasses ? Math.min(s.unreadablePasses, RETRY_LIMIT) - 1 : s.retryAttempt++
+  s.retryTimer = setTimeout(() => { s.retryTimer = null; catchUpSession(s.agentKind, s.sessionId) }, RETRY_BASE_MS * 2 ** attempt)
   s.retryTimer.unref?.()
 }
 
@@ -925,7 +936,7 @@ function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: numbe
   try {
     fs.writeFileSync(tmp, JSON.stringify({ source: s.sourcePath, startedAt: activationFor(s.agentKind, s.sessionId), base: s.sourceBaseOffset,
       offset, savedBytes: bytes, discardPartial: s.discardPartial, paused: s.checkpointPaused,
-      skippedBytes: s.pauseSkippedBytes, gapStartedAt: s.pauseStartedAt, resumedAt: s.resumedAt, skipMissingParents: s.skipMissingParents,
+      skippedBytes: s.pauseSkippedBytes, unreadableBytes: s.unreadableBytes, boundaryUnread: s.boundaryUnread, gapStartedAt: s.pauseStartedAt, resumedAt: s.resumedAt, skipMissingParents: s.skipMissingParents,
       ignoredParents: Object.fromEntries(s.ignoredParents),
       ...(hash.bytes === bytes ? { hash: hash.state() } : {}), sourceId: s.sourceId, sourceHead: s.sourceHead,
       replayFrom: s.adapter.perMessageDir || !s.pendingByParentUuid.size ? undefined : Math.min(...[...s.pendingByParentUuid.values()].flat().map(q => q.sidecarOffset)) }), { mode: 0o600 })
@@ -935,30 +946,67 @@ function checkpoint(s: SessionState, offset = s.sourceOffset, savedBytes?: numbe
 
 /** Boundaries are metadata only: never append paused source bytes to evidence. */
 function discardJsonl(s: SessionState): void {
-  const { size, id } = sourceStat(s.sourcePath)
-  // Paused content is omitted whether it was appended or the file was
-  // replaced; after resume the replaced file is not read again from 0.
-  rememberSource(s, id)
-  if (size !== s.sourceOffset) {
-    s.pauseSkippedBytes += Math.max(0, size - s.sourceOffset)
-    s.pauseStartedAt ??= Date.now()
-    s.discardPartial = false
-    if (size > 0) {
-      const fd = fs.openSync(s.sourcePath, 'r')
-      try { const tail = Buffer.alloc(1); fs.readSync(fd, tail, 0, 1, size - 1); s.discardPartial = tail[0] !== 10 }
-      finally { fs.closeSync(fd) }
+  let fd: number | undefined
+  // A stat is enough to place the boundary. When the file cannot be opened, the
+  // next pass that reads it finds out whether the boundary cuts a line.
+  try { fd = fs.openSync(s.sourcePath, 'r') } catch { /* boundary from the stat below */ }
+  const { unreadableBytes, pauseSkippedBytes, pauseStartedAt, discardPartial, boundaryUnread, sourceId, sourceHead } = s
+  let size: number
+  try {
+    const st = sourceStat(fd ?? s.sourcePath)
+    size = st.size
+    const skipped = Math.max(0, size - s.sourceOffset)
+    if (s.unreadablePasses) {
+      // These bytes were there before the pause. A new file none of whose bytes
+      // lie past the offset was not read either (a freed inode can come back,
+      // so a smaller file is new whatever its id).
+      const same = size >= s.sourceOffset && (st.id === sourceId
+        || (fd !== undefined && sourceHead !== undefined && sourceHeadOf(fd, sourceHead.bytes, size)?.sha256 === sourceHead.sha256))
+      if (skipped || !same) s.unreadableBytes = (s.unreadableBytes ?? 0) + skipped
+    } else s.pauseSkippedBytes += skipped
+    if (size !== s.sourceOffset) {
+      s.pauseStartedAt ??= Date.now()
+      s.discardPartial = false
+      s.boundaryUnread = size > 0
+      if (fd !== undefined) checkBoundary(s, fd, size)
     }
-  }
+    // Paused content is omitted whether it was appended or the file was
+    // replaced; after resume the replaced file is not read again from 0.
+    rememberSource(s, fd, st)
+    checkpoint(s, size)
+  } catch (e) {
+    // The offset did not move, so these bytes are counted again next time.
+    Object.assign(s, { unreadableBytes, pauseSkippedBytes, pauseStartedAt, discardPartial, boundaryUnread, sourceId, sourceHead })
+    throw e
+  } finally { if (fd !== undefined) fs.closeSync(fd) }
+  s.sourceOffset = size
+  s.unreadablePasses = 0
   s.pendingLineBuffer = ''
   s.pendingByParentUuid.clear()
   s.skipMissingParents = true
   s.toolCommandByUseId.clear()
   s.ignoredParents.clear()
-  checkpoint(s, size)
-  s.sourceOffset = size
+  checkpoint(s)
+}
+
+/** Whether the offset cuts a line, whose rest then belongs to the pause. */
+function checkBoundary(s: SessionState, fd: number, offset: number): void {
+  if (!s.boundaryUnread) return
+  const last = Buffer.alloc(1)
+  try { if (!fs.readSync(fd, last, 0, 1, offset - 1)) return } catch { return }
+  s.discardPartial = last[0] !== 10
+  s.boundaryUnread = false
 }
 
 function reportGap(s: SessionState): void {
+  if (s.unreadableBytes !== null) {
+    const ev = ingestEvent('system', { subtype: 'capture_gap', reason: 'source-unreadable', agent: s.agentKind, session_id: s.sessionId,
+      skipped_bytes: s.unreadableBytes, gap_ended_at: Date.now(),
+      description: 'The transcript could not be read before recording paused: content written before the pause is missing.'
+    }, ids())
+    if (!ev) throw new Error('AI capture gap was not saved')
+    s.unreadableBytes = null
+  }
   if (!s.pauseSkippedBytes && !s.pauseSkippedLines) return
   const ev = ingestEvent('system', { subtype: 'capture_gap', agent: s.agentKind, session_id: s.sessionId,
     skipped_bytes: s.pauseSkippedBytes, skipped_units: s.pauseSkippedLines,
@@ -986,25 +1034,35 @@ function appendAndCommit(s: SessionState, bytes: Buffer, offset: number): void {
   clearCaptureError(`agent-${s.agentKind}`)
 }
 
-function catchUpJsonl(s: SessionState): void {
-  if (!cfg.enabled || sessions.get(sessionKey(s.agentKind, s.sessionId)) !== s) return
+/** One pass over the source through one descriptor, so its id, size, head and
+ *  body are of the same file whatever happens to the path meanwhile. Handles a
+ *  replaced or shorter file, and returns the bytes after the offset, or null
+ *  when there are none. */
+function readSource(s: SessionState): { sourceSize: number; limit: number; bytes: Buffer } | null {
+  let fd: number
+  try { fd = fs.openSync(s.sourcePath, 'r') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') s.unreadablePasses++
+    throw e
+  }
   try {
-    if (eventBus.paused || s.checkpointPaused) {
-      // Also recover a shutdown/crash during a persisted pause without replay.
-      discardJsonl(s)
-      if (eventBus.paused) return
-      s.checkpointPaused = false; checkpoint(s)
-    }
-    const { size: sourceSize, id: sourceId } = sourceStat(s.sourcePath)
-    let replaced = s.sourceId !== undefined && s.sourceHead !== undefined && sourceId !== s.sourceId
-    // A file smaller than the offset is a reset whatever its head says.
-    if (replaced && sourceSize >= s.sourceOffset) {
-      const head = sourceHeadOf(s.sourcePath, s.sourceHead!.bytes)
-      // Unknown is not "replaced", and not "the same file" either: reading on
-      // from the old offset could skip a new file's start. Decide on a later pass.
-      // A read shorter than the file allows is as unknown as a failed one.
-      if (!head || head.bytes < Math.min(sourceSize, s.sourceHead!.bytes)) throw new Error('AI transcript changed its file id and its start could not be read')
-      if (head.sha256 === s.sourceHead!.sha256) { s.sourceId = sourceId; checkpoint(s); replaced = false }
+    const st = sourceStat(fd)
+    const sourceSize = st.size
+    let replaced = false
+    if (s.sourceId !== undefined && st.id !== s.sourceId) {
+      // A file smaller than the offset is a reset whatever its head says.
+      if (sourceSize < s.sourceOffset) replaced = true
+      else {
+        const head = sourceHeadOf(fd, s.sourceHead?.bytes ?? SOURCE_HEAD_BYTES, sourceSize)
+        // Unknown is not "replaced", and not "the same file" either: reading on
+        // from the old offset could skip a new file's start. Decide on a later pass.
+        if (!head) {
+          s.unreadablePasses++
+          throw new Error('AI transcript changed its file id and its start could not be read')
+        }
+        if (s.sourceHead) replaced = head.sha256 !== s.sourceHead.sha256
+        else if (s.sourceOffset > 0) reportUnverified(s)
+        if (!replaced) { s.sourceId = st.id; s.sourceHead ??= head; checkpoint(s) }
+      }
     }
     if (replaced || (s.adapter.detectReset?.(s.sourceOffset, sourceSize) ?? (sourceSize < s.sourceOffset))) {
       const size = fs.existsSync(s.sidecarPath) ? fs.statSync(s.sidecarPath).size : 0
@@ -1015,21 +1073,51 @@ function catchUpJsonl(s: SessionState): void {
         ...(replaced ? { source_replaced: true } : {})
       }, ids())
       if (!ev) throw new Error('AI reset was not saved')
-      rememberSource(s, sourceId)
-      s.discardPartial = false; checkpoint(s, 0); s.sourceOffset = 0
+      rememberSource(s, fd, st)
+      s.discardPartial = false; s.boundaryUnread = false; checkpoint(s, 0); s.sourceOffset = 0
       s.pendingByParentUuid.clear(); s.pendingLineBuffer = ''; s.postCompact = true
       s.ignoredParents.clear(); s.toolCommandByUseId.clear(); s.skipMissingParents = true
     }
     if (s.sourceId === undefined || (s.sourceHead?.bytes ?? 0) < Math.min(sourceSize, SOURCE_HEAD_BYTES)) {
-      const head = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
-      if (head) { s.sourceId = sourceId; s.sourceHead = head; checkpoint(s) }
+      const head = sourceHeadOf(fd, SOURCE_HEAD_BYTES, sourceSize)
+      if (head || s.sourceId === undefined) { s.sourceId = st.id; s.sourceHead = head; checkpoint(s) }
     }
-    if (sourceSize <= s.sourceOffset) return
+    if (sourceSize <= s.sourceOffset) return null
+    checkBoundary(s, fd, s.sourceOffset)
+    if (s.boundaryUnread) {
+      s.unreadablePasses++
+      throw new Error('AI transcript could not be read where recording paused')
+    }
     const limit = Math.min(sourceSize - s.sourceOffset, 10 * 1024 * 1024)
-    const fd = fs.openSync(s.sourcePath, 'r')
-    let bytes: Buffer
-    try { bytes = Buffer.alloc(limit); const read = fs.readSync(fd, bytes, 0, limit, s.sourceOffset); bytes = bytes.subarray(0, read) }
-    finally { fs.closeSync(fd) }
+    const buf = Buffer.alloc(limit)
+    return { sourceSize, limit, bytes: buf.subarray(0, fs.readSync(fd, buf, 0, limit, s.sourceOffset)) }
+  } finally { fs.closeSync(fd) }
+}
+
+/** The file id changed and no head was kept to compare, so this may be another
+ *  file, read on from the offset. Reading it from 0 could take in paused content. */
+function reportUnverified(s: SessionState): void {
+  const ev = ingestEvent('system', { subtype: 'capture_gap', reason: 'source-unverified', agent: s.agentKind, session_id: s.sessionId,
+    unverified_bytes: s.sourceOffset, gap_ended_at: Date.now(),
+    description: 'The transcript may have been replaced while its start could not be read: its first bytes may be missing.'
+  }, ids())
+  if (!ev) throw new Error('AI capture gap was not saved')
+}
+
+function catchUpJsonl(s: SessionState): void {
+  if (!cfg.enabled || sessions.get(sessionKey(s.agentKind, s.sessionId)) !== s) return
+  try {
+    if (eventBus.paused || s.checkpointPaused) {
+      // Also recover a shutdown/crash during a persisted pause without replay.
+      discardJsonl(s)
+      if (eventBus.paused) return
+      s.checkpointPaused = false; checkpoint(s)
+    }
+    const pass = readSource(s)
+    if (s.unreadablePasses) { s.unreadablePasses = 0; clearCaptureError(`agent-${s.agentKind}`) }
+    if (!pass) return
+    const { sourceSize, limit } = pass
+    let bytes = pass.bytes
     if (s.discardPartial) {
       const end = bytes.indexOf(10)
       const skip = end < 0 ? bytes.length : end + 1
@@ -1098,7 +1186,7 @@ const onRecording = (recording: boolean): void => {
       else discardJsonl(s)
       s.resumedAt = resumeBoundary; s.skipMissingParents = true
       if (recording) { s.checkpointPaused = false; checkpoint(s) }
-    } catch (e) { noteCaptureError(`agent-${s.agentKind}`, e) }
+    } catch (e) { noteCaptureError(`agent-${s.agentKind}`, e); scheduleRetry(s) }
   }
 }
 eventBus.on('recording', onRecording)
@@ -1211,31 +1299,32 @@ function emitSnapshot(s: SessionState, reason: 'idle' | 'session_close' | 'perio
 
 /** Size and file identity in one stat. `bigint` because an NTFS file id does
  *  not fit a double. */
-function sourceStat(p: string): { size: number; id: string } {
-  const st = fs.statSync(p, { bigint: true })
+function sourceStat(source: number | string): { size: number; id: string } {
+  const st = typeof source === 'number' ? fs.fstatSync(source, { bigint: true }) : fs.statSync(source, { bigint: true })
   return { size: Number(st.size), id: `${st.dev}:${st.ino}` }
 }
 
 const SOURCE_HEAD_BYTES = 4096
 
-/** Undefined when the head could not be read, which says nothing about the file. */
-function sourceHeadOf(p: string, limit: number): { bytes: number; sha256: string } | undefined {
+/** Undefined when the head could not be read, or not all of it, which says
+ *  nothing about the file. */
+function sourceHeadOf(fd: number, limit: number, size: number): { bytes: number; sha256: string } | undefined {
   try {
-    const buf = Buffer.alloc(limit)
-    const fd = fs.openSync(p, 'r')
+    const buf = Buffer.alloc(Math.min(limit, size))
     let n = 0
-    try { n = limit ? fs.readSync(fd, buf, 0, limit, 0) : 0 } finally { fs.closeSync(fd) }
-    return { bytes: n, sha256: crypto.createHash('sha256').update(buf.subarray(0, n)).digest('hex') }
+    while (n < buf.length) {
+      const read = fs.readSync(fd, buf, n, buf.length - n, n)
+      if (!read) return undefined
+      n += read
+    }
+    return { bytes: n, sha256: crypto.createHash('sha256').update(buf).digest('hex') }
   } catch { return undefined }
 }
 
-/** Take the file now at the source path as the one being read. An id is kept
- *  only with the head that can vouch for it. Without one, the next pass that can
- *  read the head records both, unchecked: a file replaced in between is read on
- *  from the offset. Keeping the old id instead could read paused content. */
-function rememberSource(s: SessionState, id: string): void {
-  s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
-  s.sourceId = s.sourceHead && id
+/** Take the file now at the source path as the one being read. */
+function rememberSource(s: SessionState, fd: number | undefined, st: { size: number; id: string }): void {
+  s.sourceId = st.id
+  s.sourceHead = fd === undefined ? undefined : sourceHeadOf(fd, SOURCE_HEAD_BYTES, st.size)
 }
 
 function fileSha256(p: string): string {
@@ -1350,6 +1439,8 @@ export function registerSession(agentKind: string, sourcePath: string): void {
     discardPartial: false,
     checkpointPaused: eventBus.paused,
     pauseSkippedBytes: 0,
+    unreadableBytes: null,
+    boundaryUnread: false,
     resumedAt: 0,
     unitSidecarOffset: 0,
     completedFiles: new Map(),
@@ -1367,6 +1458,7 @@ export function registerSession(agentKind: string, sourcePath: string): void {
     idleTimer: null,
     retryTimer: null,
     retryAttempt: 0,
+    unreadablePasses: 0,
     lastSnapshotBytes: 0,
     bytesAppendedSinceSnapshot: 0,
     driftAdvisoryFired: new Set(),
@@ -1387,7 +1479,7 @@ export function registerSession(agentKind: string, sourcePath: string): void {
       s.sourceOffset = cursor.offset ?? cursor.base
       s.discardPartial = cursor.discardPartial === true
       s.checkpointPaused = cursor.paused === true || eventBus.paused
-      s.pauseSkippedBytes = cursor.skippedBytes ?? 0; s.pauseStartedAt = cursor.gapStartedAt ?? null
+      s.pauseSkippedBytes = cursor.skippedBytes ?? 0; s.unreadableBytes = cursor.unreadableBytes ?? null; s.boundaryUnread = cursor.boundaryUnread === true; s.pauseStartedAt = cursor.gapStartedAt ?? null
       if (cursor.ignoredParents) {
         if (typeof cursor.ignoredParents !== 'object' || Array.isArray(cursor.ignoredParents) || Object.values(cursor.ignoredParents).some(id => id !== null && typeof id !== 'string')) throw new Error('Invalid AI parent metadata')
         s.ignoredParents = new Map(Object.entries(cursor.ignoredParents))

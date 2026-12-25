@@ -9,7 +9,7 @@ import * as path from 'path'
 // this file exists to catch. REDLOG_TAILER_BIG_MB raises the size (200 for the
 // measurement in the PR); the default keeps the suite fast.
 
-const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short' }))
+const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short', failOpen: false, failCheckpoint: false, beforeOpen: null as null | (() => void) }))
 
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>()
@@ -18,12 +18,16 @@ vi.mock('fs', async (importOriginal) => {
     reads.byPath.set(key, (reads.byPath.get(key) ?? 0) + n)
   }
   const openSync = ((p: string, ...rest: unknown[]) => {
+    if (reads.beforeOpen && String(p).endsWith('.jsonl') && rest[0] === 'r') { const swap = reads.beforeOpen; reads.beforeOpen = null; swap() }
+    if (reads.failOpen && String(p).endsWith('.jsonl') && rest[0] === 'r') throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' })
     const fd = (real.openSync as (...a: unknown[]) => number)(p, ...rest)
     reads.fdPath.set(fd, String(p))
     return fd
   }) as typeof real.openSync
   const readSync = ((fd: number, ...rest: unknown[]) => {
     // Only the tailer's head probe: at most 4096 bytes, from byte 0.
+    // A head read cut short stays short: nothing more comes for the rest of it.
+    if (reads.failHead === 'short' && reads.fdPath.get(fd)?.endsWith('.jsonl') && Number(rest[3]) > 0 && Number(rest[3]) < 4096) return 0
     const failing = reads.failHead && reads.fdPath.get(fd)?.endsWith('.jsonl') && Number(rest[2]) <= 4096 && rest[3] === 0
     if (failing && reads.failHead === 'short') rest[2] = Math.min(Number(rest[2]), 100)
     else if (failing) {
@@ -38,7 +42,11 @@ vi.mock('fs', async (importOriginal) => {
     if (typeof p === 'string' && !p.endsWith('.json')) note(p, typeof out === 'string' ? Buffer.byteLength(out) : out.length)
     return out
   }) as typeof real.readFileSync
-  const mod = { ...real, openSync, readSync, readFileSync }
+  const writeFileSync = ((p: unknown, ...rest: unknown[]) => {
+    if (reads.failCheckpoint && String(p).endsWith('.offset.json.tmp')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+    return (real.writeFileSync as (...a: unknown[]) => void)(p, ...rest)
+  }) as typeof real.writeFileSync
+  const mod = { ...real, openSync, readSync, readFileSync, writeFileSync }
   return { ...mod, default: mod }
 })
 
@@ -49,6 +57,7 @@ const db = await import('../src/core/db/index')
 const { createOperator, generateToken } = await import('../src/core/db/operators')
 const { claudeCodeAdapter } = await import('../optional-plugins/claude-code/adapter')
 const { eventBus } = await import('../src/core/event-bus')
+const { getCaptureError } = await import('../src/core/capture-health')
 const crypto = await import('crypto')
 
 const MB = 1024 * 1024
@@ -118,6 +127,10 @@ beforeEach(() => {
 
 afterEach(() => {
   reads.failHead = false
+  reads.failOpen = false
+  reads.failCheckpoint = false
+  reads.beforeOpen = null
+  vi.useRealTimers()
   if (eventBus.paused) eventBus.resume()
   host.stopHost()
   try { db.closeDB() } catch { /* ignore */ }
@@ -211,6 +224,8 @@ describe('when the head of the transcript cannot be read', () => {
   const session = (): { sourceId?: string; sourceOffset: number } => host._sessionsForTest().get(`claude-code:${SID}`)!
   const resets = (): Array<Record<string, unknown>> => events.queryEvents({ agentType: 'agent', limit: 1000 })
     .filter((e) => e.data.subtype === 'transcript_compacted').map((e) => e.data)
+  const gaps = (): Array<Record<string, unknown>> => events.queryEvents({ agentType: 'system', limit: 1000 })
+    .filter((e) => e.data.subtype === 'capture_gap').map((e) => e.data)
   /** Put `bytes` at the source path under a new file id. */
   const swap = (bytes: Buffer): void => {
     fs.writeFileSync(source + '.tmp', bytes)
@@ -285,13 +300,139 @@ describe('when the head of the transcript cannot be read', () => {
     expect(resets()).toHaveLength(1)
     expect(messages().sort()).toEqual(['before', 'opening', 'truncated'])
     for (let i = 0; i < 2; i++) { swap(smaller); host.catchUpSession('claude-code', SID); settle() }
-    // Still reading, not failing every pass.
+    // Still reading once it can, not failing every pass.
+    reads.failHead = false
     swap(Buffer.concat([smaller, Buffer.from(user('t1', 'after truncation'))]))
     host.catchUpSession('claude-code', SID)
     expect(messages()).toContain('after truncation')
-    reads.failHead = false
     swap(fs.readFileSync(source))
     host.catchUpSession('claude-code', SID)
+    expect(resets()).toHaveLength(1)
+  })
+
+  it('does not store a short head as the whole one', () => {
+    fs.writeFileSync(source, Buffer.concat([Buffer.from(user('h0', 'first')), bulk(2 * MB, 'h')]))
+    reads.failHead = 'short'
+    host.catchUpSession('claude-code', SID)
+    reads.failHead = false
+    // The same first 100 bytes, and different ones after them.
+    swap(Buffer.concat([Buffer.from(user('h0', 'first').slice(0, -1) + ' \n' + user('h1', 'other start')), bulk(3 * MB, 'i')]))
+    host.catchUpSession('claude-code', SID)
+    // 100 matching bytes are not a match: it cannot be verified, and says so.
+    expect(gaps().filter((g) => g.reason === 'source-unverified')).toHaveLength(1)
+  })
+
+  it('keeps trying past the retry limit, with the error live, and reads the last turn', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    swap(Buffer.concat([fs.readFileSync(source), Buffer.from(user('z', 'last words'))]))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    vi.advanceTimersByTime(20 * 60_000)
+    expect(getCaptureError('agent-claude-code')?.message).toMatch(/could not be read/)
+    reads.failHead = false
+    vi.advanceTimersByTime(16_000)
+    expect(messages()).toContain('last words')
+    expect(getCaptureError('agent-claude-code')).toBeUndefined()
+    expect(gaps()).toEqual([])
+  })
+
+  it('names the unreadable source, not Pause, for turns dropped by a Pause in between', () => {
+    const unread = user('q0', 'written before pause')
+    swap(Buffer.concat([fs.readFileSync(source), Buffer.from(unread)]))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    eventBus.pause()
+    const paused = user('q1', 'paused secret')
+    fs.appendFileSync(source, paused)
+    host.catchUpSession('claude-code', SID)
+    reads.failHead = false
+    eventBus.resume()
+    fs.appendFileSync(source, user('q2', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    expect(messages()).toContain('after resume')
+    expect(messages()).not.toContain('paused secret')
+    const rows = gaps()
+    expect(rows).toHaveLength(2)
+    expect(rows.find((g) => g.reason === 'source-unreadable')).toMatchObject({ agent: 'claude-code', skipped_bytes: Buffer.byteLength(unread) })
+    expect(rows.find((g) => g.reason === undefined)).toMatchObject({ skipped_bytes: Buffer.byteLength(paused) })
+  })
+
+  it('keeps the turns after Resume when the file could not be opened across the Pause', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const unread = user('o0', 'written before pause')
+    fs.appendFileSync(source, unread)
+    reads.failOpen = true
+    host.catchUpSession('claude-code', SID)
+    eventBus.pause()
+    const paused = user('o1', 'paused secret')
+    // Paused in the middle of a line: its rest arrives after Resume.
+    fs.appendFileSync(source, paused.slice(0, 60))
+    eventBus.resume()
+    fs.appendFileSync(source, paused.slice(60) + user('o2', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    vi.advanceTimersByTime(5 * 60_000)
+    reads.failOpen = false
+    vi.advanceTimersByTime(16_000)
+    expect(messages().sort()).toEqual(['after resume', 'before', 'opening'])
+    expect(fs.readFileSync(sidecar()).includes('paused secret')).toBe(false)
+    expect(gaps().find((g) => g.reason === 'source-unreadable')).toMatchObject({ skipped_bytes: Buffer.byteLength(unread) })
+    expect(gaps().find((g) => g.reason === undefined)).toMatchObject({ skipped_bytes: 60 })
+  })
+
+  it('counts dropped bytes once when the checkpoint at Pause fails', () => {
+    const unread = user('k0', 'written before pause')
+    swap(Buffer.concat([fs.readFileSync(source), Buffer.from(unread)]))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    // The boundary itself is saved; only this session's checkpoint fails.
+    reads.failCheckpoint = true
+    eventBus.pause()
+    reads.failCheckpoint = false
+    reads.failHead = false
+    host.catchUpSession('claude-code', SID)
+    eventBus.resume()
+    fs.appendFileSync(source, user('k1', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    expect(gaps()).toMatchObject([{ reason: 'source-unreadable', skipped_bytes: Buffer.byteLength(unread) }])
+  })
+
+  it('leaves a gap when a Pause drops a smaller file it never read', () => {
+    swap(Buffer.concat([fs.readFileSync(source), Buffer.from(user('m0', 'x'))]))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    swap(Buffer.from(user('m1', 'never read')))
+    eventBus.pause()
+    reads.failHead = false
+    eventBus.resume()
+    fs.appendFileSync(source, user('m2', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    expect(messages()).toContain('after resume')
+    expect(gaps().filter((g) => g.reason === 'source-unreadable')).toHaveLength(1)
+  })
+
+  it('says so when it reads on in a file it could not verify', () => {
+    eventBus.pause()
+    reads.failHead = true
+    fs.appendFileSync(source, user('w0', 'paused'))
+    host.catchUpSession('claude-code', SID)
+    eventBus.resume()
+    reads.failHead = false
+    const offset = session().sourceOffset
+    swap(Buffer.concat([Buffer.from(user('w1', 'skipped start')), bulk(BIG + MB, 'w'), Buffer.from(user('w2', 'new tail'))]))
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(messages()).toContain('new tail')
+    expect(gaps().filter((g) => g.reason === 'source-unverified')).toMatchObject([{ agent: 'claude-code', unverified_bytes: offset }])
+  })
+
+  it('reads one file per pass when the path is swapped between stat and open', () => {
+    fs.appendFileSync(source, user('v0', 'never seen'))
+    const other = Buffer.concat([Buffer.from(user('v1', 'swapped in')), bulk(BIG + MB, 'v')])
+    reads.beforeOpen = () => swap(other)
+    host.catchUpSession('claude-code', SID)
+    expect(resets()).toHaveLength(1)
+    settle()
+    expect(messages()).toContain('swapped in')
     expect(resets()).toHaveLength(1)
   })
 
