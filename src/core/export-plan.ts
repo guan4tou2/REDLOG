@@ -90,6 +90,9 @@ export interface ExportCounts {
   unanswered: number
   /** Rows withheld because the operator excluded them. */
   operatorExcluded: number
+  /** Of `operatorExcluded`, the periodic screenshots nobody picked (owner
+   *  ruling 2026-12-25 §3). Present only when above 0. */
+  periodicScreenshots?: number
   /** Rows withheld because their content was cleared. */
   cleared: number
   /** Rows reclassified for this export. Always 0: FR-106 is not built. */

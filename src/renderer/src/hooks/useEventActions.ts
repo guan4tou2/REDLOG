@@ -36,7 +36,7 @@ export function useEventActions({
   scrollToEvent: (evt: RedLogEvent) => void
   setOutsideFilter: (outside: boolean) => void
   setDeliveryRevision: Dispatch<SetStateAction<number>>
-  setExclusionStatus: (status: { excluded: boolean; ruleLocked: boolean }) => void
+  setExclusionStatus: (status: { excluded: boolean; ruleLocked: boolean; periodic?: boolean }) => void
   /** Select an event and open its body. */
   open: (evt: RedLogEvent) => void
 }) {

@@ -1,0 +1,159 @@
+// Periodic screenshots leave a planned export only when the operator picked
+// them (owner ruling 2026-12-25 §3). Through the real ingest door, the real
+// plan and the real writers: a JSON export and a bundle leave the row and its
+// file out, the plan's counts say how many were left out, and the inspector's
+// switch is the per-item pick: off on a periodic screenshot writes a `deliver`
+// mark naming it, on writes `clear`, which puts it back to its default.
+//
+// Same harness as excluded-toggle.test.ts.
+
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requires } from '../helpers/requires'
+
+vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') }, dialog: {} }))
+
+const sqlite = requires('better-sqlite3')
+
+type Handler = (_event: unknown, ...args: unknown[]) => unknown
+
+const HOST = 'app.target.example'
+
+let dir = ''
+let closeDB: () => void = () => {}
+let closeBodyIndex: () => void = () => {}
+let handlers: Map<string, Handler>
+let active: { id: string; path: string } | null
+
+const call = (name: string, ...args: unknown[]): unknown => handlers.get(name)!({}, ...args)
+
+sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-25 §3)', () => {
+  let ingestEvent: typeof import('../../src/core/ingest').ingestEvent
+  let queryEvents: typeof import('../../src/core/db/event-queries').queryEvents
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-export-'))
+    fs.writeFileSync(path.join(dir, 'config.yaml'),
+      ['engagement:', '  id: eng-1', 'scope:', '  targets:', `    - ${HOST}`, '  excludeTargets: []'].join('\n'))
+    const dbMod = await import('../../src/core/db/index')
+    closeDB = dbMod.closeDB
+    closeBodyIndex = (await import('../../src/core/http-body-index')).closeHttpBodyIndex
+    dbMod.initDB(dir)
+    dbMod.bindDBEngagement('eng-1')
+    ingestEvent = (await import('../../src/core/ingest')).ingestEvent
+    queryEvents = (await import('../../src/core/db/event-queries')).queryEvents
+    const { registerDataExportIpc } = await import('../../src/main/ipc/data-export')
+    const { ExportPlanRegistry } = await import('../../src/core/export-plan')
+    handlers = new Map()
+    active = { id: 'eng-1', path: dir }
+    registerDataExportIpc(
+      { handle: (name: string, fn: Handler) => { handlers.set(name, fn) } } as never,
+      { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null, getCurrentOperatorId: () => 'op-1' } as never,
+      { planRegistry: new ExportPlanRegistry() }
+    )
+  })
+
+  afterEach(() => {
+    closeBodyIndex()
+    closeDB()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A screenshot row with its file in the project's screenshots folder, on
+   *  the in-scope target: in scope, a manual one is delivered and a periodic
+   *  one is still withheld. */
+  const shot = (trigger: string, name: string): string => {
+    const shots = path.join(dir, 'screenshots')
+    fs.mkdirSync(shots, { recursive: true })
+    const bytes = Buffer.from(`jpeg-${name}`)
+    const filePath = path.join(shots, name)
+    fs.writeFileSync(filePath, bytes)
+    const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex') as string
+    const row = ingestEvent('screenshot', {
+      trigger, filePath, filename: name, size: bytes.length, width: 10, height: 10, sha256, hash: sha256.slice(0, 16)
+    }, { engagementId: 'eng-1', operatorId: 'op-1', targetId: HOST, targetVia: 'operator-selected' })
+    if (row === null) throw new Error('the screenshot row was not written')
+    return row.id
+  }
+
+  const resolve = async (format: string): Promise<{ id: string; counts: Record<string, number> }> => {
+    const resolved = await call('data:resolveExportPlan', { format, subset: { kind: 'all' } }) as
+      { ok: boolean; error?: string; plan?: { id: string; counts: Record<string, number> } }
+    if (!resolved.ok || !resolved.plan) throw new Error(`the plan was not resolved: ${resolved.error}`)
+    return resolved.plan
+  }
+
+  /** Every file an export wrote, as one string, and the paths under it. */
+  const exported = async (format: string): Promise<{ text: string; files: string[] }> => {
+    const plan = await resolve(format)
+    const done = await call('data:executeExportPlan', { planId: plan.id }) as { ok: boolean; error?: string; artifactPath?: string }
+    if (!done.ok || !done.artifactPath) throw new Error(`the export failed: ${done.error}`)
+    const files: string[] = []
+    const walk = (p: string): void => {
+      if (fs.statSync(p).isDirectory()) for (const f of fs.readdirSync(p)) walk(path.join(p, f))
+      else files.push(p)
+    }
+    walk(done.artifactPath)
+    const text = files.map((f) => fs.readFileSync(f).toString('latin1')).join('\n')
+    return { text, files: files.map((f) => path.relative(done.artifactPath as string, f)) }
+  }
+
+  it('a JSON export leaves a periodic screenshot out, keeps a manual one, and the plan counts it', async () => {
+    const periodic = shot('periodic', 'p1_periodic.jpg')
+    const manual = shot('manual', 'm1_manual.jpg')
+    const plan = await resolve('json')
+    expect(plan.counts.periodicScreenshots).toBe(1)
+    const out = await exported('json')
+    expect(out.text).not.toContain(periodic)
+    expect(out.text).not.toContain('p1_periodic.jpg')
+    expect(out.text).toContain(manual)
+  })
+
+  it('a bundle carries neither the periodic row nor its file', async () => {
+    const periodic = shot('periodic', 'p1_periodic.jpg')
+    shot('manual', 'm1_manual.jpg')
+    const out = await exported('bundle')
+    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('m1_manual.jpg'))).toBe(true)
+    // A chained row withheld leaves a stub in its place (FR-042): its id and
+    // reason, none of its data — the file's name is nowhere in the bundle.
+    expect(out.text).not.toContain('p1_periodic.jpg')
+    expect(out.text).toMatch(new RegExp(`"id":"${periodic}"[^\\n]*"withheld":"operator-excluded"|"withheld":"operator-excluded"[^\\n]*"id":"${periodic}"`))
+  })
+
+  it('a HAR carries no screenshot at all', async () => {
+    shot('periodic', 'p1_periodic.jpg')
+    const out = await exported('har')
+    expect(out.text).not.toContain('p1_periodic.jpg')
+  })
+
+  it('the inspector switch picks one periodic screenshot and puts it back', async () => {
+    const one = shot('periodic', 'p1_periodic.jpg')
+    const other = shot('periodic', 'p2_periodic.jpg')
+    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: true, ruleLocked: false, periodic: true })
+
+    // Off is the pick: a `deliver` mark for this row alone.
+    expect(call('delivery:setExcluded', one, false)).toBe(false)
+    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: false, ruleLocked: false, periodic: true })
+    expect(call('delivery:isExcluded', other)).toBe(true)
+    const marks = queryEvents({ agentType: 'system', limit: 100 }).filter((e) => e.data.subtype === 'delivery_mark')
+    expect(marks.map((m) => [m.data.decision, (m.data.selector as { ids: string[] }).ids])).toEqual([['deliver', [one]]])
+    expect((await resolve('json')).counts.periodicScreenshots).toBe(1)
+    let out = await exported('bundle')
+    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(true)
+    expect(out.files.some((f) => f.endsWith('p2_periodic.jpg'))).toBe(false)
+
+    // On again: `clear`, and the row is back to its default.
+    expect(call('delivery:setExcluded', one, true)).toBe(true)
+    expect(call('delivery:isExcluded', one)).toBe(true)
+    out = await exported('bundle')
+    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(false)
+  })
+
+  it('a screenshot someone asked for is not reported as periodic', () => {
+    const manual = shot('manual', 'm1_manual.jpg')
+    expect(call('delivery:isExcluded', manual, true)).toEqual({ excluded: false, ruleLocked: false, periodic: false })
+  })
+})

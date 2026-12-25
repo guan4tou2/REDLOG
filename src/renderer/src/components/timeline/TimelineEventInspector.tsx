@@ -46,6 +46,9 @@ export interface TimelineEventInspectorProps {
   tierChip: boolean
   doNotExport: boolean
   exportRuleLocked?: boolean
+  /** A periodic screenshot: excluded until the operator includes it (owner
+   *  ruling 2026-12-25 §3); turning the switch off is that pick. */
+  exportPeriodic?: boolean
   onToggleDoNotExport: () => void
   /** Narrow the shared time filter to a window around this event. */
   onAround: () => void
@@ -88,7 +91,7 @@ export interface TimelineEventInspectorProps {
 
 export function TimelineEventInspector({
   headerRef,
-  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, onToggleDoNotExport, onAround,
+  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, exportPeriodic, onToggleDoNotExport, onAround,
   operatorLabel, titleOf, badges, effects, fold, paired, unfinished = false, allLoaded, focusChainOn,
   showJson, lookup, onJump, onSelect, onResolve, scrollToTs, onAmend, t,
   reader,
@@ -175,7 +178,7 @@ export function TimelineEventInspector({
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
             disabled={exportRuleLocked}
-            title={exportRuleLocked ? undefined : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
+            title={exportRuleLocked ? undefined : exportPeriodic && dneFlag ? t('timeline.periodicExcludedHint') : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
             onClick={onToggleDoNotExport}
           >
             {t(exportRuleLocked ? 'timeline.doNotExportRuleLocked' : dneFlag ? 'timeline.doNotExportActive' : 'timeline.doNotExport')}

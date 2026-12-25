@@ -240,6 +240,18 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
   })
 
+  // Owner ruling 2026-12-25 §3: periodic screenshots are left out unless
+  // picked. The preview says how many, as part of Excluded, and only when
+  // there are some.
+  it('shows how many periodic screenshots were left out, only when there are some', async () => {
+    await draw(plan({ counts: { ...plan().counts, operatorExcluded: 7, periodicScreenshots: 5 } }))
+    expect(screen.getByTestId('export-inclusion-periodic').textContent).toBe('5')
+    expect(screen.getByTestId('export-inclusion').textContent).toMatch(/Periodic screenshots left out\s*5/)
+    cleanup()
+    await draw(plan())
+    expect(screen.queryByTestId('export-inclusion-periodic')).toBeNull()
+  })
+
   it('shows how many in-scope rows are local addresses only when there are some (D39)', async () => {
     await draw(plan({ counts: { ...plan().counts, localInScope: 3 } }))
     expect(screen.getByTestId('export-inclusion-localInScope').textContent).toBe('3')

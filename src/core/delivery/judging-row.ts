@@ -76,6 +76,8 @@ export type JudgingData = {
   fingerprint?: unknown
   reason?: unknown
   endorsement?: unknown
+  /** A screenshot's trigger: a periodic one is withheld unless picked (state.ts). */
+  trigger?: unknown
 }
 
 /** A stored row, as much of it as the judging code reads. */
@@ -115,7 +117,8 @@ const KEYS: Record<keyof JudgingData, true> = {
   previousPublicKey: true,
   fingerprint: true,
   reason: true,
-  endorsement: true
+  endorsement: true,
+  trigger: true
 }
 
 /** Spec 073 FR-039: the five fields of a signing-key change are carried only

@@ -44,6 +44,11 @@ import type { RuleDecision } from './rules'
 export type DeliveryState =
   | { state: 'deliver'; reason: 'in-scope' | 'answer' | 'rule' | 'included-this-export' }
   | { state: 'withhold'; reason: 'operator-excluded' | 'out-of-scope' | 'cleared' }
+  /** A periodic screenshot nobody picked (`isPeriodicScreenshot`). The reason
+   *  is the operator's: they turned periodic capture on, and those frames stay
+   *  local unless picked. The flag lets the summary count them on their own;
+   *  a stub carries the reason alone. */
+  | { state: 'withhold'; reason: 'operator-excluded'; periodic: true }
   | { state: 'ask'; reason: 'undetermined' }
   | { state: 'ask'; reason: 'target-conflict'; name: string; address: string }
   | Extract<RuleDecision, { state: 'ask' }>
@@ -298,7 +303,20 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   if (effect === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
   if (effect === 'ask') return { state: 'ask', reason: 'undetermined' }
   if (effect === 'deliver') return { state: 'deliver', reason: 'answer' }
+  // Owner ruling 2026-12-25 §3: a frame the timer took leaves only when the
+  // operator picked it — a `deliver` mark that covers it, above. Not a rule,
+  // not its target's scope, not "include out of scope this time", and never
+  // `ask`, so answering a question group cannot take it either.
+  if (isPeriodicScreenshot(row)) return { state: 'withhold', reason: 'operator-excluded', periodic: true }
   return context.ruleOf?.(row.id) ?? scopeState(row, systemPass, context)
+}
+
+/** A screenshot the periodic timer took (`screenshot-agent.ts`), as opposed to
+ *  one someone asked for (`manual`, `paste`, `api`). Rows written before
+ *  2026-11-18, when the timer last ran, carry the same trigger and are judged
+ *  the same way. */
+export function isPeriodicScreenshot(row: DeliveryRow): boolean {
+  return row.agentType === 'screenshot' && row.data.trigger === 'periodic'
 }
 
 /** A derived row: one the pipeline made from another (a companion, a loot row),

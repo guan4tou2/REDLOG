@@ -6,7 +6,28 @@ import { ingestEvent } from '../../core/ingest'
 import { noteCaptureError, clearCaptureError, type CapturePrerequisite } from '../../core/capture-health'
 import { currentScreenRecording } from './capture-prerequisites'
 import { getProjectDir, dbGeneration, dbReadOnly } from '../../core/db/index'
+import { eventBus } from '../../core/event-bus'
+import { dHashFromBgra, hammingDistance } from '../../core/dhash'
 import type { ProjectIdentity } from '../../core/project-runtime'
+import type { RedLogConfig } from '../../core/config'
+
+/** The shortest interval a periodic capture runs at, whatever the file says. */
+const PERIODIC_MIN_INTERVAL_SEC = 10
+
+/** `screenshot.periodic` as config-apply hands it over (owner ruling
+ *  2026-12-25 §3). `enabled` is the switch: an old file's top-level
+ *  `screenshot.intervalSec` is not read, so an upgrade never starts the timer. */
+/** What `sweepArtifactStore('screenshot', …)` reads: the store's size cap and
+ *  the scope that pins in-scope frames. */
+export type ScreenshotStoreCap = Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] } }
+
+interface PeriodicCapture {
+  enabled: boolean
+  intervalSec: number
+  /** dHash bits a frame must differ by from the last periodic frame to be
+   *  stored; 0 stores every frame whose bytes changed. */
+  diffThreshold: number
+}
 
 /** How long a frame held at the moment of a shortcut stays usable. */
 const HELD_FRAME_TTL_MS = 120_000
@@ -20,6 +41,8 @@ interface Frame {
   displayId: string | null
   /** when the pixels were taken, which for a held frame is before the event */
   at: number
+  /** The frame's dHash, taken only for a periodic capture. */
+  dHash?: bigint
 }
 
 /** Hides RedLog's own windows; resolves to the function that brings them back. */
@@ -69,6 +92,13 @@ export class ScreenshotAgent {
   // grab. A held frame is never written unless a marker claims it.
   private held: { token: string; frame: Frame } | null = null
   private hider: WindowHider | null = null
+  private periodic: PeriodicCapture = { enabled: false, intervalSec: 60, diffThreshold: 5 }
+  private timer: ReturnType<typeof setInterval> | null = null
+  /** The last periodic frame stored, to leave out one that looks the same. */
+  private lastPeriodic: { sha256: string; dHash: bigint | undefined } | null = null
+  private periodicRunning = false
+  private afterPeriodic: ((cap: ScreenshotStoreCap) => void) | null = null
+  private storeCap: ScreenshotStoreCap = { retention: undefined }
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
@@ -94,6 +124,11 @@ export class ScreenshotAgent {
 
   setWindowHider(hider: WindowHider | null): void { this.hider = hider }
 
+  /** Run after each periodic frame is stored: main applies the screenshot
+   *  store's size cap (`retention.screenshots`) there, which otherwise runs
+   *  only at project open. */
+  setAfterPeriodicCapture(fn: ((cap: ScreenshotStoreCap) => void) | null): void { this.afterPeriodic = fn }
+
   /** Grab the current screen now, keep it in memory only, and return a token a
    *  later capture can claim it with. Null when nothing could be grabbed. */
   async holdFrame(): Promise<string | null> {
@@ -114,7 +149,7 @@ export class ScreenshotAgent {
 
   /** One frame of the display the operator is working on — the one under the
    *  cursor — rather than always the primary display. */
-  private async grabFrame(): Promise<Frame | null> {
+  private async grabFrame(withDHash = false): Promise<Frame | null> {
     // Without Screen Recording permission macOS still hands back a frame: the
     // wallpaper, with every window missing. It is not a picture of the screen
     // and must not be stored as one (#688).
@@ -170,35 +205,86 @@ export class ScreenshotAgent {
       ))
       return null
     }
-    return { jpeg, width, height, displayId: source.display_id || null, at: Date.now() }
+    const frame: Frame = { jpeg, width, height, displayId: source.display_id || null, at: Date.now() }
+    if (withDHash) {
+      try { frame.dHash = dHashFromBgra(image.resize({ width: 9, height: 8, quality: 'good' }).toBitmap()) } catch { /* compared by bytes alone */ }
+    }
+    return frame
   }
 
-  /** Ruling 7 (2026-11-12): screenshots are taken when someone asks — the
-   *  operator (manual, a marker) or their agent (POST /api/screenshot). There
-   *  is no timer and no capture when a command ends; an old project file's
-   *  `intervalSec` / `captureOnCommand` / `diffThreshold` are not passed in. */
+  /** Screenshots someone asks for — the operator (manual, a marker, a paste)
+   *  or their agent (POST /api/screenshot) — always land. Since the owner's
+   *  ruling of 2026-12-25 (§3, revising ruling 7) the operator may also turn
+   *  on periodic capture (`periodic`), off by default. "Screenshot when a
+   *  command ends" stays removed: an old file's `captureOnCommand`, and its
+   *  top-level `intervalSec` / `diffThreshold`, are not passed in. */
   configure(opts: {
     identity?: Readonly<ProjectIdentity>
     quality?: number
+    periodic?: PeriodicCapture
+    storeCap?: ScreenshotStoreCap
   }): void {
-    if (opts.identity) this.identity = opts.identity
+    let rearm = false
+    if (opts.identity && opts.identity !== this.identity) { this.identity = opts.identity; rearm = true }
     if (opts.quality) this.quality = opts.quality
+    if (opts.storeCap) this.storeCap = opts.storeCap
+    if (opts.periodic) {
+      const p = opts.periodic
+      const intervalSec = Number.isFinite(p.intervalSec) ? Math.max(PERIODIC_MIN_INTERVAL_SEC, Math.floor(p.intervalSec)) : 60
+      const diffThreshold = Number.isFinite(p.diffThreshold) ? Math.min(64, Math.max(0, Math.floor(p.diffThreshold))) : 5
+      const next = { enabled: p.enabled === true, intervalSec, diffThreshold }
+      const now = this.periodic
+      if (next.enabled !== now.enabled || next.intervalSec !== now.intervalSec || (next.enabled && !this.timer)) rearm = true
+      this.periodic = next
+    }
+    // A save of the cap or of another screenshot field leaves the timer's
+    // phase alone.
+    if (rearm) this.applyTimer()
+  }
+
+  private applyTimer(): void {
+    if (this.timer) { clearInterval(this.timer); this.timer = null }
+    if (!this.periodic.enabled || !this.identity?.operatorId) return
+    this.timer = setInterval(() => { void this.capturePeriodic() }, this.periodic.intervalSec * 1000)
+    this.timer.unref?.()
+  }
+
+  /** One periodic frame. Nothing is grabbed while recording is paused, and a
+   *  frame that looks like the last stored one is not stored. One at a time:
+   *  a slow grab does not let a second tick start beside it. */
+  private async capturePeriodic(): Promise<void> {
+    if (this.periodicRunning || eventBus.paused) return
+    this.periodicRunning = true
+    try {
+      const stored = await this.captureNow('periodic')
+      if (stored) {
+        try { this.afterPeriodic?.(this.storeCap) } catch (e) { noteCaptureError('screenshot', e) }
+      }
+    } finally {
+      this.periodicRunning = false
+    }
   }
 
   /** The project is closing: a frame held for a marker in it is not to be
-   *  claimed by the next one. */
-  stop(): void { this.held = null }
+   *  claimed by the next one, and the timer stops with it. */
+  stop(): void {
+    this.held = null
+    if (this.timer) { clearInterval(this.timer); this.timer = null }
+    this.lastPeriodic = null
+  }
 
   async captureNow(trigger: string, causeEventId?: string, opts: CaptureOptions = {}): Promise<string | null> {
     const identity = this.identity
     // Spec 073 FR-032: an archived project's session writes no file.
     if (!identity?.operatorId || dbReadOnly()) return null
-    // Every capture is one someone asked for — `manual` (shortcut, palette,
-    // marker) or `api` (POST /api/screenshot); ruling 7 removed the timed and
-    // command-end ones. So it always lands: not skipped because the screen
-    // looks like the last frame, and not because recording is paused, which
-    // would lose a frame someone asked for and say `captured: false` with no
-    // reason.
+    // A capture someone asked for — `manual` (shortcut, palette, marker),
+    // `paste`, or `api` (POST /api/screenshot) — always lands: not skipped
+    // because the screen looks like the last frame, and not because recording
+    // is paused, which would lose a frame someone asked for and say
+    // `captured: false` with no reason. A `periodic` one is the opposite on
+    // both counts.
+    const periodic = trigger === 'periodic'
+    if (periodic && eventBus.paused) return null
     // The grab and the write each wait. A project switched in between would
     // get a frame the operator took in the previous one, linked by
     // `_causes` to an event that is not in it — or an event pointing at a
@@ -210,7 +296,7 @@ export class ScreenshotAgent {
       if (!frame) {
         const restore = opts.hideOwnWindows && this.hider ? await this.hider() : null
         try {
-          frame = await this.grabFrame()
+          frame = await this.grabFrame(periodic)
         } finally {
           restore?.()
         }
@@ -219,6 +305,12 @@ export class ScreenshotAgent {
       const { jpeg, width, height } = frame
       const sha256 = crypto.createHash('sha256').update(jpeg).digest('hex')
       const dedupKey = sha256.slice(0, 16)
+      if (periodic) {
+        const last = this.lastPeriodic
+        if (last && last.sha256 === sha256) return null
+        if (last && this.periodic.diffThreshold > 0 && last.dHash !== undefined && frame.dHash !== undefined
+          && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold) return null
+      }
 
       const dir = path.join(getProjectDir(), 'screenshots')
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -269,7 +361,9 @@ export class ScreenshotAgent {
       }, {
         engagementId: identity.engagementId,
         operatorId: identity.operatorId,
-        bypassPause: true,
+        // A periodic frame obeys the pause gate in ingest as well: a pause that
+        // lands between the check above and the write drops it there.
+        ...(periodic ? {} : { bypassPause: true }),
         ...((trigger === 'manual' || trigger === 'paste') && opts.targetId ? { targetId: opts.targetId, targetVia: 'operator-selected' as const } : {})
       }) } catch (e) {
         // The picture is on disk but no event points at it: a file nothing in
@@ -280,9 +374,12 @@ export class ScreenshotAgent {
       if (!evt) {
         // Same orphan, and the caller must not be told a screenshot was saved.
         await fs.promises.rm(filepath, { force: true }).catch(() => {})
-        noteCaptureError('screenshot', new Error('The screenshot was captured but its event was not recorded'))
+        // A periodic frame dropped because recording was paused meanwhile is
+        // the pause doing its job, not a failure.
+        if (!(periodic && eventBus.paused)) noteCaptureError('screenshot', new Error('The screenshot was captured but its event was not recorded'))
         return null
       }
+      if (periodic) this.lastPeriodic = { sha256, dHash: frame.dHash }
       clearCaptureError('screenshot')
       return filepath
     } catch (e) {
