@@ -4,6 +4,7 @@ import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
 import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
@@ -424,7 +425,7 @@ const FORMAT_KEY = 'redlog.export.format'
 const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination'])
 
 export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps): JSX.Element {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const narrow = useNarrowViewport()
   const viewExport = useViewExport()
   const { filter } = useSharedFilter()
@@ -949,6 +950,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         <PreviewRow label={t('export.preview.attachmentsExcludedByOperator')} value={resolvedPlan.counts.attachmentsExcludedByOperator ?? 0} />
                         <AttachmentList rows={resolvedPlan.attachments ?? []} onToggle={toggleAttachment} busy={busy || previewLoading} t={t} />
                       </>
+                    )}
+                    {/* Spec 080: only a bundle of the whole project can carry AI transcripts. */}
+                    {resolvedPlan.request.format === 'bundle' && resolvedPlan.request.subset.kind === 'all' && (
+                      <ExportTranscripts key={resolvedPlan.id} planId={resolvedPlan.id} locale={locale} disabled={busy || previewLoading} t={t} />
                     )}
                     <PreviewRow label={t('export.preview.unsupportedAttachments')} value={resolvedPlan.counts.unsupported} warn />
                     <PreviewRow label={t('export.preview.truncatedOutputs')} value={resolvedPlan.counts.truncatedOutputs ?? 0} warn />
