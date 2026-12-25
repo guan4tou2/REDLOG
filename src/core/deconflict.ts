@@ -1,11 +1,8 @@
 // The de-confliction table: what the red team did to one target, one row per
-// action, for a blue team to match against its own alerts (C3.2, C4.1).
+// action, for a blue team to match against its own alerts (C4.1).
 //
-// One function shapes the table for every surface that hands it out. Today
-// that is the API (`GET /api/deconflict`, which `redlog-cli deconflict`
-// prints). The Export menu's de-confliction export (C3.2) is not built yet; it
-// is to call this module rather than shape its own, so a blue team comparing
-// the CLI's answer with the file finds one table.
+// Used by `GET /api/deconflict` and so by `redlog-cli deconflict`, which prints
+// what that route answers. Nothing else shapes this table.
 //
 // The rows given here must be what `deliver()` yielded: this module masks
 // nothing and decides nothing about scope or withholding. It reads no store.

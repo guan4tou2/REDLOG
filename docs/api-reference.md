@@ -461,8 +461,8 @@ field, a bad `status`, `limit`, time or cursor is `400`.
 #### `GET /api/deconflict`
 
 The de-confliction table for one target: one row per action RedLog recorded on
-it, newest first, for a blue team to match against its own alerts. The Export
-menu's de-confliction export shapes the same rows (`src/core/deconflict.ts`).
+it, newest first, for a blue team to match against its own alerts. The table
+is shaped by `src/core/deconflict.ts`; `redlog-cli deconflict` prints it.
 
 **Query params:** `target_id` (required; the IP address or domain as RedLog
 recorded the target, compared case-insensitively), `since`, `before`, `limit`

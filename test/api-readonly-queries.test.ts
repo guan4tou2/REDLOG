@@ -208,7 +208,7 @@ describe('GET /api/deconflict (new exit)', () => {
   })
 })
 
-describe('deconflictRows: the one table the CLI and the Export menu share', () => {
+describe('deconflictRows: the table GET /api/deconflict and redlog-cli deconflict answer', () => {
   it('maps delivered rows, keeps actions and drops follow-up rows, and writes CSV with the same columns', () => {
     const row = (agentType: string, data: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
       id: `${agentType}-${String(data.subtype)}`, timestamp: T0, engagementId: 'eng', sessionId: 's', operatorId: 'op-x',

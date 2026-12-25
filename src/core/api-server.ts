@@ -831,9 +831,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
 
-    // C4.1 / C3.2: the de-confliction table for one target. The rows read go
+    // C4.1: the de-confliction table for one target. The rows read go
     // through `deliver`, and only what it yields is shaped into the table
-    // (core/deconflict.ts, the one shaping the Export menu uses too).
+    // (core/deconflict.ts), which `redlog-cli deconflict` prints.
     if (route === '/api/deconflict' && req.method === 'GET') {
       if (rejectUnknownFields(res, url.searchParams.keys(), ['target_id', 'since', 'before', 'limit', 'cursor', 'format'], { target: 'target_id' })) return
       const targetId = (url.searchParams.get('target_id') || '').trim()
