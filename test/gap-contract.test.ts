@@ -53,6 +53,10 @@ const BAD: Array<[string, Record<string, unknown>, string]> = [
   ['an end not listed', { ...up(), why: SECRET }, 'capture gap end is not one this verifier knows'],
   ['a stamp with a note', { ...down(), _ingest: { ...STAMP, note: SECRET } }, 'capture gap receiver stamp is not the one the app writes'],
   ['another contract', { ...down(), gap_contract: 2 }, 'capture gap contract is not one this verifier knows'],
+  ['a nested value in a count', { ...down(), watch_paths: { v: SECRET } }, 'capture gap watch_paths is not a count'],
+  ['a nested value in files', { ...spoolGap(), files: [[SECRET]] }, 'capture gap files are not spool file names'],
+  ['a nested value in reason', { ...down(), reason: { v: SECRET } }, 'capture gap reason is not one this verifier knows'],
+  ['a nested owner count', { ...spoolGap(), by_owner: { this: { v: SECRET }, unknown: 0 } }, 'capture gap owners are not two counts'],
   ['a boolean contract', { ...down(), gap_contract: true }, 'capture gap contract is not one this verifier knows']
 ]
 
