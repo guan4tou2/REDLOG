@@ -102,7 +102,7 @@ describe('the two copies in the fixture still match main (source pins)', () => {
 
   it('POST /api/events calls ingest() with the legacy-api entrance and no envelope, as the fixture does', () => {
     expect(read('src/core/api-server.ts')).toMatch(
-      /result = ingest\(\{\s*agentType, data, operatorId: operator\.id, engagementId, targetId, entrance: LEGACY_API\s*\}\)/)
+      /result = ingest\(\{\s*agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API\s*\}\)/)
   })
 
   // Spec 071: both in-app actions also hand the writer the operator's selected

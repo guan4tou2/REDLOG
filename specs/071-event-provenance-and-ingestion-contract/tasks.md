@@ -99,7 +99,8 @@
   - 2026-12-25：T042 之前的十二個案例以 `it.fails` 標示（失敗原因：沒有路由能力表；來源憑證在每條路由都得到 401）；另四個案例鎖住今天的行為（無 bearer 的 401、操作者與次要操作者 token 的全部能力、相似路徑的 404、secret 不進日誌），T042 前後都必須通過。
 - [x] T041 [US4] 實作 `src/core/credentials.ts`：登記檔、發放、輪替（寬限期）、撤銷、bearer 驗證、MAC 金鑰導出。登記檔以 0600 原子寫入。憑證檔的寫入與收回經 Spec 073 的 `install-ledger`（`credential-file`）；073 T071 落地前直接寫，接上帳本是 073 T076。
   - 2026-12-25：073 T071（`install-ledger`）尚未落地，憑證檔由本模組直接以 0600 原子寫入。發放、輪替、撤銷在 T044、T045、T047 有正式呼叫者之前只由測試呼叫（`scripts/architecture-allowlist.json`）。輪替與撤銷的 chained 紀錄（FR-075、FR-076）不在本任務內。
-- [ ] T042 [US4] 在 `api-server.ts` 加入中央的 `authorize(route, credential)`；把 seed、amend、heartbeat 等現有特例改寫成能力規則。
+- [x] T042 [US4] 在 `api-server.ts` 加入中央的 `authorize(route, credential)`；把 seed、amend、heartbeat 等現有特例改寫成能力規則。
+  - 2026-12-25：路由能力表 `ROUTES`；分派只經比對到的那一列。seed 改為 `seed` 能力（只在 test hooks 開著時宣告，操作者此時才持有）；amend、型別限制與 heartbeat 改為 `appendRefusal`（`external-event-policy.ts`）的種類規則。操作者 token 維持 `seed` 以外的全部能力，既有用戶端行為不變。`whoami` 與 `http-verify` 宣告為 `append`（來源只持有 `append`）；`loot/scan` 為 `control`；`operators` 為 `admin`。來源寫入的列目前仍以主要操作者、`legacy-api` 入口寫入，看不出是哪個憑證寫的（`_ingest.producer`／`credential` 由憑證蓋章是 FR-093、FR-133 的工作）；在那之前不要發放 `remote:<名稱>` 憑證（T107）。
 - [ ] T043 [US5] 升級遷移（FR-078）：
   - 每個專案在第一次開啟時換新操作者憑證，舊值降為 `legacy`；
   - 鏡像改到 `credentials/operator`；

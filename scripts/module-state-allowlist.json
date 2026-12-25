@@ -22,6 +22,14 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/api-server.ts#ROUTES": {
+      "class": "constant",
+      "reason": "The route capability table (Spec 071 FR-070), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/api-server.ts#OPERATOR_CAPABILITIES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/credentials.ts#SINGLE_CLASSES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
@@ -37,6 +45,10 @@
     "src/core/delivery/replacements.ts#fieldsStmt": {
       "class": "app",
       "reason": "WeakMap/WeakSet keyed by the database handle: entries die with the handle and hold no project id."
+    },
+    "src/core/external-event-policy.ts#CORE_AGENT_TYPES": {
+      "class": "constant",
+      "reason": "Derived from the kind registry at load; nothing mutates it afterwards."
     },
     "src/core/kinds/intervals.ts#INTERVALS": {
       "class": "constant",

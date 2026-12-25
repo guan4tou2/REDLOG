@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, it, expect } from 'vitest'
-import { isExternalEventAllowed, isKindAllowed } from '../src/core/external-event-policy'
+import { appendRefusal, isExternalEventAllowed, isKindAllowed } from '../src/core/external-event-policy'
 
 describe('external event policy', () => {
   it('still accepts ordinary external types', () => {
@@ -66,7 +66,7 @@ describe('the `legacy` row is the policy POST /api/events applies', () => {
   const sf = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true)
   const conditions: string[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isIfStatement(node) && /\bjson\(res, 403\b/.test(node.thenStatement.getText(sf))) conditions.push(node.expression.getText(sf))
+    if (ts.isIfStatement(node) && /\bjson\(res, 403\b|\brefuseKind\(/.test(node.thenStatement.getText(sf))) conditions.push(node.expression.getText(sf))
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -80,7 +80,13 @@ describe('the `legacy` row is the policy POST /api/events applies', () => {
 
   it('accepts and refuses the same (agent_type, data) pairs as the route', () => {
     const refusedType = lift('isExternalEventAllowed(', 'agentType,body')
-    const refusedAmendment = lift(`'amended'`, 'agentType,data')
+    // The second check is appendRefusal for the operator's token (Spec 071
+    // T042); the route calls it outside the seed door.
+    const source = fs.readFileSync(file, 'utf8')
+    expect(source).toMatch(/if \(!e2eSeed\) \{\s*const why = appendRefusal\(writer, agentType, data\)\s*if \(why\) \{ refuseKind\(why\); return \}/)
+    expect(source).toMatch(/principal\.kind === 'operator'\s*\? \{ class: 'operator' as const \}/)
+    const refusedAmendment = (agentType: string, data: unknown): boolean =>
+      appendRefusal({ class: 'operator' }, agentType, data as Record<string, unknown>) !== null
     // The route's admission, for a body whose data is an object (anything else
     // is a 400 before the second check, not a policy answer).
     const route = (agentType: string, data: unknown): boolean =>

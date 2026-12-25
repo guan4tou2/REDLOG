@@ -38,17 +38,16 @@ const listen = requires('listen')
 const describeDB = dbAvailable ? listen.describe : describe.skip
 
 interface Rule { method: string; path: string; capability: string; sources?: readonly string[] }
-// Read through an index so this file typechecks before the table exists.
-const routes = (): readonly Rule[] => (api as unknown as { ROUTES?: readonly Rule[] }).ROUTES ?? []
+const routes = (): readonly Rule[] => api.ROUTES
 
 /** One producer per FR-071 class. */
 const SOURCES: ReadonlyArray<{ producer: string; kinds?: string[]; project?: string; writes: { agent_type: string; data: Record<string, unknown> } }> = [
-  { producer: 'shell', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-shell' } } },
-  { producer: 'builtin-terminal', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-bt' } } },
+  { producer: 'shell', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -u', command_id: 'c-shell' } } },
+  { producer: 'builtin-terminal', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -g', command_id: 'c-bt' } } },
   { producer: 'http-proxy', writes: { agent_type: 'dns', data: { subtype: 'dns_query', query: 'example.test' } } },
   { producer: 'pcap-agent', writes: { agent_type: 'pcap', data: { subtype: 'udp_flow', dst: '192.0.2.1' } } },
   { producer: 'plugin:fixture', kinds: ['scanner:packet_flow'], writes: { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.2' } } },
-  { producer: 'remote:fixture', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id', command_id: 'c-remote' } } },
+  { producer: 'remote:jumpbox', project: 'eng-1', writes: { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -n', command_id: 'c-remote' } } },
   { producer: 'agent-tools', writes: { agent_type: 'agent', data: { subtype: 'tool_call', tool: 'fixture' } } },
   { producer: 'legacy', writes: { agent_type: 'external', data: { subtype: 'fixture' } } }
 ]
@@ -133,7 +132,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
 
   // --- What T042 adds -------------------------------------------------------
 
-  it.fails('every route declares exactly one capability from the closed set', () => {
+  it('every route declares exactly one capability from the closed set', () => {
     const rules = routes()
     expect(rules.length).toBeGreaterThan(25)
     const seen = new Set<string>()
@@ -143,24 +142,41 @@ describeDB('route capabilities (Spec 071 T040)', () => {
       seen.add(id)
       expect(rule.capability === 'public' || CAPABILITIES.includes(rule.capability), id).toBe(true)
     }
-    // The dispatcher handles exactly the declared routes: it switches on the
-    // matched rule, so a handler cannot exist without a row in the table.
-    const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8')
-    expect(source).not.toMatch(/route === '\/api/)
-    expect(source).not.toMatch(/route\.match\(/)
-    expect(source).not.toMatch(/(route|pathname)\.(startsWith|endsWith|includes)\(/)
-    expect(source).not.toMatch(/case '\/api/)
-    const dispatched = new Set([...source.matchAll(/rule\.id === '([A-Z]+ \/api[^']*)'/g)].map((m) => m[1]))
-    expect([...dispatched].sort()).toEqual([...seen].sort())
+    // The dispatch conditions are the same set as the table, spelled the way
+    // test/api-entry-contract.test.ts reads them: a path literal after
+    // `route ===`, or a `route.match(/…/)` whose regex is the row's pattern.
+    const source = fs.readFileSync(path.join(ROOT, 'src/core/api-server.ts'), 'utf8').replace(/\r\n/g, '\n')
+    // Each arm is exactly `route === P && req.method === M`, so no arm can take
+    // a request another row authorized; the event route and its seed door are
+    // the two spelled otherwise, and are pinned as they are.
+    const literal = [...source.matchAll(/if \(route === '([^']+)' && req\.method === '([A-Z]+)'\) \{/g)].map((m) => `${m[2]} ${m[1]}`)
+    const SEED = "const e2eSeed = testHooksEnabled && route === '/api/events/seed' && req.method === 'POST'"
+    const EVENTS = "if ((route === '/api/events' || e2eSeed) && req.method === 'POST') {"
+    expect(source.split(SEED).length - 1).toBe(1)
+    expect(source.split(EVENTS).length - 1).toBe(1)
+    literal.push('POST /api/events', 'POST /api/events/seed')
+    const regex = [...source.matchAll(/const (\w+) = route\.match\(\/(.+?)\/\)\n\s*if \(\1 && req\.method === '([A-Z]+)'\) \{/g)].map((m) => `${m[3]} ${m[2]}`)
+    expect(literal.length).toBe((source.match(/\broute === /g) ?? []).length)
+    expect(regex.length).toBe((source.match(/\broute\.match\(/g) ?? []).length)
+    expect(source).not.toMatch(/\b(route|pathname)\.(startsWith|endsWith|includes|indexOf)\(|switch \(route\)|case '\/api/)
+    expect(source).not.toMatch(/(url\.pathname|req\.url) ===/)
+    const asSource = (p: string): string => p.includes(':')
+      ? `^${p.split('/').map((seg) => (seg === ':sha' ? '([a-f0-9]{64})' : seg === ':id' ? '([^/]+)' : seg)).join('\\/')}$`
+      : p
+    expect([...new Set([...literal, ...regex])].sort()).toEqual([...seen].map((id) => {
+      const [m, p] = id.split(' ')
+      return `${m} ${asSource(p)}`
+    }).sort())
     // The reference's summary lists the same routes with the same capability.
     const doc = fs.readFileSync(path.join(ROOT, 'docs/api-reference.md'), 'utf8')
     const summary = doc.slice(doc.indexOf('## Endpoint Summary'))
     const rows = [...summary.matchAll(/^\| (GET|POST) \| `([^`]+)` \| ([a-z]+) \|/gm)]
       .map((m) => `${m[1]} ${m[2].replace('<sha>', ':sha')} ${m[3]}`)
-    expect(rows.sort()).toEqual(rules.map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
+    // The test-only seed route is not documented.
+    expect(rows.sort()).toEqual(rules.filter((r) => !('testOnly' in r)).map((r) => `${r.method} ${r.path} ${r.capability === 'public' ? 'none' : r.capability}`).sort())
   })
 
-  it.fails('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {
+  it('every source class gets 403 on every route that is not a write, and nothing changes (SC-006)', async () => {
     api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
     try {
       const rules = routes().filter((r) => r.capability !== 'append' && r.capability !== 'public')
@@ -184,16 +200,17 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('on every append route, a source reaches the handler only where its class may write', async () => {
+  it('on every append route, a source reaches the handler only where its class may write', async () => {
     // Expected from the table alone: the capability, then `sources`, then the
-    // fixed kind a route writes (marker: only agent-tools; artifact: none).
+    // fixed kind a route writes, by the kind registry's writers (marker:
+    // agent-tools and legacy; artifact_added: legacy).
     const appendRules = routes().filter((r) => r.capability === 'append')
     expect(appendRules.map((r) => `${r.method} ${r.path}`).sort()).toEqual(
       ['GET /api/whoami', 'POST /api/artifact', 'POST /api/events', 'POST /api/http-verify', 'POST /api/marker'])
     const mayReach = (rule: Rule, cls: string): boolean => {
       if (rule.sources && !rule.sources.includes(cls)) return false
-      if (rule.path === '/api/marker') return cls === 'agent-tools'
-      if (rule.path === '/api/artifact') return false
+      if (rule.path === '/api/marker') return cls === 'agent-tools' || cls === 'legacy'
+      if (rule.path === '/api/artifact') return cls === 'legacy'
       return true
     }
     for (const s of SOURCES) {
@@ -211,7 +228,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('the capability is checked before the body is read', async () => {
+  it('the capability is checked before the body is read', async () => {
     for (const body of ['{not json', '[]', 'x'.repeat(64 * 1024)]) {
       const res = await fetch(`${base}/api/export/bundle`, {
         method: 'POST', headers: { Authorization: `Bearer ${bearer.shell}`, 'Content-Type': 'application/json' }, body
@@ -222,7 +239,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(qs.status).toBe(403)
   })
 
-  it.fails('a rotated credential keeps its previous generation through the grace, and a refused one is 401 everywhere', async () => {
+  it('a rotated credential keeps its previous generation through the grace, and a refused one is 401 everywhere', async () => {
     creds.issueCredential({ producer: 'plugin:rotating', kinds: ['scanner:packet_flow'] })
     const gen1 = fs.readFileSync(creds.credentialFilePath('plugin:rotating'), 'utf8').trim()
     creds.rotateCredential('plugin:rotating')
@@ -237,14 +254,24 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('each source class writes its own kinds and asks who it is', async () => {
+  it('each source class writes its own kinds and asks who it is', async () => {
     for (const s of SOURCES) {
       const res = await call('POST', '/api/events', bearer[s.producer], s.writes)
       expect(res.status, `${s.producer} ${await res.clone().text()}`).toBe(201)
+      // A source learns the row's id and time, not the engagement, the
+      // operator or the enrichment; the row is the primary operator's.
       const row = await res.json()
-      expect(row.operatorId ?? row.operator_id, s.producer).toBe('op-primary')
-      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'fixture' } })
+      expect(Object.keys(row).sort(), s.producer).toEqual(['id', 'timestamp'])
+      expect(events.queryEventById(row.id)?.operatorId, s.producer).toBe('op-primary')
+      const name = s.producer.startsWith('remote:') ? `remote-${s.producer.slice(7)}` : s.producer.split(':').pop()
+      const beat = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: name } })
       expect(beat.status, `${s.producer} heartbeat`).toBe(201)
+      // It beats for itself only. `legacy` is today's token, copied into
+      // plugins that beat under their own names, and keeps doing so.
+      if (s.producer !== 'legacy') {
+        const forged = await call('POST', '/api/events', bearer[s.producer], { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: name === 'http-proxy' ? 'shell' : 'http-proxy' } })
+        expect(forged.status, `${s.producer} forged heartbeat`).toBe(403)
+      }
       const who = await call('GET', '/api/whoami', bearer[s.producer])
       expect(who.status).toBe(200)
       const body = await who.json()
@@ -255,7 +282,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('a source credential may not write a kind outside its scope', async () => {
+  it('a source credential may not write a kind outside its scope', async () => {
     const refused: Array<[string, { agent_type: string; data: Record<string, unknown> }]> = [
       ['shell', { agent_type: 'pcap', data: { subtype: 'udp_flow' } }],
       ['shell', { agent_type: 'marker', data: { title: 'x' } }],
@@ -272,25 +299,58 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect(events.getEventCount()).toBe(count)
   })
 
-  it.fails('the write routes with a fixed kind follow the same scope', async () => {
+  it('the write routes with a fixed kind follow the same scope', async () => {
     expect((await call('POST', '/api/marker', bearer['agent-tools'], { title: 'from a tool' })).status).toBe(201)
     for (const s of SOURCES) {
-      if (s.producer !== 'agent-tools') expect((await call('POST', '/api/marker', bearer[s.producer], { title: 'x' })).status, s.producer).toBe(403)
+      if (s.producer === 'agent-tools' || s.producer === 'legacy') continue
+      expect((await call('POST', '/api/marker', bearer[s.producer], { title: 'x' })).status, s.producer).toBe(403)
       expect((await call('POST', '/api/artifact', bearer[s.producer], { path: '/etc/hosts' })).status, s.producer).toBe(403)
       const verify = await call('POST', '/api/http-verify', bearer[s.producer], {})
       expect(verify.status, s.producer).toBe(s.producer === 'http-proxy' ? 400 : 403)
     }
   })
 
-  it.fails('a remote credential writes only to the project it is bound to', async () => {
+  it('a plugin\'s emits cannot claim a core kind the registry keeps from plugins', async () => {
+    creds.issueCredential({ producer: 'plugin:greedy', kinds: ['shell:command_start', 'file_transfer:artifact_added', 'file_transfer:download', 'scanner:pcap_segment'] })
+    const value = fs.readFileSync(creds.credentialFilePath('plugin:greedy'), 'utf8').trim()
+    expect((await call('POST', '/api/events', value, { agent_type: 'shell', data: { subtype: 'command_start', command: 'greedy' } })).status).toBe(403)
+    expect((await call('POST', '/api/events', value, { agent_type: 'file_transfer', data: { subtype: 'download', path: '/tmp/x' } })).status).toBe(403)
+    expect((await call('POST', '/api/artifact', value, { path: '/etc/hosts' })).status).toBe(403)
+    expect((await call('POST', '/api/events', value, { agent_type: 'scanner', data: { subtype: 'pcap_segment', path: '/tmp/seg.pcap' } })).status).toBe(201)
+    // A subtype the registry does not list is still a row of its agent type.
+    creds.issueCredential({ producer: 'plugin:sly', kinds: ['shell:', 'shell:*', 'marker:note', 'scanner:anything'] })
+    const sly = fs.readFileSync(creds.credentialFilePath('plugin:sly'), 'utf8').trim()
+    for (const body of [{ agent_type: 'shell', data: { command: 'sly' } }, { agent_type: 'shell', data: { subtype: 'whatever' } },
+      { agent_type: 'marker', data: { subtype: 'note', title: 'sly' } }, { agent_type: 'scanner', data: { subtype: 'anything' } }]) {
+      expect((await call('POST', '/api/events', sly, body)).status, JSON.stringify(body)).toBe(403)
+    }
+  })
+
+  it('the operator token passes authorize on every declared route, and seed only with test hooks on', () => {
+    const operator = operators.listOperators().find((o) => o.id === 'op-primary')!
+    const principal = { kind: 'operator', operator } as Parameters<typeof api.authorize>[1]
+    for (const hooks of [false, true]) {
+      api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: hooks })
+      for (const rule of api.ROUTES) {
+        const verdict = api.authorize(rule, principal)
+        if (rule.capability === 'seed' && !hooks) expect(verdict?.capability, rule.path).toBe('seed')
+        else expect(verdict, `${rule.method} ${rule.path} hooks=${hooks}`).toBeNull()
+      }
+    }
+    api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: false })
+  })
+
+  it('a remote credential writes only to the project it is bound to', async () => {
     creds.issueCredential({ producer: 'remote:elsewhere', project: 'eng-other' })
     const other = fs.readFileSync(creds.credentialFilePath('remote:elsewhere'), 'utf8').trim()
     const res = await call('POST', '/api/events', other, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id' } })
     expect(res.status).toBe(403)
+    const beat = await call('POST', '/api/events', other, { agent_type: 'system', data: { subtype: 'producer_heartbeat', producer: 'remote-elsewhere' } })
+    expect(beat.status).toBe(403)
     expect((await call('GET', '/api/whoami', other)).status).toBe(200)
   })
 
-  it.fails('a revoked or rotated-out credential is refused on the next request', async () => {
+  it('a revoked or rotated-out credential is refused on the next request', async () => {
     creds.issueCredential({ producer: 'plugin:revoked', kinds: ['scanner:packet_flow'] })
     const value = fs.readFileSync(creds.credentialFilePath('plugin:revoked'), 'utf8').trim()
     const body = { agent_type: 'scanner', data: { subtype: 'packet_flow', dst: '192.0.2.9' } }
@@ -300,7 +360,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     expect((await call('GET', '/api/whoami', value)).status).toBe(401)
   })
 
-  it.fails('the seed route needs the seed capability, which only the operator holds and only with test hooks on', async () => {
+  it('the seed route needs the seed capability, which only the operator holds and only with test hooks on', async () => {
     const seedBody = { agent_type: 'system', data: { subtype: 'seeded-fixture' } }
     expect((await call('POST', '/api/events/seed', operatorToken, seedBody)).status).toBe(404)
     api.configureApi({ engagementId: 'eng-1', operatorId: 'op-primary', testHooks: true })
@@ -312,7 +372,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     }
   })
 
-  it.fails('a source credential is answered 404, not 403, on what is not a route', async () => {
+  it('a source credential is answered 404, not 403, on what is not a route', async () => {
     for (const [m, r] of NOT_ROUTES) expect((await call(m, r, bearer.shell)).status, `${m} ${r}`).toBe(404)
   })
 
