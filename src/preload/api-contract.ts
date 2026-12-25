@@ -51,7 +51,7 @@ export interface ExportSnapshot {
   takenAt: number
 }
 
-export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
+export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline' | 'markdown'
 export interface ManualStep {
   /** RedLog's own steps: translated as `settings.hookStep.<id>`. */
   id?: string

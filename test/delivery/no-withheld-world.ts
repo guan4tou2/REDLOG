@@ -40,6 +40,7 @@ import { classifyTier } from '../../src/core/db/event-write'
 import type { DeliverableRow } from '../../src/core/delivery/deliver'
 import { isMarkerOrSystem } from '../../src/core/delivery/selectors'
 import { keyChangeShapeProblem } from '../../src/core/signer-keys'
+import { gapShapeProblem } from '../../src/core/gap-contract'
 import { isScopeVerdict } from '../../src/core/activity-projection'
 import type { BodyRef } from '../../src/core/http-body-store'
 
@@ -267,8 +268,14 @@ export function oracle(world: World, rows: DeliverableRow[]): Own[] {
    *  row derived from it. One with a planted or extra field is any row. */
   const keyChange = (k: number): boolean => rows[k].agentType === 'system' && rows[k].data.subtype === 'signing_key_added'
     && keyChangeShapeProblem(rows[k].data) === null
+  /** #4, owner decision 2026-12-25: a capture gap of exactly the gap
+   *  contract's content-free shape is likewise always delivered. One that
+   *  claims the contract with a planted or extra field is any row. */
+  const gap = (k: number): boolean => rows[k].agentType === 'system'
+    && ['capture_gap', 'capture_source_down', 'capture_source_up'].includes(String(rows[k].data.subtype))
+    && 'gap_contract' in rows[k].data && gapShapeProblem(rows[k].data) === null
   const expected = (i: number): Own => {
-    if (keyChange(i)) return { s: 'deliver', reason: 'in-scope' }
+    if (keyChange(i) || gap(i)) return { s: 'deliver', reason: 'in-scope' }
     const j = world.rows[i].derivedFrom
     if (isAmendment(i)) return amendmentOf(i, j)
     const derived = j !== undefined || isScopeVerdict(rows[i])
