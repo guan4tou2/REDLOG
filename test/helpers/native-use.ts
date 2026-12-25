@@ -18,7 +18,7 @@ export interface NativeUse { kind: string; detail: string }
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const
 const KEY = Symbol.for('redlog.test.nativeUse')
 
-interface Recorder { uses: NativeUse[]; restore: Array<() => void> }
+export interface Recorder { uses: NativeUse[]; restore: Array<() => void> }
 
 function recorder(): Recorder {
   const g = globalThis as Record<symbol, Recorder | undefined>
@@ -53,8 +53,7 @@ export function installNativeUseRecorder(mods: {
   net: typeof Net
   dgram: typeof Dgram
   syncBuiltinESMExports: () => void
-}): void {
-  const r = recorder()
+}, r: Recorder = recorder()): Recorder {
   const note = (kind: string, detail: string): void => {
     if (r.uses.length < 20) r.uses.push({ kind, detail })
   }
@@ -87,6 +86,7 @@ export function installNativeUseRecorder(mods: {
   patch(mods.dgram.Socket.prototype, 'bind', 'socket', () => 'udp bind')
   patch(mods.dgram.Socket.prototype, 'send', 'socket', () => 'udp send')
   mods.syncBuiltinESMExports()
+  return r
 }
 
 /** Everything recorded in this file so far. */
