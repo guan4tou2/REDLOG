@@ -45,10 +45,13 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
     if (typeof on !== 'boolean') throw new Error('Invalid cause bridge state')
     return setCauseBridge(on)
   })
-  ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
+  // The open project's config as the file says, or none without a project.
+  const projectConfig = (): ReturnType<typeof loadConfig> | Record<string, never> => {
     const dir = deps.openProjectDir()
-    const config = dir ? loadConfig(dir) : {}
-    if (roots === undefined) return describeAgentSources(config)
+    return dir ? loadConfig(dir) : {}
+  }
+  ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
+    if (roots === undefined) return describeAgentSources(projectConfig())
     // Metadata-only preview of the unsaved form: directory existence is not permission.
     if (!roots || typeof roots !== 'object' || Array.isArray(roots) || Object.entries(roots).some(([kind, root]) => !createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins')).list().some(p => p.agentKind === kind) || typeof root !== 'string' || !path.isAbsolute(root))) throw new Error('Invalid AI source directory')
     return describeAgentSources({ agentTailer: { sources: Object.fromEntries(Object.entries(roots).map(([kind, root]) => [kind, { sourceRoot: root }])) } })
@@ -57,8 +60,7 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
   // hook detection, PATH lookups, one connect to 127.0.0.1:8080 and whether
   // the AI tools' directories exist. Nothing is installed or written.
   ipcMain.handle('environment:scan', () => {
-    const dir = deps.openProjectDir()
-    const config = dir ? loadConfig(dir) : {}
+    const config = projectConfig()
     return scanEnvironment({
       hooks: () => detectHooksAsync(),
       onPath: (cmd) => isOnPath(cmd),
