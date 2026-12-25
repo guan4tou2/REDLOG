@@ -37,7 +37,8 @@ const ROOT = path.join(__dirname, '..')
 // filter bar's toggles became FilterChip, and the three page tab rows one TabBar; both files own their raw
 // <button> as Button.tsx does. 181 -> 168.
 // 2026-12-24, #15: the transcript turn header is one whole-row toggle (§4.1). 168 -> 169.
-const RAW_BUTTON_BASELINE = 169
+// 2026-12-25, Spec 073 FR-038: the project menu's "Back up…" item, a menuitem beside the other three (§4.1). 169 -> 170.
+const RAW_BUTTON_BASELINE = 170
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx',

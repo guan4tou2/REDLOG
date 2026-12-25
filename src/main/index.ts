@@ -1642,7 +1642,7 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipcMain, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject })
+  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
   registerStatusIpc(ipcMain, {

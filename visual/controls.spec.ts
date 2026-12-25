@@ -21,8 +21,8 @@ test('picker · Tab contrast across the list', async ({ page }, info) => {
   await page.setViewportSize({ width: 800, height: 500 })
   await open(page, 'view=picker&lang=zh-TW')
   await expect(page.getByRole('option')).toHaveCount(3)
-  // New, search, selected name and its actions.
-  expect(await measureFocus(page, info)).toHaveLength(4)
+  // New, search, selected name, its actions, and Restore from backup.
+  expect(await measureFocus(page, info)).toHaveLength(5)
 })
 
 for (const lang of ['zh-TW', 'en']) {
@@ -251,9 +251,11 @@ test('picker · context shortcut, Escape, focus and outside dismissal', async ({
   await name.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem').first()).toBeFocused()
-  // Rename, Archive, Delete: ArrowDown walks them in order and wraps.
+  // Rename, Archive, Back up, Delete: ArrowDown walks them in order and wraps.
   await page.keyboard.press('ArrowDown')
   await expect(menu.getByRole('menuitem').nth(1)).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem').nth(2)).toBeFocused()
   await page.keyboard.press('ArrowDown')
   await expect(menu.getByRole('menuitem').last()).toBeFocused()
   await expect(menu.getByRole('menuitem').last()).toHaveCSS('outline-style', 'solid')

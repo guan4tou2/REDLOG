@@ -92,6 +92,7 @@
 - [ ] T053 [US6] 關閉時取消進行中的匯出（暫存刪除、回 `project-closed`）；離開確認（`lib/leaveProject`）列出進行中的匯出。`test/leave-project-confirm.test.ts` 在同一變更更新。
 - [ ] T054 依 Q1 的答覆處理唯讀專案的匯出。
 - [ ] T055 [P] 協調任務（詞表屬 075）：確認本規格用到的四個理由碼 `project-archived`、`bound-elsewhere`、`consent-scope-changed`、`hook-file-missing` 都在 075 的封閉清單（075 T020），唯讀 session 的來源呈現為「無法使用・`project-archived`」。
+- [ ] T056 [US6] 專案備份與還原（FR-038、FR-039）：`src/core/project-backup.ts`；選擇器列的「備份…」與「從備份還原」。`test/project-backup.test.ts`（未 checkpoint 的 WAL 在快照內、來源位元組不變、雜湊不符／engagement 重複／空間不足／目標已存在都在寫入前拒絕、還原後鏈驗證通過）；`e2e/project-backup.spec.ts`。跨機器還原（本機沒有同一把簽章金鑰）待擁有者決定，見 FR-039 未決。
 - **Gate**：五道 gate；`[env:mac]` `kill -9` 後重開，時間軸上有 `project_closed{unclean}`。
 
 ## Phase 6 — 終端機綁定：暫停與恢復

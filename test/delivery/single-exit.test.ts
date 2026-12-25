@@ -1434,6 +1434,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
   'project:unarchive': 'no-event-content:unarchives a closed project; the response is its index entry',
+  'project:backup': 'no-event-content:copies a closed project folder into a backup folder; the response is the folder path and a file count',
+  'project:restore': 'no-event-content:copies a backup folder into a new project folder; the response is the project id, name and path',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',

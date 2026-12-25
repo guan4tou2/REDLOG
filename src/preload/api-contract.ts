@@ -252,6 +252,10 @@ export interface RedLogAPI {
     /** Spec 073 FR-031: only a project that is not open; null is the refusal. */
     archive: (id: string) => Promise<ProjectMeta | null>
     unarchive: (id: string) => Promise<ProjectMeta | null>
+    /** Spec 073 FR-038: asks for a folder, then writes the backup into it. */
+    backup: (id: string) => Promise<{ ok: true; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
+    /** Spec 073 FR-039: asks for a backup folder, then restores it as a new project. */
+    restore: () => Promise<{ ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
   }
   ip: {
     getStatus: () => Promise<IPStatus>

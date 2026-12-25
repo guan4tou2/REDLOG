@@ -124,6 +124,9 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     return () => { live = false }
   }, [createOpen])
   const [restoringIndex, setRestoringIndex] = useState(false)
+  // Spec 073 FR-038, FR-039: one backup or restore at a time; the folder
+  // dialog and the copy both run in main, so the picker only says it is busy.
+  const [dataTask, setDataTask] = useState<{ kind: 'backup'; name: string } | { kind: 'restore' } | null>(null)
   const restorePending = useRef(false)
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(() => position?.current?.id ?? null)
@@ -281,6 +284,49 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     }
   }
 
+  // Spec 073 FR-038. A backup touches nothing in the project; main asks for
+  // the folder and refuses an open project.
+  async function handleBackup(project: ProjectMeta): Promise<void> {
+    if (listFailed || dataTask) return
+    setDataTask({ kind: 'backup', name: projectLabel(project) })
+    try {
+      const res = await runMutation(() => window.redlog.project.backup(project.id), {
+        failed: t('project.backupFailed'),
+        // A refusal has a reason, toasted below with it; only a throw is toasted here.
+        isFailure: () => false
+      })
+      if (!res.ok) return
+      const r = res.value
+      if (r.ok) toast(t('project.backupDone', { name: projectLabel(project) }), { type: 'success', why: r.path })
+      else if (r.reason !== 'cancelled') toast(t('project.backupFailed'), { type: 'error', why: backupWhy(r.reason), detail: r.detail })
+    } finally { setDataTask(null) }
+  }
+
+  // Spec 073 FR-039. A restore lands in a new folder and adds a row; it never
+  // replaces one.
+  async function handleRestoreBackup(): Promise<void> {
+    if (listFailed || dataTask) return
+    setDataTask({ kind: 'restore' })
+    try {
+      const res = await runMutation(() => window.redlog.project.restore(), {
+        failed: t('project.restoreFailed'),
+        isFailure: () => false
+      })
+      if (!res.ok) return
+      const r = res.value
+      if (r.ok) {
+        toast(t('project.restoreDone', { name: r.project.name }), { type: 'success', why: r.path })
+        retryList()
+        setSelectedId(r.project.id)
+      } else if (r.reason !== 'cancelled') toast(t('project.restoreFailed'), { type: 'error', why: backupWhy(r.reason), detail: r.detail })
+    } finally { setDataTask(null) }
+  }
+  function backupWhy(reason: string): string | undefined {
+    const known = ['open', 'no-database', 'no-space', 'space-unknown', 'exists', 'not-a-backup', 'format-newer',
+      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-missing', 'signing-key-differs']
+    return known.includes(reason) ? t(`project.backupWhy.${reason}`) : undefined
+  }
+
   // Spec 073 FR-031: archive and unarchive are reversible and touch no
   // evidence, so they ask nothing; the row says which state it is in.
   async function handleArchive(project: ProjectMeta): Promise<void> {
@@ -392,7 +438,10 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     const row = listRef.current?.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
     if (!row) return
     focusAfterMove.current = false
-    row.focus()
+    // The focus scroll brings only the name into view, and at a fractional zoom
+    // it can stop a fraction of a pixel short; scroll the whole row instead.
+    row.focus({ preventScroll: true })
+    row.closest('[role=option]')?.scrollIntoView?.({ block: 'nearest' })
   }, [selected, renamed, measuring])
   const move = (step: number): void => {
     if (filtered.length === 0) return
@@ -471,6 +520,9 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
             <Plus size={14} strokeWidth={2.5} aria-hidden />{t('project.newTitle')}
           </Button>
         </div>
+        {dataTask && <p data-testid="project-data-task" role="status" className="mb-3 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
+          {dataTask.kind === 'backup' ? t('project.backingUp', { name: dataTask.name }) : t('project.restoring')}
+        </p>}
         {hasRecent && <div className="relative mb-3">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
@@ -538,7 +590,8 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
         </div>
         {actions && <ProjectActions trigger={actions.trigger} onClose={closeActions}
           onRename={() => startRename(actions.project)}
-          archived={actions.project.archivedAt !== undefined} onArchive={() => void handleArchive(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
+          archived={actions.project.archivedAt !== undefined} onArchive={() => void handleArchive(actions.project)}
+          onBackup={() => void handleBackup(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
           <div className={`text-center space-y-2 ${renamed ? 'py-1' : 'py-8'}`}>
             <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>
@@ -592,9 +645,14 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
 
         {/* Where projects live; left out when that read failed or main is
             older than the call. */}
-        {root && <div data-testid="project-picker-footer" className="mt-3 pt-3 border-t border-redlog-border-subtle text-xs text-redlog-text-faint">
-          <LocalPath path={root} t={t} />
-        </div>}
+        {/* Spec 073 FR-039. Rare, so it sits with where projects live rather
+            than beside Create in the header. */}
+        <div className="mt-3 pt-3 border-t border-redlog-border-subtle flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-xs text-redlog-text-faint">
+          {root ? <div data-testid="project-picker-footer" className="min-w-0 flex-1"><LocalPath path={root} t={t} /></div> : <span />}
+          <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
+            {t('project.restoreBackup')}
+          </Button>
+        </div>
         <ProjectStorageStatus />
       </div>
       </div>
