@@ -371,6 +371,6 @@ macOS 與 Linux 上，`~/.zshrc`、`~/.bashrc` 裡以 `# RedLog shell hook` 標�
 以及你開啟「讓新終端機透過 HTTP 擷取代理」後新開的內建終端機環境變數。
 
 **刻意保留**：`~/.redlog`（Windows 上是使用者資料夾下的 `.redlog`）。裡面包含 API token（`api-token`、`api-port`）、
-hook 副本與輔助腳本、`plugins/`、`pending/`、專案索引 `projects.json`，以及各專案資料夾 `projects/<id>/`。
+hook 副本與輔助腳本、`plugins/`、`pending/`、`outbox/`（zsh 與 bash 待送出的事件，送出後即刪除）、專案索引 `projects.json`，以及各專案資料夾 `projects/<id>/`。
 專案選擇畫面的「儲存目錄」會顯示專案所在位置。要完整清除就手動刪掉這個資料夾——**這會刪掉所有已記錄的專案與證據**，
 刪除前先匯出需要交付的資料。

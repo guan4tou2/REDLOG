@@ -562,7 +562,7 @@ _redlog_precmd() {
   local duration=0
   [[ -n "$_REDLOG_CMD_START" ]] && duration=$(( EPOCHSECONDS - _REDLOG_CMD_START ))
 
-  local extra=""
+  local extra="" relay_dir=""
   if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
     # Putting the descriptors back is what gives the two relays their EOF.
     exec 1>&$_REDLOG_SAVED_OUT 2>&$_REDLOG_SAVED_ERR
@@ -572,26 +572,36 @@ _redlog_precmd() {
       # Only this hook knows the command has finished. A transient EOF/EIO on
       # either PTY must not close a master while the command can still write.
       : >"$_REDLOG_RELAY_DIR/closed"
-      # O2: the body is read only after the component that owns the bytes has
-      # finished draining. `finish` waits for both part files — each written
-      # whole and renamed into place — rather than this function racing them.
-      extra=$(python3 "$_REDLOG_RELAY" finish \
-        --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
-        --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
-        --exit-code "$exit_code" --duration-sec "$duration" \
-        --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
-        --command-line "$_REDLOG_LAST_CMD" \
-        --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+      if _redlog_outbox_ready; then
+        # The sender waits for the part, builds the body and removes the
+        # directory: none of it on the prompt (#25).
+        relay_dir=$_REDLOG_RELAY_DIR
+      else
+        # O2: the body is read only after the component that owns the bytes
+        # has finished draining. `finish` waits for both part files — each
+        # written whole and renamed into place — rather than this function
+        # racing them.
+        extra=$(python3 "$_REDLOG_RELAY" finish \
+          --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
+          --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
+          --exit-code "$exit_code" --duration-sec "$duration" \
+          --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
+          --command-line "$_REDLOG_LAST_CMD" \
+          --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+      fi
     fi
-    rm -rf "$_REDLOG_RELAY_DIR"
-    _REDLOG_RELAY_DIR=""
+    [[ -n "$relay_dir" ]] || rm -rf "$_REDLOG_RELAY_DIR"
   fi
 
   if [[ -n "$boundary" ]]; then
     _redlog_command_boundary "$_REDLOG_CMD_ID" "$boundary"
   else
-    _redlog_send_command_end "$exit_code" "$duration" "$extra"
+    _redlog_send_command_end "$exit_code" "$duration" "$extra" "$relay_dir"
   fi
+  # Not taken by the outbox after all (the send declined it): removed here.
+  [[ -n "$relay_dir" && -z "$_REDLOG_RELAY_HANDED" ]] && rm -rf "$relay_dir"
+  _REDLOG_RELAY_HANDED=""
+  _REDLOG_RELAY_DIR=""
   _REDLOG_LAST_CMD=""
   _REDLOG_CMD_START=""
   _REDLOG_CMD_ID=""
@@ -603,7 +613,7 @@ _redlog_precmd() {
 }
 
 _redlog_send_command_end() {
-  local exit_code=$1 duration=$2 extra=$3
+  local exit_code=$1 duration=$2 extra=$3 relay_dir=${4:-}
   if [[ -z "$extra" ]]; then
     # No body — and WHY there is no body is the part a reader needs. A command
     # that owns the terminal was never going to be relayed: recording `vim`
@@ -625,7 +635,14 @@ _redlog_send_command_end() {
     extra="{\"exit_code\":$exit_code,\"duration_sec\":$duration,\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
   fi
 
+  if [[ -n "$relay_dir" ]]; then
+    # A relayed end: the body comes from the relay's part, read by the sender
+    # with these arguments; `extra` above is what is sent if it cannot be.
+    _redlog_relay_finish_args "$exit_code" "$duration" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE"
+    _REDLOG_SEND_RELAY_DIR=$relay_dir _REDLOG_SEND_FINISH=$_redlog_json
+  fi
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+  _REDLOG_SEND_RELAY_DIR="" _REDLOG_SEND_FINISH=""
 }
 
 # --- The PTY class (spec 052 T024, research.md D7) ---
@@ -730,6 +747,8 @@ _redlog_install_pty_wrappers() {
 # A relay from before `boot` says 2 and both are asked separately, as they
 # always were; `begin` asked twice is still one `begin`.
 typeset -g _REDLOG_BOOT_PTY=""
+# The outbox sender starts first, so its start-up overlaps `boot`'s (#25).
+_redlog_outbox_spawn
 if ! _REDLOG_BOOT_PTY=$(python3 "$_REDLOG_RELAY" boot --home "$(_redlog_home)" \
     --session "$_REDLOG_SESSION_ID" 2>/dev/null); then
   _redlog_state --action begin >/dev/null 2>&1
@@ -739,6 +758,7 @@ fi
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_outbox_await
 
 # A relayed command's directory is removed by the NEXT prompt's `precmd`.
 # `exit` is a relayed command like any other, and no prompt follows it, so every
@@ -797,6 +817,7 @@ _redlog_zshexit() {
     cygwin*|msys*|win32*) ;;
     *) [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null ;;
   esac
+  _redlog_outbox_finish
   return 0
 }
 
@@ -810,4 +831,4 @@ unset _REDLOG_BOOT_PTY
 # BG_NICE off for this one job: where lowering a priority is not allowed (some
 # containers and sandboxes) zsh reports `nice(5) failed` on the terminal, and
 # that would be init output.
-( unsetopt BG_NICE; _redlog_sweep_relay_dirs </dev/null >/dev/null 2>&1 & )
+( unsetopt BG_NICE; { _redlog_sweep_relay_dirs; _redlog_sweep_outboxes; } </dev/null >/dev/null 2>&1 & )
