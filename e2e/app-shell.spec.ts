@@ -234,6 +234,31 @@ test.describe.serial('view-reachability', () => {
     }
   })
 
+  test('at 800 × 500 and 200% zoom the IP and recording status stay whole while the context row scrolls', async () => {
+    const win = await app.browserWindow(page)
+    try {
+      await resizeMainWindow(app, 800, 500)
+      await win.evaluate((w) => w.webContents.setZoomFactor(2))
+      for (const view of ['targets', 'search'] as const) {
+        await openView(page, view)
+        const status = page.getByTestId('context-row-status')
+        await expect(status, view).toBeVisible()
+        const geo = await status.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          const wrap = el.parentElement!.getBoundingClientRect()
+          // Not inside the row's scroll box, and nothing cuts it.
+          const scrolled = !!el.closest('[data-testid="context-row"]')
+          const kids = [...el.querySelectorAll('[data-testid="titlebar-ip"], [data-testid="recording-status"]')].map((k) => k.getBoundingClientRect())
+          return { scrolled, kids: kids.length, inside: kids.every((k) => k.top >= wrap.top - 0.5 && k.bottom <= wrap.bottom + 0.5 && k.right <= innerWidth + 0.5 && k.left >= -0.5), h: r.height }
+        })
+        expect(geo, view).toMatchObject({ scrolled: false, kids: 2, inside: true })
+      }
+    } finally {
+      await win.evaluate((w) => w.webContents.setZoomFactor(1))
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
   test('evidence shares a heading and counted tabs, and each page opens with its own controls', async () => {
     await openView(page, 'evidence')
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')

@@ -111,8 +111,11 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
   return (
     // The wrapper is the filter panel's containing block, so the row's own
     // scroll (a very small window) does not clip the panel that opens below it.
-    <div className="relative shrink-0 border-b border-redlog-border bg-redlog-bg">
-    <div data-testid="context-row" className="flex max-h-[40vh] min-h-[34px] flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
+    // The IP and recording status sit beside the scrolling part, not in it: in
+    // a short window at a large zoom the row scrolls, and the status is the one
+    // thing on it that must stay whole (spec §8.5).
+    <div className="relative flex shrink-0 items-start border-b border-redlog-border bg-redlog-bg">
+    <div data-testid="context-row" className="flex max-h-[40vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
       {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
           tops and drew a scrollbar over them. Sideways it clips (not a scroll
           container), and pr-3 holds the last tab's widened hit area. */}
@@ -129,8 +132,8 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
         />}
       </div>}
       {filter ? <FilterBar inline /> : <div className="flex-1" />}
-      {status && <div data-testid="context-row-status" className="flex shrink-0 items-center gap-1.5">{status}</div>}
     </div>
+    {status && <div data-testid="context-row-status" className="flex min-h-[34px] shrink-0 flex-wrap items-center justify-end gap-1.5 pr-pad">{status}</div>}
     </div>
   )
 }
