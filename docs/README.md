@@ -34,6 +34,7 @@
 | 需求 | 文件 |
 |---|---|
 | 程式／檔案架構、責任與查找方式 | [Architecture](ARCHITECTURE.md) |
+| 會重犯的關鍵回歸：根因、守衛與牽涉的模組 | [事故回顧](postmortems/README.md)；改到其中列出的模組前先讀 |
 | 詞彙與穩定領域契約 | [Glossary](domain/glossary.md)、[Capture lifecycle](domain/SPEC-capture-source-lifecycle.md)、[Scope](domain/SPEC-scope-evaluation.md)、[Query](domain/SPEC-search-query-semantics.md)、[Selection](domain/SPEC-export-event-selection.md)、[Target identity](domain/SPEC-target-identity.md)、[Query completeness](domain/INVENTORY-query-completeness.md) |
 | 測試分層、命令與驗收責任 | [Testing](TESTING.md)、[Packaged smoke](PACKAGED-SMOKE.md)、[CLAUDE.md](../CLAUDE.md) |
 | 發布、候選與安裝包檢查 | [Releasing](releasing.md)、[Release checklist](RELEASE_CHECKLIST.md)、[Release smoke](RELEASE-SMOKE-TEST.md)；`RELEASE-v*.md` 是版本紀錄 |
@@ -67,6 +68,7 @@
 | 使用手冊、工程入口、標準、長期參考 | `docs/` 根目錄 |
 | 仍描述系統應如何運作的設計 | `design/`；不再成立時移到 `archive/`，開頭加一行 superseded-by |
 | 有日期的 audit、重新核對、驗證、同步狀態、當日計畫、issue／spec 檢查、效能量測（含其腳本） | `records/YYYY-MM-DD/`，日期取文件自述的檢查或量測日 |
+| 關鍵回歸的事故回顧，一個事故一份，寫根因、守衛與模組 | `postmortems/`；索引在其 README |
 | 外部產品與方法研究 | `research/` |
 | 某一版的發布說明 | `docs/RELEASE-v<版本>.md`，留在根目錄：`.github/workflows/release.yml` 以此路徑作 release body |
 | feature 的 spec、plan、tasks、verification | `specs/NNN-slug/`；`docs/` 不複製其任務或結果 |
