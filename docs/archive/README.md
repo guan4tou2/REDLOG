@@ -40,7 +40,7 @@ describing code that has since changed.
 
 Still live, and deliberately **not** archived: [`ALERT-ROLES.md`](../ALERT-ROLES.md)
 (cited by `src/core/alert/`), [`DESIGN-PRINCIPLES.md`](../design/DESIGN-PRINCIPLES.md)
-(§1 superseded, the rest in force) and [`TESTING.md`](../TESTING.md).
+(§1 removed 2026-12-25, the rest in force) and [`TESTING.md`](../TESTING.md).
 
 ### Archived 2026-10-16 — historical test inventory
 
