@@ -403,6 +403,7 @@ export const KINDS = [
     writers: ['legacy'],
     legacy: { lastWrittenIn: null, reason: 'FR-007 keeps old plugin heartbeats on the legacy ingress.' },
   }),
+  kind('system:raw_transcripts_approved', defaults.system),
   kind('system:redacted', defaults.system),
   kind('system:recording_paused', defaults.system, { role: 'state', shape: 'start', delivery: { summary: 'pause' } }),
   kind('system:recording_resumed', defaults.system, { role: 'state', shape: 'end' }),

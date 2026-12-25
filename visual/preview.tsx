@@ -43,9 +43,13 @@ if (view === 'picker') {
       if (params.has('loading')) return new Promise(() => {})
       return params.has('empty') ? [] : [...rows]
     },
-    scopeSummaries: async () => Object.fromEntries(rows.map(p => [p.id,
-      p.id === '0' ? { state: 'set', count: 3 } : p.id === '1' ? { state: 'unknown' } : { state: 'unset' }
-    ])),
+    // `&slowscope` answers the scope badges late, as a busy main process can.
+    scopeSummaries: async () => {
+      if (params.has('slowscope')) await new Promise(resolve => setTimeout(resolve, 300))
+      return Object.fromEntries(rows.map(p => [p.id,
+        p.id === '0' ? { state: 'set', count: 3 } : p.id === '1' ? { state: 'unknown' } : { state: 'unset' }
+      ]))
+    },
     rename: async (id: string, name: string) => {
       const index = rows.findIndex(p => p.id === id)
       rows[index] = { ...rows[index], name }
