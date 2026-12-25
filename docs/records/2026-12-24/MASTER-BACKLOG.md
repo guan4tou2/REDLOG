@@ -32,7 +32,7 @@
 - [ ] **C2.2 截取項目 3 層簡化呈現**：
   - 在既有擷取設定中收斂 17 個底層 Lane 為「核心必開 / 情境按需 / 進階高雜訊」三層，降低認知負擔。
 
-### Pillar 3：隔天寫報告與藍隊對帳（5 秒出證據）
+### Pillar 3：隔天寫報告與匯入檢視（5 秒出證據）
 - [ ] **C3.1 `#19`（P0）& `#23` 重查詢與匯出 Worker 化**：
   - 將大型專案索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入 `worker_threads` 唯讀 SQLite 連線，前端高頻事件流採 250–500ms 微批次合併渲染，確保 20 萬筆事件不卡主執行緒。
 - [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
@@ -47,7 +47,7 @@
 
 ### Pillar 4：專案 Harness、文件統一與三平台發版門檻
 - [ ] **C4.1 專案 Harness 強化**：
-  - **`Skills + redlog-cli`（0 常駐 Token）**：擴充 `cli/redlog-cli.js` 唯讀查詢子指令（`query`/`target`/`http`/`loot`/`deconflict`）並更新 `docs/skills/redlog-pentest.md`。
+  - **`Skills + redlog-cli`（0 常駐 Token）**：擴充 `cli/redlog-cli.js` 唯讀查詢子指令（`query`/`target`/`http`/`loot`）並更新 `docs/skills/redlog-pentest.md`。
   - **輕量 `docs/postmortems/` 事故索引**：收錄高痛點回歸根因（TDZ、本機 API 跨站/DNS Rebinding、Hook 延遲、大訊息 OOM、Pause/Compaction 邊界），並於 `CLAUDE.md` / `AGENTS.md` 註明改動對應模組前先查閱＋寫入「不新增頂層頁面／不偏離核心」守則。
   - **本機 API 安全複檢**：確認 `src/core/api-server.ts` 嚴格拒絕瀏覽器跨站 `Origin` 與非 localhost `Host` header（防目標惡意網頁探測本機 API）並補單元測試。
   - **測試分軌（`test:unit` vs `test:native`）**：區分純離線邏輯單測（秒跑、無 loopback socket/PTY）與原生環境測試。

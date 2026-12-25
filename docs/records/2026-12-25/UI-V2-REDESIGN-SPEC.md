@@ -92,9 +92,15 @@ UI v2 只重組外殼資訊架構（9 頁側邊欄 → 1 頂部列 + 3 主視圖
 8. **`settings/CaptureControlPage.tsx`**（放 `設定 → 2. 擷取與多終端機` 進階來源折疊區）：完整保留檔案監視器（路徑＋忽略）、程序監控（忽略）、連線監控與截圖 JPEG 品質（1–100）。
 9. **`settings/RetentionPage.tsx` ＋ `StorageUsageGroup.tsx` ＋ `DeliveryRulesGroup.tsx` ＋ `LootRulesGroup.tsx`**（放 `設定 → 1. 此專案` 與 `3. 插件與規則`）：完整保留 `httpBodies` / `casts` / `screenshots` 三種輪替上限、`logged` 天數、儲存明細與大 sidecar 清理、自訂遮蔽與 `PluginSampleTester`。
 10. **`settings/GeneralPage.tsx` ＋ `AboutPage.tsx` ＋ `LocalFootprintGroup.tsx`**（放 `設定 → 4. 本機、HUD 與關於`）：完整保留語言、時區、縮放密度與重設、Profile 匯入匯出、完整更新生命週期、`redlog-cli` 路徑複製、開啟除錯日誌資料夾（`debug.reveal`）與 `Host Changes` 一鍵還原。
-11. **其餘關鍵元件精準落點**：
-    - `Targets` 左欄第一列固定為 **`全部目標（全局檢視）`**（`全部目標 → HTTP` 承接全局 `HttpHistoryPanel`；`全部目標 → Facts & Loot` 承接全局 `EvidencePage` / `ScreenshotsView` / `LootPanel`）。
-    - `CausalGraph.tsx` 放 `Timeline` 工具列「泳道 / 因果圖」切換；`EvidenceVerify.tsx` 放 `設定 → 此專案` 與 `匯出`；`CastResults.tsx` 與 `ContentAnchorView.tsx` 整合進 `Feed` Omnibar 與右側 Inspector；`ScopeBurstBar.tsx` / `BackgroundHostsNotice.tsx` / `ScreenRecordingNotice.tsx` 作為條件式提示條保留；`searchSettings` 雙語搜尋列保留於設定 Sheet 頂部。
+11. **其餘關鍵元件與真實按鈕精準落點**：
+    - **`Targets` 左欄**：第一列固定為 **`全部目標（全局檢視）`**（`全部目標 → HTTP` 承接全局 `HttpHistoryPanel`；`全部目標 → Facts & Loot` 承接全局 `EvidencePage` / `ScreenshotsView` / `LootPanel`）；每個目標保留 **`設為目前活躍目標 (targetContext.set)`** 與 Out-of-Scope 列上直接 **`加入 Scope (scope.addTarget)`** 按鈕。
+    - **`HttpDetail` / 右側 Inspector**：完整保留三顆複製鈕——**`複製 Markdown`**、**`複製 Raw HTTP (.req)`**、**`複製 cURL (http.copyCurl)`**；Marker 保留 **修訂歷史（`marker.amendments`）** 顯示。
+    - **`Screenshots`**：保留 **`立即截圖 (screenshots.captureNow)`** 按鈕（放頂部錄製氣泡與 `Targets → Facts & Loot`）與剪貼簿 `Cmd/Ctrl+V` 貼圖。
+    - **`StatusBar` 轉移**：頂部 `[● 錄製中 ▾]` Popover 保留 **一鍵開關浮動 HUD（`overlay.toggle()`）** 按鈕。
+    - **`SearchPanel` / `Feed` Omnibar**：保留 **搜尋索引尚未補齊警示（`search-index-status` / `search-partial-warning`）**、`CastResults` 與 `ContentAnchorView`。
+    - **`TimelineToolbar`**：保留 `CausalGraph` 泳道/因果圖切換、時間區間快捷（最近 1 小時 / 全部 / 自訂區間）、縮放百分比與重設、**累計暫停總時長（`timeline-paused-total`）** 與說明彈窗。
+    - **底部 `Terminal Drawer`**：原件承接 `TerminalView.tsx`（含多分頁 `⌘T`、選 Shell 開分頁、終端機內搜尋 Prev/Next、關閉分頁 Undo）。
+    - **`EvidenceVerify.tsx`** 放 `設定 → 此專案` 與 `匯出`；`ScopeBurstBar.tsx` / `BackgroundHostsNotice.tsx` / `ScreenRecordingNotice.tsx` 作為條件式提示條保留；`searchSettings` 雙語搜尋列保留於設定 Sheet 頂部。
 
 ---
 
@@ -102,4 +108,4 @@ UI v2 只重組外殼資訊架構（9 頁側邊欄 → 1 頂部列 + 3 主視圖
 
 1. **PR 1（外殼與規格更新）**：更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與頂部 1 條列 + 3 視圖外殼（`Feed` / `Targets` / `Timeline`）＋共用右側 Inspector 框架＋頂部 `[● 錄製中 ▾]` Popover 與底部 `Terminal Drawer`。
 2. **PR 2（`Feed` 融合與 Day-0）**：將 `TranscriptView`、Shell/HTTP/Screenshot 卡片、爆量折疊、三大核心篩選晶片（`全部`/`指令`/`瀏覽器`/`AI`）、空專案 3 卡環境偵測與底部浮動證據籃（Pinned Basket）整合進 `Feed`。
-3. **PR 3（`Targets` 整合與測試同步）**：將 `HttpHistoryPanel`、`Facts & Loot` 與 `De-confliction` 整合進 `Targets` Master-Detail 雙欄，收斂 `Settings` / `Export` Sheet，並同步更新受舊版面契約影響的 `e2e/` 與 `test/page-width.test.ts`。
+3. **PR 3（`Targets` 整合與測試同步）**：將 `全部目標（全局檢視）`、`HttpHistoryPanel` 與 `Facts & Loot`（含截圖庫與戰利品）整合進 `Targets` Master-Detail 雙欄，收斂 `Settings`（4 區＋搜尋列）／`Export`（2 分頁）Sheet，並同步更新受舊版面契約影響的 `e2e/` 與 `test/page-width.test.ts`。

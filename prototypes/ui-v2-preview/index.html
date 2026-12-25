@@ -512,7 +512,11 @@
       <!-- TARGETS -->
       <section id="view-targets" class="targets-layout hidden">
         <aside class="target-list">
-          <div class="target-item active" onclick="selectTarget('10.10.10.5', this)">
+          <div class="target-item active" onclick="selectTarget('全部目標（全局檢視）', this)">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong style="font-size:13px">全部目標（全局檢視）</strong><span class="badge muted">全局</span></div>
+            <div class="ev-meta">全局 HTTP (48) · 截圖 · Loot (1) · 掃描檔</div>
+          </div>
+          <div class="target-item" onclick="selectTarget('10.10.10.5', this)">
             <div style="display:flex;justify-content:space-between;align-items:center"><strong class="mono">10.10.10.5</strong><span class="badge safe">In Scope</span></div>
             <div class="ev-meta">80, 443, 8080 · 14 events · 1 loot</div>
           </div>
@@ -541,7 +545,26 @@
 
       <!-- TIMELINE -->
       <section id="view-timeline" class="timeline-wrap hidden">
-        <div class="tl-canvas">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div class="mode-seg">
+            <button class="active" onclick="this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('active'));this.classList.add('active');document.getElementById('tlSwimlane').classList.remove('hidden');document.getElementById('tlGraph').classList.add('hidden')">泳道模式（4 Band）</button>
+            <button onclick="this.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('active'));this.classList.add('active');document.getElementById('tlSwimlane').classList.add('hidden');document.getElementById('tlGraph').classList.remove('hidden')">因果圖（CausalGraph）</button>
+          </div>
+          <span class="ev-meta">點任意節點開右側 Inspector · 誠實區分 Pause 與中斷缺口</span>
+        </div>
+        <div id="tlGraph" class="tl-canvas hidden" style="padding:24px;align-items:center;justify-content:center;gap:14px">
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <div class="ev-card" style="width:210px" onclick="openInspector('ev1')"><span class="kind-tag">指令</span><div class="mono" style="font-size:12px">$ nmap -sV 10.10.10.5</div></div>
+            <span style="color:var(--muted)">──▶</span>
+            <div class="ev-card" style="width:220px;border-color:rgba(63,199,214,0.45)" onclick="openInspector('ev2')"><span class="kind-tag ai">AI · Verified</span><div style="font-size:12px">Claude Code · curl /v2/admin/export</div></div>
+            <span style="color:var(--muted)">──▶</span>
+            <div class="ev-card" style="width:210px;border-color:rgba(94,207,156,0.45)" onclick="openInspector('ev3')"><span class="kind-tag">瀏覽器</span><div class="mono" style="font-size:12px">POST /v2/admin/export 200</div></div>
+            <span style="color:var(--muted)">──▶</span>
+            <div class="ev-card" style="width:180px" onclick="openInspector('ev4')"><span class="kind-tag">截圖</span><div style="font-size:12px">Admin Export PNG</div></div>
+          </div>
+          <span class="ev-meta">Dagre 因果關聯圖（點擊任一節點同步開啟右側 Inspector）</span>
+        </div>
+        <div id="tlSwimlane" class="tl-canvas">
           <div class="tl-axis"><span>14:00</span><span>14:10</span><span>14:20</span><span>14:30</span><span>14:40</span><span>14:50</span></div>
           <div class="tl-band">
             <div class="tl-label">Commands &amp; AI<span>Shell · tmux · Agent</span></div>
@@ -1017,9 +1040,34 @@ function openExportSheet(tab = 'markdown') {
           <button class="toggle ${state.expDropExcluded?'on':''}" onclick="state.expDropExcluded=!state.expDropExcluded;openExportSheet('bundle')"></button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
+          <span>清洗操作員 PII（scrubOperator：隱藏本機使用者名與工作站路徑）</span>
+          <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px">
           <span>套用自訂遮蔽詞（3 條規則，如 ACME_SECRET_*、個人帳號）</span>
           <span class="badge muted">已啟用</span>
         </div>
+      </div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:7px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>未分類項目逐筆決議（export.questions · 1 筆待確認）</strong>
+          <span class="badge warn">需確認</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:8px">
+          <span class="mono" style="color:var(--text-dim)">ai:9f2a1c (2 sessions · 未分類網域)</span>
+          <div style="display:flex;gap:5px">
+            <button class="icon-btn secondary" style="height:24px;font-size:11px" onclick="showToast('已標記：交付（此專案永遠套用）')">交付</button>
+            <button class="icon-btn secondary" style="height:24px;font-size:11px" onclick="showToast('已標記：扣下（本機永遠套用）')">扣下</button>
+            <button class="icon-btn secondary" style="height:24px;font-size:11px" onclick="showToast('已拆分個別 Session 逐筆決定')">拆分</button>
+          </div>
+        </div>
+      </div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>附件審查與擷取缺口揭露</strong>
+          <span class="badge warn">1 個無法文字遮蔽</span>
+        </div>
+        <div class="ev-meta">· screenshots/141502.png（unredactable：原始圖檔無法文字遮蔽）<br>· 擷取缺口揭露：14:20–14:32（主動暫停 12m，不影響雜湊鏈）</div>
       </div>
       <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;border-color:${state.sidecarOptIn?'rgba(212,172,90,0.6)':'var(--border-subtle)'}">
         <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1066,10 +1114,25 @@ function openSettingsSheet(sec = 'project') {
           <button class="icon-btn primary" style="height:30px" onclick="const v=document.getElementById('newScopeInput').value.trim();if(v){state.scopeRules.push(v);openSettingsSheet('project');showToast('已寫入鏈上 Scope 新版本')}">新增</button>
         </div>
         <div class="ev-meta">版本紀錄：v1 (12/24 10:00 · 1 條) → v2 (12/25 14:05 · 新增 *.acme.local 與 IP 區間)</div>
+        <div style="display:flex;gap:6px;margin-top:2px">
+          <input class="field-input" style="height:28px;font-size:12px" placeholder="即時規則測試器（scopeTest）：輸入 IP 或網域測命中哪條規則..." oninput="document.getElementById('scopeTestOut').textContent=this.value?('命中規則：'+(this.value.includes('acme')?'In Scope (*.acme.local)':'Out of Scope')):''" />
+          <span id="scopeTestOut" class="ev-meta" style="align-self:center;color:var(--safe);white-space:nowrap"></span>
+        </div>
+        <div class="ev-meta">外部 Scope 檔案（scopeFile）：~/engagements/acme/scope.txt（已讀取 4 條）</div>
       </div>
-      <div class="setting-row"><div><strong>出口 IP / VPN 監控（OPSEC 防斷線外洩）</strong><div class="ev-meta">目前出口 IP：<span class="mono" style="color:var(--safe)">10.8.0.14 (tun0)</span> · 正常時安靜，VPN 斷線或出口 IP 變動立即亮紅燈警示</div></div><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
-      <div class="setting-row"><div><strong>自訂遮蔽詞與遮蔽預檢（交付端自動替換）</strong><div class="ev-meta">3 條自訂規則（如 ACME_SECRET_*、個人帳號）· 本機原件不動</div></div><button class="icon-btn secondary" onclick="showToast('開啟自訂遮蔽詞清單與文字測試框')">管理與測試</button></div>
-      <div class="setting-row"><div><strong>容量與大流量保護</strong><div class="ev-meta">單筆 HTTP Body 上限 5 MB · 略過大型二進位 MIME · logged 層保留 30 天</div></div><button class="icon-btn secondary" onclick="showToast('展開儲存明細與大型 sidecar 清理')">儲存明細</button></div>
+      <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:7px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><strong>OPSEC 網路與出口 IP 監控（NetworkPage）</strong><div class="ev-meta">VPN 網卡：<span class="mono" style="color:var(--safe)">tun0 (10.8.0.14)</span> · 安全白名單 1 筆 · 外洩黑名單 1 筆</div></div>
+          <button class="toggle on" onclick="this.classList.toggle('on')"></button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
+          <span>離線／氣隙模式（Airgap · 停止所有對外 IP 探測與更新檢查）</span>
+          <button class="toggle" onclick="this.classList.toggle('on')"></button>
+        </div>
+      </div>
+      <div class="setting-row"><div><strong>自訂遮蔽詞與樣本測試（DeliveryRulesGroup）</strong><div class="ev-meta">3 條自訂規則（如 ACME_SECRET_*、個人帳號）· 本機原件不動</div></div><button class="icon-btn secondary" onclick="showToast('開啟自訂遮蔽詞清單與文字測試框')">管理與測試</button></div>
+      <div class="setting-row"><div><strong>保留與容量輪替上限（RetentionPage）</strong><div class="ev-meta">httpBodies 500MB · casts 500MB · screenshots 1GB · logged 30 天</div></div><button class="icon-btn secondary" onclick="showToast('展開儲存明細與大型 sidecar 清理')">儲存明細</button></div>
+      <div class="setting-row"><div><strong>雜湊鏈即時驗證（EvidenceVerify）</strong><div class="ev-meta">驗證目前專案全部 1,248 筆鏈上事件與簽章完整性</div></div><button class="icon-btn secondary" onclick="showToast('驗證中：1,248 / 1,248 — 雜湊鏈完整通過')">立即驗證</button></div>
       <div class="setting-row"><div><strong>完整專案備份與異地還原</strong><div class="ev-meta">含 timeline.db、截圖、附件與驗證雜湊；還原至新位置不覆蓋原件</div></div><button class="icon-btn secondary" onclick="showToast('已開始建立完整備份')">立即備份</button></div>
       <div class="setting-row"><div><strong>結案唯讀封存（Archive）</strong><div class="ev-meta">封存後底層禁止任何寫入、改設定或自動清理，保護結案證據</div></div><button class="icon-btn secondary" onclick="showToast('需先關閉專案後才能封存')">封存專案</button></div>`;
   } else if (sec === 'capture') {
@@ -1095,12 +1158,13 @@ function openSettingsSheet(sec = 'project') {
         </div>
         <div class="ev-preview">${shellSnippets[selectedShellTab]}</div>
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <span class="ev-meta">tmux 自動標記 $TMUX_PANE；多工器與互動工具（vim/fzf）保持原生不干擾</span>
+          <span class="ev-meta">限定終端機 App：<select style="background:var(--surface);border:1px solid var(--border-subtle);border-radius:4px;color:var(--text);font-size:11px;padding:1px 4px"><option>全部終端機</option><option>僅 iTerm2</option><option>僅 Ghostty</option></select> · 舊版 Hook 清理</span>
           <button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已複製 ${selectedShellTab} 接入與驗證指令')">複製接入指令</button>
         </div>
       </div>
-      <div class="setting-row"><div><strong>瀏覽器背景噪音過濾（#38）</strong><div class="ev-meta">自動靜音 telemetry / OCSP / 靜態資源爆量</div></div><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
-      <div class="setting-row"><div><strong>Tier 3 · 進階高雜訊（DNS / 程序監控 / PCAP）</strong><div class="ev-meta">預設關閉避免洗版（logged 層 30 天自動清理）</div></div><button class="toggle" onclick="this.classList.toggle('on')"></button></div>`;
+      <div class="setting-row"><div><strong>未歸屬 Spool 佇列（UnattributedSpoolRow）</strong><div class="ev-meta">目前 0 筆（未開專案時錄到的殘留指令可於此一鍵清空防誤灌）</div></div><button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('未歸屬 Spool 已清空')">清空佇列</button></div>
+      <div class="setting-row"><div><strong>瀏覽器背景噪音過濾（#38）＋ CDP 埠口（9222）</strong><div class="ev-meta">自動靜音 telemetry / OCSP · 進階 CDP 連線測試</div></div><button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('CDP 9222 連線測試成功')">測 CDP</button></div>
+      <div class="setting-row"><div><strong>進階來源（CaptureControlPage）</strong><div class="ev-meta">檔案監視器 · 程序監控 · 連線監控 · 截圖 JPEG 品質 (85) · PCAP（預設關閉）</div></div><button class="toggle" onclick="this.classList.toggle('on')"></button></div>`;
   } else if (sec === 'plugins') {
     content = `
       <div style="display:flex;justify-content:space-between;align-items:center">
@@ -1156,28 +1220,19 @@ function openSettingsSheet(sec = 'project') {
       <h3 style="font-size:14.5px">本機變更、HUD 顯示設定、外觀與關於</h3>
       <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <div><strong>浮動 HUD 顯示範圍與偏好（本機介面設定 · 獨立於授權測試範圍）</strong><div class="ev-meta">保留既有 OverlayApp 設計，只決定懸浮小條要顯示哪些狀態</div></div>
+          <div><strong>浮動 HUD 顯示設定（HudPage 原 7 項 · 獨立於授權測試範圍）</strong><div class="ev-meta">保留既有 OverlayApp 設計不動</div></div>
           <button class="toggle on" onclick="this.classList.toggle('on')"></button>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
-            <span style="color:var(--text-faint)">停靠角落</span>
-            <select style="background:none;border:none;color:var(--text);font-size:12px"><option>右上角</option><option selected>右下角</option><option>左上角</option><option>左下角</option></select>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
-            <span style="color:var(--text-faint)">截圖時自動隱藏 HUD</span>
-            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
-            <span style="color:var(--text-faint)">HUD 顯示出口 IP / VPN 狀態</span>
-            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)">
-            <span style="color:var(--text-faint)">HUD 顯示越界紅燈提示</span>
-            <button class="toggle on" onclick="this.classList.toggle('on')"></button>
-          </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11.5px">
+          <div style="display:flex;justify-content:space-between;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>外洩 IP 時閃爍 HUD</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>醒目顯示出口 IP</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>顯示快速標記鈕</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>滑鼠穿透透明模式</span><button class="toggle" onclick="this.classList.toggle('on')"></button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>HUD 縮放</span><input type="range" value="100" style="width:70px;accent-color:var(--accent)" /></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 8px;background:var(--surface);border-radius:4px;border:1px solid var(--border-subtle)"><span>顯示於 macOS Dock</span><button class="toggle on" onclick="this.classList.toggle('on')"></button></div>
         </div>
       </div>
+      <div class="setting-row"><div><strong>外觀、語言、時區與 Profile（GeneralPage）</strong><div class="ev-meta">繁體中文 · UTC+8 · 100% 縮放 · 跨機設定檔匯入匯出</div></div><button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已匯出本機設定 Profile')">匯出 Profile</button></div>
       <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div><strong>本機變更總表（Host Changes · #175）</strong><div class="ev-meta">所有由 RedLog 寫入本機的設定皆列於此，支援一鍵乾淨還原</div></div>
@@ -1188,10 +1243,14 @@ function openSettingsSheet(sec = 'project') {
       <div class="setting-row"><div><strong>外觀與快捷鍵（按 ? 隨時查看）</strong><div class="ev-meta">⌘K 指令列 · / 搜尋 · j/k 上下 · s 釘選 · m 快速標記 · ⌘[/⌘] 返回 · Esc 關閉</div></div><span class="kbd">?</span></div>
       <div class="setting-row"><div><strong>操作員身分與簽章公鑰</strong><div class="ev-meta">代號：operator-1 · 公鑰指紋：<span class="mono">ed25519:7c2a9f...</span>（供他人驗證匯出包）</div></div><button class="icon-btn secondary" onclick="showToast('已複製簽章公鑰指紋')">複製指紋</button></div>
       <div class="setting-row"><div><strong>本機 API 連線（進階）</strong><div class="ev-meta">127.0.0.1:6660 · 跨站 Origin / Host 防護啟用中</div></div><button class="icon-btn secondary" onclick="showToast('已輪換本機 API Token')">輪換 Token</button></div>
-      <div class="setting-row"><div><strong>關於 RedLog · v0.20.0-rc.4</strong><div class="ev-meta">DB 完整性正常 · 本機診斷資訊不含任何專案秘密</div></div><button class="icon-btn secondary" onclick="showToast('已複製安全診斷摘要（不含敏感資料）')">複製診斷資訊</button></div>`;
+      <div class="setting-row"><div><strong>關於 RedLog · v0.20.0-rc.4（AboutPage）</strong><div class="ev-meta">已為最新 · redlog-cli 路徑可一鍵複製 · 除錯日誌資料夾</div></div><div style="display:flex;gap:6px"><button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已複製 redlog-cli 執行指令')">複製 CLI</button><button class="icon-btn secondary" style="height:26px;font-size:11.5px" onclick="showToast('已開啟除錯日誌資料夾')">日誌目錄</button></div></div>`;
   }
   box.innerHTML = `
-    <div class="modal-head"><strong style="font-size:14.5px">設定</strong><button class="icon-btn" onclick="closeModal()">×</button></div>
+    <div class="modal-head">
+      <strong style="font-size:14.5px">設定</strong>
+      <input class="field-input" style="width:260px;height:28px;font-size:12px" placeholder="搜尋設定（雙語別名 / 拼字容錯）..." />
+      <button class="icon-btn" onclick="closeModal()">×</button>
+    </div>
     <div class="modal-split">
       <div class="modal-nav">
         <button class="${sec==='project'?'active':''}" onclick="openSettingsSheet('project')">1. 此專案</button>
