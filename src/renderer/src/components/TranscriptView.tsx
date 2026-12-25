@@ -20,6 +20,7 @@ import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
 import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleDashed, Copy, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
+import { SessionMarkdownExport } from './SessionMarkdownExport'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { narrowsEvents } from '../lib/filterNarrowing'
 import { isAgentEvent } from '../lib/timelineEvents'
@@ -581,7 +582,6 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const { filter: sharedFilter, clearAll: clearSharedConditions } = useSharedFilter()
   const unsupportedExport = useMemo<ExportRequest>(() => ({ format: 'json', subset: { kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter) } }), [sharedFilter])
   // Blocks and pair completion are not a raw event predicate.
-  useContributeExport(active ? sessionExport ? {label:t('activity.export.session'),request:{format:'json',subset:sessionExport}} : { label: t('export.current'), request: unsupportedExport, disabledReason: t('export.transcriptLimit') } : null)
   const [events, setEvents] = useState<Ev[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
@@ -854,6 +854,9 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const agentReading = reading !== 'io'
   const [storedMode, setMode] = useTranscriptMode()
   const mode = agentReading ? storedMode : 'full'
+  // A session's export carries the reading on screen, which only Markdown
+  // uses (C3.3a); declared after the mode it reads.
+  useContributeExport(active ? sessionExport ? {label:t('activity.export.session'),request:{format:'json',subset:sessionExport,transcriptMode:mode}} : { label: t('export.current'), request: unsupportedExport, disabledReason: t('export.transcriptLimit') } : null)
   const ofKind = useMemo(() => blocks.filter((b) => (!kinds.size || kinds.has(b.kind))
     && (!filtering || ((!verifiedOnly || b.provenance === 'verified') && (targetFilter === '' || targetsOf(b, toolTargets).includes(targetFilter))))),
   [blocks, kinds, filtering, verifiedOnly, targetFilter, toolTargets])
@@ -1054,6 +1057,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
               onClick={() => setVerifiedOnly((v) => !v)}>{t('transcript.filters.verifiedOnly')}</Button>
           </div>
         )}
+        {reading === 'ai' && sessionExport && active && <SessionMarkdownExport />}
         <Button size="compact" level="quiet"
           type="button"
           data-testid="transcript-order"

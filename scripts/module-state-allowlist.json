@@ -786,6 +786,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/session-markdown.ts#SESSION_MARKDOWN_MODES": {
+      "class": "constant",
+      "reason": "The three transcript readings a Markdown export may name; filled at declaration, never mutated."
+    },
     "src/core/shell-catalog.ts#WINDOWS_BASH_PATHS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

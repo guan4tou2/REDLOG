@@ -141,6 +141,22 @@ Current format semantics:
 | Evidence Bundle | Chained + logged snapshot and approved IDs | No | Yes | Unsupported; resolution is blocked |
 | HAR | Logged scanner snapshot | Time + target | Body references only | Unsupported; resolution is blocked |
 | Timeline slice | Chained + logged snapshot | Time + target | No | Yes |
+| Session Markdown | One AI session's rows in the snapshot | The session only | No | Yes |
+
+**Session Markdown (C3.3a, 2026-12-25).** The request is `format: 'markdown'`
+with `subset.kind: 'session'` and `transcriptMode` (`conversation`,
+`commands` or `full`), and normalization refuses any other subset, a missing
+or unknown reading, and a reading on any other format. The reading is part of
+the normalized request, so it is part of the fingerprint the operator
+approves. The plan, the preview, `deliver()`'s masking and withholding and the
+worker's digest check are the JSON path's; only the writer differs
+(`session-markdown.ts`). It writes the delivered rows the reading shows, in
+delivery order, with each row's UTC time and event id, recorded text in
+fences no backtick run can close, a header naming the session, reading and
+plan, and a closing section with how many delivered rows the reading shows,
+how many of the session's rows were withheld and why, and the delivery
+record. The view's target and Verified filters and folded steps do not change
+the file. The file name ends in `.md`.
 
 ### Evidence Bundle attachments (Spec 040)
 

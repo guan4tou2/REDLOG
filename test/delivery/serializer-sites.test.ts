@@ -250,6 +250,10 @@ const SITES: Record<string, SiteEntry> = {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
   },
+  'src/core/session-markdown.ts': {
+    exit: 1, notEvents: 1,
+    why: 'C3.3a: a delivered tool call\'s input, already masked, written into the session Markdown file (exit); the `notEvents` site writes the delivery summary into its closing section (FR-045).'
+  },
   'src/core/har-export-stream.ts': {
     exit: 1, notEvents: 1,
     why: 'Writes each HAR entry, built from stored HTTP events, to the HAR export file one entry at a time (exit); the `notEvents` site writes `log.comment`, the delivery counts as one string (FR-045).'
@@ -525,7 +529,11 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 7
+// C3.3a raises it once, 7 -> 8: session-markdown.ts writes a delivered tool
+// call's input into the Markdown file. Like export-events-file.ts's `row()`
+// it only sees rows `deliver()` has already masked for an approved plan; it is
+// a new exit format, not a path around delivery. Flagged for review in its PR.
+const EXIT_SERIALIZER_BASELINE = 8
 
 // ─────────────────────────────────────────────────────────────────────────────
 
