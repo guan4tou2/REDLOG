@@ -49,9 +49,9 @@
 
 現行設計（`design/`）：
 
-- [Design principles](design/DESIGN-PRINCIPLES.md)（§1 已被下一份取代）、[Core and capture](design/DESIGN-core-and-capture.md)：產品核心與擷取覆蓋。
+- [Design principles](design/DESIGN-PRINCIPLES.md)（§1 已刪，由下一份的 §1 取代）、[Core and capture](design/DESIGN-core-and-capture.md)：產品核心與擷取覆蓋。
 - [Capture trust](design/DESIGN-capture-trust.md)：擷取與保存的真實性要求，§12 為日期快照。
-- [Project runtime](design/DESIGN-project-runtime.md)：重構順序（R0–R8）與專案生命週期邊界；§4 為日期快照。
+- [Project runtime](design/DESIGN-project-runtime.md)：重構順序（R0–R8）與專案生命週期邊界；§3 表的步驟狀態停在 2026-10-31。
 - [Plugin kernel](design/DESIGN-plugin-kernel.md)、[E1 target extractors](design/DESIGN-E1-target-extractor-plugins.md)：核心＋外掛與 envelope。
 - [Two-tier chain](design/DESIGN-two-tier-chain.md)、[Logged-tier retention](design/DESIGN-logged-tier-retention.md)：chained／logged 兩層與保存期限。
 - [Traffic capture](design/DESIGN-traffic-capture.md)、[Traffic attribution](design/DESIGN-traffic-attribution.md)：HTTP 擷取路徑與依工具歸因。
