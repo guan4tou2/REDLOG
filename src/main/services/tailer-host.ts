@@ -316,7 +316,8 @@ interface SessionState {
    *  state rides in the checkpoint, so a reopen does not read the sidecar. */
   runningHash: ResumableSha256
   /** The JSONL source's file identity (dev:ino) when it was last read. A
-   *  different one is a new file at the same path: a reset, whatever its size. */
+   *  different one is a new file at the same path when its head differs too: a
+   *  reset, whatever its size. Set only together with `sourceHead`. */
   sourceId?: string
   /** SHA-256 of the source's first bytes (up to SOURCE_HEAD_BYTES). A new
    *  identity with the same head is the same file: some file systems (a 9P
@@ -937,8 +938,7 @@ function discardJsonl(s: SessionState): void {
   const { size, id } = sourceStat(s.sourcePath)
   // Paused content is omitted whether it was appended or the file was
   // replaced; after resume the replaced file is not read again from 0.
-  s.sourceId = id
-  s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
+  rememberSource(s, id)
   if (size !== s.sourceOffset) {
     s.pauseSkippedBytes += Math.max(0, size - s.sourceOffset)
     s.pauseStartedAt ??= Date.now()
@@ -996,9 +996,15 @@ function catchUpJsonl(s: SessionState): void {
       s.checkpointPaused = false; checkpoint(s)
     }
     const { size: sourceSize, id: sourceId } = sourceStat(s.sourcePath)
-    let replaced = s.sourceId !== undefined && sourceId !== s.sourceId
-    if (replaced && sourceSize >= s.sourceOffset && s.sourceHead && sourceHeadOf(s.sourcePath, s.sourceHead.bytes)?.sha256 === s.sourceHead.sha256) {
-      s.sourceId = sourceId; checkpoint(s); replaced = false
+    let replaced = s.sourceId !== undefined && s.sourceHead !== undefined && sourceId !== s.sourceId
+    // A file smaller than the offset is a reset whatever its head says.
+    if (replaced && sourceSize >= s.sourceOffset) {
+      const head = sourceHeadOf(s.sourcePath, s.sourceHead!.bytes)
+      // Unknown is not "replaced", and not "the same file" either: reading on
+      // from the old offset could skip a new file's start. Decide on a later pass.
+      // A read shorter than the file allows is as unknown as a failed one.
+      if (!head || head.bytes < Math.min(sourceSize, s.sourceHead!.bytes)) throw new Error('AI transcript changed its file id and its start could not be read')
+      if (head.sha256 === s.sourceHead!.sha256) { s.sourceId = sourceId; checkpoint(s); replaced = false }
     }
     if (replaced || (s.adapter.detectReset?.(s.sourceOffset, sourceSize) ?? (sourceSize < s.sourceOffset))) {
       const size = fs.existsSync(s.sidecarPath) ? fs.statSync(s.sidecarPath).size : 0
@@ -1009,13 +1015,14 @@ function catchUpJsonl(s: SessionState): void {
         ...(replaced ? { source_replaced: true } : {})
       }, ids())
       if (!ev) throw new Error('AI reset was not saved')
-      s.sourceId = sourceId; s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
+      rememberSource(s, sourceId)
       s.discardPartial = false; checkpoint(s, 0); s.sourceOffset = 0
       s.pendingByParentUuid.clear(); s.pendingLineBuffer = ''; s.postCompact = true
       s.ignoredParents.clear(); s.toolCommandByUseId.clear(); s.skipMissingParents = true
     }
     if (s.sourceId === undefined || (s.sourceHead?.bytes ?? 0) < Math.min(sourceSize, SOURCE_HEAD_BYTES)) {
-      s.sourceId = sourceId; s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES); checkpoint(s)
+      const head = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
+      if (head) { s.sourceId = sourceId; s.sourceHead = head; checkpoint(s) }
     }
     if (sourceSize <= s.sourceOffset) return
     const limit = Math.min(sourceSize - s.sourceOffset, 10 * 1024 * 1024)
@@ -1211,6 +1218,7 @@ function sourceStat(p: string): { size: number; id: string } {
 
 const SOURCE_HEAD_BYTES = 4096
 
+/** Undefined when the head could not be read, which says nothing about the file. */
 function sourceHeadOf(p: string, limit: number): { bytes: number; sha256: string } | undefined {
   try {
     const buf = Buffer.alloc(limit)
@@ -1219,6 +1227,15 @@ function sourceHeadOf(p: string, limit: number): { bytes: number; sha256: string
     try { n = limit ? fs.readSync(fd, buf, 0, limit, 0) : 0 } finally { fs.closeSync(fd) }
     return { bytes: n, sha256: crypto.createHash('sha256').update(buf.subarray(0, n)).digest('hex') }
   } catch { return undefined }
+}
+
+/** Take the file now at the source path as the one being read. An id is kept
+ *  only with the head that can vouch for it. Without one, the next pass that can
+ *  read the head records both, unchecked: a file replaced in between is read on
+ *  from the offset. Keeping the old id instead could read paused content. */
+function rememberSource(s: SessionState, id: string): void {
+  s.sourceHead = sourceHeadOf(s.sourcePath, SOURCE_HEAD_BYTES)
+  s.sourceId = s.sourceHead && id
 }
 
 function fileSha256(p: string): string {

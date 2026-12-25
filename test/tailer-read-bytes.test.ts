@@ -9,7 +9,7 @@ import * as path from 'path'
 // this file exists to catch. REDLOG_TAILER_BIG_MB raises the size (200 for the
 // measurement in the PR); the default keeps the suite fast.
 
-const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>() }))
+const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short' }))
 
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>()
@@ -23,6 +23,12 @@ vi.mock('fs', async (importOriginal) => {
     return fd
   }) as typeof real.openSync
   const readSync = ((fd: number, ...rest: unknown[]) => {
+    // Only the tailer's head probe: at most 4096 bytes, from byte 0.
+    const failing = reads.failHead && reads.fdPath.get(fd)?.endsWith('.jsonl') && Number(rest[2]) <= 4096 && rest[3] === 0
+    if (failing && reads.failHead === 'short') rest[2] = Math.min(Number(rest[2]), 100)
+    else if (failing) {
+      throw Object.assign(new Error('EBUSY: resource busy or locked, read'), { code: 'EBUSY' })
+    }
     const n = (real.readSync as (...a: unknown[]) => number)(fd, ...rest)
     note(reads.fdPath.get(fd) ?? `fd:${fd}`, n)
     return n
@@ -111,6 +117,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  reads.failHead = false
   if (eventBus.paused) eventBus.resume()
   host.stopHost()
   try { db.closeDB() } catch { /* ignore */ }
@@ -197,6 +204,110 @@ describe(`a ${Math.round(BIG / MB)} MiB transcript`, () => {
     expect(r.source).toBe(4096 + Buffer.byteLength(line))
     expect(events.queryEvents({ agentType: 'agent', limit: 1000 }).some((e) => e.data.subtype === 'transcript_compacted')).toBe(false)
     expect(messages().sort()).toEqual(['before', 'opening', 'same file, new id'])
+  })
+})
+
+describe('when the head of the transcript cannot be read', () => {
+  const session = (): { sourceId?: string; sourceOffset: number } => host._sessionsForTest().get(`claude-code:${SID}`)!
+  const resets = (): Array<Record<string, unknown>> => events.queryEvents({ agentType: 'agent', limit: 1000 })
+    .filter((e) => e.data.subtype === 'transcript_compacted').map((e) => e.data)
+  /** Put `bytes` at the source path under a new file id. */
+  const swap = (bytes: Buffer): void => {
+    fs.writeFileSync(source + '.tmp', bytes)
+    fs.renameSync(source + '.tmp', source)
+  }
+
+  it('does not decide on a new file id, and carries on once the head is readable', () => {
+    const { sourceId, sourceOffset } = session()
+    const sidecarBytes = fs.statSync(sidecar()).size
+    const line = user('u5', 'after the failed head read')
+    swap(Buffer.concat([fs.readFileSync(source), Buffer.from(line)]))
+    reads.failHead = true
+    const r = measure('new inode, head unreadable, twice', () => {
+      host.catchUpSession('claude-code', SID)
+      host.catchUpSession('claude-code', SID)
+    })
+    expect(resets()).toEqual([])
+    expect(r.source).toBe(0)
+    expect(session()).toMatchObject({ sourceId, sourceOffset })
+    expect(fs.statSync(sidecar()).size).toBe(sidecarBytes)
+
+    reads.failHead = false
+    const next = measure('new inode, head readable again', () => host.catchUpSession('claude-code', SID))
+    expect(next.source).toBe(4096 + Buffer.byteLength(line))
+    expect(resets()).toEqual([])
+    expect(messages().sort()).toEqual(['after the failed head read', 'before', 'opening'])
+  })
+
+  it('does not take a head read that came back short for a different one', () => {
+    swap(fs.readFileSync(source))
+    reads.failHead = 'short'
+    host.catchUpSession('claude-code', SID)
+    expect(resets()).toEqual([])
+    reads.failHead = false
+    host.catchUpSession('claude-code', SID)
+    expect(resets()).toEqual([])
+  })
+
+  it('keeps the head it has when a longer one cannot be read', () => {
+    fs.writeFileSync(source, user('s0', 'short file'))
+    host.catchUpSession('claude-code', SID)
+    fs.appendFileSync(source, user('s1', 'grown'))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    reads.failHead = false
+    swap(Buffer.concat([Buffer.from(user('s2', 'new start')), bulk(2 * MB, 's')]))
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(resets()).toHaveLength(2)
+    expect(messages().sort()).toEqual(['before', 'grown', 'new start', 'opening', 'short file'])
+  })
+
+  it('still finds a replaced file on the pass that can read its head', () => {
+    swap(Buffer.concat([Buffer.from(user('r0', 'replaced head')), bulk(BIG, 'b'), Buffer.from(user('r1', 'replaced tail'))]))
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    expect(resets()).toEqual([])
+    reads.failHead = false
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(resets()).toHaveLength(1)
+    expect(resets()[0].source_replaced).toBe(true)
+    expect(messages().sort()).toEqual(['before', 'opening', 'replaced head', 'replaced tail'])
+  })
+
+  it('still resets on a smaller file, once, however often its id changes after', () => {
+    const smaller = Buffer.concat([Buffer.from(user('t0', 'truncated')), bulk(2 * MB, 't')])
+    swap(smaller)
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(resets()).toHaveLength(1)
+    expect(messages().sort()).toEqual(['before', 'opening', 'truncated'])
+    for (let i = 0; i < 2; i++) { swap(smaller); host.catchUpSession('claude-code', SID); settle() }
+    // Still reading, not failing every pass.
+    swap(Buffer.concat([smaller, Buffer.from(user('t1', 'after truncation'))]))
+    host.catchUpSession('claude-code', SID)
+    expect(messages()).toContain('after truncation')
+    reads.failHead = false
+    swap(fs.readFileSync(source))
+    host.catchUpSession('claude-code', SID)
+    expect(resets()).toHaveLength(1)
+  })
+
+  it('does not read what was written during Pause when the id changes after Resume', () => {
+    eventBus.pause()
+    const paused = Buffer.concat([fs.readFileSync(source), Buffer.from(user('p0', 'paused secret'))])
+    swap(paused)
+    reads.failHead = true
+    host.catchUpSession('claude-code', SID)
+    eventBus.resume()
+    reads.failHead = false
+    swap(Buffer.concat([paused, Buffer.from(user('p1', 'after resume'))]))
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(messages().sort()).toEqual(['after resume', 'before', 'opening'])
+    expect(fs.readFileSync(sidecar()).includes('paused secret')).toBe(false)
   })
 })
 
