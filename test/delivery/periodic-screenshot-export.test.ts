@@ -231,6 +231,8 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
   it('a pinned periodic frame leaves in a picked export, and only there', async () => {
     const frame = shot('periodic', '2026-12-25T12-00-00-000Z_periodic.jpg')
     const other = shot('periodic', '2026-12-25T12-01-00-000Z_periodic.jpg')
+    const { setPinned } = await import('../../src/core/db/event-pins')
+    expect(setPinned([frame], true)).toMatchObject({ ok: true })
     const picked = { kind: 'picked', projectId: 'eng-1', eventIds: [frame] }
     expect((await resolve('bundle', picked)).counts.automaticScreenshots ?? 0).toBe(0)
     const out = await exported('bundle', picked)
@@ -241,8 +243,23 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     expect(other).toBeTruthy()
   })
 
+  // Security review of 0656674f (low 2): only an id that is pinned now counts
+  // as a pin. A picked request naming an automatic frame nobody pinned (a
+  // future "export selected as picked") is not a bulk pick.
+  it('an automatic frame named in a picked export but not pinned stays out', async () => {
+    const frame = shot('periodic', '2026-12-25T12-03-00-000Z_periodic.jpg')
+    const manual = shot('manual', '2026-12-25T12-04-00-000Z_manual.jpg')
+    const picked = { kind: 'picked', projectId: 'eng-1', eventIds: [frame, manual] }
+    expect((await resolve('bundle', picked)).counts.automaticScreenshots).toBe(1)
+    const out = await exported('bundle', picked)
+    expect(out.files.some((f) => f.includes('_periodic'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T12-04-00-000Z_manual.jpg'))).toBe(true)
+  })
+
   it('a pinned periodic frame the operator excluded stays out of a picked export', async () => {
     const frame = shot('periodic', '2026-12-25T12-02-00-000Z_periodic.jpg')
+    const { setPinned } = await import('../../src/core/db/event-pins')
+    setPinned([frame], true)
     expect(call('delivery:setExcluded', frame, false)).toBe(false)
     expect(call('delivery:setExcluded', frame, true)).toBe(true)
     const { writeDeliveryMark } = await import('../../src/core/delivery/marks')

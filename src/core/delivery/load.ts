@@ -50,6 +50,7 @@
 // Pure apart from the two reads it makes: no module state, no clock, no
 // `JSON.stringify`.
 
+import { getPinnedIds } from '../db/event-pins'
 import type { ActivityDeliveryState } from '../activity-contract'
 import { activityClassification } from '../activity-projection'
 import { compileSelector, parseSelector, type Selector } from './selectors'
@@ -87,10 +88,10 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
   /** FR-118: judge by the scope now (the default) or by the scope at the time
    *  of each row, replayed from the versions at `basis`. */
   scopeBasis?: ScopeBasis
-  /** The ids of a `picked` export (#322's evidence basket): the operator
-   *  pinned each one, and a pin is a pick of an automatic screenshot (lead
-   *  decision on #319). Only that; every other judgement stands. */
-  pinnedIds?: ReadonlySet<string>
+  /** The ids a `picked` export names (#322's evidence basket). Those pinned
+   *  now become `pinnedIds`, a pick of an automatic screenshot (lead decision
+   *  on #319); every other judgement stands. */
+  pickedIds?: readonly string[]
 }
 
 /** What FR-118 adds to a request: the basis, and for `at-event` the scope
@@ -139,6 +140,16 @@ function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: C
   return { rows: out, chainHead: head }
 }
 
+/** The ids of `ids` that are in the evidence basket now. Only those count as
+ *  pins: a picked request naming rows nobody pinned is not a bulk pick
+ *  (security review of 0656674f). Asked whenever a request is loaded, at build
+ *  and again at execution, so a pin removed in between changes the delivered
+ *  set, and the plan's digest check refuses the export. */
+function pinnedAmong(ids: readonly string[]): ReadonlySet<string> {
+  const pinned = new Set(getPinnedIds())
+  return new Set(ids.filter((id) => pinned.has(id)))
+}
+
 /** `deliver`'s request for the rows asked for, as the project stood at `basis`,
  *  and the last chained row at that basis. */
 export function loadDeliveryRequest<R extends DeliverableRow>(
@@ -153,7 +164,7 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     scope: input.scope,
     rules: input.rules ?? readDeliveryPolicy(getProjectDir()).rules,
     includeOutOfScope: input.includeOutOfScope,
-    ...(input.pinnedIds ? { pinnedIds: input.pinnedIds } : {}),
+    ...(input.pickedIds ? { pinnedIds: pinnedAmong(input.pickedIds) } : {}),
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,

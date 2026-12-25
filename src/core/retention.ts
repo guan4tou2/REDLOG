@@ -19,6 +19,7 @@ import { matchPattern } from './scope-evaluator'
 import { planEviction, type BodyEntry } from './body-eviction'
 import { rowToEvent, type RedLogEvent } from './db/event-types'
 import { readDeliveryMarks } from './delivery/marks'
+import { getPinnedIds } from './db/event-pins'
 import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
 import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
 import type { RedLogConfig } from './config'
@@ -462,8 +463,8 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
   return pinned
 }
 
-/** The files of the automatic screenshots the operator picked: a `deliver`
- *  mark naming the row by id, read and resolved by the delivery code itself
+/** The files of the automatic screenshots the operator picked: pinned in the
+ *  evidence basket, or a `deliver` mark naming the row by id, read and resolved by the delivery code itself
  *  (`readDeliveryMarks`, `resolveMarks`, `pickedOne`), so retention and export
  *  cannot disagree about which frames were picked. `null` when the read
  *  fails: the caller then does not sweep, rather than evict picked frames as
@@ -474,8 +475,12 @@ function pickedAutomaticFiles(): Set<string> | null {
     const rows = screenshotRows(getDB()).filter(isAutomaticScreenshot)
     if (rows.length === 0) return picked
     const marks = resolveMarks(readDeliveryMarks(), rows)
+    // A frame in the evidence basket is picked too (#322): the basket leaves
+    // as a picked export, which delivers it (security review of 0656674f).
+    const pinned = new Set(getPinnedIds())
     for (const row of rows) {
-      if (!isAutomaticScreenshot(row) || marks.effectOn(row) !== 'deliver' || marks.pickedOne?.(row) !== true) continue
+      const byMark = marks.effectOn(row) === 'deliver' && marks.pickedOne?.(row) === true
+      if (!isAutomaticScreenshot(row) || !(byMark || pinned.has(row.id))) continue
       for (const file of shotFilesOf(row)) picked.add(file)
     }
   } catch (e) { noteDbError('artifact-evict-picked', e); return null }

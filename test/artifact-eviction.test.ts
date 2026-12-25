@@ -255,6 +255,28 @@ describeDB('artifact store size-pressure eviction', () => {
     expect(left).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-21-00-000Z_command-2.jpg', '2026-12-25T10-22-00-000Z_periodic.jpg', '2026-12-25T10-23-00-000Z_periodic.jpg', '2026-12-25T10-24-00-000Z_periodic.jpg'])
   })
 
+  // Security review of 0656674f (low 1): a frame that is only pinned in the
+  // evidence basket is picked too, and is not evicted first.
+  it('keeps a pinned-only periodic frame while an unpinned one is evicted', async () => {
+    const { setPinned } = await import('../src/core/db/event-pins')
+    const MIN = 60_000
+    const periodicShot = (name: string, age: number): string => {
+      const p = write('screenshots', name, 1000, age)
+      return insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS).id
+    }
+    const manual = write('screenshots', '2026-12-25T09-00-00-000Z_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    const pinnedId = periodicShot('2026-12-25T09-01-00-000Z_periodic.jpg', 95 * MIN)
+    periodicShot('2026-12-25T09-02-00-000Z_periodic.jpg', 90 * MIN)
+    periodicShot('2026-12-25T09-03-00-000Z_periodic.jpg', 2 * MIN)
+    expect(setPinned([pinnedId], true)).toMatchObject({ ok: true })
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 3000 } } }, OPTS)
+    expect(r.evicted).toBe(1)
+    expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual([
+      '2026-12-25T09-00-00-000Z_manual.jpg', '2026-12-25T09-01-00-000Z_periodic.jpg', '2026-12-25T09-03-00-000Z_periodic.jpg'
+    ])
+  })
+
   // Lead decision on #319: a periodic frame the operator picked (a deliver
   // mark with reason pick naming its id, as delivery:setExcluded writes) is
   // deliverable evidence, ordered like a manual shot.
