@@ -154,7 +154,9 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
     'operator', SCOPE_IN_FORCE
   ],
   airgap: ['network.offline'],
-  screenshot: ['screenshot'],
+  // The store cap and the scope it pins by go with it: a periodic frame
+  // applies `retention.screenshots` (owner ruling 2026-12-25 §3).
+  screenshot: ['screenshot', 'retention.screenshots', 'scope.targets'],
   // Snapshot capture-health reads every on/off switch from; invalidates a
   // cache, starts and stops nothing.
   captureHealth: ['*'],

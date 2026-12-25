@@ -17,6 +17,10 @@ import { pruneCast } from './cast-index'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { matchPattern } from './scope-evaluator'
 import { planEviction, type BodyEntry } from './body-eviction'
+import { rowToEvent, type RedLogEvent } from './db/event-types'
+import { readDeliveryMarks } from './delivery/marks'
+import { getPinnedIds } from './db/event-pins'
+import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
 import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
 import type { RedLogConfig } from './config'
 
@@ -419,6 +423,20 @@ function castSessionRows(db: ReturnType<typeof getDB>): Array<{ target: string |
  *  scope pins nothing (no declared scope → no "in-scope" to protect), and
  *  eviction falls back to purely coldest-first, which is the safe order anyway.
  *  Keyed on basename because `readdir` yields basenames. */
+/** Every screenshot row, read once per question. Screenshots live only in the
+ *  chained `events` table. */
+function screenshotRows(db: ReturnType<typeof getDB>): RedLogEvent[] {
+  return (db.prepare(`SELECT * FROM events WHERE agent_type = 'screenshot'`).all() as Array<Record<string, unknown>>)
+    .map((raw) => rowToEvent({ ...raw, tier: 'chained' }))
+}
+
+/** The file names a screenshot row points at, by `filePath` and `filename`. */
+function shotFilesOf(row: RedLogEvent): string[] {
+  const out: string[] = []
+  for (const v of [row.data.filePath, row.data.filename]) if (typeof v === 'string' && v !== '') out.push(path.basename(v))
+  return out
+}
+
 function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]): Set<string> {
   const pinned = new Set<string>()
   if (scopeTargets.length === 0) return pinned
@@ -434,23 +452,39 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
     }
     return pinned
   }
-  const query = `SELECT target_id,
-              json_extract(data,'$.filePath') AS p,
-              json_extract(data,'$.filename') AS fn FROM events
-         WHERE agent_type = 'screenshot'
-           AND (json_extract(data,'$.filePath') IS NOT NULL OR json_extract(data,'$.filename') IS NOT NULL)`
-  let rows: Array<Record<string, unknown>> = []
-  try { rows = db.prepare(query).all() as Array<Record<string, unknown>> } catch { return pinned }
+  let rows: RedLogEvent[]
+  try { rows = screenshotRows(db) } catch { return pinned }
   for (const row of rows) {
-    const target = row.target_id as string | null
+    const target = row.targetId
     if (!target) continue
     if (!scopeTargets.some((p) => matchPattern(target, p))) continue
-    const p = row.p as string | null
-    if (p) pinned.add(path.basename(p))
-    const fn = row.fn as string | null
-    if (fn) pinned.add(path.basename(fn))
+    for (const file of shotFilesOf(row)) pinned.add(file)
   }
   return pinned
+}
+
+/** The files of the automatic screenshots the operator picked: pinned in the
+ *  evidence basket, or a `deliver` mark naming the row by id, read and resolved by the delivery code itself
+ *  (`readDeliveryMarks`, `resolveMarks`, `pickedOne`), so retention and export
+ *  cannot disagree about which frames were picked. `null` when the read
+ *  fails: the caller then does not sweep, rather than evict picked frames as
+ *  if nothing were picked (security review of 655eecd9, Low 5). */
+function pickedAutomaticFiles(): Set<string> | null {
+  const picked = new Set<string>()
+  try {
+    const rows = screenshotRows(getDB()).filter(isAutomaticScreenshot)
+    if (rows.length === 0) return picked
+    const marks = resolveMarks(readDeliveryMarks(), rows)
+    // A frame in the evidence basket is picked too (#322): the basket leaves
+    // as a picked export, which delivers it (security review of 0656674f).
+    const pinned = new Set(getPinnedIds())
+    for (const row of rows) {
+      const byMark = marks.effectOn(row) === 'deliver' && marks.pickedOne?.(row) === true
+      if (!isAutomaticScreenshot(row) || !(byMark || pinned.has(row.id))) continue
+      for (const file of shotFilesOf(row)) picked.add(file)
+    }
+  } catch (e) { noteDbError('artifact-evict-picked', e); return null }
+  return picked
 }
 
 export function sweepArtifactStore(
@@ -480,9 +514,19 @@ export function sweepArtifactStore(
   }
 
   const pinned = pinnedArtifactFiles(kind, config.scope?.targets ?? [])
+  const picked = kind === 'screenshot' && names.some(isAutomaticShotFile) ? pickedAutomaticFiles() : new Set<string>()
+  if (picked === null) return none
   const entries: BodyEntry[] = []
   for (const [file, s] of stat) {
-    entries.push({ file, sizeBytes: s.sizeBytes, mtimeMs: s.mtimeMs, pinned: pinned.has(file) })
+    // An unpicked automatic screenshot (periodic, or before 2026-11-18 on
+    // command end or idle) leaves no export, so its target's scope does not
+    // make it evidence to keep, and it goes before any other screenshot: no
+    // capture nobody asked for may push out one someone took (owner ruling
+    // 2026-12-25 §3, and on #319). Known by its name, which only those
+    // captures write. A picked one is deliverable evidence and is ordered
+    // like a manual one.
+    const automatic = kind === 'screenshot' && isAutomaticShotFile(file) && !picked.has(file)
+    entries.push({ file, sizeBytes: s.sizeBytes, mtimeMs: s.mtimeMs, pinned: !automatic && pinned.has(file), ...(automatic ? { evictFirst: true } : {}) })
   }
 
   const plan = planEviction(entries, budget)

@@ -140,7 +140,8 @@ describe('config apply plan: the dependency map', () => {
     ['the HTTP body cap', (c) => { c.httpCapture.maxBodyBytes = 2 * 1024 * 1024 }, ['managedProxy']],
     ['the binary skip threshold', (c) => { c.httpCapture.skipBinaryMinBytes = 0 }, ['managedProxy']],
     ['screenshot quality', (c) => { c.screenshot.quality = 70 }, ['screenshot']],
-    ['scope targets', (c) => { c.scope.targets = ['t.test'] }, ['alertRuntime', 'scopeRecompute']],
+    // The screenshot step reads the scope its store cap pins by (ruling of 2026-12-25 §3).
+    ['scope targets', (c) => { c.scope.targets = ['t.test'] }, ['alertRuntime', 'screenshot', 'scopeRecompute']],
     ['scope file', (c) => { c.scope.scopeFile = '/nope.txt' }, ['alertRuntime', 'scopeRecompute']],
     ['warn on violation', (c) => { c.scope.warnOnViolation = false }, ['alertRuntime', 'scopeRecompute']],
     ['the IP blacklist', (c) => { c.network.blacklist = ['1.2.3.4'] }, ['alertRuntime']],
@@ -368,13 +369,34 @@ describe('config apply: one path for every entry point', () => {
     }))).toEqual({ fileWatcher: [false], connectionMonitor: [false], processMonitor: [false], powershellTranscript: [false] })
   })
 
-  // Ruling 7 (2026-11-12): no timed capture, no capture on command end. A
-  // project file written before still carries the keys; they are read and
-  // ignored — the screenshot agent is handed the quality and nothing else.
-  it('hands the screenshot agent only the quality, whatever an old file still carries', () => {
+  // Ruling 7 (2026-11-12) removed timed capture and capture on command end; the
+  // owner's ruling of 2026-12-25 (§3) brings periodic capture back, off by
+  // default, behind `screenshot.periodic.enabled`. A project file written
+  // before 2026-11-18 still carries the old top-level keys: they are read and
+  // ignored, so an upgrade does not start the timer again.
+  it('hands the screenshot agent the quality and the periodic switch, never an old file\'s keys', () => {
     h.args.length = 0
     openWith(cfg((c) => { Object.assign(c.screenshot, { quality: 70, intervalSec: 30, captureOnCommand: true, diffThreshold: 12 }) }))
-    expect(h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1]).toEqual({ identity: open, quality: 70 })
+    expect(h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1]).toEqual({
+      identity: open, quality: 70, periodic: { enabled: false, intervalSec: 60, diffThreshold: 5 }, storeCap: expect.anything()
+    })
+  })
+
+  it('hands the periodic settings over when the operator turned them on', () => {
+    h.args.length = 0
+    openWith(cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 300, diffThreshold: 12 } }))
+    expect(h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1]).toEqual({
+      identity: open, quality: 85, periodic: { enabled: true, intervalSec: 300, diffThreshold: 12 },
+      storeCap: { retention: { screenshots: expect.anything() }, scope: { targets: [] } }
+    })
+  })
+
+  it('re-applies the screenshot step when the screenshot store cap or the scope it pins by changes', () => {
+    const before = cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 60, diffThreshold: 5 } })
+    openWith(before)
+    h.args.length = 0
+    save(before, cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 60, diffThreshold: 5 }; c.retention.screenshots = { ...c.retention.screenshots, maxBytes: 1_000_000 } }))
+    expect((h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1] as { storeCap: { retention: { screenshots: { maxBytes: number } } } }).storeCap.retention.screenshots.maxBytes).toBe(1_000_000)
   })
 
   it('the scope recompute and audit describe the change from the file as it was', () => {
