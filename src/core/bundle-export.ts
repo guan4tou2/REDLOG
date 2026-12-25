@@ -24,8 +24,9 @@ import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
-import { fileDeliveryMask } from './delivery/file-mask'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
+import { fileDeliveryMask, fileDeliveryPolicy } from './delivery/file-mask'
+import { prepareRawTranscripts, rawTranscriptSessions } from './raw-transcripts'
 import { maskDeliveredRow, type DeliverableRow } from './delivery/deliver'
 import { deliveryRedactionPolicy } from './delivery/redact'
 import { loadConfig } from './config'
@@ -76,6 +77,9 @@ interface ManifestV5 {
   attachments?: ManifestPayload['attachments']
   attachmentScopePolicy?: ManifestPayload['attachmentScopePolicy']
   eventSourceBreakdown?: Record<string, number>
+  /** Spec 080: the AI transcripts this export carries by the operator's
+   *  approval, as the approval row lists them, masked by the export's policy. */
+  rawAgentTranscripts?: { approvalId: string; files: RawTranscriptApproval['files'] }
   files: ManifestFile[]
   seal: { exportId: string }
   omittedAttachments: Array<{ path: string; reason: string }>
@@ -161,6 +165,24 @@ export function writeExportSeal(engagementId: string, data: Record<string, unkno
   return row
 }
 
+/** The approval row `id` names, read back for the writer (Spec 080): a
+ *  `system:raw_transcripts_approved` row whose record reads, whose hash is its
+ *  own, and whose export id no seal has used. A second export with the same
+ *  approval is refused here, as is an approval that is not on the chain. */
+function loadRawTranscriptApproval(id: string): { row: Record<string, unknown>; approval: RawTranscriptApproval } {
+  const db = getDB()
+  const row = db.prepare(`SELECT ${EXPORTED_EVENT_COLUMNS} FROM events WHERE id = ?`).get(id) as Record<string, unknown> | undefined
+  if (!row || row.agent_type !== 'system' || typeof row.data !== 'string' || typeof row.hash !== 'string') throw new Error('raw-transcripts-approval-missing')
+  const data = JSON.parse(row.data) as Record<string, unknown>
+  if (data.subtype !== RAW_TRANSCRIPT_APPROVAL_SUBTYPE) throw new Error('raw-transcripts-approval-missing')
+  const read = readRawTranscriptApproval(data)
+  if (typeof read === 'string') throw new Error(`raw-transcripts-approval-malformed: ${read}`)
+  if (sha256Hex(chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)) !== row.hash) throw new Error('raw-transcripts-approval-malformed: hash')
+  const used = db.prepare(`SELECT 1 FROM events WHERE agent_type = 'system' AND subtype = ? AND json_extract(data, '$.exportId') = ? LIMIT 1`).get(SEAL_SUBTYPE, read.exportId)
+  if (used) throw new Error('raw-transcripts-approval-used')
+  return { row, approval: read }
+}
+
 interface RawTranscriptFile extends ManifestFile {
   /** Read from the sidecar name when it has the tailer's shape. */
   agentKind?: string
@@ -229,6 +251,15 @@ export interface ExportBundleOpts {
    *  Only `*.jsonl` transcripts are copied, and the manifest lists each under
    *  `rawAgentTranscripts` with `redacted: false`. */
   includeAgentTranscripts?: boolean
+  /** Spec 080: the AI transcripts the operator approved for this export, by
+   *  the id of the `system:raw_transcripts_approved` row the approval wrote.
+   *  A planned v5 bundle only: the approval names the plan, and its export id
+   *  becomes this export's. The transcripts are prepared again here with the
+   *  plan's snapshot, delivered ids and policy; when they do not give the
+   *  bytes the approval names, the export fails (`raw-transcripts-changed`).
+   *  The approval row is carried after the boundary, before the redaction row
+   *  and the seal. No caller but the operator's IPC handler gives it. */
+  rawTranscripts?: { approvalEventId: string }
   snapshot?: ExportSnapshot
   /** Exact event selection approved by ExportPlan. When present, later policy
    * changes cannot silently widen or narrow the bundle. */
@@ -299,12 +330,14 @@ function deliveryScope(scope: ScopeForSanitize | undefined): { targets: string[]
  *   - a narrowed selection (time range, query, activity, session) leaves rows
  *     out that `deliver` did not withhold, and FR-042 gives such a position no
  *     stub reason; `window` is defined only for one contiguous segment;
- *   - raw AI transcripts never go into any export (FR-054).
+ *   - the legacy whole-folder copy of the saved AI transcripts
+ *     (`includeAgentTranscripts`), which only the v4 vectors ask for; a v5
+ *     bundle carries transcripts only by the operator's approval (Spec 080).
  *  A delivered row with replaced values is no reason: its replacements are
  *  declared by the export's `system:redacted` row (FR-053). */
 export function v5Blockers(opts: ExportBundleOpts): string[] {
   const out: string[] = []
-  if (opts.includeAgentTranscripts) out.push('raw agent transcripts are never part of a v5 bundle (FR-054)')
+  if (opts.includeAgentTranscripts) out.push('the unmasked whole-folder transcript copy is never part of a v5 bundle (Spec 080)')
   if (opts.includeEventIds) {
     const kind = opts.exportPlan?.request?.subset.kind
     if (kind !== 'all') out.push(`a ${kind ?? 'planless'} selection is not the whole chain, and v5 has no stub reason for a row the selection left out`)
@@ -388,6 +421,20 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const blockers = v5 ? v5Blockers(opts) : []
     if (blockers.length && opts.bundleVersion === BUNDLE_VERSION) throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
     if (blockers.length) v5 = false
+  }
+  // Spec 080: approved transcripts travel in a planned v5 bundle only.
+  let approvalRow: Record<string, unknown> | null = null
+  let approval: RawTranscriptApproval | null = null
+  if (opts.rawTranscripts) {
+    if (!v5 || opts.includeAgentTranscripts || !opts.includeEventIds || !opts.snapshot || !opts.exportPlan || !opts.delivery) {
+      throw new Error('Approved AI transcripts travel only in a planned bundle of the whole project (version 5)')
+    }
+    const loaded = loadRawTranscriptApproval(opts.rawTranscripts.approvalEventId)
+    if (loaded.approval.planId !== opts.exportPlan.id || loaded.approval.planFingerprint !== opts.exportPlan.fingerprint) {
+      throw new Error('raw-transcripts-approval-mismatch')
+    }
+    approvalRow = loaded.row
+    approval = loaded.approval
   }
   // Before anything is written. A sidecar is the whole conversation, so it
   // cannot ride along with a selection that approved exact events.
@@ -559,7 +606,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // for it, and no production caller does. A narrowed selection that falls
   // back to v4 is masked like everything else.
   const masking = opts.bundleVersion !== LEGACY_BUNDLE_VERSION
-  const mask = masking ? fileDeliveryMask(loadConfig(projectDir), snap ?? takeExportSnapshot(), false, opts.pluginLiterals) : undefined
+  // One read of the config: the approved transcripts below are masked by the same policy.
+  const maskConfig = masking ? loadConfig(projectDir) : undefined
+  const mask = maskConfig ? fileDeliveryMask(maskConfig, snap ?? takeExportSnapshot(), false, opts.pluginLiterals) : undefined
   /** v5: what each redacted delivered row carries that the chain does not. */
   const redactions: RedactionEntry[] = []
   let redactedRows = 0
@@ -917,6 +966,26 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     rawAgentTranscripts = { redacted: false, files: raw }
   }
 
+  // 6d. Spec 080: the transcripts the operator approved, masked by this
+  // export's policy, prepared by the same function the preview used. What is
+  // written must be what the approval names, or nothing is.
+  if (approval) {
+    // An approval needs a v5 bundle, which is masked: maskConfig is read.
+    const policy = fileDeliveryPolicy(maskConfig!, snap!, false, opts.pluginLiterals)
+    if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-changed')
+    const sessions = rawTranscriptSessions(projectDir, snap!, deliveredIds)
+    const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(approval.files.map((f) => f.path)))
+    if (canonicalStringify(prepared.map((p) => p.file)) !== canonicalStringify(approval.files)) throw new Error('raw-transcripts-changed')
+    fs.mkdirSync(path.join(bundleDir, 'agent-transcripts'), { recursive: true })
+    for (const p of prepared) {
+      const d = path.join(bundleDir, p.path)
+      fs.writeFileSync(d, p.content)
+      const info = sha256File(d)
+      if (info.sha256 !== p.file.sha256) throw new Error('raw-transcripts-changed')
+      files.push({ path: p.path, ...info })
+    }
+  }
+
   // v0.6.94 C: ship a standalone chain verifier inside the bundle so the
   // recipient can prove tamper-freedom without installing Node/Electron/
   // better-sqlite3. Python's standard library can check hashes and signatures.
@@ -1126,7 +1195,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       ?? (p.startsWith('agent-transcripts/') && !opts.includeAgentTranscripts ? 'raw-transcripts-not-requested'
         : fs.existsSync(path.join(projectDir, p)) ? 'not-exported' : 'not-on-disk')
   }))
-  const exportId = crypto.randomUUID()
+  const exportId = approval?.exportId ?? crypto.randomUUID()
   // FR-054: what travels that the mask could not read — never called redacted.
   const unredactable = files.map((f) => f.path).filter((p) =>
     p.startsWith('screenshots/') || p.startsWith('casts/') || p.startsWith('artifacts/')
@@ -1192,13 +1261,14 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     unredactable,
     exportPlan: opts.exportPlan,
     tiers: {
-      chained: chainedRowCount + 1 + (redactionRow ? 1 : 0),
+      chained: chainedRowCount + 1 + (redactionRow ? 1 : 0) + (approvalRow ? 1 : 0),
       logged: loggedRowCount,
       loggedDigest: loggedRowCount > 0 ? { count: loggedRowCount, sha256: deliveredLoggedHash.digest('hex') } : undefined
     },
     attachments: attachmentsBlock,
     attachmentScopePolicy,
     eventSourceBreakdown: sourceBreakdown,
+    ...(approval ? { rawAgentTranscripts: { approvalId: approvalRow!.id as string, files: approval.files } } : {}),
     files,
     seal: { exportId },
     omittedAttachments
@@ -1270,6 +1340,10 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       sealed.summary
     )
   }
+  // Spec 080: the operator's approval, as it is on the chain, after the
+  // boundary and before the redaction row and the seal. Like them it is
+  // exempt from linking to the row before it; the seal's `events` covers it.
+  if (approvalRow) writeEventLine(approvalRow)
   // FR-053: the replaced values are declared on the chain, after the export
   // boundary and before the seal, by the same writer as the seal. The seal's
   // `events` commitment covers its line; its count and head stay the

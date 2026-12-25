@@ -167,8 +167,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The one `json()` response helper of the local API: every route answers through it, so event rows leave in the response body on the routes that return events and nothing but status fields on the others.'
   },
   'src/core/bundle-export.ts': {
-    exit: 3, internal: 1, notEvents: 3,
-    why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content.'
+    exit: 3, internal: 1, notEvents: 5,
+    why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content; two compare the approved AI transcripts\' file list (paths, digests, byte and replacement counts) with the approval row and drop the text (Spec 080).'
   },
   'src/core/bundle-verify.ts': {
     internal: 1, notEvents: 1,
@@ -231,8 +231,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'A content version hash over ids, a content digest and a byte count; no content bytes.'
   },
   'src/core/evidence-rules.ts': {
-    internal: 1, notEvents: 2,
-    why: '`chainedRowCanonical` makes the canonical text of a chained row for verification; the other two sites digest a bundle manifest, which holds no event content.'
+    internal: 1, notEvents: 5,
+    why: '`chainedRowCanonical` makes the canonical text of a chained row for verification; two sites digest a bundle manifest, which holds no event content; two compare the manifest\'s AI transcript file list with the approval row\'s and drop the text, and one quotes an approval row\'s unknown version number in the verdict (Spec 080).'
   },
   'src/core/export-attachments.ts': {
     notEvents: 1,
@@ -325,6 +325,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/db/integrity.ts': {
     notEvents: 1,
     why: 'One line of integrity-log.jsonl per in-place REINDEX: time, quick_check before and after, the indexes (Spec 073 FR-039a).'
+  },
+  'src/core/raw-transcripts.ts': {
+    notEvents: 1,
+    why: 'Writes back a line of an AI transcript sidecar file that the delivery policy changed (Spec 080). It is sidecar content, not an event row, and it leaves only in an approved bundle, after `redactForDelivery` masked it and the operator approved those exact bytes.'
   },
   'src/core/signing-key-change.ts': {
     notEvents: 1,

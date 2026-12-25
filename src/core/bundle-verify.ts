@@ -10,10 +10,10 @@ import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
 import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
 import {
-  ATTACHMENT_DIRS, BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
+  ATTACHMENT_DIRS, BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
-  readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
-  type AttachmentRef, type ProvenanceCounts, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
+  rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
+  type AttachmentRef, type ProvenanceCounts, type RawTranscriptApproval, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
 import { compareCodeUnits } from './code-unit-order'
@@ -56,6 +56,9 @@ export interface BundleVerdict {
   /** v5 (Spec 077 FR-053): the delivered rows the export declared redacted,
    *  when its `system.redacted` row was read and every declared leaf matched. */
   redacted?: { rows: number; policyVersion: string; line: string }
+  /** v5 (Spec 080): the AI transcripts the bundle carries by the operator's
+   *  approval, when the approval row was read and every file matched it. */
+  rawTranscripts?: { approvalId: string; operatorId: string; files: number; policyVersion: string; line: string }
   /** Spec 073 FR-039: the signing-key changes the chain records, and the lines
    *  both verifiers print for them. Absent when there is none, which is every
    *  bundle from before key history. */
@@ -250,7 +253,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let sealLine: { offset: number; row: Row } | null = null
   let lastLine: { offset: number; text: string } | null = null
   let lineBefore: { offset: number; text: string } | null = null
-  for (const l of lines(eventsPath)) { lineBefore = lastLine; lastLine = l }
+  let lineBefore2: { offset: number; text: string } | null = null
+  for (const l of lines(eventsPath)) { lineBefore2 = lineBefore; lineBefore = lastLine; lastLine = l }
   /** The row of `text` and its data, when it is this export's `system` row of `subtype`. */
   const exportRow = (text: string, subtype: string): { row: Row; data: Record<string, unknown> } | null => {
     const row = parseLine('events.jsonl', 0, text)
@@ -275,6 +279,25 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       }
       redactionOffset = lineBefore.offset
       redaction = read
+    }
+  }
+  // Spec 080: the operator's approval of the AI transcripts this export
+  // carries, the line before the redaction row (or before the seal when there
+  // is none). Exempt from linking like them; its hash and signature are checked.
+  let approvalOffset: number | null = null
+  let approval: RawTranscriptApproval | null = null
+  let approvalRow: Row | null = null
+  const approvalLine = redactionOffset !== null ? lineBefore2 : lineBefore
+  if (v5 && sealLine && approvalLine) {
+    const found = exportRow(approvalLine.text, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
+    if (found) {
+      const read = readRawTranscriptApproval(found.data)
+      if (typeof read === 'string') {
+        return read.includes('does not understand') ? verdict('malformed', [`UNSUPPORTED: ${read}; nothing was verified`]) : verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: ${read}`])
+      }
+      approvalOffset = approvalLine.offset
+      approval = read
+      approvalRow = found.row
     }
   }
   const redactedIds = new Set(redaction?.replacements.map((e) => e.event) ?? [])
@@ -310,11 +333,14 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     seen.add(rid)
     const isSeal = sealLine !== null && l.offset === sealLine.offset
     const isRedaction = redactionOffset !== null && l.offset === redactionOffset
-    if (isRedaction || (isSeal && redactionOffset === null)) hashBeforeSeal = lastHash
+    const isApproval = approvalOffset !== null && l.offset === approvalOffset
+    if (isApproval || (isRedaction && approvalOffset === null) || (isSeal && redactionOffset === null && approvalOffset === null)) hashBeforeSeal = lastHash
+    /** One of this export's own rows after its boundary. */
+    const isExportRow = isSeal || isRedaction || isApproval
     // FR-043: a stub's link is checked; its hash is not recomputed and it has
     // no signature. The next row's prev_hash (or the seal's headHash and the
     // chain head, for the last position) is what proves it.
-    if (v5 && !isSeal && !isRedaction && looksLikeStub(row)) {
+    if (v5 && !isExportRow && looksLikeStub(row)) {
       const problem = stubProblem(row)
       if (problem) return verdict('failed', [`STUB MALFORMED at line ${lineNo}: ${problem}`])
       if (row.prev_hash !== expectedPrev) return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
@@ -326,7 +352,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     // The seal is exempt from linking to the row before it: rows recorded
     // between the export boundary and the seal are not in the bundle. What it
     // follows is checked against its own `events` commitment instead.
-    if (!projection && !isSeal && !isRedaction && row.prev_hash !== expectedPrev) {
+    if (!projection && !isExportRow && row.prev_hash !== expectedPrev) {
       return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
     }
     const stored = row.hash
@@ -335,13 +361,13 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const data = parsedData(row)
     // Without operators.json there is no first key to follow, so a key change
     // is a signed row that cannot be checked, as every other one.
-    const keyChange = loaded.readable && !isSeal && !isRedaction && isKeyChangeRow(row, data)
+    const keyChange = loaded.readable && !isExportRow && isKeyChangeRow(row, data)
     // A key change is read for what it says, so it must arrive as written.
     if (keyChange && (redactedIds.has(rid) || transformed.has(rid))) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: the row was not delivered as written`])
     // FR-053: a redacted row's link is checked; its hash and signature cover
     // bytes that were not delivered, so neither is checked. What was
     // delivered in its place is checked against the redaction row below.
-    if (!isSeal && !isRedaction && redactedIds.has(rid)) {
+    if (!isExportRow && redactedIds.has(rid)) {
       redactedData.set(rid, data)
       unverifiedRows.push({ row, data })
       expectedPrev = stored as string; lastHash = stored as string
@@ -387,7 +413,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
   // The delivered chain the manifest's chainHead describes: everything before
   // this export's seal.
-  const beforeSeal = walked - (sealLine ? 1 : 0) - (redactionOffset !== null ? 1 : 0)
+  const beforeSeal = walked - (sealLine ? 1 : 0) - (redactionOffset !== null ? 1 : 0) - (approvalOffset !== null ? 1 : 0)
   const headLast = sealLine ? hashBeforeSeal : lastHash
 
   const problems: string[] = []
@@ -484,6 +510,41 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const got = opts.selfCheck ? String(want) : hashFile(file).sha256
     actual.set(rel, got)
     if (got !== want) filesBad.push(rel)
+  }
+
+  // ── v5: AI transcripts only by the operator's approval (Spec 080) ─────────
+  /** Approved path → the approved file, when the approval row was read. */
+  const approved = new Map((approval?.files ?? []).map((f) => [f.path, f]))
+  let rawTranscripts: BundleVerdict['rawTranscripts']
+  if (v5) {
+    let rawOk = true
+    const rawFail = (m: string): void => { rawOk = false; fail(m) }
+    if (approval && approvalRow) {
+      const problem = rawTranscriptManifestProblem(manifest.rawAgentTranscripts, String(approvalRow.id), approval)
+      if (problem) rawFail(`RAW TRANSCRIPT APPROVAL MISMATCH: ${problem}`)
+      const plan = manifest.exportPlan as Record<string, unknown> | undefined
+      if (!plan || typeof plan !== 'object' || plan.id !== approval.planId || plan.fingerprint !== approval.planFingerprint) {
+        rawFail('RAW TRANSCRIPT APPROVAL MISMATCH: the approval names another export plan')
+      }
+      for (const f of approval.files) {
+        const file = path.join(dir, f.path)
+        if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { rawFail(`RAW TRANSCRIPT MISSING: ${f.path} is approved and absent`); continue }
+        const got = opts.selfCheck ? { sha256: actual.get(f.path) ?? '', bytes: f.bytes } : hashFile(file)
+        if (got.sha256 !== f.sha256 || got.bytes !== f.bytes) rawFail(`RAW TRANSCRIPT MISMATCH: ${f.path} differs from the digest the approval recorded`)
+      }
+    } else if (manifest.rawAgentTranscripts !== undefined) {
+      rawFail('RAW TRANSCRIPT APPROVAL MISSING: the manifest lists AI transcripts and the bundle carries no approval row for this export')
+    }
+    const carried = new Set([...listed].filter((p) => p.startsWith('agent-transcripts/')))
+    const transcriptDir = path.join(dir, 'agent-transcripts')
+    if (fs.statSync(transcriptDir, { throwIfNoEntry: false })?.isDirectory()) for (const name of fs.readdirSync(transcriptDir)) carried.add(`agent-transcripts/${name}`)
+    for (const rel of [...carried].sort(compareCodeUnits)) {
+      if (!approved.has(rel)) rawFail(`RAW TRANSCRIPT NOT APPROVED: ${rel} is in the bundle and no approval of this export names it`)
+    }
+    if (approval && approvalRow && rawOk) {
+      rawTranscripts = { approvalId: String(approvalRow.id), operatorId: String(approvalRow.operator_id), files: approval.files.length, policyVersion: approval.policyVersion,
+        line: rawTranscriptLine(approval.files.length, String(approvalRow.id), approvalRow.operator_id, approval.policyVersion) }
+    }
   }
 
   // ── Seal ──────────────────────────────────────────────────────────────────
@@ -591,6 +652,19 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       }
       continue
     }
+    // Spec 080: an approved transcript is the masked prefix, not the saved
+    // bytes its snapshot rows describe. It is bound when one of those rows
+    // recorded the prefix the approval says it was made from.
+    const approvedFile = v5 ? approved.get(rel) : undefined
+    if (approvedFile) {
+      const source = refs.filter((r) => r.bytes === approvedFile.sourceBytes && r.sha256 === approvedFile.sourceSha256)
+      if (source.length === 0) {
+        fail(`RAW TRANSCRIPT UNBOUND: ${rel} was made from a prefix no snapshot row in this bundle recorded`)
+        fileMismatchPaths.add(rel)
+      } else if (source.some((r) => r.verified)) attachments.bound.push(rel)
+      else attachments.boundUnverifiedRow.push(rel)
+      continue
+    }
     let ok = true
     for (const ref of refs) {
       let got: string
@@ -606,6 +680,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
   for (const rel of [...listed].sort()) {
     if (ATTACHMENT_DIRS.some((d) => rel.startsWith(d)) && !refsByPath.has(rel)) attachments.unbound.push(rel)
+  }
+  for (const rel of [...approved.keys()].sort(compareCodeUnits)) {
+    if (!refsByPath.has(rel)) fail(`RAW TRANSCRIPT UNBOUND: ${rel} was made from a prefix no snapshot row in this bundle recorded`)
   }
   for (const d of ATTACHMENT_DIRS) {
     const abs = path.join(dir, d)
@@ -633,7 +710,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const provenance = receiverProvenance([
     ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
   ])
-  return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}) }
+  return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}), ...(rawTranscripts ? { rawTranscripts } : {}) }
 }
 
 /** Each operator's keys as operators.json lists them (Spec 073 FR-039):

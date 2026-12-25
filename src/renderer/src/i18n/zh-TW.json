@@ -1650,7 +1650,7 @@
   "settings.agents.pathRequired": "請先輸入路徑。",
   "settings.agents.pickWork": "加入工作目錄…",
   "settings.agents.projectWork": "本專案允許的工作目錄",
-  "settings.agents.rawCopy": "原始副本會照原樣保存每段對話記錄，包含 thinking、未遮蔽的憑證、工具輸入與輸出，以及 agent 讀取的工作目錄外檔案；「包含 thinking blocks」不影響原始副本。暫停或關閉擷取期間不會儲存任何內容，恢復後也不會補錄；任何匯出都不包含原始副本。",
+  "settings.agents.rawCopy": "原始副本會照原樣保存每段對話記錄，包含 thinking、未遮蔽的憑證、工具輸入與輸出，以及 agent 讀取的工作目錄外檔案；「包含 thinking blocks」不影響原始副本。暫停或關閉擷取期間不會儲存任何內容，恢復後也不會補錄；除非你對某次匯出預覽並核准，任何匯出都不包含原始副本。",
   "settings.agents.removeCapture": "移除整合",
   "settings.agents.removeConfirm": "移除",
   "settings.agents.removeDirectory": "移除",

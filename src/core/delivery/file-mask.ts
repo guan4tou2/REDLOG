@@ -8,7 +8,7 @@ import { BODY_REF_FOR } from './body-refs'
 import type { DeliveryMask } from './deliver'
 import { lootValuesAt } from './loot-values'
 import type { ObserveFileRedaction } from './redaction-preview'
-import { deliveryRedactionPolicy, redactForDelivery } from './redact'
+import { deliveryRedactionPolicy, redactForDelivery, type DeliveryRedactionPolicy } from './redact'
 
 /** Fields stored in the body store as text. True denotes the body envelope. */
 const TEXT_FIELDS: Readonly<Record<string, boolean>> = {
@@ -25,6 +25,21 @@ const TEXT_FIELDS: Readonly<Record<string, boolean>> = {
 const TERMINAL_TEXT: Readonly<Record<string, true>> = { output: true, stdout: true, stderr: true }
 const RAW_TERMINAL_REF = 'output_body_ref'
 
+const operatorPii = () => ({ home: os.homedir(), user: os.userInfo().username, host: os.hostname() })
+
+/** The policy `fileDeliveryMask` masks rows with, for content that is not a
+ *  row: the AI transcripts an export carries by approval (Spec 080) are
+ *  masked by the same rules, values and literals as the rows beside them. */
+export function fileDeliveryPolicy(
+  config: RedLogConfig, snapshot: ExportSnapshot, scrubPii: boolean, pluginLiterals: readonly string[] = pluginDeliveryLiterals()
+): DeliveryRedactionPolicy {
+  return deliveryRedactionPolicy({
+    denylist: [...config.redaction.denylist, ...pluginLiterals],
+    lootValues: lootValuesAt(snapshot).values,
+    pii: scrubPii ? operatorPii() : undefined
+  })
+}
+
 /** Compile once per snapshot walk. Keep inputs in the process/worker, out of
  * the plan, manifest and evidence records. Every format, the bundle included
  * (Spec 077 FR-051): the bundle declares what this replaced (FR-053). */
@@ -32,13 +47,9 @@ export function fileDeliveryMask(
   config: RedLogConfig, snapshot: ExportSnapshot, scrubPii: boolean,
   pluginLiterals: readonly string[] = pluginDeliveryLiterals(), observe?: ObserveFileRedaction
 ): DeliveryMask {
-  const pii = scrubPii ? { home: os.homedir(), user: os.userInfo().username, host: os.hostname() } : undefined
+  const pii = scrubPii ? operatorPii() : undefined
   const piiReplacements = pii ? operatorPiiReplacements(pii) : []
-  const policy = deliveryRedactionPolicy({
-    denylist: [...config.redaction.denylist, ...pluginLiterals],
-    lootValues: lootValuesAt(snapshot).values,
-    pii
-  })
+  const policy = fileDeliveryPolicy(config, snapshot, scrubPii, pluginLiterals)
 
   return (row) => {
     // Host attribution is outside the event payload. Preserve the writer's

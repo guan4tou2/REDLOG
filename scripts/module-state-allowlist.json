@@ -486,6 +486,18 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/evidence-rules.ts#RAW_TRANSCRIPT_APPROVAL_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#RAW_TRANSCRIPT_FILE_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#RAW_TRANSCRIPT_MANIFEST_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/evidence-rules.ts#REDACTION_DATA_KEYS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

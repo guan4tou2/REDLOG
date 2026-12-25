@@ -149,7 +149,12 @@ const ROOT = path.join(__dirname, '..', '..')
 // #176: the relay-node refresh asks kindTagOf instead of comparing the
 // agent_type and the subtype, and the relay-node read no longer compares a
 // pivot row's subtype. agent -1, 291 -> 290; subtype -1, counted below.
-const AGENT_BASELINE = 290
+// Spec 080: the AI transcripts an approved export offers are read from the
+// chained `agent:transcript_snapshot` rows, and each session's rows from the
+// `agent` rows of both tiers, in SQL so SQLite uses the (agent_type, subtype)
+// index; the writer reads the approval back as a `system` row and asks for an
+// earlier seal of its export id in SQL. agent +4, 290 -> 294; subtype +1.
+const AGENT_BASELINE = 294
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,
@@ -161,7 +166,8 @@ const AGENT_BASELINE = 290
 // pivot close. 334 -> 333.
 // Spec 077 T061: delivery reads pivot setups with tunnelsInCommand, and
 // pivot-detector.ts is deleted with its `socks_up` / `agent_connect`. 333 -> 331.
-const SUBTYPE_BASELINE = 331
+// Spec 080 adds one (see above): 331 -> 332.
+const SUBTYPE_BASELINE = 332
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

@@ -299,7 +299,7 @@ export const sameTally = (a: WithheldTally, b: WithheldTally): boolean => WITHHE
 export const V5_MANIFEST_KEYS = new Set([
   'evidence', 'bundleVersion', 'createdAt', 'hostname', 'engagementId', 'signedBy', 'chainHead', 'lastAnchor',
   'withheld', 'includedOutOfScope', 'redacted', 'unredactable', 'exportPlan', 'tiers', 'attachments',
-  'attachmentScopePolicy', 'eventSourceBreakdown', 'files', 'seal', 'omittedAttachments'
+  'attachmentScopePolicy', 'eventSourceBreakdown', 'rawAgentTranscripts', 'files', 'seal', 'omittedAttachments'
 ])
 /** `evidence` in a v5 manifest. `window` (FR-042 item 2) is not written yet,
  *  so a v5 verifier does not claim to understand it. */
@@ -404,4 +404,94 @@ export function redactionEntryProblem(data: unknown, entry: RedactionEntry): str
 /** FR-053: the line both verifiers print when a v5 bundle carries redacted rows. */
 export function redactedLine(rows: number, policyVersion: string): string {
   return `${rows} rows redacted by policy ${policyVersion}; their content cannot be checked against the chain`
+}
+
+// ── Bundle v5: AI transcripts included by the operator's approval (Spec 080) ──
+
+/** The chained row the operator's approval writes, before the export runs.
+ *  The bundle carries it after its boundary, before the redaction row (when
+ *  there is one) and the seal. */
+export const RAW_TRANSCRIPT_APPROVAL_SUBTYPE = 'raw_transcripts_approved'
+export const RAW_TRANSCRIPT_APPROVAL_VERSION = 1
+/** Its fields, plus the two receiver keys every chained row written by main
+ *  can carry (as SEAL_DATA_KEYS). tools/redlog-verify.py holds the same set. */
+export const RAW_TRANSCRIPT_APPROVAL_KEYS = new Set(['subtype', 'approvalVersion', 'exportId', 'planId', 'planFingerprint', 'policyVersion',
+  'files', 'description', '_ingest', '_clock_anomaly'])
+/** One approved file, exactly these members. */
+export const RAW_TRANSCRIPT_FILE_KEYS = ['agentKind', 'bytes', 'path', 'replacements', 'sessionId', 'sha256', 'sourceBytes', 'sourceSha256'] as const
+/** The manifest block of a bundle that carries approved transcripts. */
+export const RAW_TRANSCRIPT_MANIFEST_KEYS = ['approvalId', 'files'] as const
+
+/** One transcript as the operator approved it: the masked bytes that leave
+ *  (`bytes`, `sha256`), the prefix of the saved copy they were made from
+ *  (`sourceBytes`, `sourceSha256`, a digest a chained `transcript_snapshot`
+ *  row recorded), and how many values each rule replaced. */
+export interface RawTranscriptFile {
+  path: string
+  sessionId: string | null
+  agentKind: string | null
+  bytes: number
+  sha256: string
+  sourceBytes: number
+  sourceSha256: string
+  replacements: Record<string, number>
+}
+export interface RawTranscriptApproval {
+  exportId: string
+  planId: string
+  planFingerprint: string
+  policyVersion: string
+  files: RawTranscriptFile[]
+}
+
+const TRANSCRIPT_PATH = /^agent-transcripts\/([^/\\\0]+\.jsonl)$/
+const nullableName = (v: unknown): boolean => v === null || (typeof v === 'string' && v.length > 0 && v.length <= 256)
+
+/** The record a `system:raw_transcripts_approved` row's data holds, or why it
+ *  is not one. A field this reader does not know is "does not understand". */
+export function readRawTranscriptApproval(data: unknown): RawTranscriptApproval | string {
+  if (!isObject(data)) return 'the approval row has no data'
+  const unknown = Object.keys(data).filter((k) => !RAW_TRANSCRIPT_APPROVAL_KEYS.has(k)).sort()
+  if (unknown.length) return `the approval row has field(s) this verifier does not understand: ${unknown.join(', ')}`
+  if (data.approvalVersion !== RAW_TRANSCRIPT_APPROVAL_VERSION) return `the approval row is of a version this verifier does not understand: ${JSON.stringify(data.approvalVersion)}`
+  for (const k of ['exportId', 'planId', 'planFingerprint'] as const) {
+    if (typeof data[k] !== 'string' || !(data[k] as string)) return `the approval row has no ${k}`
+  }
+  if (typeof data.policyVersion !== 'string' || !/^[0-9a-f]{12}$/.test(data.policyVersion)) return 'the approval row has no valid policyVersion'
+  const list = data.files
+  if (!Array.isArray(list) || list.length === 0) return 'the approval row names no file'
+  const seen = new Set<string>()
+  for (const f of list) {
+    if (!isObject(f)) return 'an approved file is not an object'
+    const keys = Object.keys(f).sort()
+    if (keys.length !== RAW_TRANSCRIPT_FILE_KEYS.length || keys.some((k, i) => k !== RAW_TRANSCRIPT_FILE_KEYS[i])) return `an approved file has fields other than ${RAW_TRANSCRIPT_FILE_KEYS.join(', ')}`
+    const m = typeof f.path === 'string' ? TRANSCRIPT_PATH.exec(f.path) : null
+    if (!m || !plainName(m[1])) return 'an approved file has no valid path'
+    if (seen.has(f.path as string)) return `${String(f.path)} is approved twice`
+    seen.add(f.path as string)
+    if (!nullableName(f.sessionId) || !nullableName(f.agentKind)) return `${String(f.path)} has no valid session or agent`
+    if (size(f.bytes) === null || !hex(f.sha256) || size(f.sourceBytes) === null || !hex(f.sourceSha256)) return `${String(f.path)} has no valid digests`
+    const r = f.replacements
+    if (!isObject(r) || Object.values(r).some((n) => size(n) === null || n === 0)) return `${String(f.path)} has no valid replacement counts`
+  }
+  return {
+    exportId: data.exportId as string, planId: data.planId as string, planFingerprint: data.planFingerprint as string,
+    policyVersion: data.policyVersion, files: list as RawTranscriptFile[]
+  }
+}
+
+/** Why a v5 manifest's `rawAgentTranscripts` block does not say what the
+ *  approval row says, or null. Compared member by member, in canonical form. */
+export function rawTranscriptManifestProblem(block: unknown, approvalId: string, approval: RawTranscriptApproval): string | null {
+  if (!isObject(block)) return 'manifest.rawAgentTranscripts is not an object'
+  const keys = Object.keys(block).sort()
+  if (keys.length !== RAW_TRANSCRIPT_MANIFEST_KEYS.length || keys.some((k, i) => k !== RAW_TRANSCRIPT_MANIFEST_KEYS[i])) return 'manifest.rawAgentTranscripts has fields other than approvalId, files'
+  if (block.approvalId !== approvalId) return 'manifest.rawAgentTranscripts names another approval'
+  if (canonicalStringify(block.files) !== canonicalStringify(approval.files)) return 'manifest.rawAgentTranscripts lists other files than the approval'
+  return null
+}
+
+/** The line both verifiers print for a v5 bundle carrying approved transcripts. */
+export function rawTranscriptLine(files: number, approvalId: string, operatorId: unknown, policyVersion: string): string {
+  return `${files} AI transcript file(s) included by the operator's approval ${approvalId} (operator ${String(operatorId)}), masked by policy ${policyVersion}; digests match the approval`
 }

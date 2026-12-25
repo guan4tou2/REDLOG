@@ -432,6 +432,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'exit',
     why: 'writes the bundle directory (events.jsonl, events_logged.jsonl, manifest, attachments); called by export-task, export-runner and POST /api/export/bundle'
   },
+  'src/core/raw-transcripts.ts': {
+    role: 'exit',
+    why: 'reads the chained agent:transcript_snapshot rows and the ids of each AI session\'s agent rows at the plan\'s snapshot, to choose which masked transcript prefixes an approved bundle may carry (Spec 080); also used by the export dialog\'s preview (data:rawTranscriptPreview). No row content leaves through it: the rows are compared with the ids deliver() approved'
+  },
   'src/core/export-direct-bundle.ts': {
     role: 'exit',
     why: 'POST /api/export/bundle off the main thread: bounds both tiers by rowid and hands them to the bundle writer'
@@ -595,8 +599,13 @@ const READERS: Record<string, ReaderEntry> = {
 }
 
 /** The number of `exit` entries. A ratchet: it may only fall.
- *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
-const EXIT_BASELINE = 10
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055).
+ *  10 -> 11: raw-transcripts.ts (Spec 080). An approved bundle carries masked
+ *  AI transcript files, a store deliver() does not read; the file reads rows
+ *  only to bind each file to its snapshot row and to check that every row of
+ *  the session is among the ids deliver() approved. Moving it under
+ *  src/core/delivery/ is the way down. */
+const EXIT_BASELINE = 11
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {
@@ -1276,6 +1285,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    state change that makes the app log a system:* row is not one of these;
   //    it is no-event-content, below. ──────────────────────────────────────
   'artifacts:add': 'capture',
+  // Spec 080: writes the operator's chained approval of AI transcripts for one
+  // export; the response is that row's id, its export id and its file list.
+  'data:approveRawTranscripts': 'capture',
   'artifacts:addDropped': 'capture',
   'delivery:answer': 'capture',
   'delivery:changeActivitySelection': 'capture',
@@ -1295,6 +1307,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    newly flagged and cleared; terminal:list returns the command text
   //    running in each pane; events:setNote returns the note it stored. ─────
   'casts:readRange': 'operator',
+  // Spec 080: the masked AI transcript prefixes an export would carry, for the
+  // operator to read before approving them.
+  'data:rawTranscriptPreview': 'operator',
   'casts:search': 'operator',
   'content:anchor': 'operator',
   'content:copySaved': 'operator',
@@ -1380,6 +1395,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'delivery:listRules': 'no-event-content:local policy entries for the operator, no event rows',
   'delivery:removeRule': 'no-event-content:removes local policy and records its audit row, response is a boolean',
   'data:revealExport': 'no-event-content:opens the file manager on an export artifact; the response is a boolean',
+  'data:withdrawRawTranscripts': 'no-event-content:forgets the approval held for an export plan; the response is a boolean',
   'debug:reveal': 'no-event-content:reveals the debug log in the file manager',
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
   'debug:status': 'no-event-content:whether debug logging is on and where its file is',
