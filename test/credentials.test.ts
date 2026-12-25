@@ -104,19 +104,21 @@ describe('source credentials', () => {
     expect(creds.verifyBearer(gen2, t + 2000).ok).toBe(true)
   })
 
-  it('handoff MAC keys: a retired generation counts for files observed before its retirement, within the rotation grace', () => {
+  it('handoff MAC keys: a retired generation counts for files observed before its retirement, for 7 days', () => {
     const { id } = creds.issueCredential({ producer: 'pcap-agent', now: 0 })
     const secret1 = bearerOf('pcap-agent').split('.')[3]
     creds.rotateCredential('pcap-agent', 5000)
-    const grace = creds.ROTATION_GRACE_MS
+    const week = creds.HANDOFF_MAC_WINDOW_MS
+    expect(week).toBe(7 * 24 * 3600 * 1000)
     expect(creds.handoffMacKey(id, 1, 4999, 5000)?.equals(creds.deriveMacKey(secret1))).toBe(true)
     expect(creds.handoffMacKey(id, 1, 5000, 5000)).toBeNull()
-    // Owner 2026-12-25: a retired generation's key expires with the rotation grace.
-    expect(creds.handoffMacKey(id, 1, 4999, 5000 + grace - 1)).not.toBeNull()
-    expect(creds.handoffMacKey(id, 1, 4999, 5000 + grace)).toBeNull()
-    expect(creds.handoffMacKey(id, 1, 0, 5000 + 7 * 24 * 3600 * 1000)).toBeNull()
+    // Owner 2026-12-25: a retired generation's key expires 7 days after the
+    // rotation, not with the 10-minute bearer grace.
+    expect(creds.handoffMacKey(id, 1, 4999, 5000 + creds.ROTATION_GRACE_MS)).not.toBeNull()
+    expect(creds.handoffMacKey(id, 1, 4999, 5000 + week - 1)).not.toBeNull()
+    expect(creds.handoffMacKey(id, 1, 4999, 5000 + week)).toBeNull()
     // The current generation does not expire, and is not good before its issue.
-    expect(creds.handoffMacKey(id, 2, 999_999, 5000 + 30 * grace)).not.toBeNull()
+    expect(creds.handoffMacKey(id, 2, 999_999, 5000 + 30 * week)).not.toBeNull()
     expect(creds.handoffMacKey(id, 2, 4999, 5000)).toBeNull()
     expect(creds.handoffMacKey(id, 3, 0)).toBeNull()
     creds.revokeCredential('pcap-agent')

@@ -45,6 +45,12 @@ const KIND_RE = /^[a-z0-9_]{1,64}:[A-Za-z0-9_.*-]{0,64}$/
  *  after a rotation. */
 export const ROTATION_GRACE_MS = 10 * 60 * 1000
 
+/** FR-075 (owner, 2026-12-25): how long after a rotation a handoff file observed
+ *  before it is still accepted under the retired generation's MAC key. Longer
+ *  than the bearer grace: a file can sit in the spool while the app is closed,
+ *  and quarantining it after 10 minutes would lose a real capture. */
+export const HANDOFF_MAC_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
 const BEARER_PREFIX = 'rlc1'
 const BEARER_RE = /^rlc1\.([A-Za-z0-9_-]{22})\.([1-9][0-9]{0,8})\.([A-Za-z0-9_-]{43})$/
 const BEARER_MAX = 128
@@ -410,8 +416,8 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
 
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
- *  observed while it was current, and only until ROTATION_GRACE_MS after its
- *  retirement (owner, 2026-12-25: the spec's rotation grace bounds it); a
+ *  observed while it was current, and only until HANDOFF_MAC_WINDOW_MS after
+ *  its retirement; a
  *  revoked credential counts for none.
  *
  *  `observedAt` must be a time the receiver establishes (when it first saw the
@@ -426,7 +432,7 @@ export function handoffMacKey(id: string, gen: number, observedAt: number, now =
   if (!generation || observedAt < generation.issued_at) return null
   if (generation.retired_at !== undefined) {
     if (!(observedAt < generation.retired_at)) return null
-    if (!(now < generation.retired_at + ROTATION_GRACE_MS)) return null
+    if (!(now < generation.retired_at + HANDOFF_MAC_WINDOW_MS)) return null
   }
   return Buffer.from(generation.mac_key, 'hex')
 }
