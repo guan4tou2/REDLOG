@@ -4,7 +4,6 @@ import { FolderOpen, X } from 'lucide-react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
-import Sidebar from '@ui/components/Sidebar'
 import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
 import { ToastContainer } from '@ui/components/Toast'
 import StatusBar from '@ui/components/StatusBar'
@@ -21,6 +20,11 @@ import AboutPage from '@ui/components/settings/AboutPage'
 import { I18nProvider, useI18n } from '@ui/i18n'
 import { applyDensity, resolveDensity } from '@ui/lib/density'
 import { parseUiScale, UI_SCALE_KEY, zoomFor } from '@ui/lib/uiScale'
+// visual:compare builds this file against the base commit's src as well, where
+// the module may not exist yet; a glob that matches nothing builds there.
+const viewNav = import.meta.glob<{ ViewTabs: typeof import('@ui/components/shell/ViewNav').ViewTabs }>(
+  '@ui/components/shell/ViewNav.tsx', { eager: true })
+const ViewTabs = Object.values(viewNav)[0]?.ViewTabs ?? (() => null)
 
 const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
@@ -62,7 +66,7 @@ if (view === 'picker') {
     }
   } } })
 }
-if (view === 'sidebar' || view === 'issues') {
+if (view === 'tabs' || view === 'issues') {
   const zero = async () => 0
   const subscribe = () => () => {}
   Object.assign(window, { redlog: {
@@ -134,8 +138,8 @@ function Preview() {
       : <ProjectPicker position={position} onProjectOpen={p => setOpened(p.name)} />}
     <ToastContainer />
   </main>
-  if (view === 'sidebar') return <main className="flex h-full">
-    <Sidebar active="dashboard" onNavigate={() => {}} />
+  if (view === 'tabs') return <main className="flex h-11 items-stretch px-pad">
+    <ViewTabs view="search" projectId="preview" onNavigate={() => {}} />
   </main>
   if (view === 'issues') return <main className="flex h-full flex-col">
     <div className="flex-1 min-h-0 overflow-auto p-pad"><DashboardIssues onNavigate={() => {}} /></div>

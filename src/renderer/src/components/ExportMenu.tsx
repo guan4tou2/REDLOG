@@ -1,7 +1,7 @@
 import { useId, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
 import type { ExportDelivery } from '../../../core/export-delivery'
 import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
-import { useNarrowViewport } from '../hooks/useNarrowViewport'
+import { useCompactShell } from '../hooks/useNarrowViewport'
 import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { ExportTranscripts } from './ExportTranscripts'
@@ -445,7 +445,7 @@ function markdownOffered(selection: { subset: ExportSubset; request?: ExportRequ
 
 export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps): JSX.Element {
   const { t, locale } = useI18n()
-  const narrow = useNarrowViewport()
+  const narrow = useCompactShell()
   const viewExport = useViewExport()
   const { filter } = useSharedFilter()
   const currentSubset: ExportSubset = viewExport?.request.subset ?? { kind: 'selection', projection: 'events', filter: toEventFilter(filter) }
@@ -774,6 +774,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
         disabled={busy}
         aria-expanded={open}
         aria-haspopup="dialog"
+        data-testid="titlebar-export"
         aria-label={t('export.title')}
         title={narrow ? t('export.title') : undefined}
         className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover`}

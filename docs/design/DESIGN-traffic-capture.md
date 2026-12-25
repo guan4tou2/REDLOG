@@ -303,7 +303,8 @@ marked `spool_attribution: unattributed`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `REDLOG_MAX_BODY` | `10485760` (10 MB) | Max body bytes before truncation |
+| `REDLOG_MAX_BODY` | `5242880` (5 MiB) | Max body bytes before truncation; the body is marked `truncated` with its original `size`. The managed proxy sets it from Settings (`httpCapture.maxBodyBytes`, 64 KiB to 10 MiB). |
+| `REDLOG_SKIP_BINARY_MIN` | `1048576` (1 MiB) | A binary-type body (image, audio, video, font, archive) at least this long is not kept; the event records `skipped: "binary-type"` with its type, size and SHA-256. `0` keeps every body. Set from Settings (`httpCapture.skipBinaryMinBytes`). |
 | `REDLOG_PREVIEW_BODY` | `4096` | Inline preview length |
 | `REDLOG_MAX_HEADERS` | `200` | Max headers per request/response |
 | `REDLOG_SKIP_STATIC` | `false` | Skip .css/.js/.png/.woff etc. |
