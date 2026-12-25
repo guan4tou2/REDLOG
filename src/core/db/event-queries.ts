@@ -1407,6 +1407,87 @@ export function executeEventQuery(request: EventQueryRequest): EventQueryResult 
   return { ...page, bodyCoverage:coverage, ...(toolSession ? { toolSession } : {}) }
 }
 
+/** #15: one tool call to look up captured evidence for. A subagent's calls
+ *  run in its parent's Claude Code session, so a call can name two. */
+export interface ToolCauseKey {
+  toolUseId: string
+  sessionIds: string[]
+  /** When the call was made. Bounds the search, never decides the link. */
+  ts: number
+}
+
+/** A row RedLog captured itself (a shell or HTTP producer) that names the
+ *  tool call whose shell ran it (`agent_cause`, hooks/shell-common.sh). */
+export interface ToolCauseEvidence {
+  toolUseId: string
+  eventId: string
+  timestamp: number
+  agentType: string
+  subtype: string
+  command?: string
+}
+
+const CAUSE_ID = /^[A-Za-z0-9_-]{1,128}$/
+/** Clock difference between the agent's transcript and RedLog's shell rows. */
+const CAUSE_SKEW_MS = 5 * 60_000
+/** Longest a tool call's command is looked for after the call. */
+const CAUSE_RUN_MS = 6 * 60 * 60_000
+
+/**
+ * #15: which of these tool calls a captured row names, by the three
+ * identifiers the producer recorded and nothing else: never the time, never
+ * the command text. One statement for the whole page, as
+ * fetchToolCounterparts. The calls' times only bound the rows searched (from
+ * CAUSE_SKEW_MS before the first call to CAUSE_RUN_MS after the last), so the
+ * lookup reads an index range instead of every captured row in the project;
+ * a command that ends later than that is shown as reported only, never as
+ * someone else's.
+ * Only RedLog's own capture counts as confirmation, so agent rows (what the
+ * agent reported) are never evidence for themselves.
+ */
+export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[] {
+  if (!Array.isArray(keys)) throw new Error('Invalid tool cause keys')
+  const pairs: Array<{ t: string; s: string }> = []
+  let from = Infinity
+  let to = -Infinity
+  for (const key of keys) {
+    if (!key || typeof key.toolUseId !== 'string' || !CAUSE_ID.test(key.toolUseId) || !Array.isArray(key.sessionIds) || !Number.isFinite(key.ts)) throw new Error('Invalid tool cause key')
+    from = Math.min(from, key.ts)
+    to = Math.max(to, key.ts)
+    for (const session of key.sessionIds) {
+      if (typeof session !== 'string' || !CAUSE_ID.test(session)) throw new Error('Invalid tool cause key')
+      pairs.push({ t: key.toolUseId, s: session })
+    }
+  }
+  if (pairs.length === 0) return []
+  const db = getReadonlyDB()
+  const json = JSON.stringify(pairs)
+  const arm = (table: string): string => `
+    SELECT json_extract(e.data, '$.agent_cause.tool_use_id') AS tool, e.id, e.timestamp, e.agent_type,
+           json_extract(e.data, '$.subtype') AS sub, json_extract(e.data, '$.command') AS command
+    FROM ${table} e
+    JOIN json_each(?) k
+      ON json_extract(k.value, '$.t') = json_extract(e.data, '$.agent_cause.tool_use_id')
+     AND json_extract(k.value, '$.s') = json_extract(e.data, '$.agent_cause.session_id')
+    WHERE e.timestamp BETWEEN ? AND ?
+      AND e.agent_type IN ('shell', 'scanner')
+      AND json_extract(e.data, '$.agent_cause.agent') = 'claude-code'`
+  const rows = db.prepare(`SELECT * FROM (${arm('events')} UNION ALL ${arm('events_logged')}) ORDER BY timestamp, id`)
+    .all(json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS, json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS) as Array<{ tool: string; id: string; timestamp: number; agent_type: string; sub: unknown; command: unknown }>
+  const seen = new Set<string>()
+  const out: ToolCauseEvidence[] = []
+  for (const row of rows) {
+    if (seen.has(row.id)) continue
+    seen.add(row.id)
+    out.push({
+      toolUseId: row.tool, eventId: row.id, timestamp: row.timestamp, agentType: row.agent_type,
+      subtype: typeof row.sub === 'string' ? row.sub : '',
+      ...(typeof row.command === 'string' ? { command: row.command } : {})
+    })
+  }
+  return out
+}
+
 function searchRequestKey(request:Pick<EventQueryRequest,'parsed'|'filter'|'excludeHousekeeping'>):string {
   return createHash('sha256').update(JSON.stringify([getProjectDir(),request.parsed.text,request.parsed.conditions,request.filter??{},request.excludeHousekeeping??false])).digest('hex')
 }

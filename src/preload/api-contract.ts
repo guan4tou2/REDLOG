@@ -358,6 +358,10 @@ export interface RedLogAPI {
     toolCounterparts: (
       keys: import('../core/db/events').ToolPairKey[]
     ) => Promise<RedLogEvent[]>
+    /** #15: captured shell and HTTP rows that name these tool calls. */
+    toolCauseEvidence: (
+      keys: import('../core/db/events').ToolCauseKey[]
+    ) => Promise<import('../core/db/events').ToolCauseEvidence[]>
     distinctAgentTypes: () => Promise<string[]>
     /** §9/§14-4c: per-target counts + first/last-seen, aggregated in SQL over
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */
