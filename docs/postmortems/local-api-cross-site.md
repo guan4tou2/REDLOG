@@ -1,28 +1,36 @@
 # 本機 API 的跨站請求與 DNS rebinding
 
-> **狀態**：current（未結：審查進行中）  
+> **狀態**：current（已結：#284）  
 > **範圍**：`127.0.0.1` 上的 REST API 對瀏覽器頁面的防線  
-> **最後核對**：2026-12-25 於 `main@fa46fbfb` 讀 `src/core/api-server.ts` 與 `test/api-entry-contract.test.ts`；審查結果尚未合併
+> **最後核對**：2026-12-25 於 `main@7870fa4e` 讀 `src/core/api-server.ts`、`test/api-cross-site.test.ts` 與 #284
 
 ## 發生了什麼
 
-本機 API 只綁 `127.0.0.1`，但瀏覽器裡的任何網頁都能向它送請求。攻擊者的網域經 DNS rebinding 解析到 `127.0.0.1` 後，瀏覽器把請求當成同源，帶著攻擊者的 Origin 送到 RedLog。v0.6.93 的 P0-E 加了嚴格的 Host allowlist 擋這一類（`api-server.ts` 的註解）。
+本機 API 只綁 `127.0.0.1`，但操作者瀏覽器裡開著的任何網頁都能向它送請求：目標的頁面，或把自己的網域經 DNS rebinding 解析到 `127.0.0.1` 的頁面。v0.6.93 的 P0-E 加了 Host allowlist。2026-12-25 的審查找到其餘缺口，#284 修正：
 
-2026-12-25 另有一次針對跨站與 DNS rebinding 的審查正在進行，結果與 PR 尚未合併。審查有結論後在本節補記，並連到那個 PR。
+- 空的 Host 被接受；`[::1]:<port>` 因解析在第一個 `:` 切斷而被誤拒。
+- 伺服器對任何 `http://localhost:*`、`app://`、`file://` 的 Origin 回寫 `Access-Control-Allow-Origin`，所以另一個本機 web app 能通過 preflight。
+- OPTIONS 對每個來源都回 `204`，且略過 token 檢查。
+- 在 #284 之前，網頁與 API 之間只剩 bearer token 一道防線。
 
 ## 根因
 
-綁定 loopback 只限制了連線來源的位址，不限制發出請求的網頁。防線必須在請求內容上：Host、Origin 與 token。
+綁定 loopback 只限制連線的位址，不限制發出請求的網頁。防線必須放在請求本身：Host、Origin、`Sec-Fetch-Site` 與 token。RedLog 自己的 client（hook 的 curl、PowerShell、relay、proxy addon、CLI、外掛）都不送 Origin（#284 逐一讀過），所以任何 Origin 都代表網頁。
 
 ## 守衛
 
-- **Host allowlist**（[api-server.ts](../../src/core/api-server.ts)）：只收 `localhost`、`127.0.0.1`、`[::1]`、`::1` 或空的 Host，其他一律 `400 bad host`，在每條路由、說任何專案資訊之前（[test/api-entry-contract.test.ts](../../test/api-entry-contract.test.ts) 的 `400 \`bad host\` on a rebinding Host`）。
-- **Origin**：CORS 只反射本機 app 與 loopback 來源，`localhost.evil` 不通過；不反射 `null`（同一測試檔的 `Origin and OPTIONS`）。
-- **Bearer token**：除 `/api/health` 外都要求 `Authorization: Bearer`，網頁拿不到 token（[records/2026-11-12 trust boundaries](../records/2026-11-12/root-cause/05-trust-boundaries.md)）。
-- **每條路由的能力**：[test/route-capabilities.test.ts](../../test/route-capabilities.test.ts)（Spec 071，#256）。
+- [api-server.ts](../../src/core/api-server.ts) 的入口檢查，先於 `/api/health` 與 token：
+  - Host 必須是 `127.0.0.1`、`localhost` 或 `[::1]`，否則 `400 bad host`。缺少 Host 也拒絕；port 不比對。
+  - 有任何 `Origin` 就回 `403`。
+  - `Sec-Fetch-Site` 不是 `none` 或 `same-origin` 就回 `403`，擋 `<img>`、表單等 no-cors 請求。
+  - 回應不送任何 `Access-Control-*` 標頭，OPTIONS 沒有特別路徑。
+- [test/api-cross-site.test.ts](../../test/api-cross-site.test.ts)：真的 HTTP 對真的 server，手寫 socket 送出瀏覽器會送的 Host、Origin、`Sec-Fetch-Site`；RedLog 自己的 client 的請求仍須通過。
+- [test/api-entry-contract.test.ts](../../test/api-entry-contract.test.ts)：每條路由的入口順序；[test/route-capabilities.test.ts](../../test/route-capabilities.test.ts)：每條路由的能力（Spec 071，#256）。
+- Bearer token：除 `/api/health` 外都要求 `Authorization: Bearer`，網頁拿不到 token。
 
 ## 牽涉的模組
 
-- [src/core/api-server.ts](../../src/core/api-server.ts)（入口檢查順序、CORS、能力表）
+- [src/core/api-server.ts](../../src/core/api-server.ts)（入口檢查順序、能力表）
 - [src/core/api-request.ts](../../src/core/api-request.ts)（請求大小與形狀）
-- [docs/api-reference.md](../api-reference.md)
+- 每個呼叫 API 的 client：`hooks/`、relay、proxy addon、CLI、外掛。新增一個時，它不得送 Origin
+- [docs/api-reference.md](../api-reference.md)、[威脅模型](../SECURITY.md)
