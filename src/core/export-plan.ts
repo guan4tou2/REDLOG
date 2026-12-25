@@ -1,6 +1,7 @@
 import type { FileRedactionPreview } from './delivery/redaction-preview'
 import { capturedContentIsPartial } from './content-contract'
 import { APP_INFERRED_SOURCE } from './interrupted-commands'
+import { kindTagOf } from './kinds/tag'
 import type { ActivitySnapshot } from './activity-contract'
 import { parseQuery } from './query/contract'
 import type { EventFilter, HttpFlowQueryOptions } from './db/events'
@@ -9,6 +10,7 @@ import { createHash, randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { RedLogEvent } from './db/event-types'
+import { isSessionMarkdownMode, type SessionMarkdownMode } from './transcript-reading'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
 import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachment, type WithheldAttachments } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
@@ -36,6 +38,12 @@ export type ExportSubset =
   | { kind: 'session'; projectId: string; anchorEventId: string; snapshot: ActivitySnapshot }
   | { kind: 'all' }
   | { kind: 'time-range'; since: number; before: number; targetId?: string }
+  /** The operator's explicit pick: the evidence basket's ids at the moment
+   *  the dialog opened (UI v2 spec section 13.1). Membership is these rows and
+   *  nothing else; `deliver` still judges each one, so a pin never overrides
+   *  "do not deliver", out of scope or unanswered. Ids are sorted and unique
+   *  once normalized, so the fingerprint does not depend on pin order. */
+  | { kind: 'picked'; projectId: string; eventIds: readonly string[] }
 
 export interface ExportRequest {
   format: ExportFormat
@@ -47,6 +55,8 @@ export interface ExportRequest {
   /** Attachments the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: string[]
   includeAttachments?: string[]
+  /** Markdown only, and required there: the transcript reading to write (C3.3a). */
+  transcriptMode?: SessionMarkdownMode
 }
 
 export interface NormalizedExportRequest {
@@ -57,6 +67,7 @@ export interface NormalizedExportRequest {
   scrubPii: boolean
   excludeAttachments: readonly string[]
   includeAttachments: readonly string[]
+  transcriptMode?: SessionMarkdownMode
 }
 
 export interface CaptureGapCount {
@@ -202,6 +213,17 @@ export function captureGapsFold(): EventFold<CaptureGapCount[]> {
   const byReason = new Map<string, CaptureGapCount>()
   return {
     add: e => {
+      // #4: a source that stopped recording (`capture_source_down`, its end is
+      // a separate row) is a gap of unknown amount; one stopped on purpose is not.
+      if (kindTagOf(e.agentType, e.data) === 'system:capture_source_down') {
+        if (e.data.intentional === true) return
+        const reason = typeof e.data.reason === 'string' && e.data.reason ? `source-${e.data.reason}` : UNSPECIFIED_GAP_REASON
+        const row = byReason.get(reason) ?? { reason, gaps: 0, skippedUnits: 0, unknownAmount: 0 }
+        row.gaps++
+        row.unknownAmount++
+        byReason.set(reason, row)
+        return
+      }
       if ((e.agentType !== 'scanner' && e.agentType !== 'system') || e.data.subtype !== 'capture_gap') return
       if (e.agentType === 'system' && (e.data.source === 'hook-spool' || e.data.source === 'api') && e.data.intentional === true) return
       const reason = typeof e.data.reason === 'string' && e.data.reason ? e.data.reason : UNSPECIFIED_GAP_REASON
@@ -435,14 +457,27 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   fingerprint: string
 }
 
+/** The most ids one pick carries; the basket holds no more (core/db/event-pins.ts PIN_LIMIT). */
+export const PICKED_EXPORT_LIMIT = 5000
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
 }
 
 export function normalizeExportRequest(request: ExportRequest): NormalizedExportRequest {
   if (!isExportFormat(request.format)) throw new Error('Invalid export format')
+  // An oversized pick is refused before it is copied or put in a set.
+  const raw = request.subset as { kind?: unknown; eventIds?: unknown } | undefined
+  if (raw?.kind === 'picked' && Array.isArray(raw.eventIds) && raw.eventIds.length > PICKED_EXPORT_LIMIT) throw new Error('Invalid picked export')
   const subset = structuredClone(request.subset ?? { kind: 'all' as const })
-  if (!['all', 'time-range', 'selection', 'activity', 'session'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (subset.kind === 'picked') {
+    if (typeof subset.projectId !== 'string' || !subset.projectId || !Array.isArray(subset.eventIds)) throw new Error('Invalid picked export')
+    const ids = [...new Set(subset.eventIds)]
+    if (ids.length === 0 || ids.length > PICKED_EXPORT_LIMIT || !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new Error('Invalid picked export')
+    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported picked export format')
+    subset.eventIds = Object.freeze(ids.sort())
+  }
   if (subset.kind === 'activity' || subset.kind === 'session') {
     if (typeof subset.projectId !== 'string' || !subset.projectId || typeof subset.anchorEventId !== 'string' || !subset.anchorEventId || !isPlainRecord(subset.snapshot)) throw new Error('Invalid operation export reference')
     for (const key of ['chainedMaxRowId','loggedMaxRowId','chainedCount','loggedCount','takenAt'] as const) {
@@ -451,7 +486,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     for (const key of ['chainedTailId','loggedTailId'] as const) {
       if (subset.snapshot[key] !== null && typeof subset.snapshot[key] !== 'string') throw new Error('Invalid operation export boundary')
     }
-    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported operation export format')
+    if (!['json','ndjson','bundle', ...(subset.kind === 'session' ? ['markdown'] : [])].includes(request.format)) throw new Error('Unsupported operation export format')
     Object.freeze(subset.snapshot)
   }
   if (subset.kind === 'selection') {
@@ -479,6 +514,9 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     }
     Object.freeze(subset.filter)
   }
+  // Markdown is one AI session in one reading, and only Markdown has a reading.
+  if (request.format === 'markdown' && (subset.kind !== 'session' || !isSessionMarkdownMode(request.transcriptMode))) throw new Error('Invalid Markdown export')
+  if (request.format !== 'markdown' && request.transcriptMode !== undefined) throw new Error('Invalid export reading')
   if (subset.kind === 'time-range' && (!Number.isFinite(subset.since) || !Number.isFinite(subset.before) || subset.since >= subset.before)) {
     throw new Error('Invalid export time range')
   }
@@ -491,7 +529,8 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     scopeOnly: request.scopeOnly === true,
     scrubPii: request.scrubPii === true,
     excludeAttachments: Object.freeze([...new Set((request.excludeAttachments ?? []).filter(isAttachmentId))].sort()),
-    includeAttachments: Object.freeze([...new Set((request.includeAttachments ?? []).filter(isAttachmentId))].sort())
+    includeAttachments: Object.freeze([...new Set((request.includeAttachments ?? []).filter(isAttachmentId))].sort()),
+    ...(request.format === 'markdown' ? { transcriptMode: request.transcriptMode } : {})
   })
 }
 

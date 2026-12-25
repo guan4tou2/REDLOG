@@ -5,7 +5,7 @@ export type LaneId = 'shell' | 'agent' | 'http_navigation' | 'scanner' | 'browse
 export type BandId = 'commands' | 'traffic' | 'artifacts' | 'signals'
 
 type PairKey = 'command-id' | 'terminal-pid-command' | 'tool-pair' | 'terminal' | 'agent-session'
-  | 'flow-id' | 'socket' | 'pid' | 'global' | 'pivot-route' | 'c2-route' | 'data-range'
+  | 'flow-id' | 'socket' | 'pid' | 'global' | 'pivot-route' | 'c2-route' | 'data-range' | 'source'
 type OpenMeaning = 'not-seen-ended' | 'until-next-start' | 'detected-at' | 'unknown-before'
 
 export interface IntervalDef {

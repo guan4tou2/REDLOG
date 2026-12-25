@@ -25,7 +25,7 @@ import { sealExportedFile } from '../../core/export-file-seal'
 import { observeEffectiveScope, requireScopeVersion } from '../../core/scope-version'
 import { getPrimaryOperator } from '../../core/db/operators'
 import { fileDeliveryPolicy } from '../../core/delivery/file-mask'
-import { planGate, prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/delivery/raw-transcripts'
+import { planGate, prepareApproved, prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/delivery/raw-transcripts'
 import { confirmLocale, rawTranscriptConfirmDialog } from '../raw-transcript-confirm'
 
 /** The export dialog's one read of the project file: the policy fingerprint
@@ -356,7 +356,7 @@ export function registerDataExportIpc(
   let confirming = false
   ipcMain.handle('data:approveRawTranscripts', async (e, input: unknown) => {
     const win = ctx.getMainWindow()
-    if (!win || e.sender !== win.webContents || (e.senderFrame && e.senderFrame !== e.sender.mainFrame)) return { ok: false as const, error: 'not-main-window' }
+    if (!win || e.sender !== win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame) return { ok: false as const, error: 'not-main-window' }
     const { planId, files, locale } = (input ?? {}) as { planId?: unknown; files?: unknown; locale?: unknown }
     const found = transcriptPlan(planId)
     if (!found.ok) return found
@@ -371,11 +371,7 @@ export function registerDataExportIpc(
     try {
       // What the dialog names is what main prepares now, not what the page said.
       const policy = transcriptPolicy(found.project, found.plan)
-      const wanted = new Map(approved.map((f) => [f.path, f.sha256]))
-      if (wanted.size !== approved.length) return { ok: false as const, error: 'invalid-request' }
-      const sessions = rawTranscriptSessions(projectDir, found.plan.snapshot, planGate(found.plan))
-      const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(wanted.keys()))
-      if (prepared.length !== wanted.size || prepared.some((p) => wanted.get(p.path) !== p.file.sha256)) return { ok: false as const, error: 'raw-transcripts-changed' }
+      const prepared = prepareApproved(projectDir, found.plan, policy, approved)
       const answer = await dialog.showMessageBox(win, rawTranscriptConfirmDialog(
         prepared.map((p) => ({ file: p.file, lines: p.lines, changedLines: p.changedLines })), confirmLocale(locale)))
       if (answer.response !== 1) return { ok: false as const, error: 'canceled' }
@@ -441,7 +437,7 @@ export function registerDataExportIpc(
       )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
       // written inside the read-only worker; only the artifact path comes back.
-      const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline', metadata: EventFileMetadata | null): Promise<string> => {
+      const deliverEvents = async (format: 'json' | 'ndjson' | 'timeline' | 'markdown', metadata: EventFileMetadata | null): Promise<string> => {
         const result = await runTask({ kind: 'events', project, plan, format, metadata, pluginLiterals, outDir: destination.dir }, deliveryAllowed, sealFile)
         if (!('artifactPath' in result)) throw new Error('Invalid export result')
         return result.artifactPath
@@ -481,6 +477,10 @@ export function registerDataExportIpc(
           ...(subset.kind === 'time-range' ? { window: { fromMs: subset.since, toMs: subset.before } } : {}),
           selection: subset,
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint }
+        })
+      } else if (plan.request.format === 'markdown') {
+        artifactPath = await deliverEvents('markdown', {
+          exportedAt: new Date().toISOString(), exportPlan: { id: plan.id, fingerprint: plan.fingerprint }, transcriptMode: plan.request.transcriptMode
         })
       } else {
         return { ok: false as const, error: 'unsupported-format' }

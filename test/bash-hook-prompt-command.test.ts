@@ -116,6 +116,20 @@ function runRc(rc: string[], commands: string[]): string {
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }
 
+// As `runRc`, with lines after the hook as well: what a tool loaded later in
+// the same rc does to the prompt command.
+function runRcAround(before: string[], after: string[], commands: string[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-bash-'))
+  try {
+    const rcFile = path.join(dir, 'rc')
+    fs.writeFileSync(rcFile, [`HISTFILE=${dir}/hist`, ...before, `source ${HOOK} 2>/dev/null`, STUB, ...after, ''].join('\n'))
+    const r = spawnSync('bash', ['--rcfile', rcFile, '-i'], {
+      input: [...commands, 'exit'].join('\n'), env: { ...process.env, HOME: path.join(dir, 'home') }, encoding: 'utf8'
+    })
+    return r.stderr
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
 // An rc file sourced by an interactive bash, with POSIX paths in both: the
 // requirement is the platform's shell model, not a binary called `bash`, which
 // Git Bash also answers to on Windows.
@@ -177,6 +191,77 @@ requires('posix-shell').describe('bash adapter with a prompt command that assign
     expect(shown).toHaveLength(2)
     expect(count(shown[0], '_redlog_prompt_command')).toBe(1)
     expect(count(shown[0], 'kali_newline')).toBe(1)
+    expect(shown[1]).toBe(shown[0])
+  })
+})
+
+// #36, found in review of #63 and left open there. A tool loaded after the
+// hook that puts its own piece in FRONT of the prompt command
+// (`PROMPT_COMMAND="x;$PROMPT_COMMAND"`, bash-preexec's install, many rc
+// snippets) still leaves `_redlog_prompt_command` in it, so `_redlog_arm` saw
+// nothing to repair. That piece then ran first at every prompt: the hook read
+// its `$?` as the line's, so `false` was recorded as 0, and while the trap was
+// still armed the piece itself was recorded as a line the operator typed, with
+// the real line after it dropped behind it.
+requires('posix-shell').describe('bash adapter when a prompt command is put in front of the hook\'s', () => {
+  const typed = ['false', '(exit 3)', 'true', 'echo four']
+  const want = [['false', '1'], ['(exit 3)', '3'], ['true', '0'], ['echo four', '0']]
+  const SHOW = 'echo "PC<${PROMPT_COMMAND[*]//[^a-z_ ]/}>" >&2'
+  // Each end's command and status, among the lines typed.
+  const ended = (stderr: string): string[][] =>
+    [...stderr.matchAll(/EVENT command_end \[([^\]]*)\] X.*?"exit_code":(\d+)/g)]
+      .map((m) => [m[1], m[2]]).filter(([c]) => c !== 'exit' && !c.includes('PC<'))
+  const startsOf = (stderr: string): string[] =>
+    [...stderr.matchAll(/EVENT command_start \[([^\]]*)\]/g)].map((m) => m[1]).filter((c) => c !== 'exit' && !c.includes('PC<'))
+  const count = (text: string, needle: string): number => text.split(needle).length - 1
+  // The operator's piece reports the status it was handed, so a case can see
+  // that putting the hook first does not take the line's `$?` from it.
+  const PRECMD = 'myprecmd() { local s=$?; echo "ST<$((s))>" >&2; return $s; }'
+
+  it('records each typed line with its own status, and not the prepended piece', () => {
+    const out = runRcAround([PRECMD], ['PROMPT_COMMAND="myprecmd;$PROMPT_COMMAND"'], [...typed, SHOW, SHOW])
+    expect(startsOf(out)).toEqual(typed)
+    expect(ended(out)).toEqual(want)
+    // The piece still runs at every prompt and is still handed the line's status.
+    expect(marks(out, 'ST').slice(1, 1 + typed.length)).toEqual(['1', '3', '0', '0'])
+    // The hook is first again, once, and stays so.
+    const shown = marks(out, 'PC')
+    expect(shown).toHaveLength(2)
+    expect(shown[0].startsWith('_redlog_prompt_command')).toBe(true)
+    expect(count(shown[0], '_redlog_prompt_command')).toBe(1)
+    expect(count(shown[0], 'myprecmd')).toBe(1)
+    expect(shown[1]).toBe(shown[0])
+  })
+
+  // The everyday rc line. On main before this every line typed was dropped and
+  // `history -a` was recorded at every prompt in its place.
+  it('records each typed line, and never the appended piece, when a piece is put behind the hook\'s', () => {
+    const out = runRcAround([], ['PROMPT_COMMAND="$PROMPT_COMMAND; history -a"'], [...typed, SHOW, SHOW])
+    expect(startsOf(out)).toEqual(typed)
+    expect(ended(out)).toEqual(want)
+    expect(out).not.toContain('[history -a]')
+    const shown = marks(out, 'PC')
+    expect(shown).toHaveLength(2)
+    expect(shown[0].startsWith('_redlog_prompt_command')).toBe(true)
+    expect(shown[0].endsWith('_redlog_arm')).toBe(true)
+    expect(count(shown[0], 'history')).toBe(1)
+    expect(shown[1]).toBe(shown[0])
+  })
+
+  it('does the same for a piece joined with a newline, as bash-preexec writes it', () => {
+    const out = runRcAround([PRECMD], [`PROMPT_COMMAND="myprecmd"$'\\n'"$PROMPT_COMMAND"$'\\n'":"`], typed)
+    expect(startsOf(out)).toEqual(typed)
+    expect(ended(out)).toEqual(want)
+  })
+
+  it.skipIf(bashMajor < 5 || (bashMajor === 5 && bashMinor < 1))(`does the same for an array (bash ${bashMajor}.${bashMinor}; arrays are not prompt commands before 5.1)`, () => {
+    const out = runRcAround([PRECMD, 'PROMPT_COMMAND=(:)'], ['PROMPT_COMMAND=(myprecmd "${PROMPT_COMMAND[@]}")'], [...typed, SHOW, SHOW])
+    expect(startsOf(out)).toEqual(typed)
+    expect(ended(out)).toEqual(want)
+    const shown = marks(out, 'PC')
+    expect(shown).toHaveLength(2)
+    expect(shown[0].startsWith('_redlog_prompt_command')).toBe(true)
+    expect(count(shown[0], 'myprecmd')).toBe(1)
     expect(shown[1]).toBe(shown[0])
   })
 })

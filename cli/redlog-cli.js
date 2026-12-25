@@ -103,12 +103,16 @@ function withheldNote(data) {
   return data.excluded > 0 ? ` (${data.excluded} withheld by the delivery policy)` : ''
 }
 
+// Flags that take no value: `--json foo` must leave `foo` a positional.
+const BOOLEAN_FLAGS = new Set(['json', 'full', 'all'])
+
 function parseArgs(args) {
   const flags = {}
   const positional = []
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith('--')) {
       const key = args[i].slice(2)
+      if (BOOLEAN_FLAGS.has(key)) { flags[key] = true; continue }
       flags[key] = args[i + 1] || true
       i++
     } else {
@@ -116,6 +120,185 @@ function parseArgs(args) {
     }
   }
   return { flags, positional }
+}
+
+// ── Read-only queries (C4.1) ────────────────────────────────────────────────
+// Output is for an agent's context window: one line per row, every long value
+// cut with a note saying how much was left out and how to read the rest, and
+// a last line that says whether the answer is complete. An error exits nonzero
+// on stderr; an empty answer says "0" and "complete" on stdout. The two never
+// look alike (Constitution VI).
+
+// What the record holds is what a target sent: a response body, a URL, a
+// command line. Printed raw, an OSC 52 sequence in it writes the operator's
+// clipboard, OSC 8 hides a link, CSI clears the screen and U+202E reverses
+// what follows. Text output shows every C0 and C1 control, DEL and the bidi
+// controls as a visible escape instead. `--json` is JSON: it escapes C0, and
+// whoever reads it parses it.
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+const NAMED = { '\t': '\\t', '\r': '\\r', '\n': '\\n' }
+
+function visible(text, keepNewlines = false) {
+  return String(text).replace(UNSAFE, (c) => {
+    if (keepNewlines && c === '\n') return c
+    if (NAMED[c]) return NAMED[c]
+    const code = c.charCodeAt(0)
+    return code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`
+  })
+}
+
+/** Print one line of text output, escaped (see `visible`). */
+function say(line) {
+  console.log(visible(line))
+}
+
+function fail(message) {
+  console.error(`Error: ${message}`)
+  process.exit(1)
+}
+
+/** `--since` / `--before`: milliseconds, an ISO time with a zone, a UTC date,
+ *  or a duration ago (`90m`, `2h`, `3d`). A time without a zone is refused: the
+ *  table is in UTC, and a local reading would shift it silently. */
+function parseTimeFlag(value, name) {
+  if (value === undefined) return undefined
+  const raw = String(value).trim()
+  if (/^\d+$/.test(raw)) return Number(raw)
+  const ago = /^(\d+)(s|m|h|d)$/.exec(raw)
+  if (ago) return Date.now() - Number(ago[1]) * { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[ago[2]]
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return Date.parse(`${raw}T00:00:00Z`)
+  if (/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+    const ms = Date.parse(raw)
+    if (Number.isFinite(ms)) return ms
+  }
+  fail(`--${name} must be ms, an ISO time with a zone (2026-12-24T10:00Z), a date (2026-12-24) or a duration ago (2h)`)
+}
+
+/** `--limit`, `--max-chars`, `--offset`, `--bytes`: a positive integer, capped. */
+function intFlag(value, name, fallback, max, min = 1) {
+  if (value === undefined) return fallback
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < min) fail(`--${name} must be an integer of at least ${min}`)
+  return Math.min(n, max)
+}
+
+/** Most a value may show; a larger `--max-chars` is capped so no command
+ *  dumps a whole body. `redlog-cli body` pages one in full. */
+const MAX_CHARS_CAP = 20000
+
+function clip(value, max, ref) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value)
+  if (text === undefined) return ''
+  const flat = text.replace(/\s+/g, ' ')
+  if (flat.length <= max) return flat
+  return `${flat.slice(0, max)}…[+${flat.length - max} chars${ref ? `; ${ref}` : ''}]`
+}
+
+/** Where the rest of a cut value can be read. */
+function refFor(event, field) {
+  const sha = event.data && event.data[`${field}_ref`] && event.data[`${field}_ref`].sha256
+  return sha ? `redlog-cli body ${sha}` : `redlog-cli query event:${event.id} --max-chars ${MAX_CHARS_CAP}`
+}
+
+/** A body as one cut line. A row the mask did not change keeps its body in
+ *  the body store and carries only the reference, so that is what is named. */
+function bodyLine(event, field, max) {
+  const inline = bodyText(event.data[field])
+  if (inline) return clip(inline, max, refFor(event, field))
+  const ref = event.data[`${field}_ref`]
+  return ref && ref.sha256 ? `(${ref.size ?? '?'} bytes stored; redlog-cli body ${ref.sha256})` : ''
+}
+
+/** A JSON copy with every long string cut the same way. */
+function clipDeep(value, max, ref) {
+  if (typeof value === 'string') return value.length > max ? `${value.slice(0, max)}…[+${value.length - max} chars; ${ref}]` : value
+  if (Array.isArray(value)) return value.map((v) => clipDeep(v, max, ref))
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) out[k] = clipDeep(v, max, ref)
+    return out
+  }
+  return value
+}
+
+const utc = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z')
+const bodyText = (v) => (v && typeof v === 'object' && typeof v.data === 'string' ? v.data : typeof v === 'string' ? v : '')
+
+/** The one line that says what an event is. */
+function summarize(e) {
+  const d = e.data || {}
+  const input = d.tool_input && typeof d.tool_input === 'object' ? d.tool_input.command : undefined
+  if (typeof d.command === 'string') return d.command
+  if (typeof input === 'string') return `${d.tool_name || 'tool'}: ${input}`
+  if (typeof d.url === 'string') return [d.method, d.status, d.url].filter((x) => x !== undefined && x !== '').join(' ')
+  if (Array.isArray(d.matches)) return d.matches.map((m) => `${m.type}(${m.confidence}): ${m.preview}`).join(' | ')
+  if (typeof d.title === 'string') return d.title
+  for (const k of ['query_name', 'preview', 'output_preview', 'message', 'text', 'stdout']) if (typeof d[k] === 'string') return d[k]
+  return JSON.stringify(d)
+}
+
+function eventLine(e, max) {
+  const kind = e.data && e.data.subtype ? `${e.agentType}:${e.data.subtype}` : e.agentType
+  const target = e.targetId ? ` @${e.targetId}` : ''
+  return `${utc(e.timestamp)}  ${e.id}  ${kind}${target}  ${clip(summarize(e), max, `redlog-cli query event:${e.id} --max-chars ${MAX_CHARS_CAP}`)}`
+}
+
+/** The page's first line: how many rows, and how many the delivery withheld. */
+function countLine(n, noun, data) {
+  return `${n} ${noun}${withheldNote(data)}`
+}
+
+/** The page's last line: complete, or the exact command for the next page. */
+function pageLine(data, again) {
+  if (data.hasMore && data.nextCursor) return `more: ${again} --cursor ${data.nextCursor}`
+  return 'end: this is the last page'
+}
+
+/** The command line to repeat for the next page, without its old cursor. */
+function againCommand() {
+  const out = ['redlog-cli']
+  const argv = process.argv.slice(2)
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--cursor') { i++; continue }
+    out.push(/^[\w@%+=:,./-]+$/.test(argv[i]) ? argv[i] : `'${argv[i].replace(/'/g, "'\\''")}'`)
+  }
+  return out.join(' ')
+}
+
+/** Print a page of events as lines or, with `--json`, as one JSON object. */
+function printEvents(data, flags, noun) {
+  const json = !!flags.json
+  const max = intFlag(flags['max-chars'], 'max-chars', json ? 2000 : 160, MAX_CHARS_CAP)
+  const events = data.events || []
+  if (json) {
+    console.log(JSON.stringify({
+      count: events.length, excluded: data.excluded || 0, hasMore: !!data.hasMore, nextCursor: data.nextCursor || null,
+      events: events.map((e) => clipDeep(e, max, `redlog-cli query event:${e.id} --max-chars ${MAX_CHARS_CAP}`))
+    }))
+    return
+  }
+  say(countLine(events.length, noun, data))
+  for (const e of events) say(`  ${eventLine(e, max)}`)
+  say(pageLine(data, againCommand()))
+}
+
+/** `target_id`, `since` and `before` for `GET /api/events`, from the flags. */
+function eventRangeParams(flags) {
+  const params = new URLSearchParams()
+  if (flags.target) params.set('target_id', flags.target)
+  const since = parseTimeFlag(flags.since, 'since')
+  const before = parseTimeFlag(flags.before, 'before')
+  if (since !== undefined) params.set('since', String(since))
+  if (before !== undefined) params.set('before', String(before))
+  return params
+}
+
+function pageParams(params, flags, fallback, max) {
+  params.set('limit', String(intFlag(flags.limit, 'limit', fallback, max)))
+  if (flags.cursor !== undefined) {
+    if (flags.cursor === true) fail('--cursor needs the value a previous page printed')
+    params.set('cursor', flags.cursor)
+  }
 }
 
 async function main() {
@@ -131,7 +314,12 @@ Usage:
   redlog-cli mark <title> [--notes "..."] [--target <id>]
   redlog-cli search <query> [--limit N]
   redlog-cli events [--agent_type <type>] [--limit N] [--target <id>]
-  redlog-cli loot <text>
+  redlog-cli loot scan <text>
+  redlog-cli query <query> [--limit N] [--cursor C] [--json] [--max-chars N]
+  redlog-cli target <id> [--type <agent_type>] [--since T] [--before T] [--limit N] [--cursor C] [--json]
+  redlog-cli http [--target <id>] [--method M] [--status 404|4] [--host H] [--grep text] [--since T] [--before T] [--limit N] [--cursor C] [--json]
+  redlog-cli loot [list] [--target <id>] [--since T] [--before T] [--limit N] [--cursor C] [--json]
+  redlog-cli body <sha256> [--offset N] [--bytes N]
   redlog-cli screenshot
   redlog-cli recording [status|pause|resume|toggle]
   redlog-cli replay <event_id>
@@ -143,13 +331,19 @@ Usage:
   redlog-cli chain [status|anchor|verify [--full]|anchors|export-ots <id> [--out <file>]|upgrade [<id>|--all]]
   redlog-cli export bundle [--scope-basis current|at-event]
 
+Read-only queries print one line per row, cut long values with a note on how
+to read the rest, and end with "end:" or "more: <command for the next page>".
+T is ms, an ISO time with a zone (2026-12-24T10:00Z), a date or a duration ago (2h).
+
 Credentials: ~/.redlog/api-token and ~/.redlog/api-port (no environment overrides).
 
 Examples:
   redlog-cli log terminal --data '{"subtype":"command","command":"nmap -sV target.com"}'
   redlog-cli mark "Found SQLi in /api/users" --target api.example.com
   redlog-cli search "password"
-  redlog-cli loot "root:x:0:0:root:/root:/bin/bash"
+  redlog-cli query "tool:Bash nmap" --limit 20
+  redlog-cli target 10.0.0.5 --since 2026-12-24T08:00Z --before 2026-12-24T18:00Z
+  redlog-cli loot scan "root:x:0:0:root:/root:/bin/bash"
   redlog-cli whoami
   redlog-cli chain anchor
   printf 'header = "Authorization: Bearer %s"\n' "$(redlog-cli token)" | curl -s -K - http://127.0.0.1:6660/api/events
@@ -218,7 +412,7 @@ Examples:
         for (const e of res.data.events) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           const target = e.targetId ? ` → ${e.targetId}` : ''
-          console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}${target}`)
+          say(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}${target}`)
         }
       } else {
         console.error(`Error ${res.status}:`, res.data)
@@ -237,7 +431,7 @@ Examples:
         console.log(`${res.data.count} events${withheldNote(res.data)}:`)
         for (const e of res.data.events.slice(0, 30)) {
           const time = new Date(e.timestamp).toLocaleTimeString()
-          console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
+          say(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
         }
         if (res.data.count > 30) console.log(`  ... and ${res.data.count - 30} more`)
       } else {
@@ -247,8 +441,21 @@ Examples:
     }
 
     case 'loot': {
-      const text = positional.join(' ')
-      if (!text) { console.error('Usage: redlog-cli loot <text>'); process.exit(1) }
+      // `loot` and `loot list` read the loot the project recorded. Only `loot
+      // scan <text>` scans text and records what it finds: bare text is refused,
+      // so a mistyped read (`loot list foo`) never becomes a recorded scan.
+      if (positional.length === 0 || (positional[0] === 'list' && positional.length === 1)) {
+        // Built outside this block: it also holds the scan's POST, and the
+        // agent contract test reads every parameter set here as a scan field.
+        const params = eventRangeParams(flags)
+        pageParams(params, flags, 50, 1000)
+        const res = await request('GET', `/api/events?agent_type=loot&${params}`)
+        printEvents(res.data, flags, 'loot rows')
+        break
+      }
+      if (positional[0] !== 'scan') fail(`loot takes no text here. To scan text and record what it finds: redlog-cli loot scan <text>. To list recorded loot: redlog-cli loot [list] [--target <id>]`)
+      const text = positional.slice(1).join(' ')
+      if (!text) fail('Usage: redlog-cli loot scan <text>')
       const res = await request('POST', '/api/loot/scan', { text })
       if (res.status === 200) {
         const findings = res.data.findings || []
@@ -257,7 +464,7 @@ Examples:
         } else {
           console.log(`${findings.length} loot item(s) found:`)
           for (const f of findings) {
-            console.log(`  [${f.confidence}] ${f.type}: ${f.value}`)
+            say(`  [${f.confidence}] ${f.type}: ${f.value}`)
           }
         }
       } else {
@@ -525,6 +732,100 @@ Examples:
         console.error(`Unknown chain subcommand: ${sub}. Use status|anchor|verify|anchors`)
         process.exit(1)
       }
+      break
+    }
+
+    case 'query': {
+      const query = positional.join(' ')
+      if (query.length < 2) fail('Usage: redlog-cli query <query> [--limit N] [--cursor C] [--json] [--max-chars N] (at least 2 characters)')
+      const params = new URLSearchParams()
+      params.set('q', query)
+      pageParams(params, flags, 20, 1000)
+      const res = await request('GET', `/api/events/search?${params}`)
+      printEvents(res.data, flags, 'events')
+      break
+    }
+
+    case 'target': {
+      const target = positional[0]
+      if (!target) fail('Usage: redlog-cli target <id> [--type <agent_type>] [--since T] [--before T] [--limit N] [--cursor C] [--json]')
+      const params = new URLSearchParams()
+      params.set('target_id', target)
+      if (flags.type) params.set('agent_type', flags.type)
+      const since = parseTimeFlag(flags.since, 'since')
+      const before = parseTimeFlag(flags.before, 'before')
+      if (since !== undefined) params.set('since', String(since))
+      if (before !== undefined) params.set('before', String(before))
+      pageParams(params, flags, 30, 1000)
+      const res = await request('GET', `/api/events?${params}`)
+      printEvents(res.data, flags, `events for ${target}`)
+      break
+    }
+
+    case 'http': {
+      const params = new URLSearchParams()
+      if (flags.target) params.set('target_id', flags.target)
+      if (flags.method) params.set('method', flags.method)
+      if (flags.status) params.set('status', flags.status)
+      if (flags.host) params.set('host', flags.host)
+      if (flags.grep) params.set('q', flags.grep)
+      const since = parseTimeFlag(flags.since, 'since')
+      const before = parseTimeFlag(flags.before, 'before')
+      if (since !== undefined) params.set('since', String(since))
+      if (before !== undefined) params.set('before', String(before))
+      // `--limit` bounds the HTTP rows read (a request and its response are two).
+      pageParams(params, flags, 40, 500)
+      const res = await request('GET', `/api/http/flows?${params}`)
+      const d = res.data
+      const json = !!flags.json
+      const max = intFlag(flags['max-chars'], 'max-chars', json ? 2000 : 160, MAX_CHARS_CAP)
+      // One flow is its request row and its response row; the page is in flows.
+      const flows = new Map()
+      for (const e of d.events || []) {
+        const id = (e.data && e.data.flow_id) || e.id
+        if (!flows.has(id)) flows.set(id, { flowId: id, request: null, response: null })
+        const f = flows.get(id)
+        if (e.data.subtype === 'http_request_start') f.request = e
+        else if (e.data.subtype === 'http_response') f.response = e
+      }
+      const list = [...flows.values()].map((f) => {
+        const q = f.request || f.response
+        const r = f.response
+        return {
+          flowId: f.flowId, time: q.timestamp, target: q.targetId || null,
+          method: (f.request && f.request.data.method) || '', url: q.data.url || '', status: r ? r.data.status : null,
+          contentType: r ? r.data.content_type || '' : '',
+          requestEvent: f.request ? f.request.id : null, responseEvent: r ? r.id : null,
+          requestBody: f.request ? bodyLine(f.request, 'request_body', max) : '',
+          responseBody: r ? bodyLine(r, 'response_body', max) : ''
+        }
+      })
+      if (json) {
+        console.log(JSON.stringify({ count: list.length, excluded: d.excluded || 0, hasMore: !!d.hasMore, nextCursor: d.nextCursor || null, flows: list }))
+        break
+      }
+      say(countLine(list.length, 'HTTP flows', d))
+      for (const f of list) {
+        say(`  ${utc(f.time)}  ${f.method || '-'} ${f.status ?? '(no response)'} ${clip(f.url, max)}  flow=${f.flowId}`)
+        if (f.requestBody) say(`      request:  ${f.requestBody}`)
+        if (f.responseBody) say(`      response: ${f.responseBody}`)
+      }
+      say(pageLine(d, againCommand()))
+      break
+    }
+
+    case 'body': {
+      const sha = positional[0]
+      if (!sha || !/^[a-f0-9]{64}$/.test(sha)) fail('Usage: redlog-cli body <sha256> [--offset N] [--bytes N] (64 lowercase hex characters)')
+      const offset = intFlag(flags.offset, 'offset', 0, Number.MAX_SAFE_INTEGER, 0)
+      const size = intFlag(flags.bytes, 'bytes', 4000, MAX_CHARS_CAP)
+      const res = await request('GET', `/api/http-body/${sha}`)
+      const text = typeof res.data.data === 'string' ? res.data.data : ''
+      const end = Math.min(text.length, offset + size)
+      console.log(`body ${sha}: characters ${offset}..${end} of ${text.length}${res.data.redacted ? ' (masked by the delivery policy)' : ''}`)
+      // The one output that keeps its line breaks: a body is read as lines.
+      if (offset < text.length) console.log(visible(text.slice(offset, end), true))
+      console.log(end < text.length ? `more: redlog-cli body ${sha} --offset ${end} --bytes ${size}` : 'end: this is the last part')
       break
     }
 

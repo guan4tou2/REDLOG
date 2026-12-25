@@ -51,7 +51,7 @@ export interface ExportSnapshot {
   takenAt: number
 }
 
-export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
+export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline' | 'markdown'
 export interface ManualStep {
   /** RedLog's own steps: translated as `settings.hookStep.<id>`. */
   id?: string
@@ -148,6 +148,29 @@ export interface ResolvedExportPlan extends ExportPlanScopeFile {
   questions: Array<{ key: string; count: number; sessions: number; hint: string | null; rulePattern?: string; conflict?: { ruleLabel: string; scopeEntries: string[] } }>
 }
 export type ExportPlanResponse = { ok: true; plan: ResolvedExportPlan } | { ok: false; error: string }
+/** Spec 080: one AI transcript session in an export's preview. `content` is
+ *  the masked prefix, exactly the bytes the bundle would carry. */
+export interface RawTranscriptPreviewSession {
+  path: string
+  sessionId: string | null
+  agentKind: string | null
+  status: 'available' | 'withheld-rows' | 'changed' | 'missing' | 'not-text'
+  withheldRows: number
+  sourceBytes: number
+  bytes?: number
+  sha256?: string
+  lines?: number
+  changedLines?: number
+  replacements?: Record<string, number>
+  content?: string
+}
+export type RawTranscriptPreview =
+  | { ok: true; policyVersion: string; sessions: RawTranscriptPreviewSession[] }
+  | { ok: false; error: string }
+export type RawTranscriptApprovalResult =
+  | { ok: true; approvalId: string; exportId: string; files: Array<{ path: string; sha256: string }> }
+  | { ok: false; error: string }
+
 export type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifactPath: string; counts: ResolvedExportPlan['counts']; warnings: string[]; delivery: import('../core/export-delivery').ExportDelivery } | { ok: false; error: string; check?: string; planId?: string; fingerprint?: string }
 
 
@@ -312,6 +335,11 @@ export interface RedLogAPI {
     /** Add or remove them; machine-wide, not per project. */
     setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   }
+  /** C2.1: what this machine has that RedLog can record. Read-only; runs only
+   *  when asked. A result says "detected" or "set up", never "verified". */
+  environment: {
+    scan: () => Promise<import('../core/environment-scan').EnvironmentScan>
+  }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>
     save: (cfg: { excludedPaths?: string[] }) => Promise<boolean>
@@ -397,6 +425,10 @@ export interface RedLogAPI {
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
+    /** The evidence basket: pinned ids, local and off the chain (UI v2 spec section 13.1). */
+    pins: () => Promise<PinsState>
+    /** Refused with `project-read-only` in an archived project or a bundle's view. */
+    setPinned: (ids: string[], pinned: boolean) => Promise<PinChange>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
   }
   delivery: {
@@ -500,6 +532,15 @@ export interface RedLogAPI {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
     executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
+    /** Spec 080: the AI transcript sessions a whole-project bundle plan could
+     *  carry, each masked as the export would write it. */
+    rawTranscriptPreview: (planId: string) => Promise<RawTranscriptPreview>
+    /** Spec 080: ask main to confirm these sessions in its own dialog. The
+     *  approval is written only if the operator presses the include button
+     *  there; `canceled` when they do not. */
+    approveRawTranscripts: (input: { planId: string; files: Array<{ path: string; sha256: string }>; locale: 'en' | 'zh-TW' }) => Promise<RawTranscriptApprovalResult>
+    /** Forget the approval held for a plan; the export then carries none. */
+    withdrawRawTranscripts: (planId: string) => Promise<boolean>
     /** The project's default exports folder, or null with no project open. */
     recentExport: () => Promise<{ ok: true; delivery: import('../core/export-delivery').ExportDelivery | null } | { ok: false; error: string }>
     exportDestination: () => Promise<string | null>
@@ -741,6 +782,14 @@ export interface CaptureSourceInfo {
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../core/capture-health').CapturePrerequisite>
 }
+
+export type PinsState =
+  | { ok: true; ids: string[]; readOnly: boolean }
+  | { ok: false; error: 'no-project' }
+
+export type PinChange =
+  | { ok: true; ids: string[] }
+  | { ok: false; error: 'no-project' | 'project-read-only' | 'invalid-request' | 'pin-limit' }
 
 export interface EventNote {
   note: string

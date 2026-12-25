@@ -53,6 +53,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
 | `delivery_replacements` | 操作者的手動替代值，每個出口在現行規則之前套用；由已退役的 `sanitize` 留下的表在開啟專案時複製過來（規格 077 T055）。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `event_notes` | 可編輯的私有註記，不能與原始 Event 混為同一證據承諾 |
+| `event_pins` | 證據籃的釘選，本機私有、不在鏈上；匯出只透過 `picked` 子集取用，仍經 `deliver()` 判定；唯讀專案不能修改 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 
 ### Migration strategy
@@ -112,7 +113,7 @@ main 內的 producer ─────────────────┘
 - Activity 與 tunnel 區間的彙總。
 - 30 天到期的 logged 列清理，以及 REINDEX。
 
-**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。
+**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。preload 的 [live-batch.ts](../src/preload/live-batch.ts) 讓所有 `events.onNewBatch` 訂閱共用一個監聽：安靜後的第一批立即送出，之後 250 ms 內到的合併為一批。
 
 判斷一項工作屬於哪一段：不做就會失去證據或讓秘密落地的，屬於熱路徑；可以事後從原件重算的，屬於冷路徑。
 

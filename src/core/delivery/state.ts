@@ -36,7 +36,7 @@ import { activityClassification, isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
 import { isScopeClearedRecord } from '../scope-observation-standing'
 import { tunnelsInCommand } from '../tunnel-command'
-import { candidateRows, compileSelector, indexRows, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { candidateRows, compileSelector, indexRows, isContentFreeGapRow, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 import type { RuleDecision } from './rules'
 
@@ -389,6 +389,9 @@ export function deliveryOf(row: DeliveryRow, context: DeliveryContext): Delivery
   // of them. Here and not in ownState, which is also asked about a derived
   // row's source: a row derived from a key change gets no pass from it.
   if (isSigningKeyChange(row)) return { state: 'deliver', reason: 'in-scope' }
+  // #4: a content-free capture gap tells the recipient "not recording here";
+  // no scope, mark or clearing takes it out.
+  if (isContentFreeGapRow(row)) return { state: 'deliver', reason: 'in-scope' }
   if (isAmendment(row)) return amendmentState(row, context)
   if (!isDerived(row)) return ownState(row, !isScopeCleared(row), context)
 
