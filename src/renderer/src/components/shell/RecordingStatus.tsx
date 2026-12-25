@@ -166,6 +166,9 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
         aria-haspopup="dialog"
         onClick={() => { setIpOpen(false); setOpen((v) => !v) }}
         title={compact ? label : undefined}
+        // Compact, the words live in the name only: visually hidden text still
+        // has a box, and in a full row it lands under the OS window buttons.
+        aria-label={compact ? [label, issueCount > 0 ? t('shell.issuesLabel', { count: issueCount }) : null, ready !== null ? t('shell.coreReadyLabel', { ready, total: 3 }) : null].filter(Boolean).join(', ') : undefined}
         className={`inline-flex h-7 items-center gap-1.5 rounded border border-redlog-border px-2 text-xs text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}
       >
         {/* Still, not pulsing: the state is the word beside it. */}
@@ -173,11 +176,11 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
         {/* With conditions open, their count is the first word (spec §8.2:
             "需要注意 2"); the recording word stays for assistive technology.
             Paused, the resume button beside this says the state. */}
-        <span className={compact || issueCount > 0 || paused ? 'sr-only' : undefined}>{label}</span>
+        {!compact && <span className={issueCount > 0 || paused ? 'sr-only' : undefined}>{label}</span>}
         {issueCount > 0 && (
           <span data-testid="recording-status-issues" className="tabular-nums text-redlog-warn"
             title={compact ? t('shell.issuesLabel', { count: issueCount }) : undefined}>
-            {compact ? <><span aria-hidden>{issueCount}</span><span className="sr-only">{t('shell.issuesLabel', { count: issueCount })}</span></> : issueText}
+            {compact ? issueCount : issueText}
           </span>
         )}
         {ready !== null && (

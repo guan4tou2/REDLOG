@@ -68,7 +68,9 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
       {/* A pause is on the strip the eye returns to: a 2px warn line along
           its top edge, beside the word on the recording status. */}
       {recording === false && <span aria-hidden="true" data-testid="titlebar-paused-line" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-redlog-warn" />}
-      <div className="flex min-w-0 shrink items-center gap-2 pl-caption">
+      {/* The project name keeps its width until the last step: a crowded row
+          moves the views out first rather than cut the name to a stub. */}
+      <div className={`flex ${tiny ? 'min-w-0 shrink' : 'shrink-0'} items-center gap-2 pl-caption`}>
         {/* The mark gives its room to the project name when the row is tight. */}
         {!tight && <Wordmark className="text-xs" dotOnly />}
         <ControlBoundary name={t('app.closeProject')}>
