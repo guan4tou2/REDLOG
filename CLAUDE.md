@@ -14,6 +14,9 @@ move the primary checkout, so its files, this one included, can be far behind.
 What is true now is in `docs/CURRENT-STATUS.md`, what comes next is in
 `docs/WORK-PLAN.md`, and every other document is found from `docs/README.md`.
 
+Before changing a module listed in `docs/postmortems/README.md`, read its
+postmortem: each one names the guard that now catches that regression.
+
 ## Before you push
 
 ```bash
