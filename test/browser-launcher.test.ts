@@ -98,6 +98,8 @@ describe('the capture browser does not record Chrome talking to Google', () => {
     const features = args.find((a) => a.startsWith('--disable-features='))!
     // www.google.com preconnect and the omnibox AI Mode eligibility fetch (/async/folae)
     for (const f of ['PreconnectToSearch', 'AimEnabled', 'AimServerEligibilityEnabled']) expect(features).toContain(f)
+    // #38: autofill's server lookup for every form a page shows
+    expect(features).toContain('AutofillServerCommunication')
     // ListAccounts and GCM check-in go to a reserved host the proxy never sees…
     expect(args).toContain('--gaia-url=https://gaia.redlog-offline.invalid')
     expect(args).toContain('--gcm-checkin-url=https://gcm.redlog-offline.invalid/checkin')
