@@ -81,6 +81,10 @@ export type JudgingData = {
   /** A screenshot's trigger: one outside the allowlist is withheld unless
    *  picked (state.ts `isAutomaticScreenshot`). */
   trigger?: unknown
+  /** A screenshot's file: a name the agent wrote for an automatic trigger
+   *  makes the row automatic whatever its trigger says (state.ts). */
+  filename?: unknown
+  filePath?: unknown
 }
 
 /** A stored row, as much of it as the judging code reads. */
@@ -122,7 +126,9 @@ const KEYS: Record<keyof JudgingData, true> = {
   reason: true,
   endorsement: true,
   gap_contract: true,
-  trigger: true
+  trigger: true,
+  filename: true,
+  filePath: true
 }
 
 /** Spec 073 FR-039: the five fields of a signing-key change are carried only

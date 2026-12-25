@@ -17,10 +17,9 @@ import { pruneCast } from './cast-index'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { matchPattern } from './scope-evaluator'
 import { planEviction, type BodyEntry } from './body-eviction'
-import { isAutomaticShotFile } from './export-attachments'
 import { rowToEvent, type RedLogEvent } from './db/event-types'
 import { readDeliveryMarks } from './delivery/marks'
-import { isAutomaticScreenshot, resolveMarks } from './delivery/state'
+import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
 import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
 import type { RedLogConfig } from './config'
 
@@ -466,9 +465,10 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
 /** The files of the automatic screenshots the operator picked: a `deliver`
  *  mark naming the row by id, read and resolved by the delivery code itself
  *  (`readDeliveryMarks`, `resolveMarks`, `pickedOne`), so retention and export
- *  cannot disagree about which frames were picked. A read that fails counts
- *  nothing as picked; the frames then go first, as unpicked ones do. */
-function pickedAutomaticFiles(): Set<string> {
+ *  cannot disagree about which frames were picked. `null` when the read
+ *  fails: the caller then does not sweep, rather than evict picked frames as
+ *  if nothing were picked (security review of 655eecd9, Low 5). */
+function pickedAutomaticFiles(): Set<string> | null {
   const picked = new Set<string>()
   try {
     const rows = screenshotRows(getDB()).filter(isAutomaticScreenshot)
@@ -478,7 +478,7 @@ function pickedAutomaticFiles(): Set<string> {
       if (!isAutomaticScreenshot(row) || marks.effectOn(row) !== 'deliver' || marks.pickedOne?.(row) !== true) continue
       for (const file of shotFilesOf(row)) picked.add(file)
     }
-  } catch (e) { noteDbError('artifact-evict-picked', e) }
+  } catch (e) { noteDbError('artifact-evict-picked', e); return null }
   return picked
 }
 
@@ -510,6 +510,7 @@ export function sweepArtifactStore(
 
   const pinned = pinnedArtifactFiles(kind, config.scope?.targets ?? [])
   const picked = kind === 'screenshot' && names.some(isAutomaticShotFile) ? pickedAutomaticFiles() : new Set<string>()
+  if (picked === null) return none
   const entries: BodyEntry[] = []
   for (const [file, s] of stat) {
     // An unpicked automatic screenshot (periodic, or before 2026-11-18 on

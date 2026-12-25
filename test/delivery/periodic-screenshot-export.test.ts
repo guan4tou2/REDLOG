@@ -139,7 +139,7 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: false, ruleLocked: false, automatic: true })
     expect(call('delivery:isExcluded', other)).toBe(true)
     const marks = queryEvents({ agentType: 'system', limit: 100 }).filter((e) => e.data.subtype === 'delivery_mark')
-    expect(marks.map((m) => [m.data.decision, (m.data.selector as { ids: string[] }).ids])).toEqual([['deliver', [one]]])
+    expect(marks.map((m) => [m.data.decision, m.data.reason, (m.data.selector as { ids: string[] }).ids])).toEqual([['deliver', 'pick', [one]]])
     expect((await resolve('json')).counts.automaticScreenshots).toBe(1)
     let out = await exported('bundle')
     expect(out.files.some((f) => f.endsWith('2026-12-25T10-08-00-000Z_periodic.jpg'))).toBe(true)
@@ -209,6 +209,19 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-old') })
     const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
     expect(names).toEqual([])
+  })
+
+  // Security review of 655eecd9 (M1): a question-group answer written before
+  // #319, over a periodic frame and another row, does not deliver the frame.
+  it('an old group answer over a periodic frame and another row leaves the frame out', async () => {
+    const frame = shot('periodic', '2026-12-25T11-00-00-000Z_periodic.jpg')
+    const other = shot('manual', '2026-12-25T11-01-00-000Z_manual.jpg')
+    const { writeAnswerMarks } = await import('../../src/core/delivery/marks')
+    expect(writeAnswerMarks([frame, other], 'deliver', { engagementId: 'eng-1', operatorId: 'op-1' })).toBe(1)
+    expect((await resolve('json')).counts.automaticScreenshots).toBe(1)
+    const out = await exported('bundle')
+    expect(out.files.some((f) => f.endsWith('_periodic.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T11-01-00-000Z_manual.jpg'))).toBe(true)
   })
 
   it('a screenshot someone asked for is not reported as periodic', () => {

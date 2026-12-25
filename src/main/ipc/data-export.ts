@@ -177,7 +177,7 @@ export function registerDataExportIpc(
       const picked = before.automatic && !excluded
       writeDeliveryMark({
         decision: picked ? 'deliver' : excluded && !before.automatic ? 'withhold' : 'clear',
-        reason: picked ? 'answer' : 'operator-excluded',
+        reason: picked ? 'pick' : 'operator-excluded',
         selector: { t: 'ids', ids: [eventId] }
       }, { engagementId, operatorId })
       return exclusionStatus(eventId).excluded

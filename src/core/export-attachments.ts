@@ -17,7 +17,7 @@ import path from 'path'
 import crypto from 'crypto'
 import type { RedLogEvent } from './db/event-types'
 import type { ScopeForSanitize } from './scope-sanitize'
-import { DELIBERATE_SCREENSHOT_TRIGGERS, type DeliveryRow } from './delivery/state'
+import { isAutomaticShotFile, type DeliveryRow } from './delivery/state'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import { isPersonalDomain } from './scope-evaluator'
@@ -124,18 +124,6 @@ export function exportAttachmentDigest(projectDir: string, attachments: readonly
 
 const ID_RE = /^(screenshots|casts|http-bodies|artifacts)\/[^/\\]+$/
 
-/** A file the screenshot agent wrote for a trigger outside
- *  `DELIBERATE_SCREENSHOT_TRIGGERS` (it names every file `<ts>_<trigger>.jpg`
- *  or `<ts>_<trigger>-<n>.jpg`, `<ts>` an ISO time with `:` and `.` as `-`). Owner ruling 2026-12-25 §3 and on #319: such
- *  a file leaves only with a delivered row that names it, never as an
- *  unattributed file — one written after the export's snapshot, or left by a
- *  crash between the write and the row, has no row that delivers it. A name
- *  of that shape with an unknown trigger is excluded too; a name of another
- *  shape is not the agent's and is judged as before. */
-export function isAutomaticShotFile(name: string): boolean {
-  const m = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_([a-z]+)(-\d+)?\.jpg$/.exec(name)
-  return m !== null && !DELIBERATE_SCREENSHOT_TRIGGERS.includes(m[1])
-}
 
 /** Whether `id` names an attachment path a request may exclude. */
 export function isAttachmentId(id: unknown): id is string {

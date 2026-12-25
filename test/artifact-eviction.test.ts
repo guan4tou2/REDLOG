@@ -256,7 +256,8 @@ describeDB('artifact store size-pressure eviction', () => {
   })
 
   // Lead decision on #319: a periodic frame the operator picked (a deliver
-  // mark naming its id) is deliverable evidence, ordered like a manual shot.
+  // mark with reason pick naming its id, as delivery:setExcluded writes) is
+  // deliverable evidence, ordered like a manual shot.
   it('keeps a picked periodic frame while unpicked ones are evicted', async () => {
     const { writeDeliveryMark } = await import('../src/core/delivery/marks')
     const MIN = 60_000
@@ -270,7 +271,7 @@ describeDB('artifact store size-pressure eviction', () => {
     periodicShot('2026-12-25T10-13-00-000Z_periodic.jpg', 80 * MIN)
     periodicShot('2026-12-25T10-14-00-000Z_periodic.jpg', 70 * MIN)
     periodicShot('2026-12-25T10-15-00-000Z_periodic.jpg', 60 * MIN)
-    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: [pickedId] } }, OPTS)
+    writeDeliveryMark({ decision: 'deliver', reason: 'pick', selector: { t: 'ids', ids: [pickedId] } }, OPTS)
     periodicShot('2026-12-25T10-16-00-000Z_periodic.jpg', 2 * MIN)
     periodicShot('2026-12-25T10-18-00-000Z_periodic.jpg', 1 * MIN)
     const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 5000 } } }, OPTS)

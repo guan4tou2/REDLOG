@@ -26,7 +26,9 @@ const shot = (id: string, trigger: string, targetId: string | null = null): Deli
   data: { trigger, filename: `${id}.jpg`, sha256: 'a'.repeat(64), _ingest: { producer: 'in-process', target_via: targetId ? 'operator-selected' : 'none' } }
 } as DeliveryRow & DeliverableRow)
 
-const pick = (order: number, id: string): ParsedMark => parseMark({ v: 1, decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: [id] } }, order)
+/** The pick `delivery:setExcluded` writes: a deliver mark with reason `pick`
+ *  naming one id. */
+const pick = (order: number, id: string): ParsedMark => parseMark({ v: 1, decision: 'deliver', reason: 'pick', selector: { t: 'ids', ids: [id] } }, order)
 const clear = (order: number, id: string): ParsedMark => parseMark({ v: 1, decision: 'clear', reason: 'operator-excluded', selector: { t: 'ids', ids: [id] } }, order)
 
 const context = (rows: DeliveryRow[], marks: ParsedMark[] = [], extra: Partial<DeliveryContext> = {}): DeliveryContext => ({
@@ -168,6 +170,53 @@ describe('a trigger outside the allowlist is excluded by default', () => {
     const r = shot('u1', 'manual', IN)
     ;(r.data as Record<string, unknown>).trigger = 7
     expect(deliveryOf(r, context([r])).state).toBe('withhold')
+  })
+})
+
+// Security review of 655eecd9 (M1): before #319 an automatic frame could be
+// `ask`, so a question-group answer may name it. Such an answer is not a pick
+// after the upgrade: only the mark `delivery:setExcluded` writes counts.
+describe('an answer written before #319 is not a pick', () => {
+  const answer = (order: number, ids: string[], extra: Record<string, unknown> = {}): ParsedMark =>
+    parseMark({ v: 1, decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids, ...extra } }, order)
+
+  it('a group answer over the frame and another row does not deliver the frame', () => {
+    const p = shot('p1', 'periodic', IN)
+    const other = shot('m1', 'manual')
+    const ctx = context([p, other], [answer(1, ['p1', 'm1'])])
+    expect(deliveryOf(p, ctx)).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
+    expect(deliveryOf(other, ctx)).toEqual({ state: 'deliver', reason: 'answer' })
+  })
+
+  it('a group answer over the frame alone does not deliver it either', () => {
+    const p = shot('p1', 'command', IN)
+    expect(deliveryOf(p, context([p], [answer(1, ['p1'])])).state).toBe('withhold')
+  })
+
+  it('a pick-shaped mark over two ids, or in a batch, is not a pick', () => {
+    const p = shot('p1', 'periodic', IN)
+    const q = shot('p2', 'periodic', IN)
+    const two = parseMark({ v: 1, decision: 'deliver', reason: 'pick', selector: { t: 'ids', ids: ['p1', 'p2'] } }, 1)
+    expect(deliveryOf(p, context([p, q], [two])).state).toBe('withhold')
+    const batched = parseMark({ v: 1, decision: 'deliver', reason: 'pick', selector: { t: 'ids', ids: ['p1'], batch: 'b-1' } }, 1)
+    expect(deliveryOf(p, context([p], [batched])).state).toBe('withhold')
+  })
+})
+
+// Security review of 655eecd9 (Low 4): a row that says `manual` but names a
+// file the agent wrote for an automatic trigger is judged by the file's name,
+// so a forged row cannot deliver a crash-orphan periodic frame.
+describe('a row naming an automatic file is automatic whatever its trigger says', () => {
+  it('a manual row over a periodic-named file is withheld', () => {
+    const r = { ...shot('f1', 'manual', IN) }
+    r.data = { ...r.data, filename: '2026-12-25T10-00-00-000Z_periodic.jpg', filePath: '/p/screenshots/2026-12-25T10-00-00-000Z_periodic.jpg' }
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
+  })
+
+  it('a manual row over a manual-named file is delivered', () => {
+    const r = { ...shot('f1', 'manual', IN) }
+    r.data = { ...r.data, filename: '2026-12-25T10-00-00-000Z_manual.jpg' }
+    expect(deliveryOf(r, context([r])).state).toBe('deliver')
   })
 })
 

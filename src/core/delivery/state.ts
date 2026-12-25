@@ -75,10 +75,12 @@ export interface MarkSummary {
 
 export interface MarkResolution {
   effectOn(row: DeliveryRow): MarkEffect
-  /** The mark in effect on this row is a `deliver` mark that names it by id:
-   *  the operator picked this one row (owner ruling 2026-12-25 §3). A
-   *  `producer`, `terminal`, `host` or time selector covers rows nobody looked
-   *  at one by one, so it does not count. Absent reads as false. */
+  /** The mark in effect on this row is the pick `delivery:setExcluded` writes:
+   *  a `deliver` mark with reason `pick` naming this one row by id, in no
+   *  batch (owner ruling 2026-12-25 §3). A mark over a producer, terminal,
+   *  host, time range or several ids covers rows nobody looked at one by one,
+   *  and an `answer` is a question group's, so neither counts. Absent reads as
+   *  false. */
   pickedOne?(row: DeliveryRow): boolean
   summary: MarkSummary
 }
@@ -245,7 +247,12 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
     } else {
       // `deliver` applies to the rows it covers, and does not spread.
       for (const row of list) effectById.set(row.id, covers.get(row.id) === 'covers' ? 'deliver' : 'none')
-      if (mark.mark.selector?.t === 'ids') {
+      // A pick is the one shape `delivery:setExcluded` writes: reason `pick`,
+      // one id, no batch. A question-group answer written before #319, when
+      // an automatic frame could be asked about, has reason `answer` and is
+      // not one, whatever it covers (security review of 655eecd9, M1).
+      const sel = mark.mark.selector
+      if (mark.mark.reason === 'pick' && sel?.t === 'ids' && sel.ids.length === 1 && sel.batch === undefined) {
         for (const row of list) if (covers.get(row.id) === 'covers') pickedIds.add(row.id)
       }
     }
@@ -355,13 +362,34 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
  *    request, not the operator's) */
 export const DELIBERATE_SCREENSHOT_TRIGGERS: readonly string[] = ['manual', 'paste', 'api']
 
-/** A screenshot nobody asked for: a trigger outside
+/** A file the screenshot agent wrote for a trigger outside
+ *  `DELIBERATE_SCREENSHOT_TRIGGERS` (it names every file `<ts>_<trigger>.jpg`
+ *  or `<ts>_<trigger>-<n>.jpg`, `<ts>` an ISO time with `:` and `.` as `-`).
+ *  Owner ruling 2026-12-25 §3 and on #319: such a file leaves only with a
+ *  delivered row that names it, never as an unattributed file — one written
+ *  after the export's snapshot, or left by a crash between the write and the
+ *  row, has no row that delivers it. A name of that shape with an unknown
+ *  trigger is excluded too; a name of another shape is not the agent's and is
+ *  judged as before. */
+export function isAutomaticShotFile(name: string): boolean {
+  const m = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_([a-z]+)(-\d+)?\.jpg$/.exec(name)
+  return m !== null && !DELIBERATE_SCREENSHOT_TRIGGERS.includes(m[1])
+}
+
+/** A screenshot nobody asked for: a file name `isAutomaticShotFile` knows, or
+ *  a trigger outside
  *  `DELIBERATE_SCREENSHOT_TRIGGERS`, anything that is not a string included.
  *  A row with no trigger at all is judged as before: every revision of the
  *  app's writer stores one (from 158600f0 on), so such a row was posted by an
  *  outside tool to `POST /api/events`, the same act as `api`. */
 export function isAutomaticScreenshot(row: DeliveryRow): boolean {
   if (kindOf(row)?.export.attachment !== 'screenshot') return false
+  // The file's name is the agent's and outweighs the row's own trigger, so a
+  // row that says `manual` over a periodic file cannot deliver it (security
+  // review of 655eecd9, Low 4).
+  for (const v of [row.data.filename, row.data.filePath]) {
+    if (typeof v === 'string' && isAutomaticShotFile(v.split(/[\\/]/).pop() ?? '')) return true
+  }
   if (row.data.trigger === undefined || row.data.trigger === null) return false
   return !(typeof row.data.trigger === 'string' && DELIBERATE_SCREENSHOT_TRIGGERS.includes(row.data.trigger))
 }
