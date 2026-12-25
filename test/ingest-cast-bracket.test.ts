@@ -172,6 +172,30 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
       disjoint([a, b])
     })
 
+    it('an end whose start never arrived does not take another command\'s start', () => {
+      const t = Date.now() - 100
+      write(t - 50, 20)
+      send('command_start', t - 40, { command_id: 'Y', command: 'cmd Y' })
+      write(t - 30, 7)             // Y's output
+      const x = send('command_end', t - 20, { command_id: 'X', command: 'cmd X', exit_code: 0 }).event?.data.io as Range & { unbracketed?: boolean }
+      expect(x).toMatchObject({ unbracketed: true })
+      expect(x.off).toBeUndefined()
+      const y = send('command_end', t - 10, { command_id: 'Y', command: 'cmd Y', exit_code: 0 }).event?.data.io as Range
+      expect(y).toMatchObject({ off: 120, len: 7 })
+    })
+
+    it('an end whose start was evicted stays unbracketed', () => {
+      const t = Date.now() - 1_000
+      write(t - 500, 20)
+      send('command_start', t - 400, { command_id: 'OLD', command: 'cmd OLD' })
+      for (let k = 0; k < 32; k++) send('command_start', t - 300 + k, { command_id: `F${k}`, command: `cmd F${k}` })
+      write(t - 100, 9)
+      const old = send('command_end', t - 50, { command_id: 'OLD', command: 'cmd OLD', exit_code: 0 }).event?.data.io as Range & { unbracketed?: boolean }
+      expect(old).toMatchObject({ unbracketed: true })
+      const last = send('command_end', t - 40, { command_id: 'F31', command: 'cmd F31', exit_code: 0 }).event?.data.io as Range
+      expect(last.off).toBe(120)
+    })
+
     it('a forged old source_timestamp cannot reach back into an earlier command', () => {
       const t = Date.now() - 100
       write(t - 50, 20)
