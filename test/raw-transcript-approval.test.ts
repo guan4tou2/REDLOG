@@ -489,9 +489,10 @@ const vectors: Vector[] = [
   // Re-review of #271: JSON.parse and Python's json both keep the last of two
   // equal keys, but the TS check read the text and the Python check the
   // parsed value. Both now refuse a key written twice.
-  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /approval row has a key written twice: approvalVersion/,
+  // Since every row is held to it (#315 B1), the row-level rule names it first.
+  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /malformed events\.jsonl at line \d+: a key is written twice: approvalVersion/,
     build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":2,"approvalVersion":1,')) },
-  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /RAW TRANSCRIPT APPROVAL MALFORMED/,
+  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /a key is written twice: approvalVersion|RAW TRANSCRIPT APPROVAL MALFORMED/,
     build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":1.0,"approvalVersion":1,')) },
   { name: 'manifest with a second rawAgentTranscripts block', expect: 'failed', problem: /manifest has a key written twice: rawAgentTranscripts/, build: () => {
     const d = copy(S.bundle)

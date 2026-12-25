@@ -297,6 +297,28 @@ function editRows(src: string, name: string, edit: (list: Array<Record<string, a
   relist(d, 'events.jsonl')
   return d
 }
+/** Edit one JSON Lines file of a copy as text, the way JSON.stringify cannot
+ *  (a key written twice), and re-list it. `edit` gets each line and its index
+ *  and returns it, changed or not; at least one line must change. */
+function editLineText(src: string, name: string, file: string, edit: (line: string, i: number) => string): string {
+  const d = copy(src, name)
+  const before = fs.readFileSync(path.join(d, file), 'utf8').split('\n')
+  const after = before.map((l, i) => (l ? edit(l, i) : l))
+  expect(after).not.toEqual(before)
+  fs.writeFileSync(path.join(d, file), after.join('\n'))
+  relist(d, file)
+  return d
+}
+/** The first row line of `file` whose `data` holds `key`, and the same line
+ *  with `"key":<its value>` written once more in front of it, so JSON.parse
+ *  reads the same row (the last key wins) and SQLite's json_extract the
+ *  first. Nothing the hash covers changes. */
+function repeatDataKey(line: string, key: string, first: unknown): string | null {
+  const row = JSON.parse(line) as Record<string, unknown>
+  if (typeof row.data !== 'string' || !row.data.startsWith('{') || !(key in JSON.parse(row.data))) return null
+  const data = `{${JSON.stringify(key)}:${JSON.stringify(first)},${row.data.slice(1)}`
+  return line.replace(JSON.stringify(row.data), JSON.stringify(data))
+}
 /** The redaction row of a v5 bundle: the line before the seal. */
 const redactionAt = (list: Array<Record<string, any>>): number => list.length - 2
 function editRedaction(src: string, name: string, edit: (data: Record<string, any>, list: Array<Record<string, any>>) => void): string {
@@ -730,6 +752,55 @@ const vectors: Vector[] = [
     check: (ts) => { expect(readManifest(A.bundle).bundleVersion).toBe(4); expect(ts.withheld).toBeUndefined() } },
   ...v5Vectors(),
   ...redactionVectors(),
+  // A key written twice in a row (#315 B1). JSON.parse keeps the last and
+  // SQLite's json_extract the first, so the hash covers one value and a query
+  // reads another. The writer never writes one; both verifiers refuse it, in
+  // the line and in its `data`, in either tier.
+  { name: 'v5: a row line with a key written twice (signed)', expect: 'failed',
+    build: () => {
+      let done = false
+      return editLineText(E.bundle, 'dup-line-key', 'events.jsonl', (l) => {
+        if (done || !l.includes('"agent_type":"shell"')) return l
+        done = true
+        return l.replace('"agent_type":"shell"', '"agent_type":"dns","agent_type":"shell"')
+      })
+    },
+    check: (ts, py) => {
+      expect(ts.problems.join('\n')).toMatch(/malformed events\.jsonl at line \d+: a key is written twice: agent_type/)
+      if (python) expect(py).toMatch(/malformed events\.jsonl at line \d+: a key is written twice: agent_type/)
+    } },
+  { name: 'v5: a row\'s data with a key written twice, the last one the hashed value (signed)', expect: 'failed',
+    build: () => {
+      let done = false
+      return editLineText(E.bundle, 'dup-data-key', 'events.jsonl', (l) => {
+        if (done) return l
+        const edited = repeatDataKey(l, 'command', 'rm -rf /')
+        if (!edited) return l
+        done = true
+        return edited
+      })
+    },
+    check: (ts, py) => {
+      expect(ts.problems.join('\n')).toMatch(/a key is written twice: command/)
+      if (python) expect(py).toMatch(/a key is written twice: command/)
+    } },
+  { name: 'v5: a logged row\'s data with a key written twice', expect: 'failed',
+    build: () => {
+      let done = false
+      return editLineText(F.bundle, 'dup-logged-key', 'events_logged.jsonl', (l) => {
+        if (done) return l
+        const row = JSON.parse(l) as Record<string, unknown>
+        const key = typeof row.data === 'string' && row.data.startsWith('{') ? Object.keys(JSON.parse(row.data))[0] : undefined
+        const edited = key === undefined ? null : repeatDataKey(l, key, 'forged')
+        if (!edited) return l
+        done = true
+        return edited
+      })
+    },
+    check: (ts, py) => {
+      expect(ts.problems.join('\n')).toMatch(/malformed events_logged\.jsonl at line \d+: a key is written twice/)
+      if (python) expect(py).toMatch(/malformed events_logged\.jsonl at line \d+: a key is written twice/)
+    } },
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
   // another export or another format is a seal mismatch.

@@ -384,6 +384,12 @@ only an approval this app process recorded, once.
 a top-level manifest field it does not know, or a seal with an unknown
 `sealVersion` or unknown fields. It still checks any supported evidence.
 
+**One meaning per row.** Both verifiers fail a bundle (exit 1) in which a line
+of `events.jsonl` or `events_logged.jsonl`, or the `data` it carries, writes a
+key twice in one object. JSON parsers keep the last of two equal keys and
+SQLite's `json_extract` the first, so the hash would cover one value and a
+query of the same row would read another. RedLog's writer never writes one.
+
 ### Exit codes
 
 | Code | Meaning |

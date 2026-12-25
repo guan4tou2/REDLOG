@@ -1156,6 +1156,14 @@ def _iter_lines(path: Path, malformed, unreadable):
                     row = _json_loads(line)
                     if not isinstance(row, dict):
                         raise ValueError("expected an object")
+                    # json keeps the last of two equal keys and SQLite's
+                    # json_extract the first; the writer never writes one.
+                    # Same rule as parseLine in src/core/bundle-verify.ts.
+                    twice = duplicate_json_keys(line)
+                    if not twice and isinstance(row.get("data"), str):
+                        twice = duplicate_json_keys(row["data"])
+                    if twice:
+                        raise ValueError(f"a key is written twice: {twice[0]}")
                 except (ValueError, RecursionError) as exc:
                     malformed(f"malformed {path.name} at line {lineno}: {exc}")
                     row = None
