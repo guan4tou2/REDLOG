@@ -451,6 +451,18 @@ function _RedLogSendEvent {
     # Built-in panes survive at the picker; that interval must not be spooled.
     if ($env:REDLOG_TERMINAL -eq '1' -and -not (Test-Path (Join-Path $script:_RedLogDir 'active-identity.json'))) { return }
     $body = _RedLogBuildPayload -Subtype $Subtype -Command $Command -Extra $Extra
+    # The prompt only writes (#25): the sender, in a runspace of this shell,
+    # does the rest. Without one, it is done here, as before.
+    if (_RedLogOutboxPut $body) { return }
+    _RedLogDeliver -Body $body
+}
+
+# Delivers one event, or keeps it in the spool, or says why not: what every
+# event went through on the prompt before #25, and what the outbox sender runs
+# for each event now. Its outcome is in `_RedLogUnsaved` / `_RedLogToldReason`.
+function _RedLogDeliver {
+    param([string]$Body)
+    $body = $Body
 
     if (-not (_RedLogIsRunning)) {
         # No port/token → RedLog is closed. Spool for later drain.
@@ -499,6 +511,199 @@ function _RedLogSendEvent {
         _RedLogNoteUndelivered $(if ($answered) { 'no-project' } else { 'unreachable' })
         _RedLogSpoolPayload -Json $body
     }
+}
+
+# --- The outbox (#25, ARCHITECTURE §4, hot path and cold path) ---
+#
+# Each event is written to `outbox/ps.<pid>.<seq>.<guid>.json` (UTF-8, no BOM)
+# and its path handed to a sender: a runspace of this shell that runs
+# `_RedLogDeliver` on each, in order, then removes the file. The prompt no
+# longer waits for two POSTs, nor out their 2 s timeouts. The file is there so
+# that an event this shell had not sent when it died is not lost: the next
+# PowerShell to load the hook moves what a dead shell left into `pending/`,
+# for RedLog's own drain, or removes it when no project was open to keep it
+# for, which is what `_RedLogSpoolPayload` does.
+#
+# What a send leads to is told to the prompt in order, one outcome per event:
+# '' (delivered or kept) or the reason it was not. The prompt waits up to
+# 5 ms for this command's events; a later answer is said at the next prompt.
+# REDLOG_SENDER=off, or a runspace that cannot be made, sends on the prompt.
+$script:_RedLogOutboxDir = Join-Path $script:_RedLogDir 'outbox'
+if (-not (Test-Path variable:script:_RedLogSender)) { $script:_RedLogSender = $null }
+$script:_RedLogOutboxSeq = 0
+
+# A sender's own copy of what `_RedLogDeliver` reads and keeps.
+function _RedLogSenderScript {
+    $names = '_RedLogIsRunning', '_RedLogHasProject', '_RedLogPeerDropped', '_RedLogPortStamp',
+        '_RedLogNoteUndelivered', '_RedLogTimestamp', '_RedLogSpoolPayload', '_RedLogDeliver'
+    $defs = foreach ($n in $names) { "function $n {`n$((Get-Item "function:$n").ScriptBlock.ToString())`n}" }
+    $defs -join "`n"
+}
+
+function _RedLogOutboxStart {
+    if ($env:REDLOG_SENDER -eq 'off') { return }
+    if ($script:_RedLogSender) { return }
+    try {
+        if (-not (Test-Path $script:_RedLogOutboxDir)) {
+            New-Item -ItemType Directory -Path $script:_RedLogOutboxDir -Force | Out-Null
+        }
+        $state = [hashtable]::Synchronized(@{
+            Queue    = [System.Collections.Concurrent.BlockingCollection[string]]::new()
+            Outcomes = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+            Posted   = 0
+            Done     = 0
+            Signal   = [System.Threading.AutoResetEvent]::new($false)
+            Current  = ''
+        })
+        $vars = @{
+            _RedLogDir = $script:_RedLogDir; _RedLogPortFile = $script:_RedLogPortFile
+            _RedLogTokenFile = $script:_RedLogTokenFile; _RedLogSpoolDir = $script:_RedLogSpoolDir
+            _RedLogSpoolCap = $script:_RedLogSpoolCap; _RedLogRetryAfterSec = $script:_RedLogRetryAfterSec
+            _RedLogSlowFailureMs = $script:_RedLogSlowFailureMs
+        }
+        $runspace = [runspacefactory]::CreateRunspace()
+        $runspace.Open()
+        $ps = [powershell]::Create()
+        $ps.Runspace = $runspace
+        [void]$ps.AddScript({
+            param($Defs, $Vars, $State)
+            foreach ($k in $Vars.Keys) { Set-Variable -Scope Script -Name $k -Value $Vars[$k] }
+            $script:_RedLogDeadPort = ''
+            $script:_RedLogDeadUntil = [DateTime]::MinValue
+            $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
+            . ([scriptblock]::Create($Defs))
+            # TryTake with a timeout, not GetConsumingEnumerable: a thread
+            # blocked in the latter kept the process from exiting even after
+            # CompleteAdding (measured, pwsh 7.7 on macOS).
+            $file = $null
+            while (-not $State.Queue.IsCompleted) {
+                if (-not $State.Queue.TryTake([ref]$file, 200)) { continue }
+                $outcome = ''
+                $State.Current = $file
+                try {
+                    $body = [System.IO.File]::ReadAllText($file)
+                    $script:_RedLogUnsaved = ''
+                    _RedLogDeliver -Body $body
+                    $outcome = $script:_RedLogUnsaved
+                } catch { }
+                try { [System.IO.File]::Delete($file) } catch { }
+                $State.Current = ''
+                $State.Outcomes.Enqueue($outcome)
+                $State.Done++
+                [void]$State.Signal.Set()
+            }
+        }).AddArgument((_RedLogSenderScript)).AddArgument($vars).AddArgument($state)
+        $handle = $ps.BeginInvoke()
+        $script:_RedLogSender = @{ State = $state; PowerShell = $ps; Handle = $handle }
+        # At exit, the sender is given time to finish: as long as it keeps
+        # getting through events, up to 10 s, and 2.5 s past its last one,
+        # which covers one POST that runs out its 2 s timeout. What it has not
+        # reached by then is taken from it and moved into `pending/` here, as a
+        # failed POST would have put it there. The one it is sending is left
+        # to it, or, if this process ends first, to the next shell's sweep.
+        #
+        # The state is read from a global: an Exiting action gets no
+        # `$Event.MessageData` (measured, pwsh 7.7), and does not see this
+        # file's script scope when the file was loaded from a profile.
+        $global:_RedLogSenderState = $state
+        Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action {
+            $s = $global:_RedLogSenderState
+            if (-not $s) { return }
+            $all = [System.Diagnostics.Stopwatch]::StartNew()
+            $idle = [System.Diagnostics.Stopwatch]::StartNew()
+            $seen = $s.Done
+            while ($s.Done -lt $s.Posted -and $idle.ElapsedMilliseconds -lt 2500 -and $all.ElapsedMilliseconds -lt 10000) {
+                [void]$s.Signal.WaitOne(20)
+                if ($s.Done -ne $seen) { $seen = $s.Done; $idle.Restart() }
+            }
+            # Ends the sender's loop, which would otherwise keep the process
+            # from exiting, and takes back what it has not started.
+            try { $s.Queue.CompleteAdding() } catch { }
+            $left = $null
+            while ($s.Queue.TryTake([ref]$left)) { }
+            if ($s.Done -lt $s.Posted) { _RedLogOutboxSweep -Mine -Skip $s.Current }
+        } | Out-Null
+    } catch {
+        $script:_RedLogSender = $null
+    }
+}
+
+# One event into the outbox. False, having written nothing the sender will
+# see, when there is no sender or the file cannot be written: the caller then
+# sends it on the prompt.
+function _RedLogOutboxPut {
+    param([string]$Json)
+    $sender = $script:_RedLogSender
+    if (-not $sender) { return $false }
+    if ($sender.PowerShell.InvocationStateInfo.State -ne 'Running') { $script:_RedLogSender = $null; return $false }
+    try {
+        $script:_RedLogOutboxSeq++
+        $name = "ps.$PID.$($script:_RedLogOutboxSeq.ToString('D10')).$([guid]::NewGuid().ToString('N')).json"
+        $path = Join-Path $script:_RedLogOutboxDir $name
+        [System.IO.File]::WriteAllText($path, $Json, [System.Text.UTF8Encoding]::new($false))
+        $sender.State.Posted++
+        $sender.State.Queue.Add($path)
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+# The outcomes the sender has reached since the last prompt, applied in order
+# to what `_RedLogWarnUnsaved` reads, as each send on the prompt applied its
+# own. Up to `$WaitMs` for all of this shell's events to be answered.
+function _RedLogOutboxTake {
+    param([int]$WaitMs = 5)
+    $sender = $script:_RedLogSender
+    if (-not $sender) { return }
+    $s = $sender.State
+    if ($env:REDLOG_OUTBOX_SYNC -eq '1') { $WaitMs = 5000 }
+    if ($s.Done -lt $s.Posted -and $WaitMs -gt 0) {
+        $wait = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($s.Done -lt $s.Posted -and $wait.ElapsedMilliseconds -lt $WaitMs) { [void]$s.Signal.WaitOne(1) }
+    }
+    $outcome = $null
+    while ($s.Outcomes.TryDequeue([ref]$outcome)) {
+        if ($outcome) { $script:_RedLogUnsaved = $outcome }
+        else { $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = '' }
+    }
+}
+
+# What a shell that has gone left in the outbox: kept in `pending/` when it
+# names a project, as `_RedLogSpoolPayload` would have kept it, and removed
+# otherwise. RedLog replays `pending/`; nothing is sent from here.
+#
+# `-Mine`: this shell's own files instead, at its exit, but `-Skip`, the one
+# its sender is sending.
+function _RedLogOutboxSweep {
+    param([switch]$Mine, [string]$Skip = '')
+    try {
+        if (-not (Test-Path $script:_RedLogOutboxDir)) { return }
+        foreach ($f in @(Get-ChildItem -Path $script:_RedLogOutboxDir -Filter 'ps.*.json' -ErrorAction SilentlyContinue)) {
+            $parts = $f.Name.Split('.')
+            $owner = 0
+            if ($parts.Count -lt 5 -or -not [int]::TryParse($parts[1], [ref]$owner)) { continue }
+            if ($Mine) {
+                if ($owner -ne $PID -or $f.FullName -eq $Skip) { continue }
+            } else {
+                if ($owner -eq $PID) { continue }
+                if (Get-Process -Id $owner -ErrorAction SilentlyContinue) { continue }
+            }
+            try {
+                $json = [System.IO.File]::ReadAllText($f.FullName)
+                if ($json -match '"_identity"\s*:\s*\{[^}]*"engagementId"') {
+                    if (-not (Test-Path $script:_RedLogSpoolDir)) { New-Item -ItemType Directory -Path $script:_RedLogSpoolDir -Force | Out-Null }
+                    $count = @(Get-ChildItem -Path $script:_RedLogSpoolDir -Filter '*.json' -ErrorAction SilentlyContinue).Count
+                    if ($count -lt $script:_RedLogSpoolCap) {
+                        $dest = Join-Path $script:_RedLogSpoolDir "$(_RedLogTimestamp).$owner.$([guid]::NewGuid().ToString('N')).json"
+                        [System.IO.File]::Move($f.FullName, $dest)
+                        continue
+                    }
+                }
+                [System.IO.File]::Delete($f.FullName)
+            } catch { }
+        }
+    } catch { }
 }
 
 # Save the original prompt so we can chain
@@ -569,6 +774,7 @@ function prompt {
             }
         }
         # Said once per reason, after the command's own output.
+        _RedLogOutboxTake
         _RedLogWarnUnsaved
         $script:_RedLogLastId = $entry.Id
     }
@@ -741,6 +947,9 @@ function Redlog-Run {
     # Propagate exit code so callers can act on it.
     $global:LASTEXITCODE = $exitCode
 }
+
+_RedLogOutboxSweep
+_RedLogOutboxStart
 
 Write-Host '[redlog] PowerShell hook active - commands will be logged to RedLog timeline' -ForegroundColor DarkGray
 Write-Host '[redlog] tip: prefix a command with "Redlog-Run" for full stdout/stderr capture' -ForegroundColor DarkGray

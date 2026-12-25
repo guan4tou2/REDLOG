@@ -1526,6 +1526,10 @@
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
     },
+    "src/core/api-server.ts#HTTP_FLOW_KINDS": {
+      "class": "constant",
+      "reason": "The two HTTP exchange kinds GET /api/http/flows answers with, filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
       "class": "constant",
       "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."

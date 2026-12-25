@@ -24,7 +24,7 @@ import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, isAutomaticShotFile, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
 import { fileDeliveryMask, fileDeliveryPolicy } from './delivery/file-mask'
 import { prepareRawTranscripts, rawTranscriptSessions } from './delivery/raw-transcripts'
 import { maskDeliveredRow, type DeliverableRow } from './delivery/deliver'
@@ -176,6 +176,7 @@ function loadRawTranscriptApproval(id: string): { row: Record<string, unknown>; 
   const data = JSON.parse(row.data) as Record<string, unknown>
   if (data.subtype !== RAW_TRANSCRIPT_APPROVAL_SUBTYPE) throw new Error('raw-transcripts-approval-missing')
   if (fractionalNumberPaths(row.data).length) throw new Error('raw-transcripts-approval-malformed: a number is not an integer')
+  if (duplicateJsonKeys(row.data).length) throw new Error('raw-transcripts-approval-malformed: a key is written twice')
   const read = readRawTranscriptApproval(data)
   if (typeof read === 'string') throw new Error(`raw-transcripts-approval-malformed: ${read}`)
   if (sha256Hex(chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)) !== row.hash) throw new Error('raw-transcripts-approval-malformed: hash')

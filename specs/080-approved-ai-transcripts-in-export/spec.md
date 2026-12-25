@@ -80,8 +80,10 @@ AI 擷取把每段已授權的對話原樣存成 `<專案>/agent-transcripts/<ag
   6. 核准列有不認得的欄位或更新的版本 → malformed（exit 2，與其他不認得的格式相同）。
   7. 核准列或 manifest 的 `rawAgentTranscripts` 有不是寫成整數的數字（`1.0`、`8e1`）→ 失敗（`RAW TRANSCRIPT APPROVAL MALFORMED`／`MISMATCH`）。寫入者只寫整數；JavaScript 把 `1.0` 讀成 1，Python 讀成浮點數，這條讓兩個 verifier 判斷相同（#271 審查 M3）。
   8. bundle 裡任何位置的符號連結 → 失敗（`BUNDLE LINK`）。連結會讓核對讀到 bundle 外的檔（#271 審查 L4）。
+  9. 核准列在同一個物件裡把一個鍵寫了兩次，或 v5 manifest 有重複的鍵 → 失敗（`RAW TRANSCRIPT APPROVAL MALFORMED`／`MANIFEST MALFORMED`）。兩邊的 JSON 讀法都留下最後一個，但一邊讀文字、一邊讀解析後的值，判斷曾經不同（#271 複審）。
 - **FR-008** v4 與更舊的 bundle 的判斷不變。釘住的向量 `test/fixtures/pre-key-history/`、`test/fixtures/pre-scope-basis/` 與 `golden-pre071` 一個位元組都不改，照舊驗證。三組內嵌 verifier 的產生向量隨 verifier 重新產生（`REDLOG_WRITE_DEPTH_VECTORS=1`、`REDLOG_WRITE_PROVENANCE_VECTORS=1`、`REDLOG_WRITE_BASIC_PATHS=1`）：`test/fixtures/depth-vectors/`、`test/fixtures/provenance-vectors/`、`test/extensions/basic-paths.golden.json`；重新產生前，舊檔以新的 verifier 驗證結果相同。
-- **FR-009**（PR 2）匯出對話框的介面：en 與 zh-TW；載入中、空、錯誤狀態；鍵盤操作與焦點；確認對話列出選入的 session。
+- **FR-009**（PR 2）匯出對話框的介面：en 與 zh-TW；載入中、空、錯誤狀態；鍵盤操作與焦點；確認對話列出選入的 session。核准被拒時說明原因：計畫扣下了列（`raw-transcripts-withheld`）、不是文字（`raw-transcripts-not-text`）、預覽之後變了（`raw-transcripts-changed`，可重新載入）。
+- **FR-010** 主行程的確認對話只印出符合嚴格字元集（`[A-Za-z0-9._:-]`，至多 64 字；UUID 符合）的 session id、agent 與規則名稱，其他一律以「未具名」或 `?` 代替：快照列的 id 可以是任何短字串，含換行的 id 會在對話裡多寫一行（#271 複審）。核准只接受主視窗的頂層 frame；沒有 frame 也拒絕。
 
 ## 已知限制
 

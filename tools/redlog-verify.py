@@ -558,6 +558,27 @@ def fractional_number_paths(value: Any, at: str = "") -> List[str]:
     return out
 
 
+def duplicate_json_keys(text: Any) -> List[str]:
+    """Every key written twice in one object of the JSON `text`, in the order
+    the parser closes the objects. Same rule as duplicateJsonKeys in
+    src/core/evidence-rules.ts. Not JSON, or not text: none."""
+    out: List[str] = []
+
+    def pairs(items):
+        seen = set()
+        for k, _ in items:
+            if k in seen:
+                out.append(k)
+            seen.add(k)
+        return dict(items)
+
+    try:
+        json.loads(text, object_pairs_hook=pairs, parse_constant=_reject_constant)
+    except (TypeError, ValueError, RecursionError):
+        return []
+    return out
+
+
 def read_raw_transcript_approval(data: Any) -> Any:
     """The record a `system.raw_transcripts_approved` row's data holds, or why it is not one (a str)."""
     if not isinstance(data, dict):
@@ -1550,6 +1571,11 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             if fractional:
                 print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a number that is not an integer at {fractional[0]}", file=sys.stderr)
                 return 1
+            # json keeps the last of two equal keys; the writer never writes one.
+            twice = duplicate_json_keys(approval_line[1].get("data"))
+            if twice:
+                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a key written twice: {twice[0]}", file=sys.stderr)
+                return 1
             read = read_raw_transcript_approval(d)
             if isinstance(read, str):
                 if "does not understand" in read:
@@ -1866,6 +1892,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             raw_ok = False
             failures.append(message)
 
+        twice = duplicate_json_keys(manifest_bytes)
+        if twice:
+            raw_fail(f"MANIFEST MALFORMED: the manifest has a key written twice: {twice[0]}")
         if "rawAgentTranscripts" in manifest:
             fractional = fractional_number_paths(manifest["rawAgentTranscripts"], "/rawAgentTranscripts")
             if fractional:
