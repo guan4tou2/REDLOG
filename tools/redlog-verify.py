@@ -514,7 +514,7 @@ STUB_KEYS = ("hash", "id", "prev_hash", "withheld")
 V5_MANIFEST_KEYS = {
     "evidence", "bundleVersion", "createdAt", "hostname", "engagementId", "signedBy", "chainHead", "lastAnchor",
     "withheld", "includedOutOfScope", "redacted", "unredactable", "exportPlan", "tiers", "attachments",
-    "attachmentScopePolicy", "eventSourceBreakdown", "files", "seal", "omittedAttachments",
+    "attachmentScopePolicy", "eventSourceBreakdown", "rawAgentTranscripts", "files", "seal", "omittedAttachments",
 }
 V5_EVIDENCE_KEYS = {"kind", "selection", "sourceChain"}
 V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "intervals.jsonl")
@@ -525,6 +525,97 @@ V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "inter
 REDACTION_SUBTYPE = "redacted"
 REDACTION_DATA_KEYS = {"subtype", "exportId", "policyVersion", "replacements", "description", "_ingest", "_clock_anomaly"}
 REDACTION_ENTRY_KEYS = ["event", "field", "sha256"]
+
+
+# -- Bundle v5: AI transcripts included by the operator's approval (Spec 080) --
+# Same sets as src/core/evidence-rules.ts.
+RAW_TRANSCRIPT_APPROVAL_SUBTYPE = "raw_transcripts_approved"
+RAW_TRANSCRIPT_APPROVAL_VERSION = 1
+RAW_TRANSCRIPT_APPROVAL_KEYS = {"subtype", "approvalVersion", "exportId", "planId", "planFingerprint", "policyVersion",
+                                "files", "description", "_ingest", "_clock_anomaly"}
+RAW_TRANSCRIPT_FILE_KEYS = ["agentKind", "bytes", "path", "replacements", "sessionId", "sha256", "sourceBytes", "sourceSha256"]
+RAW_TRANSCRIPT_MANIFEST_KEYS = ["approvalId", "files"]
+_TRANSCRIPT_PATH_RE = re.compile(r"agent-transcripts/([^/\\\0]+\.jsonl)")
+
+
+def _nullable_name(v: Any) -> bool:
+    return v is None or (isinstance(v, str) and 0 < len(v.encode("utf-16-le", "surrogatepass")) // 2 <= 256)
+
+
+def fractional_number_paths(value: Any, at: str = "") -> List[str]:
+    """The JSON Pointer of every number written with a fraction or an exponent
+    (json reads those as floats). Same rule as fractionalNumberPaths in
+    src/core/evidence-rules.ts, which reads the text."""
+    out: List[str] = []
+    if isinstance(value, float):
+        out.append(at)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.extend(fractional_number_paths(v, at + "/" + str(k).replace("~", "~0").replace("/", "~1")))
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            out.extend(fractional_number_paths(v, f"{at}/{i}"))
+    return out
+
+
+def read_raw_transcript_approval(data: Any) -> Any:
+    """The record a `system.raw_transcripts_approved` row's data holds, or why it is not one (a str)."""
+    if not isinstance(data, dict):
+        return "the approval row has no data"
+    unknown = sorted((k for k in data if k not in RAW_TRANSCRIPT_APPROVAL_KEYS), key=_utf16_order)
+    if unknown:
+        return f"the approval row has field(s) this verifier does not understand: {', '.join(unknown)}"
+    av = data.get("approvalVersion")
+    if not _is_int(av) or av != RAW_TRANSCRIPT_APPROVAL_VERSION:
+        return f"the approval row is of a version this verifier does not understand: {json.dumps(av)}"
+    for k in ("exportId", "planId", "planFingerprint"):
+        if not isinstance(data.get(k), str) or not data[k]:
+            return f"the approval row has no {k}"
+    pv = data.get("policyVersion")
+    if not isinstance(pv, str) or len(pv) != 12 or any(c not in "0123456789abcdef" for c in pv):
+        return "the approval row has no valid policyVersion"
+    files = data.get("files")
+    if not isinstance(files, list) or not files:
+        return "the approval row names no file"
+    seen = set()
+    for f in files:
+        if not isinstance(f, dict):
+            return "an approved file is not an object"
+        if sorted(f.keys()) != RAW_TRANSCRIPT_FILE_KEYS:
+            return f"an approved file has fields other than {', '.join(RAW_TRANSCRIPT_FILE_KEYS)}"
+        m = _TRANSCRIPT_PATH_RE.fullmatch(f["path"]) if isinstance(f.get("path"), str) else None
+        if not m or not _plain_name(m.group(1)):
+            return "an approved file has no valid path"
+        if f["path"] in seen:
+            return f"{f['path']} is approved twice"
+        seen.add(f["path"])
+        if not _nullable_name(f.get("sessionId")) or not _nullable_name(f.get("agentKind")):
+            return f"{f['path']} has no valid session or agent"
+        if (_size(f.get("bytes")) is None or not _hex64(f.get("sha256")) or _size(f.get("sourceBytes")) is None
+                or not _hex64(f.get("sourceSha256"))):
+            return f"{f['path']} has no valid digests"
+        r = f.get("replacements")
+        if not isinstance(r, dict) or any(_size(n) is None or n == 0 for n in r.values()):
+            return f"{f['path']} has no valid replacement counts"
+    return {"exportId": data["exportId"], "planId": data["planId"], "planFingerprint": data["planFingerprint"],
+            "policyVersion": pv, "files": files}
+
+
+def raw_transcript_manifest_problem(block: Any, approval_id: str, approval: Dict[str, Any]) -> Optional[str]:
+    if not isinstance(block, dict):
+        return "manifest.rawAgentTranscripts is not an object"
+    if sorted(block.keys()) != RAW_TRANSCRIPT_MANIFEST_KEYS:
+        return "manifest.rawAgentTranscripts has fields other than approvalId, files"
+    if block.get("approvalId") != approval_id:
+        return "manifest.rawAgentTranscripts names another approval"
+    if canonical_stringify(block.get("files")) != canonical_stringify(approval["files"]):
+        return "manifest.rawAgentTranscripts lists other files than the approval"
+    return None
+
+
+def raw_transcript_line(files: int, approval_id: str, operator_id: Any, policy_version: str) -> str:
+    return (f"{files} AI transcript file(s) included by the operator's approval {approval_id} "
+            f"(operator {operator_id}), masked by policy {policy_version}; digests match the approval")
 
 
 def _utf8(s: str) -> bytes:
@@ -1312,6 +1403,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     seal_row: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
     line_before: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
+    line_before2: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
     total = 0
     operators = read_path(bundle_dir / "operators.json", _load_operators)
     # Spec 073 FR-039: each operator starts at its first key and follows the
@@ -1329,6 +1421,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("events.jsonl missing")
     else:
         for _lineno, offset, row in _iter_lines(events_path, malformed_events.append, unavailable.append):
+            line_before2 = line_before
             line_before = last
             last = (offset, row)
             total += 1
@@ -1360,6 +1453,32 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 return 1
             redaction_offset = line_before[0]
             redaction = read
+    # Spec 080: the operator's approval of the AI transcripts this export
+    # carries, the line before the redaction row (or before the seal when there
+    # is none). Exempt from linking like them; its hash and signature are checked.
+    approval_offset: Optional[int] = None
+    approval: Optional[Dict[str, Any]] = None
+    approval_row: Optional[Dict[str, Any]] = None
+    approval_line = line_before2 if redaction_offset is not None else line_before
+    if v5 and seal_row is not None and seal_block_valid and approval_line is not None and approval_line[1] is not None:
+        d = _parsed_data(approval_line[1])
+        if (approval_line[1].get("agent_type") == "system" and isinstance(d, dict)
+                and d.get("subtype") == RAW_TRANSCRIPT_APPROVAL_SUBTYPE and d.get("exportId") == seal_id):
+            # The writer writes integers only (Spec 080); json reads `1.0` as a
+            # float where JavaScript reads 1. Same rule as bundle-verify.ts.
+            fractional = fractional_number_paths(d)
+            if fractional:
+                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a number that is not an integer at {fractional[0]}", file=sys.stderr)
+                return 1
+            read = read_raw_transcript_approval(d)
+            if isinstance(read, str):
+                if "does not understand" in read:
+                    return no_manifest_verdict(f"unsupported approval row: {read}")
+                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: {read}", file=sys.stderr)
+                return 1
+            approval_offset = approval_line[0]
+            approval = read
+            approval_row = approval_line[1]
     redacted_ids = {e["event"] for e in redaction["replacements"]} if redaction else set()
     redacted_data: Dict[str, Any] = {}
 
@@ -1412,8 +1531,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         seen_ids.add(rid)
         is_seal = seal_offset is not None and offset == seal_offset
         is_redaction = redaction_offset is not None and offset == redaction_offset
-        if is_redaction or (is_seal and redaction_offset is None):
+        is_approval = approval_offset is not None and offset == approval_offset
+        if (is_approval or (is_redaction and approval_offset is None)
+                or (is_seal and redaction_offset is None and approval_offset is None)):
             hash_before_seal = last_hash
+        # One of this export's own rows after its boundary.
+        is_export_row = is_seal or is_redaction or is_approval
         # The seal is exempt from linking to the row before it: rows recorded
         # between the export boundary and the seal are not in the bundle. What
         # it follows is checked against its own `events` commitment instead.
@@ -1421,7 +1544,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # FR-043: a stub's link is checked; its hash is not recomputed and it
         # has no signature. The next row's prev_hash (or the chain head and the
         # seal's headHash, for the last position) is what proves it.
-        if v5 and not is_seal and not is_redaction and "withheld" in row:
+        if v5 and not is_export_row and "withheld" in row:
             problem = _stub_problem(row)
             if problem:
                 return report_failure(f"STUB MALFORMED at line {lineno}: {problem}")
@@ -1435,7 +1558,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             expected_prev = row["hash"]
             last_hash = row["hash"]
             continue
-        if not projection and not is_seal and not is_redaction and previous_row_readable and row_prev != expected_prev:
+        if not projection and not is_export_row and previous_row_readable and row_prev != expected_prev:
             return report_failure(
                 f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
                 f"(expected {expected_prev!r}, got {row_prev!r})")
@@ -1449,7 +1572,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             any_signature = True
         # Without operators.json there is no first key to follow, so a key
         # change is a signed row that cannot be checked, as every other one.
-        key_change = operators is not None and not is_seal and not is_redaction and _is_key_change(row, _parsed_data(row))
+        key_change = operators is not None and not is_export_row and _is_key_change(row, _parsed_data(row))
         # A key change is read for what it says, so it must arrive as written.
         if key_change and (rid in redacted_ids or rid in transformed):
             return report_failure(f"KEY CHANGE INVALID at event {rid}: the row was not delivered as written")
@@ -1457,7 +1580,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # FR-053: a redacted row's link is checked; its hash and signature
         # cover bytes that were not delivered, so neither is checked. What was
         # delivered in their place is checked against the redaction row below.
-        if not is_seal and not is_redaction and rid in redacted_ids:
+        if not is_export_row and rid in redacted_ids:
             data = _parsed_data(row)
             redacted_data[rid] = data
             unverified_rows.append((row, data))
@@ -1570,7 +1693,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     events_readable = events_readable and walked == total and len(unavailable) == unavailable_before
     if malformed_events:
         return report_failure(f"VERIFICATION FAILED: {malformed_events[0]}")
-    before_seal = walked - (1 if seal_row is not None else 0) - (1 if redaction_offset is not None else 0)
+    before_seal = (walked - (1 if seal_row is not None else 0) - (1 if redaction_offset is not None else 0)
+                   - (1 if approval_offset is not None else 0))
     head_last = hash_before_seal if seal_row is not None else last_hash
     head_ok: Optional[bool] = None
     manifest_head = manifest.get("chainHead") or {}
@@ -1644,6 +1768,58 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if problem:
                     return report_failure(f"VERIFICATION FAILED: REDACTION MISMATCH: {problem}")
             redacted_lines.append(redacted_line(len(redacted_ids), redaction["policyVersion"]))
+
+    # -- v5: AI transcripts only by the operator's approval (Spec 080) --
+    approved: Dict[str, Dict[str, Any]] = {f["path"]: f for f in (approval["files"] if approval else [])}
+    raw_transcript_lines: List[str] = []
+    if v5:
+        raw_ok = True
+
+        def raw_fail(message: str) -> None:
+            nonlocal raw_ok
+            raw_ok = False
+            failures.append(message)
+
+        if "rawAgentTranscripts" in manifest:
+            fractional = fractional_number_paths(manifest["rawAgentTranscripts"], "/rawAgentTranscripts")
+            if fractional:
+                raw_fail(f"RAW TRANSCRIPT APPROVAL MISMATCH: manifest.rawAgentTranscripts has a number that is not an integer at {fractional[0]}")
+
+        if approval is not None and approval_row is not None:
+            problem = raw_transcript_manifest_problem(manifest.get("rawAgentTranscripts"), approval_row.get("id"), approval)
+            if problem:
+                raw_fail(f"RAW TRANSCRIPT APPROVAL MISMATCH: {problem}")
+            plan = manifest.get("exportPlan")
+            if (not isinstance(plan, dict) or plan.get("id") != approval["planId"]
+                    or plan.get("fingerprint") != approval["planFingerprint"]):
+                raw_fail("RAW TRANSCRIPT APPROVAL MISMATCH: the approval names another export plan")
+            for f in approval["files"]:
+                target = bundle_dir / f["path"]
+                mode = read_path(target, _file_mode, regular=False, missing=0)
+                if mode is None:
+                    continue
+                if not stat.S_ISREG(mode):
+                    raw_fail(f"RAW TRANSCRIPT MISSING: {f['path']} is approved and absent")
+                    continue
+                result = read_path(target, _hash_file)
+                if result is None:
+                    continue
+                if result[0] != f["sha256"] or result[1] != f["bytes"]:
+                    raw_fail(f"RAW TRANSCRIPT MISMATCH: {f['path']} differs from the digest the approval recorded")
+        elif "rawAgentTranscripts" in manifest:
+            raw_fail("RAW TRANSCRIPT APPROVAL MISSING: the manifest lists AI transcripts and the bundle carries "
+                     "no approval row for this export")
+        carried = {rel for rel in listed if rel.startswith("agent-transcripts/")}
+        tdir = bundle_dir / "agent-transcripts"
+        if stat.S_ISDIR(read_path(tdir, _file_mode, regular=False) or 0):
+            for name in read_path(tdir, os.listdir, regular=False) or ():
+                carried.add("agent-transcripts/" + name)
+        for rel in sorted(carried, key=_utf16_order):
+            if rel not in approved:
+                raw_fail(f"RAW TRANSCRIPT NOT APPROVED: {rel} is in the bundle and no approval of this export names it")
+        if approval is not None and approval_row is not None and raw_ok:
+            raw_transcript_lines.append(raw_transcript_line(len(approval["files"]), approval_row.get("id"),
+                                                            approval_row.get("operator_id"), approval["policyVersion"]))
 
     if projection and file_entries_valid:
         covered = {entry.get("path") for entry in file_entries if entry.get("sha256")}
@@ -1830,6 +2006,20 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if rel in listed:
                     file_mismatch_paths.add(rel)
             continue
+        # Spec 080: an approved transcript is the masked prefix, not the saved
+        # bytes its snapshot rows describe. It is bound when one of those rows
+        # recorded the prefix the approval says it was made from.
+        approved_file = approved.get(rel) if v5 else None
+        if approved_file is not None:
+            source = [r for r in refs if r["bytes"] == approved_file["sourceBytes"] and r["sha256"] == approved_file["sourceSha256"]]
+            if not source:
+                failures.append(f"RAW TRANSCRIPT UNBOUND: {rel} was made from a prefix no snapshot row in this bundle recorded")
+                file_mismatch_paths.add(rel)
+            elif any(r["verified"] for r in source):
+                bound.append(rel)
+            else:
+                bound_unverified.append(rel)
+            continue
         wrong = False
         unreadable = False
         for ref in refs:
@@ -1861,6 +2051,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         else:
             bound_unverified.append(rel)
     unbound = sorted((rel for rel in listed if rel.startswith(ATTACHMENT_DIRS) and rel not in refs_by_path), key=_utf16_order)
+    for rel in sorted(approved, key=_utf16_order):
+        if rel not in refs_by_path:
+            failures.append(f"RAW TRANSCRIPT UNBOUND: {rel} was made from a prefix no snapshot row in this bundle recorded")
     unlisted: List[str] = []
     for d in ATTACHMENT_DIRS:
         p = bundle_dir / d
@@ -1869,6 +2062,13 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 rel = d + name
                 if rel not in listed and rel not in refs_by_path:
                     unlisted.append(rel)
+    # A bundle is files. A symbolic link inside it makes a check read a file
+    # the bundle does not hold; it is refused wherever it is.
+    for top, dirs, names in os.walk(bundle_dir, followlinks=False):
+        for name in sorted(dirs + names, key=_utf16_order):
+            entry = Path(top) / name
+            if entry.is_symlink():
+                failures.append(f"BUNDLE LINK: {entry.relative_to(bundle_dir).as_posix()} is a symbolic link")
     for rel in mismatched:
         attachment_failures.insert(0, f"ATTACHMENT MISMATCH: {rel} differs from the sha256 its event recorded")
     files_bad_other = [r for r in files_bad if r not in file_mismatch_paths]
@@ -1901,6 +2101,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"Withheld         : {line}")
     for line in redacted_lines:
         print(f"Redacted         : {line}")
+    for line in raw_transcript_lines:
+        print(f"AI transcripts   : {line}")
     print(f"Manifest checksum: {checksum_state}")
     if projection:
         print("Evidence         : Projection (delivered subset)")

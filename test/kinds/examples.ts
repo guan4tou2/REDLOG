@@ -168,6 +168,7 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:anchor_failed': { reason: 'offline' },
   'system:chain_sample_broken': { at: 'e-1' },
   'system:export_sealed': { manifestSha256: SHA },
+  'system:raw_transcripts_approved': { approvalVersion: 1, exportId: 'x-1', planId: 'p-1', planFingerprint: 'f', policyVersion: '0123456789ab', files: [] },
   'system:redacted': { exportId: 'x-1', policyVersion: '0123456789ab', replacements: [{ event: 'e-1', field: '/command', sha256: SHA }] },
   // A well-formed change (signer-keys.ts keyChangeShapeProblem), so the delivery
   // property tests reach the exemption: two 32-byte keys and the new one's fingerprint.

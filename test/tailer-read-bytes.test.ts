@@ -1,0 +1,255 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import * as os from 'os'
+import * as path from 'path'
+
+// How many bytes the JSONL tailer reads, per file, across the lifecycle of a
+// large transcript: first open, reopen, append, close mid-turn, /compact
+// rewriting the file, truncation and an inode change. A tailer that rereads a
+// transcript, or its sidecar copy, from byte 0 on any of these is the defect
+// this file exists to catch. REDLOG_TAILER_BIG_MB raises the size (200 for the
+// measurement in the PR); the default keeps the suite fast.
+
+const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>() }))
+
+vi.mock('fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('fs')>()
+  const note = (p: unknown, n: number): void => {
+    const key = String(p)
+    reads.byPath.set(key, (reads.byPath.get(key) ?? 0) + n)
+  }
+  const openSync = ((p: string, ...rest: unknown[]) => {
+    const fd = (real.openSync as (...a: unknown[]) => number)(p, ...rest)
+    reads.fdPath.set(fd, String(p))
+    return fd
+  }) as typeof real.openSync
+  const readSync = ((fd: number, ...rest: unknown[]) => {
+    const n = (real.readSync as (...a: unknown[]) => number)(fd, ...rest)
+    note(reads.fdPath.get(fd) ?? `fd:${fd}`, n)
+    return n
+  }) as typeof real.readSync
+  const readFileSync = ((p: unknown, ...rest: unknown[]) => {
+    const out = (real.readFileSync as (...a: unknown[]) => string | Buffer)(p, ...rest)
+    if (typeof p === 'string' && !p.endsWith('.json')) note(p, typeof out === 'string' ? Buffer.byteLength(out) : out.length)
+    return out
+  }) as typeof real.readFileSync
+  const mod = { ...real, openSync, readSync, readFileSync }
+  return { ...mod, default: mod }
+})
+
+const fs = await import('fs')
+const host = await import('../src/main/services/tailer-host')
+const events = await import('../src/core/db/events')
+const db = await import('../src/core/db/index')
+const { createOperator, generateToken } = await import('../src/core/db/operators')
+const { claudeCodeAdapter } = await import('../optional-plugins/claude-code/adapter')
+const { eventBus } = await import('../src/core/event-bus')
+const crypto = await import('crypto')
+
+const MB = 1024 * 1024
+const BIG = Number(process.env.REDLOG_TAILER_BIG_MB ?? 24) * MB
+const OP = 'operator-1'
+const SID = 'aaaaaaaa-bbbb-cccc-dddd-00000000big1'
+let scratch: string
+let source: string
+
+const START = { enabled: true, identity: { projectId: 'p1', engagementId: 'e1', operatorId: OP }, idleFlushMs: 60_000, previewChars: 200 }
+
+const user = (uuid: string, text: string): string => JSON.stringify({
+  type: 'user', uuid, parentUuid: null, cwd: '/tmp/big',
+  message: { role: 'user', content: [{ type: 'text', text }] }
+}) + '\n'
+
+/** `bytes` of transcript in ~1 MiB lines the adapter reads and ignores. */
+function bulk(bytes: number, tag: string): Buffer {
+  const pad = 'x'.repeat(MB - 128)
+  const lines: string[] = []
+  let total = 0
+  for (let i = 0; total < bytes; i++) {
+    const line = JSON.stringify({ type: 'summary', uuid: `${tag}-${i}`, summary: pad }) + '\n'
+    lines.push(line); total += line.length
+  }
+  return Buffer.from(lines.join(''))
+}
+
+const sidecar = (): string => host._sessionsForTest().get(`claude-code:${SID}`)!.sidecarPath
+const readOf = (p: string): number => reads.byPath.get(p) ?? 0
+const measure = (label: string, fn: () => void): { source: number; sidecar: number } => {
+  const side = sidecar()
+  reads.byPath.clear()
+  fn()
+  const out = { source: readOf(source), sidecar: readOf(side) }
+  console.log(`[read-bytes] ${Math.round(BIG / MB)} MiB ${label}: source ${out.source} B, sidecar ${out.sidecar} B`)
+  return out
+}
+/** Registering reads the head of the transcript for its cwd: one 64 KiB block here. */
+const CWD_PROBE = 64 * 1024
+const messages = (): string[] => events.queryEvents({ agentType: 'agent', limit: 1000 })
+  .filter((e) => e.data.subtype === 'user_message').map((e) => String(e.data.full ?? e.data.preview))
+/** The tailer reads 10 MiB a pass and schedules the next; run them now. */
+const settle = (): void => {
+  for (let i = 0; i < 1000; i++) {
+    const s = host._sessionsForTest().get(`claude-code:${SID}`)
+    if (!s || s.sourceOffset >= fs.statSync(source).size) return
+    host.catchUpSession('claude-code', SID)
+  }
+}
+const reopen = (): void => { host.stopHost(); host.configureHost(START); host.registerSession('claude-code', source); settle() }
+
+beforeEach(() => {
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tailer-bytes-'))
+  db.initDB(scratch)
+  createOperator({ id: OP, name: 'Operator 1', token: generateToken() })
+  const dir = path.join(scratch, 'claude-projects', '-tmp-big')
+  fs.mkdirSync(dir, { recursive: true })
+  source = path.join(dir, `${SID}.jsonl`)
+  claudeCodeAdapter.transcriptGlob = path.join(scratch, 'claude-projects', '**', '*.jsonl')
+  host.registerAdapter(claudeCodeAdapter)
+  host.configureHost(START)
+  fs.writeFileSync(source, Buffer.concat([Buffer.from(user('u0', 'opening')), bulk(BIG, 'a'), Buffer.from(user('u1', 'before'))]))
+  host.registerSession('claude-code', source)
+  settle()
+})
+
+afterEach(() => {
+  if (eventBus.paused) eventBus.resume()
+  host.stopHost()
+  try { db.closeDB() } catch { /* ignore */ }
+  fs.rmSync(scratch, { recursive: true, force: true })
+})
+
+describe(`a ${Math.round(BIG / MB)} MiB transcript`, () => {
+  it('is read once on first open, and not again on reopen', () => {
+    expect(fs.statSync(sidecar()).size).toBe(fs.statSync(source).size)
+    const r = measure('reopen', reopen)
+    expect(r.source).toBeLessThanOrEqual(CWD_PROBE)
+    expect(r.sidecar).toBe(0)
+  })
+
+  it('reads only the appended bytes after a reopen', () => {
+    reopen()
+    const line = user('u2', 'after')
+    fs.appendFileSync(source, line)
+    const r = measure('append after reopen', () => host.catchUpSession('claude-code', SID))
+    expect(r.source).toBe(Buffer.byteLength(line))
+    expect(r.sidecar).toBe(0)
+    expect(messages().sort()).toEqual(['after', 'before', 'opening'])
+  })
+
+  it('keeps a half-written line across close, and writes it once', () => {
+    const line = user('u2', 'split across close')
+    fs.appendFileSync(source, line.slice(0, 40))
+    host.catchUpSession('claude-code', SID)
+    const r = measure('close mid-line, reopen', () => {
+      host.stopHost()
+      fs.appendFileSync(source, line.slice(40))
+      host.configureHost(START)
+      host.registerSession('claude-code', source)
+      settle()
+    })
+    expect(r.source - CWD_PROBE).toBe(Buffer.byteLength(line))
+    expect(r.sidecar).toBe(0)
+    reopen()
+    expect(messages().sort()).toEqual(['before', 'opening', 'split across close'])
+    expect(fs.statSync(sidecar()).size).toBe(fs.statSync(source).size)
+  })
+
+  it('reads the rewritten file, not the old sidecar, when /compact rewrites it smaller', () => {
+    const compacted = user('c1', 'summary after compact')
+    const before = fs.statSync(source).size
+    const r = measure('/compact rewrite, smaller', () => {
+      fs.writeFileSync(source, compacted)
+      host.catchUpSession('claude-code', SID)
+      settle()
+    })
+    // The new file, and its head once more to know it next time.
+    expect(r.source).toBe(2 * Buffer.byteLength(compacted))
+    expect(r.sidecar).toBe(0)
+    expect(messages().sort()).toEqual(['before', 'opening', 'summary after compact'])
+    const reset = events.queryEvents({ agentType: 'agent', limit: 1000 }).find((e) => e.data.subtype === 'transcript_compacted')
+    expect(reset?.data.old_sidecar_bytes).toBe(before)
+  })
+
+  it('treats a replaced file (new inode) as a reset even when it is not smaller', () => {
+    const replacement = Buffer.concat([Buffer.from(user('u0', 'opening')), bulk(BIG, 'b'), Buffer.from(user('r1', 'replaced'))])
+    const tmp = source + '.tmp'
+    fs.writeFileSync(tmp, replacement)
+    const r = measure('replaced (new inode), larger', () => {
+      fs.renameSync(tmp, source)
+      host.catchUpSession('claude-code', SID)
+      settle()
+    })
+    // The new file is read from 0; the turn both files hold is written once.
+    expect(messages().sort()).toEqual(['before', 'opening', 'replaced'])
+    // From 0, once. A pass reads 10 MiB and stops at its last newline, so the
+    // line it cut is read again by the next pass: at most one line a pass.
+    expect(r.source).toBeGreaterThanOrEqual(replacement.length)
+    expect(r.source).toBeLessThan(replacement.length + Math.ceil(replacement.length / (10 * MB)) * MB)
+    const reset = events.queryEvents({ agentType: 'agent', limit: 1000 }).find((e) => e.data.subtype === 'transcript_compacted')
+    expect(reset?.data.source_replaced).toBe(true)
+    expect(r.sidecar).toBe(0)
+  })
+
+  it('carries on from its offset when only the file id changed (a 9P share)', () => {
+    const line = user('u4', 'same file, new id')
+    fs.writeFileSync(source + '.tmp', Buffer.concat([fs.readFileSync(source), Buffer.from(line)]))
+    fs.renameSync(source + '.tmp', source)
+    const r = measure('same content, new inode', () => { host.catchUpSession('claude-code', SID); settle() })
+    expect(r.source).toBe(4096 + Buffer.byteLength(line))
+    expect(events.queryEvents({ agentType: 'agent', limit: 1000 }).some((e) => e.data.subtype === 'transcript_compacted')).toBe(false)
+    expect(messages().sort()).toEqual(['before', 'opening', 'same file, new id'])
+  })
+})
+
+describe('across a reopen', () => {
+  it('snapshots the same digest a full read of the sidecar gives', () => {
+    reopen()
+    fs.appendFileSync(source, user('u3', 'hashed'))
+    host.catchUpSession('claude-code', SID)
+    const side = sidecar()
+    host.stopHost()
+    const snap = events.queryEvents({ agentType: 'agent', limit: 1000 })
+      .filter((e) => e.data.subtype === 'transcript_snapshot')
+      .sort((a, b) => Number(b.data.cumulative_bytes) - Number(a.data.cumulative_bytes))[0]
+    const bytes = fs.readFileSync(side)
+    expect(snap.data.cumulative_bytes).toBe(bytes.length)
+    expect(snap.data.cumulative_sha256).toBe(crypto.createHash('sha256').update(bytes).digest('hex'))
+  })
+
+  it('does not read a file replaced during Pause from 0 after Resume', () => {
+    eventBus.pause()
+    const replacement = Buffer.concat([Buffer.from(user('p0', 'paused secret')), bulk(2 * MB, 'p')])
+    fs.writeFileSync(source + '.tmp', replacement)
+    fs.renameSync(source + '.tmp', source)
+    host.catchUpSession('claude-code', SID)
+    eventBus.resume()
+    fs.appendFileSync(source, user('p1', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    settle()
+    expect(messages()).not.toContain('paused secret')
+    expect(messages()).toContain('after resume')
+    expect(fs.readFileSync(sidecar()).includes('paused secret')).toBe(false)
+  })
+})
+
+describe('finding the cwd of a transcript that opens with long lines', () => {
+  it('neither reads nor holds the whole file', async () => {
+    const { readTranscriptCwd } = await import('../optional-plugins/claude-code/adapter')
+    const p = path.join(scratch, 'long-head.jsonl')
+    // 40 MiB of cwd-less lines, then the line that names it.
+    fs.writeFileSync(p, Buffer.concat([bulk(40 * MB, 'h'), Buffer.from(user('u9', 'late'))]))
+    reads.byPath.clear()
+    expect(readTranscriptCwd(p)).toBeNull()
+    expect(readOf(p)).toBeLessThanOrEqual(16 * MB)
+
+    // A long line before the cwd is skipped, not a reason to stop.
+    fs.writeFileSync(p, Buffer.concat([bulk(3 * MB, 'h'), Buffer.from(user('u9', 'soon'))]))
+    reads.byPath.clear()
+    expect(readTranscriptCwd(p)).toBe('/tmp/big')
+    expect(readOf(p)).toBeLessThanOrEqual(4 * MB)
+
+    // A line past the per-line cap is skipped even when it carries the cwd.
+    const huge = JSON.stringify({ type: 'user', uuid: 'x', cwd: '/tmp/huge', message: { role: 'user', content: 'y'.repeat(2 * MB) } }) + '\n'
+    fs.writeFileSync(p, huge + user('u9', 'next'))
+    expect(readTranscriptCwd(p)).toBe('/tmp/big')
+  })
+})
