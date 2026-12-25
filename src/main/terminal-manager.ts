@@ -246,10 +246,11 @@ function rememberPaneState(session: TerminalSession, data: Record<string, unknow
 const DRAIN_QUIET_MS = 30
 
 /** Waits until the pane has read what its shell wrote before a command_end
- *  (see `whenPaneQuiet`), so that the end's byte range takes in the tail of
- *  its output. Ingest asks only for a command_end or a hook's boundary. */
+ *  or a boundary (see `whenPaneQuiet`), so that the end's byte range takes in
+ *  the tail of its output. Nothing else waits. */
 function terminalDrained(data: Record<string, unknown>): Promise<void> {
   if (typeof data.terminalId !== 'string') return Promise.resolve()
+  if (RECORDED_EFFECT.get(fieldText(data.subtype) ?? '')?.run !== 'stop') return Promise.resolve()
   const session = sessions.get(data.terminalId)
   if (!session) return Promise.resolve()
   return whenPaneQuiet(() => ({

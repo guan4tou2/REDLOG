@@ -164,9 +164,11 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
       prepare: () => true,
       recorded: () => undefined,
       ...(drained ? {
-        // terminal-manager's answer, made deterministic: the pty delivers
-        // what it held a moment later, and the pane is then quiet.
-        drained: async () => {
+        // terminal-manager's answer, made deterministic: only an end or a
+        // boundary waits (RECORDED_EFFECT's `stop`); the pty delivers what it
+        // held a moment later, and the pane is then quiet.
+        drained: async (data: Record<string, unknown>) => {
+          if (data.subtype !== 'command_end' && data.subtype !== 'command_boundary') return
           drains += 1
           await new Promise((r) => setTimeout(r, 5))
           if (unread) { write(unread); unread = 0 }
@@ -218,12 +220,6 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     configure(false)
     const io = await run(2)
     expect(io.len).toBe(64 * 1024)
-  })
-
-  it('does not wait for a command_start', async () => {
-    configure(true)
-    await post({ subtype: 'command_start', command: 'id', command_id: 'c3', source_timestamp: Date.now() })
-    expect(drains).toBe(0)
   })
 
   it('does not wait for an end that is already late: its time places it, not the cast size', async () => {
