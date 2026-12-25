@@ -2634,6 +2634,14 @@
   "transcript.emptyReason": "這裡按順序呈現你輸入了什麼、回來了什麼。它會隨著 shell 指令、代理對話與 HTTP 往返被擷取而填滿。",
   "transcript.expand": "顯示輸出",
   "transcript.filter": "篩選逐字稿…",
+  "transcript.filters.allTargets": "所有目標",
+  "transcript.filters.applied": "只顯示符合目標與已驗證篩選的工具呼叫。",
+  "transcript.filters.label": "篩選工具呼叫",
+  "transcript.filters.loadedOnly": "目標與已驗證篩選只套用到這裡已載入的資料列。載入較舊的資料列才能往前找。",
+  "transcript.filters.noTargets": "已載入的資料列中沒有目標",
+  "transcript.filters.target": "目標",
+  "transcript.filters.targetOption": "{{target}}（{{n}}）",
+  "transcript.filters.verifiedOnly": "只看已驗證",
   "transcript.kind.agent-tool": "工具",
   "transcript.kind.agent-turn": "代理",
   "transcript.kind.http": "http",
@@ -2680,6 +2688,7 @@
   "transcript.queryToolSessionOthers": "同一個 tool-use ID 也出現在另外 {{count}} 個 session；加上 session: 條件可以指定。",
   "transcript.queryUnparsable": "這個查詢沒有被送出",
   "transcript.recentSubset": "近期子集",
+  "transcript.renderMore": "顯示較早的 {{n}} 筆（尚有 {{total}} 筆未繪製）",
   "transcript.sessionChunk": "Session {{terminal}} · 第 {{seq}} 段",
   "transcript.showAll": "顯示全部 {{size}}",
   "transcript.spawnedBy": "由 {{tool}} 啟動",
@@ -2760,6 +2769,7 @@
   "workspace.noSessionMatch": "沒有符合的 Session",
   "workspace.noSessions.agent": "還沒有錄到 AI 對話",
   "workspace.noSessions.shell": "還沒有錄到終端機 Session",
+  "workspace.openSessions": "已開啟的 AI Session",
   "workspace.openTimeline": "開啟時間軸",
   "workspace.provider": "AI 來源",
   "workspace.reading.activities": "操作紀錄",
@@ -2769,5 +2779,6 @@
   "workspace.refreshSessions": "重新整理 Session",
   "workspace.searchCoverage": "搜尋範圍",
   "workspace.session": "來源 Session",
-  "workspace.sessionSearch": "依時間、來源或 ID 搜尋"
+  "workspace.sessionSearch": "依時間、來源或 ID 搜尋",
+  "workspace.sessionTab": "{{source}} {{time}} {{id}}"
 }

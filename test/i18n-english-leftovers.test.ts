@@ -34,7 +34,9 @@ const SAME_IN_BOTH = new Set([
   'loot.type.flag',
   // #176: the field names as Burp Suite and Caido print them, which have no zh-TW UI.
   'upstreamChain.burpDestination', 'upstreamChain.burpProxyHost', 'upstreamChain.burpProxyPort',
-  'upstreamChain.caidoHost', 'upstreamChain.caidoPort'
+  'upstreamChain.caidoHost', 'upstreamChain.caidoPort',
+  // #15: an AI session tab is its source, time and id, all filled in.
+  'workspace.sessionTab'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

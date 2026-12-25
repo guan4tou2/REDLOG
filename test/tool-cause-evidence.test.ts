@@ -14,6 +14,7 @@ let initDB: typeof import('../src/core/db').initDB
 let closeDB: typeof import('../src/core/db').closeDB
 let insertEvent: typeof import('../src/core/db/event-write').insertEvent
 let fetchToolCauseEvidence: typeof import('../src/core/db/event-queries').fetchToolCauseEvidence
+let fetchToolTargets: typeof import('../src/core/db/event-queries').fetchToolTargets
 let available = false
 
 if (requires('better-sqlite3').ok) {
@@ -24,6 +25,7 @@ if (requires('better-sqlite3').ok) {
   closeDB = db.closeDB
   insertEvent = write.insertEvent
   fetchToolCauseEvidence = queries.fetchToolCauseEvidence
+  fetchToolTargets = queries.fetchToolTargets
   available = true
 }
 
@@ -50,8 +52,10 @@ describeDB('captured evidence for an AI tool call', () => {
     const found = fetchToolCauseEvidence([{ toolUseId: 'toolu_A', sessionIds: [S], ts: Date.now() }])
     expect(found.map((e) => e.eventId).sort()).toEqual([start.id, end.id].sort())
     expect(found[0]).toMatchObject({ toolUseId: 'toolu_A', agentType: 'shell', command: 'nmap -sV 10.0.0.5' })
-    // Identifiers and the captured command only: no output, and nothing of the transcript.
-    for (const e of found) expect(Object.keys(e).sort()).toEqual(['agentType', 'command', 'eventId', 'subtype', 'timestamp', 'toolUseId'])
+    // Identifiers, the run and the captured command only: no output, and nothing of the transcript.
+    for (const e of found) expect(Object.keys(e).sort()).toEqual(['agentType', 'command', 'commandId', 'eventId', 'subtype', 'timestamp', 'toolUseId'])
+    // Both rows of the run say which run they are: the Transcript shows one line for it.
+    expect(new Set(found.map((e) => e.commandId))).toEqual(new Set(['c1']))
   })
 
   it('is not fooled by the same command, by an agent row, by another session or by another agent', () => {
@@ -80,5 +84,42 @@ describeDB('captured evidence for an AI tool call', () => {
     expect(fetchToolCauseEvidence([])).toEqual([])
     expect(() => fetchToolCauseEvidence([{ toolUseId: "x' OR 1=1", sessionIds: [S], ts: Date.now() }])).toThrow(/Invalid/)
     expect(() => fetchToolCauseEvidence([{ toolUseId: 'toolu_A', sessionIds: ['../x'], ts: Date.now() }])).toThrow(/Invalid/)
+  })
+
+  it('carries a captured row\'s own target', () => {
+    insertEvent('shell', { subtype: 'command_end', command: 'curl http://10.0.0.7/', command_id: 'c7', exit_code: 0, ...cause('toolu_D') }, { ...ids, targetId: '10.0.0.7' })
+    expect(fetchToolCauseEvidence([{ toolUseId: 'toolu_D', sessionIds: [S], ts: Date.now() }])[0]).toMatchObject({ target: '10.0.0.7', commandId: 'c7' })
+  })
+})
+
+// #15: the host each AI tool call aims at, for the Transcript's target filter.
+// Read as the tailer reads it for the scope warning (agent-tool-target.ts).
+describeDB('the target of an AI tool call', () => {
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tool-target-'))
+    initDB(dir)
+  })
+  afterEach(() => {
+    closeDB()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reads the host from a command or a URL, and nothing from a file path or a non-agent row', () => {
+    const call = (input: Record<string, unknown>, tool = 'Bash') => insertEvent('agent', { subtype: 'tool_call', agent: 'claude-code', session_id: S, tool_use_id: `t${Math.random()}`, tool_name: tool, tool_input: input }, ids)!.id
+    const curl = call({ command: 'curl -s http://10.0.0.9/admin' })
+    const fetch = call({ url: 'https://App.Example.com/login', prompt: 'p' }, 'WebFetch')
+    const read = call({ file_path: '/etc/hosts' }, 'Read')
+    const shell = insertEvent('shell', { subtype: 'command_start', command: 'curl http://10.0.0.8/', command_id: 'c9' }, ids)!.id
+    const got = new Map(fetchToolTargets([curl, fetch, read, shell, 'missing']).map((r) => [r.eventId, r.target]))
+    expect(got.get(curl)).toBe('10.0.0.9')
+    expect(got.get(fetch)?.toLowerCase()).toBe('app.example.com')
+    expect(got.has(read)).toBe(false)
+    expect(got.has(shell)).toBe(false)
+  })
+
+  it('refuses an ask it would not bound', () => {
+    expect(fetchToolTargets([])).toEqual([])
+    expect(() => fetchToolTargets(Array.from({ length: 2001 }, (_, i) => `e${i}`))).toThrow(/Invalid/)
+    expect(() => fetchToolTargets([7 as unknown as string])).toThrow(/Invalid/)
   })
 })
