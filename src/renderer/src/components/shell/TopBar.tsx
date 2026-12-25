@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { flushSync } from 'react-dom'
 import { PenLine, Search, Settings as SettingsIcon } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
@@ -190,10 +189,11 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
   useLayoutEffect(() => { check.current() })
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
-    // flushSync: a resize observation lands after layout and before paint;
-    // committing the step there (and each further step from the layout
-    // effect) means no overflowing frame is painted or measured.
-    const observer = new ResizeObserver(() => { flushSync(() => check.current()) })
+    // No flushSync here: with the step committed inside the observer, CI
+    // (Linux, 800 wide) left the row one step short, most likely because the
+    // observation after the step was not delivered. The frame between a
+    // resize and the step is clipped instead.
+    const observer = new ResizeObserver(() => check.current())
     if (bar.current) observer.observe(bar.current)
     if (right.current) observer.observe(right.current)
     return () => observer.disconnect()
