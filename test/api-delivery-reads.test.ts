@@ -49,6 +49,7 @@ const marks = await import('../src/core/delivery/marks')
 const ops = await import('../src/core/db/operators')
 const { ingest } = await import('../src/core/ingest')
 const { insertEvent } = await import('../src/core/db/event-write')
+const { DEFAULT_CONFIG, saveConfig } = await import('../src/core/config')
 
 let dir = ''
 let token = ''
@@ -323,8 +324,11 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
       const offsetOf = (i: number): number => Buffer.byteLength(meta + lines.slice(0, i).join(''))
       const session = insertEvent('shell', { subtype: 'session_start', source: 'builtin-terminal', terminalId, recordingId, castPath: cast }, { ...OP, occurredAt: base })!
       answer(session.id)
-      const row = (subtype: string, atS: number, commandId: string, extra: Record<string, unknown> = {}) =>
-        insertEvent('shell', { subtype, source: 'builtin-terminal', terminalId, recordingId, command_id: commandId, ...extra }, { ...OP, occurredAt: base + atS * 1000 })!
+      // A command id is an operation's key across the project, and a mark
+      // spreads over every row that carries it: each recording has its own.
+      const row = (subtype: string, atS: number, commandId: string, extra: Record<string, unknown> = {}, targetId?: string) =>
+        insertEvent('shell', { subtype, source: 'builtin-terminal', terminalId, recordingId, command_id: `${recordingId}:${commandId}`, ...extra },
+          { ...OP, occurredAt: base + atS * 1000, ...(targetId ? { targetId } : {}) })!
       /** The byte range of frames [from, to). */
       const range = (from: number, to: number) => ({ io: { stream: 'cast', ref: cast, off: offsetOf(from), len: offsetOf(to) - offsetOf(from) } })
       return { row, range }
@@ -361,18 +365,59 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
       expect(refused.raw.toString()).not.toContain('WITHHELD-OUTPUT')
     })
 
-    it('serves an honest command whose settle tail holds a withheld command\'s start', async () => {
+    // The tolerances widen the withheld command, not the slice. A withheld
+    // command that starts in an honest neighbour's settle tail therefore
+    // refuses the neighbour too: the tail's frames cannot be told apart from
+    // the withheld command's first output. Accepted by the security review.
+    it('refuses an honest command whose settle tail holds a withheld command\'s start', async () => {
       const r = recording([[1, 'HONEST-OUTPUT\n'], [1.2, 'HONEST-TAIL\n'], [3, 'WITHHELD-OUTPUT\n']])
       const tStart = r.row('command_start', 0.95, 't1', { command: 'id' })
       const tEnd = r.row('command_end', 1.1, 't1', { command: 'id', exit_code: 0, duration_sec: 0.15, ...r.range(0, 2) })
-      // W starts after T's last frame less the end settle: inside the tail.
       const w = r.row('command_start', 1.15, 'w1', { command: 'cat secret' })
+      answer(tStart.id, tEnd.id)
+      withhold(w.id)
+      expect((await replay(tEnd.id)).status).toBe(403)
+    })
+
+    it('serves an honest command when the withheld one starts past its settle tail', async () => {
+      const r = recording([[1, 'HONEST-OUTPUT\n'], [1.2, 'HONEST-TAIL\n'], [3, 'WITHHELD-OUTPUT\n']])
+      const tStart = r.row('command_start', 0.95, 't1', { command: 'id' })
+      const tEnd = r.row('command_end', 1.1, 't1', { command: 'id', exit_code: 0, duration_sec: 0.15, ...r.range(0, 2) })
+      const w = r.row('command_start', 2.9, 'w1', { command: 'cat secret' })
       answer(tStart.id, tEnd.id)
       withhold(w.id)
       const served = await replay(tEnd.id)
       expect(served.status).toBe(200)
       expect(served.json().text).toContain('HONEST-OUTPUT')
       expect(served.json().text).not.toContain('WITHHELD-OUTPUT')
+    })
+
+    // Review probe H1: a short withheld command in the slice's last 250 ms.
+    it('refuses a slice whose last moments hold a short withheld command', async () => {
+      const r = recording([[1, 'T-OUTPUT\n'], [1.2, 'SHORT-WITHHELD\n']])
+      const tStart = r.row('command_start', 0.95, 't1', { command: 'id' })
+      const tEnd = r.row('command_end', 1.25, 't1', { command: 'id', exit_code: 0, duration_sec: 0.3, ...r.range(0, 2) })
+      const wStart = r.row('command_start', 1.15, 'w1', { command: 'cat secret' })
+      const wEnd = r.row('command_end', 1.21, 'w1', { command: 'cat secret', exit_code: 0 })
+      answer(tStart.id, tEnd.id)
+      withhold(wStart.id, wEnd.id)
+      const refused = await replay(tEnd.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('SHORT-WITHHELD')
+    })
+
+    // Low: a row of the pane inside the recording's time that names no
+    // recording, or the one before a rotation, is the recording's too.
+    it('refuses for a withheld row of the pane that names another recording or none', async () => {
+      for (const named of [{ recordingId: 'rec-before-rotation' }, { recordingId: undefined }]) {
+        const r = recording([[1, 'NEIGHBOUR-OUTPUT\n'], [3, 'WITHHELD-OUTPUT\n']])
+        const nStart = r.row('command_start', 0.9, 'n1', { command: 'ls' })
+        const w = r.row('command_start', 2.5, 'w1', { command: 'cat secret', ...named })
+        const end = r.row('command_end', 3.5, 'n1', { command: 'ls', exit_code: 0, duration_sec: 2.6, ...r.range(0, 2) })
+        answer(nStart.id, end.id)
+        withhold(w.id)
+        expect((await replay(end.id)).status).toBe(403)
+      }
     })
 
     it('lets a running withheld command block every later slice until it ends', async () => {
@@ -386,12 +431,50 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
       const refused = await replay(lEnd.id)
       expect(refused.status).toBe(403)
       expect(refused.raw.toString()).not.toContain('LATER-OUTPUT')
-      // Once W has ended, before the later slice, the later slice is served.
-      const wEnd = r.row('command_end', 1.5, 'w1', { command: 'tail -f secret', exit_code: 0 })
-      withhold(wEnd.id)
-      const served = await replay(lEnd.id)
-      expect(served.status).toBe(200)
-      expect(served.json().text).toContain('LATER-OUTPUT')
+    })
+
+    // Review probe K1: an end row is the producer's word. One carrying W's
+    // command_id does not end a command the operator left out: it runs until
+    // its recording ends. (The operator's mark spreads to every row of the
+    // operation, so the forged end is withheld with it.)
+    it('keeps a do-not-export command open past a forged end that names it', async () => {
+      const r = recording([[1, 'W-OUTPUT\n'], [3, 'W-LATER-OUTPUT\n']])
+      const w = r.row('command_start', 0.5, 'w1', { command: 'tail -f secret' })
+      const forged = r.row('command_end', 1.5, 'w1', { command: 'tail -f secret', exit_code: 0 })
+      const lStart = r.row('command_start', 2.9, 'l1', { command: 'pwd' })
+      const lEnd = r.row('command_end', 3.1, 'l1', { command: 'pwd', exit_code: 0, duration_sec: 0.2, ...r.range(1, 2) })
+      answer(lStart.id, lEnd.id)
+      withhold(w.id)
+      expect(forged.data.command_id).toBe(w.data.command_id)
+      const refused = await replay(lEnd.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('W-LATER-OUTPUT')
+    })
+
+    // Out of scope is the scope's answer, not the operator's: such a command
+    // still ends at its end row (K1 stays a residual risk there, and needs W's
+    // command_id).
+    it('lets an out-of-scope command end at its end row', async () => {
+      const outside = 'out.replay-test.example'
+      const file = path.join(dir, 'config.yaml')
+      const before = fs.existsSync(file) ? fs.readFileSync(file) : null
+      saveConfig(dir, { ...DEFAULT_CONFIG, scope: { ...DEFAULT_CONFIG.scope, targets: ['in.replay-test.example'], excludeTargets: [outside] } })
+      try {
+        const r = recording([[1, 'W-OUTPUT\n'], [3, 'LATER-OUTPUT\n']])
+        r.row('command_start', 0.5, 'w1', { command: 'curl outside' }, outside)
+        const lStart = r.row('command_start', 2.9, 'l1', { command: 'pwd' })
+        const lEnd = r.row('command_end', 3.1, 'l1', { command: 'pwd', exit_code: 0, duration_sec: 0.2, ...r.range(1, 2) })
+        answer(lStart.id, lEnd.id)
+        // Running, it blocks the later slice.
+        expect((await replay(lEnd.id)).status).toBe(403)
+        r.row('command_end', 1.5, 'w1', { command: 'curl outside', exit_code: 0 }, outside)
+        const served = await replay(lEnd.id)
+        expect(served.status).toBe(200)
+        expect(served.json().text).toContain('LATER-OUTPUT')
+      } finally {
+        if (before) fs.writeFileSync(file, before)
+        else fs.rmSync(file, { force: true })
+      }
     })
   })
 

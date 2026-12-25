@@ -8,7 +8,7 @@ import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
-import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryCommandRowsOfRecording, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
+import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor, toQueryPage } from './query-page'
@@ -596,42 +596,64 @@ function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) 
   return loaded
 }
 
-/** True when a replay slice of `recordingId` would carry output of a command
- *  deliver() withholds (#328). The slice's byte range is the producer's word,
- *  so what it covers is read from the cast's own frame times, and what fell in
- *  that time from the command rows' times: a withheld command whose rows lie
- *  strictly inside the frame span, past the start skew and before the end
- *  settle (the edges a neighbour's honest bracket is allowed), refuses the
- *  slice. A withheld command with no end yet is open up to now, so its start
- *  alone refuses every slice after it. Frames whose times cannot be placed
- *  count as all time. */
-function replayOverlapsWithheld(recordingId: string, slice: CastSlice): boolean {
+/** True when a replay slice would carry output of a command deliver()
+ *  withholds (#328). The slice's byte range is the producer's word, so what it
+ *  covers is read from the cast's own frame times, and what fell in that time
+ *  from the command rows' times. The tolerances widen the withheld command, not
+ *  the slice: a command whose rows come within START_SKEW_MS before the last
+ *  frame or END_SETTLE_MS after the first refuses it, so a short one in the
+ *  slice's last moments does too. Frames whose times cannot be placed count as
+ *  all time.
+ *
+ *  How long a withheld command runs: one the operator left out (`do-not-export`)
+ *  or cleared runs from its start until its recording ends, or for ever while
+ *  the recording is live, whatever end rows say, because an end row is the
+ *  producer's word and a forged one would open the rest of its output. Any
+ *  other withheld command runs to its last end row, or for ever when it has
+ *  started and has none. */
+function replayOverlapsWithheld(
+  session: { recordingId: string; terminalId: string; startedAt: number }, slice: CastSlice
+): boolean {
   if (slice.frameSpanMs === null) return false
-  const lo = slice.frameSpanMs ? slice.frameSpanMs.first + START_SKEW_MS : -Infinity
-  const hi = slice.frameSpanMs ? slice.frameSpanMs.last - END_SETTLE_MS : Infinity
-  // A command that starts at or after `hi` cannot overlap, so its rows are not read.
-  const rows = queryCommandRowsOfRecording(recordingId, Number.isFinite(hi) ? hi : Number.MAX_SAFE_INTEGER)
+  const first = slice.frameSpanMs ? slice.frameSpanMs.first : -Infinity
+  const last = slice.frameSpanMs ? slice.frameSpanMs.last : Infinity
+  const endedAt = queryBuiltinTerminalSessionEnd(session.recordingId)?.timestamp ?? Infinity
+  const until = Math.min(last + END_SETTLE_MS, Number.MAX_SAFE_INTEGER)
+  const rows = queryCommandRowsOfRecording({
+    recordingId: session.recordingId, terminalId: session.terminalId,
+    fromMs: session.startedAt, toMs: Math.min(endedAt, Number.MAX_SAFE_INTEGER)
+  }, until)
   if (!rows.length) return false
   const loaded = activeReadDelivery(rows)
-  const delivered = new Set(collectDelivery(loaded, deliver(loaded)).rows.map(row => row.id))
+  const delivered = new Set<string>()
+  const reasonOf = new Map<string, string>()
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'row') delivered.add(item.row.id)
+    else if (item.kind === 'stub') reasonOf.set(item.id, item.withheld)
+  }
   const ended = new Map<string, number>()
-  const span = new Map<string, { from: number; to: number; started: boolean }>()
+  const held = new Map<string, { from: number; to: number; started: boolean; strict: boolean }>()
   for (const row of rows) {
     const d = row.data as Record<string, unknown>
     const id = typeof d.command_id === 'string' && d.command_id ? d.command_id : null
-    if (id && kindOf(row)?.id === 'shell:command_end') ended.set(id, Math.max(ended.get(id) ?? -Infinity, row.timestamp))
+    const kind = kindOf(row)?.id
+    if (id && kind === 'shell:command_end') ended.set(id, Math.max(ended.get(id) ?? -Infinity, row.timestamp))
     if (delivered.has(row.id)) continue
     const key = id ?? `row:${row.id}`
-    const held = span.get(key) ?? { from: row.timestamp, to: row.timestamp, started: false }
-    held.from = Math.min(held.from, row.timestamp)
-    held.to = Math.max(held.to, row.timestamp)
-    held.started ||= kindOf(row)?.id === 'shell:command_start'
-    span.set(key, held)
+    const group = held.get(key) ?? { from: row.timestamp, to: row.timestamp, started: false, strict: false }
+    group.from = Math.min(group.from, row.timestamp)
+    group.to = Math.max(group.to, row.timestamp)
+    group.started ||= kind === 'shell:command_start'
+    const reason = reasonOf.get(row.id)
+    group.strict ||= reason === 'operator-excluded' || reason === 'cleared'
+    held.set(key, group)
   }
-  for (const [key, held] of span) {
+  for (const [key, group] of held) {
     const end = ended.get(key)
-    const to = held.started && end === undefined ? Infinity : Math.max(held.to, end ?? -Infinity)
-    if (held.from < hi && to > lo) return true
+    const to = group.started && group.strict ? endedAt
+      : group.started && end === undefined ? Infinity
+        : Math.max(group.to, end ?? -Infinity)
+    if (group.from - START_SKEW_MS < last && to + END_SETTLE_MS > first) return true
   }
   return false
 }
@@ -1354,7 +1376,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; replay refused' }); return }
       if (!slice) { json(res, 500, { error: 'failed to read cast file' }); return }
       // Both the byte range and the time window answer to the same check.
-      if (typeof fd.recordingId === 'string' && replayOverlapsWithheld(fd.recordingId, slice)) {
+      if (typeof fd.recordingId === 'string' && sess && replayOverlapsWithheld({
+        recordingId: fd.recordingId, terminalId: String(sess.data.terminalId ?? fd.terminalId), startedAt: sess.timestamp
+      }, slice)) {
         json(res, 403, { error: 'replay would carry a withheld command' }); return
       }
       const replay = { ...target, data: { subtype: td.subtype as string, output: slice.text, castPath } }
