@@ -884,8 +884,9 @@ function startProject(project: ProjectMeta): void {
     // Spec 073 FR-039: a project restored on another computer gets its chained
     // signing-key change before any other row, so every row this computer
     // signs comes after it. When the change is pending and cannot be written
-    // this throws, and the open is refused below: a row signed before the
-    // change would leave the chain unverifiable from there.
+    // the call fails, and so does the open (the catch below stops the
+    // project): a row signed before the change would leave the chain
+    // unverifiable from there.
     const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
     if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)

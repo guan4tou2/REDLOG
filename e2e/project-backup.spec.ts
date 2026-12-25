@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import crypto from 'crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { launchWithTempHome, resizeMainWindow } from './helpers'
@@ -189,6 +189,62 @@ test('restore on another computer: the new key\'s fingerprint is shown, and Evid
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
+  } finally {
+    await app.close()
+    rmSync(dest, { recursive: true, force: true })
+  }
+})
+
+// The re-review's M-new: a restored project whose pending key change cannot be
+// written is not opened, and says why; with the key back it opens.
+test('a restored project whose key change cannot be written is not opened, and says why', async ({}, testInfo) => {
+  test.setTimeout(240_000)
+  const { app, page, tmpHome } = await launchWithTempHome()
+  const dest = mkdtempSync(join(tmpdir(), 'redlog-e2e-backup-refuse-'))
+  const answerDialog = (dir: string): Promise<void> => app.evaluate(({ dialog }, d) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] })
+  }, dir)
+  try {
+    await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
+    const redlog = join(tmpHome, '.redlog')
+    const project = await page.evaluate(async () => {
+      const p = await window.redlog.project.create('Refuse Lab')
+      return { id: p.id, path: p.path }
+    })
+    await page.evaluate(() => window.redlog.project.close())
+    await page.reload()
+    const row = page.getByTestId('project-row').filter({ has: page.getByRole('button', { name: 'Refuse Lab', exact: true }) })
+    await answerDialog(dest)
+    await row.locator('[data-project-actions]').click()
+    await page.getByRole('menuitem', { name: 'Back up…' }).click()
+    await expect(page.getByText('Backed up Refuse Lab')).toBeVisible({ timeout: 30_000 })
+    expect(await page.evaluate((id) => window.redlog.project.delete(id), project.id)).toBe(true)
+    rmSync(join(redlog, 'keys'), { recursive: true, force: true })
+    await page.reload()
+    await answerDialog(join(dest, readdirSync(dest)[0]))
+    await page.getByTestId('project-restore-backup').click()
+    await expect.poll(() => existsSync(join(project.path, 'restored-from.json')), { timeout: 30_000 }).toBe(true)
+    const events = (): number => readFileSync(join(project.path, 'restored-from.json'), 'utf8').includes('"eventId"') ? 1 : 0
+
+    // The folder moved on before its first open: this computer has no key.
+    renameSync(join(redlog, 'keys'), join(redlog, 'keys-away'))
+    for (const locale of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
+      await page.reload()
+      await row.getByRole('button', { name: 'Refuse Lab', exact: true }).click()
+      await expect(page.getByText(locale === 'en' ? 'Could not open the project' : '無法開啟專案')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText(locale === 'en' ? 'nothing was signed' : '也沒有簽任何紀錄', { exact: false })).toBeVisible()
+      await expect(page.getByTestId('status-bar-recording')).toHaveCount(0)
+      expect(events()).toBe(0)
+      await shoot(page, app, `open-refused-key-change-${locale}`, (n) => testInfo.outputPath(n))
+    }
+
+    // The key back: the change is written on this open.
+    renameSync(join(redlog, 'keys-away'), join(redlog, 'keys'))
+    await page.reload()
+    await row.getByRole('button', { name: 'Refuse Lab', exact: true }).click()
+    await expect(page.getByTestId('status-bar-recording')).toBeVisible({ timeout: 30_000 })
+    expect(events()).toBe(1)
   } finally {
     await app.close()
     rmSync(dest, { recursive: true, force: true })
