@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { copyFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, REPO_ROOT } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow, REPO_ROOT } from './helpers'
 
 // #176 on the real app: a Burp project options file imported on the Targets
 // page. The native file picker is the one thing replaced (`showOpenDialog`
@@ -106,7 +106,7 @@ test.describe.serial('Burp and Caido scope import (#176)', () => {
     await pickerReturns(file)
     const before = (await scopeVersions()).length
     await page.getByTestId('scope-import').click()
-    await expect(page.getByTestId('scope-rules-note')).toContainText('not valid YAML or JSON')
+    await expect(page.getByTestId('scope-rules-note')).toContainText('Scope rules not imported, the scope is unchanged. The file is not valid JSON')
     await shot('targets-error-en')
     expect((await scopeVersions()).length).toBe(before)
   })
@@ -130,6 +130,31 @@ test.describe.serial('Burp and Caido scope import (#176)', () => {
     await resizeMainWindow(app, 1600, 1000)
     await shot('targets-preview-zh')
     await page.getByTestId('scope-import-cancel').click()
+  })
+
+  test('a Burp file set as the scope file says which of its rules are not in force', async () => {
+    const file = join(home, 'scope-file-burp.json')
+    copyFileSync(join(FIXTURES, 'burp-advanced.json'), file)
+    await page.evaluate(async (p) => {
+      const config = await window.redlog.config.get()
+      await window.redlog.config.save({ ...config, scope: { ...config.scope, scopeFile: p } })
+    }, file)
+    for (const locale of ['en', 'zh-TW']) {
+      await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
+      await page.reload()
+      await page.waitForSelector('[data-testid="view-root"]')
+      await openView(page, 'settings')
+      await openSettingsPage(page, 'scope')
+      const dropped = page.getByTestId('scope-file-dropped')
+      await expect(dropped).toBeVisible()
+      await expect(dropped.getByTestId('scope-import-refused-rule')).toHaveCount(4)
+      if (locale === 'en') await expect(dropped).toContainText('2 exclusion rules are not in force')
+      await shot(`scope-file-dropped-${locale === 'en' ? 'en' : 'zh'}`, 'scope-file-dropped')
+    }
+    await page.evaluate(async () => {
+      const config = await window.redlog.config.get()
+      await window.redlog.config.save({ ...config, scope: { ...config.scope, scopeFile: '' } })
+    })
   })
 
   test('create card: the preview, both locales', async () => {

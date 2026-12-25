@@ -26,6 +26,20 @@ export function describeImportFailure(f: ProfileFailure, t: Translate): string {
   }
 }
 
+/** The same failures, worded for the Targets page (#176): there the file is a
+ *  Burp or Caido scope and what is kept is the scope rules, not a profile. */
+export function describeScopeImportFailure(f: ProfileFailure, t: Translate): string {
+  switch (f.code) {
+    case 'read': return t('scopeImport.failed.read', { detail: f.detail })
+    case 'parse': return t('scopeImport.failed.parse', { detail: f.detail })
+    case 'empty': return t('scopeImport.failed.empty')
+    case 'presets': return t('scopeImport.failed.presets', { count: f.count })
+    case 'version': case 'unknown': case 'shape': return t('scopeImport.failed.notForeign')
+    case 'tooLarge': return t('scopeImport.failed.tooLarge', { size: Math.round(f.limit / (1024 * 1024)) })
+    case 'notScope': return t('scopeImport.notScope')
+  }
+}
+
 function Entries({ label, entries, testId, t }: { label: string; entries: string[]; testId: string; t: Translate }): JSX.Element | null {
   if (entries.length === 0) return null
   return <div data-testid={testId}>
@@ -37,10 +51,10 @@ function Entries({ label, entries, testId, t }: { label: string; entries: string
   </div>
 }
 
-function Refused({ rules, t }: { rules: RefusedRule[]; t: Translate }): JSX.Element | null {
+export function RefusedRules({ rules, t, heading = true }: { rules: RefusedRule[]; t: Translate; heading?: boolean }): JSX.Element | null {
   if (rules.length === 0) return null
   return <div data-testid="scope-import-refused">
-    <h3 className="text-xs font-medium text-redlog-text">{t('scopeImport.refused')} <span className="font-mono text-redlog-text-dim">{rules.length}</span></h3>
+    {heading && <h3 className="text-xs font-medium text-redlog-text">{t('scopeImport.refused')} <span className="font-mono text-redlog-text-dim">{rules.length}</span></h3>}
     <ul className="mt-1 space-y-1 text-xs">
       {rules.slice(0, SHOWN).map((r, i) => (
         <li key={i} data-testid="scope-import-refused-rule" data-reason={r.reason} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4">
@@ -78,7 +92,7 @@ export function ScopeImportPreview({ plan, busy, onConfirm, onCancel, t }: {
     <Entries label={t('scopeImport.addTargets')} entries={plan.addTargets} testId="scope-import-targets" t={t} />
     <Entries label={t('scopeImport.addExcludes')} entries={plan.addExcludes} testId="scope-import-excludes" t={t} />
     {count === 0 && <p data-testid="scope-import-nothing" className="text-xs text-redlog-text-dim">{t('scopeImport.nothing')}</p>}
-    <Refused rules={plan.refused} t={t} />
+    <RefusedRules rules={plan.refused} t={t} />
     </div>
     {plan.alreadyListed > 0 && <p data-testid="scope-import-already" className="text-xs text-redlog-text-dim">{t('scopeImport.already', { count: plan.alreadyListed })}</p>}
     {plan.unread > 0 && <p data-testid="scope-import-unread" role="alert" className="text-xs text-redlog-warn">{t('scopeImport.unread', { count: plan.unread })}</p>}

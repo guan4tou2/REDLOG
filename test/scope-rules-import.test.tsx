@@ -89,9 +89,10 @@ describe('importing a proxy scope on the Targets page', () => {
   })
 
   it.each<[string, ProfileImportResult, string]>([
-    ['too large', { status: 'failed', failure: { code: 'tooLarge', limit: MAX_PROFILE_BYTES } }, 'Not imported. The file is larger than 4 MB.'],
+    ['too large', { status: 'failed', failure: { code: 'tooLarge', limit: MAX_PROFILE_BYTES } }, 'Scope rules not imported, the scope is unchanged. The file is larger than 4 MB.'],
     ['a RedLog profile', { status: 'failed', failure: { code: 'notScope' } }, 'Not imported. This is a RedLog profile; import it when creating a project.'],
-    ['unparseable', { status: 'failed', failure: { code: 'parse', detail: 'Unexpected token' } }, 'Profile not imported, your current settings were kept. The file is not valid YAML or JSON: Unexpected token']
+    ['unparseable', { status: 'failed', failure: { code: 'parse', detail: 'Unexpected token' } }, 'Scope rules not imported, the scope is unchanged. The file is not valid JSON: Unexpected token'],
+    ['not Burp or Caido', { status: 'failed', failure: { code: 'unknown', fields: ['x'] } }, 'Scope rules not imported, the scope is unchanged. The file is not a Burp Suite project options file or a Caido scope.']
   ])('names a file that is %s and writes nothing', async (_name, result, text) => {
     const { patch } = mount(result)
     fireEvent.click(screen.getByTestId('scope-import'))

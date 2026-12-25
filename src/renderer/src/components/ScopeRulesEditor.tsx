@@ -7,7 +7,7 @@ import { isComposing } from '../lib/ime'
 import { isProseLine, parseScopeInput, splitRejected } from '../lib/scopeInput'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
-import { ScopeImportPreview, describeImportFailure } from './ScopeImportPreview'
+import { ScopeImportPreview, describeScopeImportFailure } from './ScopeImportPreview'
 
 /** The declared rules as one read returned them. `absent` says which list the
  *  file did not have at all: a save's `base` must say so, or main sees `[]`
@@ -146,12 +146,12 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     try {
       const r = await window.redlog.config.importProfile({ scopeOnly: true })
       if (!live.current || r.status === 'cancelled') return
-      if (r.status === 'failed') { setForeign(null); setNote({ kind: 'importFailed', text: describeImportFailure(r.failure, t) }); return }
-      if (!r.profile.source) { setNote({ kind: 'importFailed', text: describeImportFailure({ code: 'notScope' }, t) }); return }
+      if (r.status === 'failed') { setForeign(null); setNote({ kind: 'importFailed', text: describeScopeImportFailure(r.failure, t) }); return }
+      if (!r.profile.source) { setNote({ kind: 'importFailed', text: describeScopeImportFailure({ code: 'notScope' }, t) }); return }
       setNote(null)
       setForeign(r.profile.source)
     } catch (e) {
-      if (live.current) setNote({ kind: 'importFailed', text: describeImportFailure({ code: 'read', detail: String((e as Error)?.message ?? e) }, t) })
+      if (live.current) setNote({ kind: 'importFailed', text: describeScopeImportFailure({ code: 'read', detail: String((e as Error)?.message ?? e) }, t) })
     } finally {
       if (live.current) setPicking(false)
     }

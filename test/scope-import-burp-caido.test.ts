@@ -242,7 +242,11 @@ describe('the file on disk', () => {
   it('reads a Burp file set as the project scope file into exact entries only', () => {
     const file = path.join(dir, 'burp.json')
     fs.copyFileSync(path.join(FIXTURES, 'burp-advanced.json'), file)
-    expect(readScopeFile(file)).toEqual({ ok: true, entries: ['acme-corp.test', '*.acme-staging.test', '10.20.0.0/16', '*.acme-corp.test'] })
+    const read = readScopeFile(file)
+    expect(read).toMatchObject({ ok: true, entries: ['acme-corp.test', '*.acme-staging.test', '10.20.0.0/16', '*.acme-corp.test'] })
+    // And says what it left out, so a project is not narrowed silently.
+    expect(read.ok && read.dropped).toMatchObject({ format: 'burp', excludes: 2, unread: 0 })
+    expect(read.ok && read.dropped?.refused.map((r) => r.reason)).toEqual(['protocol', 'regex', 'disabled', 'subdomainsOnly'])
   })
 })
 
