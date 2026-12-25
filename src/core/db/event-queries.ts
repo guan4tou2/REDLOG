@@ -20,6 +20,7 @@ import type { ParsedQuery, QueryCondition } from '../query/contract'
 import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
+import { exactKind } from '../kinds/registry'
 import { httpExchangeSql } from '../activity-projection'
 import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
 
@@ -927,6 +928,23 @@ export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEve
       AND json_extract(data, '$.recordingId') = ?
     ORDER BY rowid DESC LIMIT 1`).get(recordingId) as Record<string, unknown> | undefined
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The command rows (start, end, output) that name `recordingId`, in both
+ *  tiers, up to `untilMs`. Whatever wrote them: replay asks deliver() about
+ *  each, and a forged row can only make it refuse more (#328). */
+export function queryCommandRowsOfRecording(recordingId: string, untilMs: number): RedLogEvent[] {
+  const ids: string[] = []
+  for (const k of ['shell:command_start', 'shell:command_end', 'shell:command_output'] as const) { const id = exactKind(k)?.id; if (id) ids.push(id) }
+  if (ids.length !== 3) throw new Error('command kinds missing from the registry')
+  const agent = ids[0].slice(0, ids[0].indexOf(':'))
+  const [start, end, output] = ids.map(id => id.slice(id.indexOf(':') + 1))
+  const where = `WHERE agent_type = ? AND (subtype = ? OR subtype = ? OR subtype = ?)
+      AND json_extract(data, '$.recordingId') = ? AND timestamp <= ?`
+  const db = getReadonlyDB()
+  const chained = db.prepare(`SELECT *, rowid AS _row FROM events ${where}`).all(agent, start, end, output, recordingId, untilMs) as Array<Record<string, unknown>>
+  const logged = db.prepare(`SELECT *, rowid AS _row FROM events_logged ${where}`).all(agent, start, end, output, recordingId, untilMs) as Array<Record<string, unknown>>
+  return [...chained.map(row => rowToEvent({ ...row, tier: 'chained' })), ...logged.map(row => rowToEvent({ ...row, tier: 'logged' }))]
 }
 
 export function queryBuiltinTerminalSessions(): RedLogEvent[] {

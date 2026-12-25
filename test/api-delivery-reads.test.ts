@@ -302,6 +302,99 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(delivered.json()).toEqual({ error: 'no cast file for this recording' })
   })
 
+  // #328 follow-up. A replay slice is read from a byte range the producer
+  // stamped, or from a time window; either can reach into a withheld command.
+  // The check reads what the slice covers from the cast's frame times, and
+  // refuses when a withheld command's rows fall inside it.
+  describe('replay refuses a slice that carries a withheld command', () => {
+    let n = 0
+    /** A cast whose frames are `frames` ([seconds, text]), the session_start
+     *  that names it, and a way to write command rows at cast times. */
+    const recording = (frames: Array<[number, string]>) => {
+      const recordingId = `rec-overlap-${++n}`
+      const terminalId = `term-overlap-${n}`
+      const cast = path.join(dir, 'casts', `${recordingId}.cast`)
+      fs.mkdirSync(path.dirname(cast), { recursive: true })
+      const castStartS = Math.floor(Date.now() / 1000) - 60
+      const base = castStartS * 1000
+      const meta = JSON.stringify({ version: 2, timestamp: castStartS, width: 80, height: 24 }) + '\n'
+      const lines = frames.map(([t, text]) => JSON.stringify([t, 'o', text]) + '\n')
+      fs.writeFileSync(cast, meta + lines.join(''))
+      const offsetOf = (i: number): number => Buffer.byteLength(meta + lines.slice(0, i).join(''))
+      const session = insertEvent('shell', { subtype: 'session_start', source: 'builtin-terminal', terminalId, recordingId, castPath: cast }, { ...OP, occurredAt: base })!
+      answer(session.id)
+      const row = (subtype: string, atS: number, commandId: string, extra: Record<string, unknown> = {}) =>
+        insertEvent('shell', { subtype, source: 'builtin-terminal', terminalId, recordingId, command_id: commandId, ...extra }, { ...OP, occurredAt: base + atS * 1000 })!
+      /** The byte range of frames [from, to). */
+      const range = (from: number, to: number) => ({ io: { stream: 'cast', ref: cast, off: offsetOf(from), len: offsetOf(to) - offsetOf(from) } })
+      return { row, range }
+    }
+    const replay = (id: string) => call('POST', '/api/terminal/replay', { eventId: id })
+
+    it('refuses a forged end whose range takes in a withheld command\'s start, and serves it once nothing is withheld', async () => {
+      const r = recording([[1, 'NEIGHBOUR-OUTPUT\n'], [3, 'WITHHELD-OUTPUT\n']])
+      const nStart = r.row('command_start', 0.9, 'n1', { command: 'ls' })
+      const w = r.row('command_start', 2.5, 'w1', { command: 'cat secret' })
+      // The forged end names its own command and stretches its range over W's.
+      const forged = r.row('command_end', 3.5, 'n1', { command: 'ls', exit_code: 0, duration_sec: 2.6, ...r.range(0, 2) })
+      answer(nStart.id, forged.id)
+      withhold(w.id)
+      const refused = await replay(forged.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('WITHHELD-OUTPUT')
+      answer(w.id)
+      const served = await replay(forged.id)
+      expect(served.status).toBe(200)
+      expect(served.json().text).toContain('WITHHELD-OUTPUT')
+    })
+
+    it('refuses the time-window fallback the same way', async () => {
+      const r = recording([[1, 'NEIGHBOUR-OUTPUT\n'], [3, 'WITHHELD-OUTPUT\n']])
+      const nStart = r.row('command_start', 0.9, 'n1', { command: 'ls' })
+      const w = r.row('command_start', 2.5, 'w1', { command: 'cat secret' })
+      // No byte range: the window is the end's time back over its duration.
+      const end = r.row('command_end', 3.5, 'n1', { command: 'ls', exit_code: 0, duration_sec: 3 })
+      answer(nStart.id, end.id)
+      withhold(w.id)
+      const refused = await replay(end.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('WITHHELD-OUTPUT')
+    })
+
+    it('serves an honest command whose settle tail holds a withheld command\'s start', async () => {
+      const r = recording([[1, 'HONEST-OUTPUT\n'], [1.2, 'HONEST-TAIL\n'], [3, 'WITHHELD-OUTPUT\n']])
+      const tStart = r.row('command_start', 0.95, 't1', { command: 'id' })
+      const tEnd = r.row('command_end', 1.1, 't1', { command: 'id', exit_code: 0, duration_sec: 0.15, ...r.range(0, 2) })
+      // W starts after T's last frame less the end settle: inside the tail.
+      const w = r.row('command_start', 1.15, 'w1', { command: 'cat secret' })
+      answer(tStart.id, tEnd.id)
+      withhold(w.id)
+      const served = await replay(tEnd.id)
+      expect(served.status).toBe(200)
+      expect(served.json().text).toContain('HONEST-OUTPUT')
+      expect(served.json().text).not.toContain('WITHHELD-OUTPUT')
+    })
+
+    it('lets a running withheld command block every later slice until it ends', async () => {
+      const r = recording([[1, 'WITHHELD-OUTPUT\n'], [3, 'LATER-OUTPUT\n']])
+      // W has started and not ended: it is open up to now.
+      const w = r.row('command_start', 0.5, 'w1', { command: 'tail -f secret' })
+      const lStart = r.row('command_start', 2.9, 'l1', { command: 'pwd' })
+      const lEnd = r.row('command_end', 3.1, 'l1', { command: 'pwd', exit_code: 0, duration_sec: 0.2, ...r.range(1, 2) })
+      answer(lStart.id, lEnd.id)
+      withhold(w.id)
+      const refused = await replay(lEnd.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('LATER-OUTPUT')
+      // Once W has ended, before the later slice, the later slice is served.
+      const wEnd = r.row('command_end', 1.5, 'w1', { command: 'tail -f secret', exit_code: 0 })
+      withhold(wEnd.id)
+      const served = await replay(lEnd.id)
+      expect(served.status).toBe(200)
+      expect(served.json().text).toContain('LATER-OUTPUT')
+    })
+  })
+
   it('GET /api/export/har seals the HAR it sends: one seal row naming the bytes, written before the answer', async () => {
     const target = 'har-seal.test'
     const headerValue = ['canary', 'har', 'header'].join('-')

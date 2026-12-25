@@ -8,7 +8,7 @@ import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
-import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
+import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryCommandRowsOfRecording, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor, toQueryPage } from './query-page'
@@ -28,7 +28,8 @@ import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { anchorNow, listAnchors, verifyLatestAnchor, verifyChainFullAsync, getAnchorById, buildOtsBundle, upgradeAnchor, upgradeAllPending } from './chain-anchor'
 import { getChainLength } from './evidence-chain'
-import { readCastSlice, readCastRange } from './cast-slice'
+import { readCastSlice, readCastRange, type CastSlice } from './cast-slice'
+import { kindOf } from './kinds/registry'
 import { getNtpOffsetMs, getLastNtpQuery } from './clock'
 import { redact, getRules } from './redaction'
 import { loadConfig, snapshotScope } from './config'
@@ -47,7 +48,7 @@ import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
-import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
+import { committedEventOf, END_SETTLE_MS, ingest, START_SKEW_MS, type LootDetectorLike } from './ingest'
 import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
 import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
 import { LEGACY_API, withEntrance } from './ingest/stamp'
@@ -593,6 +594,46 @@ function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) 
   const loaded = requestForRows(rows, activeExportScope(config))
   loaded.redact = fileDeliveryMask(config, loaded.basis, false)
   return loaded
+}
+
+/** True when a replay slice of `recordingId` would carry output of a command
+ *  deliver() withholds (#328). The slice's byte range is the producer's word,
+ *  so what it covers is read from the cast's own frame times, and what fell in
+ *  that time from the command rows' times: a withheld command whose rows lie
+ *  strictly inside the frame span, past the start skew and before the end
+ *  settle (the edges a neighbour's honest bracket is allowed), refuses the
+ *  slice. A withheld command with no end yet is open up to now, so its start
+ *  alone refuses every slice after it. Frames whose times cannot be placed
+ *  count as all time. */
+function replayOverlapsWithheld(recordingId: string, slice: CastSlice): boolean {
+  if (slice.frameSpanMs === null) return false
+  const lo = slice.frameSpanMs ? slice.frameSpanMs.first + START_SKEW_MS : -Infinity
+  const hi = slice.frameSpanMs ? slice.frameSpanMs.last - END_SETTLE_MS : Infinity
+  // A command that starts at or after `hi` cannot overlap, so its rows are not read.
+  const rows = queryCommandRowsOfRecording(recordingId, Number.isFinite(hi) ? hi : Number.MAX_SAFE_INTEGER)
+  if (!rows.length) return false
+  const loaded = activeReadDelivery(rows)
+  const delivered = new Set(collectDelivery(loaded, deliver(loaded)).rows.map(row => row.id))
+  const ended = new Map<string, number>()
+  const span = new Map<string, { from: number; to: number; started: boolean }>()
+  for (const row of rows) {
+    const d = row.data as Record<string, unknown>
+    const id = typeof d.command_id === 'string' && d.command_id ? d.command_id : null
+    if (id && kindOf(row)?.id === 'shell:command_end') ended.set(id, Math.max(ended.get(id) ?? -Infinity, row.timestamp))
+    if (delivered.has(row.id)) continue
+    const key = id ?? `row:${row.id}`
+    const held = span.get(key) ?? { from: row.timestamp, to: row.timestamp, started: false }
+    held.from = Math.min(held.from, row.timestamp)
+    held.to = Math.max(held.to, row.timestamp)
+    held.started ||= kindOf(row)?.id === 'shell:command_start'
+    span.set(key, held)
+  }
+  for (const [key, held] of span) {
+    const end = ended.get(key)
+    const to = held.started && end === undefined ? Infinity : Math.max(held.to, end ?? -Infinity)
+    if (held.from < hi && to > lo) return true
+  }
+  return false
 }
 
 // The loopback names a local client writes in Host. A page that DNS-rebinds
@@ -1312,6 +1353,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         : await readCastSlice(resolvedCast, startMs, target.timestamp)
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; replay refused' }); return }
       if (!slice) { json(res, 500, { error: 'failed to read cast file' }); return }
+      // Both the byte range and the time window answer to the same check.
+      if (typeof fd.recordingId === 'string' && replayOverlapsWithheld(fd.recordingId, slice)) {
+        json(res, 403, { error: 'replay would carry a withheld command' }); return
+      }
       const replay = { ...target, data: { subtype: td.subtype as string, output: slice.text, castPath } }
       const masked = loaded.redact?.(replay).data ?? replay.data
       if (masked !== replay.data) answer.delivery.result.redacted = 1
