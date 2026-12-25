@@ -12,11 +12,13 @@ type Props = {
   onArchive: () => void
   /** Spec 073 FR-038. */
   onBackup: () => void
+  /** Spec 073 FR-039a. */
+  onRecover: () => void
   onDelete: () => void
 }
 
 // Outside the virtual scroller so the last row's menu cannot be clipped.
-export function ProjectActions({ trigger, onClose, onRename, archived, onArchive, onBackup, onDelete }: Props): JSX.Element {
+export function ProjectActions({ trigger, onClose, onRename, archived, onArchive, onBackup, onRecover, onDelete }: Props): JSX.Element {
   const { t } = useI18n()
   const menu = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -76,6 +78,9 @@ export function ProjectActions({ trigger, onClose, onRename, archived, onArchive
       </button>
       <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onBackup() }}>
         {t('project.backup')}
+      </button>
+      <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onRecover() }}>
+        {t('project.recover')}
       </button>
       <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onDelete() }}>
         {t('project.delete')}
