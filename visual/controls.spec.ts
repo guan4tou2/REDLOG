@@ -232,13 +232,16 @@ test('picker · returns to the open row even after recent projects reorder', asy
       const row = el.querySelector('[aria-posinset="200"]')
       return !!row && row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
     })).toBe(true)
-    const before = await list.evaluate(el => el.scrollTop)
     await last.click()
     await button(page, 'Back').click()
     await expect(last).toBeFocused()
     await expect(last).toBeInViewport({ ratio: 1 })
     await expect(last.locator('..')).toHaveAttribute('aria-posinset', order ? '1' : '200')
-    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(order ? 0 : before, 0)
+    // Back at the end of the list, measured on the list as it is now. The
+    // test used to compare with a scrollTop read before the click; on macOS
+    // CI the two differed by 30px (#262, twice) while the row was focused and
+    // fully in view, most likely because the end moved after that read.
+    await expect.poll(() => list.evaluate((el, top) => top ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop, !!order)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('searchbox')).toHaveValue('')
   }
 })
