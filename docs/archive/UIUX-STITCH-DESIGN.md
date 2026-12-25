@@ -1,6 +1,6 @@
 # RedLog｜Stitch UI/UX 整合設計規格
 
-> **狀態**：superseded-by [UIUX-STANDARD](../UIUX-STANDARD.md)；2026-12-25 自 `docs/design/` 移入 archive（[MASTER-BACKLOG](../records/2026-12-24/MASTER-BACKLOG.md) T0.5，取代 [2026-12-10 裁定 85](../records/2026-12-10/DECISIONS.md) 的「留在 `design/`」）  
+> **狀態**：superseded-by [UIUX-STANDARD](../UIUX-STANDARD.md)；2026-12-25 自 `docs/design/` 移入 archive（[MASTER-BACKLOG](../records/2026-12-24/MASTER-BACKLOG.md) T0.5，2026-12-25 owner ruling supersedes 85: STITCH archived; UIUX-STANDARD and the Spec 064 ux-contract hold its decisions；見 [2026-12-10 裁定 85 的補記](../records/2026-12-10/DECISIONS.md#32-stitch-整合設計草稿)）  
 > **範圍**：2026-11-06 的跨頁設計決策與 React 整合契約快照；內文不改。D-01、D-02、D-09、C-02、C-05 已由標準的「設計決策附錄」UX-001、UX-002、UX-005、UX-006、UX-008 承接；跨頁操作與狀態語意以 [Spec 064 UX 契約](../../specs/064-recording-first-workspace/ux-contract.md) 為準  
 > **最後核對**：2026-12-25 於 `main@bb409ddf` 核對：書籤頁已於 2026-12-06 移除（標準 §5-6 註記），Pivot 資料列已由通道區間取代（#243–#253），C-01 已在 Spec 069 註明取代；其餘內容未逐項重新核對
 

@@ -1134,6 +1134,8 @@ hook 載入之後，操作者把東西接在提示指令前面（`PROMPT_COMMAND
 
 沒有任何檔案因此變動。
 
+**2026-12-25 補記**：2026-12-25 owner ruling supersedes 85: STITCH archived; UIUX-STANDARD and the Spec 064 ux-contract hold its decisions. 檔案移到 [`docs/archive/UIUX-STITCH-DESIGN.md`](../../archive/UIUX-STITCH-DESIGN.md)（MASTER-BACKLOG T0.5）。
+
 ### 沒有驗證的
 
 - 這份草稿的內容是否仍成立，沒有核對；它的狀態欄仍寫「未重新核對」與「2026-11-06 的快照」。
