@@ -941,7 +941,7 @@ _redlog_outbox_spawn() {
   fi
   base=$_REDLOG_OUTBOX_BASE
   _REDLOG_SENDER_PID=$(
-    python3 "$_REDLOG_RELAY" sender --spool "$base" --redlog-dir "$dir" --owner $$ --host "${_REDLOG_HOST:-}" \
+    python3 "$_REDLOG_RELAY" sender --spool "$base" --redlog-dir "$dir" --owner $$ \
       </dev/null >/dev/null 2>&1 &
     echo $!
   )

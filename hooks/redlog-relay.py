@@ -2622,10 +2622,12 @@ class OutboxSender:
     def __init__(self, opts):
         self.base = opts["spool"]
         self.redlog_dir = opts["redlog_dir"]
-        # Only 127.0.0.1 answers: RedLog's API binds it and refuses another
-        # Host (#284), so under WSL2 the Windows gateway the shell's own
-        # `_redlog_resolve_host` still tries is never it (#302). Not tried here.
-        self.host = opts["host"] or "127.0.0.1"
+        # Always 127.0.0.1, whatever the shell asks: RedLog's API binds it
+        # and refuses another Host (#284), so the WSL2 gateway is never
+        # RedLog (#302). The sender carries the Bearer token, so no shell
+        # variable (an inherited or direnv `_REDLOG_HOST`) can point it
+        # elsewhere.
+        self.host = "127.0.0.1"
         self.owner = int(opts["owner"]) if opts["owner"] else os.getppid()
         self.status_path = self.base + ".status"
         self.seq = self.gen = self.offset = self.ok_seq = self.drop_seq = self.scope_seq = 0
@@ -2953,7 +2955,11 @@ class _Waiter:
 
 
 def sender_cmd(argv):
-    """`sender --spool BASE --redlog-dir DIR --owner PID [--host H]`."""
+    """`sender --spool BASE --redlog-dir DIR --owner PID`.
+
+    `--host H` is accepted and ignored: a shell still running the hooks of
+    the first version of this sender passes it, and the sender posts to
+    127.0.0.1 only."""
     opts = {"spool": None, "redlog_dir": None, "owner": None, "host": None}
     flags = {"--spool": "spool", "--redlog-dir": "redlog_dir", "--owner": "owner", "--host": "host"}
     i = 0

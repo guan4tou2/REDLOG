@@ -178,6 +178,29 @@ ${READ_POSTS}
     expect(posts(run.stdout)).toEqual(['command_start first', 'command_start second'])
   }, 120_000)
 
+  it('posts to 127.0.0.1 only, whatever _REDLOG_HOST or --host says', async () => {
+    // The sender carries the Bearer token. An inherited or direnv
+    // _REDLOG_HOST, or a shell on the first version of these hooks that still
+    // passes --host, must not send it anywhere but loopback.
+    const run = await runInShell(target!, `${prelude().replace('_redlog_outbox_spawn &&', 'export _REDLOG_HOST=10.0.0.1; _redlog_outbox_spawn &&')}
+_redlog_send_event command_start 'from the env'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-ENV
+kill "$_REDLOG_SENDER_PID" 2>/dev/null
+i=0; while kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null && [ $i -lt 250 ]; do sleep 0.02; i=$((i + 1)); done
+python3 "$_REDLOG_RELAY" sender --spool "$_REDLOG_OUTBOX" --redlog-dir "$HOME/.redlog" --owner $$ --host 10.0.0.1 </dev/null >/dev/null 2>&1 &
+_REDLOG_SENDER_PID=$!
+_redlog_send_event command_start 'from the flag'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-FLAG
+ls "$HOME/.redlog/pending" 2>/dev/null | grep -c . | sed 's/^/PENDING /'
+${READ_POSTS}
+`, { timeoutMs: 90_000 })
+    expect(run.stdout, run.stderr.slice(0, 600)).toContain('SENDER-UP')
+    expect(run.stdout).toContain('DRAINED-ENV')
+    expect(run.stdout).toContain('DRAINED-FLAG')
+    expect(run.stdout).toContain('PENDING 0')
+    expect(posts(run.stdout)).toEqual(['command_start from the env', 'command_start from the flag'])
+  }, 120_000)
+
   it('REDLOG_SENDER=off starts no sender and sends on the prompt', async () => {
     const run = await runInShell(target!, `${prelude().replace('_redlog_outbox_spawn &&', 'REDLOG_SENDER=off; _redlog_outbox_spawn &&')}
 [ -z "$_REDLOG_OUTBOX" ] && echo NO-OUTBOX
