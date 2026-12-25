@@ -79,7 +79,7 @@ function damageIndexRepairably(dbPath: string): void {
     const d = new Database(probe)
     let healed = false
     try { d.exec('REINDEX idx_events_ts'); healed = integrity.quickCheck(d).length === 0 } catch { healed = false } finally { d.close() }
-    fs.rmSync(probe)
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(probe + suffix, { force: true })
     if (healed) { damage(dbPath, 'idx_events_ts', nth); return }
   }
   throw new Error('no index page here is one REINDEX undoes')
@@ -154,7 +154,10 @@ sqlite.describe('the database check on open and recovery into a copy (FR-039a)',
   sqlite.it('a damaged index is rebuilt in place, recorded, and the project opens with every row and its chain', async () => {
     const before = sha(dbPath())
     damageIndexRepairably(dbPath())
-    expect(integrity.quickCheck(new Database(dbPath(), { readonly: true }))).not.toEqual([])
+    // Every handle is closed before the next open: Windows refuses to unlink
+    // or replace a file that a handle still holds (EBUSY).
+    const probe = new Database(dbPath(), { readonly: true })
+    try { expect(integrity.quickCheck(probe)).not.toEqual([]) } finally { probe.close() }
     db.initDB(project)
     db.bindDBEngagement(ENG)
     const log = fs.readFileSync(path.join(project, integrity.INTEGRITY_LOG), 'utf8').trim().split('\n').map((l) => JSON.parse(l))

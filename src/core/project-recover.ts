@@ -110,19 +110,24 @@ export async function recoverProject(
     }
     const source = new Database(path.join(work, DB), { fileMustExist: true })
     const outPath = path.join(partial, DB)
-    let report: Omit<RecoveryReport, 'files' | 'format' | 'createdAt' | 'appVersion' | 'project'>
+    let report: Omit<RecoveryReport, 'files' | 'format' | 'createdAt' | 'appVersion' | 'project'> | { error: string }
     try {
       const out = new Database(outPath)
       try {
         const copied = copyDatabase(source, out)
-        if ('error' in copied) {
-          fs.rmSync(partial, { recursive: true, force: true })
-          return { ok: false, reason: 'schema-unreadable', detail: copied.error }
+        if ('error' in copied) report = copied
+        else {
+          report = { quickCheck: copied.quickCheck, tables: copied.tables, rows: copied.rows, chain: walkChain(out), keyChanges: keyChanges(out) }
+          out.pragma('journal_mode = DELETE')
         }
-        report = { quickCheck: copied.quickCheck, tables: copied.tables, rows: copied.rows, chain: walkChain(out), keyChanges: keyChanges(out) }
-        out.pragma('journal_mode = DELETE')
       } finally { out.close() }
     } finally { source.close() }
+    // Only now, with both handles closed: Windows refuses to remove a file a
+    // handle still holds (EBUSY).
+    if ('error' in report) {
+      fs.rmSync(partial, { recursive: true, force: true })
+      return { ok: false, reason: 'schema-unreadable', detail: report.error }
+    }
     fs.rmSync(work, { recursive: true, force: true })
 
     const listed: BackupFile[] = [{ path: DB, bytes: fs.statSync(outPath).size, sha256: await sha256Of(outPath) }]
