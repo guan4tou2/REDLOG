@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { maskWordProblem, parseMaskWords, MASK_TEST_MAX_CHARS } from '../src/core/mask-word-rules'
+import { afterEach, describe, expect, it } from 'vitest'
+import { backtracksWithoutEnd, maskWordProblem, parseMaskWords, MASK_TEST_MAX_CHARS } from '../src/core/mask-word-rules'
 import { testMaskWords } from '../src/core/mask-words'
-import { deliveryRedactionPolicy } from '../src/core/delivery/redact'
+import { DenyPatternTimeout, deliveryRedactionPolicy, redactForDelivery } from '../src/core/delivery/redact'
+import { configureRedaction, redact } from '../src/core/redaction'
+import { _shutdownBoundedRegex } from '../src/core/bounded-regex'
 
 // Synthetic values only.
 describe('mask word entries', () => {
@@ -51,5 +53,59 @@ describe('the mask word test box', () => {
     const r = testMaskWords('a '.repeat(MASK_TEST_MAX_CHARS), ['acme'])
     expect(r.truncated).toBe(true)
     expect(r.view.length).toBe(MASK_TEST_MAX_CHARS)
+  })
+})
+
+// `(a+)+$` on a run of `a` that ends in a character it cannot take backtracks
+// exponentially. `b` is a token character, so the run reaches the pattern whole.
+const POISON = 'a'.repeat(40) + 'b'
+
+describe('a pattern that backtracks without end', () => {
+  afterEach(async () => {
+    configureRedaction({ denylist: [] })
+    await _shutdownBoundedRegex()
+  })
+
+  it('is refused before it is saved', () => {
+    for (const p of ['(a+)+$', '(a*)*b', '(a|aa)+$', '(\\w+\\s?)*$', '((ab)+)+', '(a+){2,}', '(x)\\1', '(?<n>a)\\k<n>']) {
+      expect(backtracksWithoutEnd(p), p).toBe(true)
+      expect(maskWordProblem(`/${p}/`), p).toBe('unsafe')
+    }
+    for (const p of ['^HTB_[A-Z0-9]+$', 'tenant-\\d+', '(foo)-\\d+', '[a+]+', '(ab)?c+', 'a{2}b*']) {
+      expect(backtracksWithoutEnd(p), p).toBe(false)
+    }
+  })
+
+  it('is left out of the test box, which answers at once', () => {
+    const t0 = Date.now()
+    const r = testMaskWords(POISON, ['/(a+)+$/'])
+    expect(Date.now() - t0).toBeLessThan(1000)
+    expect(r.view).toBe(POISON)
+    expect(r.delivery).toBe(POISON)
+  })
+
+  it('from config.yaml is stopped by the time bound in the capture view', () => {
+    configureRedaction({ denylist: ['/(a+)+$/', '/^CORP_[A-Z]{12}$/'] })
+    const text = `${POISON} CORP_ABCDEFGHIJKL`
+    const t0 = Date.now()
+    const spans = redact(text).redacted.filter((r) => r.pattern === 'denylist').map((r) => text.slice(r.start, r.end))
+    expect(Date.now() - t0, 'bounded').toBeLessThan(5000)
+    expect(spans).toEqual(['CORP_ABCDEFGHIJKL'])
+    const t1 = Date.now()
+    redact(text)
+    expect(Date.now() - t1, 'a stopped pattern is not run again').toBeLessThan(1000)
+  }, 60_000)
+
+  it('from config.yaml stops an export within its time bound instead of hanging it', () => {
+    const policy = deliveryRedactionPolicy({ denylist: ['/(a+)+$/'], lootValues: [] })
+    const t0 = Date.now()
+    expect(() => redactForDelivery({ agentType: 'shell', data: { subtype: 'command_end', stdout: POISON } }, policy)).toThrow(DenyPatternTimeout)
+    expect(Date.now() - t0, 'bounded').toBeLessThan(8000)
+  }, 60_000)
+
+  it('keeps an export pattern matching each run alone, anchors included', () => {
+    const policy = deliveryRedactionPolicy({ denylist: ['/^CORP_[A-Z]{12}$/'], lootValues: [] })
+    const out = redactForDelivery({ agentType: 'shell', data: { subtype: 'command_end', stdout: 'use CORP_ABCDEFGHIJKL and xCORP_ABCDEFGHIJKL' } }, policy)
+    expect(out.data.stdout).toBe('use [REDACTED:denylist] and xCORP_ABCDEFGHIJKL')
   })
 })

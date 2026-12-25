@@ -1,5 +1,5 @@
 import { DEFAULT_RULES, maskText, scanWrite, getRules } from './redaction'
-import { deliveryRedactionPolicy, redactForDelivery, type RedactionRuleId } from './delivery/redact'
+import { DenyPatternTimeout, deliveryRedactionPolicy, redactForDelivery, type RedactionRuleId } from './delivery/redact'
 import { MASK_TEST_MAX_CHARS, MASK_WORDS_MAX, maskWordProblem } from './mask-word-rules'
 
 // The operator's own mask words: `redaction.denylist` in config.yaml, which
@@ -18,8 +18,9 @@ export interface MaskWordsTestResult {
   /** The sample as the capture view shows it: masked spans become •. */
   view: string
   viewSpans: number
-  /** The sample as an export writes it. */
-  delivery: string
+  /** The sample as an export writes it, or null when a pattern ran out of
+   *  time: an export would stop there too. */
+  delivery: string | null
   /** The delivery rules that replaced something, in rule order. */
   deliveryRules: RedactionRuleId[]
   truncated: boolean
@@ -41,13 +42,15 @@ export function testMaskWords(text: string, words: readonly unknown[]): MaskWord
     denylist
   })
   const policy = deliveryRedactionPolicy({ denylist, lootValues: [] })
-  const out = redactForDelivery({ agentType: 'manual', data: { sample } }, policy)
-  const delivered = out.data.sample
-  const rules = new Set(out.hits.map((h) => h.rule))
+  let out: ReturnType<typeof redactForDelivery> | null = null
+  try { out = redactForDelivery({ agentType: 'manual', data: { sample } }, policy) }
+  catch (e) { if (!(e instanceof DenyPatternTimeout)) throw e }
+  const delivered = out ? out.data.sample : null
+  const rules = new Set(out?.hits.map((h) => h.rule) ?? [])
   return {
     view: maskText(sample, spans),
     viewSpans: spans.length,
-    delivery: typeof delivered === 'string' ? delivered : sample,
+    delivery: out === null ? null : typeof delivered === 'string' ? delivered : sample,
     deliveryRules: [...rules],
     truncated
   }

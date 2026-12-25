@@ -97,13 +97,13 @@ function compilePattern(p: string, bounded: boolean): CompiledPattern | null {
   return { raw: p, re: null, literal: p }
 }
 
-/** The regex entries only plugins vouch for: one the operator also wrote in
- *  `redaction.denylist` is theirs and runs as before. */
-function pluginRegexEntries(): Set<string> {
+/** Every regex entry, the operator's included: all of them run in the bounded
+ *  worker. The operator's own used to run inline, as theirs to answer for, but
+ *  Settings now takes them from a text box, and one that backtracks without
+ *  end (`(a+)+$` on a long run of `a`) would stop ingest in the main process. */
+function boundedRegexEntries(denylist: readonly string[]): Set<string> {
   const out = new Set<string>()
-  for (const entries of pluginRules.values()) {
-    for (const e of entries) if (e.startsWith('/') && e.endsWith('/') && e.length > 2 && !activeRules.denylist.includes(e)) out.add(e)
-  }
+  for (const e of denylist) if (e.startsWith('/') && e.endsWith('/') && e.length > 2) out.add(e)
   return out
 }
 
@@ -138,7 +138,7 @@ function pluginDenyHits(compiled: CompiledPattern[], tokens: string[]): Set<numb
     tokens.join('\n'),
     ({ c }) => {
       stoppedPluginRegexes.add(c.raw)
-      console.warn(`[redaction] plugin denylist ${c.raw} exceeded ${PLUGIN_RULES_BUDGET_MS} ms and was stopped`)
+      console.warn(`[redaction] a denylist pattern exceeded ${PLUGIN_RULES_BUDGET_MS} ms and was stopped`)
     }
   )
   for (const [, found] of results) for (const m of found) hits.add(m.index)
@@ -156,7 +156,7 @@ function ensureCache(): CachedRules {
       })()
   cachedRules = {
     rules,
-    denyCompiled: compileList(rules.denylist, pluginRegexEntries()),
+    denyCompiled: compileList(rules.denylist, boundedRegexEntries(rules.denylist)),
     allowCompiled: compileList(rules.allowlist)
   }
   return cachedRules
@@ -170,6 +170,8 @@ function effectiveRules(): RedactionRules {
 
 export function configureRedaction(rules: Partial<RedactionRules>): void {
   activeRules = { ...activeRules, ...rules }
+  // A corrected pattern gets a fresh start, as a plugin's does.
+  stoppedPluginRegexes.clear()
   invalidateCache()
 }
 
@@ -224,7 +226,7 @@ export function scanWrite(text: string, rules: RedactionRules = effectiveRules()
   // denylist per event), compile once here rather than per token.
   const cache = ensureCache()
   const useCached = rules === cache.rules
-  const denyCompiled = useCached ? cache.denyCompiled : compileList(rules.denylist, pluginRegexEntries())
+  const denyCompiled = useCached ? cache.denyCompiled : compileList(rules.denylist, boundedRegexEntries(rules.denylist))
   const allowCompiled = useCached ? cache.allowCompiled : compileList(rules.allowlist)
   const found: Array<{ token: string; offset: number }> = []
   while ((m = re.exec(text)) !== null) found.push({ token: m[0], offset: m.index })

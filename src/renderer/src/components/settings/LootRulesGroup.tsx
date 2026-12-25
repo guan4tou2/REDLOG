@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { FieldGroup, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
-import MaskWordsGroup from './MaskWordsGroup'
 
 type LootRule = Awaited<ReturnType<Window['redlog']['loot']['rules']>>[number]
 
@@ -9,11 +8,13 @@ type LootRule = Awaited<ReturnType<Window['redlog']['loot']['rules']>>[number]
 // loot; its values are still masked — the hint says so, because "stop showing
 // me JWTs" must not read as "store JWTs in clear".
 export default function LootRulesGroup({
-  config, setConfig, t
+  config, setConfig, t, children
 }: {
   config: ConfigState
   setConfig: (c: ConfigState) => void
   t: (key: string, vars?: Record<string, string | number>) => string
+  /** More of what is masked, shown in this group: the mask words. */
+  children?: ReactNode
 }): JSX.Element {
   const [rules, setRules] = useState<LootRule[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -69,7 +70,7 @@ export default function LootRulesGroup({
           </>}
         />
       ))}
-      <MaskWordsGroup config={config} setConfig={setConfig} t={t} />
+      {children}
     </FieldGroup>
   )
 }

@@ -19,11 +19,12 @@ test.describe('mask words', () => {
     await openSettingsPage(page, 'retention')
     const list = page.getByTestId('mask-words-list')
     const box = list.locator('textarea')
-    await box.fill('acme\nabc\n/a(/')
+    await box.fill('acme\nabc\n/a(/\n/(a+)+$/')
     await box.press('ControlOrMeta+Enter')
     await expect(list.getByTestId('list-field-rejected')).toContainText('abc')
     await expect(list.getByTestId('list-field-rejected')).toContainText('/a(/')
-    await expect(box).toHaveValue('abc\n/a(/')
+    await expect(list.getByTestId('list-field-rejected')).toContainText('/(a+)+$/')
+    await expect(box).toHaveValue('abc\n/a(/\n/(a+)+$/')
     await expect.poll(() => page.evaluate(async () =>
       ((await window.redlog.config.get()) as { redaction: { denylist: string[] } }).redaction.denylist
     )).toEqual(['acme'])

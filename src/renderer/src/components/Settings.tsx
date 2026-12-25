@@ -23,6 +23,7 @@ import { EnvironmentScanList } from './EnvironmentScanList'
 import { parseTarget } from '../lib/navigation'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
+import MaskWordsGroup from './settings/MaskWordsGroup'
 import RetentionPage from './settings/RetentionPage'
 import DeliveryRulesGroup from './settings/DeliveryRulesGroup'
 import { searchSettings, type SettingsHit } from '../lib/settingsSearch'
@@ -779,7 +780,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
           focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
         {/* What is looked for in the record and what leaves with a delivery,
             then how long the record is kept. */}
-        {tab === 'retention' && <><LootRulesGroup config={config} setConfig={setConfig} t={t} /><DeliveryRulesGroup t={t} /><RetentionPage config={config} setConfig={setConfig} t={t} /></>}
+        {tab === 'retention' && <><LootRulesGroup config={config} setConfig={setConfig} t={t}><MaskWordsGroup config={config} setConfig={setConfig} t={t} /></LootRulesGroup><DeliveryRulesGroup t={t} /><RetentionPage config={config} setConfig={setConfig} t={t} /></>}
         {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
           selectedId={pluginDetail} onSelect={setPluginDetail}
           onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}

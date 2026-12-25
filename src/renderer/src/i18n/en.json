@@ -1981,6 +1981,8 @@
   "settings.maskWordsRun": "Test",
   "settings.maskWordsShort": "A word needs at least {{min}} characters.",
   "settings.maskWordsTest": "Try the list on a sample",
+  "settings.maskWordsTimeout": "A pattern took too long on this sample, so an export would stop here. Fix or remove it.",
+  "settings.maskWordsUnsafe": "A /pattern/ cannot repeat a group that itself repeats or has alternatives, or refer back to a group.",
   "settings.maskWordsView": "In the capture view ({{count}} masked). The view masks a whole token of 16 or more characters that holds a word.",
   "settings.name": "Name",
   "settings.noSettingMatches": "No setting matches “{{query}}”",

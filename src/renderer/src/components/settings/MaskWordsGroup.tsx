@@ -32,6 +32,7 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
     if (reasons.has('short')) parts.push(t('settings.maskWordsShort', { min: MASK_WORD_MIN_CHARS }))
     if (reasons.has('long')) parts.push(t('settings.maskWordsLong', { max: MASK_WORD_MAX_CHARS }))
     if (reasons.has('pattern')) parts.push(t('settings.maskWordsPattern'))
+    if (reasons.has('unsafe')) parts.push(t('settings.maskWordsUnsafe'))
     return parts.join(' ')
   }
   const run = async (): Promise<void> => {
@@ -74,7 +75,9 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
           <p className="text-redlog-text-dim">{t('settings.maskWordsView', { count: result.viewSpans })}</p>
           <pre data-testid="mask-words-view" className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere] bg-redlog-elevated rounded p-2">{result.view}</pre>
           <p className="text-redlog-text-dim">{t('settings.maskWordsDelivery')}</p>
-          <pre data-testid="mask-words-delivery" className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere] bg-redlog-elevated rounded p-2">{result.delivery}</pre>
+          {result.delivery === null
+            ? <p role="alert" data-testid="mask-words-timeout" className="text-redlog-danger">{t('settings.maskWordsTimeout')}</p>
+            : <pre data-testid="mask-words-delivery" className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere] bg-redlog-elevated rounded p-2">{result.delivery}</pre>}
         </div>
       )}
     </div>
