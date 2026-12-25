@@ -53,6 +53,7 @@
 
 - [ ] T030 [US1] `executeEventQuery`（`events:runQuery` 與 `GET /api/events/search`，`heavy`，`supersedes` = 搜尋框）。
 - [ ] T031 [US1] `queryActivityPage`／`Members`、`querySourceSessions`（`heavy`；TEMP 投影固定在 `heavy` 的讀取連線，FR-007）。
+  - 2026-12-25（#19）：`queryActivityPage`、`queryActivityMembers` 與排除用的 `queryActivityMatchingIds` 已移到 `heavy` lane；主行程只組請求、寫排除標記。等價：`test/activity-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。`querySourceSessions` 仍在主行程。
 - [ ] T032 [P] [US1] `distinctHosts`、`distinctAgentTypes`、`getLootCount`、`casts:search`（含 `backfillCastIndex`）。
 - [ ] T033 [P] [US1] `countEvents`、`spanEvents`、`queryEvents`（並夾限 `limit`）、`GET /api/events`、`/api/events/count`。
 - [ ] T034 [P] [US1] `matchEventIds`、`queryEventsPage`、`queryHttpFlowPage`、`queryScreenshotPage`、`commandOutput`／`commandEnds`／`queryByFlowId`／`streamCompletion`／`toolCounterparts`（`interactive`）；`causalChain`、`content:*`、`httpBody:read`、`/api/http-body/:sha`（`heavy`）。

@@ -10,6 +10,11 @@
       "file": "src/core/interrupted-commands.ts",
       "counter": "subtype",
       "reason": "src/core/interrupted-commands.ts reads one kind, the hook's shell command_start, and its end or boundary: it is the whole of that module and has no other kind to ask a registry about (#857)."
+    },
+    {
+      "file": "src/core/environment-scan.ts",
+      "counter": "agent",
+      "reason": "C2.1 picks the shell capture hooks from the hook manifests by their declared agentType. That is a hook descriptor, not an event row, so the kind registry has nothing to answer it."
     }
   ]
 }

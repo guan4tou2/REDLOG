@@ -11,6 +11,7 @@ import { registerEventsIpc } from '../src/main/ipc/events'
 import type { IpcContext } from '../src/main/ipc/types'
 import type { ProjectMeta } from '../src/core/project-manager'
 import { insertFixtureRow, seedTimelineFixture, type TimelineFixture } from './helpers/timeline-query-fixture'
+import { directActivityRead } from './helpers/direct-activity-read'
 
 type Handler = (_event: unknown, input?: unknown) => unknown
 
@@ -32,7 +33,7 @@ describe('events:count and events:matchIds', () => {
     active = { id: 'eng-1', name: 'Test', path: dir, createdAt: 1, lastOpened: 1 }
     handlers = new Map()
     const ipcMain = { handle: (name: string, fn: Handler) => { handlers.set(name, fn) } }
-    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null } as unknown as IpcContext
+    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null, readActivity: directActivityRead } as unknown as IpcContext
     registerEventsIpc(ipcMain as never, ctx)
     fx = seedTimelineFixture({ total: 60, newestShell: 10 })
   })
@@ -107,13 +108,13 @@ describe('events:count and events:matchIds', () => {
     const ids = Array.from({ length: 1001 }, (_, i) => `x-${i}`)
     expect(() => handlers.get('events:matchIds')?.({}, { ids })).toThrow('at most 1000 ids')
   })
-  it('binds Activity pages and source references to the active project', () => {
+  it('binds Activity pages and source references to the active project', async () => {
     const parsed = parseQuery(''); if (!parsed.ok) throw new Error('fixture')
     const req = { projectId: 'eng-1', parsed: parsed.parsed, limit: 1 }
-    const page = handlers.get('events:activityPage')?.({}, req) as ActivityPage
+    const page = await handlers.get('events:activityPage')?.({}, req) as ActivityPage
     expect(page.items).toHaveLength(1)
     const detail = { ...req, ref: page.items[0], snapshot: page.snapshot }
-    expect(handlers.get('events:activityMembers')?.({}, detail)).toMatchObject({ sourceCount: 1 })
+    expect(await handlers.get('events:activityMembers')?.({}, detail)).toMatchObject({ sourceCount: 1 })
     active = { ...active!, id: 'other-project' }
     // #179: one answer for a stale request, not a thrown message.
     expect(handlers.get('events:activityPage')?.({}, req)).toEqual({ ok: false, error: 'project-changed' })
@@ -122,10 +123,10 @@ describe('events:count and events:matchIds', () => {
     expect(handlers.get('events:activityPage')?.({}, req)).toEqual({ ok: false, error: 'project-changed' })
   })
 
-  it('uses the active scope for Activity matches and totals', () => {
+  it('uses the active scope for Activity matches and totals', async () => {
     const parsed = parseQuery(''); if (!parsed.ok) throw new Error('fixture')
     const req = { projectId: 'eng-1', parsed: parsed.parsed, filter: { inScopeOnly: true, scope: { targets: ['*'], excludeTargets: [] } } }
-    const page = handlers.get('events:activityPage')?.({}, req) as ActivityPage
+    const page = await handlers.get('events:activityPage')?.({}, req) as ActivityPage
     expect(page.totalMatches).toBe(fx.rows.filter(r => r.targetId === null || r.targetId === '10.0.0.5').length)
   })
 
