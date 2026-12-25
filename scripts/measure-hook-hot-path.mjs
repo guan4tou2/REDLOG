@@ -17,9 +17,9 @@
 //   recording        RedLog answers, a project is open; `true` is relayed
 //   native           as recording, with `true` classed native by the overlay
 //   no-project       RedLog answers 503, no active-identity.json
-//   down-spool       nothing listens on the port, the identity is there
+//   down-spool       nothing answers on the port, the identity is there
 //                    (events go to ~/.redlog/pending)
-//   down-no-project  nothing listens, no identity (events are dropped)
+//   down-no-project  nothing answers, no identity (events are dropped)
 //   stopped          `redlog stop` in this terminal
 //
 // The profile pass runs the same shell again with every hook function and
@@ -227,7 +227,7 @@ t 'fork+exec /usr/bin/true' /usr/bin/true
 t 'python3 -c pass' python3 -c pass
 t 'python3 -I -S -c pass' python3 -I -S -c pass
 t 'python3 redlog-relay.py classify (one line)' python3 ${JSON.stringify(relay)} classify --home "$HOME" --command-line true --shell /bin/zsh -- true
-t 'curl POST to a closed port (refused)' curl --noproxy '*' -sf -X POST --data-binary x --connect-timeout 1 --max-time 1 http://127.0.0.1:${closedPort}/api/events
+t 'curl POST to a port that does not answer' curl --noproxy '*' -sf -X POST --data-binary x --connect-timeout 1 --max-time 1 http://127.0.0.1:${closedPort}/api/events
 t 'mktemp -d + rm -rf' 'd=$(mktemp -d "\${TMPDIR:-/tmp}/rlp.XXXXXX"); rm -rf "$d"'
 t 'printf >> file (append, builtin)' 'printf "%s\\n" x >> "\${TMPDIR:-/tmp}/rlp-append"'
 `
@@ -252,9 +252,11 @@ xs=(\${(n)xs}); printf '%-44s p50 %6.1f  p95 %6.1f\\n' 'curl POST to a listener 
 async function main() {
   const ok = await collector()
   const reject = await collector({ reject: true })
-  // A port that is bound and not listening: a connect is refused at once, as
-  // it is when RedLog has quit, and no other process can take the port while
-  // this holds it (a freed port was picked up by something that never answered).
+  // A port that is bound and not listening. On macOS a connect to it is not
+  // refused: it waits out curl's timeout, as a stale port does on Windows
+  // (#25), so the `down-*` states measure a RedLog that does not answer, the
+  // worst case. Holding it also keeps another process from taking the port
+  // (a freed port was picked up by something that never answered).
   const holder = spawn('python3', ['-c', 'import socket,sys\ns=socket.socket()\ns.bind(("127.0.0.1",0))\nprint(s.getsockname()[1],flush=True)\nsys.stdin.read()'], { stdio: ['pipe', 'pipe', 'inherit'] })
   const closed = await new Promise((resolve) => holder.stdout.once('data', (c) => resolve(Number(String(c).trim()))))
   const ports = { ok: ok.port, reject: reject.port, closed }
