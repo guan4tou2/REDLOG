@@ -716,10 +716,65 @@ _redlog_debug_trap() {
 # no longer runs `_redlog_prompt_command`, whatever it is now is wrapped again.
 # A test on a variable, no process; the wrap itself is paid only then.
 #
+# Being in it is not enough: REDLOG's piece has to come first and
+# `_redlog_arm` last (#36). A tool or an rc line loaded after the hook that
+# adds to the value rather than replacing it left both in place, so nothing
+# was repaired:
+#
+#   - In front (`PROMPT_COMMAND="x;$PROMPT_COMMAND"`, bash-preexec's
+#     newline-joined install): `x` ran first at every prompt, and its `$?` was
+#     taken as the line's (`false` recorded as 0).
+#   - Behind (`PROMPT_COMMAND="$PROMPT_COMMAND; history -a"`, an everyday rc
+#     line): it ran after arming, so the trap recorded it as a typed line at
+#     every prompt, and every line really typed was dropped behind it.
+#
+# Wrapped again, their pieces run between REDLOG's two ends. The first one
+# returns the line's status, so a piece that reads `$?` sees what it saw
+# before. A string is checked whole; an array (5.1 and later) by its first and
+# last element, as `_redlog_wrap_prompt_command` builds it.
+#
+# The prompt running now has already read its value, so a piece behind
+# `_redlog_arm` still runs once after this. This prompt is then left disarmed:
+# the next line is recorded from history at the prompt after it
+# (`_redlog_record_untraced_line`), with its status and without its output,
+# rather than the piece being recorded in its place. A value with none of
+# REDLOG's pieces left was replaced while this prompt ran (Kali's), and the
+# prompt that ran was REDLOG's, ending here: that one is armed as before.
+# 0: in shape. 2: `_redlog_arm` is in it but something comes after it. 1: any
+# other shape (a piece in front, or none of REDLOG's left).
+_redlog_prompt_command_shape() {
+  local v first last
+  if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) \
+     && [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    first=${PROMPT_COMMAND[0]}
+    last=${PROMPT_COMMAND[${#PROMPT_COMMAND[@]}-1]}
+    if [[ "$last" != _redlog_arm ]]; then
+      [[ " ${PROMPT_COMMAND[*]} " == *" _redlog_arm "* ]] && return 2
+      return 1
+    fi
+    [[ "$first" == _redlog_prompt_command ]] && return 0
+    return 1
+  fi
+  v=${PROMPT_COMMAND-}
+  v="${v%"${v##*[![:space:];]}"}"
+  if [[ "$v" != *";_redlog_arm" ]]; then
+    [[ "$v" == *_redlog_arm* ]] && return 2
+    return 1
+  fi
+  [[ "$v" == "_redlog_prompt_command;"* ]] && return 0
+  return 1
+}
+
 # `_REDLOG_TRAP_ARMED=1` stays the last command of the body: it is what
 # `$BASH_COMMAND` names when stdin ends at an idle prompt (see the trace).
 _redlog_arm() {
-  [[ "${PROMPT_COMMAND[*]-}" == *_redlog_prompt_command* ]] || _redlog_wrap_prompt_command
+  local shape=0
+  _redlog_prompt_command_shape || shape=$?
+  if (( shape != 0 )); then
+    _redlog_wrap_prompt_command
+    # Something runs after this, at this prompt: see above.
+    (( shape != 2 )) || return 0
+  fi
   _REDLOG_TRAP_ARMED=1
 }
 

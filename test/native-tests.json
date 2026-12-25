@@ -54,6 +54,7 @@
     "test/external-session.test.ts",
     "test/file-watcher.test.ts",
     "test/fs-acl.test.ts",
+    "test/gap-contract.test.ts",
     "test/git-bash-direct-send.test.ts",
     "test/golden-old-rows.test.ts",
     "test/hash-input-pin.test.ts",

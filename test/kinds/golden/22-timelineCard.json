@@ -899,6 +899,18 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:capture_source_down": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
+  "system:capture_source_up": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:cast_evicted": {
    "detail": null,
    "lane": "system",
