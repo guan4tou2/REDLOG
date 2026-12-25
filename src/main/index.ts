@@ -57,7 +57,7 @@ import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApi
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { runExportTask } from './services/export-runner'
 import { ProjectQueryService } from './services/query-service'
-import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from './services/query-protocol'
+import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS, QUERY_LANE } from './services/query-protocol'
 import {
   killAllTerminals, detachTerminalRecordings, resumeTerminalRecordings, setTerminalWindow, configureTerminal, configureTerminalProxy, recoverOrphanSessions, discoverShells,
   getCastPosition, listTerminals
@@ -546,6 +546,15 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
 const screenshotAgent = new ScreenshotAgent()
+// Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
+// store between project opens, where `retention.screenshots.maxBytes` is
+// otherwise applied: so the cap is applied after each periodic frame too.
+// Unbounded (0, the default) costs one config read and returns.
+screenshotAgent.setAfterPeriodicCapture((cap) => {
+  const open = projectRuntime.current()
+  if (!open) return
+  sweepArtifactStore('screenshot', cap, { engagementId: open.engagementId, operatorId: open.operatorId })
+})
 // In-app captures must not photograph RedLog (UI/UX audit F2): take every
 // visible RedLog window — main and HUD — off screen for the grab, then put
 // them back without stealing focus from where it was.
@@ -1617,6 +1626,14 @@ app.whenReady().then(() => {
       const open = projectRuntime.current()
       if (!open) return []
       const result = await projectQueries.query({ ...BROWSER_OWN_HOSTS, generation: open.generation, params: null, minSeq: 0, supersedes: BROWSER_OWN_HOSTS.kind })
+      if (!result.ok) throw new Error(result.error)
+      if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
+      return result.value
+    },
+    readActivity: async (kind, params) => {
+      const open = projectRuntime.current()
+      if (!open) throw new Error('project-changed')
+      const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
       if (!result.ok) throw new Error(result.error)
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value

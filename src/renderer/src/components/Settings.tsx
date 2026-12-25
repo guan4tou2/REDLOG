@@ -6,7 +6,7 @@ import { registerPendingSave } from '../lib/pendingSaves'
 import { dismissToast, toast } from './Toast'
 import { SaveStatus, StagedLoading } from './Feedback'
 import type { ConfigState, HookInfo } from './settings/SettingsShared'
-import { isWindows } from './settings/SettingsShared'
+import { FieldGroup, isWindows } from './settings/SettingsShared'
 import WslPanel from './WslPanel'
 import GeneralPage from './settings/GeneralPage'
 import ProjectSettings from './settings/ProjectSettings'
@@ -19,6 +19,8 @@ import AgentsPanel from './settings/AgentsPanel'
 import { OptionalSourceRow } from './settings/OptionalSourceRow'
 import HooksPanel from './settings/HooksPanel'
 import { LocalFootprintGroup } from './settings/LocalFootprintGroup'
+import { EnvironmentScanList } from './EnvironmentScanList'
+import { parseTarget } from '../lib/navigation'
 import PluginsPanel, { isHiddenPlugin } from './settings/PluginsPanel'
 import LootRulesGroup from './settings/LootRulesGroup'
 import RetentionPage from './settings/RetentionPage'
@@ -751,6 +753,11 @@ export default function Settings({ request = null }: { request?: { page: Setting
         {tab === 'scope' && <><ScopePage candidate={request?.scopeCandidate} config={config} setConfig={setConfig} t={t} /><ProjectSettings config={config} setConfig={setConfig} /></>}
         {tab === 'hooks' && (
           <>
+            {/* C2.1: what this machine has, each row opening the page whose
+                flow sets it up; the shell hook's install is on this page. */}
+            <FieldGroup title={t('environmentScan.title')}>
+              <EnvironmentScanList t={t} onOpen={(target) => { const next = parseTarget(target).settingsPage; if (next) setTab(next) }} />
+            </FieldGroup>
             <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
             <LocalFootprintGroup t={t} />
             {/* Windows only. Still shown elsewhere while the project has it on,
@@ -768,7 +775,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
           onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
           focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
           onFocusHandled={() => setCaptureFocus(null)} />}
-        {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')}
+        {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')} onOpenPage={setTab}
           focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
         {/* What is looked for in the record and what leaves with a delivery,
             then how long the record is kept. */}

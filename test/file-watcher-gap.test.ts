@@ -40,9 +40,11 @@ const ready = async (index: number): Promise<void> => {
   watchers[index].emit('ready')
   await tick()
 }
-const sourceRows = () => queryEvents({ agentType: 'system', limit: 50 })
+/** In event order: timestamp, then insert order. Re-sorting the newest-first
+ *  read by timestamp alone kept two rows from one millisecond newest-first, so
+ *  an up row came before its down row and the fold read two spans. */
+const sourceRows = () => queryEvents({ agentType: 'system', limit: 50, order: 'oldest' })
   .filter((e) => e.data.source === 'file-watcher')
-  .sort((a, b) => a.timestamp - b.timestamp)
 
 describe('file watcher: a failure is a recorded gap', () => {
   let projectDir: string
@@ -134,5 +136,30 @@ describe('file watcher: a failure is a recorded gap', () => {
     expect(spans).toEqual([expect.objectContaining({
       key: 'source:file-watcher', start_id: down.id, end_id: up.id, end_basis: 'observed', value: 'failed'
     })])
+  })
+
+  it('reads back as one interval when the down and up rows share a millisecond', async () => {
+    // The clock does not move, so both rows carry one timestamp and only the
+    // insert order says which came first.
+    vi.spyOn(Date, 'now').mockReturnValue(1_798_212_734_475)
+    try {
+      const started = configureFileWatcher({ enabled: true, watchPaths: [projectDir], identity: identity() })
+      await ready(0)
+      await started
+      watchers[0].emit('error', new Error('gone'))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await ready(1)
+    } finally {
+      vi.mocked(Date.now).mockRestore()
+    }
+    const rows = sourceRows()
+    expect(rows[0].timestamp).toBe(rows[1].timestamp)
+    expect(rows.map((e) => e.data.subtype)).toEqual(['capture_source_down', 'capture_source_up'])
+    const db = new Database(':memory:')
+    intervalProjection.createSchema(db)
+    intervalProjection.apply(db, rows)
+    const spans = [...intervalProjection.read(db)].filter((s) => s.interval === 'source-down')
+    db.close()
+    expect(spans).toEqual([expect.objectContaining({ start_id: rows[0].id, end_id: rows[1].id, end_basis: 'observed' })])
   })
 })

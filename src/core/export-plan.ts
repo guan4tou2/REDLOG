@@ -38,6 +38,12 @@ export type ExportSubset =
   | { kind: 'session'; projectId: string; anchorEventId: string; snapshot: ActivitySnapshot }
   | { kind: 'all' }
   | { kind: 'time-range'; since: number; before: number; targetId?: string }
+  /** The operator's explicit pick: the evidence basket's ids at the moment
+   *  the dialog opened (UI v2 spec section 13.1). Membership is these rows and
+   *  nothing else; `deliver` still judges each one, so a pin never overrides
+   *  "do not deliver", out of scope or unanswered. Ids are sorted and unique
+   *  once normalized, so the fingerprint does not depend on pin order. */
+  | { kind: 'picked'; projectId: string; eventIds: readonly string[] }
 
 export interface ExportRequest {
   format: ExportFormat
@@ -95,6 +101,9 @@ export interface ExportCounts {
   unanswered: number
   /** Rows withheld because the operator excluded them. */
   operatorExcluded: number
+  /** Of `operatorExcluded`, the automatic screenshots nobody picked (owner
+   *  ruling 2026-12-25 §3). Present only when above 0. */
+  automaticScreenshots?: number
   /** Rows withheld because their content was cleared. */
   cleared: number
   /** Rows reclassified for this export. Always 0: FR-106 is not built. */
@@ -451,14 +460,27 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   fingerprint: string
 }
 
+/** The most ids one pick carries; the basket holds no more (core/db/event-pins.ts PIN_LIMIT). */
+export const PICKED_EXPORT_LIMIT = 5000
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
 }
 
 export function normalizeExportRequest(request: ExportRequest): NormalizedExportRequest {
   if (!isExportFormat(request.format)) throw new Error('Invalid export format')
+  // An oversized pick is refused before it is copied or put in a set.
+  const raw = request.subset as { kind?: unknown; eventIds?: unknown } | undefined
+  if (raw?.kind === 'picked' && Array.isArray(raw.eventIds) && raw.eventIds.length > PICKED_EXPORT_LIMIT) throw new Error('Invalid picked export')
   const subset = structuredClone(request.subset ?? { kind: 'all' as const })
-  if (!['all', 'time-range', 'selection', 'activity', 'session'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (subset.kind === 'picked') {
+    if (typeof subset.projectId !== 'string' || !subset.projectId || !Array.isArray(subset.eventIds)) throw new Error('Invalid picked export')
+    const ids = [...new Set(subset.eventIds)]
+    if (ids.length === 0 || ids.length > PICKED_EXPORT_LIMIT || !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new Error('Invalid picked export')
+    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported picked export format')
+    subset.eventIds = Object.freeze(ids.sort())
+  }
   if (subset.kind === 'activity' || subset.kind === 'session') {
     if (typeof subset.projectId !== 'string' || !subset.projectId || typeof subset.anchorEventId !== 'string' || !subset.anchorEventId || !isPlainRecord(subset.snapshot)) throw new Error('Invalid operation export reference')
     for (const key of ['chainedMaxRowId','loggedMaxRowId','chainedCount','loggedCount','takenAt'] as const) {

@@ -456,8 +456,64 @@ _redlog_divert() {
 # the line must contain the simple command we were actually handed.
 # The last `$1` entries of history, as `history` prints them. Every read the
 # hook makes of a line's text goes through here.
+#
+# Into `_redlog_hist`, not printed (#25). `$(history 1)` is a fork, and this
+# runs at every line and every prompt: on bash 3.2 the two of them were most of
+# what a stopped terminal still paid per command. The builtin writes this
+# shell's own file, `.hist.<pid>.<random>` in the RedLog directory, made
+# owner-only as the hook loads; `read` takes it back with what `$( )` strips
+# stripped; and the file is emptied again at once, so the line does not stay
+# on disk. Without the file (no RedLog directory, a restricted shell, a
+# subshell that would share it), the fork, as before.
+_REDLOG_HIST_FILE=${_REDLOG_HIST_FILE:-}
+_redlog_hist="" _redlog_line=""
 _redlog_history_tail() {
-  HISTTIMEFORMAT='' builtin history "$1" 2>/dev/null
+  local f=$_REDLOG_HIST_FILE rc _redlog_text
+  if [[ -n "$f" ]] && (( BASH_SUBSHELL == 0 )) && [[ -f "$f" && ! -L "$f" ]]; then
+    { HISTTIMEFORMAT='' builtin history "$1" >|"$f"; } 2>/dev/null
+    rc=$?
+    _redlog_read_text "$f"
+    _redlog_hist=$_redlog_text
+    { : >|"$f"; } 2>/dev/null
+    return $rc
+  fi
+  _redlog_hist=$(HISTTIMEFORMAT='' builtin history "$1" 2>/dev/null)
+}
+
+# What a shell killed before its exit trap ran left: an empty file, but one
+# per shell. Removed from the background sweep as the next bash loads.
+_redlog_sweep_history_files() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f pid
+  for f in "$dir"/.hist.*; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    [[ "$f" != "${_REDLOG_HIST_FILE:-}" ]] || continue
+    pid=${f##*/.hist.}
+    pid=${pid%%.*}
+    [[ "$pid" == [0-9]* && "$pid" != *[!0-9]* && "$pid" != "$$" ]] || continue
+    kill -0 "$pid" 2>/dev/null && continue
+    rm -f "$f" 2>/dev/null
+  done
+}
+
+# This shell's history file, as the hook loads. Owner-only from the start: it
+# holds a command line, however briefly. The random part is the outbox's: two
+# shells that share a home across hosts or pid namespaces can have the same
+# pid, and must never read each other's line.
+_redlog_history_file_init() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f
+  case "${OSTYPE:-}" in cygwin*|msys*|win32*) return 0 ;; esac
+  [[ -d "$dir" && ! -L "$dir" ]] || return 0
+  # Sourced again: the file this shell made is still its own.
+  f=${_REDLOG_HIST_FILE:-}
+  if [[ "$f" == "$dir/.hist.$$."* && -f "$f" && ! -L "$f" ]]; then return 0; fi
+  _REDLOG_HIST_FILE=""
+  local try
+  for try in 1 2 3; do
+    f="$dir/.hist.$$.${RANDOM}${RANDOM}"
+    # Made new or not at all (noclobber): never a file someone else has.
+    if ( set -C; umask 077; : >"$f" ) 2>/dev/null; then _REDLOG_HIST_FILE=$f; return 0; fi
+  done
+  return 0
 }
 
 # One printed history entry, `$1`, into `_redlog_entry_num` and
@@ -477,7 +533,8 @@ _redlog_history_entry() {
 
 _redlog_current_line() {
   local line num _redlog_entry_num _redlog_entry_text
-  line=$(_redlog_history_tail 1) || return 1
+  _redlog_history_tail 1 || return 1
+  line=$_redlog_hist
   _redlog_history_entry "$line" || return 1
   # The number goes out first, also when the line below turns out not to be
   # the one running: `_redlog_next_line_began` tells a new line from the
@@ -487,10 +544,10 @@ _redlog_current_line() {
   # `$BASH_COMMAND` is one simple command of this line; if history is showing
   # us something else, it is not the line we are running.
   if [[ -z "$line" || "$line" != *"${BASH_COMMAND%% *}"* ]]; then
-    printf '%s' "$num"
+    _redlog_line=$num
     return 1
   fi
-  printf '%s %s' "$num" "$line"
+  _redlog_line="$num $line"
 }
 
 # PROMPT_COMMAND replaced outside a prompt: typed (`PROMPT_COMMAND='history
@@ -582,7 +639,8 @@ _redlog_next_line_began() {
   _REDLOG_LOST_CHECKED=$at
   [[ -n "${_REDLOG_TRACED_AT:-}" ]] && (( at > _REDLOG_TRACED_AT )) || return 1
   [[ "${_REDLOG_LINE_HISTNUM:-}" == [0-9]* ]] || return 1
-  two=$(_redlog_history_tail 2) || return 1
+  _redlog_history_tail 2 || return 1
+  two=$_redlog_hist
   # Two entries of one line each, or it is not read at all.
   before=${two%%$'\n'*}
   last=${two#*$'\n'}
@@ -648,7 +706,7 @@ _redlog_trace_command() {
   # 5.1: it reads 1). The history number is asked only then, so a real line is
   # never dropped on the line number alone.
   if [[ -n "${_REDLOG_TRACED_AT:-}" ]] && (( at <= _REDLOG_TRACED_AT )) \
-     && [[ "$(_redlog_history_number)" == "${_REDLOG_HISTNUM:-}" ]]; then
+     && _redlog_history_number && [[ "$_redlog_histnum" == "${_REDLOG_HISTNUM:-}" ]]; then
     return
   fi
   _REDLOG_TRACED_AT=$at
@@ -656,7 +714,9 @@ _redlog_trace_command() {
   # switch leaves this terminal stopped, so the check below skips the line.
   _redlog_check_project
   local cmd whole=1
-  cmd=$(_redlog_current_line) || whole=0
+  _redlog_line=""
+  _redlog_current_line || whole=0
+  cmd=$_redlog_line
   # What history showed when this line started: its own number and text, or,
   # for a line history did not keep, the number of the one before it.
   _REDLOG_LINE_HISTNUM=${cmd%% *}
@@ -956,12 +1016,18 @@ _redlog_trap_plan() {
 # write a command the operator did not run. Those stay unrecorded. Only the
 # line and its exit code are known -- the output went to the terminal -- so the
 # row says `not-captured`, which is what happened.
+#
+# Into `_redlog_histnum` (empty when there is none), not printed: see
+# `_redlog_history_tail`.
+_redlog_histnum=""
 _redlog_history_number() {
   local h
-  h=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 1
+  _redlog_histnum=""
+  _redlog_history_tail 1 || return 1
+  h=$_redlog_hist
   h="${h#"${h%%[![:space:]]*}"}"
   [[ "$h" == [0-9]* ]] || return 1
-  printf '%s' "${h%%[!0-9]*}"
+  _redlog_histnum=${h%%[!0-9]*}
 }
 
 _redlog_record_untraced_line() {
@@ -972,7 +1038,8 @@ _redlog_record_untraced_line() {
   # one: the same check as a traced line, before the same recording test.
   _redlog_check_project
   _redlog_is_recording || return 0
-  line=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null) || return 0
+  _redlog_history_tail 1 || return 0
+  line=$_redlog_hist
   line="${line#"${line%%[![:space:]]*}"}"
   line="${line#*[0-9] }"
   line="${line#"${line%%[![:space:]]*}"}"
@@ -1090,7 +1157,7 @@ _redlog_sweep_class_stamps() {
 # exit path (`_redlog_exit_close_command`), so both name the line, the id and
 # the disposition the same way and go through the same spool.
 _redlog_send_command_end() {
-  local exit_code=$1 extra=${2:-} duration=""
+  local exit_code=$1 extra=${2:-} relay_dir=${3:-} duration=""
   if [[ -n "$_REDLOG_CMD_START" ]]; then
     duration=$(( SECONDS - _REDLOG_CMD_START ))
   fi
@@ -1106,7 +1173,14 @@ _redlog_send_command_end() {
     _redlog_json_escape "$PWD"
     extra="{\"exit_code\":$exit_code,\"duration_sec\":${duration:-0},\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
   fi
+  if [[ -n "$relay_dir" ]]; then
+    # A relayed end: the body comes from the relay's part, read by the sender
+    # with these arguments; `extra` above is what is sent if it cannot be.
+    _redlog_relay_finish_args "$exit_code" "${duration:-0}" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE"
+    _REDLOG_SEND_RELAY_DIR=$relay_dir _REDLOG_SEND_FINISH=$_redlog_json
+  fi
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+  _REDLOG_SEND_RELAY_DIR="" _REDLOG_SEND_FINISH=""
 }
 
 _redlog_prompt_command() {
@@ -1126,7 +1200,8 @@ _redlog_prompt_command() {
   # Nothing started and nothing was deliberately skipped (recording stopped):
   # the line, if there was one, is the untraced kind.
   local histnum
-  histnum=$(_redlog_history_number)
+  _redlog_history_number
+  histnum=$_redlog_histnum
   if [[ -z "$_REDLOG_LAST_CMD" && -z "$_REDLOG_SKIP" ]]; then
     _redlog_record_untraced_line "$exit_code" "$histnum"
   fi
@@ -1144,7 +1219,7 @@ _redlog_prompt_command() {
   fi
   _REDLOG_PROMPT_LOST=""
   _REDLOG_PROMPT_AT=""
-  local extra=""
+  local extra="" relay_dir=""
   if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
     # First thing, before anything can print: putting the descriptors back is
     # what gives the two relays their EOF.
@@ -1152,19 +1227,32 @@ _redlog_prompt_command() {
     exec 8>&- 9>&-
     : >"$_REDLOG_RELAY_DIR/closed"
     _redlog_pagers_restore
-    local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
-    extra=$(python3 "$_REDLOG_RELAY" finish \
-      --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
-      --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
-      --exit-code "$exit_code" --duration-sec "$dur" \
-      --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
-      --command-line "$_REDLOG_LAST_CMD" \
-      --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
-    : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    if [[ -n "$_REDLOG_LAST_CMD" ]] && _redlog_outbox_ready; then
+      # The sender builds the body from the part and removes the directory:
+      # none of it on the prompt (#25). The wait for the part stays: see the
+      # zsh adapter's precmd.
+      local _redlog_text relay_pid=""
+      _redlog_read_text "$_REDLOG_RELAY_DIR/pid" && relay_pid=$_redlog_text
+      _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "$relay_pid"
+      relay_dir=$_REDLOG_RELAY_DIR
+    else
+      local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
+      extra=$(python3 "$_REDLOG_RELAY" finish \
+        --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
+        --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
+        --exit-code "$exit_code" --duration-sec "$dur" \
+        --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
+        --command-line "$_REDLOG_LAST_CMD" \
+        --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+      : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    fi
     _REDLOG_RELAY_DIR=""
   fi
   if [[ -n "$_REDLOG_LAST_CMD" ]]; then
-    _redlog_send_command_end "$exit_code" "$extra"
+    _redlog_send_command_end "$exit_code" "$extra" "$relay_dir"
+    # Not taken by the outbox after all (the send declined it): removed here.
+    [[ -n "$relay_dir" && -z "$_REDLOG_RELAY_HANDED" ]] && : "$(rm -rf "$relay_dir" 2>/dev/null)"
+    _REDLOG_RELAY_HANDED=""
     _REDLOG_LAST_CMD=""
     _REDLOG_CMD_START=""
     _REDLOG_CMD_ID=""
@@ -1182,7 +1270,9 @@ _redlog_prompt_command() {
 
 # Empty history at source time is number 0, so a first line that is untraced
 # is still number 1 and is seen.
-_REDLOG_HISTNUM=$(_redlog_history_number)
+_redlog_history_file_init
+_redlog_history_number
+_REDLOG_HISTNUM=$_redlog_histnum
 : "${_REDLOG_HISTNUM:=0}"
 # The trap itself is installed from the prompt command at the first prompt,
 # behind any trap already there (see `_redlog_trap_plan`). Nothing is recorded
@@ -1331,9 +1421,14 @@ _redlog_exit_cleanup() {
     cygwin*|msys*|win32*) ;;
     *) [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null ;;
   esac
+  # Not in a subshell: the files are the shell's, and the shell goes on.
   if [[ -n "${_REDLOG_CLASS_STAMP:-}" ]] && (( BASH_SUBSHELL == 0 )); then
     rm -f "$_REDLOG_CLASS_STAMP" 2>/dev/null
   fi
+  if [[ -n "${_REDLOG_HIST_FILE:-}" ]] && (( BASH_SUBSHELL == 0 )); then
+    rm -f "$_REDLOG_HIST_FILE" 2>/dev/null
+  fi
+  _redlog_outbox_finish
   return 0
 }
 
@@ -1364,11 +1459,14 @@ _redlog_install_exit_cleanup
 
 # Pin this terminal's identity and starting state before the first prompt.
 # `begin` is idempotent: re-sourcing does not undo a `redlog stop`.
+# The outbox sender starts first, so its start-up overlaps `begin`'s (#25).
+_redlog_outbox_spawn
 _redlog_state --action begin >/dev/null 2>&1
 # What `begin` pinned is what the identity file says now, so this is the first
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_outbox_await
 # Behind the prompt: with thousands left over it is not something to wait for.
 _redlog_bash_files_init
-( { _redlog_sweep_relay_dirs; _redlog_sweep_class_stamps; } </dev/null >/dev/null 2>&1 & )
+( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; _redlog_sweep_outboxes; _redlog_sweep_class_stamps; } </dev/null >/dev/null 2>&1 & )

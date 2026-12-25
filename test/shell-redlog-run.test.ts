@@ -57,6 +57,8 @@ exit $?
         ...process.env,
         HOME: home,
         PATH: `${binDir}:${process.env.PATH ?? ''}`,
+        // The shim stands in for the prompt-time sender (curl), not the outbox (#25).
+        REDLOG_SENDER: 'off',
         REDLOG_TEST_PAYLOADS: payloadFile
       },
       stdio: ['ignore', 'pipe', 'pipe']
