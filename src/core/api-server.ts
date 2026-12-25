@@ -521,6 +521,32 @@ function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) 
   return loaded
 }
 
+// The loopback names a local client writes in Host. A page that DNS-rebinds
+// its own hostname to 127.0.0.1 sends that hostname here, so the name decides.
+// The port is not compared: a remote hook reaches this listener through
+// `ssh -R <remote port>:127.0.0.1:<port>` (Spec 071 FR-130) and writes the
+// remote port, and a wrong port on a loopback name is no rebinding.
+const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i
+
+/** Who may talk to this server is a local process, never a web page. Every
+ *  client RedLog ships (the shell hooks over curl and PowerShell, the relay,
+ *  the proxy addon and pcap agent over urllib, the CLI, the plugins over Node
+ *  `fetch`) sends a loopback Host and no `Origin`, and neither the renderer nor
+ *  main calls this API. So any `Origin` at all is a page: a cross-site one, a
+ *  sandboxed frame's `null`, or another local web app on a loopback port. No
+ *  response carries CORS headers, so a preflight never succeeds either. */
+function refuseBrowserRequest(req: Pick<http.IncomingMessage, 'headers'>): { status: number; text: string } | null {
+  const host = req.headers.host
+  if (typeof host !== 'string' || !LOOPBACK_HOST.test(host)) return { status: 400, text: 'bad host' }
+  if (req.headers.origin !== undefined) return { status: 403, text: 'cross-site request refused' }
+  // A no-cors request (an <img>, a form post) carries no Origin on GET, but a
+  // browser marks it. `none` is a typed URL; `same-origin` is only reachable
+  // from a page on this listener, which serves no pages.
+  const site = req.headers['sec-fetch-site']
+  if (site !== undefined && site !== 'none' && site !== 'same-origin') return { status: 403, text: 'cross-site request refused' }
+  return null
+}
+
 async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   // A dropped sidecar file (see selfHealSidecarFiles for why) would leave
   // `redlog-cli` unable to authenticate even though the server is happily
@@ -531,31 +557,13 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   const url = new URL(req.url || '/', `http://localhost`)
   const route = url.pathname
 
-  // v0.6.93 P0-E: strict Host allowlist. The server binds to 127.0.0.1 but
-  // a browser can be tricked into DNS-rebinding a hostile hostname to
-  // 127.0.0.1, then talking to us with the attacker's Origin. Reject any
-  // Host header that isn't a known local name.
-  const hostHeader = (req.headers.host || '').toLowerCase().split(':')[0]
-  const HOST_ALLOWLIST = new Set(['localhost', '127.0.0.1', '[::1]', '::1', ''])
-  if (!HOST_ALLOWLIST.has(hostHeader)) {
-    res.writeHead(400)
-    res.end('bad host')
-    return
-  }
-  // v0.6.93 P0-E: was `Access-Control-Allow-Origin: *` — RedLog is a local-
-  // only server, no browser should be reading responses from it. Reflect
-  // the Origin (still allows the packaged Electron renderer, which uses
-  // its own file:// or app:// scheme) but never wildcard. Downstream
-  // clients (hooks, CLI) don't preflight and are unaffected.
-  const origin = req.headers.origin
-  if (origin && /^(app|file|http):\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$|\/)/.test(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin)
-    res.setHeader('Vary', 'Origin')
-  }
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204)
-    res.end()
+  // The browser boundary, before anything else is said (DNS rebinding and
+  // cross-site requests from a page the operator has open; FR-070 holds the
+  // token, this holds the browser out even of the one route without it).
+  const crossSite = refuseBrowserRequest(req)
+  if (crossSite) {
+    res.writeHead(crossSite.status)
+    res.end(crossSite.text)
     return
   }
 

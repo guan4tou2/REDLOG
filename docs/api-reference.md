@@ -48,8 +48,8 @@ A path or method that is not in the table is `404` for every valid token.
 
 ## Security
 
-- **Host allowlist** — only `localhost`, `127.0.0.1`, `[::1]`, `::1`, or empty Host header accepted; everything else gets `400 bad host` (DNS rebinding protection).
-- **CORS** — reflects `Origin` only when it matches `^(app|file|http):\/\/(localhost|127\.0\.0\.1|\[::1\])`. No `*`.
+- **Host allowlist** — the Host name must be `127.0.0.1`, `localhost` or `[::1]`, with or without a port; a missing Host, or any other name, gets `400 bad host` (DNS rebinding protection). The port is not compared, so a remote hook over `ssh -R` keeps working.
+- **No browser requests** — a request with any `Origin` header, or with `Sec-Fetch-Site` other than `none` or `same-origin`, gets `403 cross-site request refused`, before `/api/health` and before the token. No RedLog client sends either. No response carries CORS headers, so no preflight succeeds.
 - **Sidecar self-heal** — rewrites `~/.redlog/api-token` and `api-port` on every request if either file is missing.
 - **Request bodies** — routes that read JSON take an object. Unknown top-level
   fields return `400` and the error names them, with a suggested spelling where

@@ -183,7 +183,8 @@ function project(name: string, opts: { signed: boolean; unsignedRow?: boolean; e
   if (opts.withhold) ins('shell', { subtype: 'command_end', command: 'nmap other.example', exit_code: 0 }, op, 'other.example')
   const { outDir } = exportBundle('default', { ...directScope(),
     outRoot: path.join(root, 'out', name),
-    // Raw transcripts are never part of a v5 bundle (FR-054).
+    // The unmasked whole-folder copy is never part of a v5 bundle; a v5 bundle
+    // carries a transcript only by the operator's approval (Spec 080, its own vectors).
     includeAgentTranscripts: !opts.exclude && !opts.v5,
     excludeAttachments: opts.exclude ? new Set(opts.exclude) : undefined,
     bundleVersion: opts.v5 ? 5 : 4
