@@ -3,6 +3,7 @@
 // writes, hashes and records the file; the page only says when to.
 import { useEffect, type RefObject } from 'react'
 import { toast } from '../components/Toast'
+import { isProjectReadOnly } from './shellStore'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -38,6 +39,8 @@ export function usePasteScreenshot(root: RefObject<HTMLElement | null>, t: Trans
       const el = root.current
       if (!el || el.closest('[hidden]') || editable(e.target) || !clipboardHasImage(e.clipboardData)) return
       e.preventDefault()
+      // Read-only stores nothing (spec §10.2); it says so instead.
+      if (isProjectReadOnly()) { toast(t('shell.readOnlyBlocked'), 'info'); return }
       void pasteScreenshotWithFeedback(t)
     }
     document.addEventListener('paste', onPaste)

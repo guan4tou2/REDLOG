@@ -13,21 +13,45 @@
 // number be shown, and showing the number is what makes the shortcut
 // learnable without the ? panel.
 //
-// Settings is not in this list: it is pinned to ⌘9 at the bottom of the
-// sidebar and is not part of the numbered run.
+// Settings is not in this list: it is ⌘, and ⌘9, and not part of the
+// numbered run.
 
 export type SidebarViewId =
   | 'dashboard' | 'timeline' | 'transcript' | 'terminal' | 'evidence' | 'screenshots'
   | 'targets' | 'scope' | 'loot' | 'search' | 'http_history'
 
-// Six daily workspaces plus the optional built-in terminal. The Timeline is a
-// page of its own beside Activity: they share search and event location, but
-// operators looked for it and could not find it behind Activity. Detail routes
-// stay addressable for evidence links; they do not take primary shortcuts.
+// The numbered run. UI v2 keeps what each number meant (UI-V2-REDESIGN-SPEC
+// §12.2), so a key already learned still reaches the same content; this is
+// the one table, and the spec says it may still change:
+//   ⌘1 dashboard     opens the recording status popover (the overview's job)
+//   ⌘2 search        Feed
+//   ⌘3 timeline      Timeline
+//   ⌘4 http_history  Targets, HTTP page
+//   ⌘5 targets       Targets
+//   ⌘6 evidence      Targets, Evidence page
+//   ⌘7 terminal      opens or closes the terminal drawer
+// ⌘9 and ⌘, are Settings (lib/shortcuts.ts).
 export const DEFAULT_ORDER: SidebarViewId[] = [
   'dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal'
 ]
 export const NUMBERED_SLOTS = 7
+
+/** The three views on the top bar (UI v2 §28.2), in the order drawn. Their
+ *  chords come from DEFAULT_ORDER: Feed ⌘2, Targets ⌘5, Timeline ⌘3. */
+export const TOP_VIEWS: SidebarViewId[] = ['search', 'targets', 'timeline']
+
+/** Pages reached from inside a view, the palette or a link, not from the top
+ *  bar: the palette lists them after the three views. */
+export const SECONDARY_VIEWS: SidebarViewId[] = ['transcript', 'scope', 'screenshots', 'loot']
+
+/** The top-bar view a page sits in, or null for the pages that sit in none
+ *  (the overview and Settings). */
+export function shellViewFor(view: string): 'search' | 'targets' | 'timeline' | null {
+  if (view === 'search' || view === 'transcript') return 'search'
+  if (view === 'timeline') return 'timeline'
+  if (['targets', 'scope', 'http_history', 'evidence', 'screenshots', 'loot'].includes(view)) return 'targets'
+  return null
+}
 
 export function primaryViewFor(view: string): string {
   if(view==='transcript')return 'search'
@@ -37,7 +61,9 @@ export function primaryViewFor(view: string): string {
 }
 
 export function primaryLabelKey(view: string): string {
-  return view==='evidence'?'sidebar.evidence':view==='screenshots'?'sidebar.screens':view==='targets'?'sidebar.targetsScope':view==='http_history'?'sidebar.httpHistory':`sidebar.${view}`
+  if(view==='search')return 'shell.feed'
+  if(view==='targets')return 'shell.targets'
+  return view==='evidence'?'sidebar.evidence':view==='screenshots'?'sidebar.screens':view==='http_history'?'sidebar.httpHistory':`sidebar.${view}`
 }
 
 export function shortcutNumberFor(id: SidebarViewId): number | null {

@@ -130,6 +130,17 @@ export interface RedLogConfig {
      *  network is reachable by anything else on it too. */
     listenHost: string
     routeTerminals: boolean
+    /** The most bytes of one HTTP body the proxy keeps. A longer body is cut
+     *  here and marked `truncated`, with its original size. 64 KiB to 10 MiB
+     *  (the API accepts a 20 MiB event, and a binary body grows by a third as
+     *  base64); 5 MiB by default (C3.2). Read by `captureLimits`. */
+    maxBodyBytes?: number
+    /** A request or response body of a binary type (image, audio, video,
+     *  font, archive) at least this long is not kept. The event says so
+     *  instead: `skipped: 'binary-type'`, with its type, size and SHA-256.
+     *  0 keeps every body; otherwise 64 KiB up to the body cap. 1 MiB by
+     *  default. Read by `captureLimits`. */
+    skipBinaryMinBytes?: number
   }
   redaction: {
     allowlist: string[]
@@ -276,6 +287,9 @@ export const DEFAULT_CONFIG: RedLogConfig = {
     // guaranteed a bind failure on first use. 6661 sits next to the RedLog
     // API's 6660. An operator who has already set a port keeps it.
     port: 6661,
+    // maxBodyBytes and skipBinaryMinBytes are left out: a config that does
+    // not set them gets captureLimits' defaults (core/capture-limits.ts), and
+    // what saveConfig writes for one that never set them stays as it was.
     listenHost: '127.0.0.1'
   },
   redaction: {

@@ -7,6 +7,7 @@ import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { addArtifactsWithFeedback } from '../lib/addArtifacts'
 import { usePasteScreenshot } from '../lib/pasteScreenshot'
+import { useProjectReadOnly } from '../lib/shellStore'
 import type { ExportDelivery } from '../../../core/export-delivery'
 
 // The Evidence page's body, under the header that holds verification: what the
@@ -52,6 +53,8 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
   onOpenEvent: (id: string, ts: number) => void
 }): JSX.Element {
   const { t } = useI18n()
+  // Read-only keeps the button in place, disabled, with the reason (§10.2).
+  const readOnly = useProjectReadOnly()
   useDisplayZone()
   // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
   const pasteRoot = useRef<HTMLDivElement>(null)
@@ -107,7 +110,7 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
             <Count label={t('export.attachments.kind.cast')} read={casts.state} t={t} />
           </span>
         </div>
-        <Button level="quiet" data-testid="evidence-add-file" onClick={() => { void addArtifactsWithFeedback(t, onOpenEvent) }}>{t('artifacts.add')}</Button>
+        <Button level="quiet" data-testid="evidence-add-file" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined} onClick={() => { void addArtifactsWithFeedback(t, onOpenEvent) }}>{t('artifacts.add')}</Button>
       </section>
       <section data-testid="evidence-export" aria-label={t('export.title')} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-t border-redlog-border pt-3">
         <dl className="m-0 grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4">
