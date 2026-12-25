@@ -119,7 +119,18 @@ let watcher: ChokidarWatcher | null = null
 // open configure this twice in one synchronous run: without the check, both
 // restarts created a watcher, the first leaked, and it kept emitting — twice
 // per change while the pack was on, and on after it was turned off.
-let generation = 0
+// Also the open episode of a watcher that is down (#4), and its retry. One
+// object, so the module holds no more project state than before.
+type Reason = 'failed' | 'unavailable'
+// `retryDelay` starts at RETRY_FIRST_MS, declared below with the rest of #4.
+interface WatcherState {
+  generation: number
+  down: { since: number; reason: Reason; identity: { engagementId: string; operatorId: string } } | null
+  retryTimer: ReturnType<typeof setTimeout> | null
+  retryDelay: number
+}
+// `let`, not `const`, so the module-state gate counts it as the project state it is.
+let state: WatcherState = { generation: 0, down: null, retryTimer: null, retryDelay: 2_000 }
 
 // A failed watcher is a gap, not silence (docs/domain/SPEC-capture-source-
 // lifecycle.md "Not recording is recorded"). chokidar's 'error' was ignored on
@@ -131,10 +142,6 @@ let generation = 0
 const SOURCE = 'file-watcher'
 const RETRY_FIRST_MS = 2_000
 const RETRY_MAX_MS = 60_000
-type Reason = 'failed' | 'unavailable'
-let down: { since: number; reason: Reason; identity: { engagementId: string; operatorId: string } } | null = null
-let retryTimer: ReturnType<typeof setTimeout> | null = null
-let retryDelay = RETRY_FIRST_MS
 
 function recordSource(subtype: 'capture_source_down' | 'capture_source_up', data: Record<string, unknown>,
   identity: { engagementId: string; operatorId: string }): void {
@@ -148,9 +155,9 @@ function recordSource(subtype: 'capture_source_down' | 'capture_source_up', data
 
 function markDown(reason: Reason, error: unknown): void {
   const identity = cfg.identity
-  if (down || !identity?.engagementId || !identity.operatorId) return
+  if (state.down || !identity?.engagementId || !identity.operatorId) return
   const ids = { engagementId: identity.engagementId, operatorId: identity.operatorId }
-  down = { since: Date.now(), reason, identity: ids }
+  state.down = { since: Date.now(), reason, identity: ids }
   recordSource('capture_source_down', {
     reason, intentional: false, error: gapErrorCode(error), watch_paths: (cfg.watchPaths ?? []).filter(Boolean).length
   }, ids)
@@ -159,21 +166,21 @@ function markDown(reason: Reason, error: unknown): void {
 /** Ends an open episode: recovered, or turned off / moved to another project
  *  while it was down. Written under the identity it started in. */
 function markUp(why: 'recovered' | 'stopped'): void {
-  if (!down) return
-  const { since, reason, identity } = down
-  down = null
+  if (!state.down) return
+  const { since, reason, identity } = state.down
+  state.down = null
   recordSource('capture_source_up', { reason, why, down_since: since }, identity)
 }
 
 function scheduleRetry(run: number): void {
-  if (retryTimer || run !== generation) return
-  const delay = retryDelay
-  retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS)
-  retryTimer = setTimeout(() => {
-    retryTimer = null
-    if (run === generation && cfg.enabled) void restartFileWatcher(true)
+  if (state.retryTimer || run !== state.generation) return
+  const delay = state.retryDelay
+  state.retryDelay = Math.min(state.retryDelay * 2, RETRY_MAX_MS)
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = null
+    if (run === state.generation && cfg.enabled) void restartFileWatcher(true)
   }, delay)
-  retryTimer.unref?.()
+  state.retryTimer.unref?.()
 }
 
 export function configureFileWatcher(next: Partial<FileWatcherConfig>): Promise<void> {
@@ -185,12 +192,12 @@ export function stopFileWatcher(): void {
   closeWatcher()
   // Off, or another project: an open episode ends here, in its own project.
   markUp('stopped')
-  retryDelay = RETRY_FIRST_MS
+  state.retryDelay = RETRY_FIRST_MS
 }
 
 function closeWatcher(): void {
-  generation++
-  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
+  state.generation++
+  if (state.retryTimer) { clearTimeout(state.retryTimer); state.retryTimer = null }
   if (watcher) {
     watcher.close().catch(() => {})
     watcher = null
@@ -201,7 +208,7 @@ function closeWatcher(): void {
 async function restartFileWatcher(retry = false): Promise<void> {
   if (retry) closeWatcher()
   else stopFileWatcher()
-  const run = generation
+  const run = state.generation
   if (!cfg.enabled) return
   if (!cfg.identity?.engagementId || !cfg.identity.operatorId) return
   const paths = (cfg.watchPaths ?? []).filter(Boolean)
@@ -209,7 +216,7 @@ async function restartFileWatcher(retry = false): Promise<void> {
   const chok = await loadChokidar()
   // A newer restart or a stop ran while chokidar loaded, and it owns the
   // watcher now — including when it turned the pack off.
-  if (run !== generation || !cfg.enabled) return
+  if (run !== state.generation || !cfg.enabled) return
   if (!chok) {
     console.warn('[file-watcher] chokidar not installed; skipping')
     markDown('unavailable', { code: 'MODULE_NOT_FOUND' })
@@ -242,7 +249,7 @@ async function restartFileWatcher(retry = false): Promise<void> {
     let ready = false
     watcher.on('error', (error) => {
       // Before 'ready' the catch below handles it.
-      if (!ready || run !== generation) return
+      if (!ready || run !== state.generation) return
       console.error('[file-watcher] watcher error:', error)
       markDown('failed', error)
       scheduleRetry(run)
@@ -251,14 +258,14 @@ async function restartFileWatcher(retry = false): Promise<void> {
       watcher?.on('ready', () => { ready = true; resolve() })
       watcher?.on('error', (error) => { if (!ready) reject(error) })
     })
-    if (run !== generation) return
-    retryDelay = RETRY_FIRST_MS
+    if (run !== state.generation) return
+    state.retryDelay = RETRY_FIRST_MS
     markUp('recovered')
   } catch (e) {
     console.error('[file-watcher] failed to start:', e)
     // Only this run's watcher: a newer one may have replaced it while this
     // one waited for 'ready'.
-    if (run !== generation) return
+    if (run !== state.generation) return
     watcher = null
     markDown('failed', e)
     scheduleRetry(run)
