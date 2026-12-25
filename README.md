@@ -72,9 +72,14 @@ the matching line in `SHA256SUMS.txt`.
 
 ### Uninstall
 
-Before removing the app, open **Settings ▸ Commands & terminal** and choose
-**Disable** on each installed shell; remove an AI integration with **Remove
-integration** on **Settings ▸ Plugins**.
+Before removing the app, open **Settings ▸ Commands & terminal ▸ Changes on
+this machine** and choose **Restore**: it lists every hook line RedLog added,
+removes them (lines you wrote stay) and keeps `~/.redlog`; the mitmproxy CA is
+listed with a command to copy, because removing it needs administrator rights.
+Remove an AI integration with **Remove integration** on its row in **Settings ▸
+AI agent capture**. If you turned on the Claude Code cause bridge, turn it off
+first: neither Restore nor the uninstaller removes its hooks from
+`~/.claude/settings.json`.
 
 - **Windows** — the uninstaller removes the hooks RedLog added to PowerShell
   profiles and WSL `.bashrc` / `.zshrc`. It keeps `~/.redlog`.
@@ -97,21 +102,34 @@ More in the [user guide](docs/USER-GUIDE.md#解除安裝-redlog).
 The first engagement, in the order that proves capture works:
 
 1. **Create a project.** Enter its name. Set web scope, exclusions and private
-   traffic in **Settings ▸ Scope rules** when needed. Empty scope does not stop
+   traffic in **Settings ▸ Project & scope** or on the Targets page when needed.
+   A Burp Suite or Caido scope file can be imported at creation (**Advanced
+   settings (optional)**) or with **Import Burp or Caido scope** on the Targets
+   page. Only rules RedLog's matcher reads exactly come across; a rule limited
+   by protocol, port or path, a Burp simple-mode prefix rule or a regex that
+   is not a single host is refused with its reason. The preview shows what will
+   be added before anything is written. The create dialog can also reuse the
+   exclusions and personal domains of the last project (unticked; targets are
+   never copied). Empty scope does not stop
    recording; export preview states that web traffic has not been scope-filtered.
    Web scope does not filter command evidence.
 2. **Connect your normal shell.** On the Dashboard's first-run screen choose
    **Record my Zsh / Bash / PowerShell terminal**. Confirm the detected shell
    or select another supported shell, install its adapter, open a **new**
    terminal and run the displayed canary, then the visible output check. The screen verifies arriving evidence,
-   not merely the installation. Existing terminal tabs do not reload themselves.
+   not merely the installation. In a zsh tab that was already open, the pasted
+   line loads the hook first and needs one more Enter; in bash the screen offers
+   a `source` line. On macOS the screen says before the first screenshot that
+   Screen Recording permission is needed (without it macOS saves only the
+   wallpaper).
    Ordinary Bash and Zsh commands automatically record bounded stdout/stderr,
    exit code, duration and working directory. Interactive/native exceptions
    remain explicit; PowerShell uses its own output integration. The built-in
    terminal is an expandable fallback, with `.cast` screen recording.
 3. **Connect web capture when needed.** **Settings ▸ Browser & HTTP capture**
-   prepares/starts RedLog's local mitmproxy. Choose your browser and follow the
-   proxy/CA steps, or use the isolated capture browser. Verify HTTPS with the
+   prepares/starts RedLog's local mitmproxy. Use the isolated capture browser
+   (offered first), or choose your own browser and follow the proxy/CA steps.
+   Offline, **Record commands, set up HTTP later** skips this step. Verify HTTPS with the
    displayed nonce from the actual client you will use. A listening proxy or
    a browser ignoring certificate errors does not prove CA trust in other
    clients. HTTP is retained alongside HTTPS.
@@ -129,8 +147,8 @@ built-in terminals opened afterwards. Proxy-aware tools still need the right
 trust configuration; client support for proxy variables varies. Raw TCP, SMB,
 LDAP, RDP and nmap SYN scans do not become HTTP evidence through this switch.
 
-Optional host monitoring and AI capture
-are configured under **Settings ▸ Other capture sources**. Windows output is beside terminal setup under **Commands & terminal**. AI integrations are individually uninstalled by default; install,
+Optional host monitoring is configured under **Settings ▸ Other capture
+sources**, AI capture under **Settings ▸ AI agent capture**. Windows output is beside terminal setup under **Commands & terminal**. AI integrations are individually uninstalled by default; install,
 select project working directories and explicitly enable the chosen integration.
 
 > **Windows / WSL users** — see [docs/windows-setup.md](docs/windows-setup.md) for PowerShell hooks and WSL integration.
@@ -164,14 +182,14 @@ Markers and findings are still yours to write. RedLog keeps the record; it does 
 - **Operator identity** — every event carries an operator id resolved from the API token
 - **Evidence chain + OpenTimestamps** — append-only SHA-256 chain, hourly anchored to public OpenTimestamps calendars, one-command `.ots` bundle export for third-party `ots verify` ([details](docs/audit-trail.md))
 - **Ghostwriter-compatible event schema** — first-class `dns`, `credential_use`, `c2_checkin`, `file_transfer` types plus standard `dest_ip / dest_host / mitre_ttp / description` keys ([details](docs/event-schema.md))
-- **Signed evidence bundle** — `redlog-cli export bundle` produces a self-contained directory with SHA-256 manifest ready for delivery
-- **Entropy-based redaction** — high-entropy tokens and per-project allow/denylist patterns are auto-redacted from captured output
+- **Signed evidence bundle** — `redlog-cli export bundle` produces a self-contained directory with SHA-256 manifest ready for delivery. The format is v5 by default: a withheld row becomes a stub and the verifier reports it. A selection narrower than the whole chain, or one that includes raw AI transcripts, is written as v4. `--scope-basis current|at-event` chooses whether rows are judged by the scope now or by the scope version in force when each event happened; scope versions are recorded on the chain
+- **Detect at write, mask at delivery** — high-entropy tokens and per-project allow/denylist patterns are recorded as sensitive spans; RedLog stores the full text and masks only in what leaves the machine ([details](docs/redaction-design.md))
 - **Clock hardening** — every event carries wall-clock, monotonic, and NTP offset
-- **asciinema terminal recording** — every RedLog terminal pane produces a `.cast` file with SHA-256 stored on session end; the timeline exposes both **per-command replay** (▶ Replay stdout) and **full-session replay** (▶ Replay entire session) — critical when the operator ssh'd into a remote host and the local `ssh` command_end is the only chain entry from that stretch
-- **One-click proxied browser** — launches Chromium through your mitmproxy with CDP enabled and a project-local profile, so captured traffic and QuickMarks work without touching your daily browser ([details](docs/agent-integration.md#proxied-browser))
-- **Internal-pivot awareness** — auto-detects ligolo-ng / chisel / `ssh -D/-L/-R` / sshuttle / proxychains from shell commands and records a first-class `pivot` event (intermediate node, route, SOCKS port, MITRE T1090/T1572) so the timeline shows the lateral-movement topology; plain `ssh user@host` also fires a pivot so the timeline reflects "attention moved to a remote host" ([details](docs/event-schema.md#pivot-events))
+- **asciinema terminal recording** — every RedLog terminal pane produces a `.cast` file with SHA-256 stored on session end; the timeline exposes both **per-command replay** (▶ Replay this output) and **full-session replay** (▶ Replay the whole session) — critical when the operator ssh'd into a remote host and the local `ssh` command_end is the only chain entry from that stretch
+- **One-click proxied browser** — launches Chromium through your mitmproxy with CDP enabled and a project-local profile, so captured traffic works without touching your daily browser ([details](docs/agent-integration.md#proxied-browser))
+- **Tunnel intervals** — the Timeline reads tunnels (`ssh -L/-R/-D`, `chisel`, `ligolo-ng`, `socat`, `sshuttle`) from the recorded command lines and draws them as intervals on the terminal's row; nothing extra is stored. It says what the operator ran, not whether the tunnel carried traffic. A line with a variable, a substitution or `~` is not read. RedLog no longer writes `pivot` events; old projects' `pivot` rows still show
 - **Containers** — a shell in an Exegol or Kali container on this machine records its commands through the spool, with no token in the container; output is not recorded ([details](docs/container-capture.md))
-- **Remote hosts** — recording on a VPS or jump box is not supported until append-only credentials exist; the API token can export, sanitise and switch recording, so do not copy it off this machine
+- **Remote hosts** — recording on a VPS or jump box is not supported until append-only credentials exist; the API token can export and switch recording, so do not copy it off this machine
 - **Pause means pause** — while recording is paused RedLog writes nothing except its own audit trail (`system`) and explicit markers. The gate sits at the single DB write point, so every source is covered — the shell hook and the mitmproxy addon included — and no derived event (scope violation, loot, pivot) leaks the content either. The paused API answers `200 {recording:false, skipped}` so the hook doesn't spool and replay it later. Each `recording_paused` / `recording_resumed` row records whether the toggle came from the `ui` or the `api`
 - **AI project boundaries** — transcript capture requires an installed integration, explicit project working directories and activation. Exclusions can narrow that permission; they cannot grant it. The shell hook has a separate recording control and does not inherit the AI directory scope
 - **Extensible plugin system** — 🟢 declarative packs (loot/redaction/target patterns, event types, capture integrations) load automatically; the only code contribution, `tailers`, is accepted from bundled plugins only and runs in the main process behind a content-hash-pinned trust gate — it is not isolated; third-party plugins send events through the local API instead ([details](docs/plugin-development.md))
@@ -185,7 +203,9 @@ Markers and findings are still yours to write. RedLog keeps the record; it does 
 |--------|-----------------|-------|
 | Shell hook (bash/zsh preexec) | Every command with pid, exit code, duration | Auto-installed for the built-in terminal; opt-in `source` for external shells |
 | Built-in terminal (node-pty) | Terminal-pane lifecycle + asciinema `.cast` recording | SHA-256'd, automatic segments (default 50 MiB per file) |
-| Pivot auto-detector | ssh -D/-L/-R, chisel, ligolo, sshuttle, proxychains, socat → structured `pivot` events | Foreground close detected via `command_end`; 30-min recency window fallback |
+| Tunnel reader | ssh -D/-L/-R, chisel, ligolo-ng, sshuttle, socat read from recorded command lines | Display only, nothing stored; the HUD lists a backgrounded tunnel for 30 minutes |
+| tmux pane | `tmux_pane` and `tmux_target` on every shell event inside tmux | Shown in the Timeline row label and the inspector |
+| Scan output files | Nmap XML, ffuf JSON, nuclei JSONL attached as evidence files | Read as a table of rows in the inspector (up to 500 rows, 16 MiB); nothing stored |
 | Cleanup auto-detector | `history -c`, `journalctl --vacuum`, `wevtutil cl`, `shred`, `touch -t`, `chattr +i` → `cleanup` events | NIST SP 800-86 anti-forensics tracking |
 | File-transfer auto-detector | `curl -o`, `wget -O`, `scp`, `rsync`, `python -m http.server` → `file_transfer` events | T1105 ingress / T1041 exfil |
 | Browser CDP monitor | Every URL change in the built-in browser → `http_navigation` (T1071.001) | Filters `chrome://`, `about:`, `devtools:`, `view-source:` |
@@ -193,7 +213,7 @@ Markers and findings are still yours to write. RedLog keeps the record; it does 
 | IP monitor | External IP + safety hysteresis (safe/exposed/unknown) | `system.ip_transition` on every state or IP change |
 | OPSEC state monitor | VPN interfaces (utun/tun/tap/wg/ppp/…), DNS resolvers, primary MAC, hostname | `system.opsec_state_changed` on any drift (30 s poll) |
 | Scope monitor | Command targets vs allowed scope | Own `scope` lane; `warn` (violation) or `log` (silent record) enforcement |
-| Loot detector | AWS keys, JWTs, tokens, password hashes, flags, PII | Regex + entropy; plugin-extensible via `lootPatterns` |
+| Loot detector | AWS keys, JWTs, tokens, password hashes, NTLMv2 responses, Kerberoast and AS-REP hashes, NTDS hashes, SSH and PuTTY private keys, flags, PII | Regex + entropy; plugin-extensible via `lootPatterns` |
 | Config diff | Security-relevant setting changes on save | `system.config_changed` with from→to diff on scope / blacklist / enforcement |
 | Recording toggle | Every pause/resume | `system.recording_paused` / `recording_resumed` so timeline gaps are explainable |
 
@@ -212,6 +232,8 @@ The HTTP record holds what passed through RedLog's proxy and was decrypted there
 
 A source that is running is not proof that a given client is recorded: verify HTTPS from the client you will use.
 
+**Burp Suite or Caido in front of RedLog.** Point the proxy's upstream at RedLog's listener, and what the browser sends through Burp and what Burp sends by itself (Repeater, Intruder, the scanner) both pass RedLog. While RedLog's proxy runs, **Settings ▸ Browser & HTTP capture** shows the Burp and Caido settings paths and **Check the chain**: one verification request to your listener on this machine, which passes only when RedLog's own addon reports the same nonce. Caido was written from its documentation and not yet checked on a real install ([#265](https://github.com/guan4tou2/REDLOG/issues/265)).
+
 ### Timeline & UI
 
 - **Swim-lane Timeline** — 17 lanes (shell, agent, http_navigation, scanner, browser, dns, pivot, screenshot, file_transfer, credential_use, c2_checkin, marker, loot, cleanup, scope, process, system) banded into four collapsible groups: commands / traffic / artifacts / signals. Empty lanes auto-collapse — only what this engagement touched
@@ -228,14 +250,17 @@ A source that is running is not proof that a given client is recorded: verify HT
 - **Scope Status** — violation log with enforcement mode (warn / log)
 - **Screenshot Gallery** — thumbnail grid with lightbox
 - **Multi-tab Terminal** — concurrent PTY sessions; asciinema recording per pane
+- **Copy as Markdown** — the event inspector, the HTTP request/response view and the screenshot preview copy a snippet that names its source (target, time, event id, session); HTTP also has **Copy raw request** beside Copy as curl
+- **Paste a screenshot** — ⌘V / Ctrl+V on Screenshots or Evidence saves a clipboard image as a chained screenshot
+- **Content reader** — **Matching lines only**, **Line numbers** and **Terminal colours** for long output
 - **Error Boundary** — per-view crash recovery
 
 ### HUD (heads-up overlay)
 
 - **IP Widget** — always-on-top floating display: external IP (primary), internal IP + Wi-Fi/wired name, detected relay nodes, recording state, capture health
-- **EXPOSED alarm** — when the external IP hits the blacklist, the whole frame flashes red (toggle in Settings ▸ Overlay display); default on
-- **Live pivot chain** — active internal-network pivot nodes (tool · node · route); listed as detected, without claiming which node forwards to which or that a channel is up
-- **macOS Dock icon** — configurable (Settings ▸ Overlay display); opening the HUD otherwise flips the app to accessory activation and drops the Dock icon
+- **EXPOSED alarm** — when the external IP hits the blacklist, the whole frame flashes red (toggle in the HUD section of Settings ▸ Appearance & interface); default on
+- **Relay nodes** — tunnels read from recent command lines: a foreground tool until its command ends, a backgrounded one (`ssh -f`, `sshuttle -D`, `&`) for 30 minutes with "end not recorded"; listed as detected, without claiming which node forwards to which or that a channel is up
+- **macOS Dock icon** — configurable (Settings ▸ Appearance & interface); opening the HUD otherwise flips the app to accessory activation and drops the Dock icon
 - **Click-through Mode** — passes mouse events through to windows below; release it with Cmd/Ctrl+Shift+P or the menu bar. HUD settings are machine-wide preferences (`~/.redlog/hud-prefs.json`), not per project
 - **Draggable** — grab the overlay to reposition
 - **Menubar / tray** — red pulsing dot while recording (no text label — keeps the menu-bar compact)
@@ -253,8 +278,11 @@ RedLog's scope monitor uses root-domain matching for smart violation detection:
 ### Project Management
 
 - Per-project isolation (config, database, screenshots, terminal recordings)
-- Advanced setup at creation: pre-configure scope targets, IP whitelist/blacklist, enforcement mode
+- Advanced setup at creation: scope targets and exclusions, or import a profile or a Burp/Caido scope file
 - Config profile export/import (YAML or JSON) for team synchronization
+- **Archive** a closed project from its menu; an archived project opens read-only (status bar shows Read-only, nothing is captured or written)
+- **Back up…** a closed project into a folder with a SHA-256 manifest (no signing keys or API token); **Restore from backup** checks every hash and the free space, restores into a new folder and never overwrites a project. Restored on another computer, new rows are signed with that computer's key and the key change is a row on the chain
+- **Integrity check on every open** — `PRAGMA quick_check` runs in a worker before anything reads or writes the project, with a Cancel button. Damage only inside indexes is repaired with REINDEX and logged in `integrity-log.jsonl`; any other damage refuses the open. **Recover into a copy…** writes the readable rows to a new folder with `recovery-report.json`, opened with Restore from backup
 - Hot-reload on config save — no restart needed
 
 ### Plugins
@@ -276,13 +304,17 @@ Claude Code is the first conversation workflow, followed by Codex. Install the s
 
 **What the raw copy holds.** Besides the structured events, RedLog keeps each authorized conversation byte for byte in `agent-transcripts/*.jsonl`. That copy is the agent's transcript as written, not the redacted event preview. It may include thinking, unredacted credentials, tool input and output, and the contents of files outside the working directory that the agent read. **Include thinking blocks** only decides whether thinking becomes a structured event; the raw copy keeps it either way. Nothing is saved while capture is paused or disabled, and resuming does not backfill what was skipped. Saving, display and export are authorized separately. No export screen includes the raw copy today; the bundle writer accepts it only as a separate opt-in, and refuses it alongside a plan-approved selection or time/session range, because a transcript is a whole file that cannot be trimmed to selected events, and alongside scope masking, a snapshot, personal domains or any event marked Exclude from export, because the raw copy is neither masked nor trimmed. When it is included, the bundle manifest lists every transcript with its SHA-256 and byte count under `rawAgentTranscripts`, marked `redacted: false`.
 
+**Reading it.** The AI reading groups a conversation into turns, says who said what, shows tool inputs, folds thinking, and nests a subagent under the tool call that started it. A view switch (hide thinking, commands only, full transcript) is kept per project.
+
+**Linking commands to tool calls (Claude Code, optional).** **Link the commands Claude Code runs to its tool calls** on the Claude Code row is off by default and not available on Windows. Turned on, it adds hooks to `~/.claude/settings.json` that export the tool call's id into the Bash command's shell, and RedLog's shell producers record it as `agent_cause`. The hooks never print and always exit 0. A command is linked only when a RedLog shell producer records it in that shell.
+
 Shell hooks record terminal commands separately; a shell hook alone does not capture the AI conversation. The API supplies explicit events when needed. See [Capture priority](docs/agent-integration.md#how-ai-conversations-are-recorded).
 
 ### Layer 1: Terminal Hooks (Automatic Capture) — start here
 
 Connect your interactive terminal to record its commands and supported output. Non-interactive shells spawned by AI tools may not load shell hooks; use the optional AI transcript integration for their conversation and source-reported tool results.
 
-> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration from Settings ▸ Plugins, add project working directories in Settings ▸ AI agent capture, then explicitly enable it there to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
+> **RedLog captures nothing until a source is wired up — being open is not enough.** Install the adapter for each interactive shell. AI capture integrations for Claude Code and Codex are individually optional and uninstalled by default. Parser packages ship as inert offline resources; only the chosen package is installed and loaded after project authorization. Install the desired integration with **Install integration** on its row in Settings ▸ AI agent capture, add project working directories there, then explicitly enable it there to record new supported messages and tool calls/results. The Dashboard's **Capture Health** card warns you when nothing is feeding. See [Set up capture](docs/agent-integration.md#set-up-capture--do-this-first).
 
 **Any agent via shell hook (zsh/bash):**
 
