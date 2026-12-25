@@ -8,6 +8,7 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
+import { claimsGapContract, gapShapeProblem } from './gap-contract'
 import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
@@ -367,6 +368,12 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (!stored) return verdict('failed', [`CHAIN BROKEN at event ${rid}: row has no stored hash`])
     if (row.signature) anySignature = true
     const data = parsedData(row)
+    // #4: a row that claims the gap contract is exported whatever the scope
+    // or a mark says, so it must be exactly the content-free shape.
+    if (!isExportRow && claimsGapContract(row.agent_type, data)) {
+      const problem = gapShapeProblem(data)
+      if (problem) return verdict('failed', [`CAPTURE GAP INVALID at event ${rid}: ${problem}`])
+    }
     // Without operators.json there is no first key to follow, so a key change
     // is a signed row that cannot be checked, as every other one.
     const keyChange = loaded.readable && !isExportRow && isKeyChangeRow(row, data)

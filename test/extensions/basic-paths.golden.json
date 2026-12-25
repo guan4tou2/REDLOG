@@ -577,7 +577,7 @@
    "data": {
     "subtype": "redacted",
     "exportId": "00000000-0000-4000-8000-000000000043",
-    "policyVersion": "d4e70d3d56b8",
+    "policyVersion": "33c7ba6dc12b",
     "replacements": [
      {
       "event": "<row 27>",
@@ -670,11 +670,11 @@
      }
     },
     "bundleVersion": 5,
-    "manifestSha256": "a79ba0b02995a9fc0e4f2a5d50041ae7c95affe6add2581c9cdc05af1d87bce9",
+    "manifestSha256": "a09dc51f13928aadaf5365d8cea0d6306849680fbdac493af6d90a39ca4fe7ef",
     "events": {
      "count": 18,
      "bytes": 12417,
-     "sha256": "a011ff7d7fe15aaf638eb6bd87143a94e4b443f785018cba4fb6df69dbbe1ec0",
+     "sha256": "17f110f4876d89a741c4bd4dd02f4516cc65c89166d75781896a04585d6b6344",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
     "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
@@ -1064,8 +1064,8 @@
    },
    "bundleEvents": {
     "bytes": 14578,
-    "sha256": "5069ad325dcaedce24f19ad851761f27dd8c39802db58cd67bcd4247febc59b8",
-    "normalizedSha256": "5bf0f5b48072d416e9689d6e9450afb6a35c621170f3d37ee4cbc2f8b75cc73a",
+    "sha256": "a8a1a0123f96ec58514e842cc28ac45ebc261df3bca020ddcd1048e6cde46bab",
+    "normalizedSha256": "78c0e20365c18b16df4d7bc26011f3f1e5a557a8c9bd06a9a440e67077c16c7b",
     "rows": 20
    },
    "bundleLogged": {
@@ -1089,16 +1089,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "dc4b6a59944da6836b7fc777513c8c1f79a703926aba0bc141a82140eb986578"
+   "bundleVerifierSha256": "33399619a82ac86d40a33087dcde235a4aa8c301a6ff1ae3d32495c81aa2fa93"
   },
   "final": {
    "json": {
     "rows": 29,
-    "normalizedSha256": "9a3d7750715bc0e7fb887a73a1eead0d8f233337fb1ba941b12eb042ff16944e"
+    "normalizedSha256": "33c1a2f661ed4217529d32e0472521675b570602af024ba11182089a63efa3c7"
    },
    "ndjson": {
     "rows": 29,
-    "normalizedSha256": "9a3d7750715bc0e7fb887a73a1eead0d8f233337fb1ba941b12eb042ff16944e"
+    "normalizedSha256": "33c1a2f661ed4217529d32e0472521675b570602af024ba11182089a63efa3c7"
    }
   }
  }
