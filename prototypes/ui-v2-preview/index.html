@@ -428,7 +428,12 @@
           <div id="inspMeta" class="mono" style="font-size:11px;color:var(--muted)"></div>
           <strong id="inspTitle" style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></strong>
         </div>
-        <button class="btn" onclick="closeInsp()">×</button>
+        <div style="display:flex;align-items:center;gap:2px;flex-shrink:0">
+          <span id="inspPos" class="mono" style="font-size:11px;color:var(--muted);margin-right:4px"></span>
+          <button class="btn" style="padding:0 6px" title="上一筆事件 (↑ / k)" onclick="stepInsp(-1)">‹</button>
+          <button class="btn" style="padding:0 6px" title="下一筆事件 (↓ / j)" onclick="stepInsp(1)">›</button>
+          <button class="btn" style="padding:0 6px" title="關閉 (Esc)" onclick="closeInsp()">×</button>
+        </div>
       </div>
       <div id="inspBody" class="insp-body"></div>
       <div class="insp-foot">
@@ -596,8 +601,10 @@ function batchAction(act) {
 function togglePin(id) { const e = EVENTS.find(x => x.id === id); if (e) e.pinned = !e.pinned; renderFeed(); }
 
 function openInsp(id) {
-  const e = EVENTS.find(x => x.id === id); if (!e) return;
+  const idx = EVENTS.findIndex(e => e.id === id);
+  const e = EVENTS[idx]; if (!e) return;
   st.selId = id; document.getElementById('insp').classList.add('open');
+  document.getElementById('inspPos').textContent = `${idx + 1}/${EVENTS.length}`;
   document.getElementById('inspMeta').textContent = `${e.type.toUpperCase()} · ${e.ts} · ${e.target}`;
   document.getElementById('inspTitle').textContent = e.title;
   document.getElementById('inspBody').innerHTML = e.type === 'ai'
@@ -606,6 +613,12 @@ function openInsp(id) {
   renderFeed();
 }
 function closeInsp() { st.selId = null; document.getElementById('insp').classList.remove('open'); renderFeed(); }
+function stepInsp(delta) {
+  if (!st.selId) { if (EVENTS.length) openInsp(EVENTS[0].id); return; }
+  const idx = EVENTS.findIndex(e => e.id === st.selId);
+  const next = idx + delta;
+  if (next >= 0 && next < EVENTS.length) openInsp(EVENTS[next].id);
+}
 
 function openCtx(ev, id) {
   ev.preventDefault();
@@ -675,6 +688,8 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey||e.ctrlKey) && e.key===',') { e.preventDefault(); openSettings('project'); }
   if (e.key==='Escape') { closeInsp(); closeModal(); document.getElementById('ctxMenu').classList.remove('open'); document.getElementById('pop').classList.remove('open'); }
   if (e.key==='m' && document.activeElement.tagName!=='INPUT') { e.preventDefault(); openMarker(); }
+  if (st.selId && document.activeElement.tagName!=='INPUT' && (e.key==='ArrowDown' || e.key==='j')) { e.preventDefault(); stepInsp(1); }
+  if (st.selId && document.activeElement.tagName!=='INPUT' && (e.key==='ArrowUp' || e.key==='k')) { e.preventDefault(); stepInsp(-1); }
 });
 renderFeed();
 </script>
