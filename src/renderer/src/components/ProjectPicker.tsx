@@ -63,7 +63,7 @@ export type PickerPosition = { id: string; top: number; rowHeight: number }
 
 interface ProjectPickerProps {
   position?: { current: PickerPosition | null }
-  onProjectOpen: (project: { id: string; name: string }) => void
+  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean }) => void
 }
 
 export default function ProjectPicker({ onProjectOpen, position }: ProjectPickerProps): JSX.Element {
@@ -232,7 +232,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       const project = await window.redlog.project.open(id)
       if (project) {
         if (position) position.current = { id, top: listRef.current?.scrollTop ?? 0, rowHeight: estimate.current }
-        onProjectOpen({ id: project.id, name: project.name })
+        onProjectOpen({ id: project.id, name: project.name, readOnly: project.readOnly === true })
       }
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
     } catch (e) {
@@ -278,6 +278,21 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       setRenamed(prev => prev?.id === id ? null : prev)
       restoreAfterDelete.current = active === document.body || active === trigger
       setProjects((prev) => prev.filter((p) => p.id !== id))
+    }
+  }
+
+  // Spec 073 FR-031: archive and unarchive are reversible and touch no
+  // evidence, so they ask nothing; the row says which state it is in.
+  async function handleArchive(project: ProjectMeta): Promise<void> {
+    if (listFailed) return
+    const archived = project.archivedAt !== undefined
+    const res = await runMutation(() => archived ? window.redlog.project.unarchive(project.id) : window.redlog.project.archive(project.id), {
+      failed: t(archived ? 'project.unarchiveFailed' : 'project.archiveFailed'),
+      isFailure: (updated) => !updated
+    })
+    if (res.ok && res.value) {
+      const updated = res.value
+      setProjects((prev) => prev.map((p) => p.id === updated.id ? { ...p, archivedAt: updated.archivedAt } : p))
     }
   }
 
@@ -500,6 +515,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
               {duplicateName && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.id}</span>}
             </button>}
             <div className={ROW_META}>
+              {p.archivedAt !== undefined && <span data-testid="project-archived" className="whitespace-nowrap text-xs text-redlog-text-dim">{t('project.archived')}</span>}
               <ScopeBadge summary={scopeFor(p.id)} t={t} />
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
                 {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
@@ -521,7 +537,8 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
           })}
         </div>
         {actions && <ProjectActions trigger={actions.trigger} onClose={closeActions}
-          onRename={() => startRename(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
+          onRename={() => startRename(actions.project)}
+          archived={actions.project.archivedAt !== undefined} onArchive={() => void handleArchive(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
           <div className={`text-center space-y-2 ${renamed ? 'py-1' : 'py-8'}`}>
             <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>

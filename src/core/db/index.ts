@@ -6,6 +6,8 @@ import fs from 'fs'
 import { mkdirPrivate, ensurePrivateFile, restrictFile } from '../private-fs'
 import { resetSession, assertEventsAppendOnly } from './events'
 import { migrateManualReplacements } from './retired-manual-replacements'
+import { isProjectArchived } from '../project-archive'
+import { ProjectArchivedError } from '../project-archive-marker'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -129,6 +131,11 @@ function migrateAddedColumns(database: Database.Database): void {
 }
 
 export function initDB(projectDir: string): Database.Database {
+  // Spec 073 FR-032: an archived project is never opened for writing, by any
+  // caller. Checked before anything is created or migrated, so its database,
+  // WAL and folders are left exactly as they are; openArchivedProjectDB is the
+  // only way in.
+  if (isProjectArchived(projectDir)) throw new ProjectArchivedError('opening the database for writing')
   if (db) closeDB()
   // Every project open is a fresh session — regenerate sessionId so events
   // written after a project switch don't share the previous session's id
@@ -563,6 +570,47 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
   currentProjectDir = projectDir
   boundEngagement = engagementId
   generation++
+}
+
+/** Spec 073 FR-032: the read-only session of an archived project. The handle
+ *  is SQLite read-only, so every write through getDB() fails in SQLite itself;
+ *  insertEvent and the sweeps refuse before that (dbReadOnly). Nothing is
+ *  created, restricted or migrated: the database and WAL keep their bytes. A
+ *  database older than this build's columns is refused rather than migrated,
+ *  since migrating is a write. */
+export function openArchivedProjectDB(projectDir: string, engagementId: string): void {
+  closeDB()
+  resetSession()
+  const dbPath = path.join(projectDir, 'timeline.db')
+  const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
+  try {
+    const missing = missingAddedColumns(handle)
+    if (missing.length > 0) throw new Error(`archived-schema-outdated: ${missing.join(', ')}`)
+  } catch (error) { handle.close(); throw error }
+  db = handle
+  roDb = handle
+  currentDbPath = dbPath
+  currentProjectDir = projectDir
+  boundEngagement = engagementId
+  openedAt = Date.now()
+  generation++
+}
+
+/** True while the open database is a read-only handle: an archived project's
+ *  session, or a worker's. */
+export function dbReadOnly(): boolean {
+  return db?.readonly === true
+}
+
+function missingAddedColumns(database: Database.Database): string[] {
+  const tableExists = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
+  const missing: string[] = []
+  for (const [table, columns] of Object.entries(NULLABLE_COLUMNS)) {
+    if (!tableExists.get(table)) { missing.push(table); continue }
+    const present = new Set((database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name))
+    for (const column of columns) if (!present.has(column.name)) missing.push(`${table}.${column.name}`)
+  }
+  return missing
 }
 
 /** How an export worker opens the project: read-only, inside one read

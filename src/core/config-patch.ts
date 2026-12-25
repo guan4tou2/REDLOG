@@ -59,7 +59,7 @@ export type ConfigSaveResult =
   | { ok: true; config: unknown; revision: string }
   | { ok: false; reason: 'conflict'; conflicts: ConfigConflict[]; config: unknown; revision: string }
   | { ok: false; reason: 'invalid'; error: string }
-  | { ok: false; reason: 'wrong-project' | 'no-project' }
+  | { ok: false; reason: 'wrong-project' | 'no-project' | 'project-archived' }
 
 export const CONFIG_PATCH_LIMITS = { maxOps: 200, maxBytes: 1024 * 1024, maxDepth: 6, maxString: 4096, maxArray: 20_000 } as const
 

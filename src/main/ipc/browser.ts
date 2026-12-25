@@ -2,6 +2,7 @@ import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import type { ProjectContext } from '../../core/project-runtime'
 import { loadConfig, type RedLogConfig } from '../../core/config'
+import { isProjectArchived } from '../../core/project-archive'
 import { debugLog } from '../../core/debug-log'
 import { insertEvent } from '../../core/db/events'
 import { eventBus } from '../../core/event-bus'
@@ -68,6 +69,8 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
     const open = deps.currentProject()
     const projectDir = deps.openProjectDir()
     if (!projectDir || !open) return { ok: false, error: 'No project open' }
+    // Spec 073 FR-032: its profile lives in the project folder, and it captures.
+    if (isProjectArchived(projectDir)) return { ok: false, error: 'project-archived' }
     // Not with the defaults' proxy settings: they may route around the
     // operator's own upstream proxy.
     let cfg: RedLogConfig
