@@ -33,6 +33,8 @@
     "visual:compare": "node visual/compare.mjs",
     "visual:preview": "vite build --config visual/vite.config.mjs --logLevel error && vite preview --config visual/vite.config.mjs",
     "test:visual": "playwright test --config visual/playwright.config.ts",
+    "test:unit": "node scripts/test-tracks.mjs unit",
+    "test:native": "node scripts/test-tracks.mjs native",
     "test:watch": "vitest",
     "test:clear-cache": "vitest --clearCache",
     "test:changed": "npm test -- --changed=origin/main",

@@ -1,0 +1,4 @@
+{
+  "$comment": "The test:native track: files seen to start a child process or use a socket, on any OS. Every other file is test:unit. test/setup.ts fails a file that does either and is not listed. Rewrite with scripts/test-tracks.mjs update after a REDLOG_NATIVE_USE_LOG run (docs/TESTING.md, \"Two tracks\").",
+  "files": []
+}

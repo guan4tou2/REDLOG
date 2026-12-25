@@ -5,6 +5,30 @@ import { createRequire } from 'module'
 import { afterAll, expect } from 'vitest'
 import { installStallTiming } from './helpers/stall-timing'
 import { installIcaclsRecorder } from './helpers/icacls'
+import childProcess from 'node:child_process'
+import net from 'node:net'
+import dgram from 'node:dgram'
+import { installNativeUseRecorder, nativeUses } from './helpers/native-use'
+import { NATIVE_TESTS_FILE } from '../scripts/test-tracks.mjs'
+
+// The two tracks (docs/TESTING.md, "Two tracks"). Every file records whether it
+// started a process or used a socket; a file that did, and is not listed in
+// test/native-tests.json, fails here — in every run, not only `test:unit`.
+// REDLOG_NATIVE_USE_LOG also writes the record, for scripts/test-tracks.mjs;
+// REDLOG_NATIVE_USE_RECORD_ONLY=1 records without failing.
+installNativeUseRecorder({ childProcess, net, dgram, syncBuiltinESMExports: createRequire(import.meta.url)('module').syncBuiltinESMExports })
+afterAll(() => {
+  const uses = nativeUses()
+  const file = path.relative(path.resolve(__dirname, '..'), expect.getState().testPath ?? '').split(path.sep).join('/')
+  const log = process.env.REDLOG_NATIVE_USE_LOG
+  if (log) fs.mkdirSync(log, { recursive: true })
+  if (log) fs.appendFileSync(path.join(log, `native-use-${process.pid}.jsonl`), JSON.stringify({ file, uses }) + '\n')
+  if (uses.length === 0 || process.env.REDLOG_NATIVE_USE_RECORD_ONLY === '1') return
+  const listed = (JSON.parse(fs.readFileSync(NATIVE_TESTS_FILE, 'utf8')) as { files: string[] }).files
+  if (listed.includes(file)) return
+  throw new Error(`${file} is a unit-track file but used the machine: ${uses.map((u) => u.detail).slice(0, 3).join(', ')}. `
+    + 'A file that starts a process or uses a socket belongs in test/native-tests.json (docs/TESTING.md, "Two tracks").')
+})
 
 // restrictToOwner records its icacls arguments instead of spawning icacls; why,
 // and which files put the real one back, is in test/helpers/icacls.ts.
