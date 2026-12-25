@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { ProjectionStatus, QueryLane, ReadFailure, ReadRequest, ReadResult } from '../../core/read-contract'
-import { QUERY_LANE, type QueryOpen, type QueryCommand, type QueryKind, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
+import { wellFormed, type QueryOpen, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
 type Pending = { request: ReadRequest; resolve: (result: QueryResult) => void }
 type Lane = {
@@ -89,8 +89,8 @@ export class ProjectQueryService {
     return this.closing
   }
 
-  query<K extends QueryKind>(input: Omit<ReadRequest, 'id' | 'kind'> & { kind: K }): Promise<ReadResult<QueryValues[K]>> {
-    return this.dispatch(input) as Promise<ReadResult<QueryValues[K]>>
+  query<K extends QueryKind>(input: Omit<ReadRequest, 'id' | 'kind' | 'params'> & { kind: K; params: QueryParams[K] }): Promise<ReadResult<QueryValues[K]>> {
+    return this.dispatch(input as Omit<ReadRequest, 'id'>) as Promise<ReadResult<QueryValues[K]>>
   }
 
   private dispatch(input: Omit<ReadRequest, 'id'>): Promise<QueryResult> {
@@ -98,10 +98,7 @@ export class ProjectQueryService {
     if (!open || open.signal.aborted || input.generation !== open.context.generation) {
       return Promise.resolve({ ok: false, error: 'project-changed' })
     }
-    if (!Object.hasOwn(QUERY_LANE, input.kind) || input.lane !== QUERY_LANE[input.kind as QueryKind] ||
-      input.params !== null || input.minSeq !== 0) {
-      return Promise.resolve({ ok: false, error: 'bad-request' })
-    }
+    if (!wellFormed(input)) return Promise.resolve({ ok: false, error: 'bad-request' })
     const lane = open.lanes[input.lane]
     if (lane.retry) return Promise.resolve({ ok: false, error: 'service-restarting' })
     if (!lane.worker) return Promise.resolve({ ok: false, error: 'service-unavailable' })

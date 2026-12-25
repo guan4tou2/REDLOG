@@ -67,6 +67,7 @@ import { ScreenshotsView } from './components/ScreenshotsView'
 // Extracted hooks
 import { useVisibility } from './hooks/useVisibility'
 import { useAppShortcuts } from './hooks/useAppShortcuts'
+import { loadPins, resetPins } from './lib/pinBasket'
 
 type View = SidebarViewId | 'settings'
 
@@ -377,6 +378,13 @@ export default function App(): JSX.Element {
 
   // Visibility / first-run state is fully managed by the extracted hook.
   const { visibility, firstRunActive } = useVisibility(project, view)
+
+  // The evidence basket belongs to the open project: read on open, and
+  // forgotten when no project is open, so another project never shows it.
+  useEffect(() => {
+    if (projectId) void loadPins(projectId)
+    else resetPins()
+  }, [projectId])
 
   useEffect(() => {
     let alive = true

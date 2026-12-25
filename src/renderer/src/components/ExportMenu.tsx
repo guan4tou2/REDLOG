@@ -8,6 +8,7 @@ import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
 import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
+import { pickedSubset, PINNED_EXPORT_SOURCE } from '../lib/pinBasket'
 import { formatDateTime } from '../lib/time'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
@@ -568,13 +569,18 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     catch { setRevealError(true) }
   }
 
-  const openDialog = (asked?: ExportFormat): void => {
-    selection.current = JSON.parse(JSON.stringify({ subset: currentSubset, request: viewExport?.request, disabledReason: viewExport?.disabledReason }))
+  // `picked` is the evidence basket's explicit pick (lib/pinBasket.ts): the
+  // dialog opens on it, frozen like any selection, and plans it as main
+  // delivers every subset, so a pinned row marked "do not deliver" stays out.
+  const openDialog = (asked?: ExportFormat, picked?: ExportSubset): void => {
+    selection.current = JSON.parse(JSON.stringify(picked ? { subset: picked } : { subset: currentSubset, request: viewExport?.request, disabledReason: viewExport?.disabledReason }))
     // A view's own button can ask for its format: the transcript's Markdown
     // button opens this dialog on Markdown, through the same preview.
     const markdown = asked === 'markdown' && markdownOffered(selection.current)
-    const format = markdown ? 'markdown' : viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
-      ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' || draft.format === 'markdown' ? 'bundle' : draft.format
+    const format = picked
+      ? draft.format === 'json' || draft.format === 'ndjson' ? draft.format : 'bundle'
+      : markdown ? 'markdown' : viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
+        ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' || draft.format === 'markdown' ? 'bundle' : draft.format
     setDestDir(null)
     setReceipt(null)
     setRevealError(false)
@@ -583,7 +589,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     restoreRedactionFocus.current = false
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: markdown ? 'current' : 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: markdown || picked ? 'current' : 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
   }
 
   // The Evidence page's Export button asks for this dialog by event, so the
@@ -594,8 +600,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   openState.current = { open, busy }
   useEffect(() => {
     const onRequest = (event: Event): void => {
-      const asked = (event as CustomEvent<{ format?: ExportFormat } | null>).detail?.format
-      if (!openState.current.open && !openState.current.busy) openRequest.current(asked)
+      if (openState.current.open || openState.current.busy) return
+      const detail = (event as CustomEvent<{ format?: ExportFormat; source?: string } | null>).detail
+      if (detail?.source !== PINNED_EXPORT_SOURCE) { openRequest.current(detail?.format); return }
+      // An empty or unloaded basket opens nothing: there is no pick to plan.
+      const picked = pickedSubset()
+      if (picked) openRequest.current(undefined, picked)
     }
     window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
     return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
@@ -737,7 +747,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   // HAR is planned for any selection (the exchanges among it) or the whole
   // project; an activity or a session it cannot carry. The Timeline format is
   // the visible slice, so it stays with the Timeline.
-  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
+  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session' || selection.current?.subset.kind === 'picked'
   // Two tiers (#138 S5): what is handed over is a button in plain sight; the
   // raw dumps sit behind one select.
   const formats: ExportFormat[] = ['bundle', ...(viewFormat === 'har' || !operation ? ['har' as const] : [])]
@@ -814,7 +824,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.rangeLabel')}
                 <select aria-label={t('export.rangeLabel')} value={draft.range} disabled={busy || draft.format === 'markdown'} onChange={e => updateDraft({ ...draft, range: e.target.value as 'current' | 'all' })} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                  <option value="current">{t('export.current')}</option>
+                  <option value="current">{selection.current?.subset.kind === 'picked' ? subsetSummary(selection.current.subset, t) : t('export.current')}</option>
                   <option value="all">{t('export.range.all')}</option>
                 </select>
               </label>
@@ -868,7 +878,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                               ? t('export.preview.subsetAll')
                               : resolvedPlan.request.subset.kind === 'selection'
                                 ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(' · ')}</span>
-                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session'
+                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked'
                                   ? subsetSummary(resolvedPlan.request.subset,t)
                                 : <>
                                   {formatDateTime(resolvedPlan.request.subset.since, { seconds: true })}

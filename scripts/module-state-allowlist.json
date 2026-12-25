@@ -1526,9 +1526,21 @@
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
     },
+    "src/core/environment-scan.ts#AGENT_ITEMS": {
+      "class": "constant",
+      "reason": "The AI tools the C2.1 environment scan reports, filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/api-server.ts#HTTP_FLOW_KINDS": {
       "class": "constant",
       "reason": "The two HTTP exchange kinds GET /api/http/flows answers with, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/capture-tiers.ts#CAPTURE_TIERS": {
+      "class": "constant",
+      "reason": "The three C2.2 capture tiers in display order, filled at declaration; never mutated."
+    },
+    "src/core/capture-tiers.ts#CAPTURE_TIER_SOURCES": {
+      "class": "constant",
+      "reason": "The C2.2 capture sources by tier, filled at declaration; never mutated."
     }
   }
 }

@@ -44,6 +44,7 @@ import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
 import type { RuntimePreflight, WslDistro } from '../../../preload/api-contract'
 import { WslNetworkNotice, type WslNetworkMode } from './WslNetworkNotice'
+import { EnvironmentScanList } from './EnvironmentScanList'
 
 const TerminalView = lazy(() => import('./TerminalView'))
 
@@ -285,6 +286,13 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
       </div>
 
       <ScreenRecordingNotice preflight={preflight} />
+
+      {/* C2.1: what this machine already has, each with the flow below or in
+          Settings that sets it up. Read-only, scanned once on open. */}
+      <section data-testid="first-run-environment" aria-labelledby="first-run-environment-title" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad space-y-2 shadow-card">
+        <h2 id="first-run-environment-title" className="text-xs font-semibold text-redlog-text">{t('environmentScan.title')}</h2>
+        <EnvironmentScanList t={t} onOpen={onNavigate} />
+      </section>
 
       <div className="space-y-3">
         <div
