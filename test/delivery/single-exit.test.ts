@@ -1330,6 +1330,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:setNote': 'operator',
   'events:sourceSessions': 'operator',
   'events:toolCauseEvidence': 'operator',
+  'events:toolTargets': 'operator',
   'events:toolCounterparts': 'operator',
   'http:backgroundHosts': 'operator',
   'httpBody:read': 'operator',

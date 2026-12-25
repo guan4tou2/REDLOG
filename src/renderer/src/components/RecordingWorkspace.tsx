@@ -12,6 +12,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { agentSourceName } from '../lib/agentSourceName'
+import { formatDateTime } from '../lib/time'
 
 /** A capture source that failed, as the event type its rows carry — so the
  *  alert can narrow the list to it. Sources without a single type of their own
@@ -50,6 +51,11 @@ const SOURCE_KINDS: ReadonlyArray<{ agentType: string; label: string }> = [
 ]
 
 const TranscriptView = lazy(() => import('./TranscriptView'))
+/** AI sessions kept open beside "All sessions", each with its own place. */
+const MAX_OPEN_SESSIONS = 4
+const ALL_SESSIONS = 'all'
+/** A session's tab id: its token, kept to what an element id holds. */
+const sessionKey = (session: SourceSession | null): string => session ? `s-${session.token.replace(/[^A-Za-z0-9_-]/g, '_')}` : ALL_SESSIONS
 type Reading = 'activities' | 'io' | 'ai' | 'events'
 const READINGS: Reading[] = ['activities', 'io', 'ai', 'events']
 
@@ -84,6 +90,22 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const [aiSources,setAiSources]=useState<string[]>([])
   const providerOptions=provider&&!aiSources.includes(provider) ? [...aiSources,provider].sort() : aiSources
   const [sessions,setSessions]=useState<Record<'io'|'ai',SourceSession|null>>({io:null,ai:null})
+  // #15: the AI sessions opened from the picker, in the order opened. Each
+  // keeps its own Transcript mounted, so switching back finds the place and
+  // the open steps as they were. Past MAX_OPEN_SESSIONS the oldest one not on
+  // screen is closed.
+  const [openAi,setOpenAi]=useState<SourceSession[]>([])
+  const chooseSession=(mode:'io'|'ai',session:SourceSession|null):void=>{
+    setSessions(prev=>({...prev,[mode]:session}))
+    if(mode!=='ai'||!session)return
+    setOpenAi(prev=>{
+      if(prev.some(s=>s.token===session.token))return prev.map(s=>s.token===session.token?session:s)
+      const next=[...prev,session]
+      return next.length>MAX_OPEN_SESSIONS?next.slice(next.length-MAX_OPEN_SESSIONS):next
+    })
+  }
+  const aiQuery=(session:SourceSession|null):string=>[query,provider?`provider:${provider}`:'',session?`source:${session.token}`:''].filter(Boolean).join(' ')
+  const currentAi=sessionKey(sessions.ai)
   const picked=reading==='io'||reading==='ai' ? sessions[reading] : null
   const effectiveQuery=[query,reading==='ai' && provider ? `provider:${provider}` : '',picked ? `source:${picked.token}` : ''].filter(Boolean).join(' ')
   const [visited, setVisited] = useState<Set<Reading>>(new Set(['activities']))
@@ -169,7 +191,14 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         {reading==='ai' && <select aria-label={t('workspace.provider')} value={provider} onChange={e=>{setProvider(e.target.value);setSessions(prev=>({...prev,ai:null}))}} className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs">
           <option value="">{t('workspace.allProviders')}</option>{providerOptions.map(id=><option key={id} value={id}>{agentSourceName(id)}</option>)}
         </select>}
-        <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} onSources={reading==='ai'?setAiSources:undefined} value={sessions[reading]} onChange={session=>setSessions(prev=>({...prev,[reading]:session}))} />
+        <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} onSources={reading==='ai'?setAiSources:undefined} value={sessions[reading]} onChange={session=>chooseSession(reading,session)} />
+      </div>}
+      {reading==='ai' && openAi.length>0 && <div data-testid="ai-session-tabs" className="pb-2">
+        <TabBar label={t('workspace.openSessions')} idPrefix="ai-session-tab" selected={currentAi}
+          onSelect={key=>chooseSession('ai',openAi.find(s=>sessionKey(s)===key) ?? null)}
+          tabs={[{id:ALL_SESSIONS,label:t('workspace.allSessions'),controls:`ai-session-panel-${ALL_SESSIONS}`},
+            ...openAi.map(s=>({id:sessionKey(s),controls:`ai-session-panel-${sessionKey(s)}`,
+              label:<span title={`${s.sessionId} ${s.captureSessionId}`}>{t('workspace.sessionTab',{source:agentSourceName(s.source),time:formatDateTime(s.lastAt),id:s.sessionId.slice(0,8)})}</span>}))]} />
       </div>}
     </div>
     {/* The results below keep a scrollbar gutter; this keeps the same one. */}
@@ -184,7 +213,20 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       id={`reading-panel-${mode}`} aria-labelledby={`reading-tab-${mode}`} hidden={reading !== mode}
       className={reading === mode ? 'flex-1 min-h-0' : undefined}>
       <Suspense fallback={<div role="status" className="p-4 text-xs text-redlog-text-dim">{t('search.loading')}</div>}>
-        <TranscriptView reading={mode} active={active && reading === mode} externalQuery={mode===reading ? effectiveQuery : query} sessionExport={sessions[mode] ? {kind:'session',projectId:sessions[mode]!.projectId,anchorEventId:sessions[mode]!.anchorEventId,snapshot:sessions[mode]!.snapshot} : undefined} onOpenInTimeline={onOpenInTimeline} />
+        {mode==='ai'
+          ? [null,...openAi].map(session=>{
+            const key=sessionKey(session)
+            // The open sessions past the first are only mounted once chosen.
+            if(session&&!openAi.some(s=>s.token===session.token))return null
+            const shown=key===currentAi
+            return <div key={key} id={`ai-session-panel-${key}`} data-testid="ai-session-panel" data-session={key}
+              {...(openAi.length>0?{role:'tabpanel','aria-labelledby':`ai-session-tab-${key}`}:{})}
+              hidden={!shown} className={shown?'h-full':undefined}>
+              <TranscriptView reading="ai" active={active && reading === 'ai' && shown} externalQuery={aiQuery(session)}
+                sessionExport={session ? {kind:'session',projectId:session.projectId,anchorEventId:session.anchorEventId,snapshot:session.snapshot} : undefined} onOpenInTimeline={onOpenInTimeline} />
+            </div>
+          })
+          : <TranscriptView reading={mode} active={active && reading === mode} externalQuery={mode===reading ? effectiveQuery : query} sessionExport={sessions[mode] ? {kind:'session',projectId:sessions[mode]!.projectId,anchorEventId:sessions[mode]!.anchorEventId,snapshot:sessions[mode]!.snapshot} : undefined} onOpenInTimeline={onOpenInTimeline} />}
       </Suspense>
     </div>)}
   </div>
