@@ -27,9 +27,12 @@ interface Case {
   env?: Record<string, string>
   /** Whether the fast builder should take it (rc 0) or hand it back (rc 1). */
   fast: boolean
+  /** #15: whether the event must carry `agent_cause` from CAUSE. */
+  cause?: boolean
 }
 
 const BIG = 'x'.repeat(40_000)
+const CAUSE = { REDLOG_CAUSE_ID: 'toolu_01Abc-_9', REDLOG_CAUSE_SESSION: '0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6', REDLOG_CAUSE_AGENT: 'claude-code' }
 
 const CASES: Case[] = [
   { name: 'a plain command', command: 'ls -la /tmp', fast: true },
@@ -81,7 +84,16 @@ const CASES: Case[] = [
   { name: 'a tmux session name that is not ASCII', command: 'id', env: { _REDLOG_TMUX_PANE: '%3', _REDLOG_TMUX_TARGET: '作戰:1.0' }, fast: false },
   { name: 'a terminal id that needs escaping', command: 'ls', env: { REDLOG_TERMINAL_ID: 'a"b\\c' }, fast: true },
   { name: 'a terminal id that is not ASCII', command: 'ls', env: { REDLOG_TERMINAL_ID: 'ターミナル' }, fast: false },
-  { name: 'a shell name that needs escaping', command: 'ls', env: { SHELL: '/bin/we"ird' }, fast: true }
+  { name: 'a shell name that needs escaping', command: 'ls', env: { SHELL: '/bin/we"ird' }, fast: true },
+
+  // #15: the agent tool call this shell runs, as redlog-agent-cause-env.sh set it.
+  { name: 'an agent cause with no extra', command: 'id', env: CAUSE, cause: true, fast: true },
+  { name: 'an agent cause with extra fields', command: 'id', extra: '{"cwd":"/w","command_id":"1-2-3"}', env: CAUSE, cause: true, fast: true },
+  { name: 'an agent cause with extra spaced out', command: 'id', extra: '  { "a" : 1 }  ', env: CAUSE, cause: true, fast: true },
+  { name: 'an agent cause with an empty extra object', command: 'id', extra: '{ }', env: CAUSE, cause: true, fast: true },
+  { name: 'an agent cause that is not an identifier', command: 'id', env: { ...CAUSE, REDLOG_CAUSE_ID: 'toolu_x","evil":"1' }, cause: false, fast: true },
+  { name: 'an agent cause from an unknown agent', command: 'id', env: { ...CAUSE, REDLOG_CAUSE_AGENT: 'other' }, cause: false, fast: true },
+  { name: 'an agent cause with no session', command: 'id', env: { REDLOG_CAUSE_ID: 'toolu_01Abc', REDLOG_CAUSE_AGENT: 'claude-code' }, cause: false, fast: true }
 ]
 
 /** Spooling needs a project identity (a payload without one is never replayed),
@@ -101,7 +113,7 @@ function body(hook: string): string {
 if [ -n "\${ZSH_VERSION:-}" ]; then zmodload zsh/datetime 2>/dev/null; fi
 echo "CLOCK \${EPOCHREALTIME:+available}"
 echo "NSDATE $(date +%s%N 2>/dev/null)"
-unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_TERMINAL REDLOG_TERMINAL_ID
+unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_TERMINAL REDLOG_TERMINAL_ID REDLOG_CAUSE_ID REDLOG_CAUSE_SESSION REDLOG_CAUSE_AGENT
 export SHELL=\${SHELL:-/bin/sh}
 . ${hook}
 # Payload-only fixture: an explicitly resolved offline directory, including WSL.
@@ -214,6 +226,20 @@ describeShell('the shell-built event payload', () => {
             else expect(data).not.toHaveProperty('tmux_target')
           } else {
             for (const sent of fast) expect((sent as { data: Record<string, unknown> }).data).not.toHaveProperty('tmux_pane')
+          }
+          if (c.cause !== undefined) {
+            expect(fast).toHaveLength(1)
+            const data = (fast[0] as { data: Record<string, unknown> }).data
+            if (c.cause) {
+              expect(data.agent_cause).toEqual({ agent: 'claude-code', session_id: CAUSE.REDLOG_CAUSE_SESSION, tool_use_id: CAUSE.REDLOG_CAUSE_ID })
+              // The fields the caller gave are all still there.
+              if (c.extra?.includes('command_id')) expect(data.command_id).toBe('1-2-3')
+              if (c.extra?.includes('"a"')) expect(data.a).toBe(1)
+            } else {
+              expect(data).not.toHaveProperty('agent_cause')
+            }
+          } else {
+            for (const sent of fast) expect((sent as { data: Record<string, unknown> }).data).not.toHaveProperty('agent_cause')
           }
         })
 

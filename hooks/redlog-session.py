@@ -61,6 +61,23 @@ def trace(event, detail=''):
         pass
 
 
+_CAUSE_ID_OK = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-')
+
+
+def agent_cause():
+    """#15: the AI agent tool call whose shell started this session, as
+    redlog-agent-cause-env.sh set it; the same check shell-common.sh makes."""
+    cause_id = os.environ.get('REDLOG_CAUSE_ID', '')
+    session = os.environ.get('REDLOG_CAUSE_SESSION', '')
+    if os.environ.get('REDLOG_CAUSE_AGENT') != 'claude-code':
+        return None
+    if not (0 < len(cause_id) <= 128 and 0 < len(session) <= 128):
+        return None
+    if not set(cause_id + session) <= _CAUSE_ID_OK:
+        return None
+    return {'agent': 'claude-code', 'session_id': session, 'tool_use_id': cause_id}
+
+
 class Recorder:
     def __init__(self, directory, max_bytes, command_id=''):
         self.identity = json.loads((directory / 'active-identity.json').read_text())
@@ -102,9 +119,13 @@ class Recorder:
             return 'failed'
 
     def start(self, command):
-        status = self.send({'subtype': 'session_start', 'command': command,
-                            'segmentBytes': self.limit, 'stdout_stderr': 'merged',
-                            'timestamp': int(time.time() * 1000)})
+        data = {'subtype': 'session_start', 'command': command,
+                'segmentBytes': self.limit, 'stdout_stderr': 'merged',
+                'timestamp': int(time.time() * 1000)}
+        cause = agent_cause()
+        if cause:
+            data['agent_cause'] = cause
+        status = self.send(data)
         if status != 'accepted':
             raise RuntimeError('capture is paused or unavailable; resume recording in the intended project first')
 

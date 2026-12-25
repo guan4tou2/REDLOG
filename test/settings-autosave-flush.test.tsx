@@ -138,8 +138,15 @@ describe('the settings autosave does not lose a change on the way out', () => {
 
   it('clears only this project save error after a successful retry', async () => {
     saveError = new Error('EACCES')
-    render(<I18nProvider><ToastContainer /></I18nProvider>)
-    const view = mount()
+    // One React root for the toasts and the page, as in App. With two roots
+    // (a `render` each) the page's root committed the recovered draft while
+    // the toast root had not yet applied the `dismissToast` made in the same
+    // tick, and the stale toast was counted: 4 alerts, not 3, in CI runs
+    // 51581195864, 51608504973 and 51718455489 on main.
+    const page = (settings: boolean): JSX.Element => (
+      <I18nProvider><ToastContainer />{settings && <Settings request={{ page: 'scope' }} />}</I18nProvider>
+    )
+    const view = render(page(true))
     act(() => {
       toast('Other project save failed', { type: 'error', key: 'settings-save:proj-b' })
       toast('Evidence export failed', 'error')
@@ -152,9 +159,9 @@ describe('the settings autosave does not lose a change on the way out', () => {
     }
     expectSaveAlert()
 
-    view.unmount()
+    view.rerender(page(false))
     expect(screen.getAllByRole('alert')).toHaveLength(3)
-    mount()
+    view.rerender(page(true))
     await screen.findByTestId('settings-save-failed')
     expectSaveAlert()
 

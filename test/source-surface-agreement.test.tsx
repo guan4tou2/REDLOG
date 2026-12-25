@@ -101,7 +101,7 @@ function bridge(extra: Record<string, Record<string, unknown>> = {}): void {
     loot: { getCount: async () => 0 },
     config: { get: async () => ({ browser: { ignoreCertErrors: false }, httpCapture: { port: 8080, routeTerminals: false } }), getPrefs: async () => ({}) },
     plugins: { list: async () => [], officialAgents: async () => [CLAUDE_ENTRY] },
-    agents: { sources: async () => [], sessions: async () => [] },
+    agents: { sources: async () => [], sessions: async () => [], causeBridge: async () => ({ supported: true, state: 'off', settingsPath: '/h/.claude/settings.json' }) },
     hooks: { detect: async () => [ZSH_HOOK], terminalPolicy: async () => null },
     pivots: { getActive: async () => [], onChange: () => noop },
     runtime: { preflight: async () => PREFLIGHT, install: noop },

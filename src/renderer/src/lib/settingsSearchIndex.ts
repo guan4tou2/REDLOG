@@ -164,6 +164,11 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'toolCard.source.override'
   ],
   agents: [
+    'settings.agents.causeBridge',
+    'settings.agents.causeBridgeUnsupported',
+    'settings.agents.causeBridgeNote',
+    'settings.agents.causeBridgePartial',
+    'settings.agents.causeBridgeError',
     'settings.agents.removeCapture',
     'settings.agents.pickWork',
     'settings.agents.pathAlreadyAdded',
