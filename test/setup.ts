@@ -8,15 +8,17 @@ import { installIcaclsRecorder } from './helpers/icacls'
 import childProcess from 'node:child_process'
 import net from 'node:net'
 import dgram from 'node:dgram'
+import fsPromises from 'node:fs/promises'
 import { installNativeUseRecorder, nativeUses } from './helpers/native-use'
 import { NATIVE_TESTS_FILE } from '../scripts/test-tracks.mjs'
 
 // The two tracks (docs/TESTING.md, "Two tracks"). Every file records whether it
-// started a process or used a socket; a file that did, and is not listed in
-// test/native-tests.json, fails here — in every run, not only `test:unit`.
+// started a process, used a socket or watched a file; a file that did, and is
+// not listed in test/native-tests.json, fails here — in every run, not only
+// `test:unit`.
 // REDLOG_NATIVE_USE_LOG also writes the record, for scripts/test-tracks.mjs;
 // REDLOG_NATIVE_USE_RECORD_ONLY=1 records without failing.
-installNativeUseRecorder({ childProcess, net, dgram, syncBuiltinESMExports: createRequire(import.meta.url)('module').syncBuiltinESMExports })
+installNativeUseRecorder({ childProcess, net, dgram, fs, fsPromises, syncBuiltinESMExports: createRequire(import.meta.url)('module').syncBuiltinESMExports })
 afterAll(() => {
   const uses = nativeUses()
   const file = path.relative(path.resolve(__dirname, '..'), expect.getState().testPath ?? '').split(path.sep).join('/')
@@ -26,8 +28,8 @@ afterAll(() => {
   if (uses.length === 0 || process.env.REDLOG_NATIVE_USE_RECORD_ONLY === '1') return
   const listed = (JSON.parse(fs.readFileSync(NATIVE_TESTS_FILE, 'utf8')) as { files: string[] }).files
   if (listed.includes(file)) return
-  throw new Error(`${file} is a unit-track file but used the machine: ${uses.map((u) => u.detail).slice(0, 3).join(', ')}. `
-    + 'A file that starts a process or uses a socket belongs in test/native-tests.json (docs/TESTING.md, "Two tracks").')
+  throw new Error(`${file} is a unit-track file but used the machine: ${uses.slice(0, 3).map((u) => u.at ? `${u.detail} at ${u.at}` : u.detail).join('; ')}. `
+    + 'A file that starts a process, uses a socket or watches a file belongs in test/native-tests.json (docs/TESTING.md, "Two tracks").')
 })
 
 // restrictToOwner records its icacls arguments instead of spawning icacls; why,
@@ -61,6 +63,18 @@ process.env.REDLOG_KEYS_DIR = keysDir
 // without moving HOME, and a test must never run the developer's own
 // `~/.zshenv`. An empty ZDOTDIR per file makes every zsh a test starts read
 // nothing of the operator's. A test about ZDOTDIR itself deletes this first.
+// HOME too, on POSIX: an empty one per file, with no RedLog in it, as on a CI
+// runner. Code
+// that looks under the operator's home found the developer's own RedLog there:
+// with RedLog's zsh hook installed in ~/.redlog, every file that lists the
+// hooks asked zsh for ZDOTDIR, 13 files CI runs offline started zsh on a Mac,
+// and the unit track's check failed them (docs/TESTING.md, "Two tracks"). A
+// test about the home directory sets HOME itself. Windows keeps USERPROFILE.
+if (process.platform !== 'win32') {
+  const home = path.join(scratch, 'home')
+  fs.mkdirSync(home, { mode: 0o700 })
+  process.env.HOME = home
+}
 const zdotdir = path.join(scratch, 'zdotdir')
 fs.mkdirSync(zdotdir, { mode: 0o700 })
 process.env.ZDOTDIR = zdotdir
@@ -69,6 +83,14 @@ process.env.ZDOTDIR = zdotdir
 // starts: the hooks would ask the developer's tmux server about it and every
 // event would carry it (#176). A test about tmux passes its own.
 delete process.env.TMUX
+// Likewise the proxy of the shell the suite was started from: a command sandbox
+// routes everything through one, and the terminal code passes HTTP_PROXY on to
+// every pane, so a test that asks which panes carry RedLog's proxy saw the
+// sandbox's. CI sets none. A test about proxies sets its own.
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
+  delete process.env[name]
+  delete process.env[name.toLowerCase()]
+}
 delete process.env.TMUX_PANE
 
 // The project writer sets `synchronous = FULL` (spec 071), which flushes the

@@ -13,9 +13,11 @@ function fakes() {
   const custom = Symbol.for('nodejs.util.promisify.custom')
   exec[custom] = 'promisified'
   const childProcess = { spawn: fn('spawn'), spawnSync: fn('spawnSync'), exec, execSync: fn('execSync'), execFile: fn('execFile'), execFileSync: fn('execFileSync'), fork: fn('fork') }
+  const fs = { watch: fn('watch') }
+  const fsPromises = { watch: fn('pwatch') }
   let synced = 0
-  const mods = { childProcess, net: { Server, Socket }, dgram: { Socket: UdpSocket }, syncBuiltinESMExports: () => { synced++ } }
-  return { mods: mods as unknown as Parameters<typeof installNativeUseRecorder>[0], childProcess, Server, Socket, UdpSocket, calls, custom, synced: () => synced }
+  const mods = { childProcess, net: { Server, Socket }, dgram: { Socket: UdpSocket }, fs, fsPromises, syncBuiltinESMExports: () => { synced++ } }
+  return { mods: mods as unknown as Parameters<typeof installNativeUseRecorder>[0], fs, fsPromises, childProcess, Server, Socket, UdpSocket, calls, custom, synced: () => synced }
 }
 
 describe('native-use recorder', () => {
@@ -45,6 +47,17 @@ describe('native-use recorder', () => {
       'listen on port 0', 'listen on /tmp/x.sock', 'connect to 127.0.0.1:8080', 'connect to example.test:443', 'udp bind', 'udp send'
     ])
     expect(r.uses.every((u) => u.kind === 'socket')).toBe(true)
+  })
+
+  it('records an OS file watch', () => {
+    const f = fakes()
+    const r = installNativeUseRecorder(f.mods, { uses: [], restore: [] })
+    expect(f.fs.watch('/tmp/dir')).toBe('watch')
+    f.fsPromises.watch('/tmp/other')
+    expect(r.uses).toMatchObject([
+      { kind: 'file watch', detail: 'fs.watch(/tmp/dir)' },
+      { kind: 'file watch', detail: 'fs.promises.watch(/tmp/other)' }
+    ])
   })
 
   it('restores the originals', () => {

@@ -1,5 +1,6 @@
 // What a test file did that needs the machine rather than the process: a child
-// process, a listening or connecting socket. It is what divides the suite into
+// process, a listening or connecting socket, an OS file watch (fs.watch, which
+// chokidar uses; a command sandbox refuses it, as EMFILE on macOS). It is what divides the suite into
 // its two tracks (docs/TESTING.md, "Two tracks"): a file that does any of these
 // belongs in test/native-tests.json and runs in `test:native`; every other file
 // is `test:unit` and must run offline, in a sandbox, with no shell and no port.
@@ -12,8 +13,18 @@
 import type * as ChildProcess from 'node:child_process'
 import type * as Net from 'node:net'
 import type * as Dgram from 'node:dgram'
+import type * as Fs from 'node:fs'
+import type * as FsPromises from 'node:fs/promises'
 
-export interface NativeUse { kind: string; detail: string }
+export interface NativeUse { kind: string; detail: string; at?: string }
+
+// The first frame outside this file and node_modules: the line that made the
+// call, so the failure says where to look.
+function caller(): string | undefined {
+  const frames = (new Error().stack ?? '').split('\n').slice(1)
+  const line = frames.find((f) => /[\\/](src|test|scripts|optional-plugins)[\\/]/.test(f) && !/native-use\.ts|node_modules/.test(f))
+  return line?.trim().replace(/^at /, '').replace(/\(?(?:file:\/\/)?[^()]*?[\\/]((?:src|test|scripts|optional-plugins)[\\/][^()]*)\)?$/, '$1')
+}
 
 const SPAWNERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const
 const KEY = Symbol.for('redlog.test.nativeUse')
@@ -52,10 +63,12 @@ export function installNativeUseRecorder(mods: {
   childProcess: typeof ChildProcess
   net: typeof Net
   dgram: typeof Dgram
+  fs: typeof Fs
+  fsPromises: typeof FsPromises
   syncBuiltinESMExports: () => void
 }, r: Recorder = recorder()): Recorder {
   const note = (kind: string, detail: string): void => {
-    if (r.uses.length < 20) r.uses.push({ kind, detail })
+    if (r.uses.length < 20) r.uses.push({ kind, detail, at: caller() })
   }
   const cp = mods.childProcess as unknown as Record<string, (...a: unknown[]) => unknown>
   for (const name of SPAWNERS) {
@@ -85,6 +98,8 @@ export function installNativeUseRecorder(mods: {
   patch(mods.net.Socket.prototype, 'connect', 'socket', describeConnect)
   patch(mods.dgram.Socket.prototype, 'bind', 'socket', () => 'udp bind')
   patch(mods.dgram.Socket.prototype, 'send', 'socket', () => 'udp send')
+  patch(mods.fs, 'watch', 'file watch', (args) => `fs.watch(${short(args[0])})`)
+  patch(mods.fsPromises, 'watch', 'file watch', (args) => `fs.promises.watch(${short(args[0])})`)
   mods.syncBuiltinESMExports()
   return r
 }

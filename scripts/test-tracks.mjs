@@ -16,7 +16,9 @@
 //                                                       REDLOG_NATIVE_USE_LOG records
 //
 // `update` takes the records of full runs (ideally one per OS: a file can spawn
-// only on Windows) and lists every file any of them saw use the machine.
+// only on Windows) and lists every file any of them saw use the machine. A file
+// that skipped every case everywhere leaves no record and keeps its track; so
+// does nothing to gate until one of its cases runs, and then the gate sees it.
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
@@ -32,10 +34,12 @@ export function readNativeTests(file = NATIVE_TESTS_FILE) {
 
 function update(dirs) {
   const seen = new Map()
+  const recorded = new Set()
   for (const dir of dirs) {
     for (const name of fs.readdirSync(dir).filter((n) => /^native-use-.*\.jsonl$/.test(n))) {
       for (const line of fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean)) {
         const { file, uses } = JSON.parse(line)
+        recorded.add(file)
         if (uses.length) seen.set(file, uses[0].detail)
       }
     }
@@ -46,6 +50,9 @@ function update(dirs) {
   }
   const current = JSON.parse(fs.readFileSync(NATIVE_TESTS_FILE, 'utf8'))
   const before = new Set(current.files)
+  // A file whose every case skipped leaves no record (Vitest runs no hooks for
+  // it), so nothing says what it would do: it keeps the track it had.
+  for (const f of before) if (!recorded.has(f) && !seen.has(f)) seen.set(f, 'kept: no record, every case skipped')
   current.files = [...seen.keys()].sort()
   fs.writeFileSync(NATIVE_TESTS_FILE, JSON.stringify(current, null, 2) + '\n')
   const added = current.files.filter((f) => !before.has(f))

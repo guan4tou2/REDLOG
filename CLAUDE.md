@@ -22,11 +22,7 @@ npm run build
 npm run verify   # typecheck && verify:specs && verify:architecture && verify:i18n && npm test
 ```
 
-`npm run verify` is the five gates in that order. While editing, `npm run
-test:unit` is the quick loop: the files that need no shell, PTY or port, which
-also pass inside a command sandbox. `npm run test:native` is the rest, and runs
-outside the sandbox. Both together are `npm test`; `docs/TESTING.md` §"Two
-tracks" says how a file is put in one. `npm test` passing is not the
+`npm run verify` is the five gates in that order. `npm test` passing is not the
 bar — CI runs three gates that Vitest does not, and each has caught a real
 problem that a green suite did not. The build comes first because the CSP and
 bundle checks read its output; locally they skip without it.

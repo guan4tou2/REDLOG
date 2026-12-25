@@ -40,7 +40,7 @@ and the installed package for that platform and architecture.
 | --- | --- | --- |
 | One behavior | `npx vitest run test/<file>.test.ts` | The selected domain, storage or rendered behavior. |
 | Local iteration | `npm run test:watch` | Vitest watch mode. |
-| Offline unit track | `npm run test:unit` | Every file that starts no process and opens no socket; runs inside a command sandbox. See "Two tracks". |
+| Offline unit track | `npm run test:unit` | Every file that starts no process, opens no socket and watches no file; runs inside a command sandbox. See "Two tracks". |
 | Native track | `npm run test:native` | The files in `test/native-tests.json`: real shells, PTYs, loopback servers, spawned helpers. |
 | Changed source unit tests | `npm run test:changed` | Prepares the unit-test artifacts, then uses Vitest's import graph against `origin/main`; no automatic pass when no tests are selected. |
 | Source app journey | `npm run build` then `npm run e2e -- e2e/<file>.spec.ts` | Real Electron/IPC interaction with isolated test homes. |
@@ -71,9 +71,9 @@ REDLOG_EXPECTED_BUILD="$(git rev-parse --short=8 HEAD)" npm run e2e:smoke
 
 The suite is one Vitest run in two parts:
 
-- `npm run test:unit` runs every file that starts no child process and opens no
-  socket, listening or connecting. It needs no shell, no PTY, no port and no
-  network, so it runs offline and inside an agent's command sandbox. It is the
+- `npm run test:unit` runs every file that starts no child process, opens no
+  socket (listening or connecting) and sets no OS file watch (`fs.watch`, which
+  chokidar uses). It needs no shell, no PTY, no port and no network, so it runs offline and inside an agent's command sandbox. It is the
   run to repeat while editing.
 - `npm run test:native` runs the files listed in `test/native-tests.json`:
   real bash, zsh and PowerShell, PTYs, loopback collectors and proxies,
@@ -82,9 +82,9 @@ The suite is one Vitest run in two parts:
   its shards, the duration plan and the per-OS skip baseline are unchanged.
 
 Which track a file is in is not a naming convention. `test/setup.ts` records,
-in every file of every run, each child process started and each socket that
-listens, connects, binds or sends (`test/helpers/native-use.ts`), and fails a
-file that did any of these and is not in `test/native-tests.json`. A unit file
+in every file of every run, each child process started, each socket that
+listens, connects, binds or sends, and each `fs.watch`
+(`test/helpers/native-use.ts`), and fails a file that did any of these and is not in `test/native-tests.json`. A unit file
 that starts using a port fails the next `npm test`, locally and in CI, with the
 call named.
 
@@ -92,7 +92,15 @@ The list is rewritten from records, not by hand. CI's unit legs keep each
 file's record beside the JUnit report (`unit-report-<os>-<n>/native-use/`);
 after a change in what files do, download a main run's reports for every OS and
 run `node scripts/test-tracks.mjs update <dir>...`. A file that uses the
-machine only on one OS (a Windows-only spawn) is native everywhere.
+machine only on one OS (a Windows-only spawn) is native everywhere. A file whose
+every case skips leaves no record, because Vitest runs no hooks for it, and
+keeps the track it had; the gate sees it once a case runs.
+
+`test/setup.ts` also gives each file, on POSIX, an empty `HOME`, and removes
+the proxy variables of the shell the suite started from, so a run on a
+developer's machine or in a sandbox sees what a CI runner does: no RedLog
+installed under `~/.redlog`, no sandbox proxy handed to terminal panes. A test
+about either sets its own.
 
 Before you push, `npm run verify` is still the bar: the unit track alone leaves
 out every real-shell and loopback test.
