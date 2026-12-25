@@ -204,4 +204,57 @@ describeDB('artifact store size-pressure eviction', () => {
     expect(fs.existsSync(cast)).toBe(false)
     expect(castIndex.searchCasts('EVICTION-CANARY-9317', 10, dir).length).toBe(0)
   })
+  // Owner ruling 2026-12-25 §3, lead decision on #319: periodic screenshots
+  // never push out deliverable ones. Under the cap the periodic frames go
+  // first, oldest first, and only then the existing coldest-first order. A
+  // periodic frame is not pinned by its target either: it leaves an export
+  // only when picked, so scope does not make it evidence.
+  it('evicts periodic screenshots before a manual one with no target, even an older manual one', () => {
+    const MIN = 60_000
+    const manual = write('screenshots', 'm1_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    const periodicShot = (name: string, age: number, target: string | null = null): void => {
+      const p = write('screenshots', name, 1000, age)
+      insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, { ...OPTS, targetId: target ?? undefined })
+    }
+    // The cap is full: four periodic frames and the manual one.
+    periodicShot('t1_periodic.jpg', 90 * MIN, 'in.example')
+    periodicShot('t2_periodic.jpg', 80 * MIN)
+    periodicShot('t3_periodic.jpg', 70 * MIN)
+    periodicShot('t4_periodic.jpg', 60 * MIN)
+    const cfg = { retention: { screenshots: { maxBytes: 5000 } }, scope: { targets: ['in.example'] } }
+    expect(sweepArtifactStore('screenshot', cfg, OPTS).evicted).toBe(0)
+    // Two more periodic frames.
+    periodicShot('t5_periodic.jpg', 2 * MIN)
+    periodicShot('t6_periodic-2.jpg', 1 * MIN)
+    const r = sweepArtifactStore('screenshot', cfg, OPTS)
+    expect(r.evicted).toBe(2)
+    const left = fs.readdirSync(path.join(dir, 'screenshots')).sort()
+    expect(left).toContain('m1_manual.jpg')
+    expect(left).toEqual(['m1_manual.jpg', 't3_periodic.jpg', 't4_periodic.jpg', 't5_periodic.jpg', 't6_periodic-2.jpg'])
+  })
+
+  // Lead decision on #319: a periodic frame the operator picked (a deliver
+  // mark naming its id) is deliverable evidence, ordered like a manual shot.
+  it('keeps a picked periodic frame while unpicked ones are evicted', async () => {
+    const { writeDeliveryMark } = await import('../src/core/delivery/marks')
+    const MIN = 60_000
+    const periodicShot = (name: string, age: number): string => {
+      const p = write('screenshots', name, 1000, age)
+      return insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS).id
+    }
+    const manual = write('screenshots', 'm1_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    const pickedId = periodicShot('t1_periodic.jpg', 95 * MIN)
+    periodicShot('t2_periodic.jpg', 80 * MIN)
+    periodicShot('t3_periodic.jpg', 70 * MIN)
+    periodicShot('t4_periodic.jpg', 60 * MIN)
+    writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: [pickedId] } }, OPTS)
+    periodicShot('t5_periodic.jpg', 2 * MIN)
+    periodicShot('t6_periodic.jpg', 1 * MIN)
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 5000 } } }, OPTS)
+    expect(r.evicted).toBe(2)
+    const left = fs.readdirSync(path.join(dir, 'screenshots')).sort()
+    expect(left).toEqual(['m1_manual.jpg', 't1_periodic.jpg', 't4_periodic.jpg', 't5_periodic.jpg', 't6_periodic.jpg'])
+  })
 })

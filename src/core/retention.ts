@@ -17,6 +17,10 @@ import { pruneCast } from './cast-index'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { matchPattern } from './scope-evaluator'
 import { planEviction, type BodyEntry } from './body-eviction'
+import { isPeriodicShotFile } from './export-attachments'
+import { rowToEvent } from './db/event-types'
+import { readDeliveryMarks } from './delivery/marks'
+import { isPeriodicScreenshot, resolveMarks } from './delivery/state'
 import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
 import type { RedLogConfig } from './config'
 
@@ -453,6 +457,29 @@ function pinnedArtifactFiles(kind: 'cast' | 'screenshot', scopeTargets: string[]
   return pinned
 }
 
+/** The files of the periodic screenshots the operator picked: a `deliver`
+ *  mark naming the row by id, read and resolved by the delivery code itself
+ *  (`readDeliveryMarks`, `resolveMarks`, `pickedOne`), so retention and export
+ *  cannot disagree about which frames were picked. A read that fails counts
+ *  nothing as picked; the frames then go first, as unpicked ones do. */
+function pickedPeriodicFiles(): Set<string> {
+  const picked = new Set<string>()
+  try {
+    const rows = (getDB().prepare(
+      `SELECT * FROM events WHERE agent_type = 'screenshot' AND json_extract(data, '$.trigger') = 'periodic'`
+    ).all() as Array<Record<string, unknown>>).map((raw) => rowToEvent({ ...raw, tier: 'chained' }))
+    if (rows.length === 0) return picked
+    const marks = resolveMarks(readDeliveryMarks(), rows)
+    for (const row of rows) {
+      if (!isPeriodicScreenshot(row) || marks.effectOn(row) !== 'deliver' || marks.pickedOne?.(row) !== true) continue
+      const p = row.data.filePath, fn = row.data.filename
+      if (typeof p === 'string') picked.add(path.basename(p))
+      if (typeof fn === 'string') picked.add(path.basename(fn))
+    }
+  } catch (e) { noteDbError('artifact-evict-picked', e) }
+  return picked
+}
+
 export function sweepArtifactStore(
   kind: 'cast' | 'screenshot',
   config: Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] } },
@@ -480,9 +507,16 @@ export function sweepArtifactStore(
   }
 
   const pinned = pinnedArtifactFiles(kind, config.scope?.targets ?? [])
+  const picked = kind === 'screenshot' && names.some(isPeriodicShotFile) ? pickedPeriodicFiles() : new Set<string>()
   const entries: BodyEntry[] = []
   for (const [file, s] of stat) {
-    entries.push({ file, sizeBytes: s.sizeBytes, mtimeMs: s.mtimeMs, pinned: pinned.has(file) })
+    // An unpicked periodic screenshot leaves no export, so its target's scope
+    // does not make it evidence to keep, and it goes before any other
+    // screenshot: the timer must never push out one someone took (owner
+    // ruling 2026-12-25 §3). Known by its name, which the timer alone writes.
+    // A picked one is deliverable evidence and is ordered like a manual one.
+    const periodic = kind === 'screenshot' && isPeriodicShotFile(file) && !picked.has(file)
+    entries.push({ file, sizeBytes: s.sizeBytes, mtimeMs: s.mtimeMs, pinned: !periodic && pinned.has(file), ...(periodic ? { evictFirst: true } : {}) })
   }
 
   const plan = planEviction(entries, budget)

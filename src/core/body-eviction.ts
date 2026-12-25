@@ -45,6 +45,9 @@ export interface BodyEntry {
   /** True if any referencing event is in-scope or evidence-flagged. Pinned
    *  bodies are never evicted. */
   pinned: boolean
+  /** Goes before every other candidate, oldest first: a periodic screenshot,
+   *  so it never pushes out a deliverable one (owner ruling 2026-12-25 §3). */
+  evictFirst?: boolean
 }
 
 export interface EvictionPlan {
@@ -73,10 +76,12 @@ export function planEviction(entries: BodyEntry[], budgetBytes: number): Evictio
     return { evict: [], freedBytes: 0, shortfallBytes: 0, totalBytes }
   }
 
-  // Only the unpinned are candidates. Coldest first, largest as the tiebreak.
+  // Only the unpinned are candidates. Those marked `evictFirst` go first; then
+  // coldest first, largest as the tiebreak.
   const candidates = entries
     .filter((e) => !e.pinned)
-    .sort((a, b) => a.mtimeMs - b.mtimeMs || b.sizeBytes - a.sizeBytes)
+    .sort((a, b) => Number(b.evictFirst === true) - Number(a.evictFirst === true)
+      || a.mtimeMs - b.mtimeMs || b.sizeBytes - a.sizeBytes)
 
   const pinnedBytes = entries.filter((e) => e.pinned).reduce((n, e) => n + e.sizeBytes, 0)
 
