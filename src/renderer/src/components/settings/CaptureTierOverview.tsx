@@ -1,5 +1,4 @@
 import { Button } from '../Button'
-import { FieldGroup } from './SettingsShared'
 import { CAPTURE_TIERS, LANE_TIER, lanesOfTier, sourcesOfTier, type CaptureSourcePage, type CaptureTier, type CaptureTierSource } from '../../../../core/capture-tiers'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -25,8 +24,9 @@ export function CaptureTierOverview({ t, onOpenPage, onLandRow }: {
     else onOpenPage(source.page)
   }
   return (
-    <FieldGroup title={t('captureTiers.title')}>
-      <div data-testid="capture-tiers" className="space-y-3 rounded border border-redlog-border bg-redlog-surface/50 p-3 text-xs">
+    // The page's lead, not a group of its own: the page title already heads it.
+    <section data-testid="capture-tiers" aria-labelledby="capture-tiers-title" className="space-y-3 rounded border border-redlog-border bg-redlog-surface/50 p-3 text-xs">
+        <h2 id="capture-tiers-title" className="text-xs font-semibold text-redlog-text">{t('captureTiers.title')}</h2>
         <p className="text-redlog-text-dim">{t('captureTiers.intro')}</p>
         <ul className="divide-y divide-redlog-border-subtle">
           {CAPTURE_TIERS.map((tier) => (
@@ -47,7 +47,6 @@ export function CaptureTierOverview({ t, onOpenPage, onLandRow }: {
             </li>
           ))}
         </ul>
-      </div>
-    </FieldGroup>
+    </section>
   )
 }
