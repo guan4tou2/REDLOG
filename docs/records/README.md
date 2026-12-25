@@ -215,7 +215,7 @@
 
 | 紀錄 | 用途 |
 |---|---|
-| [總待辦清單](2026-12-24/MASTER-BACKLOG.md) | 2026-12-25 回歸 4 根核心支柱：被動完整擷取（#25、#4、#38、跨平台修補）、零設置稅、報告與藍隊對帳（#19/#23、De-confliction、TranscriptView 匯出、釘選籃）、Harness 與文件；明列砍除與暫緩至 v1.0+ 的項目（#179 Phase 2/3、OTLP、常駐 MCP）。無法在 macOS 驗的項目記到 #163。不取代 `docs/WORK-PLAN.md` |
+| [總待辦清單](2026-12-24/MASTER-BACKLOG.md) | 2026-12-25 回歸 4 根核心支柱：被動完整擷取（#25、#4、#38、跨平台修補）、零設置稅、報告與藍隊對帳（#19/#23、De-confliction、TranscriptView 匯出、釘選籃、C3.4 UI v2 改版）、Harness 與文件；明列砍除與暫緩至 v1.0+ 的項目（#179 Phase 2/3、OTLP、常駐 MCP）。無法在 macOS 驗的項目記到 #163。不取代 `docs/WORK-PLAN.md` |
 | [Windows 11 上只有實機能做的檢查](2026-12-24/WINDOWS-NATIVE-CHECKS.md) | `main@540c7d7d` 開發版 build 在 Windows 11 上的實測：內建 PowerShell／Git Bash／WSL 分頁的輸出、Kali bash 5.3.9、WSL `exit`、Wi-Fi 名稱、HUD 的 CPU／GPU（#37）、整個專案 bundle 匯出的主程序停頓（#23，通過）、即時寫入加搜尋時的主程序停頓（#23，不通過）；以及沒有做的項目各缺什麼。腳本在 `2026-12-24/windows-native-checks/` |
 | [#19 Timeline 捲動：量測方法與基準](2026-12-24/PERF-19-TIMELINE-SCROLL.md) | macOS M2 Pro、198.6k 列：舊腳本的捲動段在 100% 縮放下軌道不動、量到的是載入中的 frame；新腳本 `measure-scroll.mjs` 在全部載入後量 scroll／drag／wheel；600% 與 200% 的基準、原因（每個 frame 走過畫面內所有列）、修正後的數字（§8）與 Windows 重跑指令；載入中每頁讓衍生結構整個重建的修正與前後數字（§9） |
 
@@ -224,6 +224,7 @@
 | 紀錄 | 用途 |
 |---|---|
 | [決定](2026-12-25/DECISIONS.md) | §1 通道區間取代 pivot 偵測器（#176）：停寫新的 `pivot:*` 列；舊列保留為 legacy 種類；通道區間只在讀取時由指令列推導；§2 AI 原始副本可經遮蔽預覽與單次核准放進一份匯出（#14，取代 2026-12-02 §6 第 2 題） |
+| [UI v2 改版規格](2026-12-25/UI-V2-REDESIGN-SPEC.md) | 圍繞指令／瀏覽器／AI：1 條頂部狀態列＋3 個主視圖（Feed／Targets／Timeline）＋預設收起的右側 Inspector，取代 9 頁側邊欄；防資訊過載 4 條規則、舊功能對照表、分 3 張 PR 遷移。MASTER-BACKLOG C3.4；實作時更新 `docs/UIUX-STANDARD.md` 與 `DESIGN.md` |
 
 ## 放置與維護
 

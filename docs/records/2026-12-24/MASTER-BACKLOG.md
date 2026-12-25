@@ -40,6 +40,9 @@
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
   - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。
   - 證據釘選籃（Pinned Basket）：任意視圖可釘選關鍵證據並按時序一次複製為 Markdown 敘事；補齊跨視圖返回（`⌘[`/`⌘]`）與全視圖一致鍵盤導覽（`j`/`k`/`Enter`/`c`/`m`/`/`/`Esc`）。
+- [ ] **C3.4 UI v2 打破舊框架改版（見 `docs/records/2026-12-25/UI-V2-REDESIGN-SPEC.md`）**：
+  - 拿掉舊 9 頁側邊欄，收斂為 **1 條頂部狀態列 ＋ 3 個主視圖（`Feed` / `Targets` / `Timeline`）＋ 1 個通用右側 Inspector（預設收起）**，圍繞 **指令 / 瀏覽器 / AI** 三大核心篩選晶片與高密度 1–2 行卡片（爆量自動折疊、背景雜訊預設靜音）。
+  - 按規格分 3 張 PR 漸進重組現有元件，並同步更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與對應 E2E 測試契約。
 
 ### Pillar 4：專案 Harness、文件統一與三平台發版門檻
 - [ ] **C4.1 專案 Harness 強化**：
