@@ -1497,7 +1497,6 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
-  'events:excludeActivityMatches': 'queryActivityMatchingIds reads only event IDs for a local delivery mark and the handler replies with a boolean or PROJECT_CHANGED',
   // A count, a boolean, an id list or a span taken from the stores.
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
