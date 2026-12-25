@@ -102,6 +102,7 @@ export const LOOT_SCAN_MAX_CHARS = 128 * 1024
 export const API_LIMITS = {
   events: { fallback: 100, max: 1000 },
   search: { fallback: 100, max: 1000 },
+  http: { fallback: 50, max: 500 },
   anchors: { fallback: 50, max: 1000 },
   har: { fallback: 50000, max: 50000 }
 } as const
