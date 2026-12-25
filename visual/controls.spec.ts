@@ -673,11 +673,16 @@ async function instrument(page: Page) {
     const t0 = performance.now()
     const at = () => String(Math.round(performance.now() - t0)).padStart(5)
     w.__mark = (s: string) => log.push(`${at()} ${s}`)
+    const desc = (el: Element) => `${el.getAttribute('role') ?? el.tagName}:${el.getAttribute('aria-label') ?? el.getAttribute('aria-posinset') ?? ''}`
     let lastFrame = 0
     const frame = (t: number) => {
       if (lastFrame && t - lastFrame > 40) log.push(`${at()} frame-gap ${Math.round(t - lastFrame)}`)
       lastFrame = t
       const el = document.querySelector('[role=listbox]') as HTMLElement | null
+      if (el && w.__trackMenu) {
+        const s = `ft top=${el.scrollTop.toFixed(2)} rows=${Array.from(el.querySelectorAll<HTMLElement>('[role=option]'), o => o.offsetHeight + '@' + o.offsetTop).join(',')} focus=${document.activeElement && desc(document.activeElement)}`
+        if (w.__lastM !== s) { w.__lastM = s; log.push(`${at()} ${s}`) }
+      }
       if (el && w.__track) {
         const sizes = Array.from(el.querySelectorAll<HTMLElement>('[role=option]'), o => o.offsetHeight)
         const s = `list top=${el.scrollTop.toFixed(2)} sh=${el.scrollHeight} ch=${el.clientHeight} gap=${(el.scrollHeight - el.clientHeight - el.scrollTop).toFixed(2)} rows=${[...new Set(sizes)].join('/')} n=${sizes.length} badges=${document.querySelectorAll('[data-testid=project-scope-badge]').length}`
@@ -688,6 +693,14 @@ async function instrument(page: Page) {
     requestAnimationFrame(frame)
     addEventListener('scroll', e => { const el = e.target as HTMLElement; log.push(`${at()} scroll ${el.getAttribute?.('role') ?? 'doc'} ${el.scrollTop?.toFixed?.(2)}`) }, true)
     addEventListener('resize', () => log.push(`${at()} resize ${innerWidth}x${innerHeight}`))
+    const lb = () => document.querySelector('[role=listbox]') as HTMLElement | null
+    const st = () => lb()?.scrollTop?.toFixed(2)
+    const siv = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element, arg?: any) { const b = st(); siv.call(this, arg); log.push(`${at()} scrollIntoView ${desc(this)} ${JSON.stringify(arg)} ${b}->${st()}`) }
+    const foc = HTMLElement.prototype.focus
+    HTMLElement.prototype.focus = function (this: HTMLElement, arg?: any) { const b = st(); foc.call(this, arg); log.push(`${at()} focus() ${desc(this)} ${JSON.stringify(arg ?? null)} ${b}->${st()}`) }
+    const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!
+    Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: d.get, set(this: Element, v: number) { const b = d.get!.call(this); d.set!.call(this, v); if ((this as HTMLElement).getAttribute?.('role') === 'listbox') log.push(`${at()} set scrollTop ${v} ${b}->${d.get!.call(this)}`) } })
     addEventListener('keydown', e => log.push(`${at()} keydown ${e.key} on ${(e.target as HTMLElement).getAttribute?.('aria-label') ?? (e.target as HTMLElement).textContent?.slice(0, 20)}`), true)
     addEventListener('focusin', e => log.push(`${at()} focusin ${(e.target as HTMLElement).getAttribute('role') ?? (e.target as HTMLElement).tagName} ${(e.target as HTMLElement).getAttribute('aria-label') ?? (e.target as HTMLElement).textContent?.slice(0, 20)}`), true)
     new MutationObserver(() => {
@@ -700,7 +713,7 @@ async function instrument(page: Page) {
 }
 const dump = async (page: Page, title: string) => console.log(`--- ${title}\n` + (await page.evaluate(() => (window as any).__log as string[])).join('\n'))
 
-for (let i = 0; i < 30; i++) test(`DIAG restore ${i}`, async ({ page }) => {
+for (let i = 0; i < 2; i++) test(`DIAG restore ${i}`, async ({ page }) => {
   await instrument(page)
   await open(page, 'view=picker&many&scale=1.4')
   console.log('env', JSON.stringify(await page.evaluate(() => ({ dpr: devicePixelRatio, zoom: getComputedStyle(document.body).zoom, ua: navigator.userAgent, w: innerWidth, h: innerHeight, cores: navigator.hardwareConcurrency }))))
@@ -724,10 +737,11 @@ for (let i = 0; i < 30; i++) test(`DIAG restore ${i}`, async ({ page }) => {
   expect(gap).toBeLessThanOrEqual(1)
 })
 
-for (let i = 0; i < 12; i++) test(`DIAG menu ${i}`, async ({ page }) => {
+for (let i = 0; i < 40; i++) test(`DIAG menu ${i}`, async ({ page }) => {
   await instrument(page)
   await page.setViewportSize({ width: 390, height: 500 })
   await open(page, `view=picker&fail&lang=en&scale=1.4`)
+  await page.evaluate(() => { (window as any).__trackMenu = true })
   await page.getByRole('alert').getByRole('button').click()
   const search = page.getByRole('searchbox')
   await expect(search).toBeFocused()
