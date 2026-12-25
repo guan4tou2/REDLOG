@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { loadConfig } from '../src/core/config'
 import { closeDB, getDB, initDB } from '../src/core/db/index'
 import { createApiHarExporter, writeApiHar } from '../src/core/har-export-stream'
 import { runExportTask } from '../src/main/services/export-runner'
@@ -42,9 +43,10 @@ afterEach(() => { closeDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 
 it('writes in the worker the HAR and the seal record it writes in process', async () => {
   const query = { limit: 50_000 }
-  const here = writeApiHar(query, path.join(dir, 'here.har'))
+  const config = loadConfig(dir)
+  const here = writeApiHar(query, config, path.join(dir, 'here.har'))
   const outDir = fs.mkdtempSync(path.join(dir, 'worker-'))
-  const worker = await createApiHarExporter(runExportTask, project, () => [])(query, outDir)
+  const worker = await createApiHarExporter(runExportTask, project, () => [])(query, config, outDir)
   const bytes = fs.readFileSync(worker.file)
   expect(bytes.equals(fs.readFileSync(here.file))).toBe(true)
   expect({ loaded: worker.loaded, summary: worker.summary }).toEqual({ loaded: here.loaded, summary: here.summary })
@@ -57,7 +59,7 @@ it('writes in the worker the HAR and the seal record it writes in process', asyn
 
 it('fails, and writes nothing, when the project it was asked for is not the open one', async () => {
   const outDir = fs.mkdtempSync(path.join(dir, 'worker-'))
-  await expect(createApiHarExporter(runExportTask, () => null, () => [])({ limit: 10 }, outDir)).rejects.toThrow('no-active-project')
-  await expect(createApiHarExporter(runExportTask, () => ({ ...project(), path: path.join(dir, 'gone') }), () => [])({ limit: 10 }, outDir)).rejects.toThrow('project-changed')
+  await expect(createApiHarExporter(runExportTask, () => null, () => [])({ limit: 10 }, loadConfig(dir), outDir)).rejects.toThrow('no-active-project')
+  await expect(createApiHarExporter(runExportTask, () => ({ ...project(), path: path.join(dir, 'gone') }), () => [])({ limit: 10 }, loadConfig(dir), outDir)).rejects.toThrow('project-changed')
   expect(fs.readdirSync(outDir)).toEqual([])
 })

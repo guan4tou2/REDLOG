@@ -10,7 +10,7 @@ import { deliveryBasis, fileDeliverySummary, type DeliveryBasis, type DeliveryLo
 import { observeHarRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
 import { manualReplacementsOf } from './delivery/replacements'
 import { queryEvents, type RedLogEvent } from './db/events'
-import { loadConfig, snapshotScope } from './config'
+import { snapshotScope, type RedLogConfig } from './config'
 import { exportScopePolicy } from './export-config'
 import { requireScopeVersion } from './scope-version'
 import { fileDeliveryMask } from './delivery/file-mask'
@@ -175,8 +175,7 @@ export interface ApiHarWritten {
  *  thread at 70k exchanges); without a worker the API server runs it here.
  *  Either way it is this function. The scope it is judged by must already be
  *  on the chain (FR-116); main writes that row first, and the seal after. */
-export function writeApiHar(query: ApiHarQuery, file: string, pluginLiterals?: readonly string[]): ApiHarWritten {
-  const config = loadConfig(getProjectDir())
+export function writeApiHar(query: ApiHarQuery, config: RedLogConfig, file: string, pluginLiterals?: readonly string[]): ApiHarWritten {
   const scope = exportScopePolicy(snapshotScope(config))
   const { since, before, targetId, limit } = query
   const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
@@ -199,20 +198,20 @@ export function writeApiHar(query: ApiHarQuery, file: string, pluginLiterals?: r
 
 /** Same shape as main's runExportTask (services/export-runner.ts). */
 type ExportTaskRunnerLike = (task: ExportTask, isAllowed?: (completed?: boolean) => boolean) => Promise<ExportTaskResult>
-export type ApiHarExporter = (query: ApiHarQuery, outDir: string) => Promise<ApiHarWritten>
+export type ApiHarExporter = (query: ApiHarQuery, config: RedLogConfig, outDir: string) => Promise<ApiHarWritten>
 
 /** `writeApiHar` in the export worker, for the API server. The plugin
  *  literals registered here go with the task: the worker loads no plugins
  *  (Spec 077 ruling 47). */
 export function createApiHarExporter(run: ExportTaskRunnerLike, activeProject: () => Readonly<ProjectMeta> | null,
   pluginLiterals: () => readonly string[]): ApiHarExporter {
-  return async (query, outDir) => {
+  return async (query, config, outDir) => {
     const opened = activeProject()
     if (!opened) throw new Error('no-active-project')
     const project = { ...opened }
     const same = (): boolean => activeProject()?.id === project.id && getProjectDir() === project.path
     if (!same()) throw new Error('project-changed')
-    const reply = await run({ kind: 'api-har', project, query, outDir, pluginLiterals: pluginLiterals() }, same)
+    const reply = await run({ kind: 'api-har', project, query, config, outDir, pluginLiterals: pluginLiterals() }, same)
     if (!('apiHar' in reply)) throw new Error('Invalid HAR export result')
     return { file: reply.artifactPath, ...reply.apiHar }
   }

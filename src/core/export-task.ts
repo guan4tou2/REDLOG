@@ -7,6 +7,7 @@ import { approvedDeliverySelection, buildExportPlan, validateExportSources } fro
 import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWriter } from './bundle-export'
 import { loggedTierDigest } from './db/events'
 import { writeApiHar, writeApprovedHar, type ApiHarQuery, type ApiHarWritten, type HarWriteOptions } from './har-export-stream'
+import type { RedLogConfig } from './config'
 import { deliveryBasis } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
@@ -23,7 +24,7 @@ export type ExportTask = (
   | { kind: 'logged-digest'; project: ProjectMeta; loggedMaxRowId: number }
   | { kind: 'direct-bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts }
   /** GET /api/export/har (har-export-stream.ts writeApiHar); main seals and sends it. */
-  | { kind: 'api-har'; project: ProjectMeta; query: ApiHarQuery; outDir: string }
+  | { kind: 'api-har'; project: ProjectMeta; query: ApiHarQuery; config: RedLogConfig; outDir: string }
 ) & { pluginLiterals?: readonly string[] }
 export type ExportTaskResult = { plan: ExportPlan } | { validation: ReturnType<typeof validateExportSources> } | { loggedDigest: LoggedTierDigest } | { artifactPath: string }
   | { artifactPath: string; apiHar: Omit<ApiHarWritten, 'file'> }
@@ -45,7 +46,7 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     return { artifactPath: exportBundle(task.engagementId, { ...task.options, pluginLiterals: task.pluginLiterals, sealWriter: env.sealWriter }).outDir }
   }
   if (task.kind === 'api-har') {
-    const { file, ...apiHar } = writeApiHar(task.query, path.join(task.outDir, 'redlog-export.har'), task.pluginLiterals)
+    const { file, ...apiHar } = writeApiHar(task.query, task.config, path.join(task.outDir, 'redlog-export.har'), task.pluginLiterals)
     return { artifactPath: file, apiHar }
   }
   if (task.kind === 'events') {

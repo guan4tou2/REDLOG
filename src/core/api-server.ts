@@ -891,7 +891,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
         const query = { since, before, targetId, limit, scopeBasis: scopeBasisP.value }
-        const written = harExporterRef ? await harExporterRef(query, workDir) : writeApiHar(query, path.join(workDir, 'redlog-export.har'))
+        const config = activeExportConfig()
+        const written = harExporterRef ? await harExporterRef(query, config, workDir) : writeApiHar(query, config, path.join(workDir, 'redlog-export.har'))
         const { file, loaded, summary: delivered } = written
         // The file as it was written, read once: the digest the seal names is of
         // these bytes, and these bytes are what is sent.
