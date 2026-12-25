@@ -1489,6 +1489,14 @@
     "src/core/signer-keys.ts#RECEIVER_KEYS": {
       "class": "constant",
       "reason": "The receiver keys a signing-key change row may carry (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/resumable-sha256.ts#K": {
+      "class": "constant",
+      "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
+    },
+    "src/core/resumable-sha256.ts#INIT": {
+      "class": "constant",
+      "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
     }
   }
 }
