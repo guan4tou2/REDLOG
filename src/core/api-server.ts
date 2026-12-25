@@ -2,7 +2,7 @@ import http from 'http'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { createHash, randomUUID } from 'crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
@@ -516,6 +516,39 @@ function activeExportScope(config = activeExportConfig()) {
   return exportScopePolicy(snapshotScope(config))
 }
 
+// ── Page cursors ───────────────────────────────────────────────────────────
+// A store cursor names the last row a page READ, before `deliver` judged it:
+// its time, rowid and tier. That row can be one the delivery withheld, so the
+// cursor that leaves is sealed: AES-256-GCM under a key made at start-up and
+// never written anywhere. It reveals nothing, a changed one does not open, and
+// one from before a restart is refused rather than read as the first page.
+const CURSOR_KEY = randomBytes(32)
+const CURSOR_REFUSED = 'Invalid cursor: it was changed, or RedLog restarted since it was issued. Run the query again without the cursor.'
+
+function sealCursor(cursor: string | null): string | null {
+  if (!cursor) return null
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', CURSOR_KEY, iv)
+  const sealed = Buffer.concat([cipher.update(cursor, 'utf8'), cipher.final()])
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url')
+}
+
+/** The store cursor inside a sealed one; null when none was given; false when
+ *  it does not open or what it holds is not a cursor the store can read. */
+function openCursor(raw: string | null): string | null | false {
+  if (!raw) return null
+  try {
+    const bytes = Buffer.from(raw, 'base64url')
+    if (bytes.length < 29) return false
+    const decipher = createDecipheriv('aes-256-gcm', CURSOR_KEY, bytes.subarray(0, 12))
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    const cursor = Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8')
+    return decodeCursor(cursor) ? cursor : false
+  } catch {
+    return false
+  }
+}
+
 /** One page of `queryEvents`, newest first, after `cursor` (already checked by
  *  `decodeCursor`). One row more than `limit` is read to say whether there is
  *  another page. */
@@ -827,14 +860,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const targetId = url.searchParams.get('target_id') || undefined
       // Constitution IV: a page says whether it is the whole answer. A cursor the
       // store cannot read is a 400, never the first page again.
-      const cursor = url.searchParams.get('cursor')
-      if (cursor && !decodeCursor(cursor)) { json(res, 400, { error: 'Invalid cursor' }); return }
+      const cursor = openCursor(url.searchParams.get('cursor'))
+      if (cursor === false) { json(res, 400, { error: CURSOR_REFUSED }); return }
       const page = readPage({ agentType, since: since.ok ? since.value : undefined, before: before.ok ? before.value : undefined, targetId }, (limit.ok ? limit.value : undefined) ?? API_LIMITS.events.fallback, cursor)
       // What leaves is what `deliver` lets leave, judged at a snapshot taken after
       // the read. `limit` bounds the rows read, so an answer can hold fewer.
       const loaded = activeReadDelivery(page.items)
       const answer = collectDelivery(loaded, deliver(loaded))
-      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: page.nextCursor })
+      json(res, 200, { count: answer.rows.length, events: answer.rows.map(withoutRowId), excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: sealCursor(page.nextCursor) })
       return
     }
 
@@ -851,8 +884,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!limit.ok || !since.ok || !before.ok) { json(res, 400, { error: [limit, since, before].map((p) => (p.ok ? '' : p.error)).filter(Boolean)[0] }); return }
       const status = url.searchParams.get('status') || undefined
       if (status !== undefined && !/^[1-5]\d{0,2}$/.test(status)) { json(res, 400, { error: 'status must be an HTTP status or its first digits (2, 40, 404)' }); return }
-      const cursor = url.searchParams.get('cursor')
-      if (cursor && !decodeCursor(cursor)) { json(res, 400, { error: 'Invalid cursor' }); return }
+      const cursor = openCursor(url.searchParams.get('cursor'))
+      if (cursor === false) { json(res, 400, { error: CURSOR_REFUSED }); return }
       const filter = {
         method: url.searchParams.get('method')?.toUpperCase() || undefined, status,
         host: url.searchParams.get('host')?.toLowerCase() || undefined, text: url.searchParams.get('q')?.toLowerCase() || undefined
@@ -864,7 +897,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const flows = httpFlowsOf(answer.rows, filter)
       json(res, 200, {
         count: flows.rows.length, flowCount: flows.flowCount, scanned: page.items.length, events: flows.rows.map(withoutRowId),
-        excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: page.nextCursor
+        excluded: answer.excluded, delivery: answer.delivery, hasMore: page.hasMore, nextCursor: sealCursor(page.nextCursor)
       })
       return
     }
@@ -903,11 +936,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // Constitution IV: a page says whether it is the whole answer. A cursor
       // the store cannot read is refused rather than read as "first page",
       // which would hand a paging script the same page forever.
-      const cursor = url.searchParams.get('cursor')
-      if (cursor && !decodeCursor(cursor)) {
-        json(res, 400, { error: 'Invalid cursor' })
-        return
-      }
+      const cursor = openCursor(url.searchParams.get('cursor'))
+      if (cursor === false) { json(res, 400, { error: CURSOR_REFUSED }); return }
       try {
         const page = executeEventQuery({ parsed: outcome.parsed, limit, cursor })
         // Paging is over the rows read; `deliver` judges them at a snapshot taken
@@ -920,7 +950,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
           excluded: answer.excluded,
           delivery: answer.delivery,
           hasMore: page.hasMore,
-          nextCursor: page.nextCursor,
+          nextCursor: sealCursor(page.nextCursor),
           ...(page.bodyCoverage?.behind ? { behind: page.bodyCoverage.behind } : {}),
           ...(page.toolSession ? { toolSession: page.toolSession } : {})
         })

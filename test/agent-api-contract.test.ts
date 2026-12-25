@@ -115,7 +115,7 @@ function cli(args: string[], status = 403, body = '{"error":"refused by server"}
 it('redlog-cli failed requests preserve the server message and exit nonzero', async () => {
   const refused = await call('POST', '/api/events', { agent_type: 'pivot', data: {} })
   const body = JSON.stringify(refused.body)
-  for (const args of [['events'], ['loot', 'text'], ['screenshot'], ['status'], ['health'], ['chain', 'anchor'], ['chain', 'export-ots', 'id']]) {
+  for (const args of [['events'], ['loot', 'scan', 'text'], ['screenshot'], ['status'], ['health'], ['chain', 'anchor'], ['chain', 'export-ots', 'id']]) {
     const res = cli(args, refused.status, body)
     expect(res.status, args.join(' ')).not.toBe(0)
     expect(res.stderr).toContain('403')

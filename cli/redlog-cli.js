@@ -129,6 +129,29 @@ function parseArgs(args) {
 // on stderr; an empty answer says "0" and "complete" on stdout. The two never
 // look alike (Constitution VI).
 
+// What the record holds is what a target sent: a response body, a URL, a
+// command line. Printed raw, an OSC 52 sequence in it writes the operator's
+// clipboard, OSC 8 hides a link, CSI clears the screen and U+202E reverses
+// what follows. Text output shows every C0 and C1 control, DEL and the bidi
+// controls as a visible escape instead. `--json` is JSON: it escapes C0, and
+// whoever reads it parses it.
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+const NAMED = { '\t': '\\t', '\r': '\\r', '\n': '\\n' }
+
+function visible(text, keepNewlines = false) {
+  return String(text).replace(UNSAFE, (c) => {
+    if (keepNewlines && c === '\n') return c
+    if (NAMED[c]) return NAMED[c]
+    const code = c.charCodeAt(0)
+    return code < 0x100 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`
+  })
+}
+
+/** Print one line of text output, escaped (see `visible`). */
+function say(line) {
+  console.log(visible(line))
+}
+
 function fail(message) {
   console.error(`Error: ${message}`)
   process.exit(1)
@@ -254,9 +277,9 @@ function printEvents(data, flags, noun) {
     }))
     return
   }
-  console.log(countLine(events.length, noun, data))
-  for (const e of events) console.log(`  ${eventLine(e, max)}`)
-  console.log(pageLine(data, againCommand()))
+  say(countLine(events.length, noun, data))
+  for (const e of events) say(`  ${eventLine(e, max)}`)
+  say(pageLine(data, againCommand()))
 }
 
 /** `target_id`, `since` and `before` for `GET /api/events`, from the flags. */
@@ -320,7 +343,7 @@ Examples:
   redlog-cli search "password"
   redlog-cli query "tool:Bash nmap" --limit 20
   redlog-cli target 10.0.0.5 --since 2026-12-24T08:00Z --before 2026-12-24T18:00Z
-  redlog-cli loot "root:x:0:0:root:/root:/bin/bash"
+  redlog-cli loot scan "root:x:0:0:root:/root:/bin/bash"
   redlog-cli whoami
   redlog-cli chain anchor
   printf 'header = "Authorization: Bearer %s"\n' "$(redlog-cli token)" | curl -s -K - http://127.0.0.1:6660/api/events
@@ -389,7 +412,7 @@ Examples:
         for (const e of res.data.events) {
           const time = new Date(e.timestamp).toLocaleTimeString()
           const target = e.targetId ? ` → ${e.targetId}` : ''
-          console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}${target}`)
+          say(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}${target}`)
         }
       } else {
         console.error(`Error ${res.status}:`, res.data)
@@ -408,7 +431,7 @@ Examples:
         console.log(`${res.data.count} events${withheldNote(res.data)}:`)
         for (const e of res.data.events.slice(0, 30)) {
           const time = new Date(e.timestamp).toLocaleTimeString()
-          console.log(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
+          say(`  [${time}] ${e.agentType}: ${JSON.stringify(e.data).slice(0, 100)}`)
         }
         if (res.data.count > 30) console.log(`  ... and ${res.data.count - 30} more`)
       } else {
@@ -418,8 +441,9 @@ Examples:
     }
 
     case 'loot': {
-      // `loot` and `loot list` read the loot the project recorded; `loot scan
-      // <text>` (and the older `loot <text>`) scans text and records what it finds.
+      // `loot` and `loot list` read the loot the project recorded. Only `loot
+      // scan <text>` scans text and records what it finds: bare text is refused,
+      // so a mistyped read (`loot list foo`) never becomes a recorded scan.
       if (positional.length === 0 || (positional[0] === 'list' && positional.length === 1)) {
         // Built outside this block: it also holds the scan's POST, and the
         // agent contract test reads every parameter set here as a scan field.
@@ -429,8 +453,9 @@ Examples:
         printEvents(res.data, flags, 'loot rows')
         break
       }
-      const text = (positional[0] === 'scan' ? positional.slice(1) : positional).join(' ')
-      if (!text) { console.error('Usage: redlog-cli loot scan <text>'); process.exit(1) }
+      if (positional[0] !== 'scan') fail(`loot takes no text here. To scan text and record what it finds: redlog-cli loot scan <text>. To list recorded loot: redlog-cli loot [list] [--target <id>]`)
+      const text = positional.slice(1).join(' ')
+      if (!text) fail('Usage: redlog-cli loot scan <text>')
       const res = await request('POST', '/api/loot/scan', { text })
       if (res.status === 200) {
         const findings = res.data.findings || []
@@ -439,7 +464,7 @@ Examples:
         } else {
           console.log(`${findings.length} loot item(s) found:`)
           for (const f of findings) {
-            console.log(`  [${f.confidence}] ${f.type}: ${f.value}`)
+            say(`  [${f.confidence}] ${f.type}: ${f.value}`)
           }
         }
       } else {
@@ -779,13 +804,13 @@ Examples:
         console.log(JSON.stringify({ count: list.length, excluded: d.excluded || 0, hasMore: !!d.hasMore, nextCursor: d.nextCursor || null, flows: list }))
         break
       }
-      console.log(countLine(list.length, 'HTTP flows', d))
+      say(countLine(list.length, 'HTTP flows', d))
       for (const f of list) {
-        console.log(`  ${utc(f.time)}  ${f.method || '-'} ${f.status ?? '(no response)'} ${clip(f.url, max)}  flow=${f.flowId}`)
-        if (f.requestBody) console.log(`      request:  ${f.requestBody}`)
-        if (f.responseBody) console.log(`      response: ${f.responseBody}`)
+        say(`  ${utc(f.time)}  ${f.method || '-'} ${f.status ?? '(no response)'} ${clip(f.url, max)}  flow=${f.flowId}`)
+        if (f.requestBody) say(`      request:  ${f.requestBody}`)
+        if (f.responseBody) say(`      response: ${f.responseBody}`)
       }
-      console.log(pageLine(d, againCommand()))
+      say(pageLine(d, againCommand()))
       break
     }
 
@@ -798,7 +823,8 @@ Examples:
       const text = typeof res.data.data === 'string' ? res.data.data : ''
       const end = Math.min(text.length, offset + size)
       console.log(`body ${sha}: characters ${offset}..${end} of ${text.length}${res.data.redacted ? ' (masked by the delivery policy)' : ''}`)
-      if (offset < text.length) console.log(text.slice(offset, end))
+      // The one output that keeps its line breaks: a body is read as lines.
+      if (offset < text.length) console.log(visible(text.slice(offset, end), true))
       console.log(end < text.length ? `more: redlog-cli body ${sha} --offset ${end} --bytes ${size}` : 'end: this is the last part')
       break
     }

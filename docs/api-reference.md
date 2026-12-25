@@ -174,6 +174,12 @@ lower than `limit` while older rows exist; `excluded` says how many were left ou
 Paging is over the rows read: follow `nextCursor` until `hasMore: false`. A
 cursor the store cannot read is `400`, never the first page again.
 
+The cursors of `GET /api/events`, `GET /api/events/search` and
+`GET /api/http/flows` are opaque and sealed: the last row a page read can be
+one the delivery withheld, so a cursor says nothing about it. A cursor is valid
+only until RedLog restarts; one that was changed, or that was issued before a
+restart, is `400` with an error that says to run the query again without it.
+
 #### `GET /api/events/search`
 
 **Query params:** `q` (2 to 1000 chars, the app's query language — see
