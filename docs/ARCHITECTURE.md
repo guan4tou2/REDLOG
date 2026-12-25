@@ -53,6 +53,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
 | `delivery_replacements` | 操作者的手動替代值，每個出口在現行規則之前套用；由已退役的 `sanitize` 留下的表在開啟專案時複製過來（規格 077 T055）。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `event_notes` | 可編輯的私有註記，不能與原始 Event 混為同一證據承諾 |
+| `event_pins` | 證據籃的釘選，本機私有、不在鏈上；匯出只透過 `picked` 子集取用，仍經 `deliver()` 判定；唯讀專案不能修改 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 
 ### Migration strategy

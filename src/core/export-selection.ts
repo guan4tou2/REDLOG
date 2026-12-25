@@ -44,6 +44,24 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
     }
     return
   }
+  if (subset.kind === 'picked') {
+    // The operator's explicit pick, read at the plan's own snapshot: a picked
+    // id stored after it, or removed by retention since, is not found and not
+    // exported. A command whose output was saved apart from its end row
+    // carries that output, as a selection does. Nothing is decided here:
+    // `deliver` judges every yielded row, so a pin cannot override a
+    // "do not deliver" mark, the scope or an unanswered row.
+    const ids = new Set(subset.eventIds)
+    const commands = new Set<string>()
+    for (const event of iterateSnapshotEvents(snapshot)) {
+      if (!ids.has(event.id)) continue
+      if (event.agentType === 'shell' && event.data.subtype === 'command_end'
+        && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string') commands.add(event.data.command_id)
+    }
+    for (const command of commands) for (const event of iterateCommandOutput(command, -1, snapshot)) ids.add(event.id)
+    for (const event of iterateSnapshotEvents(snapshot)) if (ids.has(event.id)) yield event
+    return
+  }
   if (subset.kind !== 'selection') {
     yield* iterateSnapshotEvents(snapshot, {
       ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),

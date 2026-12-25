@@ -249,6 +249,9 @@ const READ_MODULES = [
   'src/core/db/event-aggregates.ts',
   'src/core/db/dataset-snapshot.ts',
   'src/core/db/stored-links.ts',
+  // The evidence basket's side table. It reads the event tables only to keep
+  // a pin to a stored row; what it hands out is ids (C3.3b).
+  'src/core/db/event-pins.ts',
 ]
 
 /** A barrel of `export * from`. Resolved, never treated as a module of its own. */
@@ -1397,6 +1400,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
   'debug:status': 'no-event-content:whether debug logging is on and where its file is',
   'events:annotatedIds': 'no-event-content:the ids of rows that carry a note, no rows',
+  'events:pins': 'no-event-content:the ids of pinned rows and whether the project is read-only, no rows',
+  'events:setPinned': 'no-event-content:writes the local pin side table, off the chain; returns the pinned ids, no rows',
   'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
   'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
   'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
@@ -1509,6 +1514,8 @@ const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   'events:streamCompletion': 'reads the stream segments (queryStreamSegments); the response is saved, observed and missing counts for a flow, no rows',
   'loot:countIsPartial': 'reads the loot count (lootCountIsPartial); the response is a boolean, whether the count was truncated',
   'loot:getCount': 'reads the loot table (getLootCount); the response is a count of matches, no rows',
+  'events:pins': 'reads the pin side table, joined to the event tables to drop pins of rows no longer stored (getPinnedIds); the response is the pinned ids and a boolean, no rows',
+  'events:setPinned': 'checks the event tables that a pinned id is a stored row (setPinned) and writes the local pin side table; the response is the pinned ids, no rows',
 
   // The row it just created, read back to stamp the target on it.
   'marker:create': 'reads the cited row (queryEventById) to take its target; the response is the marker row it created'
