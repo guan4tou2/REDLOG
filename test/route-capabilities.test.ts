@@ -91,7 +91,7 @@ describeDB('route capabilities (Spec 071 T040)', () => {
 
   // --- What holds today and must keep holding -----------------------------
 
-  it('without a bearer, every route but health and OPTIONS is 401', async () => {
+  it('without a bearer, every route but health is 401, OPTIONS included', async () => {
     for (const [m, r] of [['GET', '/api/events'], ['POST', '/api/events'], ['GET', '/api/whoami'], ['POST', '/api/recording'], ['POST', '/api/export/bundle'], ['GET', '/api/nope']]) {
       expect((await call(m, r, null)).status, `${m} ${r}`).toBe(401)
       expect((await call(m, r, 'rlc1.not-a-credential')).status, `${m} ${r} malformed`).toBe(401)
@@ -99,9 +99,8 @@ describeDB('route capabilities (Spec 071 T040)', () => {
     const lower = await fetch(`${base}/api/events`, { headers: { Authorization: `bearer ${operatorToken}` } })
     expect(lower.status).toBe(401)
     expect((await call('GET', '/api/health', null)).status).toBe(200)
-    const pre = await call('OPTIONS', '/api/export/bundle', null)
-    expect(pre.status).toBe(204)
-    expect(await pre.text()).toBe('')
+    // No preflight path: OPTIONS is behind the token like any other method.
+    expect((await call('OPTIONS', '/api/export/bundle', null)).status).toBe(401)
   })
 
   it('the operator token and a secondary operator token still read, control and write', async () => {
