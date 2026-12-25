@@ -78,6 +78,7 @@ try:
     import argparse
     import base64
     import hashlib
+    import re
     import json
     import stat
     import tempfile
@@ -832,15 +833,68 @@ _KEY_CHANGE_RECEIVER_KEYS = ("_ingest", "_clock_anomaly")
 def _key_change_shape_problem(data: Dict[str, Any]) -> Optional[str]:
     """Why `data` is not exactly a key change's, or None. The same rule as
     src/core/signer-keys.ts keyChangeShapeProblem."""
-    for key in data:
-        if key != "subtype" and key not in KEY_CHANGE_FIELDS and key not in _KEY_CHANGE_RECEIVER_KEYS:
-            return f"key change carries a field it does not define: {key}"
+    extra = sorted(k for k in data if k != "subtype" and k not in KEY_CHANGE_FIELDS and k not in _KEY_CHANGE_RECEIVER_KEYS)
+    if extra:
+        return f"key change carries a field it does not define: {extra[0]}"
     for key in KEY_CHANGE_FIELDS:
         if key not in data:
             return f"key change has no {key}"
+    if not _is_base64_of(data["publicKey"], 32):
+        return "key change public key is not a 32-byte base64 key"
+    if data["previousPublicKey"] is not None and not _is_base64_of(data["previousPublicKey"], 32):
+        return "key change previous key is not a 32-byte base64 key"
+    if data["fingerprint"] != _pubkey_fingerprint(data["publicKey"]):
+        return "key change fingerprint does not match its key"
+    if data["endorsement"] is not None and not _is_base64_of(data["endorsement"], 64):
+        return "key change endorsement is not a 64-byte base64 signature"
     if not isinstance(data.get("reason"), str) or data.get("reason") not in KEY_CHANGE_REASONS:
         return "key change reason is not one this verifier knows"
+    if "_ingest" in data and not _is_in_process_stamp(data["_ingest"]):
+        return "key change receiver stamp is not the one the app writes"
+    if "_clock_anomaly" in data and not _is_clock_anomaly(data["_clock_anomaly"]):
+        return "key change clock note is not the one the app writes"
     return None
+
+
+def _is_base64_of(value: Any, size: int) -> bool:
+    """Canonical padded base64 of exactly `size` bytes (signer-keys.ts isBase64Of)."""
+    if not isinstance(value, str) or len(value) != 4 * -(-size // 3):
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value):
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception:
+        return False
+    return len(raw) == size and base64.b64encode(raw).decode("ascii") == value
+
+
+_STAMP_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _is_in_process_stamp(value: Any) -> bool:
+    """signer-keys.ts isInProcessStamp: the in-process stamp, key for key."""
+    if not isinstance(value, dict):
+        return False
+    if sorted(value.keys()) != ["auth", "credential", "door", "event_id", "producer", "target_via", "v"]:
+        return False
+    v = value["v"]
+    return (isinstance(v, (int, float)) and not isinstance(v, bool) and v == 1 and value["door"] == "in-process"
+            and value["producer"] == "in-process" and value["auth"] == "in-process" and value["credential"] is None
+            and value["target_via"] == "none" and isinstance(value["event_id"], str)
+            and _STAMP_ID_RE.fullmatch(value["event_id"]) is not None)
+
+
+_CLOCK_ANOMALY_RE = re.compile(
+    r"ntp_offset -?\d+ms exceeds \d+ms threshold"
+    r"|monotonic_ns regressed within same session \(prev [0-9-]+ > cur [0-9-]+\)"
+    r"|wall_clock regressed by \d+ms since previous event")
+
+
+def _is_clock_anomaly(value: Any) -> bool:
+    """signer-keys.ts isClockAnomaly."""
+    return (isinstance(value, dict) and list(value.keys()) == ["reason"] and isinstance(value["reason"], str)
+            and _CLOCK_ANOMALY_RE.fullmatch(value["reason"]) is not None)
 
 
 def _is_key_change(row: Dict[str, Any], data: Any) -> bool:

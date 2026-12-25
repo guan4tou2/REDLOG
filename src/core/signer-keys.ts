@@ -41,12 +41,48 @@ const RECEIVER_KEYS = ['_ingest', '_clock_anomaly']
  *  that passes it. tools/redlog-verify.py `_key_change_shape_problem` is the
  *  same rule. */
 export function keyChangeShapeProblem(data: Record<string, unknown>): string | null {
-  for (const key of Object.keys(data)) {
-    if (key !== 'subtype' && !(KEY_CHANGE_FIELDS as readonly string[]).includes(key) && !RECEIVER_KEYS.includes(key)) return `key change carries a field it does not define: ${key}`
-  }
+  // Sorted, so both verifiers name the same field whatever the key order.
+  const extra = Object.keys(data).filter((key) => key !== 'subtype' && !(KEY_CHANGE_FIELDS as readonly string[]).includes(key) && !RECEIVER_KEYS.includes(key)).sort()
+  if (extra.length > 0) return `key change carries a field it does not define: ${extra[0]}`
   for (const key of KEY_CHANGE_FIELDS) if (!Object.prototype.hasOwnProperty.call(data, key)) return `key change has no ${key}`
+  // Every value has one form, which leaves no room for anything else in it:
+  // delivery neither masks nor withholds these fields (delivery/redact.ts).
+  if (!isBase64Of(data.publicKey, 32)) return 'key change public key is not a 32-byte base64 key'
+  if (data.previousPublicKey !== null && !isBase64Of(data.previousPublicKey, 32)) return 'key change previous key is not a 32-byte base64 key'
+  if (data.fingerprint !== keyFingerprint(data.publicKey as string)) return 'key change fingerprint does not match its key'
+  if (data.endorsement !== null && !isBase64Of(data.endorsement, 64)) return 'key change endorsement is not a 64-byte base64 signature'
   if (!(KEY_CHANGE_REASONS as readonly unknown[]).includes(data.reason)) return 'key change reason is not one this verifier knows'
+  if (Object.prototype.hasOwnProperty.call(data, '_ingest') && !isInProcessStamp(data._ingest)) return 'key change receiver stamp is not the one the app writes'
+  if (Object.prototype.hasOwnProperty.call(data, '_clock_anomaly') && !isClockAnomaly(data._clock_anomaly)) return 'key change clock note is not the one the app writes'
   return null
+}
+
+/** Canonical base64 (padded, no other characters) of exactly `bytes` bytes. */
+function isBase64Of(value: unknown, bytes: number): boolean {
+  if (typeof value !== 'string' || value.length !== 4 * Math.ceil(bytes / 3)) return false
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false
+  const raw = Buffer.from(value, 'base64')
+  return raw.length === bytes && raw.toString('base64') === value
+}
+
+const STAMP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** The stamp ingestEvent writes for an in-process row with no target
+ *  (ingest/stamp.ts IN_PROCESS), key for key. */
+function isInProcessStamp(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const s = value as Record<string, unknown>
+  return Object.keys(s).sort().join(',') === 'auth,credential,door,event_id,producer,target_via,v'
+    && s.v === 1 && s.door === 'in-process' && s.producer === 'in-process' && s.auth === 'in-process'
+    && s.credential === null && s.target_via === 'none' && typeof s.event_id === 'string' && STAMP_ID_RE.test(s.event_id)
+}
+
+const CLOCK_ANOMALY_RE = /^(ntp_offset -?\d+ms exceeds \d+ms threshold|monotonic_ns regressed within same session \(prev [0-9-]+ > cur [0-9-]+\)|wall_clock regressed by \d+ms since previous event)$/
+/** The note insertEvent adds on a clock anomaly (db/event-write.ts
+ *  detectClockAnomaly): `{ reason }`, one of its three sentences. */
+function isClockAnomaly(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const a = value as Record<string, unknown>
+  return Object.keys(a).length === 1 && typeof a.reason === 'string' && CLOCK_ANOMALY_RE.test(a.reason)
 }
 
 export interface SignerKey {

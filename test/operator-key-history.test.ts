@@ -431,6 +431,29 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
     expect(stub).toBeDefined()
     expect(String(stub!.data ?? '')).not.toContain(inside)
     expect(rows.find((r) => r.id === eventId)).toMatchObject({ data: stored.data })
+
+    // The third review's four rows: a value of the right name and the wrong
+    // form. Each is a row like any other: the mark withholds it (a stub, no
+    // data), and without a mark its masked fields leave masked.
+    const secret = 'hunter2secret'
+    const forms: Array<Record<string, unknown>> = [
+      { publicKey: secret }, { publicKey: { note: 'x', password: secret } }, { endorsement: [secret] }, { _ingest: { note: secret } }
+    ]
+    for (const form of forms) {
+      const { _ingest: _drop, ...rest } = data
+      const marked = events.insertEvent('system', { ...rest, ...form }, { operatorId: OP, engagementId: ENG })!
+      const unmarked = events.insertEvent('system', { ...rest, ...form }, { operatorId: OP, engagementId: ENG })!
+      excludeRow(marked.id, 'withhold', { engagementId: ENG, operatorId: OP })
+      const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out, pluginLiterals: [secret] }).outDir
+      const shipped = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+      const m = shipped.find((r) => r.id === marked.id)
+      expect(m, JSON.stringify(form)).toBeDefined()
+      expect(String(m!.data ?? ''), JSON.stringify(form)).not.toContain(secret)
+      const u = shipped.find((r) => r.id === unmarked.id)
+      // `_ingest` is a receiver key, never rewritten in any row; the others mask.
+      if (!('_ingest' in form)) expect(String(u?.data ?? ''), JSON.stringify(form)).not.toContain(secret)
+      expect(rows.find((r) => r.id === eventId)).toMatchObject({ data: stored.data })
+    }
   })
 
   sqlite.it('H1 (bundle): a bundle from the forged database fails both verifiers', async () => {

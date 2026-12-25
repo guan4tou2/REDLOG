@@ -391,7 +391,9 @@ out of band, as for any key. A key-change row is read for what it says, so
 delivery always sends it and never rewrites it, whatever a mark, a rule, the
 scope or the masking policy says; it holds public keys, a fingerprint, the
 endorsement, the reason and the receiver's stamp, and nothing of the evidence.
-That holds only for a row with exactly those fields and a reason from a closed
+That holds only for a row with exactly those fields, each in the one form the
+app writes (32-byte base64 keys, the new key's SHA-256, a 64-byte base64
+endorsement or null, the app's own receiver stamp), and a reason from a closed
 list (today `restore-other-computer`); both verifiers fail a key-change row
 with any other field or reason, and delivery treats it as any other row. No
 outside writer (API or spool) may post a `system` row of this kind. A key-change
