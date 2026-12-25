@@ -4,6 +4,7 @@
 // component code.
 
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
+import { kindTagOf } from '../../../core/kinds/tag'
 import en from '../i18n/en.json'
 import { AMENDMENT_READ_FIELDS, markerHeadline } from './markerFold'
 import { firstStringArg } from './timelineDomain'
@@ -373,6 +374,12 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       // covers: the selector is the operator's search, and a mark is always
       // delivered.
       if (d.subtype === 'delivery_rule') return t(d.op === 'remove' ? 'eventTitle.deliveryRuleRemoved' : 'eventTitle.deliveryRuleAdded')
+      if (kindTagOf('system', d) === 'system:capture_source_down') {
+        return t(d.reason === 'unavailable' ? 'eventTitle.sourceDownUnavailable' : 'eventTitle.sourceDownFailed', { source: String(d.source ?? '') })
+      }
+      if (kindTagOf('system', d) === 'system:capture_source_up') {
+        return t(d.why === 'stopped' ? 'eventTitle.sourceUpStopped' : 'eventTitle.sourceUpRecovered', { source: String(d.source ?? '') })
+      }
       if (d.subtype === 'delivery_mark') {
         if (d.decision === 'withhold') return t('eventTitle.deliveryMarkWithhold')
         if (d.decision === 'deliver') return t('eventTitle.deliveryMarkDeliver')
