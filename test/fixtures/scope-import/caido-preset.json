@@ -1,0 +1,5 @@
+{
+  "name": "Acme external",
+  "allowlist": ["acme-corp.test", "*.acme-corp.test", "198.51.100.7", "*.cdn.acme-corp.example", "app?.acme-corp.example"],
+  "denylist": ["status.acme-corp.test"]
+}

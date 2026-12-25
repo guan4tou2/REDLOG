@@ -135,15 +135,18 @@ describe('create project with a scope', () => {
     await waitFor(() => expect(create).toHaveBeenCalled())
     expect((create.mock.calls[0] as unknown[])[1]).toMatchObject({ scope: { targets: ['10.1.0.0/16', '*.acme.test'] } })
   })
-  // #175: the proxy's scope file is read on the same button, and the card
-  // says what did not come across rather than letting it look complete.
-  it('imports a Burp scope, says it came from Burp and what was left out, and creates from it', async () => {
+  // #175, #176: the proxy's scope file is read on the same button. It is shown
+  // first, rule by rule, and nothing reaches the lists until it is confirmed;
+  // confirming merges it into what was typed, without doubles.
+  it('previews a Burp scope, adds only what was confirmed, and creates from it', async () => {
     const create = vi.fn(async (name: string) => ({ id: 'n', name, createdAt: 1, lastOpened: 2, path: '/tmp/n', dbSize: 0 }))
     ;(window as unknown as { redlog: unknown }).redlog = {
       project: { list: async () => [], create, open: vi.fn(), delete: async () => true, rename: async () => ({ ok: true }), scopeSummaries: async () => ({}) },
       config: { importProfile: async () => {
         const r = resolveProfile({ target: { scope: { advanced_mode: true, include: [
-          { enabled: true, protocol: 'https', host: '^.*\\.acme\\.test$', port: '^443$', file: '' },
+          { enabled: true, protocol: 'any', host: '^acme\\.test$', port: '', file: '' },
+          { enabled: true, protocol: 'any', host: '^.*\\.acme\\.test$', port: '', file: '' },
+          { enabled: true, protocol: 'https', host: '^pay\\.acme\\.test$', port: '^443$', file: '' },
           { enabled: true, protocol: 'any', host: '^(a|b)\\.acme\\.test$', port: '', file: '' }
         ], exclude: [{ enabled: true, protocol: 'any', host: '^sso\\.acme\\.test$', port: '', file: '' }] } } })
         if (!r.ok) throw new Error('bad fixture')
@@ -153,12 +156,22 @@ describe('create project with a scope', () => {
     }
     render(<I18nProvider><ProjectPicker onProjectOpen={vi.fn()} /></I18nProvider>)
     await openCard('Acme')
+    addTo('Authorised targets (IP, CIDR, *.domain)', 'acme.test')
     fireEvent.click(screen.getByRole('button', { name: /Import Profile/ }))
-    expect((await screen.findByTestId('profile-source')).textContent).toContain('Read from a Burp Suite scope.')
-    expect(screen.getByTestId('profile-source-narrowed').textContent).toBe('1 rules also limited a protocol, port or path. RedLog scope is by host, so those limits were not imported.')
-    expect(screen.getByTestId('profile-source-skipped').textContent).toBe('1 rules were left out because their host has no RedLog form: ^(a|b)\\.acme\\.test$')
+    const preview = await screen.findByTestId('scope-import-preview')
+    expect(preview.textContent).toContain('From Burp Suite')
+    expect(screen.getByTestId('scope-import-targets').textContent).toBe('Add to scope 1*.acme.test')
+    expect(screen.getByTestId('scope-import-excludes').textContent).toBe('Add to exclusions 1sso.acme.test')
+    expect(screen.getAllByTestId('scope-import-refused-rule').map((r) => r.dataset.reason)).toEqual(['protocol', 'regex'])
+    expect(screen.getByTestId('scope-import-already').textContent).toBe('1 already in the list')
+    // Cancelling adds nothing.
+    fireEvent.click(screen.getByTestId('scope-import-cancel'))
+    expect(screen.queryByTestId('scope-import-preview')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Import Profile/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 2' }))
+    expect(screen.getByTestId('scope-import-added').textContent).toBe('Added 2 from Burp Suite')
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
     await waitFor(() => expect(create).toHaveBeenCalled())
-    expect((create.mock.calls[0] as unknown[])[1]).toEqual({ scope: { targets: ['*.acme.test'], excludeTargets: ['sso.acme.test'], scopeFile: null, personalDomains: [] } })
+    expect((create.mock.calls[0] as unknown[])[1]).toEqual({ scope: { targets: ['acme.test', '*.acme.test'], excludeTargets: ['sso.acme.test'] } })
   })
 })

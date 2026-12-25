@@ -8,7 +8,7 @@ import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { ARCHIVE_MARKER, ProjectArchivedError } from './project-archive-marker'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
-import { readForeignScope } from './scope-import'
+import { planScopeImport, readForeignScope } from './scope-import'
 import { readLegacyCapturePacks } from './optional-capture'
 import type { DeliveryRule } from './delivery/rules'
 
@@ -596,9 +596,9 @@ export function readScopeFile(scopeFilePath: string): ScopeFileRead {
     // and exclude lists; the old reader took it for a list and turned
     // `^.*\.example\.com$` into `*\.example\.com$`, which matches nothing.
     // core/scope-import spells each rule as an entry or leaves it out. The
-    // scope file is the targets, so it is the include list (#175).
+    // scope file is the targets, so it is the include list (#175, #176).
     const foreign = readForeignScope(data)
-    if (foreign) return { ok: true, entries: foreign.ok ? foreign.scope.targets : [] }
+    if (foreign) return { ok: true, entries: foreign.ok ? planScopeImport(foreign.scope, { targets: [], excludeTargets: [] }).addTargets : [] }
     if (Array.isArray(data)) return { ok: true, entries: data.filter((x: unknown): x is string => typeof x === 'string') }
     return { ok: true, entries: [] }
   }

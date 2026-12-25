@@ -88,7 +88,7 @@ const api: RedLogAPI = {
     save: (config: unknown, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('config:save', config, opts),
     patch: (patch: unknown) => ipcRenderer.invoke('config:patch', patch),
     exportProfile: () => ipcRenderer.invoke('config:exportProfile'),
-    importProfile: () => ipcRenderer.invoke('config:importProfile')
+    importProfile: (opts?: { scopeOnly?: boolean }) => ipcRenderer.invoke('config:importProfile', opts)
   },
   targetContext: {
     get: () => ipcRenderer.invoke('targetContext:get') as Promise<string | null>,

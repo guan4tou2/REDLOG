@@ -1,11 +1,13 @@
 import { X } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { diffConfig } from '../../../core/config-patch'
+import { applyScopeImport, planScopeImport, type ForeignScope } from '../../../core/scope-import'
 import { useI18n } from '../i18n'
 import { isComposing } from '../lib/ime'
 import { isProseLine, parseScopeInput, splitRejected } from '../lib/scopeInput'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
+import { ScopeImportPreview, describeImportFailure } from './ScopeImportPreview'
 
 /** The declared rules as one read returned them. `absent` says which list the
  *  file did not have at all: a save's `base` must say so, or main sees `[]`
@@ -64,6 +66,7 @@ function splitEntries(text: string): { allow: string[]; exclude: string[]; inval
 
 type Note =
   | { kind: 'added'; count: number; undo: { before: Lists; after: Lists } }
+  | { kind: 'importFailed'; text: string }
   | { kind: 'removed'; rule: string; undo: { before: Lists; after: Lists } }
   | { kind: 'notSaved' }
 
@@ -82,6 +85,12 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const id = useId()
   const rejectedId = `${id}-rejected`
+  // #176: a Burp or Caido scope read from a file, waiting for the operator to
+  // confirm it. The plan is worked out against the rules as they are now, so a
+  // save from elsewhere while it is open is not undone by confirming.
+  const [foreign, setForeign] = useState<ForeignScope | null>(null)
+  const [picking, setPicking] = useState(false)
+  const plan = useMemo(() => (foreign ? planScopeImport(foreign, { targets: rules.allow, excludeTargets: rules.exclude }) : null), [foreign, rules.allow, rules.exclude])
 
   const all = [
     ...rules.allow.map((rule) => ({ rule, kind: 'allow' as const })),
@@ -131,6 +140,33 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     setNote(saved.ok ? null : { kind: 'notSaved' })
   }
 
+  const pickFile = async (): Promise<void> => {
+    if (busy || picking) return
+    setPicking(true)
+    try {
+      const r = await window.redlog.config.importProfile({ scopeOnly: true })
+      if (!live.current || r.status === 'cancelled') return
+      if (r.status === 'failed') { setForeign(null); setNote({ kind: 'importFailed', text: describeImportFailure(r.failure, t) }); return }
+      if (!r.profile.source) { setNote({ kind: 'importFailed', text: describeImportFailure({ code: 'notScope' }, t) }); return }
+      setNote(null)
+      setForeign(r.profile.source)
+    } catch (e) {
+      if (live.current) setNote({ kind: 'importFailed', text: describeImportFailure({ code: 'read', detail: String((e as Error)?.message ?? e) }, t) })
+    } finally {
+      if (live.current) setPicking(false)
+    }
+  }
+
+  const confirmImport = async (): Promise<void> => {
+    if (busy || !plan) return
+    const next = applyScopeImport(plan, { targets: current.allow, excludeTargets: current.exclude })
+    const count = plan.addTargets.length + plan.addExcludes.length
+    const saved = await write(raw, { allow: next.targets, exclude: next.excludeTargets })
+    if (!live.current) return
+    setForeign(null)
+    setNote(saved.ok ? { kind: 'added', count, undo: { before: current, after: saved.after } } : { kind: 'notSaved' })
+  }
+
   const { withPort: rejectedWithPort, other: rejectedOther } = splitRejected(rejected)
   return <>
     {all.length > 0 && <ul className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-4 gap-y-0.5 font-mono text-xs">
@@ -173,12 +209,17 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
     {proseCount > 0 && <p data-testid="list-field-prose" role="status" className="mt-1 text-xs text-redlog-warn">
       {t('settings.scopeProse', { count: proseCount })}
     </p>}
-    {note && <p data-testid="scope-rules-note" role={note.kind === 'notSaved' ? 'alert' : 'status'}
-      className={`mt-1 flex flex-wrap items-center gap-2 text-xs ${note.kind === 'notSaved' ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>
+    {!plan && <Button size="compact" level="quiet" data-testid="scope-import" className="mt-2" disabled={busy || picking} onClick={() => { void pickFile() }}>
+      {t(picking ? 'scopeImport.reading' : 'scopeImport.button')}
+    </Button>}
+    {plan && <ScopeImportPreview plan={plan} busy={busy} t={t} onConfirm={() => { void confirmImport() }} onCancel={() => setForeign(null)} />}
+    {note && <p data-testid="scope-rules-note" role={note.kind === 'notSaved' || note.kind === 'importFailed' ? 'alert' : 'status'}
+      className={`mt-1 flex flex-wrap items-center gap-2 text-xs ${note.kind === 'notSaved' ? 'text-redlog-warn' : note.kind === 'importFailed' ? 'text-redlog-danger' : 'text-redlog-text-dim'}`}>
       {note.kind === 'added' && t('targetsScope.added', { count: note.count })}
       {note.kind === 'removed' && t('targetsScope.removed', { rule: note.rule })}
       {note.kind === 'notSaved' && t('targetsScope.notSaved')}
-      {note.kind !== 'notSaved' && <Button size="compact" level="quiet" data-testid="scope-rules-undo" disabled={busy} onClick={() => { void undo(note.undo) }}>{t('toast.undo')}</Button>}
+      {note.kind === 'importFailed' && note.text}
+      {(note.kind === 'added' || note.kind === 'removed') && <Button size="compact" level="quiet" data-testid="scope-rules-undo" disabled={busy} onClick={() => { void undo(note.undo) }}>{t('toast.undo')}</Button>}
     </p>}
   </>
 }

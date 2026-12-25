@@ -1,0 +1,35 @@
+{
+    "target":{
+        "scope":{
+            "advanced_mode":false,
+            "exclude":[
+                {
+                    "enabled":true,
+                    "prefix":"shop.acme-corp.test/logout"
+                }
+            ],
+            "include":[
+                {
+                    "enabled":true,
+                    "include_subdomains":true,
+                    "prefix":"acme-corp.test"
+                },
+                {
+                    "enabled":true,
+                    "include_subdomains":false,
+                    "prefix":"192.0.2.10"
+                },
+                {
+                    "enabled":true,
+                    "include_subdomains":false,
+                    "prefix":"https://portal.acme-corp.example"
+                },
+                {
+                    "enabled":true,
+                    "include_subdomains":false,
+                    "prefix":"legacy.acme-corp.example:8443"
+                }
+            ]
+        }
+    }
+}

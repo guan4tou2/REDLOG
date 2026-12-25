@@ -268,7 +268,7 @@ export interface RedLogAPI {
     /** The fields a page changed, each with the value it last saw there. */
     patch: (patch: import('../core/config-patch').ConfigPatch) => Promise<import('../core/config-patch').ConfigSaveResult>
     exportProfile: () => Promise<string | null>
-    importProfile: () => Promise<import('../core/profile-import').ProfileImportResult>
+    importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
   targetContext: {
     get: () => Promise<string | null>
