@@ -112,7 +112,7 @@ main 內的 producer ─────────────────┘
 - Activity 與 tunnel 區間的彙總。
 - 30 天到期的 logged 列清理，以及 REINDEX。
 
-**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。
+**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。preload 的 [live-batch.ts](../src/preload/live-batch.ts) 讓所有 `events.onNewBatch` 訂閱共用一個監聽：安靜後的第一批立即送出，之後 250 ms 內到的合併為一批。
 
 判斷一項工作屬於哪一段：不做就會失去證據或讓秘密落地的，屬於熱路徑；可以事後從原件重算的，屬於冷路徑。
 

@@ -447,22 +447,24 @@ export interface RawTranscriptApproval {
 const TRANSCRIPT_PATH = /^agent-transcripts\/([^/\\\0]+\.jsonl)$/
 const nullableName = (v: unknown): boolean => v === null || (typeof v === 'string' && v.length > 0 && v.length <= 256)
 
-/** The JSON Pointer of every number in `text` written with a fraction or an
- *  exponent (`1.0`, `8e1`), which JSON.parse cannot tell from an integer.
- *  Python's json reads those as floats; both verifiers refuse one where the
- *  writer only ever writes integers (Spec 080), so the two agree. `text` is
- *  JSON that JSON.parse accepted. */
-export function fractionalNumberPaths(text: string): string[] {
-  const out: string[] = []
+/** What JSON.parse hides in `text`: the JSON Pointer of every number written
+ *  with a fraction or an exponent (`1.0`, `8e1`, which it cannot tell from an
+ *  integer), and every key written twice in one object (it keeps the last).
+ *  Python's json reads the first as a float and keeps the last duplicate too,
+ *  but its verifier reads the parsed value, so the two would see different
+ *  things. Both verifiers refuse both where the writer never writes them
+ *  (Spec 080). `text` is JSON that JSON.parse accepted. */
+function scanJsonText(text: string): { fractional: string[]; duplicateKeys: string[] } {
+  const fractional: string[] = [], duplicateKeys: string[] = []
   const path: Array<string | number> = []
-  /** Per open container: whether it is an object, and the path length at its opening. */
-  const stack: Array<{ object: boolean; base: number }> = []
+  /** Per open container: whether it is an object, the path length at its opening, its keys. */
+  const stack: Array<{ object: boolean; base: number; keys: Set<string> }> = []
   let i = 0, expectKey = false
   const pointer = (): string => path.map((p) => '/' + String(p).replace(/~/g, '~0').replace(/\//g, '~1')).join('')
   while (i < text.length) {
     const c = text[i]
     if (c === '{' || c === '[') {
-      stack.push({ object: c === '{', base: path.length })
+      stack.push({ object: c === '{', base: path.length, keys: new Set() })
       if (c === '[') path.push(0)
       expectKey = c === '{'
       i++
@@ -478,14 +480,30 @@ export function fractionalNumberPaths(text: string): string[] {
       const start = i++
       while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1
       i++
-      if (expectKey) { path.push(JSON.parse(text.slice(start, i)) as string); expectKey = false }
+      if (expectKey) {
+        const key = JSON.parse(text.slice(start, i)) as string
+        const top = stack[stack.length - 1]
+        if (top.keys.has(key)) duplicateKeys.push(key)
+        top.keys.add(key)
+        path.push(key); expectKey = false
+      }
     } else if (c === '-' || (c >= '0' && c <= '9')) {
       const m = /^-?\d+(\.\d+)?([eE][+-]?\d+)?/.exec(text.slice(i, i + 400))!
-      if (m[1] !== undefined || m[2] !== undefined) out.push(pointer())
+      if (m[1] !== undefined || m[2] !== undefined) fractional.push(pointer())
       i += m[0].length
     } else i++
   }
-  return out
+  return { fractional, duplicateKeys }
+}
+
+/** The JSON Pointer of every number in `text` written with a fraction or an exponent. */
+export function fractionalNumberPaths(text: string): string[] {
+  return scanJsonText(text).fractional
+}
+
+/** Every key `text` writes twice in one object, in order. */
+export function duplicateJsonKeys(text: string): string[] {
+  return scanJsonText(text).duplicateKeys
 }
 
 /** The record a `system:raw_transcripts_approved` row's data holds, or why it

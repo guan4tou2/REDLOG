@@ -1,109 +1,92 @@
-# REDLOG Master Execution Backlog
+# REDLOG Focused Core Backlog (4-Pillar Reset)
 
-> **狀態**：record（全專案需求與架構待辦總清單；不取代 `docs/WORK-PLAN.md`、`docs/ARCHITECTURE.md`、`docs/UIUX-STANDARD.md` 單一權威規範）  
-> **日期**：2026-12-24  
-> **執行策略**：由 Claude Code（`t16h`，可使用 Opus subagents 平行推進獨立 worktree）依 Tier 0 → Tier 4 順序逐項以小步、CI 全綠的 PR 實作並合併。  
-> **跨平台原則**：所有無法在 macOS 上原生編譯或驗證的項目（Windows 11 / WSL / PowerShell / Linux X11 & Wayland），一律補記於 `#163` 或對應的 `status:needs-native-test` Issue，絕不靜默跳過。
-
----
-
-## Tier 0：收尾與清債（立即完成）
-
-- [ ] **T0.1** 完成 `#179` Phase 1 收尾：合併 `#202`、`#203`，抽離 `Timeline.tsx` 剩餘 live buffer 與大段 JSX（目標 < 500 行），收斂重複查詢 Hook 至統一 `LiveQueryClient`。
-- [ ] **T0.2** 關閉已全部落地完成的 Issue：`#132`（`#167`）、`#154`（`#155`+`#164`）、`#175`（`#181`/`#185`/`#186`/`#193`）。
-- [ ] **T0.3** 處理開放 PR `#183`（rebase 合併或若已過時則關閉），並透過 worktree PR 將 `docs/records/2026-12-24/MASTER-BACKLOG.md` 納入版控。
-- [ ] **T0.4** 清理本地已合併的舊 worktrees（`/Users/guantou/Desktop/REDLOG/main/.claude/worktrees/*` 與 `/Users/guantou/Desktop/REDLOG/ui-design-polish`），並安全將 `/Users/guantou/Desktop/REDLOG/main` 同步至最新 `origin/main`（不在 `main` 直接 commit）。
-- [ ] **T0.5 文件統一與過時／廢棄項目清理（嚴守 `docs/README.md` 放置規則與連結完整性）**：
-  - **更新 `docs/ARCHITECTURE.md`**（停在 2026-11）：反映 `#197`（`main/index.ts` 已無 inline IPC）、`#167`（單一 Bridge Contract）、`#198–#227`（`Timeline` 狀態抽離）、`#243–#253`（Tunnel 區間取代 Pivot）、`#244–#251`（鏈上 Scope 版本）、`#255–#267`（封存/備份/Worker 完整性檢查）與 `#262`/`#264`（Burp/Caido 整合）。
-  - **更新 `docs/CURRENT-STATUS.md` 與 `docs/WORK-PLAN.md`**（停在 2026-12-13）：同步已合併之 `#141–#269+` 狀態，將已完成之專案備份/還原、斷電檢查、唯讀封存、`077 T055` 舊清洗退場、`077 Phase 10` Scope 版本、Day-0 `#175`、工具整合 `#176` 移出「待做」清單，消除與實作的落差。
-  - **歸檔過時設計檔（`git mv` 至 `docs/archive/` 並於檔頭補 `superseded-by` 與修正所有相對連結）**：
-    - `docs/design/UIUX-STITCH-DESIGN.md`（2026-11-06 Draft）→ `docs/archive/`（`superseded-by: ../UIUX-STANDARD.md`）
-    - `docs/design/UIUX-FORENSIC-EDITORIAL.md`（舊 Spec 062 前矩陣）→ `docs/archive/`（`superseded-by: ../UIUX-STANDARD.md`）
-    - 核對 `docs/design/DESIGN-PRINCIPLES.md`（清掉已被取代的 §1 重複段落，與 `DESIGN-core-and-capture.md` 對齊）與 `docs/design/DESIGN-project-runtime.md`（移除過時 §4 快照）。
-  - **統一工程與設計規範**：同步 `docs/UIUX-STANDARD.md`、`DESIGN.md`（確認 `test/design-md.test.ts` 全綠）、`docs/README.md`、`docs/records/README.md`；保留 `docs/RELEASE-v*.md`（CI release body 依賴）與 `docs/records/` 歷史快照不破壞。
-  - **全面翻新 `README.md`、`docs/USER-GUIDE.md` 與 `docs/plugin-development.md`**：
-    - `README.md` 與 `docs/USER-GUIDE.md` 補齊 `#175` Day-0、`#176`（Burp/Caido、tmux、容器錄製、AD Loot、Nmap/ffuf/nuclei）、`#255–#267`（封存/備份/斷電檢查）與 `#14`/`#15`（AI Transcript 與兩段式側錄匯出）。
-    - `docs/plugin-development.md`（停在 2026-12-10）配合 `#177` 補齊 4 類滲透插件 manifest 範例、AI 3 類插件（宣告式 JSONL Profile / Hook-MCP-OTLP Bridge / 官方獨立更新 Adapter）與 Trust Diff Gate 升級契約。
-  - **同步整理 GitHub Wiki（`REDLOG.wiki.git`，目前停在 2026-12-09 共 17 頁）**：以 `docs/` 為唯一真實來源，更新 `Home`、`FAQ`、`Agent-Integration`、`Plugin-Development`、`Deconfliction`、`SSH-and-Replay`、`VPS-Deployment`、`Hook-Privacy` 等頁面並移除過時敘述，其餘深層規格導回 repo `docs/`，並在 `docs/RELEASE_CHECKLIST.md` 加上 Wiki 同步核對項避免再次分叉。
+> **狀態**：record（2026-12-25 回歸核心瘦身定案；不取代 `docs/PRODUCT-POSITIONING.md`、`docs/WORK-PLAN.md`、`docs/ARCHITECTURE.md`、`docs/UIUX-STANDARD.md` 單一權威規範）  
+> **日期**：2026-12-24（2026-12-25 收斂修訂）  
+> **核心檢驗標準**（對齊 `docs/PRODUCT-POSITIONING.md`）：**所有功能只服務兩件事——「錄得完整（Complete）」與「不用手動記筆記（Passive）」。不服務這兩件事的，一律砍除或暫緩。**  
+> **跨平台原則**：所有無法在 macOS 上原生驗證的項目（Windows 11 / WSL / PowerShell / Linux X11 & Wayland），一律補記於 `#163` 或對應 `status:needs-native-test` Issue。
 
 ---
 
-## Tier 1：P0 / P1 效能止血與誠實擷取（最高優先）
+## 一、立即收尾（In-Flight Closure）
 
-- [ ] **T1.1 `#25`（P1）Shell Hook 熱路徑降至 <10ms**：
-  - `preexec` / `precmd` 熱路徑改為零重型依賴之純本機非阻塞 spool 寫檔；App 未啟動時靜態檢測 pid/socket 檔秒跳過，消除每指令 173–229ms 延遲。
-- [ ] **T1.2 `#109`（P1）未隔離瀏覽器設定檔誠實狀態**：
-  - 不允許在無法實際擷取的設定檔上回報「啟動成功」；明確偵測、提示隔離設定檔或回報無法擷取原因。
-- [ ] **T1.3 `#37` HUD 錄製指示燈閒置零 CPU/GPU 消耗**：
-  - 移除或改寫造成閒置持續吃 GPU/CPU 的 CSS 無限動畫（尊重 `prefers-reduced-motion` 與視窗隱藏狀態）。
-- [ ] **T1.4 `#19`（P0）& `#23` 主執行緒去阻塞（Read / Export Worker Pool）**：
-  - 將大型專案開啟索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入獨立 `worker_threads` 唯讀 SQLite 連線，避免卡死 Electron Main。
-- [ ] **T1.5 `#4`（P0）來源缺口、容量與重送誠實契約**：
-  - 統一來源異常停止、容量超限、漏記區間的記錄與 UI 呈現，不沉默吞掉缺口，也不在恢復後抹除歷史缺口。
-- [ ] **T1.6 `#38` HTTP 預設背景雜訊過濾**：
-  - 改善「隱藏非工作流量」預設規則，涵蓋常見瀏覽器背景雜訊（telemetry / OCSP / 靜態更新檢查），避免 70% 背景洗版。
-- [ ] **T1.7 跨平台缺陷程式面修補 + 原生驗收登錄（`#36`, `#39`, `#97`, `#101`, `#102`, `#196`）**：
-  - 在程式碼層面修補可跨平台重現/單測的邏輯（如 Windows DNS 失敗不當成「無 DNS」洗版 `#39`、WSL NAT 狀態文案 `#101`、HTTP 說明 `#97`、flaky test `#196`），並將所有需 Windows/WSL 原生驗證項逐條登錄至 `#163` / `#111`。
+- [ ] **C0.1** 完成並合併目前進行中的 PR：`#226`（`#37` HUD 閒置零 GPU）、`#270`（CI 耗時分片）、`#14`（AI Sidecar 兩段式簽署匯出）與 `#15`（AI `REDLOG_CAUSE_ID` 零侵入關聯 + `TranscriptView` 閱讀升級）。
+- [ ] **C0.2** 關閉已全部完成的 Issue，清理已合併舊 worktrees，並透過 worktree PR 將本文件更新入版。
 
 ---
 
-## Tier 2：AI Agent 體驗、交付完整性與資料保護三件套
+## 二、4 根核心支柱剩餘必做項（做完即達 v0.20 / v0.21 發版標準）
 
-- [ ] **T2.1 `#14` AI Sidecar 隱私邊界與兩段式匯出**：
-  - 鎖定 raw sidecar 為本機查證庫（維持逐字原文、ACL 保護、預設永不隨 Bundle/HAR 匯出）；實作「兩段式原始側錄匯出審核（遮蔽預覽 + 明確核准）」。
-- [ ] **T2.2 `#15` AI 零侵入關聯與 `TranscriptView.tsx` 全面升級**：
-  - Observer-Only 非阻塞注入 `REDLOG_CAUSE_ID`（預設不攔截 Agent、0 額外 Token）。
-  - `TranscriptView.tsx`：獨立預設折疊的 `thinking` 灰階區塊、工具輸入依類型格式化（Bash 顯示 `$ <cmd>`、讀寫檔顯示路徑、長輸出走 `EventContentReader`）、回合折疊與 Subagent 樹、`👤 Operator` / `🤖 Verified` / `🤖 Reported Only` 三態徽章、寫報告快速閱讀模式切換（標準 / 只看指令與輸出 / 完整取證）。
-- [ ] **T2.3 資料保護三件套（對齊 `docs/WORK-PLAN.md` P0.1 / P0.2 / P1.2 & `Spec 073`）**：
-  - **完整專案備份與異地還原**：包含 `timeline.db` + 附件 + 設定，還原至新位置前驗證雜湊完整性與磁碟空間，不覆蓋現有專案。
-  - **異常中斷完整性檢查與修復（`073 FR-033`）**：開啟專案時偵測斷電/強殺殘留損壞並提供安全修復流程。
-  - **唯讀封存 / 取消封存（`073 US6, FR-031–032`）**：已關閉專案可標記封存，封存後底層強制拒絕一切寫入、設定變更與自動清理（非僅隱藏按鈕）。
-- [ ] **T2.4 交付與 Scope 演進（對齊 `Spec 077`）**：
-  - 完成 `077 Phase 3/4`（Bundle v5 + TS/Python 雙驗證器向量一致）與 `T055`（舊手動遮蔽遷入新機制）。
-  - 完成 `077 Phase 10`（Scope 版本歷史：還原事件發生當下的授權狀態，並在交付 manifest 標明採用版本）。
+### Pillar 1：無感、完整、不卡頓的被動擷取
+- [ ] **C1.1 `#25`（P1）Shell Hook 熱路徑壓至 `<10ms`**：
+  - `preexec` / `precmd` 改為零重型依賴之純本機非阻塞 spool 寫檔；App 未開時靜態檢測 pid/socket 檔秒跳過，徹底消除每指令 173–229ms 卡頓。
+- [ ] **C1.2 `#4`（P0）來源缺口、容量與重送誠實契約**：
+  - 統一來源中斷、容量超限、漏記區間的記錄與顯示，不沉默吞掉缺口、恢復後不抹除歷史缺口。
+- [ ] **C1.3 `#38` HTTP 預設背景雜訊過濾**：
+  - 強化「隱藏非工作流量」預設規則（過濾常見瀏覽器 telemetry / OCSP / 更新檢查背景雜訊）。
+- [ ] **C1.4 跨平台缺陷程式面修補（`#36`, `#39`, `#97`, `#101`, `#102`）**：
+  - 修補可跨平台單測的程式邏輯（如 Windows DNS 失敗不誤報洗版 `#39`、WSL 狀態與說明 `#101`/`#97`），原生實測項登錄至 `#163` / `#111`。
+- [ ] **C1.5 重新加回選配「定期截圖」（2026-12-25 擁有者新裁定，修訂 2026-11-12 Ruling 7）**：
+  - 於 `CaptureControlPage`（UI v2 `設定 → 3. 擷取與終端機`）提供**預設關閉**之定期截圖（支援 `intervalSec` 與 `diffThreshold` 畫面差異門檻，嚴守 Pause 與 `retention.screenshots` 上限）。
+  - 定期截圖明確標記為 `trigger: 'periodic'`，**預設絕不納入標準匯出（Markdown / Bundle / HAR）**，僅供本機回顧或由操作員明確釘選／逐項勾選才納入交付。
+
+### Pillar 2：90 秒開箱即用（零設置稅）
+- [ ] **C2.1 輕量被動環境偵測（收斂 `#177` 核心部分）**：
+  - 啟動或開啟擷取設定時，純唯讀偵測 Shell、`tmux`、Port `8080`（Burp/Caido）、Claude Code / Codex 目錄，直接把既有 `#175`/`#176` 的一鍵接入、Diff 預覽與 `Host Changes` 串順；**不新增多頁精靈、不建插件市集**。
+- [ ] **C2.2 截取項目 3 層簡化呈現**：
+  - 在既有擷取設定中收斂 17 個底層 Lane 為「核心必開 / 情境按需 / 進階高雜訊」三層，降低認知負擔。
+
+### Pillar 3：隔天寫報告與匯入檢視（5 秒出證據）
+- [ ] **C3.1 `#19`（P0）& `#23` 重查詢與匯出 Worker 化**：
+  - 將大型專案索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入 `worker_threads` 唯讀 SQLite 連線，前端高頻事件流採 250–500ms 微批次合併渲染，確保 20 萬筆事件不卡主執行緒。
+- [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
+  - 在 `ProjectPicker` 新增「**匯入紀錄包檢視（唯讀）**」，選取他人匯出的 Bundle v5 自動驗證雜湊鏈與簽章，並以唯讀模式直接用 `Feed` / `Targets` / `Timeline` 查閱，不污染本機進行中專案。
+  - **單檔 `.redlog` 匯出**（排在匯入檢視的第一張 PR〔#315〕之後）：把 Bundle v5 原樣打包成一個標準壓縮檔。它與 `ProjectPicker` 的「匯入紀錄包檢視（唯讀＋自動驗鏈）」配對。既有的資料夾 Bundle v5 匯出保留。沒有第二種 schema；TS 與 Python verifier 仍是僅有的兩個 verifier。容器格式（zip 或 tar.gz）留給實作的 PR 決定；Windows 使用者多半直接開 zip，所以 zip 極可能是預設。限制：
+    1. 匯入時解壓到暫存區，套用 #315 的複製規則：不收連結；不收絕對路徑與 `..`；正規化檔名；大小以實際解出的位元組計；有解壓炸彈上限；有檔案數上限。
+    2. 壓縮檔內的 seal 與 manifest 與資料夾匯出逐位元組相同。解開後得到的資料夾，verifier 照原樣驗證通過。
+    3. Python verifier 直接接受 `.redlog`，或文件給出一行解壓指令。由實作的 PR 擇一，並維持 TS 與 Python 對等。
+    4. 壓縮檔不加 bundle 以外的中繼資料，例如時間戳或操作員的本機路徑。容器格式必填的時間欄位寫固定值。
+  - `.redlog` 驗收：
+    - 同一份專案的資料夾匯出與 `.redlog` 匯出，解開後逐檔位元組相同。
+    - 兩個 verifier 對解開的資料夾與對資料夾匯出給出相同結果。
+    - 壓縮檔內每個項目的時間欄位都是同一個固定值，項目名稱只是 bundle 內的相對路徑，沒有 bundle 以外的檔案或欄位。
+    - 含符號連結、硬連結、絕對路徑、`..`、超過檔案數上限或解壓後超過大小上限的壓縮檔，匯入時被拒絕，暫存區被刪除，並顯示被拒的原因。
+    - 匯入一份 `.redlog` 與匯入解開的資料夾，得到相同的唯讀檢視與驗證結果。
+  - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
+- [ ] **C3.3 寫報告加速（零設定膨脹）**：
+  - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。
+  - 證據釘選籃（Pinned Basket）：任意視圖可釘選關鍵證據並按時序一次複製為 Markdown 敘事；補齊跨視圖返回（`⌘[`/`⌘]`）與全視圖一致鍵盤導覽（`j`/`k`/`Enter`/`c`/`m`/`/`/`Esc`）。
+- [ ] **C3.4 UI v2 打破舊框架改版（見 `docs/records/2026-12-25/UI-V2-REDESIGN-SPEC.md`）**：
+  - 拿掉舊 9 頁側邊欄，收斂為 **1 條頂部狀態列 ＋ 3 個主視圖（`Feed` / `Targets` / `Timeline`）＋ 1 個通用右側 Inspector（預設收起）**，圍繞 **指令 / 瀏覽器 / AI** 三大核心篩選晶片與高密度 1–2 行卡片（爆量自動折疊、背景雜訊預設靜音）。
+  - 按規格分 4 張 PR 漸進重組現有元件，並同步更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與對應 E2E 測試契約。
+
+### Pillar 4：專案 Harness、文件統一與三平台發版門檻
+- [ ] **C4.1 專案 Harness 強化**：
+  - **`Skills + redlog-cli`（0 常駐 Token）**：擴充 `cli/redlog-cli.js` 唯讀查詢子指令（`query`/`target`/`http`/`loot`）並更新 `docs/skills/redlog-pentest.md`。
+  - **輕量 `docs/postmortems/` 事故索引**：收錄高痛點回歸根因（TDZ、本機 API 跨站/DNS Rebinding、Hook 延遲、大訊息 OOM、Pause/Compaction 邊界），並於 `CLAUDE.md` / `AGENTS.md` 註明改動對應模組前先查閱＋寫入「不新增頂層頁面／不偏離核心」守則。
+  - **本機 API 安全複檢**：確認 `src/core/api-server.ts` 嚴格拒絕瀏覽器跨站 `Origin` 與非 localhost `Host` header（防目標惡意網頁探測本機 API）並補單元測試。
+  - **測試分軌（`test:unit` vs `test:native`）**：區分純離線邏輯單測（秒跑、無 loopback socket/PTY）與原生環境測試。
+- [ ] **C4.2 工程／專案／設計文件與 GitHub Wiki 統一清理**：
+  - 更新 `docs/CURRENT-STATUS.md`、`docs/WORK-PLAN.md`、`docs/ARCHITECTURE.md`、`docs/UIUX-STANDARD.md`、`DESIGN.md`（確保 `test/design-md.test.ts` 綠燈）、`README.md`、`docs/USER-GUIDE.md`、`docs/plugin-development.md`、`docs/records/README.md`。
+  - 以 `git mv` 將過時設計檔（`docs/design/UIUX-STITCH-DESIGN.md`、`docs/design/UIUX-FORENSIC-EDITORIAL.md`）歸檔至 `docs/archive/`（加 `superseded-by` 並修正連結）；清掉 `DESIGN-PRINCIPLES.md` 已被取代的 §1 與過時快照。
+  - 同步整理 GitHub Wiki（`REDLOG.wiki.git`，目前停在 2026-12-09 共 17 頁），以 `docs/` 為唯一真實來源，並在 `docs/RELEASE_CHECKLIST.md` 加上 Wiki 同步檢查點。
+- [ ] **C4.3 三平台安裝包真機煙霧驗收**：
+  - 整理 `#1`、`#12`、`#22`、`#28`、`#111`、`#163`、`#265` 清單，切出 `v0.20.0-rc.4` 供 macOS / Windows 11 / Kali Linux 實機走查。
 
 ---
 
-## Tier 3：Phase 2 平台化、滲透工具整合與插件生態
+## 三、明確砍除與暫緩項目（防膨脹紅線）
 
-- [ ] **T3.1 `#179` Phase 2 核心結構重構**：
-  - 引入 **`ProjectSession` DI 容器**（原子切換 + `dispose()`），逐步清空 `scripts/module-state-allowlist.json`。
-  - 建立統一 **`CaptureAdapter` + `CaptureSupervisor`** 介面與狀態機（`detect` / `setupPlan` / `start` / `pause` / `verify` / `health` / `stop`）。
-  - 收斂 `src/core/` 154 檔為 **6 個 Bounded Contexts**（`capture/`、`storage/`、`content/`、`delivery/`、`plugins/`、`policy/`），將散落的 `export-*`/`bundle-*` 統一收進 `delivery/`。
-- [ ] **T3.2 `#176` 滲透工程師工具與作戰環境整合**：
-  - `$TMUX_PANE` 歸屬與可選 `tmux` status-right 錄製提示。
-  - `ssh -R 6660` 跳板機與 Exegol / Docker 容器轉送範本與連線健康檢查。
-  - Burp / Caido Upstream Proxy → RedLog 串接拓撲與一鍵檢測。
-  - AD / NTLM / Kerberos / BloodHound 戰利品與遮蔽規則；Nmap XML / ffuf JSON / nuclei JSONL **純事實摘要**；Active Tunnel（`chisel`/`ligolo`/`sshuttle`/`ssh -D`）存活區間標記。
-  - **本機唯讀 MCP Server（預設關閉 Opt-in）**：限縮 3–4 個精簡 schema（~300–400 tokens：`query_events`、`get_target_summary`、`get_http_flow`、`list_loot_redacted`），強制摘要優先、分頁與截斷 `content_ref`。
-- [ ] **T3.3 `#177` & `#17` 宣告式插件生態、智慧引導與安全更新**：
-  - **滲透插件 4 分層**：Core Packs（`pentest-tools-pack`）、Domain Packs（`ad-loot-pack`、`scan-artifact-parsers`）、Bridge & Relay（`burp-caido-bridge`、`remote-container-relay`）、Privileged Tailers（`claude-code`、`codex`、`c2-tailers`）。
-  - **AI Agent 3 類插件模式**：通用 Hook/MCP 橋接插件（🟡）、**本機 OTLP/HTTP Receiver 插件（`ai-otel-bridge`，`/v1/traces`，接 Claude Code 原生 OTel 與其他 OTel Agent，預設關閉不佔額外設定頁）**、宣告式 JSONL Transcript Profile 插件（🟢 純 JSON 無 JS）、官方獨立更新 Adapter 插件（🔴）。
-  - **三階段智慧引導 + 按需微教學**：環境雷達唯讀自動偵測 → Diff 預覽安全自動設置（登記 `Host Changes`）→ 3 步真實事件綠燈互動教學 Checklist + 情境式按需微教學（首次 `tmux` / `ssh` / `8080` 衝突）。
-  - **截取項目 3 層設定矩陣**：在 UI 收斂 17 個 Lane 為 Tier 1 核心必開 / Tier 2 情境按需 / Tier 3 進階高雜訊。
-  - **官方插件安全更新（Trust Diff Gate）**：SHA-256 + `redlogApi` 校驗、離線安靜跳過、一鍵 Rollback；涉及 `terminalProfiles`/`capture`/`tailers` 變更必須顯示權限 Diff 並重新要求 Trust 確認。
-- [ ] **T3.4 零膨脹交付增強（不新增頂層頁面與設定頁，直接掛在既有匯出與 `TranscriptView` 入口）**：
-  - **一鍵 De-confliction 藍隊對帳匯出**：在既有 ExportMenu / FilterBar 支援依「目標 IP/網域 + 時間區間」輸出乾淨去敏對帳表（UTC 時間、來源 IP、操作員、指令/工具、URL；支援 CSV / Ghostwriter Activity Log JSON）。
-  - **AI Session 乾淨匯出**：在 `TranscriptView` 支援一鍵將單一 AI Session 匯出為乾淨 Markdown 或獨立可讀 HTML（沿用目前閱讀模式：標準對話不含 Thinking / 只看指令與輸出）。這是 AI 原始側錄離開本機，必須走 T2.1 的遮蔽預覽 + 明確核准流程（2026-12-25 裁定），不另開捷徑。
-- [ ] **T3.5 前端唯讀滲透體驗與互動拋光（零設定負擔、不新增頂層導覽列）**：
-  - **反白文字即時解碼氣泡**：在 `HttpDetail` 與 `EventContentReader` 反白 `Base64` / `URL-encoded` / `JWT` / `Hex` 時顯示輕量唯讀解碼預覽（絕不修改原始證據）。
-  - **兩筆 HTTP Flow 並排 Diff**：在 `HttpHistoryPanel` 選取兩筆請求（如 User A vs User B 驗 IDOR）並排檢視 Request/Response 差異，支援複製為 Markdown 片段。
-  - **輕量階段標籤（選填）**：手動打 Marker 或標記證據時提供極簡可選標籤（`Recon` / `Initial` / `PrivEsc` / `Lateral` / `Cleanup`），不做 AI 猜測。
-  - **跨視圖導覽歷史（`⌘[` / `⌘]`）**：在 `TranscriptView`、`Timeline`、`HttpHistoryPanel`、`TargetView` 間跳轉支援返回／前進焦點堆疊。
-  - **證據釘選籃（Pinned Basket）+ 全視圖鍵盤一致化 + 統一虛擬化**：任意視圖可釘選關鍵證據並一鍵按時序複製 Markdown 敘事；統一 `j`/`k`/`Enter`/`c`/`m`/`/`/`Esc` 鍵盤導覽；確保 `Timeline`/`TranscriptView`/`HttpHistoryPanel` 全面虛擬化與 250–500ms 高速事件微批次刷新，並強化漸進揭露空狀態。
+### ✂️ 明確砍除（不實作，避免偏離黑盒子記錄器核心）
+- ~~反白文字即時解碼氣泡（CyberChef 功能）~~ → 屬 Burp / Caido / 瀏覽器工作，非記錄器職責。
+- ~~兩筆 HTTP Flow 並排 Diff（Burp Comparer 功能）~~ → 同上。
+- ~~AI Scope 主動硬攔截（`PreToolUse` 阻擋指令）~~ → RedLog 是被動記錄器，不介入 Agent 執行決策。
+- ~~完整插件更新器 / Registry / Trust Diff Rollback 系統~~ → 對 P1 獨立滲透工程師過重；內建精簡規則包 + 本機宣告式 JSON 即可。
+- ~~獨立 Kill-Chain 階段標籤系統~~ → 沿用既有 Marker 文字與註記，不再造新分類。
+- ~~藍隊 De-confliction 對帳表 / Ghostwriter JSON 專頁~~ → 專注單純紀錄、檢視與標準交付，不做藍隊平台整合。
+- ~~授權測試時間窗（RoE Time Window）~~ → 屬專案管理／合規控管，超出被動記錄器核心。
+- ~~截圖後強制微標註彈窗~~ → 破壞「無感被動、不打斷操作」原則，截圖維持靜默記錄。
 
----
-
-## Tier 4：Phase 3 長期架構演進（`#179` Phase 3，保持向後相容遷移）
-
-- [ ] **T4.1 單一事件表 + 獨立雜湊帳本 + FTS5 投影**：
-  - 將 `events` + `events_logged` 合併為單一 `events(tier)` + `chain_ledger`，加入 SQLite FTS5、增量衍生投影表與 `PRAGMA user_version` 順序 Migration Runner（含舊專案無痛遷移與回滾保護）。
-- [ ] **T4.2 獨立 Headless Daemon（`redlogd`）**：
-  - 將擷取、SQLite 與 Local API 抽離 Electron Main 成為獨立 `redlogd`，Electron GUI / CLI / MCP 透過統一 Typed RPC 連線，實現 GUI 重開不掉資料並原生支援無頭 Kali / VPS / Exegol。
-
----
-
-## 跨平台原生驗收清單（無法在 macOS 上完成者）
-
-- 集中追蹤於 **`#1`、`#12`、`#22`、`#28`、`#111`、`#163`、`#196`**。
-- 每個 Tier 合併完成後，需將所有涉及 Windows 11、WSL、PowerShell、Linux（X11 & Wayland）安裝包與原生權限的驗證項目同步更新到 `#163`，供發版前實機驗收。
+### ⏸️ 暫緩至 v1.0+（等 v0.20 真實滲透專案回饋後再評估）
+- `#179` Phase 2/3 大重構（`ProjectSession` DI 全面改寫、`src/core/` 154 檔大規模搬目錄、單一 `events` 表遷移、`redlogd` Headless Daemon）。
+- 本機 OTLP/HTTP Receiver（`/v1/traces`）與常駐唯讀 MCP Server（目前以 `redlog-cli` + `docs/skills/redlog-pentest.md` 零 Token 取代）。
+- 多操作員 Bundle 合併（`#133`）、RFC 3161 外部時間戳錨定。

@@ -883,6 +883,7 @@ const ROUTES: Record<string, Label> = {
   'GET /api/events/search': 'deliver',
   'GET /api/export/har': 'deliver',
   'GET /api/http-body/:sha': 'deliver',
+  'GET /api/http/flows': 'deliver',
   'POST /api/terminal/replay': 'deliver',
   'POST /api/export/bundle': 'deliver',
 
@@ -1123,11 +1124,17 @@ const CLI_LABELS: Record<string, Label> = {
   events: 'deliver',
   replay: 'deliver',
   export: 'deliver',
+  query: 'deliver',
+  target: 'deliver',
+  http: 'deliver',
+  body: 'deliver',
+  // `loot` and `loot list` read recorded loot; `loot scan <text>` is a write,
+  // tabled in CLI_ALSO_CAPTURES below.
+  loot: 'deliver',
 
   // ── capture: a write entry ──────────────────────────────────────────────
   log: 'capture',
   mark: 'capture',
-  loot: 'capture',
   screenshot: 'capture',
 
   // ── no-event-content ────────────────────────────────────────────────────
@@ -1138,6 +1145,12 @@ const CLI_LABELS: Record<string, Label> = {
   whoami: 'no-event-content:the caller\'s own operator record and engagement id',
   operators: 'no-event-content:the operator table, not event rows',
   chain: 'no-event-content:chain length, anchors, verification verdicts and the .ots receipt'
+}
+
+/** Subcommands labelled `deliver` that also have a write path, with the form
+ *  that writes. A deliver label alone would hide the write from this table. */
+const CLI_ALSO_CAPTURES: Record<string, string> = {
+  loot: '`loot scan <text>` posts the text to POST /api/loot/scan, which records what it finds as loot rows'
 }
 
 describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand is listed and labelled', () => {
@@ -1184,6 +1197,15 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand
       }
       if (label !== 'deliver' && deliverCalls.length > 0) {
         problems.push(`${sub.name}: labelled ${label} but calls a deliver route: ${deliverCalls.join(', ')}`)
+      }
+      // A deliver subcommand that also writes says which form writes, and a
+      // tabled one still does.
+      const captureCalls = keys.filter((k) => ROUTES[k] === 'capture')
+      if (label === 'deliver' && captureCalls.length > 0 && !CLI_ALSO_CAPTURES[sub.name]) {
+        problems.push(`${sub.name}: labelled deliver but also calls a capture route (${captureCalls.join(', ')}): add it to CLI_ALSO_CAPTURES with the form that writes`)
+      }
+      if (CLI_ALSO_CAPTURES[sub.name] !== undefined && (label !== 'deliver' || captureCalls.length === 0)) {
+        problems.push(`${sub.name}: stale entry in CLI_ALSO_CAPTURES — it is not a deliver subcommand that calls a capture route`)
       }
     }
     expect(problems, problems.join('\n')).toEqual([])

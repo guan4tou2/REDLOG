@@ -122,7 +122,7 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
       // manifest already claims.
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
       for (let suffix = 1; ; suffix++) {
-        const file = path.join(outDir, `redlog-${timestamp}${suffix === 1 ? '' : '-' + suffix}.${input.format}`)
+        const file = path.join(outDir, `redlog-${timestamp}${suffix === 1 ? '' : '-' + suffix}.${input.format === 'markdown' ? 'md' : input.format}`)
         if (fs.existsSync(file + '.manifest.json')) continue
         try { fs.linkSync(artifact, file) }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue; throw error }

@@ -290,6 +290,24 @@ in for the original Windows workload tracked in
 [#19](https://github.com/guan4tou2/REDLOG/issues/19) (#660 in the repository before 2026-12-09). The smaller, always-on
 guard against a main-thread scan is `test/export-main-thread-stall.test.ts`.
 
+### Shell hook cost per command
+
+`scripts/measure-hook-hot-path.mjs` (#25) times what the bash and zsh hooks add
+to one command, on a real pseudo-terminal: from the line written to the next
+prompt drawn, against a bare shell driven the same way. It runs each shell in
+six states (recording, a native-class command, no project open, RedLog down
+with and without a project identity, `redlog stop`) and prints p50 and p95.
+A second pass wraps every hook function and every program the hook starts in
+a timing shell function and prints where the time goes; bash 3.2 has no
+`EPOCHREALTIME`, so it gets call counts only. It is a measurement, not a gate.
+
+```sh
+node scripts/measure-hook-hot-path.mjs --n 200 --shells zsh,bash=/bin/bash,bash=/path/to/bash5 --json /tmp/hook.json
+```
+
+`--hooks <dir>` measures another copy of `hooks/`, such as the one before a
+change. A PTY cannot be opened inside an agent sandbox; run it outside one.
+
 ## Races a test cannot reproduce
 
 Some loss only happens under load: #333 (a number from the repository before

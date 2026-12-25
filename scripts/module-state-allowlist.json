@@ -902,6 +902,10 @@
       "class": "project-legacy",
       "reason": "Plugin terminal profiles, rebuilt when plugins load for a project."
     },
+    "src/core/transcript-reading.ts#SESSION_MARKDOWN_MODES": {
+      "class": "constant",
+      "reason": "The three transcript readings a Markdown export may name; filled at declaration, never mutated."
+    },
     "src/core/unsaved-gap.ts#GAP_LINE": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
@@ -1190,9 +1194,9 @@
       "class": "project-legacy",
       "reason": "Watcher of the open project."
     },
-    "src/main/services/file-watcher.ts#generation": {
+    "src/main/services/file-watcher.ts#state": {
       "class": "project-legacy",
-      "reason": "Start generation of the watcher."
+      "reason": "Start generation of the watcher, and its open down episode and retry (#4)."
     },
     "src/main/services/managed-http-proxy.ts#managedHttpProxy": {
       "class": "app",
@@ -1498,6 +1502,30 @@
       "class": "constant",
       "reason": "The receiver keys a signing-key change row may carry (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/delivery/judging-row.ts#GAP_KEYS": {
+      "class": "constant",
+      "reason": "The two fields a content-free capture gap adds to the judging row (#4), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/gap-contract.ts#GAP_SUBTYPES": {
+      "class": "constant",
+      "reason": "The capture gap kinds the gap contract covers (#4), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/gap-contract.ts#GAP_SOURCES": {
+      "class": "constant",
+      "reason": "The closed list of capture gap sources (#4), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/gap-contract.ts#GAP_REASONS": {
+      "class": "constant",
+      "reason": "The closed list of capture gap reasons (#4), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/gap-contract.ts#COUNT_KEYS": {
+      "class": "constant",
+      "reason": "The count fields a capture gap may carry (#4), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/gap-contract.ts#KEYS": {
+      "class": "constant",
+      "reason": "Every field a content-free capture gap may carry (#4), filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/resumable-sha256.ts#K": {
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
@@ -1505,6 +1533,10 @@
     "src/core/resumable-sha256.ts#INIT": {
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
+    },
+    "src/core/api-server.ts#HTTP_FLOW_KINDS": {
+      "class": "constant",
+      "reason": "The two HTTP exchange kinds GET /api/http/flows answers with, filled at declaration; nothing mutates it afterwards."
     }
   }
 }
