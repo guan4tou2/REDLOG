@@ -466,6 +466,14 @@ export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
   return loadConfig(projectDir)
 }
 
+/** Whose project a folder is and who writes in it, read the way an open reads
+ *  them (Spec 073 FR-039: a restore refuses an engagement already on this
+ *  machine, and checks the operator's signing key). Throws like loadConfig. */
+export function readProjectIdentity(projectDir: string): { engagementId: string; operatorId: string } {
+  const config = loadConfig(projectDir)
+  return { engagementId: config.engagement.id, operatorId: config.operator.id }
+}
+
 /** Writes the file and returns its revision (see `readConfigRevision`). */
 export function saveConfig(projectDir: string, config: RedLogConfig): string {
   // Spec 073 FR-032: an archived project's settings are not written, by the

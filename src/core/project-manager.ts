@@ -200,6 +200,25 @@ export function archiveProject(id: string, activeId: string | null | undefined, 
   return withArchiveState(project)
 }
 
+/** Spec 073 FR-039: list a project a restore has just placed in its folder.
+ *  Null when the folder is not there. */
+export function adoptRestoredProject(project: { id: string; name: string; createdAt: number }): ProjectMeta | null {
+  const meta: ProjectMeta = { id: project.id, name: cleanProjectName(project.name) ?? project.id, createdAt: project.createdAt, lastOpened: Date.now(), path: path.join(PROJECTS_DIR, project.id) }
+  if (!projectFolderExists(meta.path)) return null
+  // The restore refused a folder that was already there, so an entry with this
+  // id can only be one whose folder had gone. An empty index with this one
+  // folder on disk is the restore itself, not a lost index; any other folder
+  // the index does not list still is.
+  const bytes = readIndexBytes()
+  const index = bytes === null ? { recent: [] } : parseIndex(bytes)
+  if (index.recent.length === 0 && projectFolders().some((name) => name !== project.id)) {
+    throw new Error('Project index does not list the projects on disk')
+  }
+  index.recent = [meta, ...index.recent.filter((p) => p.id !== project.id)]
+  saveIndex(index)
+  return withArchiveState(meta)
+}
+
 /** Undo `archiveProject`; the next open is an ordinary one. */
 export function unarchiveProject(id: string, activeId: string | null | undefined, appVersion: string): ProjectMeta | null {
   if (activeId != null && id === activeId) return null

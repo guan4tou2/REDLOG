@@ -1,13 +1,16 @@
-import type { IpcMain } from 'electron'
+import { dialog, type BrowserWindow, type IpcMain } from 'electron'
 import type { ProjectRuntime } from '../../core/project-runtime'
 import type { ConfigStore } from '../config-store'
-import { loadConfig, mergeInitialConfig, type RedLogConfig } from '../../core/config'
+import { loadConfig, mergeInitialConfig, readProjectIdentity, type RedLogConfig } from '../../core/config'
+import { backupProject, restoreBackup, type BackupResult, type RestoreResult } from '../../core/project-backup'
+import { readOperatorPublicKey } from '../../core/signing'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
-  archiveProject, unarchiveProject,
+  archiveProject, unarchiveProject, adoptRestoredProject,
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, type ProjectMeta
 } from '../../core/project-manager'
 import { availableProjectBytes } from '../project-storage'
+const availableBytes = availableProjectBytes
 import { dbReadOnly } from '../../core/db/index'
 
 const appVersion = (): string => typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
@@ -19,11 +22,26 @@ export interface ProjectIpcDeps {
   configStore: Pick<ConfigStore, 'commit'>
   startProject: (project: ProjectMeta) => void
   stopProject: () => void
+  getMainWindow: () => BrowserWindow | null
+}
+
+async function pickFolder(win: BrowserWindow | null, create: boolean): Promise<string | null> {
+  const options = { properties: create ? ['openDirectory' as const, 'createDirectory' as const] : ['openDirectory' as const] }
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+}
+
+/** The engagement each listed project records; a config that cannot be read
+ *  counts as its project id, which is what an open would use for one without. */
+function engagementInUse(engagementId: string): boolean {
+  return listProjectEntries().some((p) => {
+    try { return readProjectIdentity(p.path).engagementId === engagementId } catch { return p.id === engagementId }
+  })
 }
 
 // #179: moved out of src/main/index.ts unchanged.
 export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void {
-  const { runtime, configStore, startProject, stopProject } = deps
+  const { runtime, configStore, startProject, stopProject, getMainWindow } = deps
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
   ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
@@ -60,6 +78,29 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
   // which is on screen only while none is. Null is the refusal.
   ipcMain.handle('project:archive', (_e, id: string) => runtime.current() ? null : archiveProject(id, runtime.project()?.id, appVersion()))
   ipcMain.handle('project:unarchive', (_e, id: string) => runtime.current() ? null : unarchiveProject(id, runtime.project()?.id, appVersion()))
+  // Spec 073 FR-038, FR-039 (owner, 2026-12-25). A backup only of a project
+  // that is not open; a restore only into a new folder. Both pick their folder
+  // here, so the renderer never names a path.
+  ipcMain.handle('project:backup', async (_e, id: string): Promise<BackupResult | { ok: false; reason: 'open' | 'unknown' | 'cancelled' }> => {
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    const project = listProjectEntries().find((p) => p.id === id)
+    if (!project) return { ok: false, reason: 'unknown' }
+    const dest = await pickFolder(getMainWindow(), true)
+    if (!dest) return { ok: false, reason: 'cancelled' }
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    return backupProject(project.path, project, dest, { appVersion: appVersion(), availableBytes })
+  })
+  ipcMain.handle('project:restore', async (): Promise<RestoreResult | { ok: false; reason: 'cancelled' }> => {
+    const from = await pickFolder(getMainWindow(), false)
+    if (!from) return { ok: false, reason: 'cancelled' }
+    const restored = await restoreBackup(from, {
+      projectsRoot: projectsRoot(), engagementInUse, readIdentity: readProjectIdentity,
+      localPublicKey: readOperatorPublicKey, availableBytes
+    })
+    if (!restored.ok) return restored
+    const listed = adoptRestoredProject(restored.project)
+    return listed ? restored : { ok: false, reason: 'failed', detail: 'the restored folder could not be listed' }
+  })
   ipcMain.handle('project:rename', (_e, id: string, name: string) => {
     const updated = renameProject(id, name)
     // Keep the open project's name in sync if it is the one renamed — the

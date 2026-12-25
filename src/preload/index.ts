@@ -70,6 +70,8 @@ const api: RedLogAPI = {
     rename: (id: string, name: string) => ipcRenderer.invoke('project:rename', id, name),
     archive: (id: string) => ipcRenderer.invoke('project:archive', id),
     unarchive: (id: string) => ipcRenderer.invoke('project:unarchive', id),
+    backup: (id: string) => ipcRenderer.invoke('project:backup', id),
+    restore: () => ipcRenderer.invoke('project:restore'),
     active: () => ipcRenderer.invoke('project:active'),
     close: () => ipcRenderer.invoke('project:close')
   },
