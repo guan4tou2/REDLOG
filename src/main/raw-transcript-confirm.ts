@@ -19,6 +19,7 @@ interface ConfirmText {
   replaced: string
   cancel: string
   include: string
+  unnamed: string
 }
 
 const EN: ConfirmText = {
@@ -27,7 +28,8 @@ const EN: ConfirmText = {
   line: '{{agent}} {{session}}: {{lines}} line(s), {{changed}} changed by masking, {{bytes}} bytes',
   replaced: 'masking replaced {{list}}',
   cancel: 'Cancel',
-  include: 'Include {{count}}'
+  include: 'Include {{count}}',
+  unnamed: 'unnamed'
 }
 
 const ZH_TW: ConfirmText = {
@@ -36,7 +38,8 @@ const ZH_TW: ConfirmText = {
   line: '{{agent}} {{session}}：{{lines}} 行，遮蔽改了 {{changed}} 行，{{bytes}} 位元組',
   replaced: '遮蔽替代了 {{list}}',
   cancel: '取消',
-  include: '放入 {{count}} 個'
+  include: '放入 {{count}} 個',
+  unnamed: '未具名'
 }
 
 export function confirmLocale(raw: unknown): ConfirmLocale {
@@ -45,6 +48,13 @@ export function confirmLocale(raw: unknown): ConfirmLocale {
 
 const fill = (s: string, vars: Record<string, string | number>): string =>
   s.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => String(vars[k] ?? ''))
+
+/** A session id, agent kind or rule name as the dialog may print it. They
+ *  come from snapshot rows, which accept any short string; one with a
+ *  newline could write a line of its own into the dialog. So only a strict
+ *  charset is printed (a UUID fits), else the placeholder. */
+const NAME = /^[A-Za-z0-9._:-]{1,64}$/
+const shown = (v: unknown, placeholder: string): string => (typeof v === 'string' && NAME.test(v) ? v : placeholder)
 
 export interface ConfirmFile {
   file: RawTranscriptFile
@@ -60,9 +70,9 @@ export function rawTranscriptConfirmDialog(files: readonly ConfirmFile[], locale
 } {
   const text = locale === 'zh-TW' ? ZH_TW : EN
   const detail = files.map(({ file, lines, changedLines }) => {
-    const rules = Object.entries(file.replacements).sort(([a], [b]) => compareCodeUnits(a, b)).map(([rule, n]) => `${rule} ${n}`)
+    const rules = Object.entries(file.replacements).sort(([a], [b]) => compareCodeUnits(a, b)).map(([rule, n]) => `${shown(rule, '?')} ${n}`)
     const line = fill(text.line, {
-      agent: file.agentKind ?? '?', session: file.sessionId ?? file.path,
+      agent: shown(file.agentKind, text.unnamed), session: shown(file.sessionId, text.unnamed),
       lines, changed: changedLines, bytes: String(file.bytes)
     })
     return rules.length > 0 ? `${line}\n  ${fill(text.replaced, { list: rules.join(', ') })}` : line
