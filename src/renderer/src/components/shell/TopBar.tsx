@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { PenLine, Search, Settings as SettingsIcon } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
@@ -175,7 +176,10 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
   useLayoutEffect(() => { check.current() })
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => check.current())
+    // flushSync: a resize observation lands after layout and before paint;
+    // committing the step there (and each further step from the layout
+    // effect) means no overflowing frame is painted or measured.
+    const observer = new ResizeObserver(() => { flushSync(() => check.current()) })
     if (bar.current) observer.observe(bar.current)
     if (right.current) observer.observe(right.current)
     return () => observer.disconnect()

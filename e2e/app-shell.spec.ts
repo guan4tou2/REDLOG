@@ -316,6 +316,8 @@ test.describe.serial('view-reachability', () => {
     await resizeMainWindow(app, 800, 720)
     try {
       await expect(page.getByTestId('dashboard-shortcuts')).toBeVisible()
+      // The top row has given way for the new width before any ring is read.
+      await expect.poll(() => page.getByTestId('titlebar').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       const steps = await measureFocus(page, info)
       expect(steps.some(step => step.name === 'recording-status')).toBe(true)
       expect(steps.some(step => step.name === 'settings')).toBe(true)
