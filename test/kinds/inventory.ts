@@ -376,6 +376,7 @@ export const ANNOTATED: Annotation[] = [
     agent_transcript_pruned: "'agent_transcript_pruned',\n", http_body_pruned: "'http_body_pruned',\n" } },
   { site: 'src/core/bundle-export.ts', agentType: 'system', subtypes: { export_sealed: 'subtype: SEAL_SUBTYPE', redacted: 'subtype: REDACTION_SUBTYPE' } },
   { site: 'src/core/export-file-seal.ts', agentType: 'system', subtypes: { export_sealed: 'subtype: SEAL_SUBTYPE' } },
+  { site: 'src/core/delivery/raw-transcripts.ts', agentType: 'system', subtypes: { raw_transcripts_approved: 'subtype: RAW_TRANSCRIPT_APPROVAL_SUBTYPE' } },
   { site: 'src/core/signing-key-change.ts', agentType: 'system', subtypes: { signing_key_added: 'subtype: KEY_CHANGE_SUBTYPE' } },
   { site: 'src/main/index.ts', agentType: 'system', subtypes: {
     recording_paused: "'recording_paused' as const", recording_resumed: "'recording_resumed' as const" } },

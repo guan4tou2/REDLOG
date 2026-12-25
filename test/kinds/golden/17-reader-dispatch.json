@@ -644,6 +644,10 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:raw_transcripts_approved": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:recording_paused": {
    "hasContentReader": true,
    "reader": "generic"

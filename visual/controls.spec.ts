@@ -215,6 +215,11 @@ test('picker · resize and scroll close the menu without losing focus', async ({
   await trigger.press('Enter')
   await expect(menu).toBeVisible()
   const list = page.getByRole('listbox')
+  // A scroll event can arrive frames after the scroll that caused it. On
+  // macOS CI the one from moving to a row came after Enter had opened the menu
+  // (#272). An event without a change of position keeps the menu.
+  await list.evaluate(el => el.dispatchEvent(new Event('scroll')))
+  await expect(page.getByRole('menuitem').first()).toBeFocused()
   await list.evaluate(el => { el.scrollTop = 350 })
   await expect(menu).toHaveCount(0)
   await expect(trigger).toBeFocused()
@@ -222,11 +227,12 @@ test('picker · resize and scroll close the menu without losing focus', async ({
 })
 
 test('picker · returns to the open row even after recent projects reorder', async ({ page }) => {
-  for (const order of ['', '&recent']) {
+  for (const order of ['', '&recent', '&slowscope']) {
     await open(page, 'view=picker&many&scale=1.4' + order)
     const list = page.getByRole('listbox')
     const last = button(page, '春季排版 200')
     await expect(button(page, '春季排版 1')).toBeVisible()
+    await expect(page.getByTestId('project-scope-badge').first()).toBeVisible()
     await expect.poll(() => list.evaluate(el => {
       el.scrollTop = el.scrollHeight
       const row = el.querySelector('[aria-posinset="200"]')
@@ -236,12 +242,16 @@ test('picker · returns to the open row even after recent projects reorder', asy
     await button(page, 'Back').click()
     await expect(last).toBeFocused()
     await expect(last).toBeInViewport({ ratio: 1 })
-    await expect(last.locator('..')).toHaveAttribute('aria-posinset', order ? '1' : '200')
-    // Back at the end of the list, measured on the list as it is now. The
-    // test used to compare with a scrollTop read before the click; on macOS
-    // CI the two differed by 30px (#262, twice) while the row was focused and
-    // fully in view, most likely because the end moved after that read.
-    await expect.poll(() => list.evaluate((el, top) => top ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop, !!order)).toBeLessThanOrEqual(1)
+    const recent = order === '&recent'
+    await expect(last.locator('..')).toHaveAttribute('aria-posinset', recent ? '1' : '200')
+    // Back at the end of the list, or at the top once the row moved there.
+    // The scroll range keeps growing for a few frames after the return. On
+    // macOS CI, at 15 to 20 frames a second, the restore used to run before
+    // the last step and stop 29.57px short (#262, #272). Late scope badges
+    // make every row taller; `&slowscope` answers them 300ms late.
+    await expect(page.getByRole('option', { selected: true }).getByTestId('project-scope-badge')).toBeVisible()
+    await expect.poll(() => list.evaluate((el, top) => top ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop, recent)).toBeLessThanOrEqual(1)
+    await expect(last).toBeInViewport({ ratio: 1 })
     await expect(page.getByRole('searchbox')).toHaveValue('')
   }
 })
