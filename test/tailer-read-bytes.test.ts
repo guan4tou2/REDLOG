@@ -9,7 +9,7 @@ import * as path from 'path'
 // this file exists to catch. REDLOG_TAILER_BIG_MB raises the size (200 for the
 // measurement in the PR); the default keeps the suite fast.
 
-const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short', failOpen: false, failCheckpoint: false, beforeOpen: null as null | (() => void) }))
+const reads = vi.hoisted(() => ({ byPath: new Map<string, number>(), fdPath: new Map<number, string>(), failHead: false as boolean | 'short', failOpen: false, failCheckpoint: false, failBody: false, bodyAttempts: 0, beforeOpen: null as null | (() => void) }))
 
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>()
@@ -25,6 +25,11 @@ vi.mock('fs', async (importOriginal) => {
     return fd
   }) as typeof real.openSync
   const readSync = ((fd: number, ...rest: unknown[]) => {
+    // Only the tailer's body read: into offset 0 of its buffer, from past the
+    // start, more than the one byte the pause-boundary check reads.
+    if (reads.fdPath.get(fd)?.endsWith('.jsonl') && rest[1] === 0 && Number(rest[3]) > 0 && Number(rest[2]) > 1) {
+      if (reads.failBody) { reads.bodyAttempts++; throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }) }
+    }
     // Only the tailer's head probe: at most 4096 bytes, from byte 0.
     // A head read cut short stays short: nothing more comes for the rest of it.
     if (reads.failHead === 'short' && reads.fdPath.get(fd)?.endsWith('.jsonl') && Number(rest[3]) > 0 && Number(rest[3]) < 4096) return 0
@@ -129,6 +134,8 @@ afterEach(() => {
   reads.failHead = false
   reads.failOpen = false
   reads.failCheckpoint = false
+  reads.failBody = false
+  reads.bodyAttempts = 0
   reads.beforeOpen = null
   vi.useRealTimers()
   if (eventBus.paused) eventBus.resume()
@@ -334,6 +341,29 @@ describe('when the head of the transcript cannot be read', () => {
     expect(messages()).toContain('last words')
     expect(getCaptureError('agent-claude-code')).toBeUndefined()
     expect(gaps()).toEqual([])
+  })
+
+  it('keeps trying a transcript that opens but cannot be read, with the error live, and Pause names it unreadable', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const unread = user('e0', 'written before the read failed')
+    fs.appendFileSync(source, unread)
+    reads.failBody = true
+    host.catchUpSession('claude-code', SID)
+    // Past the five backed-off retries a pass that is merely failing gets.
+    vi.advanceTimersByTime(20 * 60_000)
+    expect(reads.bodyAttempts).toBeGreaterThan(6)
+    const attempts = reads.bodyAttempts
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(reads.bodyAttempts).toBeGreaterThan(attempts)
+    expect(getCaptureError('agent-claude-code')?.message).toMatch(/EIO/)
+    eventBus.pause()
+    reads.failBody = false
+    eventBus.resume()
+    fs.appendFileSync(source, user('e1', 'after resume'))
+    host.catchUpSession('claude-code', SID)
+    expect(messages()).toContain('after resume')
+    expect(gaps().find((g) => g.reason === 'source-unreadable')).toMatchObject({ agent: 'claude-code', skipped_bytes: Buffer.byteLength(unread) })
+    expect(getCaptureError('agent-claude-code')).toBeUndefined()
   })
 
   it('names the unreadable source, not Pause, for turns dropped by a Pause in between', () => {

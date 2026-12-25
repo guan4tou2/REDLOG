@@ -1041,9 +1041,10 @@ function appendAndCommit(s: SessionState, bytes: Buffer, offset: number): void {
 function readSource(s: SessionState): { sourceSize: number; limit: number; bytes: Buffer } | null {
   let fd: number
   try { fd = fs.openSync(s.sourcePath, 'r') } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') s.unreadablePasses++
+    if (isUnreadable(e)) s.unreadablePasses++
     throw e
   }
+  const counted = s.unreadablePasses
   try {
     const st = sourceStat(fd)
     const sourceSize = st.size
@@ -1091,7 +1092,19 @@ function readSource(s: SessionState): { sourceSize: number; limit: number; bytes
     const limit = Math.min(sourceSize - s.sourceOffset, 10 * 1024 * 1024)
     const buf = Buffer.alloc(limit)
     return { sourceSize, limit, bytes: buf.subarray(0, fs.readSync(fd, buf, 0, limit, s.sourceOffset)) }
+  } catch (e) {
+    // A file that opens and then fails its stat, head or body read is as
+    // unreadable as one that does not open: no retry limit, and the error stays.
+    if (s.unreadablePasses === counted && isUnreadable(e)) s.unreadablePasses++
+    throw e
   } finally { fs.closeSync(fd) }
+}
+
+/** A file-system error other than the file being gone. A thrown error with no
+ *  code (an event that was not saved, say) is not the source being unreadable. */
+function isUnreadable(e: unknown): boolean {
+  const code = (e as NodeJS.ErrnoException | null)?.code
+  return typeof code === 'string' && code !== 'ENOENT'
 }
 
 /** The file id changed and no head was kept to compare, so this may be another
