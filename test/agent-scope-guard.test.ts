@@ -58,6 +58,8 @@ function hook(input: string, args: string[] = ['pre'], home = FAKE_HOME): Promis
     child.stderr.on('data', (c) => { err += c })
     child.once('error', reject)
     child.once('close', (status) => resolve({ out, err, status, ms: performance.now() - started }))
+    // A hook that exits before reading its input is not a failure here.
+    child.stdin.on('error', () => undefined)
     child.stdin.end(input)
   })
 }
@@ -251,6 +253,7 @@ describeGuard('the scope guard when RedLog hangs or the script cannot run (#15)'
       child.stderr.on('data', (c) => { err += c })
       child.once('error', reject)
       child.once('close', (status) => resolve({ status, err }))
+      child.stdin.on('error', () => undefined)
       child.stdin.end(payload('Bash', { command: 'id' }))
     })
     const strict = await run(guardCommand(missing, 'strict'))

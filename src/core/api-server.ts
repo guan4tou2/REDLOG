@@ -1028,9 +1028,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const target = call && call.input ? extractTargetFromToolInput(defaultPickCommandForCache(call.tool, call.input) ?? '') : null
       const verdict = target ? alertRuntimeRef?.scopeBlocks?.(target) ?? null : null
       if (!call || !target || !verdict) { res.writeHead(204).end(); return }
+      // An absent id is `undefined`, which the stored JSON leaves out.
       ingest({ agentType: 'system', data: {
         subtype: 'agent_call_blocked', agent: 'claude-code', tool_name: call.tool, target, distance: verdict.distance,
-        ...(call.sessionId ? { session_id: call.sessionId } : {}), ...(call.toolUseId ? { tool_use_id: call.toolUseId } : {})
+        session_id: call.sessionId, tool_use_id: call.toolUseId
       }, engagementId, operatorId: actorId, targetId: target, entrance: LEGACY_API })
       json(res, 200, { hookSpecificOutput: {
         hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: guardReason(target, verdict.distance)

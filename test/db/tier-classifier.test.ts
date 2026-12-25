@@ -200,7 +200,7 @@ const CHAINED_TODAY: readonly string[] = [
   'scanner:pcap_segment', 'screenshot', 'shell:capture_resumed', 'shell:capture_stopped',
   'shell:command_boundary', 'shell:command_end', 'shell:command_output', 'shell:command_start',
   'shell:session_end', 'shell:session_output', 'shell:session_start', 'shell:wsl_test',
-  'system:active_target_changed', 'system:agent_transcript_pruned', 'system:anchor_failed',
+  'system:active_target_changed', 'system:agent_call_blocked', 'system:agent_transcript_pruned', 'system:anchor_failed',
   'system:body_evicted', 'system:browser_launched',
   'system:capture_gap', 'system:cast_evicted', 'system:cast_pruned',
   'system:chain_sample_broken', 'system:config_changed', 'system:connection_capture_started',

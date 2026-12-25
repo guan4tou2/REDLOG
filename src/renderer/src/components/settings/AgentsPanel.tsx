@@ -49,14 +49,15 @@ function CauseBridgeRow({ t }: { t: T }): JSX.Element {
       .catch((e: unknown) => { if (live) setError(String((e as Error)?.message ?? e)) })
     return () => { live = false }
   }, [])
-  const run = async (step: () => Promise<BridgeStatus>): Promise<void> => {
+  const fail = (e: unknown): void => setError(String((e as Error)?.message ?? e))
+  const change = async (on: boolean): Promise<void> => {
     setBusy(true); setError(null)
-    try { setStatus(await step()) }
-    catch (e) { setError(String((e as Error)?.message ?? e)) }
-    finally { setBusy(false) }
+    try { setStatus(await window.redlog.agents.setCauseBridge(on)) } catch (e) { fail(e) } finally { setBusy(false) }
   }
-  const change = (on: boolean): Promise<void> => run(() => window.redlog.agents.setCauseBridge(on))
-  const guard = (mode: BridgeStatus['guard']): Promise<void> => run(() => window.redlog.agents.setScopeGuard(mode))
+  const guard = async (mode: BridgeStatus['guard']): Promise<void> => {
+    setBusy(true); setError(null)
+    try { setStatus(await window.redlog.agents.setScopeGuard(mode)) } catch (e) { fail(e) } finally { setBusy(false) }
+  }
   const unsupported = status?.supported === false
   return <div data-testid="agent-cause-bridge" data-state={status?.state ?? 'loading'} className="space-y-1">
     <CheckRow inputTestId="agent-cause-bridge-toggle" checked={status?.state === 'on'}
