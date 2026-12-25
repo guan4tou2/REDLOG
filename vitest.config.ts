@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import react from '@vitejs/plugin-react'
+import { DurationSequencer } from './test/helpers/duration-sequencer'
 
 const pkgVersion = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8')).version
 
@@ -14,6 +15,9 @@ export default defineConfig({
     // Prints which capabilities test/helpers/requires.ts found missing, and in
     // CI writes them to test-results/ for scripts/verify-skip-baseline.mjs.
     globalSetup: ['./test/helpers/capability-report.ts', './test/global-setup.ts'],
+    // `--shard` deals files by recorded duration, not by a hash of the path,
+    // so CI's legs end together (scripts/shard-plan.mjs, test/shard-timings.json).
+    sequence: { sequencer: DurationSequencer },
     pool: 'forks',
     // Vitest 4 removed `poolOptions` and moved these to the top level, so the
     // `minForks: 2, maxForks: 4` that used to live here has been silently
