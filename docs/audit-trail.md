@@ -387,8 +387,20 @@ previous key did not endorse is not a single-key bundle: both verifiers print a
 rows signed by that key, and exit 6 (`keyChangeUnendorsed`) when nothing else
 failed; `--hash-only` accepts it. Anyone who can write the chain and holds some
 key can append such a change, so compare the new fingerprint with the operator
-out of band, as for any key. A key-change row is read for what it says, so one
-that was redacted or transformed for delivery fails the check. An operator with
+out of band, as for any key. A key-change row is read for what it says, so
+delivery always sends it and never rewrites it, whatever a mark, a rule, the
+scope or the masking policy says; it holds public keys, a fingerprint, the
+endorsement, the reason and the receiver's stamp, and nothing of the evidence.
+That holds only for a row with exactly those fields and a reason from a closed
+list (today `restore-other-computer`); both verifiers fail a key-change row
+with any other field or reason, and delivery treats it as any other row. No
+outside writer (API or spool) may post a `system` row of this kind. A key-change
+row that arrives redacted or transformed fails the check. A change back to a key
+the operator used before is reported as one, with the time that key was last
+used until: whoever still holds the retired key could also write it. A project
+whose restore left a change pending is not opened when the change row cannot be
+written (this computer holds another key, or the write fails), so no row is
+signed before it. An operator with
 one key, which is every bundle from before this, has no change row and no
 `signerKeys`, and its `signerPubKey` checks every row, as before.
 

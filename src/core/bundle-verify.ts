@@ -66,7 +66,9 @@ export interface BundleVerdict {
 function keyChangeLine(c: KeyChange): string {
   const was = c.previousFingerprint === null ? 'no previous key'
     : `${c.endorsed ? 'endorsed' : 'not endorsed'} by the previous key sha256:${c.previousFingerprint}`
-  return `Key change       : ${c.operatorId} at ${new Date(c.at).toISOString()} to sha256:${c.fingerprint}; ${was}`
+  const back = c.returnsToKeyUsedUntil === null ? ''
+    : `; returns to a key used earlier (sha256:${c.fingerprint}, last used until ${new Date(c.returnsToKeyUsedUntil).toISOString()})`
+  return `Key change       : ${c.operatorId} at ${new Date(c.at).toISOString()} to sha256:${c.fingerprint}; ${was}${back}`
 }
 
 /** v4 manifest fields. Anything else in a v4 manifest is a field this

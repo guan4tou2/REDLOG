@@ -883,15 +883,11 @@ function startProject(project: ProjectMeta): void {
     bindDBEngagement(config.engagement.id)
     // Spec 073 FR-039: a project restored on another computer gets its chained
     // signing-key change before any other row, so every row this computer
-    // signs comes after it. A failure is logged and does not fail the open; the
-    // rows signed afterwards then fail verification, which says so.
-    try {
-      const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
-      if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
-    } catch (error) {
-      noteDbError('signing-key-change', error)
-      console.error('[project] the restored project\'s signing-key change was not written:', error)
-    }
+    // signs comes after it. When the change is pending and cannot be written
+    // this throws, and the open is refused below: a row signed before the
+    // change would leave the chain unverifiable from there.
+    const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
+    if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it

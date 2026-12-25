@@ -246,6 +246,53 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     })
   }
 
+  // The re-review's M-new: a pending change whose row is not written refuses
+  // the open (startProject lets this throw, and stops the project), so this
+  // computer signs nothing before the change that names its key.
+  for (const failure of ['key-mismatch', 'not-written'] as const) {
+    sqlite.it(`a pending key change that cannot be written (${failure}) refuses the open and writes no row`, async () => {
+      const dir = await made()
+      pm.deleteProject(project.id)
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-mnew-'))
+      const third = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-third-'))
+      const useKeys = (d: string): void => { process.env.REDLOG_KEYS_DIR = d; signing.resetSigningCache() }
+      try {
+        useKeys(other)
+        expect(await backup.restoreBackup(dir, restoreDeps({ now: Date.now() + 1000 }))).toMatchObject({ ok: true, signingKey: { kind: 'added' } })
+        if (failure === 'key-mismatch') {
+          // The folder moved on to a third computer before its first open.
+          useKeys(third)
+          signing.generateOperatorKeyPair(OP)
+        } else {
+          // The key's public half is there and its private half is not.
+          fs.rmSync(path.join(other, `${OP}.key`))
+          signing.resetSigningCache()
+        }
+        open()
+        const count = (): number => (db.getDB().prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n
+        const before = count()
+        expect(() => keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)).toThrow(`[signing-key-change] ${failure}:`)
+        expect(count()).toBe(before)
+        expect(ops.operatorKeyHistory(OP)).toHaveLength(1)
+        const record = JSON.parse(fs.readFileSync(path.join(project.path, backup.RESTORED_FROM), 'utf8'))
+        expect(record.signingKey.eventId).toBeUndefined()
+        db.closeDB()
+      } finally {
+        for (const d of [other, third]) fs.rmSync(d, { recursive: true, force: true })
+        useKeys(keys)
+      }
+    })
+  }
+
+  sqlite.it('the open refusal reads the same in the renderer as it is thrown', async () => {
+    const { keyChangeRefusal, keyChangeRefusalMessage } = await import('../src/core/key-change-refused')
+    // Electron prefixes the message it carries across IPC.
+    for (const why of ['key-mismatch', 'not-written'] as const) {
+      expect(keyChangeRefusal(`Error invoking remote method 'project:open': Error: ${keyChangeRefusalMessage(why, 'x')}`)).toBe(why)
+    }
+    expect(keyChangeRefusal('database is locked')).toBeNull()
+  })
+
   sqlite.it('back on the first computer after the second (M1): the first key gets a new period and every row verifies', async () => {
     const first = keys
     const second = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-second-'))

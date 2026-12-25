@@ -232,6 +232,10 @@ export function addOperatorKey(
     const op = database.prepare(`SELECT signer_pub_key FROM operators WHERE id = ?`).get(operatorId) as { signer_pub_key: string | null } | undefined
     if (!op) throw new Error(`no operator ${operatorId}`)
     if (op.signer_pub_key === publicKey) throw new Error(`operator ${operatorId} already signs with this key`)
+    const open = database.prepare(`SELECT valid_from FROM operator_keys WHERE operator_id = ? AND valid_until IS NULL`).get(operatorId) as { valid_from: number | null } | undefined
+    if (open && open.valid_from !== null && validFrom <= open.valid_from) {
+      throw new Error(`operator ${operatorId}: a new key period must start after the current one (${open.valid_from}); ${validFrom} does not`)
+    }
     database.prepare(`UPDATE operator_keys SET valid_until = ? WHERE operator_id = ? AND valid_until IS NULL`).run(validFrom, operatorId)
     database.prepare(`INSERT INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason) VALUES (?, ?, ?, NULL, ?, ?)`)
       .run(operatorId, publicKey, validFrom, now, reason)

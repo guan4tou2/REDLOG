@@ -13,7 +13,7 @@ import { paletteSettingsHits } from '../lib/paletteSettings'
 import { settingsTarget } from '../lib/navigation'
 import { landOnSetting } from '../lib/settingsFind'
 import { parseQuery } from '../../../core/query/contract'
-import { configInvalidDetail } from '../../../core/config-invalid'
+import { openFailure } from '../lib/openFailure'
 import { toast } from './Toast'
 import { addArtifactsWithFeedback } from '../lib/addArtifacts'
 import { flushPendingSaves } from '../lib/pendingSaves'
@@ -148,8 +148,7 @@ async function switchProject(
       flushSync(() => onProjectClosed?.())
     }
     const message = err instanceof Error ? err.message : String(err)
-    const configFile = configInvalidDetail(message)
-    toast(t('project.openFailedTitle'), { type: 'error', why: configFile ? t('project.openFailedConfigWhy') : t('project.openFailedWhy'), detail: configFile ?? message })
+    toast(t('project.openFailedTitle'), { type: 'error', ...openFailure(message, t) })
   }
 }
 

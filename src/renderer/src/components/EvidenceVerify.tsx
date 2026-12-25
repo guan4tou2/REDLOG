@@ -108,7 +108,7 @@ function findings(r: Reading, t: Translate): Finding[] {
       out.push({
         id: 'key-change-unendorsed', tone: 'warn',
         text: `▲ ${t('evidence.keyChangeUnendorsed', { n: n(unendorsed.length) })}`,
-        detail: unendorsed.map((c) => `▲ ${t('evidence.keyChangeUnendorsedDetail', { time: formatDateTime(c.at, { seconds: true }), fingerprint: c.fingerprint, rows: n(res.unendorsedSignedCount ?? 0) })}`).join(' ')
+        detail: unendorsed.map((c) => `▲ ${t('evidence.keyChangeUnendorsedDetail', { time: formatDateTime(c.at, { seconds: true }), fingerprint: c.fingerprint, rows: n(res.unendorsedSignedCount ?? 0) })}${c.returnsToKeyUsedUntil == null ? '' : ` ${t('evidence.keyChangeReturnsDetail', { fingerprint: c.fingerprint, until: formatDateTime(c.returnsToKeyUsedUntil, { seconds: true }) })}`}`).join(' ')
       })
     }
     if (res.ok && res.anchor == null) out.push({ id: 'no-anchor-checked', tone: 'warn', inResult: true, text: `▲ ${t('evidence.noAnchorChecked')}` })

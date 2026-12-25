@@ -19,8 +19,10 @@ import { dbReadOnly, getDB } from './db/index'
 import { ingestEvent } from './ingest'
 import { addOperatorKey, getOperatorSignerPubKey } from './db/operators'
 import { writePrivateFileAtomic } from './private-fs'
+import { readOperatorPublicKey, signEvent } from './signing'
 import { RESTORED_FROM, type SigningKeyChange } from './project-backup'
 import { handoffMessage, keyFingerprint, KEY_CHANGE_SUBTYPE } from './signer-keys'
+import { keyChangeRefusalMessage } from './key-change-refused'
 
 export interface RecordedKeyChange {
   eventId: string
@@ -45,6 +47,11 @@ export function recordSigningKeyChange(opts: {
 }): RecordedKeyChange | null {
   const previous = getOperatorSignerPubKey(opts.operatorId)
   if (previous === opts.publicKey) return null
+  // Nothing is written unless this computer can sign it with that key: an
+  // unsigned change row would stay on the chain and fail every verifier.
+  if (readOperatorPublicKey(opts.operatorId) !== opts.publicKey || signEvent('', opts.operatorId) === null) {
+    throw new Error(`this computer cannot sign with the new key for operator ${opts.operatorId}`)
+  }
   // The row this one will link to: the endorsement binds the new key to it.
   const prevHash = (getDB().prepare(`SELECT hash FROM events WHERE hash IS NOT NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`).get() as { hash: string } | undefined)?.hash ?? null
   const endorsement = previous && opts.endorse ? opts.endorse(handoffMessage(opts.operatorId, previous, opts.publicKey, prevHash), previous) : null
@@ -70,17 +77,37 @@ export function recordSigningKeyChange(opts: {
  *  computer, before any other row is written, the chained change the restore
  *  left pending (restored-from.json `signingKey`). Called by startProject once
  *  the database is open and bound. Writes nothing when there is no pending
- *  change, the project is read-only, or this computer's key is not the one the
- *  restore chose (the folder moved on again: its rows are then checked as any
- *  others). The record gets the change row's id and time. */
+ *  change or the project is read-only (a read-only session signs nothing).
+ *
+ *  Throws, with a `keyChangeRefusalMessage`, when the change is pending and
+ *  its row is not written: this computer's key is not the one the restore
+ *  chose (the folder moved on again), or the write failed. startProject then
+ *  refuses the open, so this computer never signs a row before the change
+ *  that names its key; such rows would leave the chain unverifiable from
+ *  there. The record gets the change row's id and time. */
 export function applyRestoredKeyChange(projectDir: string, engagementId: string, localPublicKey: (operatorId: string) => string | null): RecordedKeyChange | null {
   const file = path.join(projectDir, RESTORED_FROM)
   if (!fs.existsSync(file)) return null
   const record = JSON.parse(fs.readFileSync(file, 'utf8')) as { signingKey?: SigningKeyChange } & Record<string, unknown>
   const pending = record.signingKey
   if (!pending || pending.kind !== 'added' || pending.eventId !== undefined || dbReadOnly()) return null
-  if (localPublicKey(pending.operatorId) !== pending.publicKey) return null
-  const recorded = recordSigningKeyChange({ operatorId: pending.operatorId, engagementId, publicKey: pending.publicKey, reason: 'restore-other-computer' })
-  writePrivateFileAtomic(file, JSON.stringify({ ...record, signingKey: { ...pending, eventId: recorded?.eventId ?? null, at: recorded?.at ?? null } }, null, 2) + '\n')
+  const local = localPublicKey(pending.operatorId)
+  if (local !== pending.publicKey) {
+    const has = local === null ? 'no key' : `sha256:${keyFingerprint(local)}`
+    throw new Error(keyChangeRefusalMessage('key-mismatch', `the restore chose sha256:${pending.fingerprint} for operator ${pending.operatorId}; this computer holds ${has}`))
+  }
+  let recorded: RecordedKeyChange | null
+  try {
+    recorded = recordSigningKeyChange({ operatorId: pending.operatorId, engagementId, publicKey: pending.publicKey, reason: 'restore-other-computer' })
+  } catch (error) {
+    throw new Error(keyChangeRefusalMessage('not-written', error instanceof Error ? error.message : String(error)))
+  }
+  // The row is written; a record left without its id only means the next open
+  // finds the key already the operator's and writes the record again.
+  try {
+    writePrivateFileAtomic(file, JSON.stringify({ ...record, signingKey: { ...pending, eventId: recorded?.eventId ?? null, at: recorded?.at ?? null } }, null, 2) + '\n')
+  } catch (error) {
+    console.error('[project] the signing-key change was written; recording it in restored-from.json failed:', error)
+  }
   return recorded
 }

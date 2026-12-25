@@ -824,6 +824,25 @@ def _handoff_message(operator_id: str, previous: str, public_key: str, prev_hash
     return f"redlog-signing-key-handoff/1\n{operator_id}\n{previous}\n{public_key}\n{prev_hash or ''}".encode("utf-8")
 
 
+KEY_CHANGE_FIELDS = ("publicKey", "previousPublicKey", "fingerprint", "reason", "endorsement")
+KEY_CHANGE_REASONS = ("restore-other-computer",)
+_KEY_CHANGE_RECEIVER_KEYS = ("_ingest", "_clock_anomaly")
+
+
+def _key_change_shape_problem(data: Dict[str, Any]) -> Optional[str]:
+    """Why `data` is not exactly a key change's, or None. The same rule as
+    src/core/signer-keys.ts keyChangeShapeProblem."""
+    for key in data:
+        if key != "subtype" and key not in KEY_CHANGE_FIELDS and key not in _KEY_CHANGE_RECEIVER_KEYS:
+            return f"key change carries a field it does not define: {key}"
+    for key in KEY_CHANGE_FIELDS:
+        if key not in data:
+            return f"key change has no {key}"
+    if not isinstance(data.get("reason"), str) or data.get("reason") not in KEY_CHANGE_REASONS:
+        return "key change reason is not one this verifier knows"
+    return None
+
+
 def _is_key_change(row: Dict[str, Any], data: Any) -> bool:
     return row.get("agent_type") == "system" and isinstance(data, dict) and data.get("subtype") == KEY_CHANGE_SUBTYPE
 
@@ -853,6 +872,9 @@ class KeyLedger:
         op = row.get("operator_id")
         if not isinstance(op, str) or not op:
             return "key change names no operator"
+        shape = _key_change_shape_problem(data)
+        if shape:
+            return shape
         pub, previous, endorsement = data.get("publicKey"), data.get("previousPublicKey"), data.get("endorsement")
         if not isinstance(pub, str) or not pub:
             return "key change carries no public key"
@@ -887,13 +909,15 @@ class KeyLedger:
                 return "key change starts before the period it ends"
             last[2] = at
         pub = data["publicKey"]
+        earlier = next((p for p in reversed(periods) if p[0] == pub), None)
+        returns_until = earlier[2] if earlier is not None else None
         periods.append([pub, at, None])
         previous = self.current.get(op)
         self.current[op] = pub
         self.changes.append({
             "operatorId": op, "eventId": str(row.get("id")), "at": at, "fingerprint": _pubkey_fingerprint(pub),
             "previousFingerprint": None if previous is None else _pubkey_fingerprint(previous),
-            "reason": str(data.get("reason")), "endorsed": endorsed,
+            "reason": str(data.get("reason")), "endorsed": endorsed, "returnsToKeyUsedUntil": returns_until,
         })
         return None
 
@@ -911,7 +935,9 @@ def _key_change_line(c: Dict[str, Any]) -> str:
         was = "no previous key"
     else:
         was = f"{'endorsed' if c['endorsed'] else 'not endorsed'} by the previous key sha256:{c['previousFingerprint']}"
-    return f"Key change       : {c['operatorId']} at {_iso_ms(c['at'])} to sha256:{c['fingerprint']}; {was}"
+    back = "" if c["returnsToKeyUsedUntil"] is None else (
+        f"; returns to a key used earlier (sha256:{c['fingerprint']}, last used until {_iso_ms(c['returnsToKeyUsedUntil'])})")
+    return f"Key change       : {c['operatorId']} at {_iso_ms(c['at'])} to sha256:{c['fingerprint']}; {was}{back}"
 
 
 def _load_operators(path: Path) -> Dict[str, List[SignerKey]]:

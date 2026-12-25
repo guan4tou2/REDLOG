@@ -24,6 +24,30 @@ import crypto from 'crypto'
 import { kindTagOf } from './kinds/tag'
 
 export const KEY_CHANGE_SUBTYPE = 'signing_key_added'
+/** What a key-change row says, besides `subtype`. Delivery never rewrites these
+ *  (delivery/deliver.ts, delivery/redact.ts) and never withholds the row
+ *  (delivery/state.ts). */
+export const KEY_CHANGE_FIELDS = ['publicKey', 'previousPublicKey', 'fingerprint', 'reason', 'endorsement'] as const
+/** Why a key changed. Closed: a row with any other reason is not a key change
+ *  any verifier accepts. */
+export const KEY_CHANGE_REASONS = ['restore-other-computer'] as const
+/** The receiver's own keys, which insertEvent may add to any chained row; the
+ *  export seal allows the same two (bundle-verify.ts SEAL_DATA_KEYS). */
+const RECEIVER_KEYS = ['_ingest', '_clock_anomaly']
+
+/** Why `data` is not exactly a key change's, or null: `subtype`, the five
+ *  fields and the receiver's keys, nothing else, and a known reason. Both
+ *  verifiers refuse a row that fails this, and delivery exempts only a row
+ *  that passes it. tools/redlog-verify.py `_key_change_shape_problem` is the
+ *  same rule. */
+export function keyChangeShapeProblem(data: Record<string, unknown>): string | null {
+  for (const key of Object.keys(data)) {
+    if (key !== 'subtype' && !(KEY_CHANGE_FIELDS as readonly string[]).includes(key) && !RECEIVER_KEYS.includes(key)) return `key change carries a field it does not define: ${key}`
+  }
+  for (const key of KEY_CHANGE_FIELDS) if (!Object.prototype.hasOwnProperty.call(data, key)) return `key change has no ${key}`
+  if (!(KEY_CHANGE_REASONS as readonly unknown[]).includes(data.reason)) return 'key change reason is not one this verifier knows'
+  return null
+}
 
 export interface SignerKey {
   publicKey: string
@@ -41,6 +65,10 @@ export interface KeyChange {
   reason: string
   /** Signed over the handoff by the previous key. */
   endorsed: boolean
+  /** The new key signed this operator's rows before, until this time: a
+   *  return to an earlier key, which a holder of that retired key could also
+   *  write. Null for a key the operator never had. */
+  returnsToKeyUsedUntil: number | null
 }
 
 /** SHA-256 of the raw key bytes, as the report prints it. */
@@ -125,6 +153,8 @@ export class KeyLedger {
   check(row: { operator_id?: unknown; signature?: unknown }, data: Record<string, unknown>): string | null {
     const op = row.operator_id
     if (typeof op !== 'string' || op === '') return 'key change names no operator'
+    const shape = keyChangeShapeProblem(data)
+    if (shape) return shape
     const { publicKey, previousPublicKey, fingerprint, reason, endorsement } = data
     if (typeof publicKey !== 'string' || publicKey === '') return 'key change carries no public key'
     if (fingerprint !== keyFingerprint(publicKey)) return 'key change fingerprint does not match its key'
@@ -144,6 +174,7 @@ export class KeyLedger {
     if (typeof at !== 'number' || !Number.isSafeInteger(at)) return 'key change has no created_at to start its period'
     const publicKey = data.publicKey as string
     const list = this.derived.get(op) ?? []
+    const earlier = [...list].reverse().find((k) => k.publicKey === publicKey)
     const last = list[list.length - 1]
     if (last) {
       if (last.validFrom !== null && at <= last.validFrom) return 'key change starts before the period it ends'
@@ -155,7 +186,8 @@ export class KeyLedger {
     this.current.set(op, publicKey)
     this.changes.push({
       operatorId: op, eventId: String(row.id), at, fingerprint: keyFingerprint(publicKey),
-      previousFingerprint: previous === null ? null : keyFingerprint(previous), reason: String(data.reason), endorsed
+      previousFingerprint: previous === null ? null : keyFingerprint(previous), reason: String(data.reason), endorsed,
+      returnsToKeyUsedUntil: earlier?.validUntil ?? null
     })
     return null
   }

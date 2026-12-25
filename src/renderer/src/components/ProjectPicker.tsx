@@ -17,7 +17,7 @@ import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
-import { configInvalidDetail } from '../../../core/config-invalid'
+import { openFailure } from '../lib/openFailure'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import type { ProjectMeta, ProjectScopeSummary } from '../../../preload/api-contract'
 
@@ -240,12 +240,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
     } catch (e) {
       const message = String((e as Error)?.message ?? e)
-      const configFile = configInvalidDetail(message)
-      toast(t('project.openFailedTitle'), {
-        type: 'error',
-        why: configFile ? t('project.openFailedConfigWhy') : t('project.openFailedWhy'),
-        detail: configFile ?? message
-      })
+      toast(t('project.openFailedTitle'), { type: 'error', ...openFailure(message, t) })
     } finally {
       openPending.current = false
       setOpening(null)

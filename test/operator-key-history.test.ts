@@ -19,6 +19,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requires } from './helpers/requires'
+import { excludeRow } from './helpers/operator-exclusion'
 import { directScope } from './helpers/delivered-fixtures'
 import { KeyLedger, keyFingerprint, parseSignerKeys, strictIntegerBounds } from '../src/core/signer-keys'
 import { VERIFY_EXIT, chainedRowCanonical, sealedManifestDigest } from '../src/core/evidence-rules'
@@ -228,7 +229,7 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
     expect(JSON.parse(row.data)).toMatchObject({ subtype: 'signing_key_added', publicKey: b, previousPublicKey: a, endorsement: null })
     const result = await chain.verifyChainFullAsync()
     expect(result).toMatchObject({ ok: true, walked: 7, signedCount: 7, unsignedCount: 0, noPubKeyCount: 0, unendorsedSignedCount: 3 })
-    expect(result.keyChanges).toEqual([{ operatorId: OP, eventId, at, fingerprint: keyFingerprint(b), previousFingerprint: keyFingerprint(a), reason: 'restore-other-computer', endorsed: false }])
+    expect(result.keyChanges).toEqual([{ operatorId: OP, eventId, at, fingerprint: keyFingerprint(b), previousFingerprint: keyFingerprint(a), reason: 'restore-other-computer', endorsed: false, returnsToKeyUsedUntil: null }])
   })
 
   sqlite.it('H1 (database): a key period added in operator_keys without a change row fails the walk', async () => {
@@ -308,10 +309,69 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
     expect(change.recordSigningKeyChange({ operatorId: OP, engagementId: ENG, publicKey: a, reason: 'restore-other-computer' })).toMatchObject({ publicKey: a, endorsed: false })
     write(1, 'first computer again')
     expect(ops.operatorKeyHistory(OP).map((k) => k.publicKey)).toEqual([a, b, a])
-    expect(await chain.verifyChainFullAsync()).toMatchObject({ ok: true, walked: 7, signedCount: 7 })
+    const walk = await chain.verifyChainFullAsync()
+    expect(walk).toMatchObject({ ok: true, walked: 7, signedCount: 7 })
+    // L-a: the return to A is named as one, with the end of A's earlier
+    // period: whoever still holds the retired A could have written it.
+    const secondAt = walk.keyChanges[1].at
+    expect(walk.keyChanges.map((c) => c.returnsToKeyUsedUntil)).toEqual([null, walk.keyChanges[0].at])
     const dir = exportNow()
-    expect(verify.verifyBundleDir(dir).category).toBe('keyChangeUnendorsed')
-    if (python.ok) expect(py(dir).status).toBe(VERIFY_EXIT.keyChangeUnendorsed)
+    const app = verify.verifyBundleDir(dir)
+    expect(app.category).toBe('keyChangeUnendorsed')
+    const back = `Key change       : ${OP} at ${new Date(secondAt).toISOString()} to sha256:${keyFingerprint(a)}; not endorsed by the previous key sha256:${keyFingerprint(b)}; returns to a key used earlier (sha256:${keyFingerprint(a)}, last used until ${new Date(walk.keyChanges[0].at).toISOString()})`
+    expect(app.keyChanges?.lines).toContain(back)
+    expect(app.keyChanges?.lines.filter((l) => l.includes('returns to a key used earlier'))).toHaveLength(1)
+    if (python.ok) {
+      const r = py(dir)
+      expect(r.status).toBe(VERIFY_EXIT.keyChangeUnendorsed)
+      expect(r.out).toContain(back)
+    }
+  })
+
+  sqlite.it('L-c: the cache refuses a key period that does not start after the current one', () => {
+    const { at } = moveToSecondComputer()
+    useKeys(keysC)
+    const c = signing.generateOperatorKeyPair(OP).publicKey
+    for (const validFrom of [at, at - 1]) {
+      expect(() => ops.addOperatorKey(OP, c, validFrom, 'restore-other-computer', Date.now(), db.getDB())).toThrow(/must start after the current one/)
+    }
+    expect(ops.operatorKeyHistory(OP).map((k) => k.validUntil === null || k.validFrom === null || k.validUntil > k.validFrom)).toEqual([true, true])
+  })
+
+  sqlite.it('a key-change row with a field it does not define, or a reason no verifier knows, fails all three', async () => {
+    for (const [extra, expected] of [
+      [{ note: 'x' }, 'key change carries a field it does not define: note'],
+      [{ reason: 'because' }, 'key change reason is not one this verifier knows']
+    ] as const) {
+      db.closeDB()
+      fs.rmSync(project, { recursive: true, force: true })
+      fs.mkdirSync(project)
+      useKeys(keysA)
+      db.initDB(project)
+      db.bindDBEngagement(ENG)
+      ops.ensurePrimaryOperator(OP, 'Keys', ops.generateToken())
+      write(2, 'first computer')
+      const a = ops.getOperatorSignerPubKey(OP)!
+      useKeys(keysB)
+      const b = signing.readOperatorPublicKey(OP) ?? signing.generateOperatorKeyPair(OP).publicKey
+      vi.setSystemTime(Date.now() + 60_000)
+      const row = events.insertEvent('system', {
+        subtype: 'signing_key_added', publicKey: b, previousPublicKey: a, fingerprint: keyFingerprint(b),
+        reason: 'restore-other-computer', endorsement: null, ...extra
+      }, { operatorId: OP, engagementId: ENG })!
+      expect(await chain.verifyChainFullAsync()).toMatchObject({ ok: false, brokenAtEventId: row.id, brokenReason: expected })
+      const dir = exportNow()
+      const app = verify.verifyBundleDir(dir)
+      expect(app.category).toBe('failed')
+      expect(app.problems.join('\n')).toContain(`KEY CHANGE INVALID at event ${row.id}: ${expected}`)
+      if (python.ok) {
+        const r = py(dir)
+        expect(r.status).toBe(1)
+        expect(r.out).toContain(`KEY CHANGE INVALID at event ${row.id}: ${expected}`)
+      }
+      fs.rmSync(out, { recursive: true, force: true })
+      fs.mkdirSync(out)
+    }
   })
 
   sqlite.it('a bundle with an unendorsed change: exit 6 from both verifiers, with the same lines; --hash-only accepts it', async () => {
@@ -336,6 +396,41 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
       expect(r.out.match(new RegExp(`^Signer\\s+: ${OP}  sha256:`, 'gm'))).toHaveLength(2)
       expect(py(dir, ['--hash-only']).status).toBe(0)
     }
+  })
+
+  sqlite.it('a masking string inside the new key and a do-not-export mark on the change both leave the row as written', async () => {
+    const { b, eventId } = moveToSecondComputer()
+    // A string that matches inside the new public key, also in a command, so
+    // the export's masking is seen to run.
+    const inside = b.slice(4, 20)
+    write(1, `second computer ${inside}`)
+    excludeRow(eventId, 'withhold', { engagementId: ENG, operatorId: OP })
+    const stored = db.getDB().prepare('SELECT data, hash, signature FROM events WHERE id = ?').get(eventId) as { data: string; hash: string; signature: string }
+    const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out, pluginLiterals: [inside] }).outDir
+    const delivered = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+    expect(delivered.find((r) => r.id === eventId)).toMatchObject({ data: stored.data, hash: stored.hash, signature: stored.signature })
+    expect(delivered.some((r) => typeof r.data === 'string' && r.data.includes('[REDACTED:'))).toBe(true)
+    const app = verify.verifyBundleDir(dir)
+    expect({ category: app.category, redacted: app.redacted?.rows }).toEqual({ category: 'keyChangeUnendorsed', redacted: 1 })
+    if (python.ok) expect(py(dir).status).toBe(VERIFY_EXIT.keyChangeUnendorsed)
+    // What the row holds: public keys, a fingerprint, the reason, the
+    // endorsement (a signature or null) and the receiver's stamp; chain
+    // position and signature are the row's own fields.
+    const data = JSON.parse(stored.data) as Record<string, unknown>
+    expect(Object.keys(data).sort()).toEqual(['_ingest', 'endorsement', 'fingerprint', 'previousPublicKey', 'publicKey', 'reason', 'subtype'])
+    expect(Object.keys(data._ingest as object).sort()).toEqual(['auth', 'credential', 'door', 'event_id', 'producer', 'target_via', 'v'])
+
+    // The exemption is for that shape only: a row of the same subtype that
+    // carries another field is withheld by the same mark and masked as any
+    // other row (it then fails every verifier; see the next test).
+    const odd = events.insertEvent('system', { ...data, _ingest: undefined, note: `odd ${inside}` }, { operatorId: OP, engagementId: ENG })!
+    excludeRow(odd.id, 'withhold', { engagementId: ENG, operatorId: OP })
+    const again = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out, pluginLiterals: [inside] }).outDir
+    const rows = fs.readFileSync(path.join(again, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+    const stub = rows.find((r) => r.id === odd.id)
+    expect(stub).toBeDefined()
+    expect(String(stub!.data ?? '')).not.toContain(inside)
+    expect(rows.find((r) => r.id === eventId)).toMatchObject({ data: stored.data })
   })
 
   sqlite.it('H1 (bundle): a bundle from the forged database fails both verifiers', async () => {
