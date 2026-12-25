@@ -153,7 +153,11 @@ const ROOT = path.join(__dirname, '..', '..')
 // for its calls with `agent_type IN ('shell', 'scanner')` in its SQL, so the
 // statement reads only RedLog's capture; the registry has no SQL to offer
 // instead. agent +1, 290 -> 291.
-const AGENT_BASELINE = 291
+// #15: fetchToolTargets reads a tool call's input only from the agent's own
+// rows (`e.agent_type = 'agent'`), so an id the renderer sends cannot make
+// it read another kind's data; the registry has no SQL to offer instead.
+// agent +1, 291 -> 292.
+const AGENT_BASELINE = 292
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,
