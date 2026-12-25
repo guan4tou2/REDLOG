@@ -5,17 +5,16 @@ import { executeEventQuery, queryEventsPage, queryHttpFlowPage, iterateCommandOu
 import { parseQuery } from './query/contract'
 import type { NormalizedExportRequest, ExportScopeSnapshot, ExportSnapshot } from './export-plan'
 
-/** The command id of a command end whose output was saved apart from it, so
- *  a selection or a pick of the end row carries that output too. */
-function streamedCommandId(event: RedLogEvent): string | null {
-  return event.agentType === 'shell' && event.data.subtype === 'command_end'
-    && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string'
-    ? event.data.command_id : null
-}
-
 /** Resolve membership from persisted predicates, never a renderer page. */
 export function* iterateExportSelection(request: NormalizedExportRequest, snapshot: ExportSnapshot, scope: ExportScopeSnapshot): IterableIterator<RedLogEvent> {
   const subset = request.subset
+  // A command end whose output was saved apart from it: a selection or a pick
+  // of the end row carries that output too. Here, not at module scope, so the
+  // kinds this reader compares stay in this function (test/kinds/golden #26).
+  const streamedCommandId = (event: RedLogEvent): string | null =>
+    event.agentType === 'shell' && event.data.subtype === 'command_end'
+      && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string'
+      ? event.data.command_id : null
   if (subset.kind === 'activity' || subset.kind === 'session') {
     // Validate the rendered dataset before resolving a source namespace. A
     // reused rowid after retention cannot substitute an unrelated source.
