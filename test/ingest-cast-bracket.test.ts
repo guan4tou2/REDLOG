@@ -129,6 +129,61 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
     })
   })
 
+  // No byte belongs to two commands (#25 review): replay checks delivery only
+  // for the command asked for, so an overlap would show a withheld command's
+  // bytes inside a delivered one.
+  describe('ranges on one terminal never overlap', () => {
+    type Range = { off: number; len: number }
+    const run = (id: string, startAt: number, endAt: number): Range | undefined => {
+      send('command_start', startAt, { command_id: id, command: `cmd ${id}` })
+      const end = send('command_end', endAt, { command_id: id, command: `cmd ${id}`, exit_code: 0 })
+      return end.event?.data.io as Range | undefined
+    }
+    const disjoint = (ranges: Range[]): void => {
+      const sorted = [...ranges].sort((x, y) => x.off - y.off)
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i].off, JSON.stringify(sorted)).toBeGreaterThanOrEqual(sorted[i - 1].off + sorted[i - 1].len)
+      }
+    }
+
+    it('two commands within 10 ms of each other', () => {
+      const t = Date.now() - 100
+      write(t - 30, 20)            // A typed
+      write(t - 20, 5)             // A's output
+      const a = run('A', t - 21, t - 19)!
+      write(t - 15, 6)             // B's output, 6 ms after A's
+      const b = run('B', t - 16, t - 14)!
+      disjoint([a, b])
+      expect(b.off + b.len).toBe(131)
+    })
+
+    it('a late end read past its own time does not take the next command\'s start', () => {
+      const t = Date.now() - 60_000
+      write(t - 300, 20)           // A typed
+      write(t + 10, 5)             // A's output
+      write(t + 100, 8)            // B's output, inside A's END_SETTLE_MS
+      // B's start arrives before A's late end (spooled A, live B).
+      send('command_start', t, { command_id: 'A', command: 'cmd A' })
+      send('command_start', t + 90, { command_id: 'B', command: 'cmd B' })
+      const a = send('command_end', t + 20, { command_id: 'A', command: 'cmd A', exit_code: 0 }).event?.data.io as Range
+      const b = send('command_end', t + 120, { command_id: 'B', command: 'cmd B', exit_code: 0 }).event?.data.io as Range
+      expect(a).toMatchObject({ off: 120, len: 5 })
+      expect(b).toMatchObject({ off: 125, len: 8 })
+      disjoint([a, b])
+    })
+
+    it('a forged old source_timestamp cannot reach back into an earlier command', () => {
+      const t = Date.now() - 100
+      write(t - 50, 20)
+      write(t - 40, 5)
+      const a = run('A', t - 45, t - 35)!
+      write(t - 10, 9)
+      const forged = run('F', t - 60, t)!     // a start claiming to be older than A
+      disjoint([a, forged])
+      expect(forged.off).toBeGreaterThanOrEqual(a.off + a.len)
+    })
+  })
+
   it('falls back to arrival when the start carries no usable time', () => {
     const now = Date.now()
     write(now - 10, 5)

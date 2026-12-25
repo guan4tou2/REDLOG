@@ -97,9 +97,20 @@ export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; 
   if (opts.terminalLifecycle !== undefined) terminalLifecycle = opts.terminalLifecycle
 }
 
-// command_start byte offset per terminal, so command_end can bracket the
-// output it produced inside the .cast (v0.9.6 T2).
-const castOffsetAtStart = new Map<string, number>()
+// command_start byte offsets per terminal, so command_end can bracket the
+// output it produced inside the .cast (v0.9.6 T2). Several can wait at once
+// when a start arrives before an earlier command's end; each end takes its
+// own by command_id, or the latest when it carries none (as before).
+interface CastStart { commandId: string; castPath: string; offset: number }
+const castOffsetAtStart = new Map<string, CastStart[]>()
+const CAST_STARTS_MAX = 32
+// Where the last range given out on each terminal ended (#25 review). No
+// byte belongs to two commands: a start is never placed below it. Without
+// this, a start looked up early (START_SKEW_MS), a late end read past its own
+// time (END_SETTLE_MS) or a forged source_timestamp could give one command's
+// bytes to the next, and replay of the next would show the bytes of a
+// command whose export was withheld.
+const castLastEnd = new Map<string, { castPath: string; offset: number }>()
 
 // ── Input / result ──────────────────────────────────────────────────────────
 
@@ -642,6 +653,7 @@ function dropStateOfClosedProject(): void {
 
 function clearPerProjectState(): void {
   castOffsetAtStart.clear()
+  castLastEnd.clear()
   sessionTail.clear()
   lateByCommand.clear()
 }
@@ -680,18 +692,38 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       if (pos) {
         const at = fieldNumber(data.source_timestamp)
         const timed = Number.isFinite(at) && at > 0
+        const floorOf = (): number => {
+          const last = castLastEnd.get(termId)
+          return last && last.castPath === pos.castPath ? last.offset : 0
+        }
+        const commandId = typeof data.command_id === 'string' ? data.command_id : ''
         if (isStart) {
           const then = timed ? castProbe(termId, { ms: at - START_SKEW_MS, edge: 'start' }) : null
-          castOffsetAtStart.set(termId, then ? Math.min(then.offset, pos.offset) : pos.offset)
+          const offset = Math.max(then ? Math.min(then.offset, pos.offset) : pos.offset, floorOf())
+          const starts = (castOffsetAtStart.get(termId) ?? []).filter((s) => s.castPath === pos.castPath)
+          starts.push({ commandId, castPath: pos.castPath, offset })
+          castOffsetAtStart.set(termId, starts.slice(-CAST_STARTS_MAX))
         } else if (data.subtype === 'command_end') {
-          const from = castOffsetAtStart.get(termId)
-          castOffsetAtStart.delete(termId)
+          const starts = (castOffsetAtStart.get(termId) ?? []).filter((s) => s.castPath === pos.castPath)
+          let i = commandId ? starts.findIndex((s) => s.commandId === commandId) : -1
+          if (i < 0) i = starts.length - 1
+          const own = i >= 0 ? starts[i] : undefined
+          if (own) starts.splice(i, 1)
+          if (starts.length) castOffsetAtStart.set(termId, starts); else castOffsetAtStart.delete(termId)
+          // Never below what an earlier command was given.
+          const from = own === undefined ? undefined : Math.max(own.offset, floorOf())
           // A late end the pane can no longer place is not bracketed: up to
           // arrival would take in the commands that ran since.
           let to: number | null = pos.offset
           if (timed && Date.now() - at > LATE_END_MS) {
             const then = castProbe(termId, { ms: at + END_SETTLE_MS, edge: 'end' })
             to = then ? Math.min(then.offset, pos.offset) : null
+          }
+          // Nor past a later command's start that has already arrived.
+          if (to !== null && from !== undefined) {
+            for (const next of starts) if (next.offset >= from && next.offset < to) to = next.offset
+            to = Math.max(to, from)
+            castLastEnd.set(termId, { castPath: pos.castPath, offset: to })
           }
           data.io = from === undefined || to === null
             ? { stream: 'cast', ref: pos.castPath, unbracketed: true, truncated: pos.truncated }
@@ -751,7 +783,7 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       plan.lootValues = plan.pendingLootMatches.map((m) => m.value).filter((v) => v && v.length >= 6)
     } else if (data.subtype === 'session_start' || data.subtype === 'session_end') {
       sessionTail.delete(tid)
-      if (data.source === 'builtin-terminal') castOffsetAtStart.delete(tid)
+      if (data.source === 'builtin-terminal') { castOffsetAtStart.delete(tid); castLastEnd.delete(tid) }
     }
   }
 
