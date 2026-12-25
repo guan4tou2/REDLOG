@@ -560,6 +560,14 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:capture_source_down": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
+  "system:capture_source_up": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:cast_evicted": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
