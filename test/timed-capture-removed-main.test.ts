@@ -62,7 +62,8 @@ describe('no timed or on-command screenshots', () => {
     agent.configure({ identity: { projectId: 'p', engagementId: 'e', operatorId: 'op' } })
     expect(await agent.captureNow('api')).not.toBeNull()
     expect(await agent.captureNow('api')).not.toBeNull()
-    // No caller sends another trigger; one that did is not deduped away.
+    // `periodic` is the timer's own trigger (test/periodic-screenshot-agent.test.ts);
+    // it is compared with the last periodic frame only, never with these.
     expect(await agent.captureNow('periodic')).not.toBeNull()
     expect(h.events).toHaveLength(3)
   })
@@ -96,8 +97,9 @@ describe('an old project file with the removed keys', () => {
     expect(back).toMatch(/captureOnCommand: true/)
   })
 
-  it('a new project gets none of them', () => {
-    expect(Object.keys(DEFAULT_CONFIG.screenshot)).toEqual(['quality'])
+  it('a new project gets none of them; periodic capture is its own block, off (ruling of 2026-12-25 §3)', () => {
+    expect(Object.keys(DEFAULT_CONFIG.screenshot)).toEqual(['quality', 'periodic'])
+    expect(DEFAULT_CONFIG.screenshot.periodic.enabled).toBe(false)
   })
 })
 

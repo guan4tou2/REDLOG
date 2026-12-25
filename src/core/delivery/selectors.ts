@@ -51,7 +51,11 @@ export type Selector =
   | { t: 'host'; hostSaltedSha256: string; from?: number; to?: number }
 
 export type MarkDecision = 'withhold' | 'deliver' | 'clear'
-export type MarkReason = 'operator-excluded' | 'answer'
+/** `pick`: the operator picked one automatic screenshot for export
+ *  (`delivery:setExcluded`, owner ruling 2026-12-25 §3). A build from before
+ *  #319 does not know it, reads the mark as not understood, and asks about the
+ *  row: it holds the frame back rather than sending it. */
+export type MarkReason = 'operator-excluded' | 'answer' | 'pick'
 
 /** A mark, as the state function will take it. `order` is the mark's position
  *  among the marks (larger is later); where it comes from is the caller's
@@ -274,7 +278,7 @@ function isDecision(value: unknown): value is MarkDecision {
 }
 
 function isReason(value: unknown): value is MarkReason {
-  return value === 'operator-excluded' || value === 'answer'
+  return value === 'operator-excluded' || value === 'answer' || value === 'pick'
 }
 
 /** The key `operationKey` gives every row of the command `commandId` names,

@@ -17,7 +17,7 @@ import path from 'path'
 import crypto from 'crypto'
 import type { RedLogEvent } from './db/event-types'
 import type { ScopeForSanitize } from './scope-sanitize'
-import type { DeliveryRow } from './delivery/state'
+import { isAutomaticShotFile, type DeliveryRow } from './delivery/state'
 import { BODY_REF_FIELDS } from './http-body-store'
 import { compareCodeUnits } from './code-unit-order'
 import { isPersonalDomain } from './scope-evaluator'
@@ -123,6 +123,7 @@ export function exportAttachmentDigest(projectDir: string, attachments: readonly
 }
 
 const ID_RE = /^(screenshots|casts|http-bodies|artifacts)\/[^/\\]+$/
+
 
 /** Whether `id` names an attachment path a request may exclude. */
 export function isAttachmentId(id: unknown): id is string {
@@ -434,6 +435,7 @@ export function attachmentListingFold(): AttachmentListingFold {
     const shotFiles = new Set(fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir) : [])
     for (const name of new Set([...(options.bounded ? [] : shotFiles), ...shotTargets.keys()])) {
       if (options.withheld?.screenshots.has(name)) continue
+      if (!shotTargets.has(name) && isAutomaticShotFile(name)) continue
       const id = `screenshots/${name}`
       const targets = shotTargets.get(name) ?? new Set<string>()
       const bytes = sizeOf(path.join(shotsDir, name))
