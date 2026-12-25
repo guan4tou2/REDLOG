@@ -300,6 +300,7 @@ const api: RedLogAPI = {
     start: () => ipcRenderer.invoke('httpCapture:start'),
     stop: () => ipcRenderer.invoke('httpCapture:stop'),
     verifyInBrowser: (nonce: string) => ipcRenderer.invoke('httpCapture:verifyInBrowser', nonce),
+    checkChain: (nonce: string, listener: string) => ipcRenderer.invoke('httpCapture:checkChain', nonce, listener),
     onVerify: (cb: (report: import('../core/http-verify').HttpVerifyReport) => void) => {
       const handler = (_e: Electron.IpcRendererEvent, report: import('../core/http-verify').HttpVerifyReport) => cb(report)
       ipcRenderer.on('httpCapture:verify', handler)

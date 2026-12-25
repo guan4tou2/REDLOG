@@ -1409,6 +1409,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
   'httpCapture:verifyInBrowser': 'no-event-content:opens a verification URL; the response is whether a tab opened',
+  'httpCapture:checkChain': 'no-event-content:sends the verification URL to a Burp Suite or Caido listener on this machine; the response is how it answered',
   'hudPrefs:get': 'no-event-content:the HUD\'s display preferences, no rows',
   'hudPrefs:set': 'no-event-content:writes the HUD preferences; the response is the new values',
   'ip:getStatus': 'no-event-content:the current external IP and its last check, no rows',
