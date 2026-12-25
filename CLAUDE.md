@@ -19,13 +19,37 @@ postmortem: each one names the guard that now catches that regression.
 
 ## Before you push
 
+To prove a change works in the real app before you claim it is done, follow the
+`verify` skill (`.claude/skills/verify/SKILL.md`). A change to an area that
+`docs/SECURITY.md` lists under "Changes that need a failing test first and a
+second reviewer" gets a failing test before the fix and a second reviewer.
+
+The full suite runs on GitHub CI, not on this machine (owner decision,
+2026-12-25). Locally:
+
 ```bash
 git fetch origin main
-npm run build
-npm run verify   # typecheck && verify:specs && verify:architecture && verify:i18n && npm test
+npm run typecheck
+npm run test:changed               # or one file: npx vitest run test/<file>.test.ts
+npm run build && npx playwright test e2e/<spec>.spec.ts --reporter=line   # only the affected e2e specs
 ```
 
-`npm run verify` is the five gates in that order. `npm test` passing is not the
+1. Run only typecheck and the tests the change reaches: `test:changed` or the
+   single files, and the affected e2e specs.
+2. Push early and open a **draft** PR. GitHub CI runs the full gates
+   (`npm run verify`: typecheck, verify:specs, verify:architecture,
+   verify:i18n, npm test) and e2e on every platform.
+3. When CI fails, rerun only the failing files locally, fix, push again.
+4. A PR merges only when CI is fully green. A local result never stands in for
+   a CI result.
+
+Push a coherent step, not every commit: each push starts the whole matrix, and
+the macOS runners queue. What CI cannot do stays local: operations that need a
+real macOS desktop, and installed-package acceptance ([Testing](docs/TESTING.md)).
+A full local `npm run verify` is still allowed, run through `heavy`, but it is
+no longer the bar before a push.
+
+`npm run verify` is the five gates in CI's order. `npm test` passing is not the
 bar — CI runs three gates that Vitest does not, and each has caught a real
 problem that a green suite did not. The build comes first because the CSP and
 bundle checks read its output; locally they skip without it.
