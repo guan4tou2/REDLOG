@@ -18,7 +18,7 @@ function stubBridge(): void {
     plugins: { officialAgents: async () => [agent], list: async () => [
       { id: 'official-ai-claude-code', status: 'active', source: 'bundled' }
     ] },
-    agents: { sources: async () => [{ id: 'claude-code', label: 'Claude Code', root: '/x', detected: true }], sessions: async () => [] },
+    agents: { sources: async () => [{ id: 'claude-code', label: 'Claude Code', root: '/x', detected: true }], sessions: async () => [], causeBridge: async () => ({ supported: true, state: 'off', settingsPath: '/home/op/.claude/settings.json' }) },
     capture: { health: async () => ({ sources: [] }) },
     hooks: { detect: async () => [] },
     events: { onNewBatch: () => () => {} }

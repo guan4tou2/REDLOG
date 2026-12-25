@@ -14,6 +14,41 @@ import type { CaptureSourceInfo } from '../../../../preload/api-contract'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 type Source = { id: string; label: string; root: string; detected: boolean }
+type BridgeStatus = Awaited<ReturnType<typeof window.redlog.agents.causeBridge>>
+
+/** #15: the Claude Code cause bridge. Machine-wide hooks in Claude Code's own
+ *  settings, so the row says where they go; it is not a project setting. */
+function CauseBridgeRow({ t }: { t: T }): JSX.Element {
+  const [status, setStatus] = useState<BridgeStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    Promise.resolve().then(() => window.redlog.agents.causeBridge())
+      .then((next) => { if (live) setStatus(next) })
+      .catch((e: unknown) => { if (live) setError(String((e as Error)?.message ?? e)) })
+    return () => { live = false }
+  }, [])
+  const change = async (on: boolean): Promise<void> => {
+    setBusy(true); setError(null)
+    try { setStatus(await window.redlog.agents.setCauseBridge(on)) }
+    catch (e) { setError(String((e as Error)?.message ?? e)) }
+    finally { setBusy(false) }
+  }
+  const unsupported = status?.supported === false
+  return <div data-testid="agent-cause-bridge" data-state={status?.state ?? 'loading'} className="space-y-1">
+    <CheckRow inputTestId="agent-cause-bridge-toggle" checked={status?.state === 'on'}
+      disabled={!status || busy || unsupported || !!status.error}
+      onChange={(next) => void change(next)} label={t('settings.agents.causeBridge')} describedBy="agent-cause-bridge-note" />
+    <p id="agent-cause-bridge-note" className="text-xs text-redlog-text-dim break-words">
+      {unsupported ? t('settings.agents.causeBridgeUnsupported') : t('settings.agents.causeBridgeNote', { path: status?.settingsPath ?? '~/.claude/settings.json' })}
+    </p>
+    {status?.state === 'partial' && !error && <p role="status" className="text-xs text-redlog-warn">{t('settings.agents.causeBridgePartial')}</p>}
+    {(error ?? status?.error) && <p role="alert" className="text-xs text-redlog-danger break-words">
+      {t('settings.agents.causeBridgeError')} <span className="font-mono">{error ?? status?.error}</span>
+    </p>}
+  </div>
+}
 
 
 // One source entry, one place.
@@ -196,6 +231,7 @@ function AgentRow({ item, source, status, config, setConfig, t, onOpenPlugins, o
       })}</ul></details>}
       {!projectRecording && paths.length > 0 && <p className="text-xs text-redlog-warn">{t('settings.agents.captureBoundary')}</p>}
       <SourceLastSeen source={health} t={t} />
+      {item.agentKind === 'claude-code' && <CauseBridgeRow t={t} />}
       <details className="text-xs space-y-2" data-testid={`agent-details-${item.agentKind}`}>
         <summary className="min-h-8 content-center cursor-pointer text-redlog-text-dim">{t('settings.agents.sourceSettings')}</summary>
         <div className="space-y-2 pt-2">

@@ -65,6 +65,7 @@ import {
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
 import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { type PreflightCommand } from '../core/runtime-preflight'
+import { refreshCauseScripts } from '../core/agent-cause-bridge'
 import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, refreshInstalledHooks, removeInstalledHooks } from '../core/hooks-manager'
 import { knownProfiles } from '../core/terminal-class'
 import { createToolDetector } from '../core/tool-detection'
@@ -1494,6 +1495,9 @@ app.whenReady().then(() => {
   // upgrade does not touch it otherwise.
   const refreshedHooks = refreshInstalledHooks()
   if (refreshedHooks.length) debugLog('hooks', 'refreshed', refreshedHooks.join(','))
+  // #15: the Claude Code cause bridge's copy, when the operator turned it on.
+  try { if (refreshCauseScripts()) debugLog('hooks', 'refreshed', 'agent-cause') }
+  catch (e) { debugLog('hooks', 'agent-cause refresh failed', (e as Error).message) }
 
   // Behind the login PATH, and not awaited: this must never hold up startup.
   void loginPathReady.then(() => toolDetector.rescan('startup')).catch((e) => debugLog('tools', 'startup detection failed', (e as Error).message))

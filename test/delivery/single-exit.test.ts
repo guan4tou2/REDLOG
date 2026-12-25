@@ -1337,7 +1337,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    paths, config, or the result of opening a dialog or the file manager.
   //    A channel here that names a read primitive needs an entry in
   //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
+  'agents:causeBridge': 'no-event-content:whether Claude Code\'s settings hold the #15 cause bridge hooks, and the settings path, no rows',
   'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
+  'agents:setCauseBridge': 'no-event-content:adds or removes the #15 cause bridge hooks in Claude Code\'s settings and returns the same state, no rows',
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
   'app:autoCheckForUpdates': 'no-event-content:the unasked app-update check; the response is empty',
   'app:cancelUpdate': 'no-event-content:cancels an update download; the response is a boolean',
