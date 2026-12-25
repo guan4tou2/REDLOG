@@ -1325,6 +1325,22 @@ sys.stdout.write(name or eid)
   printf '%s\n' "[redlog] project \"$label\" is open in RedLog; this terminal is now being recorded into it" >&2
 }
 
+# What becomes of a spooled command's output, for the two lines that say a
+# command was spooled. The sender spools the text alone. A RedLog tab records
+# the whole pane, and ingest places a late command in that recording by the
+# command's own times (src/main/cast-time-index.ts, #94), so there the output
+# is kept after all. Such a tab closes with the app: "not reachable" inside one
+# is WSL's NAT networking, which RedLog's own NAT notice already describes this
+# way ("From a terminal outside RedLog they arrive without their output",
+# #101). `REDLOG_TERMINAL` reaches a WSL tab through WSLENV.
+_redlog_spooled_output() {
+  if [[ "${REDLOG_TERMINAL:-}" == "1" ]]; then
+    printf '%s' 'their output from this RedLog tab'
+  else
+    printf '%s' 'their output is not'
+  fi
+}
+
 _redlog_warn_dropped() {
   if [[ "${1:-}" == 1 ]]; then
     if _redlog_is_running; then
@@ -1338,7 +1354,7 @@ _redlog_warn_dropped() {
         if [[ ! -s "$(_redlog_identity_file)" ]]; then
           printf '%s\n' "[redlog] RedLog is not reachable — no project is open; commands and output are not being saved" >&2
         else
-          printf '%s\n' "[redlog] RedLog is not reachable — commands are running without live recording; their text is kept for replay, their output is not" >&2
+          printf '%s\n' "[redlog] RedLog is not reachable — commands are running without live recording; their text is kept for replay, $(_redlog_spooled_output)" >&2
         fi
       fi
       # Whatever was dropped meanwhile is the loss that line describes.
@@ -1430,9 +1446,10 @@ _redlog_status() {
     unreachable)
       # With a project known, each command is spooled, and RedLog takes the
       # spool in every 30 s while that project is open: "not reachable" alone
-      # read as nothing being kept (#101). The output is not spooled.
+      # read as nothing being kept (#101). The output is not spooled; in a
+      # RedLog tab the tab's own recording has it (`_redlog_spooled_output`).
       if [[ -s "$(_redlog_identity_file)" ]]; then
-        printf '%s' "RedLog not reachable; commands are kept and taken in within a minute while the project is open, their output is not${line#recording enabled}"
+        printf '%s' "RedLog not reachable; commands are kept and taken in within a minute while the project is open, $(_redlog_spooled_output)${line#recording enabled}"
       else
         printf '%s' "RedLog not reachable${line#recording enabled}"
       fi ;;
