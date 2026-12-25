@@ -2,7 +2,7 @@
 
 > **狀態**：current  
 > **範圍**：程式／檔案架構、責任與查找方式  
-> **最後核對**：2026-10-30 依 `ae0544b5` 寫成；2026-11-11 於 `9f60882d` 只核對本頁點名的路徑、目錄與頂層區域，責任敘述未重新核對
+> **最後核對**：2026-12-25 於 `main@b89049cc` 核對：本頁點名的路徑都存在；§1 IPC 與 bridge、§3 資料表、§4 來源、§5b 專案檔案的生命週期、§7 交付、「會咬人的地方」的 TDZ 與守衛測試清單，逐項對照程式。其餘責任敘述沿用 2026-10-30（`ae0544b5`）的寫法，本次未逐句重新核對。2026-12-26 合併 `main@ca3fc180` 時補核對 `event_pins` 列、query worker 的查詢種類與規格 080 的原始副本匯出
 
 本頁描述目前責任與檔案位置，feature 完成度見 [Spec 索引](../specs/README.md)，後續順序見 [工作計畫](WORK-PLAN.md)。不以檔案行數、資料夾數量或舊版本能力宣告取代契約與驗收。
 
@@ -20,8 +20,9 @@ core（ingest、資料庫、證據鏈、query、content、export 與領域政策
 hooks、CLI、bundled producers、optional AI integrations
 ```
 
-- [src/main/index.ts](../src/main/index.ts) 是 composition root，不再直接註冊 IPC：每個 `ipcMain.handle`／`ipcMain.on` 都在 [src/main/ipc/](../src/main/ipc/) 的模組裡，index.ts 只呼叫各模組的 `register*Ipc` 並傳入它們需要的狀態（#179）。新增 handler 放進對應模組或新模組；[test/main-ipc-modules.test.ts](../test/main-ipc-modules.test.ts) 擋下直接寫在 index.ts 的 handler。
-- [src/preload/](../src/preload/) 形成 renderer 的 Interface：契約在 [api-contract.ts](../src/preload/api-contract.ts)，preload 的 bridge 物件以它為型別由 tsc 檢查。main 的 `ipcMain.handle` 回傳值尚未對契約檢查。新增 IPC 要同步其契約與測試。
+- [src/main/index.ts](../src/main/index.ts) 是 composition root，不註冊 IPC：每個 `ipcMain.handle`／`ipcMain.on` 都在 [src/main/ipc/](../src/main/ipc/) 的 20 個 `register*Ipc` 模組裡，index.ts 只呼叫各模組的 `register*Ipc` 並傳入它們需要的狀態（#197）。新增 handler 放進對應模組或新模組；[test/main-ipc-modules.test.ts](../test/main-ipc-modules.test.ts) 擋下直接寫在 index.ts 的 handler。
+- 屬於開著的專案的 handler 經 [ipc/handle.ts](../src/main/ipc/handle.ts) 的 `handle` 包裝（#219）：先查專案、再驗參數、await 之後再比一次專案；專案已換時一律回 `PROJECT_CHANGED`（[core/ipc-outcome.ts](../src/core/ipc-outcome.ts)），回傳型別寫成 `R | ProjectChanged`。
+- [src/preload/](../src/preload/) 形成 renderer 的 Interface：唯一的契約檔是 [api-contract.ts](../src/preload/api-contract.ts)（#167）。preload 以 `const api: RedLogAPI` 建 bridge，tsc 雙向比對；renderer 的 `Window.redlog` 與 main 共用的型別都從這一檔 import；[test/bridge-contract.test.ts](../test/bridge-contract.test.ts) 守住這個結構。main 的 `ipcMain.handle` 回傳值仍未對契約檢查。新增 IPC 要同步其契約與測試。
 - [src/core/](../src/core/) 保留不依賴 Electron 的領域行為；平台能力由 main 注入。renderer 可用純資料契約，不能從閱讀面直接取得 Node／檔案系統能力。
 - 原生 capture implementations 位於 main services／hooks；多個 Adapter 沿現有 seam 接入，不能每來源複製 ingest／pause／export 政策。
 
@@ -51,10 +52,15 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `events` | append-only、hash chain 的證據事件；不改歷史 hash inputs |
 | `events_logged` | 較高流量的 logged tier，與 chained tier 一起納入查詢／固定選取；不能假裝每列都上鏈 |
 | `operators`／`chain_anchors` | 操作者公開驗證資料與證據鏈錨定；token 不放交付公開欄位 |
+| `operator_keys` | 每個操作者的簽章金鑰期間，是鏈上 `system:signing_key_added` 列的快取；與鏈不一致時驗證失敗（[signer-keys.ts](../src/core/signer-keys.ts)，規格 073 FR-039） |
+| `intervals` | 由 [kinds/intervals.ts](../src/core/kinds/intervals.ts) 的宣告配對出的區間投影（指令、AI 工具呼叫、終端與 AI session、HTTP flow）；可由事件重建，不是證據（[projections/intervals.ts](../src/core/projections/intervals.ts)，規格 072） |
 | `delivery_replacements` | 操作者的手動替代值，每個出口在現行規則之前套用；由已退役的 `sanitize` 留下的表在開啟專案時複製過來（規格 077 T055）。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `event_notes` | 可編輯的私有註記，不能與原始 Event 混為同一證據承諾 |
+| `cast_files`、`body_index_meta`、`body_event_refs` | 錄影與 HTTP body 的索引；可重建，不是證據 |
 | `event_pins` | 證據籃的釘選，本機私有、不在鏈上；匯出只透過 `picked` 子集取用，仍經 `deliver()` 判定；唯讀專案不能修改 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
+
+Scope 版本存在鏈上：有效範圍每次改變，鏈上的 `system:config_changed` 列帶 `scope.effective: {from, to}` 與 `basis`（`saved` 或 `observed`）（[scope-version.ts](../src/core/scope-version.ts)，規格 077 FR-115）。交付時每筆事件依它當時有效的版本判斷（[delivery/scope-history.ts](../src/core/delivery/scope-history.ts)，FR-117），manifest 寫出採用的版本（FR-116）。
 
 ### Migration strategy
 
@@ -92,13 +98,19 @@ main 內的 producer ─────────────────┘
 | HTTP／HTTPS／WS／TCP | [managed-http-proxy.ts](../src/main/services/managed-http-proxy.ts)、`hooks/mitmproxy-addon.py`；只宣稱實際經過來源的覆蓋，不等於全系統網路 |
 | HTTP 驗證歷史 | [http-verification-evidence.ts](../src/core/http-verification-evidence.ts)、[http-verification-history.ts](../src/main/services/http-verification-history.ts)；專案本地有界歷史，不用 UA 當穩定 client 身分，也不從歷史恢復目前 CA trust |
 | 截圖、檔案／程序／連線 | main services 與 IPC；選用能力、讀取權限、觀測資訊與已保存原件分開 |
+| 終端所在的 tmux pane | shell hook 記下 `$TMUX_PANE`（#232；renderer 端讀法見 [tmuxPane.ts](../src/renderer/src/lib/tmuxPane.ts)） |
+| 容器內的 shell | 經容器共享目錄寫 spool（#252）；hook 每筆事件讀 `~/.redlog/active-identity.json`（[active-identity.ts](../src/core/active-identity.ts)）取專案與操作者。設定見 [Container capture](container-capture.md) |
+| Burp Suite／Caido 在前 | 操作者把 Burp／Caido 的 upstream 指向 RedLog 的代理；串接檢查送一個驗證請求到操作者的本機 listener，只有 RedLog 自己的 addon 回報同一個 nonce 才算通（[upstream-chain.ts](../src/core/upstream-chain.ts)、[upstream-chain-check.ts](../src/main/services/upstream-chain-check.ts)，#264）。Burp／Caido 的 scope 檔可預覽後匯入，只收 RedLog matcher 能完全對應的規則，其餘列為拒收（[scope-import.ts](../src/core/scope-import.ts)，#185、#262） |
+| 掃描輸出檔 | Nmap XML、ffuf JSON、nuclei JSONL 附件讀成事實列，在時間軸 Inspector 顯示（[scan-preview.ts](../src/core/scan-preview.ts)，#238、#239） |
 | AI | optional packages → tailer host，見下一節；必須明確選用及有專案授權 |
+
+通道（`ssh -L/-R/-D`、`chisel`、`ligolo-ng`、`socat`、`sshuttle`）不另存事件：[tunnel-command.ts](../src/core/tunnel-command.ts) 從已記錄的指令列讀出工具、方向與端點，時間軸畫成通道區間（#243），HUD 與儀表板的中繼節點也從指令列讀（[active-pivots.ts](../src/main/active-pivots.ts)，#247）。ingest 不再寫 `pivot` 列（#249），pivot-detector 已刪（#253）；舊專案的 `pivot` 列仍在時間軸顯示。只說操作者執行了什麼，不說通道是否承載流量。
 
 來源 lifecycle 的唯一語意見 [capture-source-lifecycle](domain/SPEC-capture-source-lifecycle.md)；沉默不當失敗，來源恢復不抹掉歷史缺口。支援平台與實測限制見各 spec／[packaged smoke](PACKAGED-SMOKE.md)，不在此抄一份綠燈矩陣。
 
 ### 熱路徑與冷路徑（2026-12-25 原則）
 
-新的擷取、索引與彙總工作一律分成兩段。這是後續工作（#25、#19／#23、#177、#179）的設計原則，不表示現有程式都已符合；不符合的地方在各自的 issue 處理。
+新的擷取、索引與彙總工作一律分成兩段。這是後續工作（#25、#19／#23、#177 的被動環境偵測）的設計原則，不表示現有程式都已符合；不符合的地方在各自的 issue 處理。#179 Phase 2/3（`ProjectSession` 全面改寫、`src/core/` 搬目錄、單一 `events` 表、`redlogd`）、MCP server 與 OTLP 接收器暫緩到 v1.0 之後；外掛 registry 與更新器不做（[總待辦 §三](records/2026-12-24/MASTER-BACKLOG.md)）。
 
 **熱路徑**：事件發生當下執行，以毫秒計，不得阻塞 producer 或 UI。只做下列幾件事：
 
@@ -121,7 +133,19 @@ main 內的 producer ─────────────────┘
 
 [tailer-host.ts](../src/main/services/tailer-host.ts) 管來源讀取與保存，Adapter 管 provider 格式；選配整合位於 [optional-plugins/claude-code/](../optional-plugins/claude-code/) 與 [optional-plugins/codex/](../optional-plugins/codex/)。目前出貨選配僅這兩個，不恢復已移除的 OpenCode parser。
 
+Claude Code 的 cause bridge（預設關閉，[agent-cause-bridge.ts](../src/core/agent-cause-bridge.ts)，#272）在 Claude Code 的 Bash 工具呼叫前後執行 `hooks/redlog-agent-cause.sh`，把 `tool_use_id` 匯出成 `REDLOG_CAUSE_ID`，shell producer 記為 `agent_cause`，讓那次呼叫跑出的指令連回呼叫。只支援 Claude Code，不支援 Windows。tailer host 也記下 subagent 的來源（#235）。
+
 本機安裝、專案啟用與原始檔讀取授權分開；無有效 receipt／路徑不得因開設定就開始擷取。來源版本、snapshot／確認前綴、pause、自身專案排除與 redaction 要留在既有 host／policy。raw JSONL 與解析後事件是不同載體；匯出預設不等於交付 raw 對話。
+
+## 5b. 專案檔案的生命週期（規格 073）
+
+| 動作 | 位置 | 要點 |
+|---|---|---|
+| 開啟時檢查 | [db/integrity.ts](../src/core/db/integrity.ts)、[integrity-worker.ts](../src/main/services/integrity-worker.ts)、[integrity-service.ts](../src/main/services/integrity-service.ts) | 每次開啟先在 worker 以唯讀連線跑 `PRAGMA quick_check`（#261、#267）；通過前不讀寫資料庫，也不啟動 API、hook 與擷取。唯一的原地修改是問題全在索引時的 REINDEX，記進 `integrity-log.jsonl`。其他損壞拒絕開啟 |
+| 復原到複本 | [project-recover.ts](../src/core/project-recover.ts) | 只讀原檔；能讀的列寫進新資料夾的新 `timeline.db`，保留 rowid，報告逐表的保留數、讀不到的 rowid 與鏈的斷點；輸出是備份格式，用「從備份還原」開 |
+| 封存 | [project-archive.ts](../src/core/project-archive.ts) | 專案資料夾裡的標記檔決定是否封存，封存的專案唯讀開啟；不寫鏈（#255） |
+| 備份與還原 | [project-backup.ts](../src/core/project-backup.ts) | 只在專案關閉時備份：資料庫的一致複本、其他檔案與含 SHA-256 的 manifest，不含簽章金鑰與 API token。還原先驗 manifest、每個 hash 與空間，寫到新資料夾，不覆蓋既有專案（#258） |
+| 金鑰歷史 | [signer-keys.ts](../src/core/signer-keys.ts)、[signing-key-change.ts](../src/core/signing-key-change.ts) | 在另一台電腦還原時加入新金鑰：鏈上一列 `system:signing_key_added`，由新金鑰簽、指名舊金鑰；所有驗證器（含 `tools/redlog-verify.py`）沿鏈換金鑰（#260） |
 
 ## 6. Evidence chain
 
@@ -131,9 +155,11 @@ main 內的 producer ─────────────────┘
 
 ## 7. Export & delivery
 
+交付判斷在 [core/delivery/](../src/core/delivery/)（規格 077）：每列依操作者的標記，標記沒說時依匯出凍結的 scope，得出交付、保留或詢問（[state.ts](../src/core/delivery/state.ts)）；操作者的替代值在 `delivery_replacements`。舊的 `sanitize` 路由、CLI 指令與寫表已退場（#241），舊值在開專案時遷入（#240）。證據包預設寫 v5（`BUNDLE_VERSION = 5`，[evidence-rules.ts](../src/core/evidence-rules.ts)，#218），v4 保留為 legacy；App 內驗證器與 Python 驗證器都讀 v5。
+
 [export-plan.ts](../src/core/export-plan.ts) 與 [data-export IPC](../src/main/ipc/data-export.ts) 管核准的固定集合、政策與附件；preview 和 execute 沿同一計畫。來源變更／缺失或政策改變不能靜默產生不同成品。格式 writer 各有能力，不創建前端另一套統計。
 
-Bundle／HAR 是主要交付入口；既有 JSON／NDJSON／Timeline 保留。operator PII 清洗不等於秘密偵測，Bundle／HAR 不支援的政策要明確拒絕。原始附件不做內容層 scope／PII 清洗；cast 可僅複製核准 byte prefix，不能宣稱完整原檔或自行改寫內容。
+Bundle／HAR 是主要交付入口，其他格式收在〈其他格式〉（#149）。匯出與大型讀取在 worker 執行：[export-runner.ts](../src/main/services/export-runner.ts)／`export-worker.ts`；[query-service.ts](../src/main/services/query-service.ts)／`query-worker.ts` 承接目標彙總、瀏覽器自身 host，以及活動紀錄的分頁、群組成員與符合的 id（[query-protocol.ts](../src/main/services/query-protocol.ts)，#19）。AI 原始副本預設不進任何匯出；只有經遮蔽後的預覽、再由操作者對這一份匯出在鏈上核准（規格 080，#271），才隨整個專案的 v5 計畫匯出帶出（[bundle-export.ts](../src/core/bundle-export.ts)）。operator PII 清洗不等於秘密偵測，Bundle／HAR 不支援的政策要明確拒絕。原始附件不做內容層 scope／PII 清洗；cast 可僅複製核准 byte prefix，不能宣稱完整原檔或自行改寫內容。
 
 選取契約見 [export-event-selection](domain/SPEC-export-event-selection.md)；產物／manifest／離線 verifier 及 restart 由 [packaged smoke](PACKAGED-SMOKE.md) 依實際格式驗證。
 
@@ -142,6 +168,8 @@ Bundle／HAR 是主要交付入口；既有 JSON／NDJSON／Timeline 保留。op
 [core/plugins/](../src/core/plugins/) 管 manifest、啟用與貢獻；[plugins/](../plugins/) 放 bundled 宣告／producer；[optional-plugins/](../optional-plugins/) 放明確選用的 AI 整合。
 
 受信任的 bundled tailer 與宣告式 contribution 有不同執行風險；不新增任意第三方 code host、商城或平行設定工作流。詳見 [plugin development](plugin-development.md)；舊 design 提案的能力清單不能取代當前 manifest 契約。
+
+REST 的每條路由在 [api-server.ts](../src/core/api-server.ts) 的路由表寫明一個 capability（`public`、`append`、`read`、`export` 等），由同一處檢查（規格 071 T042，#256；[test/route-capabilities.test.ts](../test/route-capabilities.test.ts)）。外部來源的憑證是每個來源一份、整台機器共用的 `~/.redlog/credentials/<source>.cred`，receiver 只存 registry 與 secret 的 SHA-256（[credentials.ts](../src/core/credentials.ts)，#254）。
 
 ## 9. IPC conventions
 
@@ -188,8 +216,12 @@ React hook 的 dep array 在 render 時求值。一個 hook 若引用**宣告在
 esbuild 打包後會是 temporal-dead-zone 崩潰——而 **vitest 看不到**，因為它是逐檔轉譯原始碼。
 
 這個 codebase 已經被咬過**三次**（`TargetView` 的 listNav、`Timeline` 的 `collapsedBands`、
-`App` 的 visibility memo）。相關檔案裡都寫了契約註解，照著擺：`Timeline.tsx` 的 fold memo 在
-`effectsById` 之後、`badgesById` 之前，`App.tsx` 的 visibility memo 緊接狀態區。
+`App` 的 visibility memo）。相關檔案裡都寫了契約註解，照著擺。#198–#227 把 Timeline 的狀態搬出
+`Timeline.tsx`（view store [timelineViewStore.ts](../src/renderer/src/lib/timelineViewStore.ts)、
+`timelineFocusChainStore.ts`、`timelineQueryMatchStore.ts`，以及 `hooks/useTimeline*`、`useMarkerWords`、
+`useLaneRows` 等 hook，元件在 `components/timeline/`），順序規則跟著變成：`Timeline.tsx` 裡 `useMarkerWords`
+之前的程式不得引用 `foldById` 或 `titleOf`；view store 的載入在 `projectIdForKeys` 宣告之後。
+`App.tsx` 的 visibility 現在是 [useVisibility](../src/renderer/src/hooks/useVisibility.ts) hook。
 
 **e2e 是唯一的守衛。** 動過 Timeline.tsx 或 App.tsx 的 hook 順序就跑 `npm run build && npm run e2e`。
 

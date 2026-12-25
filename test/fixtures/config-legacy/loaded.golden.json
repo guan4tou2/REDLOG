@@ -92,7 +92,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -258,7 +263,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -424,7 +434,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -592,7 +607,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -760,7 +780,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -931,7 +956,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -1096,7 +1126,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -1262,7 +1297,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -1437,7 +1477,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -1603,7 +1648,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
@@ -1770,6 +1820,11 @@
   },
   "screenshot": {
    "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   },
    "intervalSec": 0,
    "diffThreshold": 5,
    "captureOnCommand": false
@@ -1941,7 +1996,12 @@
    "scopeFile": null
   },
   "screenshot": {
-   "quality": 85
+   "quality": 85,
+   "periodic": {
+    "enabled": false,
+    "intervalSec": 60,
+    "diffThreshold": 5
+   }
   },
   "terminal": {
    "maxCastBytes": 52428800
