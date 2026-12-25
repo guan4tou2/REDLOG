@@ -37,6 +37,7 @@
 | 詞彙與穩定領域契約 | [Glossary](domain/glossary.md)、[Capture lifecycle](domain/SPEC-capture-source-lifecycle.md)、[Scope](domain/SPEC-scope-evaluation.md)、[Query](domain/SPEC-search-query-semantics.md)、[Selection](domain/SPEC-export-event-selection.md)、[Target identity](domain/SPEC-target-identity.md)、[Query completeness](domain/INVENTORY-query-completeness.md) |
 | 測試分層、命令與驗收責任 | [Testing](TESTING.md)、[Packaged smoke](PACKAGED-SMOKE.md)、[CLAUDE.md](../CLAUDE.md) |
 | 發布、候選與安裝包檢查 | [Releasing](releasing.md)、[Release checklist](RELEASE_CHECKLIST.md)、[Release smoke](RELEASE-SMOKE-TEST.md)；`RELEASE-v*.md` 是版本紀錄 |
+| 威脅模型：保護什麼、不信任誰、哪些改動要先寫失敗測試並找第二位審查 | [Security](SECURITY.md) |
 | 開發／agent 工作規則 | [AGENTS.md](../AGENTS.md)、[CLAUDE.md](../CLAUDE.md)、[Constitution](../.specify/memory/constitution.md)、[Agent routing](agent-routing.md)、[Token-saving tools](TOKEN-SAVING-TOOLS.md) |
 
 ## 產品與 UI

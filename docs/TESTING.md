@@ -14,13 +14,27 @@ reuse `e2e/` against an actual executable. Historical results are not new runs.
 
 ## Commands
 
-Run the repository gates before pushing:
+The full suite runs on GitHub CI (owner decision, 2026-12-25). Before pushing,
+run locally only what the change reaches:
 
 ```sh
 git fetch origin main
-npm run build
-npm run verify
+npm run typecheck
+npm run test:changed            # or: npx vitest run test/<file>.test.ts
+npm run build && npx playwright test e2e/<spec>.spec.ts --reporter=line   # affected specs only
 ```
+
+1. Locally: typecheck and the affected tests (`test:changed` or single files,
+   and the affected e2e specs).
+2. Push early as a draft PR. CI runs `npm run verify` and e2e on every
+   platform.
+3. When CI fails, rerun only the failing files locally.
+4. Merge only when CI is fully green; a local result never replaces it.
+
+Batch pushes: every push runs the whole matrix and the macOS runners queue.
+Real macOS desktop operations and installed-package acceptance stay local (the
+table below). A full local `npm run verify` is allowed through `heavy` but is
+not required.
 
 `npm run verify` runs the five gates in CI's order — `typecheck`,
 `verify:specs`, `verify:architecture`, `verify:i18n`, `npm test` — and stops at
@@ -107,10 +121,10 @@ out every real-shell and loopback test.
 
 ## Local iteration and process reuse
 
-Run the affected fast tests while editing. Run the ordered full gates once on
-one coherent implementation candidate, before submission; a later docs-only or
-test-only cleanup does not require repeatedly running every shell benchmark.
-A new failure or product change is a reason to rerun its affected checks.
+Run the affected fast tests while editing. The ordered full gates run on CI
+for each pushed candidate, so push a coherent candidate rather than every
+commit. A new failure or product change is a reason to rerun its affected
+checks locally.
 
 Use one Electron process for a normal user journey, with a fresh project and
 reset preferences/viewport for independent settings cases. Keep separate
