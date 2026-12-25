@@ -215,7 +215,7 @@
 
 | 紀錄 | 用途 |
 |---|---|
-| [總待辦清單](2026-12-24/MASTER-BACKLOG.md) | Tier 0 到 Tier 4 的執行順序：#179 Phase 1 收尾、P0/P1 效能與誠實擷取（#25、#109、#37、#19/#23、#4、#38）、AI 與資料保護、Phase 2 平台化、Phase 3 單表與 redlogd；無法在 macOS 驗的項目記到 #163。不取代 `docs/WORK-PLAN.md` |
+| [總待辦清單](2026-12-24/MASTER-BACKLOG.md) | 2026-12-25 回歸 4 根核心支柱：被動完整擷取（#25、#4、#38、跨平台修補）、零設置稅、報告與藍隊對帳（#19/#23、De-confliction、TranscriptView 匯出、釘選籃）、Harness 與文件；明列砍除與暫緩至 v1.0+ 的項目（#179 Phase 2/3、OTLP、常駐 MCP）。無法在 macOS 驗的項目記到 #163。不取代 `docs/WORK-PLAN.md` |
 | [Windows 11 上只有實機能做的檢查](2026-12-24/WINDOWS-NATIVE-CHECKS.md) | `main@540c7d7d` 開發版 build 在 Windows 11 上的實測：內建 PowerShell／Git Bash／WSL 分頁的輸出、Kali bash 5.3.9、WSL `exit`、Wi-Fi 名稱、HUD 的 CPU／GPU（#37）、整個專案 bundle 匯出的主程序停頓（#23，通過）、即時寫入加搜尋時的主程序停頓（#23，不通過）；以及沒有做的項目各缺什麼。腳本在 `2026-12-24/windows-native-checks/` |
 | [#19 Timeline 捲動：量測方法與基準](2026-12-24/PERF-19-TIMELINE-SCROLL.md) | macOS M2 Pro、198.6k 列：舊腳本的捲動段在 100% 縮放下軌道不動、量到的是載入中的 frame；新腳本 `measure-scroll.mjs` 在全部載入後量 scroll／drag／wheel；600% 與 200% 的基準、原因（每個 frame 走過畫面內所有列）、修正後的數字（§8）與 Windows 重跑指令；載入中每頁讓衍生結構整個重建的修正與前後數字（§9） |
 
