@@ -97,6 +97,7 @@
     "test/powershell-hook-pairing.test.ts",
     "test/powershell-hook-startup-input.test.ts",
     "test/powershell-hook-unreachable.test.ts",
+    "test/powershell-outbox.test.ts",
     "test/powershell-redlog-status.test.ts",
     "test/pre-key-history-bundle.test.ts",
     "test/pre-scope-basis-bundle.test.ts",

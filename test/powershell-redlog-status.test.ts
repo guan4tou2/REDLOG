@@ -271,7 +271,9 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
     const set = (m: string): string => `Set-Content -Path $env:REDLOG_TEST_MODE -Value ${m}`
     const out = await typed(ps, home, [
       'Write-Output one', 'Write-Output two', set('reset'), 'Write-Output four', set('503'), set('ok'), set('503')
-    ], { REDLOG_TEST_MODE: modeFile })
+      // Each prompt waits for its own events (#25): the mode changes must land
+      // between the same two sends as when the prompt sent them itself.
+    ], { REDLOG_TEST_MODE: modeFile, REDLOG_OUTBOX_SYNC: '1' })
     expect(reasons(out), out).toEqual(['no-project', 'unreachable', 'no-project', 'no-project'])
   }, 60_000)
 
