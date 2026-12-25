@@ -18,14 +18,20 @@
 // not on main yet (073 T071). Until it is, the credential files are written
 // here directly, as FR-072 allows; connecting the ledger is 073 T076.
 //
-// The operator's per-project token is not handled here. It stays in the
-// project database (db/operators.ts) and keeps every capability.
+// The operator's per-project token is not verified here. It stays in the
+// project database (db/operators.ts) and keeps every capability; this module
+// only writes its mirror, `~/.redlog/credentials/operator` (FR-078).
+//
+// FR-078's upgrade demotes a project's old token to `legacy`. That value is not
+// of the `rlc1.` shape and is already in its holders' hands, so it is
+// registered as it is: a `legacy` entry bound to that project, with the value's
+// SHA-256 and no file (registerLegacyToken, verifyLegacyToken).
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { restrictToOwner } from './fs-acl'
+import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { BUILTIN_TERMINAL_TAG } from './kinds/types'
 import { retryBusy, writePrivateFileAtomic } from './private-fs'
 
@@ -57,6 +63,7 @@ const BEARER_MAX = 128
 const MAC_LABEL = 'redlog-handoff-mac/1'
 const HEX64_RE = /^[0-9a-f]{64}$/
 const ID_RE = /^[A-Za-z0-9_-]{22}$/
+const LEGACY_MAX = 256
 const LOCK_STALE_MS = 10_000
 const LOCK_WAIT_MS = 2_000
 
@@ -75,7 +82,8 @@ interface Entry {
   /** Plugin credentials only: the kinds its manifest `emits`. The other classes
    *  take their kinds from the kind registry's `writers` (FR-065). */
   kinds?: string[]
-  /** Remote credentials only: the one project they may write to. */
+  /** Remote credentials: the one project they may write to. A demoted
+   *  project token (`legacy`): the one project it authenticates against. */
   project?: string
   generations: Generation[]
   revoked_at?: number
@@ -146,7 +154,7 @@ export function deriveMacKey(secret: string): Buffer {
  *  a symlink or another user's directory is refused, a wider mode is narrowed.
  *  On Windows the ACL is made owner-only and inheritable before any secret is
  *  written into it, so the temp files inherit it. */
-function ensureDir(): string {
+function ensureDir(acl: 'always' | 'once' = 'always'): string {
   const dir = credentialsDir()
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 })
   try { fs.mkdirSync(dir, { mode: 0o700 }) } catch (e) {
@@ -155,7 +163,8 @@ function ensureDir(): string {
   const st = fs.lstatSync(dir)
   if (!st.isDirectory()) throw new Error('the credentials directory is not a directory')
   if (process.platform === 'win32') {
-    restrictToOwner(dir, 'inheritable')
+    if (acl === 'once') restrictToOwnerOnce(dir, 'inheritable')
+    else restrictToOwner(dir, 'inheritable')
   } else {
     if (typeof process.getuid === 'function' && st.uid !== process.getuid()) throw new Error('the credentials directory belongs to another user')
     if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
@@ -215,7 +224,8 @@ function isEntry(value: unknown): value is Entry {
   const cls = classOf(e.producer)
   if (!cls || e.class !== cls) return false
   if (cls === 'plugin' ? !(Array.isArray(e.kinds) && e.kinds.length > 0 && e.kinds.every((k) => typeof k === 'string' && KIND_RE.test(k))) : e.kinds !== undefined) return false
-  if (cls === 'remote' ? !(typeof e.project === 'string' && PROJECT_RE.test(e.project)) : e.project !== undefined) return false
+  const projectOk = typeof e.project === 'string' && PROJECT_RE.test(e.project)
+  if (cls === 'remote' ? !projectOk : cls === 'legacy' ? !(e.project === undefined || projectOk) : e.project !== undefined) return false
   if (e.revoked_at !== undefined && !isTime(e.revoked_at)) return false
   if (!Array.isArray(e.generations) || e.generations.length === 0 || !e.generations.every(isGeneration)) return false
   return new Set(e.generations.map((g) => (g as Generation).gen)).size === e.generations.length
@@ -236,7 +246,7 @@ function readRegistry(): Registry {
   const p = parsed as Partial<Registry> | null
   const valid = !!p && typeof p === 'object' && p.v === 1 && Array.isArray(p.credentials) && p.credentials.every(isEntry)
     && new Set(p.credentials.map((e) => e.id)).size === p.credentials.length
-    && new Set(p.credentials.filter((e) => e.revoked_at === undefined).map((e) => e.producer)).size
+    && new Set(p.credentials.filter((e) => e.revoked_at === undefined).map(liveKey)).size
       === p.credentials.filter((e) => e.revoked_at === undefined).length
   if (!valid) throw new Error('the credential registry is not in a known format')
   cache = { text, registry: parsed as Registry }
@@ -268,8 +278,18 @@ function commit(before: Registry, after: Registry, producer: string, bearer: str
   }
 }
 
+/** One live credential per producer; a demoted project token is one per
+ *  project, apart from the machine-level `legacy` credential. */
+function liveKey(e: Entry): string {
+  return e.class === 'legacy' && e.project !== undefined ? `legacy@${e.project}` : e.producer
+}
+
 function activeEntry(registry: Registry, producer: string): Entry | undefined {
-  return registry.credentials.find((e) => e.producer === producer && e.revoked_at === undefined)
+  return registry.credentials.find((e) => liveKey(e) === producer && e.revoked_at === undefined)
+}
+
+function projectLegacy(registry: Registry, project: string): Entry | undefined {
+  return registry.credentials.find((e) => e.class === 'legacy' && e.project === project && e.revoked_at === undefined)
 }
 
 function newGeneration(id: string, gen: number, now: number): { generation: Generation; bearer: string } {
@@ -368,6 +388,47 @@ export function revokeCredential(producer: string, now = Date.now()): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// The upgrade (FR-078)
+
+/** Register a project's old token as `legacy`, bound to that project: it keeps
+ *  appending, and no longer reads, controls or exports. No file is written; the
+ *  holders already have the value. A project that already has one keeps it, and
+ *  the answer says whether the value given is that one. */
+export function registerLegacyToken(value: string, project: string, now = Date.now()): { registered: boolean; matches: boolean } {
+  if (!PROJECT_RE.test(project)) throw new Error('not a project id')
+  if (!value || value.length > LEGACY_MAX || looksLikeSourceBearer(value) || value.startsWith('rlo1.')) throw new Error('not a project token from before the upgrade')
+  return withRegistryLock(() => {
+    const before = readRegistry()
+    const existing = projectLegacy(before, project)
+    if (existing) return { registered: false, matches: crypto.timingSafeEqual(sha256(value), Buffer.from(currentGeneration(existing).secret_sha256, 'hex')) }
+    const after = structuredClone(before)
+    after.credentials.push({
+      id: crypto.randomBytes(16).toString('base64url'),
+      producer: 'legacy', class: 'legacy', project,
+      generations: [{ gen: 1, secret_sha256: sha256(value).toString('hex'), mac_key: deriveMacKey(value).toString('hex'), issued_at: now }]
+    })
+    writeRegistry(after)
+    return { registered: true, matches: true }
+  })
+}
+
+/** FR-078: the operator credential's mirror, for the CLI and the hooks once
+ *  they read it (T044, T047). The value is the open project's operator token. */
+export function writeOperatorMirror(token: string): void {
+  // The directory is checked on every call (owner, mode, not a link); on
+  // Windows its inheritable owner-only ACL is set once per process
+  // (test/acl-lifecycle-count.test.ts), and the file, made in it and renamed
+  // over the old one, inherits it.
+  const file = path.join(ensureDir('once'), 'operator')
+  const text = `${token}\n`
+  try {
+    const st = fs.lstatSync(file)
+    if (st.isFile() && (process.platform === 'win32' || (st.mode & 0o077) === 0) && fs.readFileSync(file, 'utf8') === text) return
+  } catch { /* missing: written below */ }
+  writePrivateFileAtomic(file, text)
+}
+
+// ---------------------------------------------------------------------------
 // Verification
 
 function describe(entry: Entry, gen: number): SourceCredential {
@@ -414,6 +475,23 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
   return { ok: true, credential: describe(entry, generation.gen) }
 }
 
+/** A demoted token of the open project (registerLegacyToken). Only that
+ *  project's entry counts, compared in constant time. Null for anything else,
+ *  a revoked one included. */
+export function verifyLegacyToken(value: string, project: string): SourceCredential | null {
+  if (!value || value.length > LEGACY_MAX || looksLikeSourceBearer(value)) return null
+  let registry: Registry
+  try { registry = readRegistry() } catch { return null }
+  const digest = sha256(value)
+  let found: Entry | null = null
+  for (const e of registry.credentials) {
+    if (e.class !== 'legacy' || e.project !== project) continue
+    const match = crypto.timingSafeEqual(digest, Buffer.from(currentGeneration(e).secret_sha256, 'hex'))
+    if (match && e.revoked_at === undefined) found = e
+  }
+  return found ? describe(found, currentGeneration(found).gen) : null
+}
+
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
  *  observed while it was current, and only until HANDOFF_MAC_WINDOW_MS after
@@ -428,6 +506,8 @@ export function handoffMacKey(id: string, gen: number, observedAt: number, now =
   try { registry = readRegistry() } catch { return null }
   const entry = registry.credentials.find((e) => e.id === id)
   if (!entry || entry.revoked_at !== undefined) return null
+  // A demoted project token signs nothing: it writes through the old door only.
+  if (entry.class === 'legacy' && entry.project !== undefined) return null
   const generation = entry.generations.find((g) => g.gen === gen)
   if (!generation || observedAt < generation.issued_at || observedAt > now) return null
   // A generation that is not the current one is retired; one without a

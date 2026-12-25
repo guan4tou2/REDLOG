@@ -25,6 +25,15 @@ Two kinds of token are accepted:
   may write. Rows it writes are attributed to the primary operator. Nothing
   issues one yet (Spec 071 T044); until then every client holds the operator's
   token and nothing has changed for it.
+- **A project's token from before the upgrade** (Spec 071 FR-078). The first
+  time a project is opened after the upgrade, its token is registered as a
+  `legacy` credential for that project and the project gets a new operator
+  token (`rlo1.<hex>`), written to the project, `~/.redlog/api-token` and
+  `~/.redlog/credentials/operator`. Anything that reads `api-token` on each
+  call picks up the new token, as on a project switch. A copy of the old value
+  held elsewhere (a hook copied by hand, a VPS, a plugin) keeps `append` on
+  that project only, gets `403` on every other route, and `401` while another
+  project is open.
 
 ### Capabilities
 
