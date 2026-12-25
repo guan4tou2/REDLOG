@@ -818,11 +818,16 @@ const vectors: Vector[] = [
       const shown = `a key is written twice: \ufffd${'a'.repeat(199)}\u2026`
       expect(ts.problems.join('\n')).toContain(shown)
       expect(ts.problems.join('\n')).not.toMatch(/[\u202e\u0007]|a{200}/)
-      // A console that cannot show a character gets it escaped (a Windows code
-      // page: `\\ufffd`; tools/redlog-verify.py, backslashreplace), so read
-      // the escapes back before comparing.
-      const printed = python ? py.replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))) : ''
-      if (python) { expect(printed).toContain(shown); expect(printed).not.toMatch(/[\u202e\u0007]|a{200}/) }
+      // Python writes in the console's encoding. A Windows code page (cp1252)
+      // escapes what it lacks (`\\ufffd`; tools/redlog-verify.py uses
+      // backslashreplace) and writes the ellipsis as its own byte, which reads
+      // back as U+FFFD here. So for Python: escapes read back, then U+FFFD, the
+      // first 199 a's, and the cut; the TS line above has the exact text.
+      if (python) {
+        const printed = py.replace(/\\u([0-9a-fA-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+        expect(printed).toMatch(new RegExp(`a key is written twice: \\ufffda{199}[^a]`))
+        expect(printed).not.toMatch(/[\u202e\u0007]|a{200}/)
+      }
     } },
   // The seal's optional `delivery` record (Spec 077 FR-113, ruling 26). Version
   // 1 is read; another version is not understood, and a record that names
