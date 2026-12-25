@@ -252,7 +252,14 @@ export interface RedLogAPI {
     canRestoreIndex: () => Promise<boolean>
     restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
-    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | null>
+    /** `cancelled`: Cancel, or another open, ended the database check
+     *  (Spec 073 FR-039a); the project was not opened. `repaired`: the cancel
+     *  came after an index rebuild had begun, which finished and is logged. */
+    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | { cancelled: true; repaired: boolean } | null>
+    /** Ends the database check an open is waiting for. False when none is. */
+    cancelOpen: () => Promise<boolean>
+    /** The check an open waits for: which phase, and how large the database is. */
+    onOpenCheck: (cb: (progress: { id: string; phase: 'checking' | 'repairing'; bytes: number }) => void) => () => void
     delete: (id: string) => Promise<boolean>
     /** `readOnly` is the session of an archived project (Spec 073 FR-032). */
     active: () => Promise<{ id: string; name: string; createdAt: number; readOnly?: boolean } | null>
@@ -280,7 +287,7 @@ export interface RedLogAPI {
     /** The fields a page changed, each with the value it last saw there. */
     patch: (patch: import('../core/config-patch').ConfigPatch) => Promise<import('../core/config-patch').ConfigSaveResult>
     exportProfile: () => Promise<string | null>
-    importProfile: () => Promise<import('../core/profile-import').ProfileImportResult>
+    importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
   targetContext: {
     get: () => Promise<string | null>
@@ -434,7 +441,7 @@ export interface RedLogAPI {
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
     addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
-    fileInForce: () => Promise<{ path: string } & ({ ok: true; entries: string[] } | { ok: false; reason: 'unreadable' | 'invalid' }) | null>
+    fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
     getLastRecompute: () => Promise<Record<string, unknown> | null>

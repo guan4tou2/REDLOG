@@ -64,16 +64,17 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
     return result.filePath
   })
 
-  ipcMain.handle('config:importProfile', async () => {
+  ipcMain.handle('config:importProfile', async (_e, opts?: { scopeOnly?: unknown }) => {
+    const scopeOnly = opts?.scopeOnly === true
     const result = await dialog.showOpenDialog(deps.getMainWindow()!, {
       filters: [
-        { name: 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
+        { name: scopeOnly ? 'Burp or Caido scope' : 'RedLog profile, Burp or Caido scope', extensions: ['yaml', 'yml', 'json'] }
       ],
       properties: ['openFile']
     })
     // Cancelling is its own answer. It used to share `null` with a file that
     // could not be read, so the operator got no reason for either (#297).
     if (result.canceled || !result.filePaths[0]) return { status: 'cancelled' } satisfies ProfileImportResult
-    return readProfileFile(result.filePaths[0])
+    return readProfileFile(result.filePaths[0], { scopeOnly })
   })
 }

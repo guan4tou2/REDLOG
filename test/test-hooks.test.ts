@@ -7,22 +7,30 @@ const ON = { REDLOG_E2E: '1', REDLOG_E2E_HIDE_HUD: '1' }
 
 describe('resolveTestHooks', () => {
   it('honours REDLOG_E2E in dev and an unpackaged e2e launch, whatever the variant', () => {
-    for (const smoke of [false, true]) expect(resolveTestHooks(ON, false, smoke)).toEqual({ e2e: true, hideHud: true })
+    for (const smoke of [false, true]) expect(resolveTestHooks(ON, false, smoke)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0 })
   })
 
   it('honours REDLOG_E2E in a packaged smoke build', () => {
-    expect(resolveTestHooks(ON, true, true)).toEqual({ e2e: true, hideHud: true })
+    expect(resolveTestHooks(ON, true, true)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0 })
   })
 
   it('ignores every REDLOG_E2E switch in a packaged release build', () => {
-    expect(resolveTestHooks(ON, true, false)).toEqual({ e2e: false, hideHud: false })
+    expect(resolveTestHooks(ON, true, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
   })
 
   it('needs REDLOG_E2E=1 itself; the HUD switch alone does nothing', () => {
-    expect(resolveTestHooks({}, false, false)).toEqual({ e2e: false, hideHud: false })
+    expect(resolveTestHooks({}, false, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
     expect(resolveTestHooks({ REDLOG_E2E: 'true' }, false, false).e2e).toBe(false)
-    expect(resolveTestHooks({ REDLOG_E2E_HIDE_HUD: '1' }, false, true)).toEqual({ e2e: false, hideHud: false })
-    expect(resolveTestHooks({ REDLOG_E2E: '1' }, false, false)).toEqual({ e2e: true, hideHud: false })
+    expect(resolveTestHooks({ REDLOG_E2E_HIDE_HUD: '1' }, false, true)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
+    expect(resolveTestHooks({ REDLOG_E2E: '1' }, false, false)).toEqual({ e2e: true, hideHud: false, integrityHoldMs: 0 })
+  })
+
+  it('pauses the integrity worker only in an e2e launch, at most a minute', () => {
+    expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: '2500' }, false, false).integrityHoldMs).toBe(2500)
+    expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: '999999' }, false, false).integrityHoldMs).toBe(60_000)
+    expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: 'x' }, false, false).integrityHoldMs).toBe(0)
+    expect(resolveTestHooks({ REDLOG_E2E_INTEGRITY_HOLD_MS: '2500' }, false, false).integrityHoldMs).toBe(0)
+    expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: '2500' }, true, false).integrityHoldMs).toBe(0)
   })
 
   it('is a release build when nothing compiled the smoke define in', () => {

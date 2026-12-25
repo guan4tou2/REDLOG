@@ -37,6 +37,7 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 儀表板 | 只說有沒有在錄；鏈與錨定狀態在證據頁，出問題才在儀表板提示。 | [#168](https://github.com/guan4tou2/REDLOG/pull/168) |
 | 專案選擇與桌面操作 | 清單復原、改名後的焦點、窄窗狀態列與設定返回。 | [#107](https://github.com/guan4tou2/REDLOG/pull/107)、[#113](https://github.com/guan4tou2/REDLOG/pull/113)、[#114](https://github.com/guan4tou2/REDLOG/pull/114)、[#116](https://github.com/guan4tou2/REDLOG/pull/116)、[#117](https://github.com/guan4tou2/REDLOG/pull/117)、[#122](https://github.com/guan4tou2/REDLOG/pull/122) |
 | 大型專案效能 | 19.8 萬筆的專案在 #19 的 Windows 筆電上：時間軸首批列由 11 秒降到 1.2 秒，證據包預覽由 63 秒降到 17 秒，寫入由 128 秒降到 31 秒（後兩項各量一次）。捲動沒有變順。視窗隱藏時停止顯示用計時器。 | [#161](https://github.com/guan4tou2/REDLOG/pull/161)、[#162](https://github.com/guan4tou2/REDLOG/pull/162) |
+| 匯入 Burp／Caido 範圍 | 建立專案卡片與目標頁先預覽，按「加入」才寫入，並合併進現有範圍。只匯入與 RedLog 項目完全對應的規則；受 protocol、port、path 限制的規則、非單一主機的 regex、Burp 簡易模式的 URL 前綴都不匯入，逐條列出原因。**行為改變**：`scope.scopeFile` 指向 Burp 檔案時，也只採用完全對應的規則，生效範圍可能比以前小；設定 ▸ 範圍會逐條列出沒有生效的規則。Caido 只依文件寫成，沒有實機驗證（[#265](https://github.com/guan4tou2/REDLOG/issues/265)）。 | [#262](https://github.com/guan4tou2/REDLOG/pull/262) |
 
 ## rc.2 之後合併的工作
 

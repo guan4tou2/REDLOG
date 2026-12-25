@@ -11,8 +11,9 @@ import { parseScopeInput } from '../lib/scopeInput'
 import { isComposing } from '../lib/ime'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import { profileSummary, profileToInitialConfig, type ImportedProfile, type ProfileFailure } from '../../../core/profile-import'
+import { applyScopeImport, planScopeImport, type ForeignScope } from '../../../core/scope-import'
+import { ScopeImportPreview, TOOL_NAME, describeImportFailure } from './ScopeImportPreview'
 
-type Translate = (key: string, vars?: Record<string, string | number>) => string
 
 type Inheritable = { projectName: string; excludeTargets: string[]; personalDomains: string[] }
 
@@ -30,21 +31,6 @@ function withLent<C extends { scope?: { excludeTargets?: string[]; personalDomai
       personalDomains: unionList(config?.scope?.personalDomains, lent.personalDomains)
     }
   } as C
-}
-
-const TOOL_NAME = { burp: 'Burp Suite', caido: 'Caido' } as const
-
-function describeFailure(f: ProfileFailure, t: Translate): string {
-  switch (f.code) {
-    case 'read': return t('project.importFailedRead', { detail: f.detail })
-    case 'parse': return t('project.importFailedParse', { detail: f.detail })
-    case 'empty': return t('project.importFailedEmpty')
-    case 'version': return f.found === null ? t('project.importFailedVersionMissing') : t('project.importFailedVersion', { found: f.found })
-    case 'unknown': return t('project.importFailedUnknown', { fields: f.fields.join(', ') })
-    case 'shape': return t('project.importFailedShape', { field: f.field, expected: t(`project.expect.${f.expected}`) })
-    case 'unconvertible': return t('project.importFailedUnconvertible', { tool: TOOL_NAME[f.format], entries: f.skipped.join(', ') })
-    case 'presets': return t('project.importFailedPresets', { count: f.count })
-  }
 }
 
 /** Entries still sitting in a scope box when the form is submitted. Valid ones
@@ -100,6 +86,11 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
   const [excludeDraft, setExcludeDraft] = useState('')
   const [residualInvalid, setResidualInvalid] = useState<string[]>([])
   const [residualProse, setResidualProse] = useState(0)
+  // #176: a Burp or Caido scope waits here for the operator to confirm it;
+  // confirming adds its rules to the two lists above, which Create then sends.
+  const [foreign, setForeign] = useState<ForeignScope | null>(null)
+  const [foreignAdded, setForeignAdded] = useState<{ tool: string; count: number } | null>(null)
+  const foreignPlan = foreign ? planScopeImport(foreign, { targets, excludeTargets: excludes }) : null
 
   // A draft survives closing the dialog (Escape, Cancel, ×): what was typed is
   // still there when it is opened again, as before the dialog had a title bar.
@@ -164,8 +155,11 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
       const result = await window.redlog.config.importProfile()
       if (result.status === 'cancelled') return
       if (result.status === 'failed') { setImportFailure(result.failure); return }
-      // Replace, never layer: what the file leaves out is the default.
       setImportFailure(null)
+      setForeignAdded(null)
+      // A proxy's scope is merged into the lists, after a preview.
+      if (result.profile.source) { setForeign(result.profile.source); return }
+      // A profile replaces, never layers: what the file leaves out is the default.
       setImported(result.profile)
       toast(t('toast.profileImported'), 'success')
     } catch (e) {
@@ -179,7 +173,15 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
   const appliedText = imported
     ? profileSummary(imported).map((p) => t(p.key, { count: p.count })).join(' · ') || t('project.appliedNothing')
     : null
-  const failureText = importFailure ? describeFailure(importFailure, t) : null
+  const failureText = importFailure ? describeImportFailure(importFailure, t) : null
+  const confirmForeign = (): void => {
+    if (!foreignPlan) return
+    const next = applyScopeImport(foreignPlan, { targets, excludeTargets: excludes })
+    setTargets(next.targets)
+    setExcludes(next.excludeTargets)
+    setForeignAdded({ tool: TOOL_NAME[foreignPlan.format], count: foreignPlan.addTargets.length + foreignPlan.addExcludes.length })
+    setForeign(null)
+  }
   const ruleCount = targets.length + (imported ? profileToInitialConfig(imported).scope.targets.length : 0)
   const summary = ruleCount > 0 ? t('project.advancedSet', { count: ruleCount }) : t('project.scope.unset')
 
@@ -249,21 +251,14 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
                     <span className="absolute inset-x-0 h-px bg-redlog-border" />
                     <span className="relative bg-redlog-surface px-3 text-xs text-redlog-text-faint">{t('project.or')}</span>
                   </div>
-                  <button type="button" disabled={busy} onClick={() => void handleImportProfile()}
+                  {foreignPlan && <ScopeImportPreview plan={foreignPlan} busy={busy} t={t} onConfirm={confirmForeign} onCancel={() => setForeign(null)} />}
+                  {!foreignPlan && <button type="button" disabled={busy} onClick={() => void handleImportProfile()}
                     className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-redlog-border py-2 text-xs text-redlog-text-dim hover:border-redlog-text-faint hover:text-redlog-text disabled:opacity-50">
-                    <Upload size={14} aria-hidden />{t('project.importProfile')}
-                  </button>
+                    <Upload size={14} aria-hidden />{t(importing ? 'scopeImport.reading' : 'project.importProfile')}
+                  </button>}
+                  {foreignAdded && <p data-testid="scope-import-added" role="status" className="mt-2 text-xs text-redlog-text-dim">{t('scopeImport.added', foreignAdded)}</p>}
                   {appliedText && <div className="mt-2 flex items-center gap-2"><p data-testid="profile-applied" className="text-xs text-redlog-text-dim">{appliedText}</p>
                     <Button type="button" level="quiet" disabled={busy} onClick={() => { setImported(null); setImportFailure(null) }}>{t('project.clearImported')}</Button></div>}
-                  {imported?.source && (
-                    <div data-testid="profile-source" className="mt-2 space-y-1 text-xs text-redlog-text-dim">
-                      <p>{t('project.importedFrom', { tool: TOOL_NAME[imported.source.format] })}</p>
-                      {imported.source.narrowed > 0 && <p data-testid="profile-source-narrowed">{t('project.importedNarrowed', { count: imported.source.narrowed })}</p>}
-                      {imported.source.skipped.length > 0 && (
-                        <p data-testid="profile-source-skipped" className="break-all text-redlog-warn">{t('project.importedSkipped', { count: imported.source.skipped.length, entries: imported.source.skipped.join(', ') })}</p>
-                      )}
-                    </div>
-                  )}
                   {failureText && <p role="alert" data-testid="profile-error" className="mt-2 text-xs text-redlog-danger">{failureText}</p>}
                 </div>
               </div>

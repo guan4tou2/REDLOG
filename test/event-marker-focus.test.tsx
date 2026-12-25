@@ -6,7 +6,7 @@
 
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn() }))
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
@@ -36,6 +36,16 @@ function Page(): JSX.Element {
   )
 }
 
+// The row hands focus back in a passive effect's cleanup, which React runs
+// after the commit that removes the row. `waitFor` resolves on that commit, so
+// on a loaded runner the next line could read focus before the cleanup ran
+// (failed on macOS CI in two PRs: activeElement was <body>). Flush pending
+// effects before reading focus.
+async function closed(): Promise<void> {
+  await waitFor(() => expect(screen.queryByTestId('mark-line')).toBeNull())
+  await act(async () => {})
+}
+
 const title = (): HTMLInputElement => screen.getByPlaceholderText('marker.placeholder') as HTMLInputElement
 
 describe('the marker row and focus', () => {
@@ -46,7 +56,7 @@ describe('the marker row and focus', () => {
     fireEvent.keyDown(term, { key: 'M', metaKey: true })
     await waitFor(() => expect(document.activeElement).toBe(title()))
     fireEvent.keyDown(title(), { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('mark-line')).toBeNull())
+    await closed()
     expect(document.activeElement).toBe(term)
   })
 
@@ -58,7 +68,7 @@ describe('the marker row and focus', () => {
     await waitFor(() => expect(document.activeElement).toBe(title()))
     fireEvent.change(title(), { target: { value: 'got a shell' } })
     fireEvent.keyDown(title(), { key: 'Enter' })
-    await waitFor(() => expect(screen.queryByTestId('mark-line')).toBeNull())
+    await closed()
     expect(create).toHaveBeenCalled()
     expect(document.activeElement).toBe(term)
   })
@@ -73,7 +83,7 @@ describe('the marker row and focus', () => {
     other.focus()
     // The owner closes the row while focus is elsewhere.
     fireEvent.keyDown(title(), { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('mark-line')).toBeNull())
+    await closed()
     expect(document.activeElement).toBe(other)
   })
 })

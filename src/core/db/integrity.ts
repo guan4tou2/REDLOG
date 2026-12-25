@@ -11,6 +11,8 @@
 // silicon, SSD, SQLite 3.54) on a 1.8 GB synthetic database of 1,000,000 rows:
 // quick_check took 8.5-13.1 s with the default cache, 4.6 s with the cache and
 // memory map set as below; a 36 MB database (20,000 rows) takes about 0.1 s.
+// A project open runs it in a worker (src/main/services/integrity-worker.ts),
+// so the window keeps answering while it reads.
 
 import fs from 'fs'
 import path from 'path'
@@ -73,14 +75,29 @@ export function damagedIndexes(handle: Database.Database, problems: string[]): s
 
 export type OpenCheck = { ok: true; reindexed: string[] }
 
-/** On a just-opened handle, before any other statement. Throws a
- *  `dbDamagedMessage` error when the database is damaged and REINDEX, allowed
- *  only on a writable handle, does not make quick_check say ok. */
-export function checkOnOpen(handle: Database.Database, projectDir: string, now: () => number = Date.now): OpenCheck {
+/** What quick_check found and what is allowed about it: nothing to do, a
+ *  refusal (its message carries the db-damaged tag), or REINDEX of these
+ *  indexes, which only a writable handle may do. */
+export type CheckPlan =
+  | { kind: 'sound' }
+  | { kind: 'refuse'; message: string }
+  | { kind: 'reindex'; indexes: string[]; before: string[] }
+
+/** Reads only. The integrity worker runs this on a read-only handle, with
+ *  `repairable` false for an archived project, then asks main before it
+ *  repairs, so a cancel can still stop the open before anything is written. */
+export function planCheck(handle: Database.Database, repairable = !handle.readonly): CheckPlan {
   const before = quickCheck(handle)
-  if (before.length === 0) return { ok: true, reindexed: [] }
-  const indexes = handle.readonly ? null : damagedIndexes(handle, before)
-  if (!indexes) throw new Error(dbDamagedMessage(summary(before)))
+  if (before.length === 0) return { kind: 'sound' }
+  const indexes = repairable ? damagedIndexes(handle, before) : null
+  if (!indexes) return { kind: 'refuse', message: dbDamagedMessage(summary(before)) }
+  return { kind: 'reindex', indexes, before }
+}
+
+/** REINDEX, the check again, and one log line whatever the outcome. Throws a
+ *  `dbDamagedMessage` error when quick_check still finds a problem. */
+export function repairIndexes(handle: Database.Database, projectDir: string, plan: Extract<CheckPlan, { kind: 'reindex' }>, now: () => number = Date.now): OpenCheck {
+  const { indexes, before } = plan
   let after: string[]
   try {
     for (const name of indexes) handle.exec(`REINDEX "${name.replace(/"/g, '""')}"`)
@@ -92,6 +109,17 @@ export function checkOnOpen(handle: Database.Database, projectDir: string, now: 
   fs.appendFileSync(path.join(projectDir, INTEGRITY_LOG), JSON.stringify(entry) + '\n', { mode: 0o600 })
   if (after.length > 0) throw new Error(dbDamagedMessage(summary(after)))
   return { ok: true, reindexed: indexes }
+}
+
+/** On a just-opened handle, before any other statement: planCheck, then
+ *  repairIndexes when that is what it allows. Throws a `dbDamagedMessage`
+ *  error when the database is damaged and REINDEX does not make quick_check
+ *  say ok. */
+export function checkOnOpen(handle: Database.Database, projectDir: string, now: () => number = Date.now): OpenCheck {
+  const plan = planCheck(handle)
+  if (plan.kind === 'sound') return { ok: true, reindexed: [] }
+  if (plan.kind === 'refuse') throw new Error(plan.message)
+  return repairIndexes(handle, projectDir, plan, now)
 }
 
 function summary(problems: string[]): string {

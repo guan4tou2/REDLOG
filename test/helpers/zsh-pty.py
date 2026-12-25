@@ -440,6 +440,19 @@ class Session:
             return "prompt", strip_ansi(self.read_until_marker(label="prompt"))
         raise ValueError("unknown step: %r" % (spec,))
 
+    def drain_until_exit(self, seconds):
+        deadline = time.monotonic() + seconds
+        while self.proc.poll() is None and time.monotonic() < deadline:
+            ready, _, _ = select.select([self.master], [], [], 0.05)
+            if ready:
+                try:
+                    chunk = os.read(self.master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                self.transcript.append(chunk.decode("utf-8", "replace"))
+
     def close(self):
         try:
             os.write(self.master, b"exit\n")
@@ -448,17 +461,7 @@ class Session:
         try:
             # Drain the terminal while zsh prints its final line. On Darwin
             # waiting without a reader can block even a normal `exit`.
-            deadline = time.monotonic() + 5
-            while self.proc.poll() is None and time.monotonic() < deadline:
-                ready, _, _ = select.select([self.master], [], [], 0.05)
-                if ready:
-                    try:
-                        chunk = os.read(self.master, 65536)
-                    except OSError:
-                        break
-                    if not chunk:
-                        break
-                    self.transcript.append(chunk.decode("utf-8", "replace"))
+            self.drain_until_exit(5)
             self.proc.wait(timeout=0.1)
         except subprocess.TimeoutExpired:
             try:
@@ -467,7 +470,12 @@ class Session:
                 pass
             if self.proc.poll() is None:
                 self.proc.kill()
-            self.proc.wait(timeout=5)
+            # Still reading. A killed shell's last write to the pty blocks its
+            # exit on Darwin just as a normal `exit` does, so a bare
+            # `wait(timeout=5)` here ran its whole five seconds and then
+            # failed — on every run whose shell outlived the deadline above.
+            self.drain_until_exit(5)
+            self.proc.wait(timeout=0.1)
         finally:
             try:
                 os.close(self.master)

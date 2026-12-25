@@ -29,6 +29,26 @@ describe('readScopeFile', () => {
     expect(readScopeFile(write('b.json', JSON.stringify({ target: { scope: [{ host: '^\\Qapp.test\\E$' }] } })))).toMatchObject({ ok: true })
     expect(readScopeFile(write('empty.txt', '# nothing\n'))).toEqual({ ok: true, entries: [] })
   })
+  it('says which rules of a Burp file are not in force (#176)', () => {
+    const burp = { target: { scope: { advanced_mode: true,
+      include: [
+        { enabled: true, protocol: 'any', host: '^app\\.acme\\.test$' },
+        { enabled: true, protocol: 'https', host: '^api\\.acme\\.test$' },
+        { enabled: false, protocol: 'any', host: '^old\\.acme\\.test$' }
+      ],
+      exclude: [{ enabled: true, protocol: 'any', host: '^sso\\.acme\\.test$' }] } } }
+    expect(readScopeFile(write('burp.json', JSON.stringify(burp)))).toEqual({
+      ok: true, entries: ['app.acme.test'],
+      dropped: { format: 'burp', excludes: 1, unread: 0, refused: [
+        { list: 'include', rule: 'protocol https, host ^api\\.acme\\.test$', reason: 'protocol' },
+        { list: 'include', rule: 'host ^old\\.acme\\.test$', reason: 'disabled' }
+      ] }
+    })
+    const exact = { target: { scope: { advanced_mode: true, include: [{ enabled: true, protocol: 'any', host: '^app\\.acme\\.test$' }], exclude: [] } } }
+    expect(readScopeFile(write('exact.json', JSON.stringify(exact)))).toEqual({ ok: true, entries: ['app.acme.test'] })
+    expect(readScopeFile(write('presets.json', JSON.stringify([{ name: 'a', allowlist: ['a.test'], denylist: [] }, { name: 'b', allowlist: ['b.test'], denylist: [] }]))))
+      .toEqual({ ok: true, entries: [], dropped: { format: 'caido', refused: [], excludes: 0, unread: 0, presets: 2 } })
+  })
   afterEach(() => undefined)
 })
 
@@ -69,6 +89,18 @@ describe('Settings ▸ Scope tester with a scope file', () => {
   it('says it could not check when the lookup itself fails', async () => {
     draw(vi.fn().mockRejectedValue(new Error('ipc')))
     expect((await screen.findByTestId('scope-file-state')).textContent).toContain('may not match what is enforced')
+  })
+
+  it('lists the rules of a Burp scope file that are not in force (#176)', async () => {
+    draw(vi.fn().mockResolvedValue({ path: '/x/burp.json', ok: true, entries: ['app.acme.test'], dropped: {
+      format: 'burp', excludes: 2, unread: 0,
+      refused: [{ list: 'include', rule: 'protocol https, host ^api\\.acme\\.test$', reason: 'protocol' }]
+    } }))
+    const note = await screen.findByTestId('scope-file-dropped')
+    expect(note.textContent).toContain('This Burp Suite file has 1 target rules with no exact RedLog entry')
+    expect(note.textContent).toContain('protocol https, host ^api\\.acme\\.test$')
+    expect(note.textContent).toContain('The file’s 2 exclusion rules are not in force')
+    expect(screen.getByTestId('scope-file-state').textContent).toContain('1 entries')
   })
 
   it('shows nothing about a file when none is configured', async () => {
