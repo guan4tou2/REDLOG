@@ -395,6 +395,10 @@ interface ReaderEntry {
  *  what the file does with what it reads, not what it is called. */
 const READERS: Record<string, ReaderEntry> = {
   // ── delivery: reads evidence to decide what leaves the app ───────────────
+  'src/core/delivery/raw-transcripts.ts': {
+    role: 'delivery',
+    why: 'reads the chained agent:transcript_snapshot rows at the plan\'s snapshot, to choose which masked transcript prefixes an approved bundle may carry (Spec 080); also used by the export dialog\'s preview (data:rawTranscriptPreview). Whether a transcript may leave is decided from deliver()\'s withheld counts, not from rows it reads'
+  },
   'src/core/delivery/marks.ts': {
     role: 'delivery',
     why: 'reads the project\'s `system:delivery_mark` rows (queryEventsPage, the chained tier, paged to the end) so `deliver` can resolve the operator\'s marks before asking `deliveryOf` about any row; the writer in the same file goes through ingestEvent'
@@ -1276,6 +1280,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    state change that makes the app log a system:* row is not one of these;
   //    it is no-event-content, below. ──────────────────────────────────────
   'artifacts:add': 'capture',
+  // Spec 080: writes the operator's chained approval of AI transcripts for one
+  // export; the response is that row's id, its export id and its file list.
+  'data:approveRawTranscripts': 'capture',
   'artifacts:addDropped': 'capture',
   'delivery:answer': 'capture',
   'delivery:changeActivitySelection': 'capture',
@@ -1295,6 +1302,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    newly flagged and cleared; terminal:list returns the command text
   //    running in each pane; events:setNote returns the note it stored. ─────
   'casts:readRange': 'operator',
+  // Spec 080: the masked AI transcript prefixes an export would carry, for the
+  // operator to read before approving them.
+  'data:rawTranscriptPreview': 'operator',
   'casts:search': 'operator',
   'content:anchor': 'operator',
   'content:copySaved': 'operator',
@@ -1321,6 +1331,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:runQuery': 'operator',
   'events:setNote': 'operator',
   'events:sourceSessions': 'operator',
+  'events:toolCauseEvidence': 'operator',
   'events:toolCounterparts': 'operator',
   'http:backgroundHosts': 'operator',
   'httpBody:read': 'operator',
@@ -1382,6 +1393,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'delivery:listRules': 'no-event-content:local policy entries for the operator, no event rows',
   'delivery:removeRule': 'no-event-content:removes local policy and records its audit row, response is a boolean',
   'data:revealExport': 'no-event-content:opens the file manager on an export artifact; the response is a boolean',
+  'data:withdrawRawTranscripts': 'no-event-content:forgets the approval held for an export plan; the response is a boolean',
   'debug:reveal': 'no-event-content:reveals the debug log in the file manager',
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
   'debug:status': 'no-event-content:whether debug logging is on and where its file is',

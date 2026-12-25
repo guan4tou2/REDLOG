@@ -44,8 +44,8 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000023",
-        "hash": "1c003be2abd2a7f8533cb13415007335e791080d49b970640c7743f5b84d738f",
-        "sha256": "a7b64374a6c2ef582fbef2796585f939e65d63893c9f211cf16a303bcc31ffec"
+        "hash": "7fa4e5ebfe0fc3ab811b856cf3ad2f7df3f68289d76d0eb262773c32a40527da",
+        "sha256": "6c46599a7e1d0d62989f880d11647f1d5c1b4e2b119df4ab5d5ca19fd7803959"
       }
     ],
     "events_logged": [
@@ -56,7 +56,7 @@
       }
     ]
   },
-  "rowsSha256": "6891db1ea0dbd62b5c6b94d18036e94db903b407f7458ef30c6d913a141b19ab",
+  "rowsSha256": "f0eab41c87f6e7ea6060c0f71c83ef22fba3cc80459ec67aeea0c8ad5591c17b",
   "collapsed": {
     "events:command_start:curl -d @deep.json http://10.0.0.5/api": 1,
     "events:command_start:echo markers": 1,
@@ -68,7 +68,7 @@
     "walked": 9,
     "brokenAtEventId": null,
     "brokenReason": null,
-    "currentHead": "0cc693df9f25496787b52310a9aa2036e3aac249d4f224cf44de942d56387f01",
+    "currentHead": "2ebf0ac394b17abad0701ba86585755e506bb5de4cf2a1d783cf2acdb6d623d1",
     "anchorMatchesWalkedHead": false,
     "clockAnomalies": [],
     "signedCount": 9,
@@ -111,5 +111,5 @@
     "stdout": "\nRedLog bundle verification report\n========================================\nBundle dir       : <bundle>\nBundle version   : 4\nEngagement ID    : eng-depth-vectors\nEvents walked    : 9\nManifest checksum: matches (not an authenticated source identity)\nChain            : INTACT\nChain-head match : yes (recomputed matches manifest.chainHead)\nSeal             : SEALED (export 00000000-0000-4000-8000-000000000021; it follows the delivered chain directly)\n                   rows before it and the manifest are as exported\nSignatures       : 9 verified\nSigner           : op-depth  sha256:5df840e88a41a05b32c8c076086ae442d696f8556d8e3452d2738f96722e8e0d\n  compare these fingerprints with the operator out of band;\n  a key taken from this bundle only proves the bundle agrees with itself\nLogged tier      : 1 rows present in events_logged.jsonl\n                   (not chained or signed; digest matches; bytes sealed by the export)\nReceiver stamp   : events.jsonl: 9 proven, 0 self-described, 0 cannot be determined\n                   events_logged.jsonl: 1 self-described (1 stamped, not protected row by row), 0 cannot be determined\n                   proven: the row and its session's session_start both carry _ingest, under checked hashes\n                   self-described: no stamp, a session_start without one, or a row not hashed one by one\n                   these counts do not change the verdict or the exit code\nAttachments      : 0 match the digest recorded at capture\nManifest files   : 5 verified (sha256 matches)\n",
     "stderr": ""
   },
-  "verifierSha256": "f80ecb95a7d97ac6276b6a8c26238d97e6f9898d8842d4ee782d77fea7181aa5"
+  "verifierSha256": "4c2075121f166b20162e64d8e5cb6e2e586de534de142c0af8a587b70cb5a6df"
 }

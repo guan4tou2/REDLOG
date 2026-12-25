@@ -1658,6 +1658,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:raw_transcripts_approved": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:recording_paused": {
    "gaps": [],
    "interrupted": {

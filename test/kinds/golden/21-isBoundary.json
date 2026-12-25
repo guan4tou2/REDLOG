@@ -163,6 +163,7 @@
   "system:process_monitor_ps_unavailable": false,
   "system:process_monitor_saturated": false,
   "system:producer_heartbeat": false,
+  "system:raw_transcripts_approved": false,
   "system:recording_paused": true,
   "system:recording_resumed": true,
   "system:redacted": false,
